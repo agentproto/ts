@@ -19,10 +19,11 @@ export function withSessionRestrictions<F extends (...args: never[]) => unknown>
   factory: F,
   sessions: { get(id: string): { toolRestrictions?: SessionToolRestrictions } | undefined },
 ): F {
+  const inner = factory as unknown as (...a: unknown[]) => unknown
   return ((...args: unknown[]) => {
     const callerId = args[1] as string | undefined
     const recorded = callerId ? (sessions.get(callerId) ?? spawningCallerContext(callerId))?.toolRestrictions : undefined
-    if (!recorded) return (factory as (...a: unknown[]) => unknown)(...args)
+    if (!recorded) return inner(...args)
     const lists = effectiveToolLists(
       { denyTools: args[0] as ReadonlySet<string> | undefined, allowTools: args[4] as ReadonlySet<string> | undefined },
       recorded,
@@ -30,6 +31,6 @@ export function withSessionRestrictions<F extends (...args: never[]) => unknown>
     const next = [...args]
     next[0] = lists.denyTools
     next[4] = lists.allowTools?.size === 0 ? new Set([NO_TOOL]) : lists.allowTools
-    return (factory as (...a: unknown[]) => unknown)(...next)
-  }) as F
+    return inner(...next)
+  }) as unknown as F
 }

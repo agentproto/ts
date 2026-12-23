@@ -1,5 +1,5 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
-import { sessionRestrictionsFor } from "../../tools/session-restrictions/restrictions.js"
+import { sessionRestrictionsFor } from "../../tools/session-restrictions/record.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, mountImports, importFiltersSkipReason, importMountsForToolFilters } from "../session-spawn/mcp-mounts.js"
 import { harnessDeprecationPrefix } from "../session-spawn/sandbox.js"
 import { existsSync } from "node:fs"

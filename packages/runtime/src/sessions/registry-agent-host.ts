@@ -49,7 +49,7 @@ import {
 } from "../apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
-import { sessionRestrictionsFor } from "../tools/session-restrictions/restrictions.js"
+import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
