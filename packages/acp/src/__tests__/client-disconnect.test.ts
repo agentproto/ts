@@ -26,20 +26,19 @@ const mockCancel = vi.fn()
  *  test's "closed" state can't leak into the next. */
 let controller: AbortController
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(() => ({
-    get signal() {
-      return controller.signal
-    },
-    initialize: mockInitialize,
-    newSession: mockNewSession,
-    loadSession: mockLoadSession,
-    setSessionConfigOption: vi.fn().mockResolvedValue({}),
-    prompt: mockPrompt,
-    cancel: mockCancel,
-  })),
-}))
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
+      initialize: mockInitialize,
+      newSession: mockNewSession,
+      loadSession: mockLoadSession,
+      setSessionConfigOption: vi.fn().mockResolvedValue({}),
+      prompt: mockPrompt,
+      cancel: mockCancel,
+    }),
+    signal: () => controller.signal,
+  }),
+)
 
 import { createAcpClient } from "../client/index.js"
 

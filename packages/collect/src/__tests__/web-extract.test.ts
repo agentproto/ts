@@ -445,12 +445,31 @@ describe("final review items", () => {
     expect(r.outboundLinks).toEqual(["https://a.example.test", "https://b.example.test"])
     expect(r.notes).not.toContain("link_cap")
   })
+
+  it("stops collecting distinct links at the memory guard, even when no block keeps them", () => {
+    // The guard is max(8 * maxLinks, 5000) distinct links. Links without text sit in
+    // empty blocks, which are not kept, so they never reach the link budget: only the
+    // guard can report link_cap here. Small paragraphs keep the test fast.
+    const extract = (distinct: number) => {
+      const kept = `<p>${words}<a href="https://a.example.test/">a</a> <a href="https://b.example.test/">b</a></p>`
+      const empty = Array.from({ length: distinct - 2 }, (_, i) => `${i % 50 === 0 ? "<p>" : ""}<a href="r${i}"></a>`).join("")
+      return extractArticle(page("", `<article>${kept}${empty}</article>`), URL1, { maxLinks: 3 })
+    }
+    const atGuard = extract(5000)
+    expect(atGuard.outboundLinks).toEqual(["https://a.example.test", "https://b.example.test"])
+    expect(atGuard.notes).not.toContain("link_cap")
+    const overGuard = extract(5001)
+    expect(overGuard.outboundLinks).toEqual(atGuard.outboundLinks)
+    expect(overGuard.notes).toContain("link_cap")
+  })
 })
 
 describe("url size bounds", () => {
   it("a huge <base> is ignored and many short links stay cheap", () => {
     const base = `https://other.example.test/${"p/".repeat(500_000)}`
-    const links = Array.from({ length: 20_000 }, (_, i) => `<a href="r${i}">l</a>`).join(" ")
+    // Twice the link cap. The time limit only catches a blow-up: this takes about
+    // 0.2 s, and 20 000 links took 10 s on a busy CI runner.
+    const links = Array.from({ length: 2_000 }, (_, i) => `<a href="r${i}">l</a>`).join(" ")
     const t0 = Date.now()
     const r = extractArticle(page(`<base href="${base}">`, `<p>${words}${links}</p>${para()}`), URL1)
     expect(Date.now() - t0).toBeLessThan(10_000)

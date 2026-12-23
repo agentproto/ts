@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // model/effort/mode params `newSession` already applies at connect time
 // (see client-mode-graceful.test.ts), but callable AFTER a session is live.
 // Mirrors that file's mock-the-SDK approach so we control exactly what
-// `ClientSideConnection.setSessionConfigOption` does without a real
+// `session/set_config_option` does without a real
 // subprocess.
 // ---------------------------------------------------------------------------
 
@@ -13,16 +13,15 @@ const mockSetSessionConfigOption = vi.fn()
 const mockNewSession = vi.fn()
 const mockInitialize = vi.fn()
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(() => ({
-    initialize: mockInitialize,
-    newSession: mockNewSession,
-    setSessionConfigOption: mockSetSessionConfigOption,
-    on: vi.fn(),
-    off: vi.fn(),
-  })),
-}))
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
+      initialize: mockInitialize,
+      newSession: mockNewSession,
+      setSessionConfigOption: mockSetSessionConfigOption,
+    }),
+  }),
+)
 
 import { createAcpClient } from "../client/index.js"
 

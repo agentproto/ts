@@ -134,10 +134,15 @@ describe("wiring sweep lookups", () => {
   })
 
   it("peek resolves history and legacy transcript rows, and misses, exactly like get", () => {
+    // 201 rows only to pass the hot budget: nothing here needs them on disk.
+    const persistent = registry
+    registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "memory") })
     for (let i = 0; i < 201; i++) registry.kill(spawn(`done-${i}`))
     const [cold] = registry.compactTerminalRows({ nowMs: Date.now() + HOUR }).demoted
     expect(registry.peek(cold!)).toMatchObject({ id: cold, cold: true })
     expect(registry.peek(cold!)).toEqual(registry.get(cold!))
+    registry.shutdown()
+    registry = persistent
 
     const legacy = "sess_legacy01"
     mkdirSync(join(tmp, "transcripts", legacy), { recursive: true })

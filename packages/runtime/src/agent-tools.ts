@@ -355,7 +355,7 @@ export const compactAgentStartDescriptor = (
  *  - `fields: [...]`, an explicit allowlist over the answer; the named
  *    fields are served from the raw descriptor (so a caller can ask for a
  *    single heavy field on purpose), the compact counters stay available,
- *    and `id` is always kept.
+ *    and `id` is always kept, as are `deduped` / `dedupeSource` on a reuse.
  */
 export function buildAgentStartResponseBody(
   descriptor: SessionDescriptor,
@@ -372,7 +372,7 @@ export function buildAgentStartResponseBody(
       ? { ...raw, ...extras }
       : { ...compact, ...extras }
   if (!opts.fields) return body
-  const allowed = new Set<string>([...opts.fields, "id"])
+  const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource"])
   const out: Record<string, unknown> = {}
   for (const key of Object.keys(body)) {
     if (allowed.has(key)) out[key] = body[key]

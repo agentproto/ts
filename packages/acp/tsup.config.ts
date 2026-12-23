@@ -20,7 +20,7 @@ export default createTsupConfig({
     "zod",
     "gray-matter",
     "@agentproto/doctype",
-    "@agentclientprotocol/sdk",
+    "@agentclientprotocol/sdk/unstable",
   ],
   noExternal: [],
 })

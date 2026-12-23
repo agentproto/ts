@@ -9,6 +9,10 @@
  * range's lower bound as the pinned version. `lintAdapterSource` lists what
  * keeps a pin from being trusted (unpinned npx spawn, desynced `=` guard...).
  *
+ * The ACP SDK is also checked in `packages/`: the client that talks to every
+ * ACP harness lives there. Those rows are named `packages/<name>` and are only
+ * reported, `bump-adapter-pins.mjs` rewrites `adapters/` alone.
+ *
  * Usage:
  *   node scripts/check-adapter-pins.mjs
  *   node scripts/check-adapter-pins.mjs --json
@@ -25,6 +29,7 @@ const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, "..")
 const DEFAULT_ADAPTERS_DIR = join(ROOT, "adapters")
+const DEFAULT_PACKAGES_DIR = join(ROOT, "packages")
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 
@@ -379,6 +384,22 @@ export function collectPins(adaptersDir = DEFAULT_ADAPTERS_DIR) {
   return { pins, skipped, issues }
 }
 
+const ACP_SDK = "@agentclientprotocol/sdk"
+
+/** ACP SDK pins declared by the workspace packages themselves. */
+export function collectPackagePins(packagesDir = DEFAULT_PACKAGES_DIR) {
+  const pins = []
+  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const text = readIfExists(join(packagesDir, entry.name, "package.json"))
+    if (text === null) continue
+    for (const pin of parsePackageJsonPins(text)) {
+      if (pin.package === ACP_SDK) pins.push({ adapter: `packages/${entry.name}`, ...pin })
+    }
+  }
+  return pins.sort((a, b) => a.adapter.localeCompare(b.adapter))
+}
+
 async function fetchLatestStable(pkg) {
   try {
     const { stdout } = await execFileAsync("npm", ["view", pkg, "version"], {
@@ -442,7 +463,7 @@ async function main() {
   const asJson = args.has("--json")
   const strict = args.has("--strict")
   const { pins, skipped, issues } = collectPins()
-  const rows = await buildRows(pins)
+  const rows = await buildRows([...pins, ...collectPackagePins()])
   const summary = summarizeRows(rows)
 
   if (asJson) {
