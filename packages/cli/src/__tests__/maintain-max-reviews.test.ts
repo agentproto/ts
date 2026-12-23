@@ -40,4 +40,17 @@ describe("agentproto maintain --max-reviews", () => {
 		expect(code).toBe(2)
 		expect(errChunks.join("")).toContain("--max-reviews must be a positive integer")
 	})
+
+	it("--max-draft-prs takes 0 (open none) and refuses anything that is not a count", async () => {
+		const errChunks: string[] = []
+		vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+			errChunks.push(String(chunk))
+			return true
+		})
+		process.env["AGENTPROTO_DAEMON_URL"] = "http://127.0.0.1:9"
+		await runMaintain(["--max-draft-prs", "0"])
+		expect(errChunks.join("")).not.toContain("--max-draft-prs must be")
+		expect(await runMaintain(["--max-draft-prs", "two"])).toBe(2)
+		expect(errChunks.join("")).toContain("--max-draft-prs must be 0 or a positive integer")
+	})
 })

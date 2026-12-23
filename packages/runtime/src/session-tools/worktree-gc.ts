@@ -309,7 +309,7 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),
             ...(expectedPlan ? { expectedPlan } : {}),
             ...(input.reviewedPaths?.length ? { reviewedPaths: input.reviewedPaths } : {}),
-            ...(input.leftovers?.length ? { leftovers: input.leftovers } : {}),
+            ...(input.leftovers ? { leftovers: input.leftovers } : {}),
             ...(typeof input.maxNewPrs === "number" ? { maxNewPrs: input.maxNewPrs } : {}),
             onProgress: (done, total, path) => report({ done, total, current: path }),
           })

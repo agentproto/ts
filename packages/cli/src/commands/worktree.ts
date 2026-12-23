@@ -813,7 +813,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     // An explicit per-call window (even 0) overrides the layered idle window.
     const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
 
-    if (leftovers?.length) {
+    // An empty list means "nothing to settle", never "run a gc instead".
+    if (leftovers) {
       const settled = await resolveLeftovers(leftovers, {
         repoRoot,
         repoName,

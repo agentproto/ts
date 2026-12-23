@@ -122,18 +122,23 @@ async function refuseOperationInProgress(repoRoot: string, path: string): Promis
 }
 
 /** What a plain `git status` would list, noise aside (gitignored files are not in it). */
-async function uncommitted(path: string, noise: ReadonlySet<string>, repoRoot: string) {
-  const list = async (...args: string[]) => nulList(await gitOut(repoRoot, path, args)).filter((f) => !noise.has(f))
-  return {
-    untracked: await list("ls-files", "-z", "--others", "--exclude-standard"),
-    tracked: await list("diff", "--name-only", "-z", "HEAD"),
-    staged: await list("diff", "--cached", "--name-only", "-z", "HEAD"),
-  }
+async function uncommitted(path: string, options: ResolveLeftoversOptions) {
+  const list = async (...args: string[]) => nulList(await gitOut(options.repoRoot, path, args))
+  const untracked = await list("ls-files", "-z", "--others", "--exclude-standard")
+  const tracked = await list("diff", "--name-only", "-z", "HEAD")
+  const staged = await list("diff", "--cached", "--name-only", "-z", "HEAD")
+  // The same rule as gc's own tree read: a lockfile is noise only while no manifest changed.
+  const { noisePaths, conditionalNoisePaths } = resolveGcNoise(options.noisePaths)
+  const manifest = [...untracked, ...tracked, ...staged].some((f) => basename(f) === "package.json")
+  const noise = new Set([...noisePaths, ...(manifest ? [] : conditionalNoisePaths)])
+  const keep = (files: string[]) => files.filter((f) => !noise.has(f))
+  return { untracked: keep(untracked), tracked: keep(tracked), staged: keep(staged), noise }
 }
 
 /** Uncommitted paths worth keeping; refuses anything a plain commit would lose or leak. */
-async function vetUncommitted(path: string, noise: ReadonlySet<string>, repoRoot: string): Promise<string[]> {
-  const { tracked, untracked, staged } = await uncommitted(path, noise, repoRoot)
+async function vetUncommitted(path: string, options: ResolveLeftoversOptions): Promise<{ files: string[]; noise: ReadonlySet<string> }> {
+  const { repoRoot } = options
+  const { tracked, untracked, staged, noise } = await uncommitted(path, options)
   const nested = untracked.find((f) => f.endsWith("/"))
   if (nested) throw human(`it holds another git repository (${nested})`)
   if (/^:(\d+ )?160000 /m.test(await gitOut(repoRoot, path, ["diff", "--raw", "HEAD"]))) throw human("a submodule changed")
@@ -158,7 +163,7 @@ async function vetUncommitted(path: string, noise: ReadonlySet<string>, repoRoot
   }
   const hit = secretDiffFinding(await gitOut(repoRoot, path, ["diff", "--no-ext-diff", "--no-textconv", "--text", "HEAD"]))
   if (hit) throw human(describeSecretFinding(hit))
-  return all
+  return { files: all, noise }
 }
 
 const defaultBranchOf = (options: ResolveLeftoversOptions): string =>
@@ -171,20 +176,17 @@ async function park(req: Extract<LeftoverRequest, { action: "park" }>, options: 
   if (status.integration.state === "unknown") throw later("the forge could not be read")
   await refuseOperationInProgress(repoRoot, req.path)
   const ignored = status.tree.state === "dirty" ? (status.tree.preciousIgnored ?? []) : []
-  const noise = new Set(resolveGcNoise(options.noisePaths).noisePaths)
-  const files = await vetUncommitted(req.path, noise, repoRoot)
+  const { files, noise } = await vetUncommitted(req.path, options)
   // Gitignored data does not stop a commit, but nothing else can settle it.
   if (files.length === 0 && ignored.length > 0) throw human(`gitignored data only here: ${ignored.slice(0, 5).join(", ")}`)
   if (worktree.branch && files.length === 0) throw later("nothing left to commit")
 
-  if (options.dryRun) return { action: "park", path: req.path, branch: worktree.branch, result: "would-park", sha: req.sha }
-
-  let branch = worktree.branch
   // Nobody's leftovers belong on the default branch.
-  if (!branch || branch === defaultBranchOf(options)) {
-    branch = `${LEFTOVER_BRANCH_PREFIX}${basename(req.path).replace(/[^A-Za-z0-9._-]+/g, "-")}-${req.sha.slice(0, 7)}`
-    await gitOut(repoRoot, req.path, ["switch", "-q", "-c", branch])
-  }
+  const own = worktree.branch !== defaultBranchOf(options) ? worktree.branch : null
+  const branch = own ?? `${LEFTOVER_BRANCH_PREFIX}${basename(req.path).replace(/[^A-Za-z0-9._-]+/g, "-")}-${req.sha.slice(0, 7)}`
+  if (options.dryRun) return { action: "park", path: req.path, branch, result: "would-park", sha: req.sha }
+
+  if (!own) await gitOut(repoRoot, req.path, ["switch", "-q", "-c", branch])
   if (files.length > 0) {
     await gitOut(repoRoot, req.path, ["add", "-A"])
     if (noise.size > 0) await gitIn(repoRoot, req.path, ["reset", "-q", "--", ...noise])
@@ -202,6 +204,11 @@ async function park(req: Extract<LeftoverRequest, { action: "park" }>, options: 
     )
     if (commit.exitCode !== 0) {
       await gitIn(repoRoot, req.path, ["reset", "-q"])
+      if (!own) {
+        // Back to where it was: same commit, so the files do not move.
+        await gitIn(repoRoot, req.path, ["switch", "-q", ...(worktree.branch ? [worktree.branch] : ["--detach"])])
+        await gitIn(repoRoot, repoRoot, ["branch", "-q", "-d", "--force", branch])
+      }
       throw human(`git commit failed: ${firstLine(commit)}`)
     }
   }
@@ -263,7 +270,7 @@ async function publish(
     if (worktree.branch !== req.branch) throw later("the worktree changed branch since the plan")
     // Gitignored data does not make the tip less final: the PR opens, and the
     // removal below refuses and says why.
-    const left = await uncommitted(req.path, new Set(resolveGcNoise(options.noisePaths).noisePaths), repoRoot)
+    const left = await uncommitted(req.path, options)
     if (left.tracked.length + left.untracked.length + left.staged.length > 0) throw later("the worktree has uncommitted changes")
   }
 

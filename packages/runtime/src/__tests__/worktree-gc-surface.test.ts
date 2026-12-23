@@ -436,6 +436,9 @@ describe("worktree_gc — MCP tool", () => {
       expect(seen()).toMatchObject({ apply: false, leftovers })
       await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers, maxNewPrs: 0 } })
       expect(seen()).toMatchObject({ apply: true, leftovers, maxNewPrs: 0 })
+      // An empty list reaches the runner as such: dropped, it would become a full gc apply.
+      await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers: [] } })
+      expect(seen()).toMatchObject({ apply: true, leftovers: [] })
       const bad = await h.client
         .callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers: [{ action: "delete", path: "/wt/a" }] } })
         .then(r => (r as { isError?: boolean }).isError, () => true)

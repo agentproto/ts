@@ -105,7 +105,8 @@ Usage:
                    work to a public repo), then remove its worktree. What is
                    doubtful stays untouched, listed in the report.
   --max-draft-prs <n>
-                   With --resolve-leftovers, most draft PRs per repo (default 5).
+                   With --resolve-leftovers, most draft PRs per repo (default 5,
+                   0 opens none).
   --max-reviews <n> Most unmerged branches to send to a reviewer this run
                    (newest tip first). Default: the workflow's own (40).
                    Branches with a stored verdict are never re-reviewed, so
@@ -241,10 +242,10 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		return 2
 	}
 
-	const maxDraftPrs = parseMaxReviews(values["max-draft-prs"])
+	const maxDraftPrs = values["max-draft-prs"]?.trim() === "0" ? 0 : parseMaxReviews(values["max-draft-prs"])
 	if (maxDraftPrs === null) {
 		process.stderr.write(
-			`agentproto maintain: --max-draft-prs must be a positive integer, got "${values["max-draft-prs"]}"\n`,
+			`agentproto maintain: --max-draft-prs must be 0 or a positive integer, got "${values["max-draft-prs"]}"\n`,
 		)
 		return 2
 	}

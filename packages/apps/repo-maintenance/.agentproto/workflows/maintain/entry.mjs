@@ -920,7 +920,7 @@ export function leftoverLines(b) {
   for (const o of parked.slice(0, REPORT_LIST_CAP)) lines.push(`  - committed on \`${o.branch}\` (${String(o.sha ?? "").slice(0, 9)}): ${o.path}`)
   if (parked.length > REPORT_LIST_CAP) lines.push(moreLine("  ", parked.length, "the run output's `leftovers`"))
   if (questions.length + approvals > 0) {
-    lines.push("", "### Needs your answer", "Nothing below was changed or deleted.")
+    lines.push("", "### Needs your answer", "No work below was deleted. Unless a line says a PR is open, nothing was changed either.")
     // One line per kind of question (the text before the first ":"), so twenty
     // worktrees held for the same reason are one thing to decide.
     const kinds = new Map()

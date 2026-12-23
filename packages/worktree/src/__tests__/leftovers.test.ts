@@ -138,6 +138,34 @@ describe("park", () => {
     expect(await out(s.repo, "rev-parse", `refs/heads/${r.branch}`)).toBe(s.tip)
   })
 
+  it("puts everything back when the commit fails", async () => {
+    const s = await setup({ detached: true })
+    await writeFile(join(s.wt, "work.txt"), "changed\n")
+    await execGit(s.repo, ["config", "user.name", ""])
+    await execGit(s.repo, ["config", "user.email", ""])
+    await execGit(s.repo, ["config", "user.useConfigOnly", "true"])
+    expect(await s.park()).toMatchObject({ result: "needs-human", reason: expect.stringMatching(/commit failed/) })
+    await untouched(s.wt, s.tip)
+    expect(await out(s.wt, "branch", "--show-current")).toBe("")
+    expect(await out(s.repo, "branch", "--list", "leftover/*")).toBe("")
+    expect(await out(s.wt, "diff", "--name-only")).toBe("work.txt")
+  })
+
+  it("does not park a lockfile that changed on its own", async () => {
+    const s = await setup()
+    await writeFile(join(s.wt, "pnpm-lock.yaml"), "churn\n")
+    expect(await s.park()).toMatchObject({ result: "skipped", reason: "nothing left to commit" })
+    await writeFile(join(s.wt, "package.json"), "{}\n")
+    expect((await s.park()).result).toBe("parked")
+    expect(await out(s.wt, "show", "--format=", "--name-only", "HEAD")).toContain("pnpm-lock.yaml")
+  })
+
+  it("a dry run names the branch it would create", async () => {
+    const s = await setup({ detached: true })
+    expect(await s.park({ dryRun: true })).toMatchObject({ result: "would-park", branch: `leftover/wt-${s.tip.slice(0, 7)}` })
+    expect(await out(s.repo, "branch", "--list", "leftover/*")).toBe("")
+  })
+
   it("never commits on the default branch", async () => {
     const s = await setup()
     await execGit(s.repo, ["checkout", "-q", "--detach"])

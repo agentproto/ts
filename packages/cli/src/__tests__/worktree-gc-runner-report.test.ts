@@ -169,6 +169,9 @@ describe("worktree_gc dry run → maintain report", () => {
         leftovers: [{ action: "park", path: dirty, sha }],
       })
 
+    const empty = { repoRoot: repo, apply: true, salvageDirty: false, includeDetached: false, protectedPaths: [], leftovers: [] }
+    expect(await makeWorktreeGcRunner()(empty)).toEqual({ mode: "apply", outcomes: [], leftovers: [] })
+
     expect(await run(false)).toMatchObject({ mode: "plan", plan: [], leftovers: [{ result: "would-park" }] })
     expect(git1("rev-parse", "HEAD")).toBe(sha)
 
