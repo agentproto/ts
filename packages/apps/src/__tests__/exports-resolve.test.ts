@@ -6,9 +6,9 @@ import pkg from "../../package.json" with { type: "json" }
 
 // Guard: every `exports` condition must point at a file that the build
 // actually emits. Regression for the flat-vs-nested mismatch where tsup emits
-// `dist/code-team.mjs` (flat) but tsc emits `dist/code-team/index.d.ts`
+// `dist/mail-triage.mjs` (flat) but tsc emits `dist/mail-triage/index.d.ts`
 // (nested) — the `types` condition pointed at a non-existent
-// `dist/code-team.d.ts`, so every typed subpath consumer broke with TS7016.
+// `dist/mail-triage.d.ts`, so every typed subpath consumer broke with TS7016.
 // This test only means something after `pnpm build` (it checks `dist/`).
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
@@ -27,8 +27,6 @@ describe("@agentproto/apps package exports", () => {
     expect(Object.keys(pkg.exports)).toEqual(
       expect.arrayContaining([
         ".",
-        "./code-team",
-        "./content-team",
         "./mail-triage",
         "./media-viewer",
         "./ops-panel",
