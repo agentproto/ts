@@ -5857,6 +5857,19 @@ describe("spawnAgentSession — access.profileRef (named auth profile)", () => {
     expect(registry.list()).toHaveLength(0)
   })
 
+  it.each([
+    { adapter: "gemini", harness: "antigravity" },
+    { adapter: "antigravity", harness: "gemini" },
+  ])("refuses a removed harness named by either key: %o", async keys => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { deps } = baseDeps({
+      resolveAgentAdapter: async () => ({ startSession, commandPreview: "mock-adapter" }),
+    })
+    const result = await spawnAgentSession(deps, { ...keys, cwd: "/tmp" })
+    expect(result).toMatchObject({ ok: false, code: "adapter_not_found" })
+    expect(startSession).not.toHaveBeenCalled()
+  })
+
   it("an unknown adapter that is not a profile id keeps the mid-rebuild / install advice", async () => {
     const { deps } = baseDeps({ resolveAgentAdapter: async () => null })
     const result = await spawnAgentSession(deps, { adapter: "no-such-adapter", cwd: "/tmp" })

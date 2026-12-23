@@ -62,6 +62,16 @@ function resolverBySlug(
 }
 
 describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
+  it("refuses a removed harness even when a leftover adapter still resolves", async () => {
+    const refusal = await validateHandoffSpawnEligibility(
+      { resolveAgentAdapter: resolverBySlug({ gemini: {} }) },
+      makePrev(),
+      { harness: "gemini" },
+    )
+    expect(refusal?.code).toBe("adapter_not_found")
+    expect(referralMessage(refusal!)).toContain("antigravity")
+  })
+
   it("the report's scenario: the source's inherited profile is refused for the target adapter+route, and the refusal SUGGESTS the eligible profile", async () => {
     authProfileState.profiles = {
       "claude-team": {

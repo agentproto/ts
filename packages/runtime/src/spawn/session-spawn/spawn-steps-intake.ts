@@ -210,7 +210,8 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
       harness: cloudResolved.harness,
     }
   }
-  const removedHarness = removedHarnessRefusal(ctx.input.harness ?? ctx.input.adapter)
+  // Both keys: `adapter` is the one spawned, `harness` the one callers name.
+  const removedHarness = removedHarnessRefusal(ctx.input.adapter) ?? removedHarnessRefusal(ctx.input.harness ?? "")
   if (removedHarness) return removedHarness
   // `inference` (SESSION-INFERENCE-BINDING): resolved FIRST, before presets
   // or the model/route reconciliation below, into ordinary `model`/`route`/

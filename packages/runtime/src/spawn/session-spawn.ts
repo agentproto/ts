@@ -56,7 +56,7 @@ import { boundaryMeta, type AppBoundary } from "../apps/boundary.js"
 import { type DeviceProbeResult, type InferenceBindingRequest } from "../inference-binding.js"
 
 // Extracted modules, re-exported so existing importers keep working.
-export { validateAccessProfileEligibility, adapterNotResolvedRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
+export { validateAccessProfileEligibility, adapterNotResolvedRefusal, removedHarnessRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
 export type { AccessProfileAuthResult, AccessProfileAuthError, AccessProfileEligibilityInput, AccessProfileEligibilityOk, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 export { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, targetsDaemonGateway, targetsDaemonImportedPassthrough, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, slugifyMcpImportName, mountImports, importFiltersSkipReason, narrowImportMountRef, importMountsForToolFilters } from "./session-spawn/mcp-mounts.js"
 export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
