@@ -13,6 +13,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
+import { countDelegateRefusal } from "./delegate-refusals.js"
 import type { ApprovalsEngine } from "./engine.js"
 export { configDelegationResolver } from "./delegation-config.js"
 import { ApprovalDelegateError, ApprovalError, type DelegateCaller } from "./types.js"
@@ -23,6 +24,9 @@ export interface RegisterDelegatedDecideOptions {
   engine?: ApprovalsEngine
   /** The calling session, from the trusted `callerSessionId` of this connection. */
   callerSessionId?: string
+  /** The session a valid session token on this request was minted for. The
+   *  caller is proven only when it equals `callerSessionId` (as `sudo` does). */
+  credentialSessionId?: string
   /** The identity the daemon recorded for a session (its operator ref, model). */
   callerOf: (sessionId: string) => DelegateCaller | undefined
 }
@@ -56,6 +60,7 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
       "Accepted only when the request's approver is `agent` or `any`, your launch operator matches a " +
       "`approval:decide` grant that covers the request's target, and the request is still pending. " +
       "An approve is signed as `agent:<operator>`; the answer is never mistaken for a human decision. " +
+      "Your session token must prove who you are, and you can never decide a request your own session, or a session of your own operator, opened. " +
       "Refusals carry a stable code: `not_delegated`, `human_only`, `not_pending`.",
     {
       id: z.string().min(1).describe("The approval id."),
@@ -64,6 +69,13 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
     },
     async input => {
       if (!opts.engine) return result({ error: "approvals engine not available" }, true)
+      // AIP-7 admissible identities: the caller must be proven by its own
+      // session token. A declared id (or a token minted for another session)
+      // decides nothing.
+      if (!opts.callerSessionId || opts.credentialSessionId !== opts.callerSessionId) {
+        countDelegateRefusal("not_delegated_unproven")
+        return result({ error: "not_delegated", message: "the caller is not proven by its own session token" }, true)
+      }
       const caller: DelegateCaller = {
         ...(opts.callerSessionId ? { sessionId: opts.callerSessionId, ...opts.callerOf(opts.callerSessionId) } : {}),
       }
@@ -71,6 +83,7 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
         const record = await opts.engine.decideByDelegate(input.id, caller, input.verdict, input.reason)
         return result({ id: record.id, status: record.status, decision: record.decision })
       } catch (err) {
+        if (err instanceof ApprovalDelegateError) countDelegateRefusal(err.code)
         if (err instanceof ApprovalDelegateError) return result({ error: err.code, message: err.message }, true)
         if (err instanceof ApprovalError) return result({ error: err.code, message: err.message }, true)
         return result({ error: err instanceof Error ? err.message : String(err) }, true)

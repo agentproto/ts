@@ -166,10 +166,13 @@ export function createApprovalDeliveryHost(opts: CreateApprovalDeliveryHostOptio
       const reached: string[] = []
       for (const desc of opts.sessions.list()) {
         if (desc.alive !== true) continue
+        // The requester never receives its own request to decide.
+        if (desc.id === record.originSessionId) continue
         const caller = delegateCallerOfSession(desc.id, desc)
         if (caller?.operator === undefined) continue
+        if (record.originOperator !== undefined && caller.operator === record.originOperator) continue
         if (record.approverOperator !== undefined &&
-          (caller.operator !== record.approverOperator || desc.id === record.originSessionId)) continue
+          caller.operator !== record.approverOperator) continue
         let grant: DelegationGrant | undefined
         try {
           grant = await opts.resolveDelegation(caller.operator, target)

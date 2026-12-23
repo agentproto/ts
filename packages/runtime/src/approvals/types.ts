@@ -121,6 +121,11 @@ export interface ApprovalRecord {
    *  informational: `requestedBy` alone decides who may consume or cancel.
    *  Absent when no session is involved, and on every older record. */
   originSessionId?: string
+  /** The launch operator of `originSessionId` when the request was made, as
+   *  the daemon attested it. A delegate with this same operator is refused
+   *  (`not_delegated`): a successor of the requester must not decide for it.
+   *  Absent when the session carried none, and on every older record. */
+  originOperator?: string
   /** What the daemon knew about `originSessionId` when the request was
    *  made (its lineage, the workflow or cron it runs for), resolved from the
    *  sessions registry and frozen. Never taken from a caller. Absent when
