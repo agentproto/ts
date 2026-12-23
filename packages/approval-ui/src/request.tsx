@@ -16,9 +16,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 
-import { ApprovalPreview } from "./preview-view.js"
+import { COMPACT, describePreview, FULL } from "./preview-model.js"
+import { PreviewDetails } from "./preview-view.js"
 import { label, type Labels, type LabelKey } from "./labels.js"
 import { Facts, OriginBadge, SafeText, TypeBadge, When } from "./parts.js"
+import { cleanText } from "./text.js"
 import type { ApprovalDecision, ApprovalExtraAction, ApprovalItem, DecideResult } from "./types.js"
 
 export interface ApprovalRequestProps {
@@ -75,6 +77,7 @@ export function ApprovalRequest({
   extraActions,
   headingLevel,
 }: ApprovalRequestProps) {
+  const full = variant === "page"
   const uid = useId()
   const titleId = `${uid}-title`
   const [phase, setPhase] = useState<Phase>({ kind: "idle" })
@@ -82,6 +85,9 @@ export function ApprovalRequest({
   const lock = useRef(false)
   const alive = useRef(true)
   const decidedFor = useRef(approval.id)
+  // Bumped when the component is reused for another request: an answer still in flight
+  // for the earlier one is then ignored, whatever it says.
+  const generation = useRef(0)
 
   useEffect(() => {
     alive.current = true
@@ -93,19 +99,17 @@ export function ApprovalRequest({
   // Another request in the same place: nothing carries over.
   if (decidedFor.current !== approval.id) {
     decidedFor.current = approval.id
+    generation.current += 1
     lock.current = false
     if (phase.kind !== "idle") setPhase({ kind: "idle" })
   }
-
-  const finish = useCallback((next: Phase, keepLock: boolean) => {
-    if (!keepLock) lock.current = false
-    if (alive.current) setPhase(next)
-  }, [])
 
   const run = useCallback(
     async (work: () => Promise<DecideResult | void>) => {
       if (lock.current) return
       lock.current = true
+      const mine = generation.current
+      const current = () => alive.current && generation.current === mine
       setPhase({ kind: "sending" })
       let result: DecideResult | void
       try {
@@ -113,12 +117,20 @@ export function ApprovalRequest({
       } catch {
         result = { ok: false, reason: "retry" }
       }
-      if (result === undefined || result.ok) {
-        finish(result === undefined ? { kind: "idle" } : { kind: "sent" }, result !== undefined)
+      // Another request is on screen now: this answer is not about it.
+      if (!current()) return
+      if (result === undefined) {
+        lock.current = false
+        setPhase({ kind: "idle" })
+        return
+      }
+      if (result.ok) {
+        setPhase({ kind: "sent" })
         return
       }
       const failure = Object.hasOwn(FAILURE, result.reason) ? FAILURE[result.reason] : FAILURE.retry
-      finish({ kind: "error", message: failure.message, locked: failure.locked }, failure.locked)
+      if (!failure.locked) lock.current = false
+      setPhase({ kind: "error", message: failure.message, locked: failure.locked })
       if (result.reason === "elsewhere" && onRefresh) {
         try {
           await onRefresh()
@@ -127,7 +139,7 @@ export function ApprovalRequest({
         }
       }
     },
-    [finish, onRefresh],
+    [onRefresh],
   )
 
   const decide = (decision: ApprovalDecision) => {
@@ -135,9 +147,13 @@ export function ApprovalRequest({
     void run(() => onDecide(approval, decision))
   }
 
+  // A card with a page to go to shows a bounded preview; without one it shows everything it can.
+  const compact = !full && onOpen !== undefined
+  const model = describePreview(approval.preview, approval.title, compact ? COMPACT : FULL)
+  // Nobody approves what they have not read: a compact card with anything left out offers no Approve.
+  const canApprove = !compact || model.complete
   const pending = approval.state === "pending"
   const busy = phase.kind === "sending" || phase.kind === "sent" || (phase.kind === "error" && phase.locked)
-  const full = variant === "page"
   const level = headingLevel ?? (full ? 1 : 3)
   const title = approval.title.trim() !== "" ? approval.title : approval.id
   const hasControls = pending && (onDecide !== undefined || (extraActions?.length ?? 0) > 0)
@@ -162,7 +178,7 @@ export function ApprovalRequest({
     >
       <header className="apui-header">
         <Heading level={level} id={titleId}>
-          <SafeText value={title} max={full ? 300 : 160} />
+          <SafeText value={title} max={full ? 300 : 160} labels={labels} />
         </Heading>
         <div className="apui-badges">
           <TypeBadge category={approval.category} verified={approval.categoryVerified} labels={labels} />
@@ -170,14 +186,9 @@ export function ApprovalRequest({
         </div>
       </header>
 
-      <ApprovalPreview
-        preview={approval.preview}
-        fallbackSummary={approval.title}
-        mode={full ? "full" : "compact"}
-        labels={labels}
-      />
-
       <Facts approval={approval} labels={labels} />
+
+      <PreviewDetails model={model} mode={compact ? "compact" : "full"} labels={labels} />
 
       {full && (approval.requestedAt || approval.expiresAt) ? (
         <dl className="apui-facts apui-times">
@@ -214,12 +225,20 @@ export function ApprovalRequest({
         </p>
       ) : null}
 
+      {hasControls && onDecide && !canApprove ? (
+        <p className="apui-note" data-slot="approve-on-page">
+          {label(labels, "preview.approveOnPage")}
+        </p>
+      ) : null}
+
       <div className="apui-actions" role="group" aria-label={label(labels, "decision.group")} hidden={!hasControls && !onOpen && !(full && onClose)}>
         {hasControls && onDecide ? (
           <>
-            <button type="button" className="apui-button apui-primary" disabled={busy} onClick={() => decide("approve")}>
-              {label(labels, "action.approve")}
-            </button>
+            {canApprove ? (
+              <button type="button" className="apui-button apui-primary" disabled={busy} onClick={() => decide("approve")}>
+                {label(labels, "action.approve")}
+              </button>
+            ) : null}
             <button type="button" className="apui-button" disabled={busy} onClick={() => decide("deny")}>
               {label(labels, "action.deny")}
             </button>
@@ -234,14 +253,14 @@ export function ApprovalRequest({
                 disabled={busy}
                 onClick={() => void run(async () => (await action.run(approval), undefined))}
               >
-                <SafeText value={action.label} max={80} />
+                <SafeText value={action.label} max={80} labels={labels} />
               </button>
             ))
           : null}
         {!full && onOpen ? (
           <button type="button" className="apui-button apui-quiet" onClick={() => onOpen(approval)}>
             {label(labels, "action.view")}
-            <span className="apui-visually-hidden">: {title}</span>
+            <span className="apui-visually-hidden">: {cleanText(title, 160)}</span>
           </button>
         ) : null}
         {full && onClose ? (

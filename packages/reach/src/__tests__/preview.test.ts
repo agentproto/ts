@@ -82,3 +82,15 @@ describe("reachContentFromPreview section body alias", () => {
     ])
   })
 })
+
+describe("the browser-safe entry", () => {
+  it("preview.ts imports types only, and no node: module", async () => {
+    const { readFileSync } = await import("node:fs")
+    const { join } = await import("node:path")
+    const source = readFileSync(join(__dirname, "..", "preview.ts"), "utf8")
+    const imports = source.match(/^import .*$/gm) ?? []
+    expect(imports.length).toBeGreaterThan(0)
+    for (const line of imports) expect(line.startsWith("import type ")).toBe(true)
+    expect(source).not.toMatch(/node:/)
+  })
+})

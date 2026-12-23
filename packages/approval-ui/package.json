@@ -49,6 +49,9 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "dependencies": {
+    "@agentproto/reach": "workspace:*"
+  },
   "peerDependencies": {
     "react": ">=18.0.0"
   },

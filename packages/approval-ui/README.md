@@ -44,6 +44,13 @@ English by default. Pass `labels` (a partial table keyed like `DEFAULT_LABELS`) 
 
 `styles.css` reads CSS variables and falls back to the `@agentproto/app-shell` tokens (`--color-*`, `--space-*`, `--rounded-*`), then to a built-in palette. Light by default, dark with `prefers-color-scheme` or `data-mode="dark"` on an ancestor. Override any `--apui-*` variable to restyle. Laid out to read at 320 px.
 
+## What a card shows, and what it withholds
+
+- The facts the daemon states (what, who asked, who can stop it, why, state) come first. What the requester wrote (summary, sections, links, files) sits below, in its own region, "Details from the request", so a section titled "Control" cannot pass for the daemon's control.
+- A card with an `onOpen` shows a bounded preview and counts what it leaves out (sections, shortened texts, links, files, keys the convention does not read). When anything is left out it offers Deny and View but **no Approve**: Approve is offered on the full page. A card with no `onOpen` shows everything it can and keeps Approve.
+- A shortened text says so in words ("(shortened)").
+- The origin filter has an "Unverified origin" option that lists only the requests without a verified origin. Any other filter keeps them on the list.
+
 ## `@agentproto/reach`
 
-The preview is read with the same convention as `reachContentFromPreview`, re-implemented here because that package cannot be loaded in a browser as it is (its entry file imports `node:fs/promises` and ships as one bundle).
+The preview is parsed by `@agentproto/reach/preview`, the browser-safe sub-path of the one parser every channel uses. This package then applies its own, stricter display rules (https links with no credentials, bounded text).

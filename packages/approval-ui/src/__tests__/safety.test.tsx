@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { ApprovalCard, ApprovalPage, cleanText, readPreview, safeHttpsUrl, stripHidden } from "../index.js"
+import { ApprovalCard, ApprovalPage, cleanText, describePreview, FULL, safeHttpsUrl, stripHidden } from "../index.js"
 import { item } from "./fixtures.js"
 
 afterEach(cleanup)
@@ -143,14 +143,17 @@ describe("the package holds no secret and reaches nothing", () => {
   })
 })
 
-describe("readPreview drops what it cannot show", () => {
-  it("keeps https links and bare names only", () => {
-    const p = readPreview(
-      { summary: " ", links: [{ label: "x", url: "http://a" }], attachments: ["a.pdf", "../x", { name: "b.txt" }, "a.pdf", 3] },
+describe("describePreview drops what it cannot show, and counts it", () => {
+  it("keeps https links and bare names only, and says what it refused", () => {
+    const m = describePreview(
+      { summary: " ", links: [{ label: "x", url: "http://a" }], attachments: ["a.pdf", "../x", { name: "b.txt" }, 3] },
       "fallback",
+      FULL,
     )
-    expect(p.summary).toBe("fallback")
-    expect(p.links).toEqual([])
-    expect(p.attachments).toEqual(["a.pdf", "b.txt"])
+    expect(m.summary).toBeUndefined() // the fallback is the title
+    expect(m.links).toEqual([])
+    expect(m.files).toEqual(["a.pdf", "b.txt"])
+    expect(m.leftOut).toMatchObject({ links: 1, files: 2 })
+    expect(m.complete).toBe(false)
   })
 })

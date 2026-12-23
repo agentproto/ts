@@ -243,3 +243,55 @@ describe("keyboard", () => {
     expect(css).not.toMatch(/outline:\s*none/)
   })
 })
+
+describe("an answer that lands late belongs to the request it was sent for", () => {
+  const settle = {
+    ok: { ok: true } as DecideResult,
+    retry: { ok: false, reason: "retry" } as DecideResult,
+    elsewhere: { ok: false, reason: "elsewhere" } as DecideResult,
+    forbidden: { ok: false, reason: "forbidden" } as DecideResult,
+  }
+  it.each(Object.entries(settle))("A's %s result leaves B idle and decidable", async (_name, result) => {
+    const d = deferred()
+    const onRefresh = vi.fn()
+    const onDecide = vi.fn((a: ApprovalItem, _d: ApprovalDecision) => (a.id === "A" ? d.promise : Promise.resolve<DecideResult>({ ok: true })))
+    const { rerender } = render(<ApprovalCard approval={item({ id: "A" })} onDecide={onDecide} onRefresh={onRefresh} />)
+    fireEvent.click(screen.getByRole("button", { name: "Approve once" }))
+    rerender(<ApprovalCard approval={item({ id: "B", title: "Request B" })} onDecide={onDecide} onRefresh={onRefresh} />)
+    // B starts clean.
+    expect((screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement).disabled).toBe(false)
+    d.resolve(result)
+    await flush()
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.queryByText("Your answer was sent.")).toBeNull()
+    expect(onRefresh).not.toHaveBeenCalled()
+    const approve = screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement
+    expect(approve.disabled).toBe(false)
+    fireEvent.click(approve)
+    await flush()
+    expect(onDecide).toHaveBeenCalledTimes(2)
+    expect(onDecide.mock.calls[1]![0].id).toBe("B")
+  })
+
+  it("A's late result does not unlock a decision already running on B", async () => {
+    const a = deferred()
+    const b = deferred()
+    const onDecide = vi.fn((x: ApprovalItem, _d: ApprovalDecision) => (x.id === "A" ? a.promise : b.promise))
+    const { rerender } = render(<ApprovalCard approval={item({ id: "A" })} onDecide={onDecide} />)
+    fireEvent.click(screen.getByRole("button", { name: "Approve once" }))
+    rerender(<ApprovalCard approval={item({ id: "B" })} onDecide={onDecide} />)
+    fireEvent.click(screen.getByRole("button", { name: "Approve once" }))
+    a.resolve({ ok: false, reason: "retry" })
+    await flush()
+    // B is still in flight: still locked, still announced.
+    expect((screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole("status").textContent).toContain("Sending")
+    act(() => {
+      screen.getByRole("button", { name: "Deny" }).click()
+    })
+    expect(onDecide).toHaveBeenCalledTimes(2)
+    b.resolve({ ok: true })
+    await flush()
+    expect(screen.getByText("Your answer was sent.")).toBeTruthy()
+  })
+})

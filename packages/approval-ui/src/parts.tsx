@@ -7,16 +7,32 @@
 import type { ReactNode } from "react"
 
 import { fill, label, labelOfValue, type Labels } from "./labels.js"
-import { cleanText, clip, stripHidden } from "./text.js"
-import type { ApprovalItem } from "./types.js"
+import { cleanBlock, cleanLine, cleanText } from "./text.js"
+import type { ApprovalItem, ApprovalRequester } from "./types.js"
 
-/** Requester text, rendered as text only. `dir="auto"` isolates its direction from the page. */
-export function SafeText({ value, max, multiline = false }: { value: string; max: number; multiline?: boolean }) {
-  const text = multiline ? clip(stripHidden(value).trim(), max).text : cleanText(value, max)
+/**
+ * Requester text, rendered as text only. `dir="auto"` isolates its direction from the page.
+ * A text that was cut says so in words, never only with an ellipsis.
+ */
+export function SafeText({
+  value,
+  max,
+  multiline = false,
+  labels,
+}: {
+  value: string
+  max: number
+  multiline?: boolean
+  labels?: Labels
+}) {
+  const { text, cut } = multiline ? cleanBlock(value, max) : cleanLine(value, max)
   return (
-    <span dir="auto" className={multiline ? "apui-text apui-multiline" : "apui-text"}>
-      {text}
-    </span>
+    <>
+      <span dir="auto" className={multiline ? "apui-text apui-multiline" : "apui-text"}>
+        {text}
+      </span>
+      {cut ? <span className="apui-muted"> {label(labels, "preview.shortened")}</span> : null}
+    </>
   )
 }
 
@@ -97,7 +113,34 @@ export function Fact({ name, children }: { name: string; children: ReactNode }) 
   )
 }
 
-/** The four facts, never merged: subject, control, reason, state. Each reads `unknown` when the daemon did not say. */
+/**
+ * Who asked, from what the daemon recorded: a session (with its agent label and
+ * its operator when the daemon proved it), the local operator, or unknown. A
+ * session the sender only named is shown as that, never as an identity.
+ */
+export function Requester({ approval, labels }: { approval: ApprovalItem; labels?: Labels }) {
+  const by: ApprovalRequester | undefined = approval.requester
+  const parts: string[] = []
+  if (by?.kind === "session") {
+    parts.push(fill(label(labels, "requester.session"), { id: cleanText(by.sessionId, 80) }))
+    if (by.agentId) parts.push(fill(label(labels, "requester.agent"), { id: cleanText(by.agentId, 80) }))
+    parts.push(
+      by.operator
+        ? fill(label(labels, "requester.operator"), { id: cleanText(by.operator, 80) })
+        : label(labels, "requester.operatorUnknown"),
+    )
+  } else if (by?.kind === "operator") {
+    parts.push(label(labels, "requester.local"))
+  } else if (!approval.forSession) {
+    parts.push(label(labels, "unknown"))
+  }
+  if (approval.forSession) {
+    parts.push(fill(label(labels, "requester.forSession"), { id: cleanText(approval.forSession, 80) }))
+  }
+  return <span dir="auto" className="apui-text">{parts.join(" · ")}</span>
+}
+
+/** The facts, never merged: subject, who asked, control, reason, state. Each reads `unknown` when the daemon did not say. */
 export function Facts({ approval, labels }: { approval: ApprovalItem; labels?: Labels }) {
   const control = labelOfValue(labels, "control", approval.control)
   const reason = labelOfValue(labels, "reason", approval.reason)
@@ -105,10 +148,13 @@ export function Facts({ approval, labels }: { approval: ApprovalItem; labels?: L
     <dl className="apui-facts" data-slot="facts">
       <Fact name={label(labels, "fact.subject")}>
         {approval.target !== undefined && approval.target !== "" ? (
-          <SafeText value={approval.target} max={200} />
+          <SafeText value={approval.target} max={200} labels={labels} />
         ) : (
           label(labels, "unknown")
         )}
+      </Fact>
+      <Fact name={label(labels, "fact.requester")}>
+        <Requester approval={approval} labels={labels} />
       </Fact>
       <Fact name={label(labels, "fact.control")}>{control.text}</Fact>
       <Fact name={label(labels, "fact.reason")}>{reason.text}</Fact>

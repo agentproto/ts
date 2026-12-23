@@ -1,0 +1,120 @@
+/**
+ * What the reader sees of a preview, and what is left out.
+ *
+ * The preview is parsed by `@agentproto/reach/preview` (the one parser every
+ * channel uses). This file only bounds it for display and keeps count of what
+ * the screen does not show: a section, a cut text, a link that was refused or
+ * not listed, a file, a key the convention does not name. When anything is left
+ * out, a compact card must not offer "Approve": the person has not read it all.
+ */
+
+import { reachContentFromPreview } from "@agentproto/reach/preview"
+
+import { cleanBlock, cleanLine, safeHttpsUrl } from "./text.js"
+
+export interface ShownSection {
+  title: string
+  text: string
+  titleCut: boolean
+  textCut: boolean
+}
+export interface ShownLink {
+  label: string
+  host: string
+  href: string
+}
+
+export interface LeftOut {
+  /** Sections not listed or refused by the parser. */
+  sections: number
+  /** Texts cut to fit (summary, section titles and texts). */
+  cuts: number
+  /** Links refused by the parser or by the https rule, or not listed. */
+  links: number
+  /** Files not listed or refused by the parser. */
+  files: number
+  /** Keys of the preview the convention does not read. */
+  other: number
+}
+
+export interface PreviewModel {
+  /** The summary, unless it is the title said again. */
+  summary?: { text: string; cut: boolean }
+  sections: ShownSection[]
+  links: ShownLink[]
+  files: string[]
+  leftOut: LeftOut
+  /** True when nothing is left out. */
+  complete: boolean
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+const KNOWN_KEYS = ["summary", "sections", "links", "attachments"]
+
+export interface Bounds {
+  summary: number
+  sections: number
+  sectionTitle: number
+  sectionText: number
+  links: number
+  files: number
+  /** Whether links and file names are listed at all. */
+  listExtras: boolean
+}
+
+/** The compact card: a few lines, sections bounded, links and files only counted. */
+export const COMPACT: Bounds = { summary: 280, sections: 6, sectionTitle: 80, sectionText: 240, links: 0, files: 0, listExtras: false }
+/** The full page (and a card with no page to go to): everything within generous bounds. */
+export const FULL: Bounds = { summary: 1200, sections: 100, sectionTitle: 120, sectionText: 4000, links: 20, files: 20, listExtras: true }
+
+export function describePreview(preview: unknown, title: string, bounds: Bounds): PreviewModel {
+  const raw = isRecord(preview) ? preview : {}
+  const content = reachContentFromPreview(preview, title)
+  const leftOut: LeftOut = { sections: 0, cuts: 0, links: 0, files: 0, other: 0 }
+
+  const rawCount = (key: string): number => (Array.isArray(raw[key]) ? (raw[key] as unknown[]).length : 0)
+
+  // The summary: not repeated when it is the title said again.
+  const summaryLine = cleanLine(content.summary, bounds.summary)
+  const titleLine = cleanLine(title, 10_000).text
+  const summary =
+    summaryLine.text === "" || cleanLine(content.summary, 10_000).text === titleLine
+      ? undefined
+      : { text: summaryLine.text, cut: summaryLine.cut }
+  if (summary?.cut) leftOut.cuts += 1
+
+  const sections: ShownSection[] = []
+  const parsedSections = content.sections ?? []
+  for (const s of parsedSections.slice(0, bounds.sections)) {
+    const t = cleanLine(s.title, bounds.sectionTitle)
+    const x = cleanBlock(s.text, bounds.sectionText)
+    sections.push({ title: t.text, text: x.text, titleCut: t.cut, textCut: x.cut })
+    if (t.cut) leftOut.cuts += 1
+    if (x.cut) leftOut.cuts += 1
+  }
+  leftOut.sections = rawCount("sections") - sections.length
+
+  const links: ShownLink[] = []
+  const parsedLinks = content.links ?? []
+  const usable = parsedLinks.flatMap(l => {
+    const url = safeHttpsUrl(l.url)
+    return url ? [{ label: l.label, url }] : []
+  })
+  for (const l of usable.slice(0, bounds.listExtras ? bounds.links : 0)) {
+    links.push({ label: cleanLine(l.label, bounds.sectionTitle).text, host: l.url.hostname, href: l.url.href })
+  }
+  // Refused by the parser or by the https rule, or simply not listed.
+  leftOut.links = rawCount("links") - links.length
+
+  const parsedFiles = (content.attachments ?? []).map(a => a.name)
+  const files = bounds.listExtras ? parsedFiles.slice(0, bounds.files).map(n => cleanLine(n, 120).text) : []
+  leftOut.files = rawCount("attachments") - files.length
+
+  leftOut.other = Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
+
+  const complete = Object.values(leftOut).every(n => n === 0)
+  return { ...(summary ? { summary } : {}), sections, links, files, leftOut, complete }
+}
+
+/** How many things are left out, in all. */
+export const leftOutTotal = (l: LeftOut): number => l.sections + l.cuts + l.links + l.files + l.other

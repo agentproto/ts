@@ -10,14 +10,19 @@ import { cleanText } from "./text.js"
 export const DEFAULT_LABELS = {
   // The facts, kept apart on screen.
   "fact.subject": "What",
+  "fact.requester": "Asked by",
   "fact.control": "Who can stop it",
   "fact.reason": "Why",
   "fact.state": "State",
-  "fact.origin": "Comes from",
-  "fact.type": "Type",
-  "fact.requested": "Asked",
+  "fact.requested": "Requested",
   "fact.expires": "Expires",
   unknown: "unknown",
+  "requester.session": "Session {id}",
+  "requester.agent": "agent {id}",
+  "requester.operator": "operator {id}",
+  "requester.operatorUnknown": "operator not identified",
+  "requester.local": "The operator (local request)",
+  "requester.forSession": "for session {id}, as named by the sender (not verified)",
   "origin.unverified": "Unverified origin",
   "origin.verified": "Verified origin",
   "origin.none": "No origin given",
@@ -82,8 +87,6 @@ export const DEFAULT_LABELS = {
   "action.deny": "Deny",
   "action.view": "View",
   "action.close": "Close",
-  "action.retry": "Try again",
-  "action.refresh": "Refresh",
   "decision.sending": "Sending your answer...",
   "decision.sent": "Your answer was sent.",
   "decision.forbidden": "You cannot decide this request.",
@@ -95,6 +98,15 @@ export const DEFAULT_LABELS = {
   // Preview.
   "preview.empty": "No details were given.",
   "preview.shortened": "(shortened)",
+  "preview.region": "Details from the request",
+  "preview.leftOut": "Not shown here: {parts}. Open View to read everything.",
+  "preview.leftOutPage": "Not shown on this page: {parts}.",
+  "preview.approveOnPage": "Approve is offered on the full page.",
+  "preview.left.sections": "sections",
+  "preview.left.cuts": "shortened texts",
+  "preview.left.links": "links",
+  "preview.left.files": "files",
+  "preview.left.other": "other details",
   "preview.links": "Links",
   "preview.opensNewTab": "opens in a new tab",
 
@@ -110,8 +122,6 @@ export const DEFAULT_LABELS = {
   "list.unverifiedOrigin": "Unverified origin",
 
   // Page.
-  "page.title": "Request",
-  "page.technical": "Details",
 } as const
 
 export type LabelKey = keyof typeof DEFAULT_LABELS

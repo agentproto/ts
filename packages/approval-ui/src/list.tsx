@@ -7,7 +7,7 @@
 
 import { useId, useState } from "react"
 
-import { filterApprovals, filterOptions, hasVerifiedOrigin } from "./filter.js"
+import { filterApprovals, filterOptions, hasVerifiedOrigin, ORIGIN_UNVERIFIED } from "./filter.js"
 import { fill, label, labelOfValue, type Labels } from "./labels.js"
 import { SafeText } from "./parts.js"
 import { ApprovalRequest, type ApprovalRequestProps } from "./request.js"
@@ -51,7 +51,9 @@ export function ApprovalList({
 
   const options = filterOptions(approvals)
   const shown = filterApprovals(approvals, current)
-  const active = (current.origin ?? "") !== "" || (current.category ?? "") !== ""
+  const onlyUnverified = current.origin === ORIGIN_UNVERIFIED
+  // Under a verified filter the unverified requests stay on the list, and the list says so.
+  const active = !onlyUnverified && ((current.origin ?? "") !== "" || (current.category ?? "") !== "")
   const kept = active ? shown.filter(a => !hasVerifiedOrigin(a)).length : 0
   const Title = `h${headingLevel}` as "h1" | "h2" | "h3"
   const cardLevel = Math.min(4, headingLevel + 1) as 2 | 3 | 4
@@ -70,6 +72,7 @@ export function ApprovalList({
           onChange={e => set({ ...current, origin: e.target.value === "" ? undefined : e.target.value })}
         >
           <option value="">{label(labels, "list.all")}</option>
+          <option value={ORIGIN_UNVERIFIED}>{label(labels, "list.unverifiedOrigin")}</option>
           {options.origins.map(key => (
             <option key={key} value={key}>
               {originText(key, labels)}
@@ -105,7 +108,7 @@ export function ApprovalList({
               <ApprovalRequest approval={item} variant="card" labels={labels} headingLevel={cardLevel} {...request} />
               {active && !hasVerifiedOrigin(item) ? (
                 <p className="apui-note">
-                  <SafeText value={label(labels, "origin.unverifiedNote")} max={200} />
+                  <SafeText value={label(labels, "origin.unverifiedNote")} max={200} labels={labels} />
                 </p>
               ) : null}
             </li>

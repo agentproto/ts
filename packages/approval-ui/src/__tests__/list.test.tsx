@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { ApprovalList, filterApprovals, filterOptions, readApproval, readApprovalList, type ApprovalItem } from "../index.js"
+import { ApprovalList, filterApprovals, filterOptions, ORIGIN_UNVERIFIED, readApproval, readApprovalList, type ApprovalItem } from "../index.js"
 import { CATEGORIES, item } from "./fixtures.js"
 
 afterEach(cleanup)
@@ -156,5 +156,50 @@ describe("the daemon's answer", () => {
   it("a malformed source is no source", () => {
     expect(readApproval({ ...record, view: { source: { type: 4, id: "x", verified: true } } })!.source).toBeUndefined()
     expect(readApproval({ ...record, view: { source: "forge" } })!.source).toBeUndefined()
+  })
+})
+
+describe("showing only the unverified requests", () => {
+  it("lists exactly the requests without a verified origin", () => {
+    expect(filterApprovals(all, { origin: ORIGIN_UNVERIFIED }).map(a => a.id)).toEqual(["d", "e"])
+    expect(filterApprovals(all, { origin: ORIGIN_UNVERIFIED, category: "code" }).map(a => a.id)).toEqual(["e"])
+    expect(filterApprovals(all, { origin: ORIGIN_UNVERIFIED, category: "secret" })).toEqual([])
+  })
+  it("a verified filter still keeps the unverified ones, as before", () => {
+    expect(filterApprovals(all, { origin: "app:mail" }).map(a => a.id)).toContain("d")
+  })
+  it("is an option of the origin select, after All", () => {
+    render(<ApprovalList approvals={all} />)
+    const options = within(screen.getByLabelText("Origin")).getAllByRole("option")
+    expect(options[0]!.textContent).toBe("All")
+    expect(options[1]!.textContent).toBe("Unverified origin")
+    fireEvent.change(screen.getByLabelText("Origin"), { target: { value: ORIGIN_UNVERIFIED } })
+    expect(titles()).toEqual(["Mystery", "Orphan"])
+    // Asked for by name: no "kept visible" note, no per-card note.
+    expect(document.body.textContent).not.toContain("kept visible")
+    expect(document.body.textContent).not.toContain("shown whatever the filters say")
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "code" } })
+    expect(titles()).toEqual(["Orphan"])
+  })
+})
+
+describe("who asked, read from the record", () => {
+  const base = { id: "r", title: "t", status: "pending", view: {} }
+  it("a session opened it: its agent label and its operator", () => {
+    const a = readApproval({ ...base, requestedBy: { sessionId: "sess_1", agentId: "forge" }, originOperator: "jeremy" })!
+    expect(a.requester).toEqual({ kind: "session", sessionId: "sess_1", agentId: "forge", operator: "jeremy" })
+  })
+  it("a declared operator is never an identity", () => {
+    const viaHttp = readApproval({ ...base, requestedBy: { operator: true }, originOperator: "someone", declaredOperator: "other", originSessionId: "sess_9" })!
+    expect(viaHttp.requester).toEqual({ kind: "operator" })
+    expect(viaHttp.forSession).toBe("sess_9")
+    const declared = readApproval({ ...base, requestedBy: { sessionId: "sess_1" }, declaredOperator: "other" })!
+    expect(declared.requester).toEqual({ kind: "session", sessionId: "sess_1" })
+    expect(JSON.stringify(viaHttp) + JSON.stringify(declared)).not.toMatch(/someone|other/)
+  })
+  it("nothing recorded reads as absent", () => {
+    expect(readApproval({ ...base })!.requester).toBeUndefined()
+    expect(readApproval({ ...base, requestedBy: "x" })!.requester).toBeUndefined()
+    expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toBeUndefined()
   })
 })

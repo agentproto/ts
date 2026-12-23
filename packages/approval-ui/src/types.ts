@@ -13,6 +13,15 @@ export interface ApprovalSourceView {
   verified: boolean
 }
 
+/**
+ * Who opened the request, as the daemon recorded it. `operator` is the launch
+ * operator of the requesting session only when the daemon proved it; an operator
+ * a sender merely named is never put here.
+ */
+export type ApprovalRequester =
+  | { kind: "session"; sessionId: string; agentId?: string; operator?: string }
+  | { kind: "operator" }
+
 /** One request, as the components need it. Every fact is optional: an absent one reads `unknown`. */
 export interface ApprovalItem {
   id: string
@@ -28,6 +37,10 @@ export interface ApprovalItem {
   reason?: string
   source?: ApprovalSourceView
   target?: string
+  /** Who asked. Absent reads `unknown`. */
+  requester?: ApprovalRequester
+  /** The session the request was asked for, as the sender named it (not an identity). */
+  forSession?: string
   /** The preview as the daemon wrote it (`summary`, `sections`, `links`). Read by {@link readPreview}. */
   preview?: unknown
   requestedAt?: string

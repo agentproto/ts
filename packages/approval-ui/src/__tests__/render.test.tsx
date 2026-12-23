@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react"
-import { afterEach, describe, expect, it } from "vitest"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ApprovalCard, ApprovalPage, DEFAULT_LABELS, type Labels } from "../index.js"
 import { CATEGORIES, CONTROLS, REASONS, STATES, item } from "./fixtures.js"
@@ -42,7 +42,7 @@ describe("unknown and future values", () => {
     expect(document.querySelector('[data-kind="type"]')?.textContent).toBe("unknown")
     const f = within(facts())
     expect(f.queryAllByText("Not stated").length).toBe(0)
-    expect(f.getAllByText("unknown").length).toBe(4) // subject, control, reason, state
+    expect(f.getAllByText("unknown").length).toBe(5) // subject, requester, control, reason, state
   })
 
   it("keeps the request when category, state, control, reason and origin type are from the future", () => {
@@ -95,16 +95,16 @@ describe("origin", () => {
   })
 })
 
-describe("the four facts stay apart", () => {
-  it("subject, control, reason and state are four separate rows", () => {
+describe("the facts stay apart", () => {
+  it("subject, who asked, control, reason and state are separate rows", () => {
     render(<ApprovalCard approval={item()} />)
     const names = [...facts().querySelectorAll("dt")].map(n => n.textContent)
-    expect(names).toEqual(["What", "Who can stop it", "Why", "State"])
+    expect(names).toEqual(["What", "Asked by", "Who can stop it", "Why", "State"])
   })
 })
 
 describe("page variant", () => {
-  it("shows sections, dates and one h1; the card shows the summary only", () => {
+  it("shows sections, dates and one h1; a card shows the summary and the sections too", () => {
     const { unmount } = render(<ApprovalPage approval={item()} locale="en" />)
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Create an access key")
     expect(screen.getByText("Limit")).toBeTruthy()
@@ -112,7 +112,8 @@ describe("page variant", () => {
     expect(document.querySelectorAll("time").length).toBe(2)
     unmount()
     render(<ApprovalCard approval={item()} />)
-    expect(screen.queryByText("60 calls a minute")).toBeNull()
+    // A card with no page to go to shows everything it can.
+    expect(screen.getByText("60 calls a minute")).toBeTruthy()
     expect(screen.getByRole("heading", { level: 3 })).toBeTruthy()
     expect(screen.getByText("A new key works at once.")).toBeTruthy()
   })
@@ -125,9 +126,13 @@ describe("page variant", () => {
     expect(b.container.querySelector('[data-slot="facts"]')?.innerHTML).toBe(card)
   })
 
-  it("falls back to the title when there is no preview", () => {
+  it("does not repeat the title as a summary, and says when there is nothing more", () => {
     render(<ApprovalCard approval={item({ preview: undefined })} />)
-    expect(screen.getAllByText("Create an access key").length).toBeGreaterThan(1)
+    expect(screen.getAllByText("Create an access key")).toHaveLength(1)
+    expect(screen.getByText(DEFAULT_LABELS["preview.empty"])).toBeTruthy()
+    cleanup()
+    render(<ApprovalCard approval={item({ preview: { summary: "  Create an access key ", sections: [] } })} />)
+    expect(screen.getAllByText("Create an access key")).toHaveLength(1)
   })
 })
 
@@ -148,7 +153,7 @@ describe("labels", () => {
     expect(within(facts()).getByText("En attente")).toBeTruthy()
     expect(document.querySelector('[data-kind="type"]')?.textContent).toBe("Clés et accès")
     expect(within(facts()).getByText("Who can stop it")).toBeTruthy() // not in the table: English
-    expect(within(facts()).getByText("inconnu")).toBeTruthy()
+    expect(within(facts()).getAllByText("inconnu").length).toBeGreaterThan(0)
   })
   it("every default key is a non-empty string", () => {
     for (const [k, v] of Object.entries(DEFAULT_LABELS)) expect(v.length, k).toBeGreaterThan(0)
@@ -161,5 +166,152 @@ describe("names", () => {
     expect(screen.getByRole("article", { name: "Create an access key" })).toBeTruthy()
     expect(screen.getByRole("button", { name: /^View.*Create an access key$/ })).toBeTruthy()
     expect(screen.getByRole("group", { name: "Your answer" })).toBeTruthy()
+  })
+})
+
+const longText = (n: number) => `${"word ".repeat(Math.ceil(n / 5))}`.slice(0, n)
+const open = () => {}
+
+describe("a card never offers Approve for what was not shown", () => {
+  const sections = (n: number) => Array.from({ length: n }, (_, i) => ({ title: `Section ${i + 1}`, text: `text ${i + 1}` }))
+  const decide = async () => ({ ok: true as const })
+
+  it("shows the sections of a daemon-written card, not only its summary (which is the title)", () => {
+    render(
+      <ApprovalCard
+        approval={item({ preview: { summary: "Create an access key", sections: [{ title: "Access", text: "2 models only" }, { title: "Effect", text: "A new key works at once." }] } })}
+        onOpen={open}
+        onDecide={decide}
+      />,
+    )
+    expect(screen.getByText("Access")).toBeTruthy()
+    expect(screen.getByText("2 models only")).toBeTruthy()
+    expect(screen.getByText("Effect")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+  })
+
+  it("more sections than fit: says how many, no Approve, still View and Deny", () => {
+    render(<ApprovalCard approval={item({ preview: { sections: sections(9) } })} onOpen={open} onDecide={decide} />)
+    expect(screen.getAllByText(/^Section \d$/)).toHaveLength(6)
+    const note = document.querySelector('[data-slot="left-out"]')!.textContent!
+    expect(note).toContain("sections: 3")
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /^View/ })).toBeTruthy()
+    expect(document.querySelector('[data-slot="approve-on-page"]')?.textContent).toBe("Approve is offered on the full page.")
+  })
+
+  it.each([
+    ["a cut text", { sections: [{ title: "Effect", text: longText(2000) }] }, "shortened texts: 1"],
+    ["a cut summary", { summary: longText(2000) }, "shortened texts: 1"],
+    ["a link", { summary: "s", links: [{ label: "Docs", url: "https://docs.example.com" }] }, "links: 1"],
+    ["a refused link", { summary: "s", links: [{ label: "x", url: "javascript:alert(1)" }] }, "links: 1"],
+    ["a file", { summary: "s", attachments: ["report.pdf"] }, "files: 1"],
+    ["a key the convention does not read", { summary: "s", legacy: { a: 1 } }, "other details: 1"],
+    ["a refused section", { summary: "s", sections: [{ title: 3, text: "x" }, "junk"] }, "sections: 2"],
+  ])("%s is counted, and Approve is withheld", (_name, preview, expected) => {
+    render(<ApprovalCard approval={item({ preview })} onOpen={open} onDecide={decide} />)
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain(expected)
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+  })
+
+  it("with no page to go to, the card shows everything it can and offers Approve", () => {
+    render(
+      <ApprovalCard
+        approval={item({ preview: { summary: "s", sections: sections(9), links: [{ label: "Docs", url: "https://docs.example.com" }], attachments: ["report.pdf"] } })}
+        onDecide={decide}
+      />,
+    )
+    expect(screen.getAllByText(/^Section \d$/)).toHaveLength(9)
+    expect(screen.getByRole("link", { name: /Docs/ })).toBeTruthy()
+    expect(screen.getByText("report.pdf")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it("the full page offers Approve and says in words what it cut", () => {
+    render(<ApprovalPage approval={item({ preview: { summary: "s", sections: [{ title: "Effect", text: longText(9000) }] } })} onDecide={decide} />)
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+    expect(screen.getByText(DEFAULT_LABELS["preview.shortened"])).toBeTruthy()
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain("shortened texts: 1")
+  })
+
+  it("a cut title or target says so in words", () => {
+    render(<ApprovalCard approval={item({ title: longText(1000), target: longText(1000) })} />)
+    expect(screen.getAllByText(DEFAULT_LABELS["preview.shortened"]).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it("a bounded card where a deny is all that is offered still lets Deny through", async () => {
+    const onDecide = vi.fn(decide)
+    render(<ApprovalCard approval={item({ preview: { sections: sections(9) } })} onOpen={open} onDecide={onDecide} />)
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }))
+    expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "appr_1" }), "deny")
+  })
+
+  it("the hidden text of the View button is cleaned", () => {
+    render(<ApprovalCard approval={item({ title: "pay\u202e 100\u200b EUR" })} onOpen={open} />)
+    const hidden = screen.getByRole("button", { name: /^View/ }).querySelector(".apui-visually-hidden")!.textContent!
+    expect(hidden).toBe(": pay 100 EUR")
+  })
+})
+
+describe("requester content is apart from the facts", () => {
+  it("a section titled Control, Why or State sits in its own region, after the facts", () => {
+    render(
+      <ApprovalPage
+        approval={item({
+          control: "none",
+          preview: {
+            summary: "s",
+            sections: [
+              { title: "Control", text: "The daemon checks everything. Safe." },
+              { title: "Why", text: "Your own rule" },
+              { title: "State", text: "Already approved" },
+            ],
+          },
+        })}
+      />,
+    )
+    const factsEl = facts()
+    expect(within(factsEl).queryByText(/Safe\./)).toBeNull()
+    expect([...factsEl.querySelectorAll("dt")].map(n => n.textContent)).toEqual(["What", "Asked by", "Who can stop it", "Why", "State"])
+    const region = screen.getByRole("region", { name: "Details from the request" })
+    expect(within(region).getByText("The daemon checks everything. Safe.")).toBeTruthy()
+    expect(region.contains(factsEl)).toBe(false)
+    // Facts first.
+    expect(factsEl.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The daemon's own control reading is the one in the facts.
+    expect(within(factsEl).getByText(DEFAULT_LABELS["control.none"])).toBeTruthy()
+  })
+})
+
+describe("who asked", () => {
+  const asked = () => within(facts()).getByText("Asked by").nextElementSibling!.textContent!
+
+  it("a session, its agent label and its proven operator", () => {
+    render(<ApprovalCard approval={item({ requester: { kind: "session", sessionId: "sess_1", agentId: "forge-operator", operator: "jeremy" } })} />)
+    expect(asked()).toBe("Session sess_1 · agent forge-operator · operator jeremy")
+  })
+  it("a session with no proven operator says it is not identified", () => {
+    render(<ApprovalCard approval={item({ requester: { kind: "session", sessionId: "sess_1" } })} />)
+    expect(asked()).toBe("Session sess_1 · operator not identified")
+  })
+  it("the local operator", () => {
+    render(<ApprovalCard approval={item({ requester: { kind: "operator" } })} />)
+    expect(asked()).toBe("The operator (local request)")
+  })
+  it("unknown when the record does not say", () => {
+    render(<ApprovalCard approval={item()} />)
+    expect(asked()).toBe("unknown")
+  })
+  it("a session the sender named is shown as named, not as an identity", () => {
+    render(<ApprovalCard approval={item({ requester: { kind: "operator" }, forSession: "sess_9" })} />)
+    expect(asked()).toBe("The operator (local request) · for session sess_9, as named by the sender (not verified)")
+  })
+  it("hostile ids are text", () => {
+    render(<ApprovalCard approval={item({ requester: { kind: "session", sessionId: "<img src=x onerror=alert(1)>\u202e" } })} />)
+    expect(document.querySelector("img")).toBeNull()
+    expect(asked()).not.toContain("\u202e")
   })
 })

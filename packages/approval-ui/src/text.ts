@@ -20,6 +20,16 @@ export function cleanText(text: string, max: number): string {
   return clip(one, max).text
 }
 
+/** One clean line, and whether it was cut. */
+export function cleanLine(text: string, max: number): { text: string; cut: boolean } {
+  return clip(stripHidden(text).replace(/\s+/g, " ").trim(), max)
+}
+
+/** A clean block (line breaks kept), and whether it was cut. */
+export function cleanBlock(text: string, max: number): { text: string; cut: boolean } {
+  return clip(stripHidden(text).trim(), max)
+}
+
 /** Cut to `max` characters (by code point) and say so. */
 export function clip(text: string, max: number): { text: string; cut: boolean } {
   const chars = Array.from(text)

@@ -6,7 +6,7 @@
  * not know.
  */
 
-import type { ApprovalItem, ApprovalSourceView } from "./types.js"
+import type { ApprovalItem, ApprovalRequester, ApprovalSourceView } from "./types.js"
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
@@ -17,6 +17,25 @@ function readSource(v: unknown): ApprovalSourceView | undefined {
   if (type === undefined || type === "") return undefined
   // Verified only when the daemon said so, as the boolean `true`: nothing is deduced.
   return { type, id: str(v.id) ?? "", verified: v.verified === true }
+}
+
+function readRequester(raw: Record<string, unknown>): ApprovalRequester | undefined {
+  const by = raw.requestedBy
+  if (!isRecord(by)) return undefined
+  const sessionId = str(by.sessionId)
+  if (sessionId !== undefined && sessionId !== "") {
+    const agentId = str(by.agentId)
+    // The operator counts only when a session opened the request: `declaredOperator`, and an
+    // `originOperator` on a request no session opened, are hints the sender gave, never an identity.
+    const operator = str(raw.originOperator)
+    return {
+      kind: "session",
+      sessionId,
+      ...(agentId ? { agentId } : {}),
+      ...(operator ? { operator } : {}),
+    }
+  }
+  return by.operator === true ? { kind: "operator" } : undefined
 }
 
 /** One record of `GET /approvals` or `GET /approvals/:id`, or `undefined` when it has no id. */
@@ -31,6 +50,8 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   const control = str(view.control)
   const reason = str(view.reason)
   const target = str(view.target) ?? str(raw.target)
+  const requester = readRequester(raw)
+  const forSession = str(raw.originSessionId)
   const requestedAt = str(raw.requestedAt)
   const expiresAt = str(raw.expiresAt)
   return {
@@ -44,6 +65,8 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
     ...(reason !== undefined ? { reason } : {}),
     ...(source ? { source } : {}),
     ...(target !== undefined ? { target } : {}),
+    ...(requester ? { requester } : {}),
+    ...(forSession ? { forSession } : {}),
     ...(raw.preview !== undefined ? { preview: raw.preview } : {}),
     ...(requestedAt !== undefined ? { requestedAt } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
