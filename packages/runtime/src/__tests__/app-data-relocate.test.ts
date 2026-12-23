@@ -522,8 +522,37 @@ describe("checkRelocationPaths bounds", () => {
     expect(check.message).toContain("first 2 listed")
   })
 
-  it("never throws on a missing target dir", async () => {
+  it("never throws on a missing target dir, and says it could not be read", async () => {
     const check = await checkRelocationPaths(join(root, "a"), join(root, "b"))
     expect(check.scannedFiles).toBe(0)
+    expect(check.cut).toContain("could not be read")
+  })
+
+  it("does not count the final newline of a JSONL file as a line", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "log.jsonl"), '{"a":1}\n{"a":2}\n', "utf8")
+    expect((await checkRelocationPaths(from, to, { maxLinesPerFile: 2 })).cut).toBeUndefined()
+    expect((await checkRelocationPaths(from, to, { maxLinesPerFile: 1 })).cut).toContain("first 1 lines")
+  })
+
+  it("counts a blank JSONL file as read and one with no valid line as skipped", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "blank.jsonl"), "\n", "utf8")
+    await writeFile(join(to, "broken.jsonl"), "not json\n", "utf8")
+    expect(await checkRelocationPaths(from, to)).toMatchObject({ scannedFiles: 1, skippedFiles: 1 })
+  })
+
+  it("says when values are nested too deep to be checked", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "deep.json"), "[".repeat(80) + "1" + "]".repeat(80), "utf8")
+    expect((await checkRelocationPaths(from, to)).cut).toContain("nested deeper")
+  })
+
+  it("normalizes an absolute value before deciding it points into the old dir", async () => {
+    const { from, to } = await tree(0)
+    const values = { leaves: `${from}/../elsewhere/x`, returns: `${root}/other/../from/x` }
+    await writeFile(join(to, "x.json"), JSON.stringify(values), "utf8")
+    const check = await checkRelocationPaths(from, to)
+    expect(check.warnings.map(w => w.field)).toEqual(["returns"])
   })
 })

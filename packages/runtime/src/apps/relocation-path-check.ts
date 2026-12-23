@@ -65,6 +65,7 @@ const DEFAULTS = {
   maxLinesPerFile: 5000,
 }
 const MAX_VALUE_LENGTH = 1024
+const MAX_DEPTH = 64
 
 class Cut extends Error {}
 
@@ -90,7 +91,10 @@ function isRelativeCandidate(value: string): boolean {
 
 function pointsIntoOld(value: string, fromDir: string): boolean {
   if (value.length > MAX_VALUE_LENGTH || /[\n\r\0]/.test(value)) return false
-  return value === fromDir || value.startsWith(fromDir.endsWith(sep) ? fromDir : fromDir + sep)
+  if (!isAbsolute(value)) return false
+  // Normalized first: `..` segments may leave the old dir, or come back to it.
+  const target = resolve(value)
+  return target === fromDir || target.startsWith(fromDir.endsWith(sep) ? fromDir : fromDir + sep)
 }
 
 /**
@@ -133,7 +137,10 @@ export async function checkRelocationPaths(
   }
 
   const walkValue = (rel: string, prefix: string, v: unknown, depth: number, budget: { n: number }, lead = "") => {
-    if (depth > 64) return
+    if (depth > MAX_DEPTH) {
+      cut ??= `${rel}: values nested deeper than ${MAX_DEPTH} levels were not checked`
+      return
+    }
     if (typeof v === "string") {
       if (++budget.n % 256 === 0) tick()
       visitString(rel, lead + (prefix === "" ? "(root)" : prefix), v)
@@ -162,7 +169,10 @@ export async function checkRelocationPaths(
     const budget = { n: 0 }
     if (rel.endsWith(".jsonl")) {
       const lines = text.split("\n")
+      // A final newline ends the last line, it does not start another one.
+      if (lines[lines.length - 1] === "") lines.pop()
       let parsed = 0
+      let invalid = 0
       for (let i = 0; i < lines.length && i < o.maxLinesPerFile; i++) {
         const line = lines[i]!.trim()
         if (line === "") continue
@@ -170,12 +180,14 @@ export async function checkRelocationPaths(
         try {
           v = JSON.parse(line)
         } catch {
+          invalid++
           continue
         }
         parsed++
         walkValue(rel, "", v, 0, budget, `line ${i + 1}: `)
       }
-      if (parsed === 0) result.skippedFiles++
+      // A blank file is a valid JSONL file with no record: read, not skipped.
+      if (parsed === 0 && invalid > 0) result.skippedFiles++
       else result.scannedFiles++
       if (lines.length > o.maxLinesPerFile) {
         cut ??= `${rel}: only the first ${o.maxLinesPerFile} lines were checked`
@@ -199,6 +211,7 @@ export async function checkRelocationPaths(
     try {
       entries = await readdir(dir, { withFileTypes: true })
     } catch {
+      cut ??= `${toPosix(relative(to, dir)) || "the data dir"}: the folder could not be read`
       return
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
