@@ -11,12 +11,12 @@
  */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
-import type { ApprovalHostFacts } from "../approvals/classification.js"
-import { requestHumanApproval } from "../approvals/human-approval.js"
+import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
 import { appTarget } from "../permissions/target-id.js"
+import { maskedPreview } from "../approvals/masked-preview.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
@@ -34,21 +34,11 @@ export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record
 export const defaultToolApprovalPolicy: ToolApprovalPolicy = () => "approve"
 type GateRecord = { id: string; status: ApprovalStatus }
 export interface AppToolApprovals {
-  request(input: { kind: string; target?: string; title: string; appId: string; facts?: ApprovalHostFacts; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
+  request(input: HumanApprovalRequest & { appId: string }, requester: ApprovalRequester): GateRecord
   wait(id: string, timeoutMs: number): Promise<GateRecord | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
 }
 
-const SENSITIVE = /secret|token|passw|authorization|api[-_]?key|credential|cookie|private[-_]?key|signature|bearer/i
-function preview(value: unknown, depth = 0): unknown {
-  if (value === null || typeof value === "number" || typeof value === "boolean") return value
-  if (typeof value === "string") return value.length > 500 ? `${value.slice(0, 500)}...` : value
-  if (value === undefined) return null
-  if (typeof value !== "object") return String(value)
-  if (depth >= 6) return "[nested]"
-  if (Array.isArray(value)) return value.slice(0, 50).map(v => preview(v, depth + 1))
-  return Object.fromEntries(Object.entries(value).slice(0, 50).map(([k, v]) => [k, SENSITIVE.test(k) ? "[redacted]" : preview(v, depth + 1)]))
-}
 
 /**
  * Register the action a bundled tool declares (its TOOL.md metadata) in the
@@ -138,7 +128,7 @@ export async function authorizeAppTool(
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
-  const argsPreview = preview(args)
+  const argsPreview = maskedPreview(args)
   const boundedPreview = JSON.stringify(argsPreview).length > 4000 ? "[preview too large]" : argsPreview
   // The wait loop is the shared one (`approvals/human-approval.ts`): this site
   // words its own exits and consumes the approval on its own terms.
@@ -155,6 +145,7 @@ export async function authorizeAppTool(
       reason: ask ? "unknown" : userMode === undefined ? "declared-default" : "shared-rule",
     },
     ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),
+    card: { tool: { name: tool.name, ...(tool.description ? { description: tool.description } : {}), ...(tool.metadata ? { metadata: tool.metadata } : {}) }, args: argsPreview },
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,
     expiresAt: new Date(deadline).toISOString(),

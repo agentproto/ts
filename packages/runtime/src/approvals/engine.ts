@@ -52,6 +52,7 @@ import {
   type ApprovalCategory,
   type ApprovalHostFacts,
 } from "./classification.js"
+import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
@@ -143,6 +144,9 @@ export interface ApprovalRequestInput {
   /** A category a network caller sent (`POST /approvals`). Kept only as a
    *  declaration: checked against the manifest of the app it names. */
   declaredCategory?: ApprovalCategory
+  /** Ask for the readable card: the engine writes `summary` and `sections` into the
+   *  preview from the tool's declaration and these real arguments. Daemon code only. */
+  card?: Pick<ReadableCardInput, "tool" | "args">
 }
 
 export interface ApprovalsEngineOptions {
@@ -604,12 +608,21 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       requester,
     })
 
+    const card = input.card && attested ? buildReadableCard({
+      title: input.title, category: classified.category, categoryVerified: classified.categoryVerified, requester,
+      ...(input.target !== undefined ? { target: input.target } : {}),
+      ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
+      ...(control ? { control } : {}),
+      ...(source ? { source } : {}),
+      ...input.card,
+    }) : undefined
+
     const record: ApprovalRecord = {
       id,
       kind: input.kind,
       ...(input.target !== undefined ? { target: input.target } : {}),
-      title: input.title,
-      preview: input.preview,
+      title: card?.title ?? input.title,
+      preview: card ? { ...(input.preview && typeof input.preview === "object" && !Array.isArray(input.preview) ? input.preview : {}), summary: card.summary, sections: card.sections } : input.preview,
       payloadHash,
       status: "pending",
       requestedBy: requester,

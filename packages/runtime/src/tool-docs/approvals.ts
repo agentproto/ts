@@ -20,6 +20,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
     "Call `approval_request` with the exact `payload` the action will run with; keep the returned `id`. Status is `pending`.",
     "Call `approval_wait` with that `id`. It blocks for a few seconds at most, then (when the host detaches it) returns a detached result and you are prompted with the final state as soon as the approval is approved, denied, expired or cancelled: do not loop on it, carry on with other work.",
     "On `approved`, call `approval_consume` with the same `id` and a byte-identical `payload`; run the action only if it succeeds.",
+    "A request an app tool or an imported tool raises carries a readable card (title, type, why, the arguments with labels, effect, who asked, control) that the daemon writes into `preview.summary` and `preview.sections`; an app tool shapes it with the `agentproto.approvalCard` metadata of its TOOL.md (`title`, `subject`, `effect`, and per argument `label`, `template`, `one`, `absent`, `hidden`), and a tool without it shows its arguments as `Label: value` lines, never as JSON. An app declares the category of its own requests, and which of them are a control, in the `approvals:` block of APP.md (`categories` by kind or target, `controls`).",
     "To replace a pending request, raise the new one, then call `approval_cancel` on the old `id` with `supersedeBy` set to the new `id`.",
   ],
   cliCommands: [

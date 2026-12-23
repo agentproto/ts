@@ -64,6 +64,7 @@
 import type { ActionGate } from "./action-gate.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
+import { maskedPreview } from "../approvals/masked-preview.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
@@ -106,27 +107,6 @@ async function configuredToolModes(): Promise<Record<string, StoredToolModeSetti
 
 /** Default lifetime of an approval request and ceiling on waiting for it. */
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000
-const PREVIEW_MAX_STRING = 500
-const PREVIEW_MAX_DEPTH = 6
-const SENSITIVE_KEY = /secret|token|passw|authorization|api[-_]?key|credential|cookie|private[-_]?key|signature|bearer/i
-
-/** JSON-safe copy of `value` for a human-facing preview: values under
- *  sensitive-looking keys are masked, long strings cut, depth bounded. */
-function previewValue(value: unknown, depth = 0): unknown {
-  if (value === null || typeof value === "number" || typeof value === "boolean") return value
-  if (typeof value === "string") {
-    return value.length > PREVIEW_MAX_STRING ? `${value.slice(0, PREVIEW_MAX_STRING)}... (${value.length} chars)` : value
-  }
-  if (value === undefined) return null
-  if (typeof value !== "object") return String(value)
-  if (depth >= PREVIEW_MAX_DEPTH) return "[nested]"
-  if (Array.isArray(value)) return value.slice(0, 50).map(v => previewValue(v, depth + 1))
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = SENSITIVE_KEY.test(k) ? "[redacted]" : previewValue(v, depth + 1)
-  }
-  return out
-}
 
 type ApproveOutcome = { allow: true } | { allow: false; reason: string }
 
@@ -151,7 +131,8 @@ async function requireApproval(
       facts: { attested: true, source: { type: "imported", id: alias, verified: true }, control: "host" },
       ...(opts.approver !== undefined ? { approver: opts.approver } : {}),
       title: `Approve ${label}`,
-      preview: { alias, toolName, args: previewValue(args) },
+      card: { tool: { name: toolName }, args: maskedPreview(args) },
+      preview: { alias, toolName, args: maskedPreview(args) },
       payload: { alias, toolName, args },
       expiresAt: new Date(Date.now() + ttlMs).toISOString(),
     }, requester, { deadline })
