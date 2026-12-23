@@ -250,6 +250,18 @@ describe("stateHome: isolate always", () => {
     expect(existsSync(configDir)).toBe(true)
   })
 
+  it("does not release a home a newer spawn took over (restart of a live session)", async () => {
+    const configDir = join(base, "cfg", "s1")
+    const runtime = runtimeWith()
+    const before = await runtime.start({ cwd: base, configDir })
+    const after = await runtime.start({ cwd: base, configDir })
+    released.length = 0
+    await before.close()
+    expect(released).toEqual([])
+    await after.close()
+    expect(released).toEqual([configDir])
+  })
+
   it("removes a home the host did not give, on close", async () => {
     const session = await runtimeWith().start({ cwd: base })
     const dir = spawnCalls[0]!.env.X_HOME!

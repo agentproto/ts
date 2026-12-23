@@ -15,7 +15,7 @@ import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
 import { sandboxChromeEnv } from "./sandbox-chrome.js"
-import { CREDENTIAL_DATA_SUBDIR, isolatedCredentialDataHome, prepareIsolatedStateHome } from "./state-home.js"
+import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { hostContextExcludes } from "./host-context.js"
@@ -959,6 +959,9 @@ export function createAgentCliRuntime(
       const stateHome = definition.stateHome
       let releaseStateHome = async (): Promise<void> => {}
       if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
+        // Before the reuse below stops what the previous spawn left there.
+        const claim =
+          stateHome.isolate === "always" && opts?.configDir ? claimStateHome(opts.configDir) : undefined
         const isolated = await prepareIsolatedStateHome(stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),
           env,
@@ -971,6 +974,9 @@ export function createAgentCliRuntime(
         if (stateHome.isolate === "always") {
           if (opts?.configDir) recordSessionCachePaths(opts.configDir, stateHome.disposable ?? [])
           releaseStateHome = async () => {
+            // A restart starts the new spawn on this home before it closes the
+            // old one: what runs there now belongs to the new spawn.
+            if (claim && !claim.isLatest()) return
             try {
               await stateHome.release?.(isolated.dir)
               // No host dir means nothing can resume from it, and it holds a

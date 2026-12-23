@@ -93,6 +93,18 @@ export function linkEntry(target: string, link: string): void {
   }
 }
 
+/** Latest spawn of this process on each host-given home. */
+const homeClaims = new Map<string, symbol>()
+
+/** Take a home over for a new spawn. `isLatest` turns false once another spawn
+ *  claimed the same home: the earlier one must no longer release it. */
+export function claimStateHome(dir: string): { isLatest: () => boolean } {
+  const key = resolve(dir)
+  const claim = Symbol(key)
+  homeClaims.set(key, claim)
+  return { isLatest: () => homeClaims.get(key) === claim }
+}
+
 export async function prepareIsolatedStateHome(
   stateHome: AgentCliStateHome,
   opts: { configDir?: string; env: Record<string, string>; pinnedEnv?: ReadonlySet<string> },

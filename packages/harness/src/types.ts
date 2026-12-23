@@ -1766,8 +1766,9 @@ export interface AgentCliStateHome {
    * session's own process tree is gone (hermes 1.x: the background gateway).
    * Called when the session closes, when its start fails, and before a respawn
    * reuses the directory, so a leftover process never serves the new spawn with
-   * the old env. Must act on that directory only, must be bounded in time, and
-   * is a no-op when nothing runs there.
+   * the old env. Not called for a spawn whose directory a newer one took over.
+   * Must act on that directory only, must be bounded in time, and is a no-op
+   * when nothing runs there.
    */
   release?: (dir: string) => Promise<void>
 }
