@@ -95,7 +95,7 @@ describe("handoff fidelity", () => {
     expect(input.commandSandbox).toBe("strict")
   })
 
-  it("adds no sandbox field when the source had no write scope", async () => {
+  it("carries a bare confinement mode, and no write scope the source did not have", async () => {
     await continueAgentSessionFresh(
       { registry, resolveAgentAdapter: vi.fn() },
       makePrev({ commandSandbox: "strict" }),
@@ -103,7 +103,7 @@ describe("handoff fidelity", () => {
     )
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect(input.commandSandboxWrites).toBeUndefined()
-    expect(input.commandSandbox).toBeUndefined()
+    expect(input.commandSandbox).toBe("strict")
   })
 
   it("prefers the resolved descriptor skills and fills policy fields of an older row", async () => {

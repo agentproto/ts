@@ -21,8 +21,8 @@ export function sandboxEcho(src: { commandSandbox?: SandboxMode } & CommandSandb
 }
 
 /**
- * `opts` for a lazy resume's `startSession`, plus the write scope of the
- * descriptor it resumes. The scope rides with the mode it was granted under;
+ * `opts` for a lazy resume's `startSession`, plus the mode and write scope of
+ * the descriptor it resumes (the mode is carried even alone). The scope rides with the mode it was granted under;
  * a resume that cannot honor it fails (the resume returns null) rather than
  * coming back with a wider boundary.
  */
@@ -30,5 +30,5 @@ export function withSandboxEcho<T extends object>(
   src: { commandSandbox?: SandboxMode } & CommandSandboxEcho,
   opts: T,
 ): T & { commandSandbox?: SandboxMode; commandSandboxWrites?: "workspace" } {
-  return { ...opts, ...(src.commandSandboxWrites ? sandboxEcho(src) : {}) }
+  return { ...opts, ...sandboxEcho(src) }
 }

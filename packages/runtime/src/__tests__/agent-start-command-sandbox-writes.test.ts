@@ -158,13 +158,14 @@ describe("sandboxEcho / withSandboxEcho (restart, continuation and lazy-resume c
     expect(sandboxEcho({ commandSandbox: "strict" })).toEqual({ commandSandbox: "strict" })
     expect(sandboxEcho({})).toEqual({})
   })
-  it("a lazy resume gets the scope with its mode, and nothing extra when the row had none", () => {
+  it("a lazy resume gets the scope with its mode, and the mode alone when the row had no scope", () => {
     expect(withSandboxEcho({ commandSandbox: "workspace", commandSandboxWrites: "workspace" }, { cwd: "/w" })).toEqual({
       cwd: "/w",
       commandSandbox: "workspace",
       commandSandboxWrites: "workspace",
     })
-    expect(withSandboxEcho({ commandSandbox: "workspace" }, { cwd: "/w" })).toEqual({ cwd: "/w" })
+    expect(withSandboxEcho({ commandSandbox: "workspace" }, { cwd: "/w" })).toEqual({ cwd: "/w", commandSandbox: "workspace" })
+    expect(withSandboxEcho({}, { cwd: "/w" })).toEqual({ cwd: "/w" })
   })
 })
 
