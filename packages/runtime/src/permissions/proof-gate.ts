@@ -202,3 +202,6 @@ export function resetSpawnProofObservations(): void {
   warnedPairs = new Set()
   warnedIgnored = false
 }
+
+/** Served with the spawn-proof report on `GET /identity`. */
+export { delegateRefusalCounts } from "../approvals/delegate-refusals.js"

@@ -4310,8 +4310,7 @@ export async function createGateway(
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
-    operatorOfSession: id => delegateCallerOfSession(id, sessions.get(id))?.operator,
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => delegateCallerOfSession(id, sessions.get(id))?.operator,
     ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
@@ -5206,9 +5205,8 @@ export async function createGateway(
     registerApprovalTools(server, {
       engine: approvalsEngine,
       workspace,
-      ...(activeProfiles?.includes("delegate") ? { delegate: (id: string) => delegateCallerOfSession(id, sessions.get(id)) } : {}),
+      ...(activeProfiles?.includes("delegate") ? { delegate: (id: string) => delegateCallerOfSession(id, sessions.get(id)), ...(credentialSessionId ? { credentialSessionId } : {}) } : {}),
       ...(callerSessionId ? { callerSessionId } : {}),
-      ...(credentialSessionId ? { credentialSessionId } : {}),
     })
     // Follow-ups: an agent may open, read, close with evidence and re-date
     // within the bound; it has no path to answer a wait for its human.
