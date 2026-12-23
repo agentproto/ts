@@ -12,7 +12,6 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import type { Grant } from "@agentproto/policy"
 
 import { registerMessageTools } from "../messaging/message-tools.js"
-import { decide } from "../permissions/permissions.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import type { SessionMessage } from "../messaging/session-message.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
@@ -50,12 +49,14 @@ async function harness(opts: {
   callerSessionId?: string
   allowInterrupt?: boolean
   messagingGrants?: readonly Grant[]
+  anonymousSend?: "block" | "label"
 }) {
   const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
   registerMessageTools(server, {
     registry: opts.registry,
     ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
     allowSameWorkspace: true,
+    ...(opts.anonymousSend ? { anonymousSend: opts.anonymousSend } : {}),
     ...(opts.allowInterrupt ? { allowInterrupt: true } : {}),
     ...(opts.messagingGrants ? { messagingGrants: opts.messagingGrants } : {}),
   })
@@ -121,6 +122,20 @@ describe("message_reply from a Desktop conversation", () => {
       expect(r.body).toMatchObject({ ok: true, to: brain.id })
       expect(send.mock.calls.at(-1)![0]).toMatchObject({ to: brain.id, replyTo: BRAIN_MSG })
       expect(send.mock.calls.at(-1)![0].from).toMatchObject({ declaredSender: CHAT })
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("is admitted by the reply rule even when anonymous sends are blocked", async () => {
+    const { registry, brain, send } = world()
+    receivedByChat(registry, brain.id)
+    const h = await harness({ registry, callerSessionId: SHARED, anonymousSend: "block" })
+    try {
+      const r = await h.reply({ replyTo: BRAIN_MSG, text: "answer", declaredSender: CHAT })
+      expect(r.isError).toBe(false)
+      expect(r.body).toMatchObject({ ok: true, to: brain.id })
+      expect(send.mock.calls.at(-1)![0]).toMatchObject({ to: brain.id, replyTo: BRAIN_MSG })
     } finally {
       await h.close()
     }
