@@ -97,7 +97,7 @@ export function createTaskBurstMonitor(opts: TaskBurstMonitorOptions): TaskBurst
     loadedAt = nowMs()
     void loadConfig()
       .then(cfg => {
-        const next = resolveTaskBurstConfig((cfg.defaults?.tasks as { burst?: unknown } | undefined)?.burst)
+        const next = resolveTaskBurstConfig(cfg.defaults?.tasks?.burst)
         // Keep the window state unless a threshold really changed.
         if (JSON.stringify(next) !== JSON.stringify(config)) {
           config = next

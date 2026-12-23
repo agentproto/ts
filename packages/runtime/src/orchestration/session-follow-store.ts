@@ -154,6 +154,8 @@ export interface SessionFollowStore {
    *  the same follower with an identical selector and exclusions is updated
    *  rather than duplicated (a second one would deliver every event twice). */
   upsert(input: SessionFollowInput): { follow: SessionFollow; created: boolean }
+  /** Would {@link upsert} update an existing PERMANENT follow with this input? */
+  replacesPermanent(input: SessionFollowInput): boolean
   /** Re-point a follow at another follower session (a revived follower). */
   setFollower(id: string, follower: string): SessionFollow | undefined
   /** A watched session was superseded (restart / continue-fresh / handoff):
@@ -383,6 +385,13 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
       const all = Array.from(follows.values())
       return filter?.follower ? all.filter(f => f.follower === filter.follower) : all
     },
+    replacesPermanent(input) {
+      const r = resolveFollowDefaults(input)
+      const once = input.once === true
+      const hit = (input.key ? findForUpsert(input.key, r.follower, once) : undefined) ??
+        (once ? undefined : findIdentical(r.follower, r.selector, r.exclude, input.key))
+      return hit?.permanent === true
+    },
     upsert(input) {
       const resolved = resolveFollowDefaults(input)
       const once = input.once === true
@@ -401,6 +410,7 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
           ...(existing.permanent ? { permanent: true as const } : {}),
           ...(resolved.expiresAt || resolved.permanent || existing.permanent ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
         }
+        if (next.permanent) delete next.expiresAt
         follows.set(existing.id, next)
         schedulePersist()
         return { follow: next, created: false }

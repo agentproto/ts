@@ -4883,9 +4883,8 @@ export async function startHttpServer(
         }
 
         // Sentinel routes — the daemon-HTTP surface `agentproto sentinel`
-        // talks to (no in-process registry to call from a separate CLI
-        // invocation, unlike the MCP sentinel_* tools). /sentinels,
-        // /sentinels/:id.
+        // talks to (no in-process registry from a separate CLI invocation,
+        // unlike the MCP sentinel_* tools). /sentinels, /sentinels/:id.
         if (opts.sentinels && path.startsWith("/sentinels")) {
           const handled = await handleSentinels(req, res, path, opts.sentinels)
           if (handled) return
@@ -4893,6 +4892,7 @@ export async function startHttpServer(
 
         // Session-follow routes — /follows, /follows/:idOrKey.
         if (opts.follows && (path === "/follows" || path.startsWith("/follows/"))) {
+          if (refuseUnlessAuthorizedWrite(req, res, "/follows")) return // `permanent` is granted to REST callers
           const handled = await handleFollows(req, res, path, opts.follows)
           if (handled) return
         }

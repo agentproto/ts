@@ -156,7 +156,9 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
         "External chats also need a host wake handler; an inbox alone cannot start a Desktop turn",
     }
   }
-  if (body.permanent === true && deps.permanentAllowed !== true) {
+  const base = { follower: body.follower ?? deps.defaultFollower ?? "", selector: body.selector, ...(body.key ? { key: body.key } : {}), ...(body.exclude ? { exclude: body.exclude } : {}) }
+  // Permission is checked against the resulting record: an upsert that would update a permanent follow needs it too.
+  if ((body.permanent === true || (base.follower !== "" && deps.store.replacesPermanent(base))) && deps.permanentAllowed !== true) {
     return {
       ok: false,
       status: 400,
@@ -288,7 +290,7 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
       events: z
         .array(z.enum(FOLLOW_EVENTS))
         .optional()
-        .describe("Event kinds to deliver. Default: all supported kinds."),
+        .describe("Event kinds to deliver. Default: all but `task-burst` (opt-in)."),
       batchMs: z.number().int().optional().describe("Coalescing window in ms. Default 15000."),
       skipEmptyTurns: z.boolean().optional().describe("Drop silent no-op turns. Default true."),
       urgency: z
@@ -315,7 +317,7 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
     },
     async (input: Record<string, unknown>) => {
       // An unattributed root `/mcp` call is the operator; an attributed one must be a delegate.
-      const permanentAllowed = input.permanent !== true || !callerSessionId ||
+      const permanentAllowed = !callerSessionId ||
         matchesSessionGrant((await resolveTaskDefaults()).operatorDelegates, callerSessionId, id => opts.operatorLabelOf?.(id), opts.parentOf)
       const result = upsertSessionFollow(
         { store, hasSession, permanentAllowed, ...(opts.parentOf ? { parentOf: opts.parentOf } : {}), ...(callerSessionId ? { defaultFollower: callerSessionId } : {}) },

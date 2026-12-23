@@ -66,10 +66,28 @@ describe("permanent flag on session_follow", () => {
     expect(Date.parse(r.follow.expiresAt!)).toBeGreaterThan(Date.now())
   })
 
+  it("a caller who may not set permanent cannot rewrite an existing permanent follow", () => {
+    const d = deps(true)
+    upsertSessionFollow(d, { ...body, key: "k" })
+    const plain = { follower: "chief", key: "k", selector: { cwdPrefix: "/other" } }
+    expect(upsertSessionFollow({ ...d, permanentAllowed: false }, plain)).toMatchObject({ ok: false, error: "permanent_refused" })
+    // Same selector, no key: still the same follow.
+    expect(upsertSessionFollow({ ...d, permanentAllowed: false }, { follower: "chief", selector: { all: true } })).toMatchObject({ ok: false, error: "permanent_refused" })
+    expect(d.store.list()[0]!.selector).toEqual({ all: true, rootOnly: true })
+  })
+
+  it("an upsert with an explicit expiresAt leaves a permanent follow without one", () => {
+    const d = deps(true)
+    upsertSessionFollow(d, { ...body, key: "k" })
+    const r = upsertSessionFollow(d, { follower: "chief", key: "k", selector: { all: true }, expiresAt: "2099-01-01T00:00:00Z" })
+    expect(r.ok && r.follow.permanent).toBe(true)
+    expect(r.ok && "expiresAt" in r.follow).toBe(false)
+  })
+
   it("stays permanent across an upsert that omits the flag", () => {
     const d = deps(true)
     upsertSessionFollow(d, { ...body, key: "k" })
-    const again = upsertSessionFollow({ ...d, permanentAllowed: false }, { follower: "chief", key: "k", selector: { all: true } })
+    const again = upsertSessionFollow(d, { follower: "chief", key: "k", selector: { all: true } })
     expect(again.ok && again.follow.permanent).toBe(true)
     expect(again.ok && again.follow.expiresAt).toBeUndefined()
   })
