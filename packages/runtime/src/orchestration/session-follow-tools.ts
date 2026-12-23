@@ -13,6 +13,8 @@
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { opaqueSchema as opaque } from "../tools/tool-schema-opaque.js"
+import { resolveTaskDefaults } from "../config/task-defaults.js"
+import { matchesSessionGrant } from "../sessions/owner.js"
 
 import {
   FOLLOW_EVENTS,
@@ -111,6 +113,7 @@ export const followInputSchema = z.object({
   triage: followTriageSchema.optional(),
   expiresAt: z.string().min(1).optional(),
   untilExit: z.boolean().optional(),
+  permanent: z.boolean().optional(),
 })
 
 export type FollowInputBody = z.infer<typeof followInputSchema>
@@ -126,6 +129,8 @@ export interface SessionFollowDeps {
   /** Parent of a session, when known. Enables the child-follow safety net:
    *  a follow on the follower's own descendant always delivers `turn-end`. */
   parentOf?: (sessionId: string) => string | undefined
+  /** The caller may mark a follow `permanent` (operator or one of its delegates). */
+  permanentAllowed?: boolean
 }
 
 export type UpsertFollowResult =
@@ -149,6 +154,14 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
       message: "no calling session identity: provide an explicit agentproto `follower`, " +
         "or have the host/bridge attach this chat's per-call identity. Do not guess a previous session id. " +
         "External chats also need a host wake handler; an inbox alone cannot start a Desktop turn",
+    }
+  }
+  if (body.permanent === true && deps.permanentAllowed !== true) {
+    return {
+      ok: false,
+      status: 400,
+      error: "permanent_refused",
+      message: "permanent follows are reserved for the operator and its delegated sessions (config defaults.tasks.operatorDelegates)",
     }
   }
   const sel = body.selector
@@ -211,6 +224,7 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
     ...(body.triage ? { triage: body.triage } : {}),
     ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
     ...(body.untilExit !== undefined ? { untilExit: body.untilExit } : {}),
+    ...(body.permanent === true ? { permanent: true } : {}),
   }
   const { follow, created } = deps.store.upsert(input)
   return { ok: true, follow, created, ...(warnings.length > 0 ? { warnings } : {}) }
@@ -238,6 +252,8 @@ export interface RegisterSessionFollowToolsOptions {
   /** External sessions receive an inbox digest. */
   sessionKind?: (sessionId: string) => string | undefined
   parentOf?: (sessionId: string) => string | undefined
+  /** Immutable operator label of a session (operator-delegate grants). */
+  operatorLabelOf?: (sessionId: string) => string | undefined
   codexDesktopWakeEnabled?: (sessionId: string) => boolean
   /** Trusted `?callerSessionId=` of the connecting `/mcp` client. */
   callerSessionId?: string
@@ -262,12 +278,11 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
   server.tool(
     "session_follow",
     "Wake a session (follower, default: you) when OTHER sessions end a turn, await input, " +
-      "exit/crash, or open/merge a PR — no polling. `selector` picks sessions (sessionIds / all / " +
-      "cwdPrefix) or a task board (`boardId`); events coalesce within `batchMs`. Your own events " +
-      "are never delivered. Details: tool_help {name:\"session_follow\"}.",
+      "exit/crash, or open/merge a PR — no polling. `selector` picks sessions or a task board " +
+      "(`boardId`). Details: tool_help {name:\"session_follow\"}.",
     {
       follower: z.string().optional().describe("Session to wake. Defaults to the calling session."),
-      key: z.string().optional().describe("Stable key: re-posting the same key from the same follower updates that follow in place."),
+      key: z.string().optional().describe("Stable key: re-posting it updates the follow in place."),
       selector: opaque(followSelectorSchema).describe("Which sessions (or task board) to follow."),
       exclude: opaque(followExcludeSchema).optional().describe("Sessions to ignore, by id or label."),
       events: z
@@ -285,9 +300,7 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
       untilExit: z
         .boolean()
         .optional()
-        .describe(
-          "For a `sessionIds` selector: remove the follow once all those sessions have ended and the last digest is delivered. Default true; no effect for all/cwdPrefix/boardId.",
-        ),
+        .describe("`sessionIds` selector: end the follow once they all ended. Default true."),
       excludeFollowerChildren: z.boolean().optional().describe(
         "Ignore the follower's own descendants. Default true.",
       ),
@@ -297,11 +310,15 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
       expiresAt: z
         .string()
         .optional()
-        .describe("ISO expiry; defaults to 7 days. An upsert-by-key that omits it keeps the existing expiry."),
+        .describe("ISO expiry; default 7 days."),
+      permanent: z.boolean().optional().describe("Never expires; operator/delegates only."),
     },
     async (input: Record<string, unknown>) => {
+      // An unattributed root `/mcp` call is the operator; an attributed one must be a delegate.
+      const permanentAllowed = input.permanent !== true || !callerSessionId ||
+        matchesSessionGrant((await resolveTaskDefaults()).operatorDelegates, callerSessionId, id => opts.operatorLabelOf?.(id), opts.parentOf)
       const result = upsertSessionFollow(
-        { store, hasSession, ...(opts.parentOf ? { parentOf: opts.parentOf } : {}), ...(callerSessionId ? { defaultFollower: callerSessionId } : {}) },
+        { store, hasSession, permanentAllowed, ...(opts.parentOf ? { parentOf: opts.parentOf } : {}), ...(callerSessionId ? { defaultFollower: callerSessionId } : {}) },
         input,
       )
       if (!result.ok) return fail(result.error, `session_follow: ${result.message}`)

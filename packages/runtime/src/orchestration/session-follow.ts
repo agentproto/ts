@@ -25,10 +25,9 @@
  * and deliver the digest there instead of reviving anything. Only when no
  * replacement exists do we fall back to the `sentinel-runtime.ts` approach:
  * resume through the injected `restartSession` hook (never a
- * deliberately-closed one). Concurrent deliveries racing for the same dead
- * id share one in-flight revival, so a stale id is never resurrected twice.
- * Otherwise the digest parks in `~/.agentproto/follows-parked.jsonl` so the
- * events are not silently lost. The follow record is always kept.
+ * deliberately-closed one); concurrent deliveries for the same dead id share
+ * one revival. Otherwise the digest parks in `~/.agentproto/follows-parked.jsonl`
+ * so events are not lost. The follow record is always kept.
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -57,6 +56,7 @@ import type { ActivityRecord } from "./activity-projection.js"
 import type { Sentinel } from "@agentproto/sentinel"
 import { compactParkedJournal, isParkedDigestExpired, type ParkedDigest } from "./follow-parked-journal.js"
 import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
+import { burstSignalOf } from "./task-burst-signal.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
@@ -206,9 +206,7 @@ export interface Signal {
   prUrl?: string
   /** The PR activity's start time (pr-opened signals only). */
   prStartedAt?: string
-  /** Set on `task-changed` signals: the board whose task moved. Its presence
-   *  is what routes a signal through board matching instead of session
-   *  matching. */
+  /** `task-changed`: the board whose task moved (routes board matching, not session matching). */
   boardId?: string
   /** `task-changed`: the task that moved; a bulk event carries up to five comma-joined ids plus `…`. */
   taskId?: string
@@ -303,6 +301,8 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
     }
     case "activity:changed":
       return prSignalOf(ev.activity, ev.ts, seenPrs)
+    case "task:burst":
+      return burstSignalOf(ev)
     case "task:changed":
     case "task:digest":
       return taskSignalOf(ev)
@@ -398,10 +398,8 @@ function followWants(follow: SessionFollow, signal: Signal): FollowEvent | undef
 }
 
 /** Does `follow` cover a `task-changed` signal for `boardId`? Board follows
- *  match purely on the board id — the session selector (`sessionIds`/`all`/
- *  `cwdPrefix`) does not apply. The follower's own writes are filtered earlier
- *  (the actor session id never equals the follower), so a board the brain
- *  itself edited never wakes it. */
+ *  match on the board id alone (the session selector does not apply); the
+ *  follower's own writes are filtered earlier. */
 function followMatchesBoard(follow: SessionFollow, boardId: string): boolean {
   return follow.selector.boardId !== undefined && follow.selector.boardId === boardId
 }
@@ -528,8 +526,9 @@ export function formatFollowDigest(
           return true
         })
   const lines = rendered.map(entry => {
-    if (entry.boardId !== undefined) {
-      const parts = [`[session-follow] board ${entry.boardId}${entry.event === "task-digest" ? "" : ` task ${entry.taskId ?? "?"}`} ${entry.event}`]
+    if (entry.boardId !== undefined || entry.event === "task-burst") {
+      const head = entry.event === "task-burst" ? "task-burst" : `board ${entry.boardId}${entry.event === "task-digest" ? "" : ` task ${entry.taskId ?? "?"}`} ${entry.event}`
+      const parts = [`[session-follow] ${head}`]
       const text = excerptOf(entry.detail)
       if (text) parts.push(text)
       return parts.join(" — ")
@@ -666,7 +665,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       mkdirSync(dirname(parkedPath), { recursive: true })
       appendFileSync(
         parkedPath,
-        JSON.stringify({ follower: followerId, reason, text, urgency, ts: new Date().toISOString() }) + "\n",
+        JSON.stringify({ follower: followerId, reason, text, urgency, ts: new Date().toISOString(), ...(store.list({ follower: followerId }).some(f => f.permanent) ? { permanent: true } : {}) }) + "\n",
         { mode: 0o600 },
       )
     } catch (err) {
@@ -1023,9 +1022,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       }
     }
     const desc = registry.get(followerId)
-    // The follower was superseded by a successor that is itself dead but not
-    // retired: resume THAT row (the conversation's current head), never the
-    // retired one.
+    // Superseded by a successor that is dead but not retired: resume THAT row
+    // (the conversation's current head), never the retired one.
     const headId = desc && isRetired(desc) ? resolveSuccessor(id => registry.get(id), followerId) : undefined
     const head = headId ? registry.get(headId) : undefined
     if (headId && head && !isRetired(head) && opts.restartSession) {
@@ -1096,12 +1094,13 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   ): Promise<DigestOutcome> {
     const desc = registry.get(followerId)
     if (!desc) {
-      log(`[session-follow] follower ${followerId} no longer exists — digest dropped (follow kept)`)
-      return { target: followerId, outcome: "dropped" }
+      const keep = [...followIds].some(id => store.get(id)?.permanent) // a permanent follow keeps its digests
+      if (keep) park(followerId, text, "follower is gone from the registry", urgency)
+      log(`[session-follow] follower ${followerId} no longer exists — digest ${keep ? "parked" : "dropped"} (follow kept)`)
+      return { target: followerId, outcome: keep ? "parked" : "dropped" }
     }
-    // An external row that lapsed its liveness window has no process to
-    // restart, so its inbox stays deliverable: send first instead of taking
-    // the revive path (which would park the digest for an external row).
+    // A lapsed external row has no process to restart but its inbox stays
+    // deliverable: send first (the revive path would park the digest).
     if (!isAlive(desc) && !isExternalInboxOpen(desc)) {
       return reviveAndSend(followerId, text, followIds, urgency, digest)
     }
@@ -1415,10 +1414,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           follow.triage?.enabled === true ||
           (follow.triage?.enabled !== false &&
             (daemonTriage.enabled || shouldApplyDelivery(currentApply(), signal.envelope.type)))
-        // The follower's OWN board write. With triage on it reaches the
-        // triage stage (where the `ownTaskChanges` rule drops it — and the
-        // decision is logged as training data); with triage off the legacy
-        // anti-loop filter below skips it outright.
+        // The follower's OWN board write: with triage on it reaches the triage
+        // stage (the `ownTaskChanges` rule drops it, logged as training data);
+        // with triage off the legacy anti-loop filter below skips it.
         const selfTaskChange =
           signal.event === "task-changed" && signal.sessionId !== "" && signal.sessionId === follow.follower
         if (selfTaskChange) {
@@ -1426,6 +1424,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           // Only if the follow's selector would otherwise cover the
           // follower itself — triage must not WIDEN what a follow sees.
           if (!selectorCoversFollower(follow, registry.get(follow.follower))) continue
+        } else if (signal.event === "task-burst") {
+          if (follow.selector.boardId !== undefined) continue // alerts reach follows with no board selector
         } else if (signal.boardId !== undefined) {
           // Board follow: match the board, never wake the actor's own session
           // (anti-loop — the brain/secretary's own writes come back attributed

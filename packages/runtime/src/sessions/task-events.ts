@@ -57,3 +57,30 @@ export interface TaskDigestEvent {
   unblocked: string[]
   ts: string
 }
+
+/**
+ * Emitted once per window and reason when tasks are created abnormally fast
+ * (see `orchestration/task-burst.ts`). `boardId` is null for the rates that
+ * span boards. Informational only: it never blocks a create.
+ */
+export interface TaskBurstEvent {
+  type: "task:burst"
+  boardId: string | null
+  reason: "new-board" | "board-rate" | "global-rate" | "creator-rate"
+  count: number
+  windowMs: number
+  creators: string[]
+  /** Up to 5 titles from the window. */
+  sampleTitles: string[]
+  ts: string
+}
+
+/** Emitted once when a rate that raised {@link TaskBurstEvent} falls back. */
+export interface TaskBurstEndedEvent {
+  type: "task:burst-ended"
+  boardId: string | null
+  reason: "board-rate" | "global-rate" | "creator-rate"
+  count: number
+  windowMs: number
+  ts: string
+}

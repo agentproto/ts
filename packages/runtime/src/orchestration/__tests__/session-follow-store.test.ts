@@ -24,7 +24,7 @@ describe("session-follow-store", () => {
     const { follow, created } = store.upsert({ follower: "chief", selector: { all: true } })
     expect(created).toBe(true)
     expect(follow.id).toMatch(/^fol_/)
-    expect(follow.events).toEqual([...FOLLOW_EVENTS])
+    expect(follow.events).toEqual(FOLLOW_EVENTS.filter(e => e !== "task-burst"))
     expect(follow.batchMs).toBe(DEFAULT_FOLLOW_BATCH_MS)
     expect(follow.batchMs).toBe(15_000)
     expect(follow.skipEmptyTurns).toBe(true)

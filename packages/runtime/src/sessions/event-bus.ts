@@ -10,11 +10,17 @@ import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 import type { ActivityRecord } from "../orchestration/activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "../config/session-config.js"
-import type { PrSettledEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
+import type {
+  PrSettledEvent,
+  TaskBurstEndedEvent,
+  TaskBurstEvent,
+  TaskChangedEvent,
+  TaskDigestEvent,
+} from "./task-events.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
 
-export type { PrSettledEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
+export type { PrSettledEvent, TaskBurstEndedEvent, TaskBurstEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
 
 export type SessionEventType =
   | "session:turn-start"
@@ -62,6 +68,8 @@ export type SessionEventType =
   | "task:changed"
   | "task:digest"
   | "pr:settled"
+  | "task:burst"
+  | "task:burst-ended"
   | "workflow:gate-report"
   | "workflow:approval-requested"
   | "workflow:suspended"
@@ -1436,6 +1444,8 @@ export type SessionEvent =
   | TaskChangedEvent
   | TaskDigestEvent
   | PrSettledEvent
+  | TaskBurstEvent
+  | TaskBurstEndedEvent
   | WorkflowGateReportEvent
   | WorkflowApprovalRequestedEvent
   | WorkflowApprovalResolvedEvent

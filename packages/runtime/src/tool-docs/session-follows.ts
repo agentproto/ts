@@ -85,6 +85,11 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
           outcome: "Digests land in your inbox and never start a turn; root sessions only by default.",
         },
         {
+          label: "Never miss a task-creation burst",
+          args: { selector: { all: true }, events: ["task-burst"], permanent: true, urgency: "fyi" },
+          outcome: "A `task-burst` digest on each alert, on any board, for as long as the follow exists.",
+        },
+        {
           label: "Wake on task board changes",
           args: { selector: { boardId: "release-board" }, events: ["task-changed"] },
           outcome: "A `task-changed` for that board wakes you.",
@@ -92,9 +97,10 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
       ],
       returns: "The follow record: keep its id or `key` for `session_unfollow`.",
       pitfalls: [
-        "A follow expires after 7 days unless `expiresAt` says otherwise; an upsert by `key` keeps the old expiry.",
-        "Your own events are never delivered; your descendants' only with `excludeFollowerChildren: false`.",
+        "A follow expires after 7 days unless `expiresAt` says otherwise; an upsert by `key` keeps the old expiry. Your own events are never delivered; your descendants' only with `excludeFollowerChildren: false`.",
         "The `selector` needs one of `sessionIds`, `all`, `cwdPrefix` or `boardId`. `all` covers sessions spawned later.",
+        "`task-burst` (a task-creation burst alert, any board) is never in the default events: ask for it with `events: [\"task-burst\"]` and a selector without `boardId`.",
+        "`permanent: true` (operator and its delegates only, refused otherwise) means no expiry. If the follower is archived, replaced or forgotten, the follow moves to its live successor, or stays in place with its digests parked in `follows-parked.jsonl` until one takes over.",
         "`urgency: \"fyi\"` is per follow: its events are delivered in their own digest (inbox only, no turn), never merged into a `next-turn` digest from another follow of yours.",
         "A follow on explicit `sessionIds` removes itself once all of them have ended (exited, killed or crashed) and the last digest is delivered; pass `untilExit: false` to keep it. It has no effect for `all`, `cwdPrefix` or `boardId`. Follows survive a daemon restart.",
       ],

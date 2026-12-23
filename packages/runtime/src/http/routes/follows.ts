@@ -40,7 +40,7 @@ export async function handleFollows(
     }
     // No `parentOf` here (REST has no ambient caller identity), so the own-child
     // `turn-end` safety net of the MCP `session_follow` path does not apply.
-    const result = upsertSessionFollow(deps, body)
+    const result = upsertSessionFollow({ ...deps, permanentAllowed: true }, body) // REST callers are the operator
     if (!result.ok) {
       json(result.status, { error: result.error, message: result.message })
       return true
