@@ -18,6 +18,7 @@ import {
   acquireRelocationLock,
   type RelocateReport,
 } from "../apps/data-relocate.js"
+import { checkRelocationPaths } from "../apps/relocation-path-check.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { initDataRoot } from "../apps/data-markers.js"
 import { registerAppDataTools } from "../apps/data.js"
@@ -396,5 +397,193 @@ describe("relocation through the data plane (end to end)", () => {
     const back = toolJson(await client.callTool({ name: "app_data_read", arguments: { appId: APP_ID, path: "state.json" } }))
     expect(back.content).toEqual(before.content)
     expect(appRegistry.getApp(APP_ID)!.dataDir).toBe(sourceDataDir)
+  })
+})
+
+describe("relocateAppData path check", () => {
+  async function seed(sourceDataDir: string) {
+    // The app dir holds a sibling folder the data refers to with `../`.
+    await mkdir(join(root, "refs"), { recursive: true })
+    await writeFile(join(root, "refs", "base.json"), "{}", "utf8")
+    await mkdir(join(sourceDataDir, "inner"), { recursive: true })
+    await writeFile(join(sourceDataDir, "inner", "note.txt"), "x", "utf8")
+  }
+
+  it("lists a `../` path that stops resolving and an absolute path into the old dir, and rewrites nothing", async () => {
+    const { deps, sourceDataDir } = await setupApp()
+    await seed(sourceDataDir)
+    const body = {
+      refPath: "../refs/base.json",
+      sibling: "inner/../inner/note.txt",
+      inside: "../source-data/inner/note.txt",
+      remote: "https://example.test/../x",
+      old: join(sourceDataDir, "inner", "note.txt"),
+      nested: [{ missing: "../nowhere.json" }],
+    }
+    const text = JSON.stringify(body)
+    await writeFile(join(sourceDataDir, "config.json"), text, "utf8")
+    await writeFile(join(sourceDataDir, "broken.json"), "{not json", "utf8")
+    const target = await targetUnder("dst-root")
+    const result = await relocateAppData(deps, { appId: APP_ID, to: target })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const check = result.report.pathCheck
+    expect(check.cut).toBeUndefined()
+    expect(check.skippedFiles).toBe(1)
+    const found = check.warnings.map(w => [w.file, w.field, w.kind])
+    expect(found).toEqual(
+      expect.arrayContaining([
+        ["config.json", "refPath", "relative-no-longer-resolves"],
+        ["config.json", "old", "absolute-old-location"],
+      ]),
+    )
+    expect(check.warnings.find(w => w.field === "refPath")?.value).toBe("../refs/base.json")
+    // `inside` still resolves from the new place only if the old name exists there: it does not.
+    expect(check.warnings.some(w => w.field === "inside")).toBe(true)
+    // Never resolved before, never flagged; URLs and plain inner paths are ignored.
+    expect(check.warnings.some(w => w.field === "nested[0].missing")).toBe(false)
+    expect(check.warnings.some(w => w.field === "remote" || w.field === "sibling")).toBe(false)
+    expect(check.message).toContain("Nothing was rewritten")
+    expect(readFileSync(join(target, "config.json"), "utf8")).toBe(text)
+  })
+
+  it("checks JSONL lines and names the line in the field", async () => {
+    const { deps, sourceDataDir } = await setupApp()
+    await seed(sourceDataDir)
+    await writeFile(
+      join(sourceDataDir, "log.jsonl"),
+      '{"ok":1}\nnot json\n{"p":"../refs/base.json"}\n',
+      "utf8",
+    )
+    const target = await targetUnder("dst-root")
+    const result = await relocateAppData(deps, { appId: APP_ID, to: target })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.report.pathCheck.warnings).toEqual([
+      { file: "log.jsonl", field: "line 3: p", value: "../refs/base.json", kind: "relative-no-longer-resolves" },
+    ])
+  })
+
+  it("is quiet when nothing needs attention (two data files and the app marker)", async () => {
+    const { deps } = await setupApp()
+    const target = await targetUnder("dst-root")
+    const result = await relocateAppData(deps, { appId: APP_ID, to: target })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.report.pathCheck).toMatchObject({ warningCount: 0, warnings: [], scannedFiles: 3 })
+    expect(result.report.pathCheck.cut).toBeUndefined()
+    expect(result.report.pathCheck.message).toBeUndefined()
+  })
+})
+
+describe("checkRelocationPaths bounds", () => {
+  async function tree(files: number) {
+    const from = join(root, "from")
+    const to = join(root, "to")
+    for (const dir of [from, to]) {
+      await mkdir(dir, { recursive: true })
+      for (let i = 0; i < files; i++) await writeFile(join(dir, `f${i}.json`), '{"a":"b"}', "utf8")
+    }
+    return { from, to }
+  }
+
+  it("says it stopped at the file limit", async () => {
+    const { from, to } = await tree(5)
+    const check = await checkRelocationPaths(from, to, { maxFiles: 2 })
+    expect(check.scannedFiles).toBe(2)
+    expect(check.cut).toContain("file limit of 2")
+    expect(check.message).toContain("cut short")
+  })
+
+  it("says it stopped at the time limit", async () => {
+    const { from, to } = await tree(3)
+    let t = 0
+    const check = await checkRelocationPaths(from, to, { maxMs: 10, now: () => (t += 6) })
+    expect(check.cut).toContain("time limit")
+    expect(check.message).toContain("cut short")
+  })
+
+  it("skips files over the size cap and counts them", async () => {
+    const { from, to } = await tree(1)
+    await writeFile(join(to, "big.json"), JSON.stringify({ p: "x".repeat(200) }), "utf8")
+    const check = await checkRelocationPaths(from, to, { maxFileBytes: 100 })
+    expect(check.skippedFiles).toBe(1)
+    expect(check.scannedFiles).toBe(1)
+  })
+
+  it("caps the listed warnings but counts them all", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(from, "x.json"), "{}", "utf8")
+    const many = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`k${i}`, join(from, "gone", `${i}`)]))
+    await writeFile(join(to, "x.json"), JSON.stringify(many), "utf8")
+    const check = await checkRelocationPaths(from, to, { maxWarnings: 2 })
+    expect(check.warningCount).toBe(5)
+    expect(check.warnings).toHaveLength(2)
+    expect(check.message).toContain("first 2 listed")
+  })
+
+  it("never throws on a missing target dir, and says it could not be read", async () => {
+    const check = await checkRelocationPaths(join(root, "a"), join(root, "b"))
+    expect(check.scannedFiles).toBe(0)
+    expect(check.cut).toContain("could not be read")
+  })
+
+  it("does not count the final newline of a JSONL file as a line", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "log.jsonl"), '{"a":1}\n{"a":2}\n', "utf8")
+    expect((await checkRelocationPaths(from, to, { maxLinesPerFile: 2 })).cut).toBeUndefined()
+    expect((await checkRelocationPaths(from, to, { maxLinesPerFile: 1 })).cut).toContain("first 1 lines")
+  })
+
+  it("counts a blank JSONL file as read and one with no valid line as skipped", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "blank.jsonl"), "\n", "utf8")
+    await writeFile(join(to, "broken.jsonl"), "not json\n", "utf8")
+    expect(await checkRelocationPaths(from, to)).toMatchObject({ scannedFiles: 1, skippedFiles: 1 })
+  })
+
+  it("keeps an earlier partial cut when the file limit then stops the check", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "a.jsonl"), "1\n2\n", "utf8")
+    await writeFile(join(to, "b.json"), "{}", "utf8")
+    const { cut } = await checkRelocationPaths(from, to, { maxLinesPerFile: 1, maxFiles: 1 })
+    expect(cut).toContain("first 1 lines")
+    expect(cut).toContain("file limit of 1")
+  })
+
+  it("keeps the default bounds when an option is explicitly undefined", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "x.json"), JSON.stringify({ p: join(from, "gone") }), "utf8")
+    const check = await checkRelocationPaths(from, to, { maxFiles: undefined, maxWarnings: undefined })
+    expect(check.warnings).toHaveLength(1)
+  })
+
+  it("applies the time limit inside a file that holds no string", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "numbers.json"), JSON.stringify(Array(2000).fill(1)), "utf8")
+    let t = 0
+    const check = await checkRelocationPaths(from, to, { maxMs: 5, now: () => t++ })
+    expect(check.scannedFiles).toBe(1)
+    expect(check.cut).toContain("time limit")
+  })
+
+  it("counts a symbolic link as skipped and checks its target once", async () => {
+    const { from, to } = await tree(1)
+    await symlink("f0.json", join(to, "link.json"))
+    expect(await checkRelocationPaths(from, to)).toMatchObject({ scannedFiles: 1, skippedFiles: 1 })
+  })
+
+  it("says when values are nested too deep to be checked", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "deep.json"), "[".repeat(80) + "1" + "]".repeat(80), "utf8")
+    expect((await checkRelocationPaths(from, to)).cut).toContain("nested deeper")
+  })
+
+  it("normalizes an absolute value before deciding it points into the old dir", async () => {
+    const { from, to } = await tree(0)
+    const values = { leaves: `${from}/../elsewhere/x`, returns: `${root}/other/../from/x` }
+    await writeFile(join(to, "x.json"), JSON.stringify(values), "utf8")
+    const check = await checkRelocationPaths(from, to)
+    expect(check.warnings.map(w => w.field)).toEqual(["returns"])
   })
 })
