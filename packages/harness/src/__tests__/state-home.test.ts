@@ -58,11 +58,24 @@ vi.mock("node:child_process", async (importOriginal) => {
   }
 })
 
+/** Prompts that reached a client, as `<session>:<text>`, in order. */
+const prompts: string[] = []
+let sessions = 0
+
 vi.mock("@agentproto/acp/client", () => ({
   createAcpClient: vi.fn(async () => ({
     agentCapabilities: {},
     async newSession() {
-      return { sessionId: "sess-1", async close() {} }
+      const sessionId = `sess-${++sessions}`
+      return {
+        sessionId,
+        async *prompt(message: unknown) {
+          prompts.push(`${sessionId}:${JSON.stringify(message)}`)
+          yield { kind: "turn-end", sessionId, reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      }
     },
     async close() {},
   })),
@@ -262,6 +275,154 @@ describe("stateHome: isolate always", () => {
     expect(released).toEqual([configDir])
   })
 
+  it.each([
+    ["the older session closes first", [0, 1]],
+    ["the newer session closes first", [1, 0]],
+  ])("releases a reused home once, for the latest spawn: %s", async (_name, order) => {
+    const configDir = join(base, "cfg", "s1")
+    const runtime = runtimeWith()
+    const both = [await runtime.start({ cwd: base, configDir }), await runtime.start({ cwd: base, configDir })]
+    released.length = 0
+    for (const i of order) await both[i]!.close()
+    expect(released).toEqual([configDir])
+    // Nothing is remembered of a home no session holds: the next one owns it.
+    released.length = 0
+    await (await runtime.start({ cwd: base, configDir })).close()
+    expect(released).toEqual([configDir, configDir])
+  })
+
+  it("gives the home back to the running session when the new spawn fails", async () => {
+    const configDir = join(base, "cfg", "s1")
+    const runtime = runtimeWith()
+    const running = await runtime.start({ cwd: base, configDir })
+    failSpawn = true
+    await expect(runtime.start({ cwd: base, configDir })).rejects.toThrow()
+    released.length = 0
+    await running.close()
+    expect(released).toEqual([configDir])
+  })
+
+  it("gives the home back when prepare fails", async () => {
+    const configDir = join(base, "cfg", "s1")
+    let fail = false
+    const runtime = runtimeWith({
+      prepare: async () => {
+        if (fail) throw new Error("no home")
+      },
+    })
+    const running = await runtime.start({ cwd: base, configDir })
+    fail = true
+    await expect(runtime.start({ cwd: base, configDir })).rejects.toThrow("no home")
+    released.length = 0
+    await running.close()
+    expect(released).toEqual([configDir])
+  })
+
+  describe("while a new session starts on the same home", () => {
+    /** An older session, and a newer one stuck in `prepare` until `go()`. */
+    async function overlap() {
+      const configDir = join(base, "cfg", "s1")
+      let go = (): void => {}
+      let entered = (): void => {}
+      const inPrepare = new Promise<void>(r => (entered = r))
+      let hold: Promise<void> | undefined
+      const runtime = runtimeWith({
+        prepare: async () => {
+          if (!hold) return
+          entered()
+          await hold
+        },
+      })
+      const older = await runtime.start({ cwd: base, configDir })
+      hold = new Promise<void>(r => (go = r))
+      const starting = runtime.start({ cwd: base, configDir })
+      await inPrepare
+      prompts.length = 0
+      return { older, starting, go: () => go() }
+    }
+    const run = async (turn: AsyncIterable<{ kind: string; reason?: string }>) => {
+      const events = []
+      for await (const e of turn) events.push(e)
+      return events.at(-1)
+    }
+    const text = (t: string) => ({ type: "text", text: t }) as const
+    const settle = () => new Promise(r => setTimeout(r, 20))
+
+    it("holds a prompt to the older one, which would start a process with the old env", async () => {
+      const { older, starting, go } = await overlap()
+      const turn = run(older.send(text("hi")))
+      await settle()
+      expect(prompts).toEqual([])
+      go()
+      await starting
+      expect(await turn).toMatchObject({ kind: "turn-end", reason: "completed" })
+      expect(prompts).toEqual([expect.stringMatching(new RegExp(`^${older.sessionId}:.*"hi"`))])
+    })
+
+    it("runs the held prompt when the new start fails", async () => {
+      const { older, starting, go } = await overlap()
+      const turn = run(older.send(text("hi")))
+      failSpawn = true
+      go()
+      await expect(starting).rejects.toThrow()
+      expect(await turn).toMatchObject({ reason: "completed" })
+      expect(prompts).toHaveLength(1)
+    })
+
+    it.each(["cancel", "close"] as const)("drops a held prompt on %s", async verb => {
+      const { older, starting, go } = await overlap()
+      const turn = run(older.send(text("hi")))
+      await settle()
+      await older[verb]()
+      go()
+      await starting
+      expect(await turn).toMatchObject({ kind: "turn-end", reason: "cancelled" })
+      expect(prompts).toEqual([])
+    })
+  })
+
+  it("releases the home of a print-protocol session on close", async () => {
+    const { acp: _acp, ...def } = codexLike()
+    const runtime = createAgentCliRuntime(
+      defineHarness({
+        ...def,
+        protocol: "print",
+        stateHome: {
+          env: "X_HOME",
+          defaultDir: ".x",
+          isolate: "always",
+          release: async dir => {
+            released.push(dir)
+          },
+        },
+      }),
+    )
+    const configDir = join(base, "cfg", "s1")
+    const session = await runtime.start({ cwd: base, configDir })
+    released.length = 0
+    await session.close()
+    expect(released).toEqual([configDir])
+  })
+
+  it.runIf(backendAvailable)("releases the home of a confined spawn too", async () => {
+    const configDir = join(base, "cfg", "s1")
+    const session = await runtimeWith({ isolate: "confined" }).start({
+      cwd: base,
+      configDir,
+      fsZones: { readOnly: [], writable: [base] },
+    })
+    released.length = 0
+    await session.close()
+    expect(released).toEqual([configDir])
+  })
+
+  it("refuses to resume without the session's own directory", async () => {
+    await expect(runtimeWith().start({ cwd: base, resumeSessionId: "old" })).rejects.toThrow(
+      /cannot resume 'old' without the session's own directory/,
+    )
+    expect(spawnCalls).toEqual([])
+  })
+
   it("removes a home the host did not give, on close", async () => {
     const session = await runtimeWith().start({ cwd: base })
     const dir = spawnCalls[0]!.env.X_HOME!
@@ -301,6 +462,28 @@ describe("stateHome: isolate always", () => {
     expect(seen).toBe(realHome)
     for (const name of ["X_CALLER", "X_KEY", "X_OTHER_KEY"]) expect(pinnedEnv.has(name)).toBe(true)
     expect(pinnedEnv.has("X_AMBIENT")).toBe(false)
+  })
+
+  it("counts what the driver writes late: the system prompt file and the home itself", async () => {
+    const runtime = createAgentCliRuntime(
+      defineHarness({
+        ...codexLike(),
+        systemPrompt: { via: "env-file", env: "X_PROMPT_FILE" },
+        stateHome: {
+          env: "X_HOME",
+          defaultDir: ".x",
+          isolate: "always",
+          prepare: async ctx => {
+            contexts.push(ctx)
+          },
+        },
+      }),
+    )
+    await runtime.start({ cwd: base, configDir: join(base, "cfg", "s1"), appendSystemPrompt: "be brief" })
+    const { env, pinnedEnv } = contexts[0]!
+    expect(readFileSync(env.X_PROMPT_FILE!, "utf8")).toContain("be brief")
+    expect(pinnedEnv.has("X_PROMPT_FILE")).toBe(true)
+    expect(pinnedEnv.has("X_HOME")).toBe(true)
   })
 
   it("keeps a real directory the session made where a shared one was missing", async () => {

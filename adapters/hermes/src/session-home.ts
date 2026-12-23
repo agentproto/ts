@@ -17,6 +17,7 @@
  * never logs a value it read there.
  */
 import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
@@ -188,23 +189,32 @@ export function deriveSessionConfig(source: string, platformPlugins: readonly st
   return doc.toString()
 }
 
-/** Lines of a dotenv file, without the assignments of `drop`. Multi-line
- *  quoted values go with their name. */
+/** Offset just past the quote that closes `text`, or -1. `"` and `'` values may
+ *  both escape it with a backslash, as in hermes' own dotenv parser. */
+function closingQuote(text: string, quote: string): number {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i++
+    else if (text[i] === quote) return i + 1
+  }
+  return -1
+}
+
+/** Lines of a dotenv file, without the assignments of `drop`. A quoted value
+ *  may span lines: they are kept or dropped with their name. */
 export function filterDotenv(source: string, drop: ReadonlySet<string>): string {
   const out: string[] = []
-  let skippingQuote: string | undefined
-  for (const line of source.split("\n")) {
-    if (skippingQuote) {
-      if (line.includes(skippingQuote)) skippingQuote = undefined
-      continue
+  const lines = source.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*(?:export\s+)?(?:'([^']+)'|([^\s=#'"]+))\s*=\s*(["']?)(.*)$/s.exec(lines[i]!)
+    let last = i
+    if (m?.[3]) {
+      let value = m[4]!
+      while (closingQuote(value, m[3]) < 0 && last + 1 < lines.length) value += "\n" + lines[++last]!
+      // Never closed: not a multi-line value, take the line on its own.
+      if (closingQuote(value, m[3]) < 0) last = i
     }
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
-    if (!m || !drop.has(m[1]!)) {
-      out.push(line)
-      continue
-    }
-    const quote = /^["']/.exec(m[2]!)?.[0]
-    if (quote && !m[2]!.slice(1).includes(quote)) skippingQuote = quote
+    if (!m || !drop.has(m[1] ?? m[2]!)) out.push(...lines.slice(i, last + 1))
+    i = last
   }
   return out.join("\n")
 }
@@ -227,10 +237,52 @@ function isPlatformPlugin(dir: string): boolean {
   }
 }
 
+/**
+ * Written into every home prepared here. Tells it from a session dir older than
+ * private homes, which exists too but holds no hermes state. The runtime looks
+ * for the same name (`transcripts/hermes-home.ts`).
+ */
+export const HERMES_SESSION_HOME_MARKER = ".agentproto-hermes-home.json"
+
+interface HomeMarker {
+  version: 1
+  /** Hash of the system prompt text the home's session renders. */
+  systemPrompt: string | null
+}
+
+function readMarker(dir: string): HomeMarker | undefined {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(dir, HERMES_SESSION_HOME_MARKER), "utf8"))
+    if (typeof raw !== "object" || raw === null) return undefined
+    const text = (raw as Record<string, unknown>).systemPrompt
+    return { version: 1, systemPrompt: typeof text === "string" ? text : null }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Hermes freezes a session's system prompt when it starts and reuses it on
+ * resume. When a respawn brings another text, ask for the one rebuild hermes
+ * has for that. Safe mode: no plugin code runs, since a confined session could
+ * have put some in its home. False when it did not take (0.x has no such verb).
+ */
+async function refreshSystemPrompt(ctx: AgentCliStateHomeContext): Promise<boolean> {
+  return await new Promise(resolve => {
+    execFile(
+      "hermes",
+      ["sessions", "refresh-prompts"],
+      { env: { ...ctx.env, HERMES_HOME: ctx.dir, HERMES_SAFE_MODE: "1" }, timeout: 30_000, windowsHide: true },
+      err => resolve(!err),
+    )
+  })
+}
+
 export async function prepareHermesSessionHome(
   ctx: AgentCliStateHomeContext,
 ): Promise<AgentCliStateHomePrepared> {
   const { dir, realHome } = ctx
+  const before = readMarker(dir)
   const readPaths: string[] = []
 
   // plugins/ is the session's own directory, so an install made from inside a
@@ -273,7 +325,7 @@ export async function prepareHermesSessionHome(
   rmSync(envFile, { force: true })
   const dotenv = read(realEnvFile)
   if (dotenv !== undefined) {
-    const own = filterDotenv(dotenv, ctx.pinnedEnv)
+    const own = filterDotenv(dotenv, new Set([...ctx.pinnedEnv, "HERMES_HOME", "HERMES_GATEWAY_LOCK_DIR"]))
     if (own === dotenv) {
       linkEntry(realEnvFile, envFile)
       readPaths.push(realpathSync(realEnvFile))
@@ -286,6 +338,19 @@ export async function prepareHermesSessionHome(
   // gateway must neither claim it nor find the operator's there.
   const locks = join(dir, "gateway-locks")
   mkdirSync(locks, { recursive: true, mode: 0o700 })
+
+  const promptFile = ctx.env.AGENTPROTO_SYSTEM_PROMPT_FILE
+  const text = promptFile ? read(promptFile) : undefined
+  let systemPrompt = text === undefined ? null : createHash("sha256").update(text).digest("hex")
+  if (before && before.systemPrompt !== systemPrompt && existsSync(join(dir, "state.db"))) {
+    if (!(await refreshSystemPrompt(ctx))) {
+      console.warn("[adapter-hermes] the system prompt changed, but this hermes keeps the one the session started with")
+      // Try again on the next spawn.
+      systemPrompt = before.systemPrompt
+    }
+  }
+  const marker: HomeMarker = { version: 1, systemPrompt }
+  replaceFile(join(dir, HERMES_SESSION_HOME_MARKER), JSON.stringify(marker) + "\n")
   return { env: { HERMES_GATEWAY_LOCK_DIR: locks }, readPaths }
 }
 

@@ -171,6 +171,7 @@ export interface RestartCandidate {
   resumeMetadata?: Record<string, string>
   pty?: boolean
   adapterSessionId?: string
+  adapterConfigDir?: string
   /** Manifest-declared `capabilities.resumable` for `adapterSlug` (see
    *  `SessionDescriptor.resumable`'s doc) — the honesty gate for the whole
    *  decision tree below. `false` means an `adapterSessionId` here is a
@@ -283,7 +284,7 @@ export function decideRestartStrategy(
     // continuity. Route straight to a flagged fresh spawn instead of
     // emitting a phantom id. `resumable === undefined` (unknown/legacy row,
     // or an adapter this fix hasn't reached) keeps today's behaviour.
-    const canResumeAtAcpLevel = prev.resumable !== false
+    const canResumeAtAcpLevel = prev.resumable !== false && hasNativeConversation(prev)
     return {
       kind: "agent",
       ...(prev.adapterSessionId && canResumeAtAcpLevel
@@ -316,7 +317,7 @@ export function decideRestartStrategy(
  * this module's own header comment on why that matters).
  */
 export const RESUME_ID_REJECTED_RE =
-  /not found|does not support|not supported|unsupported/i
+  /not[ _]found|does not support|not supported|unsupported/i
 
 /**
  * Matches the OTHER way a resume attempt dies: the freshly-spawned adapter
@@ -339,6 +340,18 @@ export const RESUME_ID_REJECTED_RE =
  * error propagates.
  */
 export const RESUME_CONNECTION_LOST_RE = /connection closed|connection lost|epipe/i
+
+/**
+ * Whether the provider's own store of this session can still be loaded. False
+ * for a session spawned before its provider kept one home per session
+ * (`ConversationStore.ownsConfigDir`): its conversation is in a home that a
+ * respawn no longer uses, so a native load would fail. Ask BEFORE a respawn on
+ * the same directory: preparing it makes it a session home.
+ */
+export function hasNativeConversation(prev: { adapterSlug?: string; adapterConfigDir?: string }): boolean {
+  const owns = prev.adapterSlug ? RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir : undefined
+  return !owns || (prev.adapterConfigDir !== undefined && owns(prev.adapterConfigDir))
+}
 
 /**
  * Generic filesystem-fallback: for each known adapter strategy that
@@ -483,6 +496,9 @@ export function describeResumePath(
   if (prev.adapterSlug && prev.adapterSessionId) {
     if (prev.resumable === false) {
       return `fresh — resume not supported by ${prev.adapterSlug}`
+    }
+    if (!hasNativeConversation(prev)) {
+      return `fresh: this session is older than ${prev.adapterSlug}'s private homes`
     }
     return "resumed via ACP"
   }

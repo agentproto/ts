@@ -26,13 +26,13 @@
 import { agentprotoHome } from "../agentproto-home.js"
 import { createReadStream, existsSync, promises as fs, type Dirent } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
 import { formatToolCall } from "../tools/tool-presenter.js"
 import { sessionEventsPath } from "./transcript-writer.js"
-import { hermesStateDbPath } from "./hermes-home.js"
+import { hermesStateDbPath, isHermesSessionHome } from "./hermes-home.js"
 import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 import type { ConversationCandidate } from "../conversations/conversation-store.js"
 import {
@@ -628,7 +628,7 @@ export async function exportHermesSession(adapterSessionId: string, configDir?: 
 
   // Fire-and-forget: cross-check our row count against the binary's export.
   // Non-blocking — a mismatch only logs a warning, it never fails the call.
-  void crossValidateHermesExport(adapterSessionId, messages.length, id => defaultHermesRunner(id, dirname(dbPath))).catch(() => {})
+  void crossValidateHermesExport(adapterSessionId, messages.length, id => defaultHermesRunner(id, configDir)).catch(() => {})
 
   return { meta, messages }
 }
@@ -735,7 +735,7 @@ export interface HermesCrossValidationResult {
 
 /** Default subprocess runner: spawns `hermes sessions export --session-id <id> -`
  *  and returns stdout. Throws with `.code="ENOENT"` when the binary isn't on PATH. */
-async function defaultHermesRunner(adapterSessionId: string, home: string): Promise<string> {
+async function defaultHermesRunner(adapterSessionId: string, configDir?: string): Promise<string> {
   const { spawn } = await import("node:child_process")
   return new Promise<string>((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -743,7 +743,7 @@ async function defaultHermesRunner(adapterSessionId: string, home: string): Prom
     const proc = spawn(
       "hermes",
       ["sessions", "export", "--session-id", adapterSessionId, "-"],
-      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HERMES_HOME: home } },
+      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(configDir && isHermesSessionHome(configDir) ? { HERMES_HOME: configDir } : {}) } },
     )
     proc.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
     proc.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk))
@@ -771,7 +771,7 @@ async function defaultHermesRunner(adapterSessionId: string, home: string): Prom
 export async function crossValidateHermesExport(
   adapterSessionId: string,
   sqliteCount: number,
-  _runner: (id: string) => Promise<string> = id => defaultHermesRunner(id, dirname(hermesStateDbPath())),
+  _runner: (id: string) => Promise<string> = defaultHermesRunner,
 ): Promise<HermesCrossValidationResult | null> {
   let stdout: string
   try {

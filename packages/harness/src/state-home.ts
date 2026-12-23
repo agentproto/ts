@@ -40,7 +40,7 @@ import {
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
-import type { AgentCliStateHome } from "./types.js"
+import type { AgentCliRuntimeSession, AgentCliStateHome, StreamEvent } from "./types.js"
 
 export interface IsolatedStateHome {
   /** The per-spawn home the CLI's `env` var now points at. */
@@ -96,13 +96,91 @@ export function linkEntry(target: string, link: string): void {
 /** Latest spawn of this process on each host-given home. */
 const homeClaims = new Map<string, symbol>()
 
-/** Take a home over for a new spawn. `isLatest` turns false once another spawn
- *  claimed the same home: the earlier one must no longer release it. */
-export function claimStateHome(dir: string): { isLatest: () => boolean } {
+export interface StateHomeClaim {
+  /** False once another spawn claimed the same home: this one must no longer
+   *  release it. */
+  isLatest: () => boolean
+  /** The spawn is over. One that never started gives the home back to the
+   *  spawn it took it from, which may still run. */
+  end: (started: boolean) => void
+}
+
+/** Take a home over for a new spawn. */
+export function claimStateHome(dir: string): StateHomeClaim {
   const key = resolve(dir)
   const claim = Symbol(key)
+  const before = homeClaims.get(key)
   homeClaims.set(key, claim)
-  return { isLatest: () => homeClaims.get(key) === claim }
+  const isLatest = (): boolean => homeClaims.get(key) === claim
+  return {
+    isLatest,
+    end: started => {
+      if (!isLatest()) return
+      if (!started && before) homeClaims.set(key, before)
+      else homeClaims.delete(key)
+    },
+  }
+}
+
+/** Starts in progress on each home, each waiting for the one before. */
+const homeStarts = new Map<string, Promise<unknown>>()
+
+/**
+ * Start a session on a home that a running process may already serve
+ * (`isolate: "always"`). While it starts, an earlier session of the same home
+ * sends nothing: its client would find the process stopped and start a new one
+ * with the OLD env, which the new session would then share. Whatever it was
+ * asked meanwhile runs once the start has succeeded or failed.
+ */
+export async function startOnStateHome(
+  dir: string,
+  start: () => Promise<AgentCliRuntimeSession>,
+): Promise<AgentCliRuntimeSession> {
+  const key = resolve(dir)
+  const starting = (homeStarts.get(key) ?? Promise.resolve()).then(start)
+  const settled = starting.catch(() => {})
+  homeStarts.set(key, settled)
+  let session: AgentCliRuntimeSession
+  try {
+    session = await starting
+  } finally {
+    if (homeStarts.get(key) === settled) homeStarts.delete(key)
+  }
+  const idle = async (): Promise<void> => {
+    for (let s = homeStarts.get(key); s; s = homeStarts.get(key)) await s
+  }
+  const { send, cancel, close, setModel, setSessionMode, setEffort } = session
+  let cancels = 0
+  const heldTurn = async function* (message: unknown): AsyncGenerator<StreamEvent> {
+    const seen = cancels
+    await idle()
+    if (cancels === seen) yield* send.call(session, message)
+    else yield { kind: "turn-end", sessionId: session.sessionId, reason: "cancelled" }
+  }
+  return {
+    ...session,
+    send: message => (homeStarts.has(key) ? heldTurn(message) : send.call(session, message)),
+    async cancel() {
+      cancels++
+      await cancel.call(session)
+    },
+    async close() {
+      cancels++
+      await close.call(session)
+    },
+    async setModel(modelId) {
+      await idle()
+      return setModel.call(session, modelId)
+    },
+    async setSessionMode(modeId) {
+      await idle()
+      return setSessionMode.call(session, modeId)
+    },
+    async setEffort(effort) {
+      await idle()
+      return setEffort.call(session, effort)
+    },
+  }
 }
 
 export async function prepareIsolatedStateHome(

@@ -910,7 +910,7 @@ export type SpawnAgentSessionResult =
         | "device_bridge_workspace_unknown"
         | "worktree_async_wait_conflict"
         | "turn_retry_rotate_invalid"
-        | "cloud_spawn_refused"
+        | "cloud_spawn_refused" | "resume_conversation_unavailable"
         | "no_agent_ref"
         | "agent_manifest_unresolved"
         | "agent_manifest_unreadable"
@@ -1248,10 +1248,9 @@ async function spawnAgentSessionOnce(
     // Start the local driver with `localStartOptions`, shared by both
     // branches for the same reason. `resumed` is true only when the adapter
     // accepted the resume id: same "not found" retry as `session_restart`
-    // (session-restart-core.ts) — the adapter rejected the resume id, or its
-    // transport died mid-load, so the stored conversation couldn't be
-    // rehydrated, and one fresh-spawn retry is strictly better than failing
-    // the whole start. Never retried without a resume id (that would just
+    // (session-restart-core.ts): the adapter rejected the resume id, or its
+    // transport died mid-load. One fresh-spawn retry, with a warning, is
+    // better than failing the whole start. Never retried without a resume id (that would just
     // loop the original error).
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
@@ -1266,6 +1265,7 @@ async function spawnAgentSessionOnce(
         ) {
           throw err
         }
+        spawnWarnings.push(`agent_start: conversation "${startArgs.resumeSessionId}" could not be loaded (${msg.split("\n")[0]}): started blank, without its context`)
         const { resumeSessionId: _dropped, ...freshStartArgs } = startArgs
         const agentSession = await resolved!.startSession({
           ...freshStartArgs,

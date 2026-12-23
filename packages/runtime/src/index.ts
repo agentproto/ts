@@ -242,6 +242,7 @@ import {
   restartPreferInPlace,
 } from "./lifecycle/restart-core.js"
 import { continueAgentSessionFresh } from "./lifecycle/continue-fresh.js"
+import { hasNativeConversation } from "./lifecycle/resume-strategies.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
@@ -3454,7 +3455,7 @@ export async function createGateway(
               })
               return await adapter.startSession({
                 cwd,
-                resumeSessionId,
+                ...(hasNativeConversation(descriptor) ? { resumeSessionId } : {}),
                 // Clamped to the caller's ceiling by the registry.
                 ...(posture !== undefined ? { posture } : {}),
                 ...(resumeBoundary
@@ -3468,9 +3469,8 @@ export async function createGateway(
                 // isolated-config dir the original spawn used — the
                 // provider's conversation store lives inside it, so this is
                 // what makes `resumeSessionId` restore full context instead
-                // of degrading to the daemon-transcript digest. Absent on
-                // legacy rows spawned before adapterConfigDir existed (those
-                // keep today's digest-fallback behaviour).
+                // of degrading to the daemon-transcript digest, which rows
+                // without such a dir still do.
                 ...(descriptor.adapterConfigDir
                   ? { configDir: descriptor.adapterConfigDir }
                   : {}),

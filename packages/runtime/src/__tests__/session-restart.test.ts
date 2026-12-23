@@ -405,8 +405,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -421,7 +421,7 @@ describe("session_restart", () => {
     expect(desc.resumedFrom).toBe(prev.id)
     expect(desc.resumeVia).toBe("resumed via ACP")
     expect(desc.kind).toBe("agent-cli")
-    expect(desc.adapterSlug).toBe("hermes")
+    expect(desc.adapterSlug).toBe("mock-adapter")
 
     expect(calls).toHaveLength(1)
     expect(calls[0]?.resumeSessionId).toBe(prev.adapterSessionId)
@@ -639,8 +639,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -679,8 +679,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -903,8 +903,8 @@ describe("session_restart — resumedFrom/resumeVia persist on the stored descri
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -979,8 +979,8 @@ describe("session_restart — resumedFrom/resumeVia persist on the stored descri
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -1448,7 +1448,7 @@ describe("session_restart — pty-native/pty-plain env threading (CLAUDE_CONFIG_
     const old = join(root, "old")
     mkdirSync(own)
     mkdirSync(old)
-    writeFileSync(join(own, "state.db"), "")
+    writeFileSync(join(own, ".agentproto-hermes-home.json"), "{}")
     try {
       for (const [configDir, expected] of [
         [own, own],
@@ -1961,8 +1961,8 @@ describe("session_restart — in-place restart (same-id revival)", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.reapIdle(prev.id)
 

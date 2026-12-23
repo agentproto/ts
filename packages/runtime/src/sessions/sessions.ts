@@ -33,7 +33,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath } from "node:fs"
 import type { FSWatcher } from "node:fs"
-import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import { hasNativeConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "../orchestration/agent-role-refresh.js"
@@ -4431,10 +4431,10 @@ export function createSessionsRegistry(opts?: {
         `── resuming ${adapterSlug} session ${adapterSessionId} ──`,
         "stdout"
       )
-      // A row that died for real had its orchestrator scope revoked; the
-      // adapter is about to dial the same mount again, so bring the scope
-      // back first (same token, same parameters). Revoked again below if
-      // the resume does not take.
+      // Asked before the respawn prepares the dir; the hook starts blank then.
+      const nativeKept = hasNativeConversation(rt.desc)
+      // A row that died for real had its orchestrator scope revoked: bring it
+      // back first (same token and parameters). Revoked again if it fails.
       const rollbackScopes = orchestratorScopes?.reinstate(rt.desc.id)
       try {
         const fresh = await resumeAgent({
@@ -4547,7 +4547,7 @@ export function createSessionsRegistry(opts?: {
         // a lazily-revived unresumable session never looks like a silent,
         // empty continuation. `resumable !== false` (true/unknown — every
         // adapter this fix doesn't touch, including claude-code) stays silent.
-        const contextNotRestored = rt.desc.resumable === false
+        const contextNotRestored = rt.desc.resumable === false || !nativeKept
         // Fix D: this is an in-place revival — same session id, same
         // `events.jsonl` — so that file's own pre-death content IS the prior
         // conversation to summarize. Read here, BEFORE either banner below is

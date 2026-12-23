@@ -15,7 +15,7 @@ import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
 import { sandboxChromeEnv } from "./sandbox-chrome.js"
-import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome } from "./state-home.js"
+import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome, startOnStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { hostContextExcludes } from "./host-context.js"
@@ -233,7 +233,7 @@ export function redactStderrLine(line: string): string {
 export function createAgentCliRuntime(
   definition: AgentCliHandle,
 ): AgentCliRuntime {
-  return {
+  const runtime: AgentCliRuntime = {
     definition,
     async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
       const cwd = opts?.cwd ?? process.cwd()
@@ -298,7 +298,8 @@ export function createAgentCliRuntime(
       const authSpec = opts?.auth
       // Names this spawn decided itself, as opposed to inheriting them. A CLI
       // that loads a dotenv file over its env must not undo these (see
-      // `AgentCliStateHomeContext.pinnedEnv`).
+      // `AgentCliStateHomeContext.pinnedEnv`). These may equal the ambient
+      // value; every other write is found by comparing, before the spawn.
       const pinnedEnv = new Set<string>([
         ...Object.keys(composed.env),
         ...composed.envUnset,
@@ -953,42 +954,47 @@ export function createAgentCliRuntime(
           extraWritePaths.push(p)
         }
       }
-      // `isolate: "always"` gives the CLI its own home on every spawn. Only
-      // that kind can have left a process behind in it, so only that kind has
-      // something to release.
       const stateHome = definition.stateHome
+      let started = false
       let releaseStateHome = async (): Promise<void> => {}
       if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
         // Before the reuse below stops what the previous spawn left there.
-        const claim =
-          stateHome.isolate === "always" && opts?.configDir ? claimStateHome(opts.configDir) : undefined
+        const claim = opts?.configDir ? claimStateHome(opts.configDir) : undefined
+        for (const name of new Set([...Object.keys(env), ...Object.keys(process.env)])) {
+          if (env[name] !== process.env[name]) pinnedEnv.add(name)
+        }
+        pinnedEnv.add(stateHome.env)
         const isolated = await prepareIsolatedStateHome(stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),
           env,
           pinnedEnv,
+        }).catch((err: unknown) => {
+          claim?.end(false)
+          throw err
         })
         Object.assign(env, isolated.env)
         env[stateHome.env] = isolated.dir
         extraWritePaths.push(...isolated.writePaths)
         extraReadPaths.push(...isolated.readPaths)
-        if (stateHome.isolate === "always") {
-          if (opts?.configDir) recordSessionCachePaths(opts.configDir, stateHome.disposable ?? [])
-          releaseStateHome = async () => {
-            // A restart starts the new spawn on this home before it closes the
-            // old one: what runs there now belongs to the new spawn.
-            if (claim && !claim.isLatest()) return
-            try {
-              await stateHome.release?.(isolated.dir)
-              // No host dir means nothing can resume from it, and it holds a
-              // derived config: remove it with the session.
-              if (isolated.temporary) rmSync(isolated.dir, { recursive: true, force: true })
-            } catch (err) {
-              console.warn(
-                `[agent-cli] ${definition.id}: could not release ${isolated.dir}: ` +
-                  `${err instanceof Error ? err.message : String(err)}`,
-              )
+        if (opts?.configDir && stateHome.disposable) recordSessionCachePaths(opts.configDir, stateHome.disposable)
+        releaseStateHome = async () => {
+          // A restart starts the new spawn on this home before it closes the
+          // old one: what runs there now belongs to the new spawn.
+          if (claim && !claim.isLatest()) return
+          try {
+            await stateHome.release?.(isolated.dir)
+            // No host dir means nothing can resume from it, and it may hold a
+            // derived config: remove it with the session.
+            if (isolated.temporary && stateHome.isolate === "always") {
+              rmSync(isolated.dir, { recursive: true, force: true })
             }
+          } catch (err) {
+            console.warn(
+              `[agent-cli] ${definition.id}: could not release ${isolated.dir}: ` +
+                `${err instanceof Error ? err.message : String(err)}`,
+            )
           }
+          claim?.end(started)
         }
       }
       // The isolated credential data home is inherited by everything the
@@ -1025,7 +1031,7 @@ export function createAgentCliRuntime(
         // different bill (same contract as the ACP-arm guard below; see
         // PrintArmOptions.expectedModel).
         const printModel = config?.options?.model
-        return createPrintSession({
+        const session = createPrintSession({
           bin: finalBin,
           baseArgs: finalArgs,
           cwd,
@@ -1044,6 +1050,18 @@ export function createAgentCliRuntime(
             ? { expectedModel: String(printModel) }
             : {}),
         })
+        started = true
+        if (!stateHome) return session
+        return {
+          ...session,
+          async close() {
+            try {
+              await session.close()
+            } finally {
+              await releaseStateHome()
+            }
+          },
+        }
       }
 
       // `proprietary` arms are not guaranteed to own a subprocess at all
@@ -1077,7 +1095,10 @@ export function createAgentCliRuntime(
             ...(extraReadPaths.length ? { extraReadPaths } : {}),
             label: definition.id,
           },
-        )
+        ).catch(async (err: unknown) => {
+          await releaseStateHome()
+          throw err
+        })
         const spawned = spawn(execBin, execArgs, {
           cwd,
           env,
@@ -1340,6 +1361,7 @@ export function createAgentCliRuntime(
       // see its comment below.
       let currentTurnId: string | undefined
 
+      started = true
       return {
         sessionId,
         pid: child?.pid,
@@ -1449,6 +1471,22 @@ export function createAgentCliRuntime(
           }
         },
       }
+    },
+  }
+  if (definition.stateHome?.isolate !== "always") return runtime
+  return {
+    ...runtime,
+    start: async opts => {
+      if (opts?.configDir) return startOnStateHome(opts.configDir, () => runtime.start(opts))
+      // Its home is a throwaway one: the conversation cannot be there.
+      if (opts?.resumeSessionId) {
+        throw new Error(
+          `agent-cli '${definition.id}': cannot resume '${opts.resumeSessionId}' without the session's own directory. ` +
+            `Each session of this CLI keeps its state in a private ${definition.stateHome?.env}, removed at the end ` +
+            "when the host gave none.",
+        )
+      }
+      return runtime.start(opts)
     },
   }
 }

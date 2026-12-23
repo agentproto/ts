@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, describe, expect, it } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync, utimesSync, mkdirSync } from "node:fs"
 import { tmpdir, homedir } from "node:os"
 import { join } from "node:path"
 import {
+  RESUME_ID_REJECTED_RE,
   RESUME_STRATEGIES,
+  hasNativeConversation,
   hasResumeStrategy,
   decideRestartStrategy,
   augmentWithFsResume,
@@ -323,10 +325,8 @@ describe("decideRestartStrategy", () => {
   })
 
   it("picks agent (ACP resume) for an agent-cli session with no native terminal capability", () => {
-    // Hermes now has a store entry, but without nativeTerminalResume the
-    // daemon must not restart it as a raw PTY — ACP/agent is the only path.
     const strategy = decideRestartStrategy({
-      adapterSlug: "hermes",
+      adapterSlug: "mastra-agent",
       adapterSessionId: "chat_42",
     })
     expect(strategy).toEqual({ kind: "agent", resumeSessionId: "chat_42" })
@@ -379,14 +379,14 @@ describe("decideRestartStrategy", () => {
   it("resumable:true (or unknown) is unaffected — unchanged behaviour", () => {
     expect(
       decideRestartStrategy({
-        adapterSlug: "hermes",
+        adapterSlug: "mastra-agent",
         adapterSessionId: "chat_42",
         resumable: true,
       }),
     ).toEqual({ kind: "agent", resumeSessionId: "chat_42" })
     expect(
       decideRestartStrategy({
-        adapterSlug: "hermes",
+        adapterSlug: "mastra-agent",
         adapterSessionId: "chat_42",
       }),
     ).toEqual({ kind: "agent", resumeSessionId: "chat_42" })
@@ -412,6 +412,40 @@ describe("decideRestartStrategy", () => {
     if (strategy.kind === "unsupported") {
       expect(strategy.reason).toMatch(/generic command session/)
     }
+  })
+})
+
+describe("a hermes session and its private home", () => {
+  const root = mkdtempSync(join(tmpdir(), "resume-strategies-hermes-"))
+  const own = join(root, "own")
+  const old = join(root, "old")
+  for (const dir of [own, old]) mkdirSync(dir)
+  writeFileSync(join(own, ".agentproto-hermes-home.json"), "{}")
+  // Hermes state in an older session's dir does not make it its home.
+  writeFileSync(join(old, "state.db"), "")
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  const row = (adapterConfigDir?: string) => ({
+    adapterSlug: "hermes",
+    adapterSessionId: "h1",
+    ...(adapterConfigDir ? { adapterConfigDir } : {}),
+  })
+
+  it("is loaded natively only from a private home", () => {
+    expect(decideRestartStrategy(row(own))).toEqual({ kind: "agent", resumeSessionId: "h1" })
+    expect(describeResumePath(row(own))).toBe("resumed via ACP")
+    for (const prev of [row(old), row()]) {
+      expect(decideRestartStrategy(prev)).toEqual({ kind: "agent", resumeFallback: true })
+      expect(describeResumePath(prev)).toBe("fresh: this session is older than hermes's private homes")
+    }
+  })
+
+  it("asks nothing of an adapter that keeps no home per session", () => {
+    expect(hasNativeConversation({ adapterSlug: "claude-code" })).toBe(true)
+    expect(hasNativeConversation({})).toBe(true)
+  })
+
+  it("recognises hermes 1.x's answer to an id it does not have", () => {
+    expect(RESUME_ID_REJECTED_RE.test("Internal error: not_found")).toBe(true)
   })
 })
 
@@ -458,7 +492,7 @@ describe("describeResumePath", () => {
 
   it("describes an ACP-level resume", () => {
     expect(
-      describeResumePath({ adapterSlug: "hermes", adapterSessionId: "chat_42" }),
+      describeResumePath({ adapterSlug: "mastra-agent", adapterSessionId: "chat_42" }),
     ).toBe("resumed via ACP")
   })
 
@@ -493,10 +527,10 @@ describe("describeResumePath", () => {
 
   it("resumable:true or unknown for a no-native-strategy adapter is unaffected — still 'resumed via ACP'", () => {
     expect(
-      describeResumePath({ adapterSlug: "hermes", adapterSessionId: "chat_42", resumable: true }),
+      describeResumePath({ adapterSlug: "mastra-agent", adapterSessionId: "chat_42", resumable: true }),
     ).toBe("resumed via ACP")
     expect(
-      describeResumePath({ adapterSlug: "hermes", adapterSessionId: "chat_42" }),
+      describeResumePath({ adapterSlug: "mastra-agent", adapterSessionId: "chat_42" }),
     ).toBe("resumed via ACP")
   })
 })

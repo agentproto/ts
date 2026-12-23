@@ -32,7 +32,7 @@ import type {
   CredSource,
   ProviderCapability,
 } from "@agentproto/provider-kit"
-import { hermesStateHome } from "./session-home.js"
+import { HERMES_SESSION_HOME_MARKER, hermesStateHome } from "./session-home.js"
 import { MAX_HERMES_SYSTEM_PROMPT_CHARS, resolveHermesHome } from "./system-prompt-plugin.js"
 
 /**
@@ -453,8 +453,8 @@ export function hermesRowUsage(row: HermesSessionUsageRow): HermesUsage {
  * hermes run outside agentproto or a session older than per-session homes.
  */
 export function hermesStateDbPath(configDir?: string): string {
-  const own = configDir ? join(configDir, "state.db") : undefined
-  return own && existsSync(own) ? own : join(resolveHermesHome(), "state.db")
+  const own = configDir !== undefined && existsSync(join(configDir, HERMES_SESSION_HOME_MARKER))
+  return join(own ? configDir : resolveHermesHome(), "state.db")
 }
 
 /** Best-effort read of a hermes session's cost/token usage from its state.db.
@@ -497,6 +497,7 @@ export async function readHermesUsage(
 
 export {
   HERMES_GATEWAY_IDLE_EXIT_SECONDS,
+  HERMES_SESSION_HOME_MARKER,
   deriveSessionConfig,
   filterDotenv,
   hermesStateHome,

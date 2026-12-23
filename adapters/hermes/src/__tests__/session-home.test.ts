@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parse } from "yaml"
 import {
   HERMES_GATEWAY_IDLE_EXIT_SECONDS,
+  HERMES_SESSION_HOME_MARKER,
   deriveSessionConfig,
   filterDotenv,
   hermesRuntime,
@@ -97,6 +98,15 @@ describe.runIf(posix)("hermesRuntime: one home per session", () => {
     expect(existsSync(join(real, "seen"))).toBe(false)
   })
 
+  it("hands the session its system prompt even when the operator's .env names another file", async () => {
+    put(".env", "AGENTPROTO_SYSTEM_PROMPT_FILE=/theirs.md\nHERMES_HOME=/theirs\nOTHER=1\n")
+    const configDir = join(base, "cfg", "a")
+    await expect(
+      hermesRuntime().start({ cwd: base, configDir, appendSystemPrompt: "be brief" }),
+    ).rejects.toThrow()
+    expect(readFileSync(join(configDir, ".env"), "utf8")).toBe("OTHER=1\n")
+  })
+
   it("says how to add the missing ACP package, from hermes' own stderr", async () => {
     writeFileSync(
       join(base, "bin", "hermes"),
@@ -159,6 +169,55 @@ describe("the session's files", () => {
   })
 })
 
+describe.runIf(posix)("a respawn with another system prompt", () => {
+  /** `hermes` as a stub that logs its call and exits `code`. */
+  const stub = (code: number) => {
+    const bin = join(base, "bin")
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      join(bin, "hermes"),
+      `#!/bin/sh\necho "$* $HERMES_HOME $HERMES_SAFE_MODE" >> "${join(base, "calls")}"\nexit ${code}\n`,
+      { mode: 0o755 },
+    )
+    return `${bin}:${process.env.PATH}`
+  }
+  const spawnWith = (text: string, PATH: string) => {
+    const dir = join(base, "s")
+    mkdirSync(dir, { recursive: true })
+    const file = join(base, "prompt.md")
+    writeFileSync(file, text)
+    return hermesStateHome.prepare!({
+      dir,
+      realHome: real,
+      env: { PATH, AGENTPROTO_SYSTEM_PROMPT_FILE: file },
+      pinnedEnv: new Set(),
+    })
+  }
+  const calls = () => (existsSync(join(base, "calls")) ? readFileSync(join(base, "calls"), "utf8").trim().split("\n") : [])
+
+  it("asks hermes to rebuild the stored prompt, only when the text changed", async () => {
+    const path = stub(0)
+    await spawnWith("one", path)
+    writeFileSync(join(base, "s", "state.db"), "")
+    await spawnWith("one", path)
+    expect(calls()).toEqual([])
+    await spawnWith("two", path)
+    expect(calls()).toEqual([`sessions refresh-prompts ${join(base, "s")} 1`])
+    await spawnWith("two", path)
+    expect(calls()).toHaveLength(1)
+  })
+
+  it("warns when hermes cannot, and asks again on the next spawn", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await spawnWith("one", stub(0))
+    writeFileSync(join(base, "s", "state.db"), "")
+    await spawnWith("two", stub(2))
+    expect(warn).toHaveBeenCalledOnce()
+    await spawnWith("two", stub(0))
+    expect(calls()).toHaveLength(2)
+  })
+})
+
 describe("deriveSessionConfig", () => {
   it("turns every platform and the web app off, wherever they are enabled", () => {
     const out = parse(
@@ -208,6 +267,14 @@ describe("deriveSessionConfig", () => {
 it("filterDotenv drops an assignment with its whole quoted value", () => {
   const source = 'A=1\nexport KEY="line1\nline2"\n# KEY=comment\nB=2\n'
   expect(filterDotenv(source, new Set(["KEY"]))).toBe("A=1\n# KEY=comment\nB=2\n")
+})
+
+it("filterDotenv keeps the other values as they are", () => {
+  // A line inside a value is not an assignment, and an escaped quote does not end one.
+  const kept = 'A="x\nKEY=inside\ny"\nB="say \\"hi\nKEY=still inside"\n'
+  expect(filterDotenv(`${kept}KEY="a \\" b\nC=in the value"\nD=1\n`, new Set(["KEY"]))).toBe(`${kept}D=1\n`)
+  // A quote that never closes is an ordinary character.
+  expect(filterDotenv('A="open\nKEY=1\nB=2\n', new Set(["KEY"]))).toBe('A="open\nB=2\n')
 })
 
 describe.runIf(posix)("stopHermesSessionGateway", () => {
@@ -283,7 +350,9 @@ describe("readHermesUsage", () => {
   it("reads the session's own home, and the operator's for a session older than private homes", async () => {
     seed(real, 10)
     seed(join(base, "s"), 20)
-    mkdirSync(join(base, "old"))
+    await prepare(join(base, "s"))
+    // An older session's directory: hermes state in it means nothing.
+    seed(join(base, "old"), 30)
     expect(await readHermesUsage("s1", { configDir: join(base, "s") })).toMatchObject({ tokensIn: 20 })
     expect(await readHermesUsage("s1", { configDir: join(base, "old") })).toMatchObject({ tokensIn: 10 })
     expect(await readHermesUsage("s1")).toMatchObject({ tokensIn: 10 })

@@ -2,6 +2,7 @@
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, mountImports, importFiltersSkipReason, importMountsForToolFilters } from "../session-spawn/mcp-mounts.js"
 import { harnessDeprecationPrefix } from "../session-spawn/sandbox.js"
 import { existsSync } from "node:fs"
+import { hasNativeConversation } from "../../lifecycle/resume-strategies.js"
 import { adapterConfigDirFor, mintSessionId } from "../../sessions/contract.js"
 import { CloudSpawnError, cloudRepoSpawnEnv, encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
 import { discoverRestoredAdapterConversation } from "../../sandbox/adapter-store.js"
@@ -674,6 +675,25 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
     }
   }
   const resumeTarget = await resolveResumeTarget(ctx.input.resumeSessionId)
+  // No digest is injected on this path, so a conversation that cannot be loaded
+  // is an error here, never a blank session.
+  if (
+    resumeTarget &&
+    ctx.input.sandbox === undefined &&
+    !hasNativeConversation({
+      adapterSlug: ctx.input.adapter,
+      ...(resumeTarget.configDir ? { adapterConfigDir: resumeTarget.configDir } : {}),
+    })
+  ) {
+    return {
+      ok: false,
+      code: "resume_conversation_unavailable",
+      message:
+        `agent_start: conversation "${ctx.input.resumeSessionId}" was not found in a private ${ctx.input.adapter} home: ` +
+        `it is older than those homes, or was not started by agentproto. ` +
+        `For an agentproto session, use session_restart: it carries the transcript over.`,
+    }
+  }
   ctx.resumeTarget = resumeTarget
   const resumeSource = resumeTarget?.sourceSessionId
     ? registry.get(resumeTarget.sourceSessionId)

@@ -162,7 +162,10 @@ same layout; it does not need it, but the version is not known before the spawn.
 
 What this changes for a session:
 
-- What it learns (`memories`, `skills`) is still kept in the real home.
+- What it learns (`memories`, `skills`) is still kept in the real home, if that
+  home has the directory. If not, it stays in the session's home.
+- A session older than private homes cannot be loaded by its new home. Prompting
+  or restarting it starts a fresh one with the transcript handed over.
 - A settings change, a cron job or a plugin install made from inside a session
   stays in that session. A cron job stops with it.
 - It cannot message through your Telegram, Slack, ... accounts: two gateways on
@@ -197,6 +200,9 @@ plugin (`plugin/agentproto-system-prompt/`):
   paragraph boundaries when possible),
 - hermes renders the sections **once at session start and freezes the
   rendered bytes** — the text survives resume without re-reading the file.
+  When a restart brings another text, agentproto runs
+  `hermes sessions refresh-prompts` in the session's home first (1.x; 0.x
+  keeps the first text).
 
 Install and enable (enabling is an explicit consent — it makes the plugin
 part of every new hermes session on this machine):

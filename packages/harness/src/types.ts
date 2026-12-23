@@ -1749,8 +1749,8 @@ export interface AgentCliStateHome {
   /**
    * Cache paths of the isolated home, relative to it, that session GC may
    * delete once the session is dead: what the CLI rebuilds, never what a
-   * resume needs. Recorded in the session cache manifest on
-   * `isolate: "always"` spawns.
+   * resume needs. Recorded in the session cache manifest of every isolated
+   * spawn the host gave a directory.
    */
   disposable?: string[]
   /**
