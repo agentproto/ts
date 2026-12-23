@@ -30,6 +30,12 @@
  * over a repo's `agentproto.json` `models` pin. When a requested
  * `reviewPreset` is masked by such a pin (or the daemon config `models`), the
  * reply's `presetShadowed` says so per repo, and so does the run's report.
+ *
+ * Supervisor: every reviewer session of every run nests under ONE session, so
+ * a pass over many repos reads as an agent with children instead of dozens of
+ * anonymous roots. Highest first: the `supervisorSessionId` input, the calling
+ * session, the live root session holding config `maintain.supervisor`. None
+ * live: the runs still start, and `supervisorMissing` names the label.
  */
 
 import { createRequire } from "node:module"
@@ -37,7 +43,7 @@ import { dirname, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { loadConfig as defaultLoadConfig, type AgentprotoConfig } from "../config/config.js"
-import { DEFAULT_MAINTAIN_CONCURRENCY } from "../config/config-schema.js"
+import { DEFAULT_MAINTAIN_CONCURRENCY } from "../config/maintain-config.js"
 import {
 	MODEL_ROLE_PRESET_NAMES,
 	listModelRoles,
@@ -57,6 +63,8 @@ import {
 	type ResolvedMaintainRepos,
 } from "./maintain-repos.js"
 import type { WorkspaceEntry } from "../config/workspaces-config.js"
+import { isLiveRecipient } from "../messaging/message-tools.js"
+import type { SessionDescriptor } from "../sessions/contract.js"
 
 export type MaintainDispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
 
@@ -75,6 +83,10 @@ export interface MaintainRunDeps {
 	home?: string
 	/** A repo's agentproto.json `models` block. Default {@link loadWorkspaceModelRoles}. */
 	loadRepoModels?: (repo: string) => Promise<Record<string, unknown> | undefined>
+	/** The session calling the tool; the runs nest under it by default. */
+	callerSessionId?: string | undefined
+	/** Where the holder of config `maintain.supervisor` is looked up. */
+	sessions?: { list(): SessionDescriptor[] }
 }
 
 /** The reviewer roles the maintain workflow resolves. */
@@ -191,6 +203,14 @@ export const maintainRunInputShape = {
 	notify: notifySchema
 		.optional()
 		.describe("Report target `{ provider?, alias?, address?, source? }`. Default: config `maintain.notify`, else none."),
+	supervisorSessionId: z
+		.string()
+		.min(1)
+		.optional()
+		.describe(
+			"Session every reviewer session nests under. Default: the calling session, else the live root session " +
+				"whose operator label is config `maintain.supervisor`, else none.",
+		),
 }
 
 const maintainRunInputSchema = z.object(maintainRunInputShape).strict()
@@ -214,6 +234,10 @@ export interface MaintainRunResult {
 	excluded: string[]
 	/** Most runs executing at once (`maintain.concurrency`); the others start `queued`. */
 	concurrency: number
+	/** The session the reviewer sessions nest under. */
+	supervisorSessionId?: string
+	/** Config `maintain.supervisor` when no live root session holds that label. */
+	supervisorMissing?: string
 }
 
 /** The bundled repo-maintenance app dir + its `maintain` WORKFLOW.md,
@@ -316,6 +340,13 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 	}
 	const concurrency = maintain.concurrency ?? DEFAULT_MAINTAIN_CONCURRENCY
 	const modelInputs = reviewModelWorkflowInputs(input.models)
+	const directSupervisor = input.supervisorSessionId ?? deps.callerSessionId
+	const supervisorLabel = directSupervisor === undefined ? maintain.supervisor : undefined
+	const supervisorSessionId =
+		directSupervisor ??
+		(supervisorLabel !== undefined
+			? deps.sessions?.list().find(d => d.operatorLabel === supervisorLabel && !d.parentSessionId && isLiveRecipient(d))?.id
+			: undefined)
 	const requestedPreset = input.reviewPreset ?? maintain.reviewPreset
 	const loadRepoModels = deps.loadRepoModels ?? loadWorkspaceModelRoles
 	const daemonModels = config.models as Record<string, unknown> | undefined
@@ -340,6 +371,7 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 					input: { ...maintainWorkflowInput(repo, opts, maintain), ...modelInputs },
 					concurrencyGroup: MAINTAIN_CONCURRENCY_GROUP,
 					concurrencyLimit: concurrency,
+					...(supervisorSessionId !== undefined ? { supervisorSessionId } : {}),
 				}),
 			)
 			const payload = (reply.payload && typeof reply.payload === "object" ? reply.payload : {}) as Record<string, unknown>
@@ -357,7 +389,15 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 			runs.push({ repo, error: err instanceof Error ? err.message : String(err), ...shadowed })
 		}
 	}
-	return { runs, app, skipped: resolved.skipped, excluded: resolved.excluded, concurrency }
+	return {
+		runs,
+		app,
+		skipped: resolved.skipped,
+		excluded: resolved.excluded,
+		concurrency,
+		...(supervisorSessionId !== undefined ? { supervisorSessionId } : {}),
+		...(supervisorLabel !== undefined && supervisorSessionId === undefined ? { supervisorMissing: supervisorLabel } : {}),
+	}
 }
 
 export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDeps): void {
@@ -372,7 +412,8 @@ export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDep
 			"layer, including a repo's agentproto.json pin; a `reviewPreset` masked by such a pin is listed per repo in " +
 			"`presetShadowed`. Creates one background run per repo and returns at once with `runs: [{repo, runId, status}]` " +
 			"(poll each with `workflow_status`): at most `maintain.concurrency` (default 2) execute at once, the others are " +
-			"`queued` and start as those end. A repo that fails to start is reported in its `error` and does not stop the others.",
+			"`queued` and start as those end. A repo that fails to start is reported in its `error` and does not stop the others. " +
+			"Reviewer sessions nest under `supervisorSessionId` (default: the caller, else config `maintain.supervisor`).",
 		maintainRunInputShape,
 		async input => {
 			try {

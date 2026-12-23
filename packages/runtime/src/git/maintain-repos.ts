@@ -33,8 +33,8 @@ import { spawnSync } from "node:child_process"
 import { readdir, readFile, stat, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import type { AgentprotoConfig, MaintainConfig, MaintainNotifyConfig } from "../config/config.js"
-import { maintainConfigSchema } from "../config/config-schema.js"
+import type { AgentprotoConfig } from "../config/config.js"
+import { maintainConfigSchema, type MaintainConfig, type MaintainNotifyConfig } from "../config/maintain-config.js"
 import { loadWorkspacesConfig, type WorkspaceEntry } from "../config/workspaces-config.js"
 
 /** Expand a leading `~` / `~/` and resolve to an absolute path. */

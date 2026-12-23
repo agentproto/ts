@@ -55,8 +55,6 @@ import type {
   TunnelConfig,
   IngressConfig,
   WorktreesConfig,
-  MaintainConfig,
-  MaintainNotifyConfig,
 } from "./config.js"
 import type {
   DefaultsAdapterAuthConfig, DefaultsAdapterConfig, McpDefaultsConfig, SpawnDefaultsConfig,
@@ -98,6 +96,7 @@ import {
 import { DEFAULT_WRAP_GH, PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
 import { DEFAULT_AGENTS_MD_INLINE_MAX_KB } from "../config-constants/agents-md.js"
 import { DEFAULT_TITLER_MODEL } from "../config-constants/session-titler.js"
+import { DEFAULT_MAINTAIN_CONCURRENCY, maintainConfigSchema, maintainNotifyConfigSchema } from "./maintain-config.js"
 import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from "../model-roles.js"
 import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "../automation/background-task-wake.js"
 import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "../orchestration/role.js"
@@ -519,35 +518,6 @@ const worktreesConfigSchema: z.ZodType<WorktreesConfig> = z
     provisionLoadFactor: z.number().min(0).optional(),
     provisionStallTimeoutMs: z.number().int().min(0).optional(),
     provisionMaxMs: z.number().int().min(0).optional(),
-  })
-  .passthrough()
-
-const maintainNotifyConfigSchema: z.ZodType<MaintainNotifyConfig> = z
-  .object({
-    provider: z.enum(["telegram", "agentpush"]).optional(),
-    alias: z.string().min(1).optional(),
-    address: z.string().min(1).optional(),
-    source: z.string().min(1).optional(),
-    channel: z.string().min(1).optional(),
-  })
-  .passthrough()
-
-/** Default `maintain.concurrency`: maintain runs (one per repo) executing at once. */
-export const DEFAULT_MAINTAIN_CONCURRENCY = 2
-
-/** `maintain` block (see `MaintainConfig`). Exported so `maintain-repos.ts`
- *  validates the section with the same schema `config_set` uses. */
-export const maintainConfigSchema: z.ZodType<MaintainConfig> = z
-  .object({
-    workspaces: z.boolean().optional(),
-    discover: z.boolean().optional(),
-    repos: z.array(z.string().min(1)).optional(),
-    exclude: z.array(z.string().min(1)).optional(),
-    maxReviews: z.number().int().min(1).optional(),
-    reviewPreset: z.enum(MODEL_ROLE_PRESET_NAMES).optional(),
-    notify: maintainNotifyConfigSchema.optional(),
-    concurrency: z.number().int().min(1).optional(),
-    salvage: z.object({ openDraftPrs: z.boolean().optional() }).passthrough().optional(),
   })
   .passthrough()
 
@@ -2283,6 +2253,15 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Maintain: concurrent runs",
     help: "Most maintain runs (one per repo) executing at once for `maintain --all` / `maintain_run`. The others are created at once with status `queued` and start as running ones finish, oldest first.",
     default: DEFAULT_MAINTAIN_CONCURRENCY,
+  },
+  {
+    path: "maintain.supervisor",
+    schema: z.string().min(1),
+    apply: "hot",
+    writable: true,
+    section: "defaults",
+    label: "Maintain: supervising agent",
+    help: "Operator label of the live root session that the reviewer sessions of `maintain_run` nest under when no session makes the call (a routine, a human). Unset, or no live holder: they stay root sessions.",
   },
   {
     path: "maintain.salvage.openDraftPrs",

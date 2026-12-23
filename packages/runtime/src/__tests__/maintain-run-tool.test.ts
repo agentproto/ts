@@ -15,6 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgentprotoConfig } from "../config/config.js"
+import type { SessionDescriptor } from "../sessions/contract.js"
 import { registerMaintainRunTools, runMaintainRun, type MaintainRunDeps } from "../git/maintain-run-tool.js"
 import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
 
@@ -257,6 +258,53 @@ describe("maintain_run", () => {
 			["run_2", "running"],
 			["run_3", "queued"],
 		])
+	})
+
+	describe("supervisor", () => {
+		const holders = (rows: Partial<SessionDescriptor>[]) => ({ list: () => rows as SessionDescriptor[] })
+		const supervisors = (calls: Call[]) =>
+			calls.filter(c => c.name === "workflow_run_file").map(c => c.inputs["supervisorSessionId"])
+
+		it("nests every repo's run under the live holder of maintain.supervisor", { timeout: 30_000 }, async () => {
+			const a = await makeRepo("a")
+			const b = await makeRepo("b")
+			const { deps, calls } = fakeDeps({ maintain: { discover: false, repos: [a, b], supervisor: "maintenance" } })
+			deps.sessions = holders([
+				{ id: "sess_dead", operatorLabel: "maintenance", status: "exited" },
+				{ id: "sess_child", operatorLabel: "maintenance", status: "running", parentSessionId: "sess_agent" },
+				{ id: "sess_other", operatorLabel: "other", status: "running" },
+				{ id: "sess_agent", operatorLabel: "maintenance", status: "running" },
+			])
+
+			const res = await runMaintainRun({ all: true }, deps)
+
+			expect(supervisors(calls)).toEqual(["sess_agent", "sess_agent"])
+			expect(res.supervisorSessionId).toBe("sess_agent")
+		})
+
+		it("explicit input wins over the caller, the caller over the config", { timeout: 30_000 }, async () => {
+			const a = await makeRepo("a")
+			const { deps, calls } = fakeDeps({ maintain: { supervisor: "maintenance" } })
+			deps.sessions = holders([{ id: "sess_agent", operatorLabel: "maintenance", status: "running" }])
+			deps.callerSessionId = "sess_caller"
+
+			await runMaintainRun({ repos: [a] }, deps)
+			await runMaintainRun({ repos: [a], supervisorSessionId: "sess_given" }, deps)
+
+			expect(supervisors(calls)).toEqual(["sess_caller", "sess_given"])
+		})
+
+		it("still starts, and names the label, when nobody holds it", { timeout: 30_000 }, async () => {
+			const a = await makeRepo("a")
+			const { deps, calls } = fakeDeps({ maintain: { supervisor: "maintenance" } })
+			deps.sessions = holders([])
+
+			const res = await runMaintainRun({ repos: [a] }, deps)
+
+			expect(calls.at(-1)?.inputs).not.toHaveProperty("supervisorSessionId")
+			expect(res.runs[0]?.runId).toBe("run_1")
+			expect(res.supervisorMissing).toBe("maintenance")
+		})
 	})
 
 	it("maintain.concurrency sets the limit", { timeout: 30_000 }, async () => {

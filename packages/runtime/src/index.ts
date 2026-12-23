@@ -103,7 +103,7 @@ export {
 } from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
 export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./git/maintain-run-tool.js"
-export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
+export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/maintain-config.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./accounts/slot-tools.js"
 import { registerAccountHealthTools, summarizeAccountHealth } from "./accounts/health-tools.js"
@@ -5404,7 +5404,7 @@ export async function createGateway(
     // `maintain` workflow run per repo through the same in-process
     // `dispatchTool` routines use, so a routine `target.tool: maintain_run`
     // returns at once with the run ids.
-    registerMaintainRunTools(server, { dispatchTool })
+    registerMaintainRunTools(server, { dispatchTool, callerSessionId, sessions })
     // `decision_decide` — the DECISION.md decision router (decision.ts).
     // Root-only like `model_roles`; workflows pass policy markdown + evidence
     // from `tool` steps. Classifier = the generic Jev client; no escalation
