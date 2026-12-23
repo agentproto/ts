@@ -53,9 +53,9 @@ ready):
 | Type | Sent when | Useful fields in `data` |
 | --- | --- | --- |
 | `github.check_suite.completed` | the checks of the current head reach a verdict: `failure` as soon as one check fails; `success` or `neutral` only once all have settled and no workflow run of the head is still going (`neutral` when a check was cancelled); once per head and verdict | `conclusion`, `head_sha`, `failed` (names of the failed checks) |
-| `github.pull_request_review.submitted` | a review is submitted | `state` (lowercase: `approved`, `changes_requested`, `commented`), `actor` |
-| `github.pull_request.closed` | the PR is merged or closed; this is the terminal event | `merged` (true for a merge), `closed_at` |
-| `github.pull_request.opened` | repo watch only: a new PR appears | |
+| `github.pull_request_review.submitted` | a review is submitted | `state` (lowercase: `approved`, `changes_requested`, `commented`; a comment-only review sends it too, dismissing a review sends nothing), `actor` |
+| `github.pull_request.closed` | the PR is merged or closed; this is the terminal event (reopening sends nothing, and a watch with the default `until` already ended on the close, so create a new one) | `merged` (true for a merge), `closed_at` |
+| `github.pull_request.opened` | a new PR appears in a repo watch (not meant for a single-PR watch) | |
 | `github.pull_request.ready_for_review` | a draft becomes ready | |
 
 Under `local-gh`, three types of the default PR set never arrive: a new
@@ -191,7 +191,7 @@ selector across many sessions.
   `data.current_head_sha`, at `fyi`. Compare `head_sha` with the PR's current
   head before reacting to a red check.
 - **Urgency.** `fyi` only fills the inbox; `next-turn` starts a turn when the
-  session is idle; `steer` is injected into a running turn; `interrupt` is
+  session is idle; `steer` is injected into a running turn, and on an idle session starts a turn like `next-turn`; `interrupt` is
   delivered as `steer` for a sentinel.
 - **`batchMs` delays the first event too.** The window opens on the first
   event and the burst arrives as one message when it closes.

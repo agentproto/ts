@@ -164,12 +164,12 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
 
 ## What it doesn't do
 
-- **No backfill, except a check that is already red.** A sentinel only sees
-  events from the moment it's created onward - it does not retroactively
-  discover a review, a merge/close, or a passing check that already finished
-  before the watch started. The one exception: a check already failing on a
-  PR watch's first poll is reported once, since the watcher would never see it
-  otherwise. A repo-scope watch still treats pre-existing red runs as history.
+- **No backfill.** A sentinel only sees events from the moment it's created
+  onward. Nothing that happened before the watch is reported: not a review, not
+  a merge or close, not a passing check, and not a check that is already
+  failing. After creating the watch, read the PR's state once (for example
+  `gh pr view <number> --json state,reviewDecision,statusCheckRollup`) and act
+  on that.
 - **`local-gh` doesn't watch comments.** `github.issue_comment.created` is
   in the default PR type set but `local-gh` doesn't produce it - add
   `webhook` or `agentpush` for comment events.
