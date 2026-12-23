@@ -94,12 +94,16 @@ function world() {
 
 const BRAIN_MSG = "msg_brain0001"
 
-function receivedByChat(registry: SessionsRegistry, brainId: string) {
+function receivedByChat(
+  registry: SessionsRegistry,
+  brainId: string,
+  from: SessionMessage["from"] = { sessionId: brainId, relation: "granted" },
+) {
   const original = {
     id: BRAIN_MSG,
     ts: new Date().toISOString(),
     to: CHAT,
-    from: { sessionId: brainId, relation: "granted" },
+    from,
     kind: "notice",
     urgency: "next-turn",
     correlationId: BRAIN_MSG,
@@ -112,7 +116,7 @@ function receivedByChat(registry: SessionsRegistry, brainId: string) {
 }
 
 describe("message_reply from a Desktop conversation", () => {
-  it("answers a message received by its cc: row when it declares that row", async () => {
+  it("answers a message received by its cc: row under messaging.reply in the default label mode", async () => {
     const { registry, brain, send } = world()
     receivedByChat(registry, brain.id)
     const h = await harness({ registry, callerSessionId: SHARED })
@@ -122,6 +126,10 @@ describe("message_reply from a Desktop conversation", () => {
       expect(r.body).toMatchObject({ ok: true, to: brain.id })
       expect(send.mock.calls.at(-1)![0]).toMatchObject({ to: brain.id, replyTo: BRAIN_MSG })
       expect(send.mock.calls.at(-1)![0].from).toMatchObject({ declaredSender: CHAT })
+      expect(send.mock.calls.at(-1)![1]?.decision).toMatchObject({
+        allow: true,
+        rule: "messaging.reply",
+      })
     } finally {
       await h.close()
     }
@@ -136,6 +144,39 @@ describe("message_reply from a Desktop conversation", () => {
       expect(r.isError).toBe(false)
       expect(r.body).toMatchObject({ ok: true, to: brain.id })
       expect(send.mock.calls.at(-1)![0]).toMatchObject({ to: brain.id, replyTo: BRAIN_MSG })
+      expect(send.mock.calls.at(-1)![1]?.decision).toMatchObject({
+        allow: true,
+        rule: "messaging.reply",
+      })
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("labels the reply as a reply to an unverified original in the default label mode", async () => {
+    const { registry, brain, send } = world()
+    const origin = "cc:0f2f0c8e-6a0b-4c5f-9a5e-111111111111"
+    registry.touchExternal({ id: origin, host: "claude-desktop" })
+    receivedByChat(registry, brain.id, {
+      sessionId: origin,
+      relation: "granted",
+      unverified: true,
+      label: "other-chat",
+    })
+    const h = await harness({ registry, callerSessionId: SHARED })
+    try {
+      const r = await h.reply({ replyTo: BRAIN_MSG, text: "answer", declaredSender: CHAT })
+      expect(r.isError).toBe(false)
+      expect(r.body).toMatchObject({ ok: true, to: origin, replyToUnverified: true })
+      expect(send.mock.calls.at(-1)![1]?.decision).toMatchObject({
+        allow: true,
+        rule: "messaging.reply",
+      })
+      const sent = send.mock.calls.at(-1)![0]
+      expect(sent.to).toBe(origin)
+      expect(sent.text).toBe(
+        `[declared sender: ${CHAT}, unverified] [reply to unverified sender: other-chat] answer`,
+      )
     } finally {
       await h.close()
     }
