@@ -127,17 +127,21 @@ async function uncommitted(path: string, noise: ReadonlySet<string>, repoRoot: s
   return {
     untracked: await list("ls-files", "-z", "--others", "--exclude-standard"),
     tracked: await list("diff", "--name-only", "-z", "HEAD"),
+    staged: await list("diff", "--cached", "--name-only", "-z", "HEAD"),
   }
 }
 
 /** Uncommitted paths worth keeping; refuses anything a plain commit would lose or leak. */
 async function vetUncommitted(path: string, noise: ReadonlySet<string>, repoRoot: string): Promise<string[]> {
-  const { tracked, untracked } = await uncommitted(path, noise, repoRoot)
+  const { tracked, untracked, staged } = await uncommitted(path, noise, repoRoot)
   const nested = untracked.find((f) => f.endsWith("/"))
   if (nested) throw human(`it holds another git repository (${nested})`)
   if (/^:(\d+ )?160000 /m.test(await gitOut(repoRoot, path, ["diff", "--raw", "HEAD"]))) throw human("a submodule changed")
   const all = [...tracked, ...untracked]
   const trackedSet = new Set(tracked)
+  // `add -A` takes the files as they are on disk: content that is only in the index would go.
+  const indexOnly = staged.find((f) => !all.includes(f))
+  if (indexOnly) throw human(`staged content that is no longer in the file: ${indexOnly}`)
   if (all.length > MAX_FILES) throw human(`${all.length} uncommitted files`)
   for (const f of all) {
     const named = secretPathFinding(f)
@@ -260,7 +264,7 @@ async function publish(
     // Gitignored data does not make the tip less final: the PR opens, and the
     // removal below refuses and says why.
     const left = await uncommitted(req.path, new Set(resolveGcNoise(options.noisePaths).noisePaths), repoRoot)
-    if (left.tracked.length + left.untracked.length > 0) throw later("the worktree has uncommitted changes")
+    if (left.tracked.length + left.untracked.length + left.staged.length > 0) throw later("the worktree has uncommitted changes")
   }
 
   let prUrl = await openPrUrl(repoRoot, req.branch)

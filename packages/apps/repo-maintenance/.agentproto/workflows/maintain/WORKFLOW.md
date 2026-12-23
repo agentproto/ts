@@ -980,7 +980,7 @@ them, using `worktree_gc`'s `leftovers`:
 newer than the repo's `gc.minIdleHours` (48 h when unset). Refused, with nothing
 changed: a possible secret (file name or content, every outgoing commit
 included), an unpushed tip when the repo is public, a PR closed without merging,
-an unfinished merge or rebase, a nested repo, a changed submodule, very large
+an unfinished merge or rebase, a nested repo, a changed submodule, work present only in the index, very large
 files, a remote branch with other commits, a push the repo's own hooks reject.
 
 The report's "Leftovers" section counts what was settled and what waits, then

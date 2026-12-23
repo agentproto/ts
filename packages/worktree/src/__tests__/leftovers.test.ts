@@ -218,6 +218,31 @@ describe("park", () => {
     expect(await b.park()).toMatchObject({ result: "needs-human", reason: expect.stringMatching(/another git repository/) })
     await untouched(b.wt, b.tip)
   })
+
+  it("asks for a very large file or a changed submodule", async () => {
+    const a = await setup()
+    await writeFile(join(a.wt, "big.bin"), Buffer.alloc(11 * 1024 * 1024))
+    expect(await a.park()).toMatchObject({ result: "needs-human", reason: "big.bin is 11 MB" })
+    await untouched(a.wt, a.tip)
+
+    const b = await setup()
+    await execGit(b.wt, ["update-index", "--add", "--cacheinfo", `160000,${b.tip},sub`])
+    await mkdir(join(b.wt, "sub"))
+    expect(await b.park()).toMatchObject({ result: "needs-human", reason: "a submodule changed" })
+    expect(await out(b.wt, "rev-parse", "HEAD")).toBe(b.tip)
+  })
+
+  it("asks when work exists only in the index", async () => {
+    const s = await setup()
+    await writeFile(join(s.wt, "staged.txt"), "only copy\n")
+    await execGit(s.wt, ["add", "staged.txt"])
+    await rm(join(s.wt, "staged.txt"))
+    expect(await s.park()).toMatchObject({ result: "needs-human", reason: expect.stringMatching(/^staged content/) })
+    expect(await out(s.wt, "show", ":staged.txt")).toBe("only copy")
+    fakeGh()
+    await s.judge(s.tip)
+    expect((await s.publish()).result).toBe("skipped")
+  })
 })
 
 describe("publish", () => {
