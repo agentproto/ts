@@ -76,6 +76,7 @@ describe("session_monitor wait adapter", () => {
     sent = []
     const registry = {
       get: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
+      peek: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
       findByIdOrName: (q: string) => sessions.get(q) as SessionDescriptor | undefined,
       sendMessage: async (msg: SessionMessage) => {
         sent.push(msg)
