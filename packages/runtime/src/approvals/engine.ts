@@ -912,21 +912,26 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     writeApprovalRecord(homeDir, record)
     // The routing line the operator declared is the actor: same actorKind as
     // an operator cancel, same bare audit event a human deny appends.
-    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      actorKind: "operator",
-      actorId: "local",
-      entityType: "approval",
-      entityId: payloadRelativePath(record.id),
-      action: "approval.denied",
-      payload: {
-        approvalId: record.id,
-        channel: UNDELIVERED_CHANNEL,
-        ...(cleanReason ? { reason: cleanReason } : {}),
-      },
+    // A failing audit write ends the open detached waits (`guardFinish`); what landed during the
+    // await (a late target removed, a consume) is kept (`settledRecord`).
+    return guardFinish(id, async () => {
+      await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+        actorKind: "operator",
+        actorId: "local",
+        entityType: "approval",
+        entityId: payloadRelativePath(record.id),
+        action: "approval.denied",
+        payload: {
+          approvalId: record.id,
+          channel: UNDELIVERED_CHANNEL,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+      })
+      const final = settledRecord(record)
+      emit("approval:decided", final)
+      notifyWaiters(final)
+      return final
     })
-    emit("approval:decided", record)
-    notifyWaiters(record)
-    return record
   }
 
   const mintCardTicket = (id: string): { ticket: string; expiresAt: string } => {
@@ -1150,7 +1155,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
     removeLateWake,
-    getLateWake: id => approvals.get(id)?.lateWake ?? [],
+    getLateWake: id => [...(approvals.get(id)?.lateWake ?? [])],
     armBootTimers,
     onFinishError: listener => {
       finishListeners.add(listener)

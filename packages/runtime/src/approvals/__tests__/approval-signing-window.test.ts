@@ -8,12 +8,19 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const hooks = vi.hoisted(() => ({ beforeSign: undefined as undefined | (() => Promise<void>) }))
+const hooks = vi.hoisted(() => ({
+  beforeSign: undefined as undefined | (() => Promise<void>),
+  beforeAudit: undefined as undefined | (() => Promise<void>),
+}))
 
 vi.mock("@agentproto/governance-engine", async importOriginal => {
   const real = await importOriginal<typeof import("@agentproto/governance-engine")>()
   return {
     ...real,
+    recordAuditEvent: async (...args: Parameters<typeof real.recordAuditEvent>) => {
+      await hooks.beforeAudit?.()
+      return real.recordAuditEvent(...args)
+    },
     signArtifact: async (...args: Parameters<typeof real.signArtifact>) => {
       await hooks.beforeSign?.()
       return real.signArtifact(...args)
@@ -61,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   hooks.beforeSign = undefined
+  hooks.beforeAudit = undefined
   engine.dispose()
   rmSync(home, { recursive: true, force: true })
 })
@@ -114,5 +122,29 @@ describe("a decision whose signing fails", () => {
     expect(failed).toEqual([boom])
     expect(decided).toEqual([])
     expect(sent).toEqual([])
+  })
+})
+
+describe("an undelivered deny whose audit write fails", () => {
+  it("the detached wait ends as failed, the record stays denied, listeners see no event", async () => {
+    const rec = ask()
+    const failed: unknown[] = []
+    const job: ToolJobHandle = {
+      jobId: "job_1",
+      callerSessionId: "sess_a",
+      signal: new AbortController().signal,
+      settle: () => failed.push("settled"),
+      fail: e => failed.push(e),
+      timeOut: () => {},
+    }
+    await createApprovalWaitAdapter(engine, r => r).subscribe({ id: rec.id }, job)
+    const boom = new Error("audit failed")
+    hooks.beforeAudit = async () => {
+      throw boom
+    }
+    await expect(engine.denyUndelivered(rec.id, "no channel")).rejects.toBe(boom)
+    expect(failed).toEqual([boom])
+    expect(engine.get(rec.id)!.status).toBe("denied")
+    expect(decided).toEqual([])
   })
 })

@@ -94,6 +94,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   const waitResult = (record: ApprovalRecord | undefined): McpTextResult =>
     record ? jsonContent(withCardMeta(record)) : jsonContent({ error: "approval_not_found" })
   // The last registration serves every connection; it uses only the engine, never this connection's caller.
+  // The unregister function is dropped on purpose: the gateway registers once with its one engine for
+  // the life of the process, and a later registration replaces this one by tool name.
   if (engine) registerWaitAdapter("approval_wait", createApprovalWaitAdapter(engine, waitResult))
 
   server.tool(
