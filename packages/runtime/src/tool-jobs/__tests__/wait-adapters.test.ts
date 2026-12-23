@@ -165,6 +165,16 @@ describe("wait adapter registration", () => {
     unB() // idempotent
   })
 
+  it("the same adapter object registered twice is two registrations", () => {
+    const a = fakeAdapter().adapter
+    const first = registerWaitAdapter("twice_tool", a)
+    const second = registerWaitAdapter("twice_tool", a)
+    first() // replaced by the second registration: must not remove it
+    expect(waitAdapterOf("twice_tool")).toBeDefined()
+    second()
+    expect(waitAdapterOf("twice_tool")).toBeUndefined()
+  })
+
   it("does not resolve inherited keys", () => {
     expect(waitAdapterOf("constructor")).toBeUndefined()
     expect(waitAdapterOf("__proto__")).toBeUndefined()
@@ -288,6 +298,45 @@ describe("withToolDetach with a wait adapter", () => {
     expect(h.reports[0]).toMatchObject({ id: res.jobId, status: "failed" })
     expect(String(h.reports[0]!.error)).toContain("no subscription")
     await vi.waitFor(() => expect(f.unsubscribed).toEqual([res.jobId]))
+  })
+
+  it("the handle is first-call-wins across settle, fail and timeOut", async () => {
+    const cases: Array<[string, (job: ToolJobHandle) => void, string]> = [
+      ["settle then timeOut", j => (j.settle(text("r")), j.timeOut("late")), "done"],
+      ["fail then timeOut", j => (j.fail(new Error("f")), j.timeOut("late")), "failed"],
+      ["timeOut then settle", j => (j.timeOut("t"), j.settle(text("r"))), "timed-out"],
+      ["timeOut then fail", j => (j.timeOut("t"), j.fail(new Error("f"))), "timed-out"],
+      ["settle then fail", j => (j.settle(text("r")), j.fail(new Error("f"))), "done"],
+    ]
+    for (const [, act, status] of cases) {
+      const f = fakeAdapter()
+      const h = await harness({ adapter: f.adapter })
+      const res = await call(h, "wait_tool")
+      act(f.subscribed[0]!.job)
+      await vi.waitFor(() => expect(f.unsubscribed).toEqual([res.jobId]))
+      expect(h.reports).toHaveLength(1)
+      expect(h.reports[0]).toMatchObject({ status })
+    }
+  })
+
+  it("a handle call wins over a late handler result, and an earlier handler result wins over a later handle call", async () => {
+    const f = fakeAdapter()
+    const h = await harness({ adapter: f.adapter })
+    await call(h, "deaf_tool")
+    f.subscribed[0]!.job.timeOut("t")
+    h.fire("deaf_tool", "late")
+    await vi.waitFor(() => expect(h.reports).toHaveLength(1))
+    expect(h.reports[0]).toMatchObject({ status: "timed-out" })
+
+    const g = fakeAdapter()
+    const h2 = await harness({ adapter: g.adapter })
+    const res2 = await call(h2, "deaf_tool")
+    h2.fire("deaf_tool", "genuine")
+    await new Promise(r => setImmediate(r))
+    g.subscribed[0]!.job.timeOut("too late")
+    await vi.waitFor(() => expect(h2.reports).toHaveLength(1))
+    expect(h2.reports[0]).toMatchObject({ status: "done" })
+    expect(h2.registry.get(res2.jobId)?.result).toEqual(text("genuine"))
   })
 
   it("a handler that ignores its signal blocks nothing and its late return is ignored", async () => {

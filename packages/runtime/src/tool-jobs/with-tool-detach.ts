@@ -328,6 +328,14 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         let jobId: string | undefined
         let jobSignal: AbortSignal | undefined
         let converted = false
+        // First outcome wins, whoever brings it: a handler result, `settle`, `fail`, `timeOut`, a failed
+        // subscribe. The registry status flips a microtask later, so it cannot arbitrate by itself.
+        let decided = false
+        const decide = (apply: () => void): void => {
+          if (decided) return
+          decided = true
+          apply()
+        }
         let gate: { resolve: (v: unknown) => void; reject: (e: unknown) => void } | undefined
         let handlerSettled: Promise<void> | undefined
         const { job, promise } = registry.start({
@@ -358,11 +366,14 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             )
             return await new Promise<unknown>((resolve, reject) => {
               gate = { resolve, reject }
-              handlerRun.then(resolve, error => {
-                // After conversion the handler is released with a `WaitReleasedError`: that is not a failure.
-                if (converted && (error instanceof WaitReleasedError || error === handlerCtl.signal.reason)) return
-                reject(error)
-              })
+              handlerRun.then(
+                value => decide(() => resolve(value)),
+                error => {
+                  // After conversion the handler is released with a `WaitReleasedError`: that is not a failure.
+                  if (converted && (error instanceof WaitReleasedError || error === handlerCtl.signal.reason)) return
+                  decide(() => reject(error))
+                },
+              )
             })
           },
         })
@@ -387,11 +398,12 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             jobId: id,
             callerSessionId: caller,
             signal,
-            settle: result => gate?.resolve(result),
-            fail: error => gate?.reject(error),
-            timeOut: reason => {
-              opts.registry.timeOut(id, reason)
-            },
+            settle: result => decide(() => gate?.resolve(result)),
+            fail: error => decide(() => gate?.reject(error)),
+            timeOut: reason =>
+              decide(() => {
+                opts.registry.timeOut(id, reason)
+              }),
           }
           let subscribing: Promise<void>
           try {
@@ -402,7 +414,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           // A subscription that did not arm fails the job, which is then reported.
           const armed = subscribing.then(
             () => undefined,
-            error => gate?.reject(error),
+            error => decide(() => gate?.reject(error)),
           )
           let unsubscribed = false
           const end = (): void => {

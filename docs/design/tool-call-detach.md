@@ -326,16 +326,22 @@ The rules, which the code relies on:
    event won the race): it settles the job and the subscription is dropped.
    That is how a message already consumed by the waiter is never lost. Any
    other rejection fails the job. After conversion the job's `run` promise
-   settles through the handle or through a genuine handler result; a late
-   return of a handler that ignored its signal is ignored.
+   settles through the handle or through a genuine handler result, whichever
+   comes first (one flag across `settle`, `fail`, `timeOut` and the handler's
+   result). A late return of a handler that ignored its signal is ignored only
+   once the job has ended; while the job runs, it is a genuine result.
 4. **Unsubscribe exactly once** per `subscribe` call (successful or not), on
    every way the job ends except the daemon stopping: settled by the adapter, a
    genuine handler result, cancel, session kill, expiry. It is idempotent and
    must not throw.
+5. **`subscribe` must settle.** `unsubscribe` is called only after the promise
+   of `subscribe` settled, so a promise that never settles also holds back the
+   cleanup.
 
 A `subscribe` that rejects or throws settles the job `failed` with that error,
-and it is reported. A job already at the cap of section 4, or no longer running
-at the threshold, stays on the synchronous path. `tool_job_cancel` answers
+and it is reported. A job at the cap of section 4 stays on the synchronous
+path. A job that already settled when the threshold fires is not converted: the
+call returns the detached result and the job is reported as already settled. `tool_job_cancel` answers
 `stopped: true` for a converted wait whose handler ended on the release.
 
 **Restart.** The boot sweep adds nothing for these jobs: a job found running at

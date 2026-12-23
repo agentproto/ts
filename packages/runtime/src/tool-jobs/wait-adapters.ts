@@ -28,6 +28,8 @@
  *    settled by the adapter, genuine handler result, cancel, session kill,
  *    expiry. It must be idempotent and must not throw (the wrapper catches
  *    anyway).
+ * 5. The promise `subscribe` returns must settle: `unsubscribe` is called
+ *    only after it did. A subscription that rejects fails the job.
  */
 
 /** What an adapter holds on to for one converted wait. */
@@ -65,7 +67,10 @@ export function isWaitRelease(signal: AbortSignal | undefined): boolean {
 }
 
 // Module scope on purpose: the daemon builds one MCP server per connection.
-const adapters = new Map<string, WaitDetachAdapter<never>>()
+interface Registration {
+  readonly adapter: WaitDetachAdapter<never>
+}
+const adapters = new Map<string, Registration>()
 
 /**
  * Register the adapter of a tool. Registering the same tool again replaces the
@@ -73,16 +78,17 @@ const adapters = new Map<string, WaitDetachAdapter<never>>()
  * does nothing when a later registration replaced it.
  */
 export function registerWaitAdapter<Args>(tool: string, adapter: WaitDetachAdapter<Args>): () => void {
-  const stored: WaitDetachAdapter<never> = adapter
-  adapters.set(tool, stored)
+  // One token per registration: the same adapter object registered twice is two registrations.
+  const registration: Registration = { adapter }
+  adapters.set(tool, registration)
   return () => {
-    if (adapters.get(tool) === stored) adapters.delete(tool)
+    if (adapters.get(tool) === registration) adapters.delete(tool)
   }
 }
 
 /** The adapter registered for `tool`, if any. */
 export function waitAdapterOf(tool: string): WaitDetachAdapter | undefined {
-  const found = adapters.get(tool)
+  const found = adapters.get(tool)?.adapter
   if (!found) return undefined
   return {
     subscribe: (args, job) => found.subscribe(args as never, job),
