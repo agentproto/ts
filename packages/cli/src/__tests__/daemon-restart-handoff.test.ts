@@ -219,33 +219,31 @@ describe("runRestartDetached foreground behavior", () => {
     })
     try {
       let resolved = false
+      let resultPath = ""
+      // The ready file exists as soon as the launcher returns, so the first poll means
+      // the command is now waiting for the worker's result.
+      let onPoll = () => {}
+      const waitingForResult = new Promise<void>((resolve) => {
+        onPoll = resolve
+      })
       const run = runRestartDetached({
         env: { HOME: "/Users/me" },
         entry: "/opt/agentproto/cli.mjs",
         cwd: "/work/space",
         guardNode: async () => null,
         tmpDirRoot: base,
-        pollMs: 5,
-        readyTimeoutMs: 500,
-        resultTimeoutMs: 2_000,
+        // A frozen clock: how fast the machine is cannot trigger a timeout.
+        now: () => 0,
+        sleep: async () => {
+          onPoll()
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        },
         logPath: join(base, "daemon.log"),
         spawnLauncher: async (taskPath) => {
           const task = JSON.parse(await fs.readFile(taskPath, "utf8")) as RestartHandoffTask
           events.push(`spawn:${task.mode}`)
           await fs.writeFile(task.readyPath, String(process.pid))
-          setTimeout(() => {
-            events.push("bootstrap")
-            void fs.writeFile(
-              task.resultPath,
-              JSON.stringify({
-                code: 0,
-                stdout:
-                  "agentproto daemon: reloaded launchd job (service definition updated)\n" +
-                  "agentproto daemon: restarted\n",
-                stderr: "",
-              } satisfies RestartHandoffResult),
-            )
-          }, 25)
+          resultPath = task.resultPath
           return 999
         },
       }).then((code) => {
@@ -254,9 +252,23 @@ describe("runRestartDetached foreground behavior", () => {
         return code
       })
 
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      // `run` is in the race so that a command that returns too early fails here
+      // instead of hanging the test.
+      await Promise.race([waitingForResult, run])
       expect(resolved).toBe(false)
       expect(events).toEqual(["spawn:wait"])
+
+      events.push("bootstrap")
+      await fs.writeFile(
+        resultPath,
+        JSON.stringify({
+          code: 0,
+          stdout:
+            "agentproto daemon: reloaded launchd job (service definition updated)\n" +
+            "agentproto daemon: restarted\n",
+          stderr: "",
+        } satisfies RestartHandoffResult),
+      )
       expect(await run).toBe(0)
       expect(events).toEqual(["spawn:wait", "bootstrap", "resolved"])
       expect(chunks.join("")).toContain("reloaded launchd job")
