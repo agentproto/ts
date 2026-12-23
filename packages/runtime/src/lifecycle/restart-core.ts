@@ -117,7 +117,7 @@ import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "../con
 import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "../sandbox/workspace-remote.js"
 import { stripOwnCallerStamp } from "./continue-fresh.js"
 import {
-  buildRouteAwareLaunchConfig,
+  buildRouteAwareLaunchConfig, modelIdInputs,
   type RouteAwareLaunchConfig,
 } from "../config/launch-config.js"
 import { buildResumeContextDigest } from "./resume-context-digest.js"
@@ -1552,7 +1552,7 @@ async function restartAgentSessionOnce(
         declaredOptions: resolved.declaredOptions,
         routeSelection: resolved.routeSelection,
         adapterProvider: effectiveAdapterProvider(adapterSlug, resolved.authDescriptor?.provider, effRoute?.gateway),
-        modelDerivedApiKey: resolved.authDescriptor?.modelDerivedApiKey,
+        ...modelIdInputs(resolved.authDescriptor),
         prefix: "restart",
       })
     } catch (err) {

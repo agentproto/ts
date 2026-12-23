@@ -1349,7 +1349,7 @@ import {
   stopAppBackupScheduler,
 } from "./apps/backup.js"
 import { respawnMemoryProjection } from "./memory/digest.js"
-import { buildRouteAwareLaunchConfig } from "./config/launch-config.js"
+import { buildRouteAwareLaunchConfig, modelIdInputs } from "./config/launch-config.js"
 import { registerToolHelpTool } from "./tools/tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
 import { registerTunnelTools } from "./tunnels/tools.js"
@@ -3411,9 +3411,7 @@ export async function createGateway(
                 ...(adapter.authDescriptor?.provider
                   ? { adapterProvider: adapter.authDescriptor.provider }
                   : {}),
-                ...(adapter.authDescriptor?.modelDerivedApiKey !== undefined
-                  ? { modelDerivedApiKey: adapter.authDescriptor.modelDerivedApiKey }
-                  : {}),
+                ...modelIdInputs(adapter.authDescriptor),
                 prefix: "resume",
               })
               // A cloud relay re-attaches with the same meta file and (for a

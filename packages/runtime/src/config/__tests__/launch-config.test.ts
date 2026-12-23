@@ -2,6 +2,42 @@ import { describe, it, expect } from "vitest"
 import { buildRouteAwareLaunchConfig } from "../launch-config.js"
 import type { ResolvedAuthSpec } from "../spawn-defaults.js"
 
+describe("buildRouteAwareLaunchConfig: a short model name on a model-derived adapter", () => {
+  const wire = (model: string, over: Partial<Parameters<typeof buildRouteAwareLaunchConfig>[0]> = {}) =>
+    buildRouteAwareLaunchConfig({
+      adapter: "mastracode",
+      model,
+      routeSelection: "derived-from-model",
+      modelDerivedApiKey: true,
+      modelProviders: {
+        "anthropic/claude-sonnet-5-5": "anthropic",
+        "openai/gpt-6.2-sol": "openai",
+      },
+      ...over,
+    }).wireModel
+
+  it("completes it into the id the adapter declares", () => {
+    expect(wire("claude-sonnet-5-5")).toBe("anthropic/claude-sonnet-5-5")
+  })
+
+  it("leaves a full id, and a name the adapter does not declare, as given", () => {
+    expect(wire("openai/gpt-6.2-sol")).toBe("openai/gpt-6.2-sol")
+    expect(wire("some-private-model")).toBe("some-private-model")
+  })
+
+  it("leaves a short name the adapter declares as is", () => {
+    expect(wire("claude-sonnet-5-5", { modelProviders: { "claude-sonnet-5-5": "anthropic" } })).toBe(
+      "claude-sonnet-5-5",
+    )
+  })
+
+  it("follows the chosen gateway, never another provider of the same model", () => {
+    const modelProviders = { "anthropic/claude-sonnet-5-5": "anthropic", "zen/claude-sonnet-5-5": "zen" }
+    expect(wire("claude-sonnet-5-5", { modelProviders, route: { gateway: "zen" } })).toBe("zen/claude-sonnet-5-5")
+    expect(wire("claude-sonnet-5-5", { modelProviders, route: { gateway: "other" } })).toBe("claude-sonnet-5-5")
+  })
+})
+
 describe("buildRouteAwareLaunchConfig", () => {
   const baseAuthSpec = (baseUrl: string): ResolvedAuthSpec =>
     ({

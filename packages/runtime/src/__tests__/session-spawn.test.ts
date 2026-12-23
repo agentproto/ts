@@ -6931,6 +6931,26 @@ describe("spawnAgentSession — external verification uses the adapter's recipe,
     // The adapter's recipe + the provider-keyed method — NOT the profile's
     // "codex" source recipe (which has no openai-oauth method at all).
     expect(verify).toHaveBeenCalledWith("mastracode", "mastracode", "openai-oauth")
+    expect(result.warnings?.join("\n")).toMatch(/profile "codex-local" is not the login this session uses/)
+  })
+
+  it("says nothing when the profile is the adapter's own login", async () => {
+    authProfileState.profiles["mastracode-own"] = {
+      id: "mastracode-own",
+      endpoint: "openai",
+      method: "oauth-bearer",
+      source: "mastracode",
+      label: "Mastra Code login",
+    }
+    const { deps } = authDeps()
+    const result = await spawnAgentSession(deps, {
+      adapter: "mastracode",
+      cwd: "/tmp",
+      model: "openai/gpt-5.1",
+      access: { profileRef: "mastracode-own" },
+    })
+    if (!result.ok) throw new Error("expected spawn")
+    expect(result.warnings ?? []).not.toContainEqual(expect.stringContaining("is not the login"))
   })
 
   it("an anthropic subscription profile on mastracode verifies the anthropic-oauth method", async () => {

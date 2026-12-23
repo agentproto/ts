@@ -17,6 +17,7 @@ import {
   stripFixedNativeVendor,
   stripRouteSuffix,
 } from "@agentproto/model-catalog/route-identity"
+import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { WIDENING_ROUTES } from "./catalog-models.js"
 
 export interface ModelWireOptions {
@@ -50,6 +51,10 @@ export interface ModelWireOptions {
    * stripped to bare before the wire, same as today).
    */
   modelDerivedApiKey?: boolean
+  /** `AdapterAuthDescriptor.modelProviders`: the ids this adapter's own menu
+   *  declares. Lets a `modelDerivedApiKey` adapter receive a short model name
+   *  under the `<provider>/<id>` form it declares. */
+  modelProviders?: Readonly<Record<string, string>>
   /**
    * Adapter slug. Hermes (ACP) keeps `model.provider` from its own
    * config.yaml and ignores HERMES_INFERENCE_PROVIDER, so the only per-session
@@ -86,6 +91,10 @@ export function adapterProviderField(
 ): { adapterProvider?: string } {
   const adapterProvider = effectiveAdapterProvider(adapter, manifestProvider, gateway)
   return adapterProvider !== undefined ? { adapterProvider } : {}
+}
+
+function hasModel(menu: ModelWireOptions["modelProviders"], id: string): boolean {
+  return menu !== undefined && Object.hasOwn(menu, id)
 }
 
 /**
@@ -127,6 +136,14 @@ export function normalizeModelForWire(
       !bare.startsWith(`${opts.gateway}/`)
     ) {
       return `${opts.gateway}/${bare}`
+    }
+    // A short name (`claude-sonnet-5-5`) resolves for billing through the
+    // catalog, but these adapters read the provider off the id's own prefix
+    // and refuse one without it. Complete it with the provider billing used,
+    // and only into an id the adapter itself declares.
+    if (opts.modelDerivedApiKey && !bare.includes("/") && !hasModel(opts.modelProviders, bare)) {
+      const provider = opts.gateway ?? getModelProvider(bare)
+      if (provider && hasModel(opts.modelProviders, `${provider}/${bare}`)) return `${provider}/${bare}`
     }
     return bare
   }
