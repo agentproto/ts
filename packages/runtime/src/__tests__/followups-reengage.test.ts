@@ -525,6 +525,54 @@ describe("the notice's delivery", () => {
     expect(notices).toHaveLength(1)
   })
 
+  it("a \"later\" gives the owner a full set of attempts again", async () => {
+    let tries = 0
+    boot(
+      { ...CONFIG, steps: [] },
+      {
+        ensureAgentSession: async () => ({ launch: true }),
+        deliverDueNotice: async () => {
+          tries++
+          throw new Error("no session")
+        },
+      },
+    )
+    const apr = ask()
+    await pass(2 * DAY + 2 * HOUR)
+    expect(tries).toBe(3)
+    expect(rep.snooze(waitOf(apr.id).id, "tomorrow")).toMatchObject({ ok: true })
+    tries = 0
+    await pass(3 * DAY + 12 * HOUR)
+    expect(tries).toBe(5)
+  })
+
+  it("a new request does not inherit the retry date of one already closed", async () => {
+    let down = true
+    boot(
+      { ...CONFIG, steps: [], quietHours: undefined, reengageAfter: "PT1M" },
+      {
+        ensureAgentSession: async () => ({ launch: true }),
+        deliverDueNotice: async notice => {
+          if (down) throw new Error("no session")
+          notices.push(notice)
+        },
+      },
+    )
+    const minute = async (n: number): Promise<void> => {
+      vi.setSystemTime(Date.now() + n * 60_000)
+      await rep.tick()
+    }
+    const first = ask("Send the first e-mail")
+    await minute(1)
+    await minute(15) // the second attempt fails too: the next one is 30 minutes away
+    expect(waitOf(first.id).represent?.ownerAttempts).toBe(2)
+    await engine.decideByChannel(first.id, "deny", UI_CARD_CHANNEL, evidence)
+    down = false
+    const second = ask("Send the second e-mail")
+    await minute(1)
+    expect(notices.map(n => n.items.map(i => i.followup.id))).toEqual([[waitOf(second.id).id]])
+  })
+
   it("is late after downtime, not when it was held for active hours", async () => {
     boot({ ...CONFIG, steps: [] })
     vi.setSystemTime(Date.parse("2026-12-10T21:30:00Z")) // 22:30 Paris

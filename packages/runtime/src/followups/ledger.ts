@@ -688,6 +688,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     }
     r.snoozes += 1
     r.snoozedUntil = until
+    delete r.ownerAttempts
     delete r.review
     history(f, "snoozed", "operator", `asked again at ${until} (snooze ${r.snoozes} of ${maxSnoozes})`)
     persist()

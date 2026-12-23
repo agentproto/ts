@@ -603,6 +603,8 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
     if (stopped) return
     if (handle !== undefined) clearTimer(handle)
     handle = undefined
+    // On every ledger change, so a closed wait's date is gone before a new one opens.
+    pruneRetries()
     const t = now()
     let next = Number.POSITIVE_INFINITY
     for (const f of ledger.list({ kind: "wait" })) {
@@ -626,7 +628,6 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
   }
 
   async function processOnce(): Promise<void> {
-    pruneRetries()
     await tellOwners()
     const t = now()
     const due = ledger
