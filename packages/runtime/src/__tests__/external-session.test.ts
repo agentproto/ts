@@ -333,7 +333,7 @@ describe("workflow caller notifications", () => {
     expect(inbox).toHaveLength(1)
     expect(inbox[0]).toMatchObject({
       kind: "notice",
-      urgency: "fyi",
+      urgency: "next-turn",
       from: { relation: "system" },
       correlationId: `workflow:${run.runId}`,
       data: { runId: run.runId, workflowId: "wf-ok", milestone: "succeeded" },
@@ -359,7 +359,7 @@ describe("workflow caller notifications", () => {
 
     const inbox = await inboxOf("desktop-1", 1)
     expect(inbox).toHaveLength(1)
-    expect(inbox[0]).toMatchObject({ data: { runId: run.runId, milestone: "failed" } })
+    expect(inbox[0]).toMatchObject({ urgency: "next-turn", data: { runId: run.runId, milestone: "failed" } })
     expect(inbox[0]!.text).toContain("failed")
     expect(inbox[0]!.text).toContain("kaboom")
   })
@@ -384,6 +384,7 @@ describe("workflow caller notifications", () => {
     let inbox = await inboxOf("desktop-1", 1)
     expect(inbox).toHaveLength(1)
     expect(inbox[0]).toMatchObject({
+      urgency: "fyi",
       data: { runId: run.runId, milestone: "approval", stepId: "signoff" },
     })
     expect(inbox[0]!.text).toContain("Approve the release?")
@@ -393,6 +394,7 @@ describe("workflow caller notifications", () => {
     await waitStatus(runner, run.runId, "done")
     inbox = await inboxOf("desktop-1", 2)
     expect(inbox.map(m => (m.data as { milestone: string }).milestone)).toEqual(["approval", "succeeded"])
+    expect(inbox.map(m => m.urgency)).toEqual(["fyi", "next-turn"])
   })
 
   it("notifies for workflow_start (stages) runs too, and stays silent without a caller", async () => {
