@@ -23,7 +23,6 @@
  */
 
 import { createHash } from "node:crypto"
-import { hostname } from "node:os"
 import { runGh } from "./runner.js"
 import { checkpointBranchOf, checkpointRefPrefixForSession } from "../sandbox/delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./provenance-skip.js"
@@ -110,7 +109,7 @@ export interface StampPrInput {
   callerSessionId?: string
   /** Injected `gh` runner; defaults to a real subprocess spawn. */
   run?: GhRunner
-  /** Host label for the footer; defaults to `os.hostname()`. */
+  /** Host label for the footer; defaults to `AGENTPROTO_PR_FOOTER_HOST`, else `local` (never the machine name). */
   host?: string
   /** The daemon's GLOBAL checkpoint ref namespace
    *  (`defaults.sandbox.checkpoint.refPrefix`). The session's own per-spawn
@@ -339,7 +338,7 @@ export async function stampFooterOnPr(input: {
     const openedBy = input.openedBy ?? footerOpenedBy(body)
     const footer = buildSessionPrFooter(input.session, {
       supervisor: input.supervisor,
-      host: input.host ?? hostname(),
+      host: input.host ?? (process.env.AGENTPROTO_PR_FOOTER_HOST?.trim() || "local"),
       sha: undefined,
       ...(authors.length ? { authors } : {}),
       ...(openedBy ? { openedBy } : {}),
