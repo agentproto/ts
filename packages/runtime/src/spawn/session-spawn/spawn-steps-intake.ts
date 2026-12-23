@@ -25,6 +25,7 @@ import { join } from "node:path"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
+import { refuseApprovalSpaces, sandboxSecretsGate } from "../../secrets/sandbox-relay/session.js"
 import { isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
 import { decideWorktreeIsolation, loadSharedCheckoutPolicy, loadWorktreeIsolation, normalizeWorktreeField, type WorktreeRequest } from "../../git/isolation.js"
 import { decideSpawnAttach, loadSpawnAttach } from "../attach.js"
@@ -668,12 +669,22 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const secretSessionProvider = ctx.input.secrets ? (deps.openSecretSession ?? currentSecretSessionProvider()) : undefined
   ctx.secretSessionProvider = secretSessionProvider
   if (ctx.input.secrets) {
-    // Fakes and the proxy address are local to this host: a box or a vendor cloud cannot reach them.
-    if (ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined || ctx.input.remoteParent !== undefined) {
+    // Fakes and the proxy address are local to this host: a vendor cloud or a device cannot reach them. A
+    // sandbox box can, only through the host relay (both flags on); otherwise the old refusal stands.
+    const boxViaRelay =
+      ctx.input.sandbox !== undefined &&
+      ctx.input.cloud === undefined &&
+      ctx.input.remoteParent === undefined &&
+      !isDeviceSandboxTarget(ctx.input.sandbox) &&
+      sandboxSecretsGate().ok
+    if (!boxViaRelay && (ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined || ctx.input.remoteParent !== undefined)) {
+      const gate = sandboxSecretsGate()
       return {
         ok: false,
         code: "secrets_unsupported_target",
-        message: "agent_start: `secrets` is only supported for local spawns (not `sandbox`, `cloud` or a device).",
+        message: gate.ok
+          ? "agent_start: `secrets` is only supported for local spawns (not `cloud` or a device)."
+          : gate.message,
       }
     }
     if (!secretSessionProvider) {
@@ -695,6 +706,10 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
     ctx.secretSpaces = resolved.spaces
+    if (boxViaRelay) {
+      const approval = await refuseApprovalSpaces(resolved.spaces)
+      if (!approval.ok) return { ok: false, code: approval.code, message: approval.message }
+    }
   }
   ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug

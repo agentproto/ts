@@ -211,6 +211,8 @@ export async function bootSandboxAgentSession(opts: {
    *  bill through the credential relay (`credential-relay.ts`).
    *  Absent for every non-sandbox spawn. */
   parentRelay?: { parentSessionId?: string; boxSessionId: string; profileRefs?: readonly string[] }
+  /** Blind-secrets env for the box session (fakes, relay proxy, public CA PEM); forwarded to the box's `agent_start`. */
+  blindSecrets?: { env: Record<string, string>; caPem: string }
   /** The HOST-side resolved billing auth (`ResolvedAuthSpec`) for this spawn,
    *  when one was resolved (config-default wallet / access profile). Consulted
    *  by `env.autoPassthrough` (below) to learn the credential's env-var NAME —
@@ -1074,6 +1076,8 @@ export async function bootSandboxAgentSession(opts: {
       // CREDENTIAL RELAY: the same grant, for a box orchestrator's nested
       // spawns (see `credential-relay.ts`).
       ...(credentialRelay ? { credentialRelay } : {}),
+      // BLIND SECRETS: fakes + relay proxy + public CA only; never a real value.
+      ...(opts.blindSecrets ? { blindSecrets: opts.blindSecrets } : {}),
     }
     const remoteDesc =
       deviceTarget !== undefined
