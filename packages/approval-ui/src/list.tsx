@@ -73,6 +73,10 @@ export function ApprovalList({
         >
           <option value="">{label(labels, "list.all")}</option>
           <option value={ORIGIN_UNVERIFIED}>{label(labels, "list.unverifiedOrigin")}</option>
+          {/* A value the app set that the list has no option for (a bare type such as `app`, or an origin not in the list now) is still shown as the selection. */}
+          {current.origin && current.origin !== ORIGIN_UNVERIFIED && !options.origins.includes(current.origin) ? (
+            <option value={current.origin}>{originText(current.origin, labels)}</option>
+          ) : null}
           {options.origins.map(key => (
             <option key={key} value={key}>
               {originText(key, labels)}
@@ -86,6 +90,9 @@ export function ApprovalList({
           onChange={e => set({ ...current, category: e.target.value === "" ? undefined : e.target.value })}
         >
           <option value="">{label(labels, "list.all")}</option>
+          {current.category && !options.categories.includes(current.category) ? (
+            <option value={current.category}>{labelOfValue(labels, "category", current.category).text}</option>
+          ) : null}
           {options.categories.map(c => (
             <option key={c} value={c}>
               {labelOfValue(labels, "category", c).text}

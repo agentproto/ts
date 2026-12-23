@@ -203,3 +203,29 @@ describe("who asked, read from the record", () => {
     expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toBeUndefined()
   })
 })
+
+describe("a filter the app sets that the list has no option for", () => {
+  it("a bare type is shown as the selection and filters by type", () => {
+    render(<ApprovalList approvals={all} filter={{ origin: "app" }} />)
+    const select = screen.getByLabelText("Origin") as HTMLSelectElement
+    expect(select.value).toBe("app")
+    expect(select.selectedOptions[0]!.textContent).toBe("App")
+    expect(titles()).toEqual(["Forge key", "Send mail", "Mystery", "Orphan"])
+  })
+  it("a type:id the list does not hold any more stays selected too", () => {
+    render(<ApprovalList approvals={all} filter={{ origin: "app:gone" }} />)
+    expect((screen.getByLabelText("Origin") as HTMLSelectElement).value).toBe("app:gone")
+  })
+})
+
+describe("a category filter the list has no option for", () => {
+  it("is shown as the selection, with a readable label for a known type and the raw value otherwise", () => {
+    const { unmount } = render(<ApprovalList approvals={[forge]} filter={{ category: "money" }} />)
+    const select = screen.getByLabelText("Type") as HTMLSelectElement
+    expect(select.value).toBe("money")
+    expect(select.selectedOptions[0]!.textContent).toBe("Money")
+    unmount()
+    render(<ApprovalList approvals={[forge]} filter={{ category: "quantum-leap" }} />)
+    expect((screen.getByLabelText("Type") as HTMLSelectElement).selectedOptions[0]!.textContent).toBe("quantum-leap")
+  })
+})
