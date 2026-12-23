@@ -399,6 +399,8 @@ describe("stateHome: isolate always", () => {
     )
     const configDir = join(base, "cfg", "s1")
     const session = await runtime.start({ cwd: base, configDir })
+    // A print session learns its id on the first turn: a copy would keep "".
+    expect(Object.getOwnPropertyDescriptor(session, "sessionId")?.get).toBeTypeOf("function")
     released.length = 0
     await session.close()
     expect(released).toEqual([configDir])

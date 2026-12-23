@@ -157,8 +157,8 @@ export async function startOnStateHome(
     if (cancels === seen) yield* send.call(session, message)
     else yield { kind: "turn-end", sessionId: session.sessionId, reason: "cancelled" }
   }
-  return {
-    ...session,
+  // Not a copy: `sessionId` may be a getter, filled in by the first turn.
+  return Object.assign(session, {
     send: message => (homeStarts.has(key) ? heldTurn(message) : send.call(session, message)),
     async cancel() {
       cancels++
@@ -180,7 +180,7 @@ export async function startOnStateHome(
       await idle()
       return setEffort.call(session, effort)
     },
-  }
+  } satisfies Partial<AgentCliRuntimeSession>)
 }
 
 export async function prepareIsolatedStateHome(

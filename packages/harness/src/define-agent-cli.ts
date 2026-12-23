@@ -1052,16 +1052,17 @@ export function createAgentCliRuntime(
         })
         started = true
         if (!stateHome) return session
-        return {
-          ...session,
+        const { close } = session
+        // Not a copy: `sessionId` is a getter, filled in by the first turn.
+        return Object.assign(session, {
           async close() {
             try {
-              await session.close()
+              await close.call(session)
             } finally {
               await releaseStateHome()
             }
           },
-        }
+        })
       }
 
       // `proprietary` arms are not guaranteed to own a subprocess at all
