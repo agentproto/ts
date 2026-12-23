@@ -1,0 +1,5 @@
+---
+"@agentproto/harness": patch
+---
+
+A read-only (plan) claude-code session now honours the tools granted by exact name (`permissions.allow`) when the permission request carries no tool name. claude-agent-acp fills `toolCall._meta.claudeCode.toolName` in the request only when the MCP server is known or the call comes from a sub-agent, so a granted tool was refused anyway. The name is now also taken from the `tool_call` announcement of the same `toolCallId` on the same session and connection (never from a title or any displayed text). A request with no announcement, an announcement from another session, a request and an announcement that name different tools, or a call id announced under two names is still refused; Write, Edit, Bash, the plan exit and tools not granted stay refused, and the server-wide grant keeps its meaning. The memory is bounded (an entry goes when its call ends, plus a cap). `resolvePermissionToolName` is the one function that says which tool a permission request is about.

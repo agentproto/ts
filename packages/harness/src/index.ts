@@ -74,6 +74,7 @@ export {
   autoAllowPermissionHandler,
   planModePermissionHandler,
   createPlanModePermissionHandler,
+  resolvePermissionToolName,
   type AcpPermissionHandler,
   type AcpPermissionOutcome,
   type AcpPermissionRequestParams,

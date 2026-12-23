@@ -31,8 +31,10 @@ import {
   createAcpProtocolArm,
   planModePermissionHandler,
   createPlanModePermissionHandler,
+  resolvePermissionToolName,
   type AcpPermissionHandler,
 } from "../acp-client.js"
+import { createToolCallAnnouncements, MAX_ANNOUNCED_TOOL_CALLS } from "../permission-tool-name.js"
 
 /** A minimal ChildProcess stand-in with piped stdio the arm can wrap. */
 function fakeChild(): ChildProcess {
@@ -378,5 +380,124 @@ describe("AcpProtocolArm.connect — permission handler selection by requestedMo
 
     await capturedRequestPermission()(ordinaryWriteApproval)
     expect(custom).toHaveBeenCalledWith(ordinaryWriteApproval)
+  })
+})
+
+describe("permission requests that carry no tool name (resolved from the tool_call announcement)", () => {
+  const ALLOW = ["mcp__pm__read_reports"]
+  const announce = (h: AcpPermissionHandler, sessionId: string, toolCallId: string, toolName: string | undefined) =>
+    h.observeUpdate?.({
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "anything",
+        kind: "other",
+        ...(toolName ? { _meta: { claudeCode: { toolName } } } : {}),
+      },
+    })
+  /** A request as claude-agent-acp sends it when the MCP server is unknown: no `_meta`. */
+  const bareRequest = (sessionId: string, toolCallId: string, title = "pm: read_reports") => ({
+    ...ordinaryWriteApproval,
+    sessionId,
+    toolCall: { toolCallId, kind: "other", title },
+  })
+  const accepted = { outcome: { outcome: "selected", optionId: "allow_always" } }
+  const refused = { outcome: { outcome: "selected", optionId: "reject" } }
+
+  it("accepts a granted tool through its announcement", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    announce(h, "s1", "c1", "mcp__pm__read_reports")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(accepted)
+  })
+  it("refuses with no announcement, whatever the title says", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    expect(await h(bareRequest("s1", "c1", "mcp__pm__read_reports"))).toEqual(refused)
+  })
+  it("refuses when only another session announced that id", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    announce(h, "other", "c1", "mcp__pm__read_reports")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(refused)
+  })
+  it("refuses an announced tool that is not granted", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    announce(h, "s1", "c1", "mcp__pm__write_things")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(refused)
+  })
+  it("refuses when the request and the announcement name different tools", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    announce(h, "s1", "c1", "mcp__pm__write_things")
+    expect(
+      await h({
+        ...bareRequest("s1", "c1"),
+        toolCall: { toolCallId: "c1", kind: "other", _meta: { claudeCode: { toolName: "mcp__pm__read_reports" } } },
+      }),
+    ).toEqual(refused)
+  })
+  it("refuses a call id announced under two names, even when one is granted", async () => {
+    const h = createPlanModePermissionHandler(ALLOW)
+    announce(h, "s1", "c1", "mcp__pm__read_reports")
+    announce(h, "s1", "c1", "mcp__pm__write_things")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(refused)
+  })
+  it("never lets an announced Write, Edit or Bash name, or the plan exit, through", async () => {
+    const h = createPlanModePermissionHandler(["Bash(ls:*)", "Write", ...ALLOW])
+    announce(h, "s1", "c1", "Write")
+    announce(h, "s1", "c2", "Bash")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(refused)
+    expect(await h(bareRequest("s1", "c2"))).toEqual(refused)
+    expect(await h(switchModeExit)).toEqual({ outcome: { outcome: "selected", optionId: "plan" } })
+  })
+  it("keeps the server-wide grant meaning: any tool of that server only", async () => {
+    const h = createPlanModePermissionHandler(["mcp__pm"])
+    announce(h, "s1", "c1", "mcp__pm__anything")
+    announce(h, "s1", "c2", "mcp__other__anything")
+    expect(await h(bareRequest("s1", "c1"))).toEqual(accepted)
+    expect(await h(bareRequest("s1", "c2"))).toEqual(refused)
+  })
+  it("forgets a call when it ends, and bounds what it remembers", () => {
+    const a = createToolCallAnnouncements(3)
+    for (const id of ["a", "b", "c", "d"]) {
+      a.observeUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: id, _meta: { claudeCode: { toolName: "t" } } } })
+    }
+    expect(a.size()).toBe(3)
+    expect(a.lookup("s", "a")).toEqual({ kind: "none" })
+    a.observeUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call_update", toolCallId: "b", status: "completed" } })
+    expect(a.lookup("s", "b")).toEqual({ kind: "none" })
+    expect(MAX_ANNOUNCED_TOOL_CALLS).toBeGreaterThan(0)
+  })
+  it("is the one function that names the tool of a request", () => {
+    const a = createToolCallAnnouncements()
+    a.observeUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c", _meta: { claudeCode: { toolName: "mcp__pm__x" } } } })
+    expect(resolvePermissionToolName({ sessionId: "s", toolCall: { toolCallId: "c" } }, a)).toBe("mcp__pm__x")
+    expect(resolvePermissionToolName({ sessionId: "s", toolCall: { toolCallId: "c", title: "mcp__pm__x" } })).toBeUndefined()
+  })
+
+  describe("through the real client path of the arm", () => {
+    type Wired = { handlers: { requestPermission: AcpPermissionHandler; sessionUpdate?: (p: unknown) => Promise<void> } }
+    async function wired(): Promise<Wired["handlers"]> {
+      const arm = createAcpProtocolArm({
+        child: fakeChild(),
+        cwd: "/work",
+        requestedMode: "plan",
+        onPermissionRequest: createPlanModePermissionHandler(ALLOW),
+      })
+      await arm.connect({ ...baseConnect, cwd: "/work" })
+      return (vi.mocked(createAcpClient).mock.calls.at(-1)![0] as unknown as Wired).handlers
+    }
+    const update = (toolCallId: string) => ({
+      sessionId: "s1",
+      update: { sessionUpdate: "tool_call", toolCallId, _meta: { claudeCode: { toolName: "mcp__pm__read_reports" } } },
+    })
+    it("announcement, then request: accepted", async () => {
+      const handlers = await wired()
+      await handlers.sessionUpdate?.(update("c1"))
+      expect(await handlers.requestPermission(bareRequest("s1", "c1"))).toEqual(accepted)
+    })
+    it("request first, announcement after: refused", async () => {
+      const handlers = await wired()
+      expect(await handlers.requestPermission(bareRequest("s1", "c1"))).toEqual(refused)
+      await handlers.sessionUpdate?.(update("c1"))
+    })
   })
 })
