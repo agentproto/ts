@@ -22,7 +22,8 @@ on:
 #     cancels the stale run's jobs, on main every run has its own group
 #   - pr-review NEVER cancels — wait for it to finish; neither does
 #     review-gate, its second half ("Agentic review"), which waits for
-#     build-and-test through `needs` instead of polling it from a runner
+#     build-and-test and its pieces through `needs` instead of polling them
+#     from a runner
 #   - pr-fix is opt-in (label `agentflow:autofix` or repo variable
 #     AGENTFLOW_AUTOFIX=true); it has its own serialized group and runs after
 #     pr-review via needs. Without the opt-in the review stays comments-only and
@@ -2199,7 +2200,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # The build verdict is waited for by the `Agentic review` job below
-      # (review-gate, `needs: [pr-review, build-and-test]`), not here: polling
+      # (review-gate, which `needs` this job, build-and-test and the build
+      # pieces behind it), not here: polling
       # it from this job held a runner idle for 3.6 min at median (2,727
       # runner-minutes in 14 days) while the repo sits at its 20 concurrent-
       # job cap. Everything that must wait for the build (the changeset and
