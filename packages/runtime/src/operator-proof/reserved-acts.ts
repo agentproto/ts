@@ -24,10 +24,7 @@
  * `/mcp/orchestrator` is counted like `/mcp`, with the proof kind `scope`
  * (AIP-46 rule 9): a verified scope token is never "would have been refused".
  *
- * Tools left out of the table on purpose: read-only tools, and `file_write` /
- * `file_delete` / `device_revoke` style tools that act on files or devices
- * rather than on sessions, the host or the configuration; say if one of them
- * should be counted.
+ * Read-only tools are left out of the table on purpose.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -83,6 +80,9 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   terminal_kill: "session_drive",
   message_send: "session_drive",
   command_execute: "host_exec_and_auth",
+  file_write: "host_exec_and_auth", // the daemon writes outside the session's confinement
+  file_delete: "host_exec_and_auth",
+  device_revoke: "host_exec_and_auth",
   terminal_start: "host_exec_and_auth",
   sandbox_exec: "host_exec_and_auth",
   cron_create: "host_exec_and_auth",

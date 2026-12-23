@@ -105,7 +105,7 @@ describe("reserved acts on a real gateway", () => {
   })
 
   /** Tools a plain boot does not register: they need a pairing registry, a workflow runner or the cards surface. */
-  const CONDITIONAL = new Set(["approval_card_decide", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add"])
+  const CONDITIONAL = new Set(["approval_card_decide", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add", "device_revoke"])
 
   const checkTable = (): void => {
     const names = countedToolNames()
