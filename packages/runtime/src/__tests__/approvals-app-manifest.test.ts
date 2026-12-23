@@ -37,6 +37,21 @@ describe("approvalsDeclError (install-time check)", () => {
   ])("refuses %s", (_label, decl) => {
     expect(approvalsDeclError("@a/forge", decl as never, app)).toMatch(/approvals\./)
   })
+  it.each([
+    ["app-tool:@a/forge/key_create", true],
+    ["imported-tool:mail/send", true],
+    ["app-tool:other/x", false],
+    ["imported-tool:crm/send", false],
+    ["harness-tool:claude-code/Bash", false],
+  ])("a tool kind %s is read as the target it names (accepted: %s)", (key, ok) => {
+    const err = approvalsDeclError("@a/forge", { categories: { [key]: "secret" } }, app)
+    if (ok) expect(err).toBeUndefined()
+    else expect(err).toMatch(/approvals\.categories/)
+  })
+  it("a plain word with a slash is read as an imported target", () => {
+    expect(approvalsDeclError("@a/forge", { controls: ["mail/send"] }, app)).toBeUndefined()
+    expect(approvalsDeclError("@a/forge", { controls: ["nope/send"] }, app)).toMatch(/import this app does not use/)
+  })
   it("nothing declared is fine", () => {
     expect(approvalsDeclError("@a/forge", undefined, app)).toBeUndefined()
     expect(appManifestOf(undefined)).toBeUndefined()
@@ -47,7 +62,7 @@ describe("approvalsDeclError (install-time check)", () => {
 describe("the engine reads the installed app's declaration", () => {
   let home: string
   let engine: ApprovalsEngine
-  const installed = { "@a/forge": { approvals: { categories: { "app:@a/forge/key_create": "secret" as const }, controls: ["app:@a/forge/key_create"] } } }
+  const installed = { "@a/forge": { approvals: { categories: { "app:@a/forge/key_create": "secret" as const, "app-tool:@a/forge/key_create": "secret" as const }, controls: ["app:@a/forge/key_create"] } } }
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "approvals-manifest-"))
     engine = createApprovalsEngine({
@@ -73,6 +88,10 @@ describe("the engine reads the installed app's declaration", () => {
     const rec = open({ appId: "@a/forge", target: "app:@a/forge/key_create" })
     expect(rec).toMatchObject({ category: "secret", categoryVerified: false })
     expect(rec.control).toBeUndefined()
+  })
+  it("a category declared by the tool kind the daemon writes is applied", () => {
+    const rec = engine.request({ kind: "app-tool:@a/forge/key_create", title: "t", preview: {}, payload: { n: 2 }, appId: "@a/forge", facts: { attested: true } } as never, { operator: true })
+    expect(rec).toMatchObject({ category: "secret", categoryVerified: true })
   })
   it("an app that declared nothing changes nothing", () => {
     expect(open({ appId: "@a/other", target: "app:@a/other/x", facts: { attested: true } }).control).toBeUndefined()

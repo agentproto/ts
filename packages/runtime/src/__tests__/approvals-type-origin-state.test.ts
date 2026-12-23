@@ -421,6 +421,10 @@ describe("attestation is stated by the site, never deduced from `facts`", () => 
     expect(rec.appId).toBeUndefined()
     expect(rec).toMatchObject({ category: "code", categoryVerified: true })
   })
+  it("a stored manifest value that is not a category falls through to the next steps", () => {
+    const manifest = { categories: { "app:@a/b/t": "from-the-future" } } as unknown as AppManifestCategories
+    expect(classifyApproval({ kind: "k", attested: true, target: "app:@a/b/t", appId: "@a/b", manifest })).toEqual({ category: "tool", categoryVerified: true })
+  })
   it("a kind or target that is a name on the prototype finds no table entry", () => {
     for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       const out = classifyApproval({ kind: key, attested: false, appId: "@a/b", manifest: { categories: {} } })

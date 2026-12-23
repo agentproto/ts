@@ -168,7 +168,8 @@ export function classifyApproval(input: ClassifyInput): Classification {
   // 3. the manifest table of the app that opened the request
   const table = input.manifest?.categories
   const fromManifest = own(table, target) ?? own(table, input.kind)
-  if (fromManifest) return done(fromManifest, input.attested)
+  // A stored table is re-checked: an unknown value falls through like any other unknown category.
+  if (isApprovalCategory(fromManifest)) return done(fromManifest, input.attested)
   // 4. a declared value counts only where the manifest has an entry for this very kind or target and that
   //    entry says the same: step 3 has taken it. A value the manifest uses for another tool is only recorded.
   // 5. the space of the target

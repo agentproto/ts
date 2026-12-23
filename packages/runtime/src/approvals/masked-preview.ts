@@ -22,9 +22,10 @@ export function maskedPreview(value: unknown, depth = 0): unknown {
   if (typeof value !== "object") return String(value)
   if (depth >= PREVIEW_MAX_DEPTH) return "[nested]"
   if (Array.isArray(value)) return value.slice(0, PREVIEW_MAX_ITEMS).map(v => maskedPreview(v, depth + 1))
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, PREVIEW_MAX_ITEMS)) {
-    out[k] = isSensitiveKey(k) ? REDACTED : maskedPreview(v, depth + 1)
-  }
-  return out
+  // `fromEntries` defines own properties, so an argument named `__proto__` is kept as data.
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .slice(0, PREVIEW_MAX_ITEMS)
+      .map(([k, v]) => [k, isSensitiveKey(k) ? REDACTED : maskedPreview(v, depth + 1)]),
+  )
 }

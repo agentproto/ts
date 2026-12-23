@@ -5,14 +5,20 @@
  */
 
 import type { AppApprovalsDecl } from "@agentproto/app"
-import { parseTargetId } from "../permissions/target-id.js"
+import { parseTargetId, targetOfKind } from "../permissions/target-id.js"
 import { APPROVAL_CATEGORIES, type AppManifestCategories, type ApprovalCategory } from "../approvals/classification.js"
 import type { InstalledApp } from "./registry.js"
 
-/** A key is a plain `kind`, or a target of this app (`app:<appId>/…`) or of an import it names. */
+/**
+ * A key is a plain `kind` (no `:` and no `/`), a kind the daemon writes for a tool (`app-tool:<appId>/<tool>`,
+ * `imported-tool:<alias>/<tool>`), or a target (`app:<appId>/…`, or an import's `<alias>/<tool>`). A tool kind is
+ * read as the target it names, and the same ownership rule applies: this app's own, or an import it uses.
+ * A plain word containing `/` is read as an imported target; `harness-tool:` kinds are never accepted.
+ */
 function keyError(appId: string, aliases: readonly string[], key: string): string | undefined {
   if (!key.includes(":") && !key.includes("/")) return undefined
-  const parsed = parseTargetId(key)
+  // The kinds the daemon writes for app, imported and harness tools (`app-tool:<appId>/<tool>`…) name their target.
+  const parsed = parseTargetId(targetOfKind(key) ?? key)
   if (!parsed) return `"${key}" is neither a kind nor a well-formed target`
   if (parsed.space === "app") {
     return parsed.scope === appId ? undefined : `"${key}" names another app's target`
@@ -63,6 +69,6 @@ export function appManifestOf(app: Pick<InstalledApp, "approvals"> | undefined):
 }
 
 /** The install-time check, from the loaded handle of the app. */
-export function approvalsInstallError(handle: ApprovalsDeclContext & { id: string; approvals?: AppApprovalsDecl }): string | undefined {
-  return approvalsDeclError(handle.id, handle.approvals, handle)
+export function approvalsInstallError(handle: ApprovalsDeclContext & { id?: string; approvals?: AppApprovalsDecl }): string | undefined {
+  return approvalsDeclError(handle.id ?? "", handle.approvals, handle)
 }

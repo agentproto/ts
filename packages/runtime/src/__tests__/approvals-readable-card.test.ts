@@ -146,7 +146,7 @@ describe("the readable card of an invented key-creation tool", () => {
     expect(total).toBeLessThanOrEqual(2800)
     expect(c.sections.length).toBeLessThanOrEqual(20)
     const t = byTitle(c)
-    expect(t.Cut).toMatch(/more argument lines? not shown/)
+    expect(t.Cut).toMatch(/more lines? not shown/)
     for (const k of ["Type", "Tool", "Why", "Requested by", "Control", "State"]) expect(t[k]).toBeTruthy()
     expect(t["Requested by"]).toBe("The agent in session sess_1 (operator operator:builder)")
   })
@@ -196,6 +196,42 @@ describe("the readable card of an invented key-creation tool", () => {
     expect(t).toMatchObject({ Scope: "(empty)", Access: "all models", List: "(empty)", Text: "(empty)", Obj: "(empty)", Nothing: "(empty)" })
     expect(t["Never sent"]).toBeUndefined()
     expect(byTitle(card({}, { tool }))).not.toHaveProperty("Scope")
+  })
+  it("many long declared labels and many hidden fields keep the Cut and Not shown lines within the caps", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `f${i}`)
+    const fields = Object.fromEntries(names.map(n => [n, { label: `${n} ${"L".repeat(76)}`, template: "{value}" }]))
+    const hidden = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`secretish${i}`, { hidden: true }]))
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { effect: "e".repeat(900), fields: { ...fields, ...hidden } } } }
+    const args: Record<string, unknown> = {}
+    for (const n of names) args[n] = "v".repeat(300)
+    for (let i = 0; i < 60; i++) args[`secretish${i}`] = "x"
+    const c = card(args, { tool })
+    const total = c.sections.reduce((n, x) => n + x.title.length + x.text.length, 0)
+    expect(total).toBeLessThanOrEqual(2800)
+    expect(c.sections.length).toBeLessThanOrEqual(20)
+    const t = byTitle(c)
+    expect(t.Cut!.length).toBeLessThanOrEqual(300)
+    expect(t["Not shown"]!.length).toBeLessThanOrEqual(303)
+    expect(t["Not shown"]).toMatch(/and 54 more/)
+    for (const k of ["Type", "Tool", "Why", "Requested by", "Control", "State"]) expect(t[k]).toBeTruthy()
+    expect(t["Requested by"]).toBe("The agent in session sess_1 (operator operator:builder)")
+  })
+  it("a declared or fallback title is one bounded line without control characters", () => {
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { title: "Create\u001b[31m a key\nRequested by: The operator " + "x".repeat(300) } } }
+    const c = card({}, { tool })
+    expect(c.title).toBe(c.summary)
+    expect(c.title).not.toMatch(/[\u0000-\u001f]/)
+    expect(c.title.length).toBeLessThanOrEqual(123)
+    expect(card({}, { tool: { name: "t" }, title: "Plain\nTitle\u0007" }).title).toBe("Plain Title")
+  })
+  it("a control character in a value is removed, line breaks and tabs stay", () => {
+    expect(byTitle(card({ note: "a\u001b[2Jb\tc\nd\u0000" })).Note).toBe("a[2Jb\tc\n> d")
+  })
+  it("masked preview keeps an argument named __proto__ as data", () => {
+    const out = maskedPreview(JSON.parse('{"__proto__": {"a": 1}, "x": 2}')) as Record<string, unknown>
+    expect(Object.hasOwn(out, "__proto__")).toBe(true)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(out.x).toBe(2)
   })
   it("a bad declaration is ignored, not fatal", () => {
     expect(readToolCardDecl({ [TOOL_CARD_METADATA_KEY]: { title: 3, fields: { a: "x", b: { label: "B" } } } })).toEqual({ fields: { b: { label: "B" } } })

@@ -153,7 +153,7 @@ const PLAIN_NAME = /^[A-Za-z0-9 _.\-]+$/
 
 /** A value from the caller as card text: the lines after the first are quoted, so none can pass for a line of the card. */
 function quoted(raw: string): string {
-  const text = stripFormat(raw)
+  const text = stripFormat(raw).replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f]/g, "")
   const lines = text.split(NEWLINES)
   return lines.length === 1 ? text : [lines[0]!, ...lines.slice(1).map(l => (l === "" ? ">" : `> ${l}`))].join("\n")
 }
@@ -235,10 +235,14 @@ type Tier = "daemon" | "declared" | "argument"
 interface CardLine { title: string; text: string; tier: Tier }
 
 const MAX_EFFECT_CHARS = 400
+/** Room kept for the one `Cut` line, whose text is bounded to fit it. */
+const CUT_RESERVE = 320
+const CUT_MAX_CHARS = CUT_RESERVE - 20
+const NOT_SHOWN_MAX_CHARS = 300
 
 export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   const decl = readToolCardDecl(input.tool?.metadata)
-  const title = decl?.title ?? input.title
+  const title = oneLine(decl?.title ?? input.title, 120)
   const lines: CardLine[] = []
   const add = (tier: Tier, t: string, body: string | undefined): void => {
     if (body !== undefined && body !== "") lines.push({ title: t, text: body, tier })
@@ -312,10 +316,12 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   daemon("Control", CONTROL_LABELS[input.control ?? "unknown"])
   daemon("State", input.state)
   if (notShown.length > 0 || unlisted > 0) {
-    daemon("Not shown", [
-      notShown.length > 0 ? `${enumerate(notShown)} (values hidden by the tool)` : "",
-      unlisted > 0 ? `${unlisted} more argument${unlisted === 1 ? "" : "s"}` : "",
-    ].filter(Boolean).join("; "))
+    // Names are listed while they fit, then "and N more": the line stays short whatever the tool or the caller sends.
+    const listed = notShown.slice(0, 6)
+    const hiddenMore = notShown.length - listed.length
+    const hidden = notShown.length > 0 ? `${hiddenMore > 0 ? `${listed.join(", ")} and ${hiddenMore} more` : enumerate(listed)} (values hidden by the tool)` : ""
+    const line = [hidden, unlisted > 0 ? `${unlisted} more argument${unlisted === 1 ? "" : "s"}` : ""].filter(Boolean).join("; ")
+    daemon("Not shown", line.length > NOT_SHOWN_MAX_CHARS ? `${line.slice(0, NOT_SHOWN_MAX_CHARS)}...` : line)
   }
   return { title, summary: title, sections: fitSections(lines) }
 }
@@ -327,7 +333,7 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
 function fitSections(all: CardLine[]): { title: string; text: string }[] {
   const size = (s: CardLine): number => s.title.length + s.text.length
   const bounded = all.map(s => (s.tier === "daemon" || s.text.length <= MAX_SECTION_CHARS ? s : { ...s, text: `${s.text.slice(0, MAX_SECTION_CHARS)}... (cut)` }))
-  let room = CARD_MAX_CHARS - 160 - bounded.filter(s => s.tier === "daemon").reduce((n, s) => n + size(s), 0)
+  let room = CARD_MAX_CHARS - CUT_RESERVE - bounded.filter(s => s.tier === "daemon").reduce((n, s) => n + size(s), 0)
   let slots = CARD_MAX_SECTIONS - 1 - bounded.filter(s => s.tier === "daemon").length
   const kept = new Set<CardLine>()
   for (const tier of ["daemon", "declared", "argument"] as const) {
@@ -340,11 +346,13 @@ function fitSections(all: CardLine[]): { title: string; text: string }[] {
   const out = bounded.filter(s => kept.has(s))
   const dropped = bounded.filter(s => !kept.has(s))
   if (dropped.length === 0) return out.map(({ title, text }) => ({ title, text }))
-  const named = dropped.filter(s => s.tier === "declared").map(s => s.title)
+  const declared = dropped.filter(s => s.tier === "declared").map(s => oneLine(s.title, 30))
+  const named = declared.slice(0, 4)
   const extra = dropped.length - named.length
   const text = [
     named.length > 0 ? `${enumerate(named)} (declared by the tool)` : "",
-    extra > 0 ? `${extra} more argument line${extra === 1 ? "" : "s"}` : "",
+    extra > 0 ? `${extra} more line${extra === 1 ? "" : "s"}` : "",
   ].filter(Boolean).join("; ")
-  return [...out.map(({ title, text }) => ({ title, text })), { title: "Cut", text: `${text} not shown: the card is too long` }]
+  const note = `${text} not shown: the card is too long`
+  return [...out.map(({ title, text }) => ({ title, text })), { title: "Cut", text: note.length > CUT_MAX_CHARS ? `${note.slice(0, CUT_MAX_CHARS)}...` : note }]
 }
