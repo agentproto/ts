@@ -271,6 +271,32 @@ describe("newestSourceMtime", () => {
   })
 })
 
+describe("sources outside cwd", () => {
+  it("follows leading `..` segments, so an app can watch a sibling workspace package", async () => {
+    const root = await mkdtemp(join(tmpdir(), "app-ui-build-parent-"))
+    try {
+      const app = join(root, "apps", "chat")
+      await mkdir(join(app, "src"), { recursive: true })
+      await mkdir(join(root, "packages", "ui", "src", "__tests__"), { recursive: true })
+      await writeFile(join(app, "src", "main.ts"), "app")
+      const shared = join(root, "packages", "ui", "src", "button.ts")
+      await writeFile(shared, "shared")
+      await writeFile(join(root, "packages", "ui", "src", "__tests__", "button.ts"), "test")
+      const newer = new Date(Date.now() + 60_000)
+      await utimes(shared, newer, newer)
+
+      const sources = ["src/**", "../../packages/ui/src/**"]
+      expect((await collectSourceFiles(app, sources)).map(f => f.rel)).toEqual([
+        "../../packages/ui/src/button.ts",
+        "src/main.ts",
+      ])
+      expect(await newestSourceMtime(app, sources)).toBe((await stat(shared)).mtimeMs)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("content-hash staleness, source excludes, stale-while-revalidate", () => {
   let dir: string
   let uiPath: string
