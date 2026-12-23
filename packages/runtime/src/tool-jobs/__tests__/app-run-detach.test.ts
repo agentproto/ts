@@ -27,6 +27,18 @@ import { withToolDetach } from "../with-tool-detach.js"
 
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
 
+/** Wall-clock bound (Date is not faked) for every wait on real I/O or on a settle. */
+const DEADLINE_MS = 10_000
+/** Poll `cond` with setImmediate until it holds, bounded by DEADLINE_MS; `advanceMs` also moves a fake clock. */
+async function until(cond: () => boolean, advanceMs = 0): Promise<void> {
+  const end = Date.now() + DEADLINE_MS
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out waiting for the condition")
+    if (advanceMs > 0) await vi.advanceTimersByTimeAsync(advanceMs)
+    await new Promise<void>(r => setImmediate(r))
+  }
+}
+
 async function buildApp(dir: string): Promise<void> {
   const agent = (id: string) => ({
     agent: defineAgent({ schema: "agent/v1", id, description: `${id} agent.`, model: "claude-sonnet-5" }),
@@ -123,19 +135,16 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     const pending = t.run({ sequence: seq })
     let answered = false
     void pending.then(() => (answered = true))
-    for (let i = 0; i < 200 && !answered; i++) {
-      await vi.advanceTimersByTimeAsync(100)
-      await new Promise<void>(r => setImmediate(r))
-    }
+    await until(() => answered, 100)
     const detached = parse(await pending)
     expect(detached).toMatchObject({ detached: true, tool: "app_run" })
     expect(t.reports).toHaveLength(0)
 
     for (let i = 0; i < 2; i++) {
-      await vi.waitFor(() => expect(t.releases.length).toBeGreaterThan(i), { interval: 5 })
+      await until(() => t.releases.length > i)
       t.releases[i]!()
     }
-    for (let i = 0; i < 200 && t.reports.length === 0; i++) await new Promise<void>(r => setImmediate(r))
+    await until(() => t.reports.length > 0)
     expect(t.reports).toHaveLength(1)
     const job = t.jobs.get(String(detached.jobId))!
     expect(job.status).toBe("done")
@@ -159,7 +168,7 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     const t = await setup({ config: { "agentproto/app_run": { mode: "always" } }, gate: true })
     const detached = parse(await t.run({ sequence: seq }))
     expect(detached).toMatchObject({ detached: true })
-    await vi.waitFor(() => expect(t.waitForSessionTerminal).toHaveBeenCalledTimes(1), { interval: 5 })
+    await until(() => t.waitForSessionTerminal.mock.calls.length === 1)
     const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
     expect(String(cancelled.note)).toMatch(/No further agent will be spawned/)
@@ -183,13 +192,13 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
       const t = await setup({ gate: true, bare })
       const ctl = new AbortController()
       const call = t.run({ sequence: seq }, ctl.signal).catch(() => "aborted")
-      await vi.waitFor(() => expect(t.releases).toHaveLength(1), { interval: 5 })
+      await until(() => t.releases.length === 1)
       ctl.abort()
       expect(await call).toBe("aborted")
       t.releases[0]!()
-      await vi.waitFor(() => expect(t.releases).toHaveLength(2), { interval: 5 })
+      await until(() => t.releases.length === 2)
       t.releases[1]!()
-      await vi.waitFor(() => expect(t.appRegistry.listRuns()).toHaveLength(1), { interval: 5 })
+      await until(() => t.appRegistry.listRuns().length === 1)
       expect(t.startSession).toHaveBeenCalledTimes(2)
       const run = t.appRegistry.listRuns()[0]!
       expect(run.status).toBe("succeeded")
@@ -200,7 +209,7 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
   it("a spawn failure after the threshold is reported in the body", async () => {
     const t = await setup({ config: { "agentproto/app_run": { mode: "always" } }, failSpawnFrom: 2 })
     const detached = parse(await t.run({ sequence: seq }))
-    await vi.waitFor(() => expect(t.reports).toHaveLength(1), { interval: 5 })
+    await until(() => t.reports.length === 1)
     const body = parse(t.jobs.get(String(detached.jobId))!.result)
     expect(body.status).toBe("failed")
     expect(body.errors).toEqual([{ agentId: "job-tailor", error: expect.stringContaining("spawn refused") }])

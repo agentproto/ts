@@ -30,6 +30,18 @@ const json = (status: number, body: unknown): ForwardHttpResponse => ({
   body: new Uint8Array(Buffer.from(JSON.stringify(body))),
 })
 
+/** Wall-clock bound (Date is not faked) for every wait on real I/O or on a settle. */
+const DEADLINE_MS = 10_000
+/** Poll `cond` with setImmediate until it holds, bounded by DEADLINE_MS; `advanceMs` also moves a fake clock. */
+async function until(cond: () => boolean, advanceMs = 0): Promise<void> {
+  const end = Date.now() + DEADLINE_MS
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out waiting for the condition")
+    if (advanceMs > 0) await vi.advanceTimersByTimeAsync(advanceMs)
+    await new Promise<void>(r => setImmediate(r))
+  }
+}
+
 describe("device_prompt detach", { timeout: 30_000 }, () => {
   let tmp: string
   beforeEach(() => {
@@ -103,8 +115,10 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     t.remote.busy = false
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const pending = t.prompt({ wait: true })
-    await vi.advanceTimersByTimeAsync(10)
-    expect(parse(await pending)).toMatchObject({ ok: true })
+    let quick: unknown
+    void pending.then(v => (quick = v))
+    await until(() => quick !== undefined, 10)
+    expect(parse(quick)).toMatchObject({ ok: true })
     expect(t.jobs.listByCaller("sess_a").length).toBe(0)
     expect(t.reports).toHaveLength(0)
   })
@@ -116,19 +130,13 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     // The threshold timer is armed a few async hops after the call: advance until the call answers.
     let answered = false
     void pending.then(() => (answered = true))
-    for (let i = 0; i < 200 && !answered; i++) {
-      await vi.advanceTimersByTimeAsync(100)
-      await new Promise<void>(r => setImmediate(r)) // let the job file write settle
-    }
+    await until(() => answered, 100) // setImmediate in between lets the job file write settle
     const detached = parse(await pending)
     expect(detached).toMatchObject({ detached: true, tool: "device_prompt" })
     expect(t.reports).toHaveLength(0)
 
     t.remote.busy = false
-    for (let i = 0; i < 200 && t.reports.length === 0; i++) {
-      await vi.advanceTimersByTimeAsync(10)
-      await new Promise<void>(r => setImmediate(r))
-    }
+    await until(() => t.reports.length > 0, 10)
     expect(t.reports).toHaveLength(1)
     const job = t.jobs.get(String(detached.jobId))!
     expect(job.status).toBe("done")
@@ -167,11 +175,11 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
       const t = await setup({}, bare)
       const ctl = new AbortController()
       const call = t.prompt({ wait: true }, ctl.signal).catch(() => "aborted")
-      await vi.waitFor(() => expect(t.remote.gets).toBeGreaterThan(1))
+      await until(() => t.remote.gets > 1)
       ctl.abort()
       expect(await call).toBe("aborted")
       const after = t.remote.gets
-      await vi.waitFor(() => expect(t.remote.gets).toBeGreaterThan(after + 2))
+      await until(() => t.remote.gets > after + 2)
       t.remote.busy = false // let the poll end
     })
   }
@@ -180,7 +188,7 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     const t = await setup({ config: { "agentproto/device_prompt": { mode: "always" } } })
     t.remote.getStatus = 404
     const detached = parse(await t.prompt({ wait: true }))
-    await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+    await until(() => t.reports.length === 1)
     expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ ok: false, status: 404 })
   })
 
@@ -188,7 +196,7 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     const t = await setup({ config: { "agentproto/device_prompt": { mode: "always" } } })
     t.remote.dialError = new Error("dial failed")
     const detached = parse(await t.prompt({ wait: true }))
-    await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+    await until(() => t.reports.length === 1)
     expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ ok: false, message: "dial failed" })
   })
 
