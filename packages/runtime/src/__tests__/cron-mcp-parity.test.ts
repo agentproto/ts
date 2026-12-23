@@ -307,7 +307,7 @@ describe("cron_create schema — agent action is agent_start's own shape", () =>
     )!
     // `remoteParent` is daemon-internal (parent relay): a cron job fires later
     // as a root call, so it must never carry one.
-    const expected = Object.keys(agentStartInputShape).filter(k => k !== "wait" && k !== "remoteParent" && k !== "credentialRelay")
+    const expected = Object.keys(agentStartInputShape).filter(k => k !== "wait" && k !== "remoteParent" && k !== "credentialRelay" && k !== "blindSecrets")
     expect(Object.keys(agentVariant.properties).sort()).toEqual([...expected, "kind"].sort())
   })
 

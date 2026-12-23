@@ -344,6 +344,16 @@ export const agentStartInputShape = {
   )
     .optional()
     .describe(help("credentialRelay")),
+  // Daemon-internal: the host forwards fake tokens, the relay proxy and the public CA into a box.
+  blindSecrets: jsonTolerant(
+    opaque(
+      z.object({
+        env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(4096)),
+        caPem: z.string().min(1).max(65_536),
+      }),
+    )
+  )
+    .optional(),
   notifyUrl: z
     .string()
     .url()
@@ -593,6 +603,7 @@ export const detachedAgentStartSchema = agentStartInputSchema.omit({
   // hand-made remote parent past the agent_start caller check.
   remoteParent: true,
   credentialRelay: true,
+  blindSecrets: true,
 })
 
 export type DetachedAgentStartInput = z.infer<typeof detachedAgentStartSchema>

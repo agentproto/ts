@@ -83,6 +83,8 @@ import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
+import { boxBlindEnv, openBlindBoxSecrets, type BlindBoxSecrets } from "../secrets/sandbox-relay/session.js"
+import { delegatedProfileRefsFor } from "./session-spawn/delegated-profiles.js"
 import { holdSecretSession, releaseSecretSession, secretRequestExtras, SecretSessionOpenError, type SecretSessionProvider } from "../secret-session.js"
 import { sessionTokenModeOf } from "../config/identity-defaults.js"
 import { preCompactCommandFor } from "../config/native-hooks-defaults.js"
@@ -762,6 +764,8 @@ export interface SpawnAgentSessionInput {
    *  spawns ask the HOST to resolve a profile the box does not hold. The
    *  token is kept in memory only, never on a descriptor. */
   credentialRelay?: { url: string; token: string }
+  /** Daemon-internal (host → box): fake tokens, relay `HTTPS_PROXY`, public CA PEM. Never on a descriptor. */
+  blindSecrets?: { env: Record<string, string>; caPem: string }
   /** Per-spawn opt-out of sentinel auto-link (AIP-60 §6/step 4): `false`
    *  means a PR this session opens is never auto-watched, regardless of
    *  `config.sentinel.autoWatchPrs`. Recorded verbatim onto
@@ -1103,7 +1107,7 @@ async function spawnAgentSessionOnce(
     // worktree on the async-worktree branch) — where the session env file
     // is looked up.
     const localSpawnEnv = async (configDir: string, spawnCwd: string | undefined): Promise<Record<string, string>> => {
-      const secretEnv = await openSecretEnv()
+      const secretEnv = { ...(await openSecretEnv()), ...(await boxBlindEnv(ctx.input.blindSecrets, mintedSessionId)) }
       // Opt-in `gh` provenance shim (provenance.wrapGh): when enabled, prepend
       // a shim dir to this session's PATH so any `gh pr create` it — or an
       // adapter subprocess shelling out — runs gets the daemon's provenance
@@ -1759,26 +1763,20 @@ async function spawnAgentSessionOnce(
         ...(ctx.input.costBudget !== undefined ? { costBudget: ctx.input.costBudget } : {}),
       })
       ctx.sandboxPendingId = pendingSandbox.id
-      // CREDENTIAL RELAY allowlist: the host profiles this box session's
-      // NESTED spawns may bill. Only an orchestrator that can reach
-      // `agent_start` gets one: its own resolved profile, the operator's
-      // shared profiles and an explicit `access.delegateProfileRefs`.
-      const delegatedProfileRefs: string[] = []
-      if (
-        sandboxOrchestratorForward === true ||
-        (typeof sandboxOrchestratorForward === "object" &&
-          (sandboxOrchestratorForward.tools === undefined ||
-            sandboxOrchestratorForward.tools.includes("agent_start")))
-      ) {
-        for (const ref of [
-          accessProfileEcho?.profileRef,
-          ...(configDefaults?.spawn?.sharedProfiles ?? []),
-          ...(ctx.input.access?.delegateProfileRefs ?? []),
-        ]) {
-          if (ref !== undefined && ref !== "" && !delegatedProfileRefs.includes(ref)) delegatedProfileRefs.push(ref)
-        }
+      const delegatedProfileRefs = delegatedProfileRefsFor({
+        orchestrator: sandboxOrchestratorForward as boolean | { tools?: readonly string[] } | undefined,
+        ownProfileRef: accessProfileEcho?.profileRef,
+        sharedProfiles: configDefaults?.spawn?.sharedProfiles,
+        delegateProfileRefs: ctx.input.access?.delegateProfileRefs,
+      })
+      const blind = await openBlindBoxSecrets(secretSessionProvider, ctx.input.secrets, ctx.secretSpaces, mintedSessionId)
+      if (!blind.ok) {
+        registry.settlePendingAgent(pendingSandbox.id, { ok: false, message: blind.message })
+        ctx.sandboxPendingId = undefined
+        return finish({ ok: false, code: "secrets_open_failed", message: blind.message, details: { errorRowId: pendingSandbox.id } })
       }
       const booted = await bootSandboxAgentSession({
+        ...(blind.box ? { blindSecrets: blind.box } : {}),
         sandbox: ctx.input.sandbox,
         resolveSandboxProvider,
         adapter: ctx.input.adapter,

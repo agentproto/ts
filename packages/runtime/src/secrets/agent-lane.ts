@@ -81,6 +81,8 @@ export async function installSecretsBrokerFromEnv(env: NodeJS.ProcessEnv = proce
     if (lane) {
       const socket = agentSock || `${dir!.replace(/\/+$/, "")}/agent.sock`
       installSecretSessionProvider(secretSessionProviderFromAgentLane(new mod.LocalBrokerAgent({ agentSocket: socket })))
+      // Sandbox relay (own flag): after the provider, so a failure here never disables local secrets.
+      await (await import("./sandbox-relay/session.js")).installSandboxRelayFromEnv(env)
     } else {
       installSecretSessionProvider(secretSessionProviderFromBroker(new mod.LocalBroker({ stateDir: dir! })))
     }

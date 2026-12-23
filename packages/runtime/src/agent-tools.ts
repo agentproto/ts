@@ -783,7 +783,7 @@ export function registerAgentTools(
       // `?callerSessionId=` query) is refused: a remote parent names the
       // relay URL the session's reports (and its relay token) are sent to.
       if (
-        (input.remoteParent !== undefined || input.credentialRelay !== undefined) &&
+        (input.remoteParent !== undefined || input.credentialRelay !== undefined || input.blindSecrets !== undefined) &&
         (callerScope !== undefined || effectiveCaller() !== undefined)
       ) {
         return {
@@ -791,7 +791,7 @@ export function registerAgentTools(
             {
               type: "text",
               text:
-                `agent_start: \`${input.remoteParent !== undefined ? "remoteParent" : "credentialRelay"}\` is ` +
+                `agent_start: \`${input.remoteParent !== undefined ? "remoteParent" : input.credentialRelay !== undefined ? "credentialRelay" : "blindSecrets"}\` is ` +
                 "daemon-internal (the host daemon forwards it into a box at spawn time) and cannot be " +
                 "supplied by a session caller.",
             },
