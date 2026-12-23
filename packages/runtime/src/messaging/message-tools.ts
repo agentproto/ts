@@ -581,9 +581,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
             ...basePolicy,
             reply: {
               messageId: input.replyTo,
-              originalSenderOf: (id, mid) => registry.findReceivedMessage(id, mid)?.from.sessionId,
+              // `decide()` passes the principal's own id; for the shared Desktop
+              // identity the original sits on the declared `cc:` row instead.
+              originalSenderOf: (id, mid) =>
+                registry.findReceivedMessage(receiverId ?? id, mid)?.from.sessionId,
               replyAddressOf: (id, mid) => {
-                const original = registry.findReceivedMessage(id, mid)
+                const original = registry.findReceivedMessage(receiverId ?? id, mid)
                 return original ? (original.replyAddress ?? original.from.declaredSender) : undefined
               },
             },
