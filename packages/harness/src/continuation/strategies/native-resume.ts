@@ -27,6 +27,7 @@
 import type { ContinuationStrategy, AcquireContext } from "../types.js"
 import { deriveKeyFromScope } from "../types.js"
 import type { TurnContext } from "../../types.js"
+import { isThreadActiveWriterError } from "../../protocol/thread-active-writer.js"
 
 export interface NativeResumeHooks {
   /** Look up a persisted sessionId for the given identity scope. Return
@@ -101,6 +102,9 @@ export const nativeResumeStrategy: ContinuationStrategy = {
         })
         resumed = true
       } catch (err) {
+        // The conversation exists and is only held by another client. Keep the
+        // pin and report it: starting fresh here would drop the conversation.
+        if (isThreadActiveWriterError(err)) throw err
         // Most likely the agent rejected the id (session expired,
         // wiped, mismatched cwd). Drop the stale pin and spawn fresh
         // so the user gets continuity going forward instead of being

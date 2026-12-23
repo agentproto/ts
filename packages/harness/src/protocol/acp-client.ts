@@ -20,6 +20,7 @@ import type {
   AgentCliConnectOptions,
   StreamEvent,
 } from "../types.js"
+import { loadWhenWriterReleased } from "./thread-active-writer.js"
 
 /**
  * Outcome the host returns to the agent on a permission request.
@@ -332,7 +333,8 @@ export function createAcpProtocolArm(
       // would create a new session quietly and lose continuity, which
       // is the bug we're trying to prevent. Let the error propagate.
       if (opts.resumeSessionId) {
-        session = await client.loadSession({
+        const connected = client
+        const loadParams: Parameters<AcpClient["loadSession"]>[0] = {
           sessionId: opts.resumeSessionId,
           cwd,
           mcpServers: opts.mcpServers,
@@ -351,6 +353,13 @@ export function createAcpProtocolArm(
           ...(opts.appendSystemPrompt
             ? { meta: { systemPrompt: { append: opts.appendSystemPrompt } } }
             : {}),
+        }
+        // A thread whose previous process was just stopped can be refused for
+        // a few seconds; wait for it instead of failing the resume.
+        session = await loadWhenWriterReleased(() => connected.loadSession(loadParams), {
+          sessionId: opts.resumeSessionId,
+          signal: opts.abortSignal,
+          isConnected: () => connected.isConnected(),
         })
       } else {
         session = await client.newSession({
