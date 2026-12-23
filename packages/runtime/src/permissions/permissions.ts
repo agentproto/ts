@@ -751,6 +751,31 @@ function decideMessage(
       })
     }
   }
+  // A reply to a message the sender itself received, addressed to that
+  // message's attested sender OR to the reply address that message declared
+  // (`replyAddress` / `from.declaredSender` — a claim, never proof): always
+  // possible, whatever the relation and whether or not the sender is
+  // verified. A made-up id, an original from someone other than the
+  // recipient, or an address another message declared, does not match. An
+  // explicit `session:message` deny still wins. Evaluated before the generic
+  // unverified-sender branch so a reply keeps the reply rule in "label" mode.
+  if (principal.kind === "session" && ctx.reply && !messageRefusal(evaluation, recipient)) {
+    const attested =
+      ctx.reply.originalSenderOf(principal.session.id, ctx.reply.messageId) === recipient.id
+    const declared =
+      ctx.reply.replyAddressOf?.(principal.session.id, ctx.reply.messageId) === recipient.id
+    if (attested || declared) {
+      return mint({
+        ...base,
+        allow: true,
+        relation: "granted",
+        rule: REPLY_RULE,
+        reason: attested
+          ? "the message answers one the sender received from this recipient; delivered capped at steer"
+          : "the message answers one the sender received that declared this reply address; the address is a claim, so the reply is delivered capped at steer",
+      })
+    }
+  }
   // An unverified session sender (claimed external identity) outside every
   // relation: admitted and labelled, never trusted (message-tools.ts adds
   // the text prefix; decideInterrupt caps it at steer). An explicit
@@ -770,30 +795,6 @@ function decideMessage(
         "the sender is an unverified (claimed) identity; defaults.messaging.anonymousSend is \"label\", " +
         "so the message is delivered labelled unverified and capped at steer",
     })
-  }
-  // A reply to a message the sender itself received, addressed to that
-  // message's attested sender OR to the reply address that message declared
-  // (`replyAddress` / `from.declaredSender` — a claim, never proof): always
-  // possible, whatever the relation and whether or not the sender is
-  // verified. A made-up id, an original from someone other than the
-  // recipient, or an address another message declared, does not match. An
-  // explicit `session:message` deny still wins.
-  if (principal.kind === "session" && ctx.reply && !messageRefusal(evaluation, recipient)) {
-    const attested =
-      ctx.reply.originalSenderOf(principal.session.id, ctx.reply.messageId) === recipient.id
-    const declared =
-      ctx.reply.replyAddressOf?.(principal.session.id, ctx.reply.messageId) === recipient.id
-    if (attested || declared) {
-      return mint({
-        ...base,
-        allow: true,
-        relation: "granted",
-        rule: REPLY_RULE,
-        reason: attested
-          ? "the message answers one the sender received from this recipient; delivered capped at steer"
-          : "the message answers one the sender received that declared this reply address; the address is a claim, so the reply is delivered capped at steer",
-      })
-    }
   }
   // A first message to a Claude Desktop conversation row. Those rows are
   // created by the chat's own hooks with no owner and no workspace slug, so no

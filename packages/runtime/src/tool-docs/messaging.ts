@@ -109,6 +109,12 @@ export const messagingToolDoc = defineToolFamilyDoc({
           outcome:
             "When the original carries a declared reply-address (e.g. `cc:<id>` from the shared Claude Desktop identity), the reply routes there — the one chat that wrote — instead of the shared identity's inbox.",
         },
+        {
+          label: "Answer from a Claude Desktop conversation",
+          args: { replyTo: "msg_0196a1b2c3d4", text: "Done.", declaredSender: "cc:<your session id>" },
+          outcome:
+            "A Desktop chat calls tools as the shared `claude-desktop` identity, so the original is looked up on the `cc:<id>` row that received it. Without `declaredSender` the call fails with `unknown_message` and says so.",
+        },
       ],
       returns: "Same shape as `message_send`.",
       pitfalls: ["`replyTo` is the message `id` shown in its header (`msg_...`), not a session id."],
