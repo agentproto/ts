@@ -80,6 +80,40 @@ describe("agent-lane sessions", () => {
     expect(fs.statSync(path.dirname(s.caBundlePath)).mode & 0o777).toBe(0o700)
   })
 
+  it("sends template references and returns one fake token per reference", async () => {
+    const base = reply
+    reply = (r) => {
+      const out = base(r)
+      if (r.method === "POST") (out.body as Record<string, unknown>).tokens = [{ ref: "acme/dev/api/KEY", fake: FAKE }]
+      return out
+    }
+    const s = await client().openSession({ label: "l", spaces: ["acme/dev"], refs: ["acme/dev/api/KEY"] })
+    expect(JSON.parse(seen[0]!.body).refs).toEqual(["acme/dev/api/KEY"])
+    expect(s.tokens).toEqual({ "acme/dev/api/KEY": FAKE })
+  })
+
+  it("closes the session when the broker returns a token for an unrequested reference or an unusable one", async () => {
+    const base = reply
+    reply = (r) => {
+      const out = base(r)
+      if (r.method === "POST") (out.body as Record<string, unknown>).tokens = [{ ref: "other", fake: FAKE }]
+      return out
+    }
+    await expect(client().openSession({ label: "l", spaces: ["acme/dev"], refs: ["acme/dev/api/KEY"] })).rejects.toBeInstanceOf(BrokerError)
+    expect(seen.at(-1)).toMatchObject({ method: "DELETE" })
+  })
+
+  it("refuses more than 256 references client-side, before any request", async () => {
+    const refs = Array.from({ length: 257 }, (_, i) => `acme/dev/S${i}`)
+    await expect(client().openSession({ label: "l", spaces: ["acme/dev"], refs })).rejects.toBeInstanceOf(BrokerError)
+    expect(seen).toHaveLength(0)
+  })
+
+  it("omits `refs` from the request when there is none", async () => {
+    await client().openSession({ label: "l", spaces: ["acme/dev"] })
+    expect(JSON.parse(seen[0]!.body)).not.toHaveProperty("refs")
+  })
+
   it("revokes the session and removes the CA file; a second revoke is harmless", async () => {
     const c = client()
     const s = await c.openSession({ label: "l", spaces: ["acme/dev"] })

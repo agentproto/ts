@@ -22,6 +22,7 @@ import {
   type SecretSessionProvider,
   type SecretSessionRequest,
 } from "../secret-session.js"
+import { EnvTemplateError, isValidFakeToken, renderEnvTemplate } from "./env-template.js"
 
 /** The slice of the adapter's `LocalBrokerAgent` the provider needs. */
 export interface AgentLaneClient {
@@ -31,25 +32,66 @@ export interface AgentLaneClient {
     spaces?: string[]
     secrets?: string[]
     allowHosts?: string[]
-  }): Promise<{ sessionId: string; proxyUrl: string; caBundlePath: string; env: Record<string, string> }>
+    /** Distinct env-template references (`NAME` / `NAME.part`), sorted. */
+    refs?: string[]
+  }): Promise<{
+    sessionId: string
+    proxyUrl: string
+    caBundlePath: string
+    env: Record<string, string>
+    /** Reference → the session's fake token, for each requested `refs` entry. */
+    tokens?: Record<string, string>
+  }>
   revokeSession(sessionId: string): Promise<void>
 }
 
 /** Provider backed by the agent lane. The session lifetime is the daemon's own ceiling. */
 export function secretSessionProviderFromAgentLane(agent: AgentLaneClient): SecretSessionProvider {
   const provider: SecretSessionProvider = async (req: SecretSessionRequest) => {
-    const session = await agent.openSession({
-      label: req.sessionId,
-      ...(req.spaces?.length ? { spaces: req.spaces } : {}),
-      ...(req.allow.length ? { secrets: req.allow } : {}),
-      ...(req.allowHosts?.length ? { allowHosts: req.allowHosts } : {}),
-    })
-    return {
-      env: buildBlindEnv(session),
-      revoke: () => agent.revokeSession(session.sessionId),
+    const template = req.envTemplate
+    let session: Awaited<ReturnType<AgentLaneClient["openSession"]>>
+    try {
+      session = await agent.openSession({
+        label: req.sessionId,
+        ...(req.spaces?.length ? { spaces: req.spaces } : {}),
+        ...(req.allow.length ? { secrets: req.allow } : {}),
+        ...(req.allowHosts?.length ? { allowHosts: req.allowHosts } : {}),
+        ...(template?.refs.length ? { refs: template.refs } : {}),
+      })
+    } catch (err) {
+      // The broker gives one neutral answer for a reference that is unknown or outside the session's scope.
+      if (template?.refs.length && (err as { code?: unknown } | null)?.code === "invalid_argument") {
+        throw new EnvTemplateError("envTemplate refused: a reference is unknown or outside the session's spaces, or the scope is invalid")
+      }
+      throw err
     }
+    const revoke = () => agent.revokeSession(session.sessionId)
+    let templateEnv: Record<string, string> = {}
+    if (template) {
+      try {
+        const tokens = session.tokens ?? {}
+        for (const ref of template.refs) {
+          if (!isValidFakeToken(Object.prototype.hasOwnProperty.call(tokens, ref) ? tokens[ref] : undefined)) {
+            throw new EnvTemplateError("envTemplate refused: the broker returned no usable token for a reference")
+          }
+        }
+        templateEnv = renderEnvTemplate(template, tokens)
+        // A variable a secret of the session also declares is accepted only with that secret's token.
+        for (const [k, v] of Object.entries(templateEnv)) {
+          if (Object.prototype.hasOwnProperty.call(session.env, k) && session.env[k] !== v) {
+            throw new EnvTemplateError(`envTemplate refused: variable ${k} is also declared by a secret of the session with another token`)
+          }
+        }
+      } catch (err) {
+        await revoke().catch(() => undefined)
+        throw err
+      }
+    }
+    // Template first: proxy and CA variables always win over a template line of the same name.
+    return { env: { ...templateEnv, ...buildBlindEnv(session) }, revoke }
   }
   provider.supportsSpaces = true
+  provider.supportsEnvTemplate = true
   return provider
 }
 

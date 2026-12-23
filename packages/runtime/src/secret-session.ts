@@ -12,6 +12,7 @@
  */
 
 import { z } from "zod"
+import { EnvTemplateError, MAX_ENV_TEMPLATE_BYTES, type ParsedEnvTemplate } from "./secrets/env-template.js"
 
 const SPACE_SEGMENT = /^[a-z0-9][a-z0-9_-]{0,31}$/
 
@@ -33,6 +34,15 @@ export const secretsInputSchema = z
     /** Vault spaces (`project/env`), or `"default"` for the workspace's entry in the daemon's local config. */
     spaces: z.union([z.literal("default"), z.array(spaceNameSchema).min(1).max(16)]).optional(),
     allowHosts: z.array(z.string().min(1)).max(64).optional(),
+    /**
+     * Inline dotenv text whose values may be `$$SECRET[NAME]$$` references, resolved to the session's fake tokens
+     * and set in the agent's environment. Needs the agent lane and `spaces`/`allow` to scope the references.
+     */
+    envTemplate: z
+      .string()
+      .min(1)
+      .refine(v => Buffer.byteLength(v, "utf8") <= MAX_ENV_TEMPLATE_BYTES, { message: "envTemplate is too large" })
+      .optional(),
   })
   .strict()
   .refine(v => v.allow !== undefined || v.spaces !== undefined, { message: "name `allow`, `spaces`, or both" })
@@ -46,16 +56,20 @@ export interface SecretSessionRequest {
   spaces?: string[]
   /** When set, the session is closed to every host outside this list. */
   allowHosts?: string[]
+  /** Parsed `envTemplate` (agent-lane providers only): its variables are added to the returned env. */
+  envTemplate?: ParsedEnvTemplate
 }
 
 /** Extra fields a spawn passes to the provider beyond the secret names. */
 export function secretRequestExtras(
   secrets: { allowHosts?: string[] },
   spaces: string[] | undefined,
-): Pick<SecretSessionRequest, "allowHosts" | "spaces"> {
+  envTemplate?: ParsedEnvTemplate,
+): Pick<SecretSessionRequest, "allowHosts" | "spaces" | "envTemplate"> {
   return {
     ...(spaces?.length ? { spaces } : {}),
     ...(secrets.allowHosts ? { allowHosts: secrets.allowHosts } : {}),
+    ...(envTemplate ? { envTemplate } : {}),
   }
 }
 
@@ -68,6 +82,8 @@ export interface SecretSessionGrant {
 export type SecretSessionProvider = ((req: SecretSessionRequest) => Promise<SecretSessionGrant>) & {
   /** True for a provider that honours `SecretSessionRequest.spaces` (the agent-lane one). */
   supportsSpaces?: boolean
+  /** True for a provider that resolves `SecretSessionRequest.envTemplate` (the agent-lane one). */
+  supportsEnvTemplate?: boolean
 }
 
 /** The slice of a broker session `buildBlindEnv` needs. */
@@ -135,7 +151,12 @@ export function secretSessionProviderFromBroker(broker: BrokerSessionClient): Se
 /** Raised by a spawn when the broker refuses to open the session; the message carries no broker text. */
 export class SecretSessionOpenError extends Error {
   constructor(cause: unknown) {
-    super(`secrets session could not be opened (${cause instanceof Error ? cause.name : "error"})`)
+    // A template problem names a line and a variable only (never a reference or a value), so it can be shown.
+    super(
+      cause instanceof EnvTemplateError
+        ? `secrets session could not be opened: ${cause.message}`
+        : `secrets session could not be opened (${cause instanceof Error ? cause.name : "error"})`,
+    )
     this.name = "SecretSessionOpenError"
   }
 }

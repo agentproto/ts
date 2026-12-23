@@ -284,7 +284,7 @@ export interface SpawnAgentSessionDeps {
 export interface SpawnAgentSessionInput {
   /** Blind-secrets session for a LOCAL spawn: the agent gets fake tokens and a
    *  proxy, never the real values. See `secret-session.ts`. */
-  secrets?: { mode: "blind"; allow?: string[]; spaces?: string[] | "default"; allowHosts?: string[] }
+  secrets?: { mode: "blind"; allow?: string[]; spaces?: string[] | "default"; allowHosts?: string[]; envTemplate?: string }
   /** Host-reserved session id (MCP task projection): the spawn uses it instead of minting one, so the id can be
    *  recorded durably before the session exists. Internal: not part of the `agent_start` tool schema. */
   reservedSessionId?: string
@@ -861,7 +861,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_unenforceable"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
-        | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "unknown_bundle"
+        | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "secrets_env_template_unsupported" | "secrets_env_template_invalid" | "unknown_bundle"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"
@@ -1089,7 +1089,7 @@ async function spawnAgentSessionOnce(
       secretEnvOpening ??= secretSessionProvider({
         sessionId: mintedSessionId,
         allow: secrets.allow ?? [],
-        ...secretRequestExtras(secrets, ctx.secretSpaces),
+        ...secretRequestExtras(secrets, ctx.secretSpaces, ctx.secretEnvTemplate),
       }).then(
         grant => {
           holdSecretSession(mintedSessionId, grant)

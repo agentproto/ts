@@ -1464,7 +1464,7 @@ carrying that label. A live session is never resumed.
 
 ## secrets
 
-Blind secrets for a LOCAL spawn: `{ mode: "blind", allow?: ["<secret name>", ...], spaces?: ["<project/env>", ...] | "default", allowHosts?: ["<host>", ...] }`
+Blind secrets for a LOCAL spawn: `{ mode: "blind", allow?: ["<secret name>", ...], spaces?: ["<project/env>", ...] | "default", allowHosts?: ["<host>", ...], envTemplate?: "<dotenv text>" }`
 (at least one of `allow` / `spaces`).
 The daemon asks the configured secrets broker for a session limited to the
 `allow` names (and, on the agent lane, to the named vault spaces) and hands the agent only fake tokens (same shape as the real
@@ -1503,6 +1503,28 @@ the session lifetime is the broker's own ceiling (`--agent-max-ttl`), and
 flag the admin lane is unchanged and `spaces` is refused with
 `secrets_spaces_unsupported`. On the agent lane the scope must name at least one
 space or secret.
+
+`envTemplate` is inline dotenv text (at most 256 KiB, 256 distinct references)
+whose values may hold `$$SECRET[project/env/NAME]$$` or `$$SECRET[NAME.part]$$`
+for one part of a composite secret, e.g.
+`STRIPE_API_KEY=$$SECRET[acme/dev/api/STRIPE_KEY]$$`. The daemon resolves each
+reference through the broker's agent lane, within the session's `spaces`/`allow`,
+and sets the variables in the agent's environment: each reference becomes the
+session's fake token, plain lines (`PORT=3000`) pass through, and nothing is
+written to disk. Inline text rather than a path: the caller reads its own
+versioned template, and the daemon opens no file for it. Comments, blank lines,
+`export ` and single or double quotes are accepted; there is no escape for the
+`$$SECRET[` marker. Refused at spawn, before any session starts: with
+`secrets_env_template_unsupported` without the agent lane
+(`AGENTPROTO_SECRETS_AGENT_LANE=1`) and for `sandbox`, `cloud` or device spawns;
+with `secrets_env_template_invalid` for a malformed line or reference, a
+duplicate key, a reserved key (`PATH`, `HOME`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`,
+`PYTHONPATH`, `BASH_ENV`, `*_PROXY`, `SSL_*`, `GIT_*`, ...) or an oversized template;
+and with `secrets_open_failed` when a reference is unknown or outside the
+session's spaces (one neutral message), or when a template key is also declared
+by a secret of the session with another token. Errors name a line and a
+variable, never a reference, template text or token. The proxy and CA variables
+always win over a template line.
 
 `spaces: "default"` uses the workspace's entry in the daemon's local config
 (machine-level, never in a repo): `"secrets": { "defaultSpaces": { "<workspace slug>": ["acme/dev"] } }`
