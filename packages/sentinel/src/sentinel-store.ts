@@ -512,6 +512,8 @@ export function createSentinelStore(opts?: SentinelStoreOptions): SentinelStore 
         ...nextPatch,
         ...(patch.spec !== undefined ? { spec: denatureWebhookTarget(patch.spec) } : {}),
       }
+      // An empty `lastError` clears it (the patch type cannot carry `undefined`).
+      if (patch.lastError === "") delete next.lastError
       sentinels.set(id, next)
       schedulePersist()
       return next

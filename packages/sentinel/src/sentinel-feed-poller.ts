@@ -40,6 +40,11 @@ export const FALLBACK_POLLS_PER_HOUR = 120
 /** A rate limit does not clear in 30 s: wait it out (`#3079`). */
 export const FALLBACK_RATE_LIMIT_BACKOFF_MS = 900_000
 
+/** Consecutive ticks a snapshot cursor is held for a watcher that reports an
+ *  unparkable failure (`failed: true`), before it moves on regardless. A
+ *  failure the host can park durably is reported as handled and never holds. */
+export const FALLBACK_MAX_HELD_TICKS = 5
+
 const DEFAULT_BACKOFF_BASE_MS = 30_000
 const DEFAULT_BACKOFF_CAP_MS = 300_000
 const HOUR_MS = 3_600_000
@@ -70,8 +75,9 @@ export interface FeedPollResult {
     | "no-subscriber"
     | "no-adapter"
     | "unknown-feed"
-    /** The snapshot ran, but at least one watcher's delivery failed: the
-     *  cursor was held, the events are re-offered next tick. */
+    /** The snapshot ran, but a watcher reported a failure the host could not
+     *  park: the cursor was held (at most `FALLBACK_MAX_HELD_TICKS` ticks in a
+     *  row) and the events are re-offered next tick. */
     | "delivery-failed"
   /** Snapshot events returned (a polled feed). */
   events?: number
@@ -104,7 +110,10 @@ export interface FeedPollerOptions {
    *  with no snapshot (the feed is skipped, never simulated). */
   snapshotAdapter(feed: FeedRecord): FeedSnapshotAdapter | undefined | Promise<FeedSnapshotAdapter | undefined>
   /** Hand the snapshot's events to one watcher (the runtime's delivery
-   *  pipeline — the matcher filters, the dedup drops the already-seen). */
+   *  pipeline — the matcher filters, the dedup drops the already-seen).
+   *  A watcher whose delivery fails is expected to PARK its events durably and
+   *  resolve normally, so that one failing watcher does not hold the cursor of
+   *  the others; resolving `{ failed: true }` means "could not park". */
   deliver(sentinelId: string, events: readonly SentinelEvent[]): Promise<unknown>
   /** A subscriber counts as live (a feed whose every subscriber is dead is
    *  never polled). Default: all are. */
@@ -139,6 +148,8 @@ interface FeedPollState {
   /** ms epoch the next poll of this feed may run at (floor or backoff). */
   nextPollAtMs: number
   failures: number
+  /** Consecutive ticks the cursor was held for an unparkable failure. */
+  held?: number
   /** The current backoff is a rate limit's, not a plain failure's. */
   rateLimited?: boolean
   lastError?: string
@@ -208,21 +219,27 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
       // The snapshot is spent whether or not the deliveries land: the hourly
       // cap counts REAL calls, so the poll is recorded unconditionally.
       recordPoll(feed)
-      // A watcher whose delivery failed must be re-offered the events: the
-      // cursor stays where it was (at-least-once, like the poll/ack path);
-      // the dedup drops what was already delivered to the others.
+      // The snapshot is handed to every watcher and the cursor moves on: a
+      // watcher whose delivery failed has parked its own events durably (the
+      // host's `deliver`), so it must not make the others re-read, or hold a
+      // repository's baseline forever. Only a failure the host could not park
+      // (`failed: true`) holds the cursor, for a bounded number of ticks; the
+      // dedup drops what was already delivered to the others.
       const results = []
       for (const id of watchers) results.push(await opts.deliver(id, res.events))
       const anyFailed = results.some(r => (r as { failed?: boolean } | undefined)?.failed === true)
-      if (!anyFailed) {
+      const held = (state.held ?? 0) + 1
+      const hold = anyFailed && held <= FALLBACK_MAX_HELD_TICKS
+      if (!hold) {
+        if (anyFailed) log(`[feed-poller] ${feed.key}: a delivery still failing after ${FALLBACK_MAX_HELD_TICKS} ticks — cursor moves on`)
         states.set(feed.key, { cursor: res.cursor, nextPollAtMs: started + minInterval, failures: 0 })
         const fresh = opts.feeds.get(feed.key)
         if (fresh) opts.feeds.put({ ...fresh, pollCursor: res.cursor })
       } else {
-        states.set(feed.key, { ...(cursor !== undefined ? { cursor } : {}), nextPollAtMs: started + minInterval, failures: state.failures })
-        log(`[feed-poller] ${feed.key}: a watcher's delivery failed — cursor held, events re-offered next tick`)
+        states.set(feed.key, { ...(cursor !== undefined ? { cursor } : {}), nextPollAtMs: started + minInterval, failures: state.failures, held })
+        log(`[feed-poller] ${feed.key}: a watcher's delivery failed (not parked): cursor held, events re-offered next tick`)
       }
-      return { feedKey: feed.key, action: "polled", events: res.events.length, delivered: results.length, ...(anyFailed ? { reason: "delivery-failed" as const } : {}) }
+      return { feedKey: feed.key, action: "polled", events: res.events.length, delivered: results.length, ...(hold ? { reason: "delivery-failed" as const } : {}) }
     } catch (err) {
       const failures = state.failures + 1
       const message = err instanceof Error ? err.message : String(err)

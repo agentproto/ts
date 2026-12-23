@@ -489,7 +489,7 @@ export {
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
 } from "./env.js"
-import { SessionNotAliveError, SessionRetiredError } from "./errors.js"
+import { SessionNotAliveError, SessionRetiredError, SessionUnknownError } from "./errors.js"
 import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
 export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
@@ -9100,7 +9100,7 @@ export function createSessionsRegistry(opts?: {
     async sendMessage(msg, opts) {
       if (opts?.decision) assertDecisionAllows(opts.decision, "session.message", msg.to)
       const rt = sessions.get(msg.to)
-      if (!rt) throw new Error(`sendMessage: no session "${msg.to}"`)
+      if (!rt) throw new SessionUnknownError(msg.to, "sendMessage")
       expireExternalIfStale(rt)
       // An external row has no process to die: `exited` from a lapsed
       // liveness window only means "not seen lately", so its inbox stays

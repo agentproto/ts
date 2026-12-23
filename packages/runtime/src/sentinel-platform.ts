@@ -20,6 +20,7 @@ import { deliverEventEnvelope, serializeEnvelope, callbackHost, redactUrls } fro
 import { verifyInboundSignature } from "./messaging/inbound-adapters.js"
 import { createSessionMessage, MAX_MESSAGE_DATA_BYTES, MESSAGE_URGENCIES } from "./messaging/session-message.js"
 import { SessionNotAliveError } from "./sessions/contract.js"
+import { SessionUnknownError } from "./sessions/errors.js"
 import { ulid } from "./apps/state.js"
 import { isRetired } from "./automation/session-retirement.js"
 import { DELIBERATE_END_REASONS } from "./lifecycle/end-reason.js"
@@ -37,7 +38,7 @@ configureSentinelPlatform({
   messages: {
     createSessionMessage,
     maxMessageDataBytes: MAX_MESSAGE_DATA_BYTES,
-    isSessionNotAlive: err => err instanceof SessionNotAliveError,
+    isSessionNotAlive: err => err instanceof SessionNotAliveError || err instanceof SessionUnknownError,
     urgencies: MESSAGE_URGENCIES,
   },
   ids: { ulid },

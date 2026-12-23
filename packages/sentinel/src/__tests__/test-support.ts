@@ -293,6 +293,17 @@ export class SessionNotAliveError extends Error {
   }
 }
 
+/** `sendMessage` aimed at an id the registry does not hold (mirrors the
+ *  runtime's `SessionUnknownError`). */
+export class SessionUnknownError extends Error {
+  readonly sessionId: string
+  constructor(sessionId: string, caller = "test") {
+    super(`${caller}: no session "${sessionId}"`)
+    this.name = "SessionUnknownError"
+    this.sessionId = sessionId
+  }
+}
+
 export function signWebhook(input: {
   msgId: string
   timestamp: number
@@ -477,7 +488,7 @@ configureSentinelPlatform({
       }
     },
     maxMessageDataBytes: 16 * 1024,
-    isSessionNotAlive: (err) => err instanceof SessionNotAliveError,
+    isSessionNotAlive: (err) => err instanceof SessionNotAliveError || err instanceof SessionUnknownError,
     urgencies: MESSAGE_URGENCIES,
   },
   ids: {

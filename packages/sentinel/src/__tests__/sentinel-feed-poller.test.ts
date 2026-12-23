@@ -11,6 +11,7 @@ import { createFeedRegistry, type FeedRecord, type FeedRegistry } from "../senti
 import {
   createFeedPoller,
   feedFallbackActive,
+  FALLBACK_MAX_HELD_TICKS,
   FALLBACK_POLLS_PER_HOUR,
   type FeedPollerOptions,
 } from "../sentinel-feed-poller.js"
@@ -272,7 +273,41 @@ describe("feed fallback poller", () => {
     expect(calls.snapshots).toHaveLength(1)
   })
 
-  it("a watcher's failed delivery holds the cursor: the events are re-offered next tick", async () => {
+  it("a watcher that parked its own failure never holds the cursor of the others", async () => {
+    const feeds = feedsOf({ key: "github:o/r", source: "github", scope: "o/r", state: "degraded" })
+    const poller = createFeedPoller({
+      feeds,
+      snapshotAdapter: () => ({ snapshotPoll: async (_k, cursor) => ({ events: [evt("e1")], cursor: cursor ? `${cursor}+` : "c1" }) }),
+      // sen_a could not deliver and parked the events itself: it resolves normally.
+      deliver: async () => undefined,
+      ...clock,
+    })
+    const first = await poller.tick({ subscribersOf: () => ["sen_a", "sen_b"] })
+    expect(first[0]).toMatchObject({ action: "polled", delivered: 2 })
+    expect(first[0]?.reason).toBeUndefined()
+    expect(feeds.get("github:o/r")?.pollCursor).toBe("c1")
+  })
+
+  it("holds the cursor for an unparkable failure only a bounded number of ticks", async () => {
+    const feeds = feedsOf({ key: "github:o/r", source: "github", scope: "o/r", state: "degraded" })
+    const poller = createFeedPoller({
+      feeds,
+      snapshotAdapter: () => ({ snapshotPoll: async (_k, cursor) => ({ events: [evt("e1")], cursor: cursor ? `${cursor}+` : "c1" }) }),
+      deliver: async () => ({ failed: true }),
+      ...clock,
+    })
+    for (let i = 0; i < FALLBACK_MAX_HELD_TICKS; i++) {
+      const res = await poller.tick({ subscribersOf: () => ["sen_a"] })
+      expect(res[0]).toMatchObject({ reason: "delivery-failed" })
+      expect(feeds.get("github:o/r")?.pollCursor).toBeUndefined()
+      now += MIN
+    }
+    const last = await poller.tick({ subscribersOf: () => ["sen_a"] })
+    expect(last[0]?.reason).toBeUndefined()
+    expect(feeds.get("github:o/r")?.pollCursor).toBe("c1")
+  })
+
+  it("a watcher's unparkable failure holds the cursor: the events are re-offered next tick", async () => {
     const feeds = feedsOf({ key: "github:o/r", source: "github", scope: "o/r", state: "degraded" })
     let fail = true
     const poller = createFeedPoller({

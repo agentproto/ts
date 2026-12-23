@@ -48,6 +48,24 @@ export class SessionNotAliveError extends Error {
 }
 
 /**
+ * `sendMessage` aimed at an id the registry does not hold at all (never
+ * created, or gone from memory). A dead target for every automated sender
+ * (sentinel, follow): there is nothing to deliver to now, and it must not be
+ * retried as if it were a transient failure. Deliberately NOT a
+ * {@link SessionNotAliveError} (that one means "the row exists but ended", and
+ * the HTTP and dead-route callers map it to their own handling); the sentinel
+ * platform port recognises both.
+ */
+export class SessionUnknownError extends Error {
+  readonly sessionId: string
+  constructor(sessionId: string, caller: string) {
+    super(`${caller}: no session "${sessionId}"`)
+    this.name = "SessionUnknownError"
+    this.sessionId = sessionId
+  }
+}
+
+/**
  * A prompt / revival aimed at a RETIRED row (see `isRetired`). Extends
  * {@link SessionNotAliveError} so every existing "dead target" catch (sentinel,
  * follow, inbound) keeps routing it to its dead-session handler. `code` is the
