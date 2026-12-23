@@ -72,7 +72,6 @@ export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = ["mcp_imported_cal
 /**
  * The wait family (design 5): tools converted to a subscription at the threshold, by bare name.
  * One line per tool, each with its own `afterMs` (the PR that registers the tool's adapter adds it).
- * Empty until then.
  */
 export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> = Object.freeze({
   approval_wait: { mode: "auto", afterMs: 10000 },

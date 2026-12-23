@@ -98,6 +98,7 @@ For every other call, the most specific setting wins:
     "detachDefault": { "mode": "auto", "afterMs": 15000 },
     "detach": {
       "agentproto/approval_wait": { "mode": "auto", "afterMs": 10000 },
+      "agentproto/inbox_wait": { "mode": "auto", "afterMs": 10000 },
       "agentproto/command_execute": { "mode": "auto", "afterMs": 30000 },
       "browser/*": { "mode": "never" }
     }
