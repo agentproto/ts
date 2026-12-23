@@ -386,7 +386,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
         "Approval previews are size-limited and redact fields by name; never place a secret in a field that does not identify it as a secret. The default approval wait is 45 seconds; hosts can set `appToolApprovalTimeoutMs`.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
-        "A screen can read another app's tool by posting to that app's `POST /apps/<appId>/tool-call`: the target app's `exposes.tools` rules apply, so an `access: read` tool answers and a `write` or `approve` tool is refused without a caller session. See docs/reference/screen-reads-another-app.md.",
+        "`window.McpApp.callTool` always posts to its own app's route and cannot target another app. A page script's own same-origin `fetch` to another app's `POST /apps/<appId>/tool-call` reaches that app's `exposes.tools` (`access: read` answers; `write` or `approve` needs a caller session); a link-session token never does. See docs/reference/screen-reads-another-app.md for each display mode.",
         "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`. A driver can also list `AGENTPROTO_APP_APPROVAL_ID` to receive the consumed approval receipt.",
       ],
     },

@@ -2,23 +2,31 @@
 
 ## Reading a tool another app exposes
 
-A screen (the HTML an app ships under `ui`) talks to the daemon through
-`window.McpApp`, which posts to `POST /apps/:appId/tool-call`. The `:appId` in
-that path decides whose rules apply, so a screen can target another installed
-app's id.
+`window.McpApp`'s `callTool(name, args)` has no app parameter, so the bridge
+cannot be pointed at another app. What a screen can reach depends on how it is
+displayed. Cases marked "tested" have a test in
+`packages/runtime/src/__tests__/app-cross-app-read-http.test.ts` (or
+`packages/cli/src/__tests__/app-serve.test.ts`); the others are read from the
+code only.
 
-When the target app lists the tool in `exposes.tools`, the route
-(`performAppToolCall`, `packages/runtime/src/apps/tools.ts`) checks it with
-the same rules as the MCP gateway (`exposedCallRefusal`):
+| Display | Reading another app's `access: read` exposed tool |
+| --- | --- |
+| Page at `GET /apps/:appId/ui` (same origin, local) | **Not through `McpApp`.** The bridge posts to `./tool-call`, its own app's route, and an `app_tool_call` meta-call naming another app is refused with 400 (tested). A page script that does its own same-origin `fetch('/apps/<other>/tool-call', { body: { tool, args } })`, with no bearer, reaches the other app's `exposes.tools`: `read` answers, `write` is refused (tested). |
+| Same page over the tunnel | The call needs the daemon bearer (401 without it, tested). |
+| Telegram link session | Impossible: the token opens only its own app's route, and there it is limited to `ui.toolScope` (tested). |
+| Paired device | By code reading only: the device token is checked against its grant per route app id, so a raw `fetch` to another granted app's route is accepted; the bridge itself still posts to its own app. Not tested. |
+| MCP panel inside a host | `callTool` is a `tools/call` sent to the host, which sends it to the daemon's `/mcp`, where an exposed read tool is registered as `<prefix>_<name>` (tested on the gateway). Whether the host forwards a tool name the panel's own app does not own is the host's policy; not tested. |
+| `agentproto app serve` / `app dev` | `callTool(name)` is forwarded to the daemon's `/mcp` by tool name. With `ui.tools` declared, only listed names pass; with none, every name does (tested). The `app_tool_call` verb on `/mcp` does not open `exposes.tools`. |
 
-- `access: read` answers, under the default `defaults.apps.exposedTools: "read"`;
-- `access: write` and `access: approve` are refused unless the request carries
-  a caller session that opted in or was granted the tool;
-- `off` refuses everything; the deny and allow lists still apply.
+Rules applied by the `tool-call` route to an `exposes.tools` entry
+(`exposedCallRefusal`, `packages/runtime/src/apps/tools.ts`): `access: read`
+answers under the default `defaults.apps.exposedTools: "read"`; `write` and
+`approve` need a caller session that opted in or was granted the tool; `off`
+refuses everything; deny and allow lists still apply.
 
-Writing into another app from a screen is not opened by this. The test
-`packages/runtime/src/__tests__/app-cross-app-read-http.test.ts` shows both
-sides on two made-up apps.
+Nothing here writes into another app from a screen, and the bridge has no new
+method. Reading through `McpApp` itself would need a bridge change, which is not
+part of this page.
 
 ## Hiding an app from the launcher
 
