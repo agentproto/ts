@@ -135,14 +135,14 @@ export const agentStartInputShape = {
     .min(1)
     .optional()
     .describe(
-      `Harness slug (e.g. 'claude-code', 'hermes'); omit when \`presetId\` supplies one. ${help("harness")}`
+      `Harness slug; omit when \`presetId\` supplies one. ${help("harness")}`
     ),
   adapter: z
     .string()
     .min(1)
     .optional()
     .describe(
-      `Deprecated alias of \`harness\` (same values); removed in the next major of @agentproto/runtime. Using it adds a warning. ${help("adapter")}`
+      `Deprecated alias of \`harness\`. ${help("adapter")}`
     ),
   presetId: z
     .string()
@@ -171,9 +171,7 @@ export const agentStartInputShape = {
   exclusiveLabel: z
     .boolean()
     .optional()
-    .describe(
-      "Opt-in: refuse (error `label_in_use`, with the holder id) when another LIVE session already carries `label` as its operatorLabel, unless `succeeds` names that holder (a declared hand-over; the holder then gives up the label).",
-    ),
+    .describe(help("exclusiveLabel")),
   mode: z
     .string()
     .optional()

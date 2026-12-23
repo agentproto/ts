@@ -1442,6 +1442,12 @@ How other sessions may reach this one by name (`label:<x>`):
 The label itself is set with `label` (or `session_rename`); the address is
 resolved by `message_send`, `agent_prompt` and friends.
 
+## exclusiveLabel
+
+Opt-in: refuse (error `label_in_use`, with the holder id) when another LIVE
+session already carries `label` as its operatorLabel, unless `succeeds` names
+that holder (a declared hand-over; the holder then gives up the label).
+
 ## daemonMount
 
 Explicitly mount the daemon's own scoped `/mcp` gateway for this spawn. The
