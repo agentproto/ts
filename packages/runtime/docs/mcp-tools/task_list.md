@@ -12,8 +12,9 @@ record also carries a derived `readiness` (`ready` | `waiting` |
 
 COMPACT BY DEFAULT: each task is a slim projection
 (taskId/rev/title/status/owner/boardId/blockedBy/hasVerify/timestamps, readiness,
-closedReason, hold, verification, releasedAt, expiresAt); pass
-`full: true` (or `compact: false`) for the complete record.
+closedReason, hold, verification, prs, releasedAt, expiresAt). `prs` lists the
+linked pull requests (`url`, `number`, `linkedBy`, and once settled `state` /
+`mergedAt`). Pass `full: true` (or `compact: false`) for the complete record.
 
 `view: "inflight"` swaps the listing for a read-only, per-board report (no
 write, no event) of OPEN tasks. Combining it with `status` or `includeClosed`
@@ -28,7 +29,6 @@ on `toConfirm` ones when known.
 
 A task appears in ONE section, first match wins, in this order:
 1. `toConfirm`: a PR linked by `mention` (`linkedBy: "mention"`) has merged.
-   Filled once PR linking (`prs` on tasks) is present; empty before.
 2. `waiting`: `awaiting_approval`, or a `hold` (kind, reason, since).
 3. `toDecide`: `readiness: prereq-failed`.
 4. `blocked`: `readiness: waiting`.

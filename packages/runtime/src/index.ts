@@ -385,7 +385,7 @@ import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./git/provenance-reconciler.js"
 import { loadFooterSkipRepos } from "./git/provenance-skip.js"
-import { createActivityProjector, type PrResolution, type PrStateResolver } from "./orchestration/activities.js"
+import { createActivityProjector, createPrTextLinker, type PrResolution, type PrStateResolver, type PrTextLinker, type PrTextReader } from "./orchestration/activities.js"
 import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./orchestration/task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
@@ -770,7 +770,8 @@ export type {
   TaskUpdateInput,
   TaskWriteResult, TaskSystemWriter, TaskSystemChange, TaskSystemOptions, TaskSystemResult, TaskEvidenceSource, TaskClosedReason, TaskHold, TaskReadiness,
 } from "./orchestration/task-ledger.js"
-export type { TaskChangedEvent } from "./sessions/event-bus.js"
+export type { PrSettledEvent, TaskChangedEvent } from "./sessions/event-bus.js"
+export type { TaskLinkWriter, TaskPrLink, TaskPrLinkedBy } from "./orchestration/task-links.js"
 export {
   userPresetsPath,
   loadUserPresets,
@@ -2221,16 +2222,17 @@ export interface CreateGatewayOptions {
    */
   resolveOpenPr?: OpenPrResolver
   /**
-   * Optional resolver: given a PR url, return its current forge state
-   * (`"open" | "merged" | "closed"`, or `null` when unresolvable). Powers the
-   * Activity projector's PR settlement pass — a `pr` activity pending on the
-   * forge becomes terminal (`done` when merged, `cancelled` when closed) once
-   * this port reports the verdict. Injected here because forge access runs
-   * over `@agentproto/worktree`, a dependency the runtime deliberately does
-   * NOT take. The CLI wires it. Omitted → pr activities never settle (they
-   * stay pending on the forge, the pre-settlement behaviour).
+   * Optional resolver: a PR url's current forge state (`"open" | "merged" |
+   * "closed"`, `null` when unresolvable). Powers the Activity projector's PR
+   * settlement pass: a `pr` activity pending on the forge turns terminal once
+   * the forge reports the verdict. Injected because forge access runs over
+   * `@agentproto/worktree`, which the runtime does NOT depend on; the CLI
+   * wires it. Omitted → pr activities stay pending on the forge.
    */
   resolvePrState?: PrStateResolver
+  /** Optional reader of a PR's title, branch and body, so a PR that says
+   *  `Closes task_…` is linked to that task. Omitted → no text links. */
+  readPrText?: PrTextReader
   /**
    * Optional E2E pairing registry (see `createPairingRegistry`). When wired,
    * the gateway mounts the `/pairings/*` REST routes and the `pair_*` MCP
@@ -3235,6 +3237,7 @@ export async function createGateway(
     listWatches: () => sentinelWatchSources(sentinelStore.list()),
     listToolJobs: toolJobs.waiting,
   }
+  let prTextLinker: PrTextLinker | undefined // set once the task ledger exists
   const sessions = createSessionsRegistry({
     sessionEvents,
     persist,
@@ -3265,7 +3268,7 @@ export async function createGateway(
         },
       }
       : {}),
-    onOpenedPr: sentinelAutoLinker.onOpenedPr,
+    onOpenedPr: (id, input, desc) => { sentinelAutoLinker.onOpenedPr(id, input, desc); prTextLinker?.opened(id, input) },
     onWorkflowDispatched: sentinelAutoLinker.onWorkflowDispatched,
     ...(daemonConfig.sessions?.eventsDir
       ? { transcriptDir: defaultTranscriptBaseDir() }
@@ -4126,10 +4129,8 @@ export async function createGateway(
   })
   void conversationRunner.recoverInterrupted().catch(() => undefined)
 
-  // Task ledger — the multi-party write-model over declared intent
-  // (task-ledger.ts). Declared after `sessions` and `supervisor`, before the
-  // Activity projector (which joins `Activity.taskId` against its edges).
-  // Opted-out `persist` is a no-op; disposed (+ sync-flushed) in stop().
+  // Task ledger (task-ledger.ts): declared after `sessions` and `supervisor`,
+  // before the Activity projector. Disposed (+ sync-flushed) in stop().
   const operatorWorkspaceSlug = await loadWorkspacesConfig()
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)
@@ -4141,6 +4142,7 @@ export async function createGateway(
     persist,
     ...(operatorWorkspaceSlug ? { operatorWorkspaceSlug } : {}),
   })
+  prTextLinker = createPrTextLinker(taskLedger, opts.readPrText)
 
   // Approvals engine (approvals/engine.ts) — the daemon's human-approval
   // primitive on AIP-7 signatures (E1a). Always constructed (mirrors every
@@ -4249,17 +4251,15 @@ export async function createGateway(
   // (activities.ts). A projection, not a registry: `list()` recomputes from
   // the owners above on every call; the projector's only state is a diff
   // cache that powers the `activity:changed` bus event. Declared after the
-  // owners it projects over; disposed in stop(). The `taskLedger` lets it
-  // derive `Activity.taskId` from the ledger's edges at read time.
+  // owners it projects over; disposed in stop().
   const activityProjector = createActivityProjector({
     registry: sessions,
     sessionEvents,
     supervisor,
     taskLedger,
+    prText: prTextLinker,
     ...(workflowRunner ? { workflowRunner } : {}),
-    // PR settlement port (CLI-wired, like `resolveOpenPr`) — lets a
-    // pending-on-forge pr activity settle to done/cancelled once the forge
-    // reports merged/closed.
+    // PR settlement port (CLI-wired): settles a pending pr activity.
     ...(opts.resolvePrState ? { resolvePrState: opts.resolvePrState } : {}),
   })
 

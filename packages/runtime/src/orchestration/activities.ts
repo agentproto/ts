@@ -34,6 +34,7 @@
  */
 
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
+import type { PrTextLinker } from "./task-links.js"
 import {
   filterActivities,
   isTerminalActivityState,
@@ -90,6 +91,8 @@ export interface ActivityWorkflowLister {
  *  `taskId` at read time. */
 export interface ActivityTaskLister {
   snapshot(): readonly ActivityTaskSlice[]
+  /** Write a final PR verdict on the tasks carrying `url` (the ledger's link writer). */
+  settlePr?(url: string, state: "merged" | "closed", mergedAt?: string): unknown
 }
 
 /**
@@ -111,6 +114,8 @@ export interface PrResolution {
   /** ISO 8601 merge time (merged PRs only). */
   mergedAt?: string
 }
+
+export { createPrTextLinker, type PrTextLinker, type PrTextReader } from "./task-links.js"
 
 export interface ActivityProjector {
   /** Recompute the full projection from the owners and filter it. Never
@@ -159,8 +164,8 @@ function waitingOnKey(w: ActivityWaitingOn | undefined): string {
  *  fine. */
 export const PR_SETTLE_SWEEP_INTERVAL_MS = 5 * 60_000
 /** Cap on forge round-trips per sweep, so a registry full of open PRs can
- *  never turn the timer into a forge hammer. Unresolved urls just wait for
- *  the next sweep. */
+ *  never turn the timer into a forge hammer. Unresolved urls wait for a
+ *  later sweep: the sweep walks the url list with a rotating cursor. */
 const PR_SETTLE_SWEEP_MAX_URLS = 10
 
 export function createActivityProjector(opts: {
@@ -171,6 +176,8 @@ export function createActivityProjector(opts: {
   taskLedger?: ActivityTaskLister
   /** Optional forge port for PR settlement — see {@link PrStateResolver}. */
   resolvePrState?: PrStateResolver
+  /** Retries the PR text reads that failed when the PR was opened. */
+  prText?: PrTextLinker
 }): ActivityProjector {
   // Last-announced projection, keyed by deterministic activity id. ONLY for
   // diffing — never the answer to `list()`. Deletable at any time; the cost
@@ -185,6 +192,9 @@ export function createActivityProjector(opts: {
   // until the next settlement pass, never to wrong data.
   const prStates = new Map<string, PrResolvedState>()
   const prMergedAt = new Map<string, string>()
+  // Where the next sweep starts in the combined url list (rotates, so the
+  // urls past the per-sweep cap are reached instead of starved).
+  let sweepCursor = 0
 
   // Per-record-source containment INSIDE each owner: one malformed row (a
   // legacy persisted policy, a poisoned session, a bad run) is warned about
@@ -347,7 +357,7 @@ export function createActivityProjector(opts: {
   }
 
   const ownersTouchedBy = (type: SessionEvent["type"]): readonly ActivityOwner[] => {
-    if (type === "activity:changed") return []
+    if (type === "activity:changed" || type === "pr:settled") return []
     // A task claim/close moves no owner's *state*, but it can change the
     // `taskId` join on turn + policy activities — re-project those two. A
     // system batch is ONE `bulk` event, so it costs one pass, not one per task.
@@ -385,6 +395,46 @@ export function createActivityProjector(opts: {
     return urls
   }
 
+  /** The urls one sweep asks the forge about: PRs opened by registry sessions
+   *  plus PRs linked on open tasks (which outlive their session), deduped,
+   *  at most `max`, starting at a cursor that advances each call. A verdict
+   *  already written on a task is adopted instead of re-asked. */
+  const sweepUrls = (max: number): string[] => {
+    const tasks = opts.taskLedger?.snapshot() ?? []
+    let adopted = false
+    for (const task of tasks) {
+      for (const pr of task.prs ?? []) {
+        const known = prStates.get(pr.url)
+        if (!pr.state && (known === "merged" || known === "closed")) {
+          // The verdict is known here but the task write was lost: write it again.
+          try {
+            opts.taskLedger?.settlePr?.(pr.url, known, prMergedAt.get(pr.url))
+          } catch {
+            // Swallowed — retried on the next sweep.
+          }
+        }
+        if (!pr.state || known !== undefined) continue
+        prStates.set(pr.url, pr.state)
+        if (pr.mergedAt) prMergedAt.set(pr.url, pr.mergedAt)
+        adopted = true
+      }
+    }
+    if (adopted) reprojectOwner("session", true)
+    const all = new Set<string>(unsettledPrUrls(opts.registry.list(), Infinity))
+    for (const task of tasks) {
+      if (task.status === "done" || task.status === "failed" || task.status === "cancelled") continue
+      for (const pr of task.prs ?? []) {
+        const known = prStates.get(pr.url)
+        if (!pr.state && known !== "merged" && known !== "closed") all.add(pr.url)
+      }
+    }
+    const list = [...all]
+    if (list.length <= max) return list
+    const start = sweepCursor % list.length
+    sweepCursor = (start + max) % list.length
+    return [...list.slice(start), ...list.slice(0, start)].slice(0, max)
+  }
+
   /** Resolve each url through the port, update the memo, and re-project the
    *  session owner (announcing) when any verdict actually moved. */
   const settleUrls = async (urls: readonly string[]): Promise<void> => {
@@ -400,6 +450,14 @@ export function createActivityProjector(opts: {
       if (prStates.get(url) === state) continue
       prStates.set(url, state)
       moved = true
+      if (state === "merged" || state === "closed") {
+        try {
+          opts.taskLedger?.settlePr?.(url, state, mergedAt)
+        } catch {
+          // Swallowed — the next sweep writes the verdict on the tasks again.
+        }
+        opts.sessionEvents.emit({ type: "pr:settled", url, state, ...(mergedAt ? { mergedAt } : {}), ts: new Date().toISOString() })
+      }
     }
     if (moved) reprojectOwner("session", true)
   }
@@ -459,9 +517,8 @@ export function createActivityProjector(opts: {
   const sweepTimer = opts.resolvePrState
     ? setInterval(() => {
         try {
-          void settleUrls(
-            unsettledPrUrls(opts.registry.list(), PR_SETTLE_SWEEP_MAX_URLS),
-          ).catch(() => {})
+          void settleUrls(sweepUrls(PR_SETTLE_SWEEP_MAX_URLS)).catch(() => {})
+          void opts.prText?.retryPending(PR_SETTLE_SWEEP_MAX_URLS).catch(() => {})
         } catch {
           // Swallowed — a throwing registry list() must not kill the timer.
         }
@@ -519,6 +576,9 @@ export function createActivityProjector(opts: {
       if (sweepTimer) clearInterval(sweepTimer)
       cache.clear()
       prStates.clear()
+      prMergedAt.clear()
+      opts.prText?.clear()
+      sweepCursor = 0
     },
   }
 }

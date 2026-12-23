@@ -158,6 +158,26 @@ several depth-0 root sessions (no shared lineage) can join them all onto
 ONE shared board. An explicit `boardId` passed on a task verb still wins
 over this pin. Omit for the lineage-derived `tree:<root>` default.
 
+## taskId
+
+Task this session is spawned for (not `resumeFrom.taskId`, which resumes a
+dead session). The new session is recorded on the task (`sessions[]`, and
+`meta.taskId` on the session) and claims it through the same CAS as
+`task_claim`: the task must have no owner. The task is looked up as the
+SPAWNING caller (a root or operator spawn may name a task on a `tree:*`
+board), and the task's board is stamped on the child as `meta.boardId`
+unless `boardId` is given. Pull requests the session opens are then recorded
+on the task (`prs`, see `task_list`).
+
+The answer carries `taskClaim`: `claimed`, or `linked-only` with
+`taskClaimReason` when the session is recorded but does not own the task
+(`human-owner`, `awaiting-approval`, `hold`, `owned-by-<id>` or `lost-race`).
+When the task cannot be linked (unknown to the caller, or closed) only
+`taskClaimReason: "not linked: …"` is returned. A spawn that reused an
+existing session (`deduped: true`) links nothing and answers
+`taskClaimReason: "deduped"`. `taskClaim` and `taskClaimReason` are kept
+whatever `fields` lists.
+
 ## idempotencyKey
 
 Caller-declared 'this is the same logical spawn' token — a PROMISE, not a

@@ -64,7 +64,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
         {
           label: "Open tasks on my board",
           args: { limit: 20 },
-          outcome: "Compact rows (`taskId`, `rev`, `title`, `status`, `owner`, `blockedBy`, `hasVerify`, `readiness`, `closedReason`, `hold`, `verification`, `releasedAt`, `expiresAt`, times) and a `nextCursor`.",
+          outcome: "Compact rows (`taskId`, `rev`, `title`, `status`, `owner`, `blockedBy`, `hasVerify`, `readiness`, `closedReason`, `hold`, `verification`, `prs`, `releasedAt`, `expiresAt`, times) and a `nextCursor`.",
         },
         {
           label: "Failed tasks on a named board",
@@ -72,7 +72,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
           outcome: "Full records, including the `verification` stamp saying how each was closed.",
         },
       ],
-      returns: "Tasks with the `rev` that `task_claim` and `task_update` need; `nextCursor`.",
+      returns: "Tasks with the `rev` that `task_claim` and `task_update` need; `nextCursor`. `prs` lists the pull requests linked to a task: `url`, `number`, `linkedBy` (`spawn`: the session was spawned for the task, whether or not it owns it; `claim`: a session linked to the task through an earlier claim, not necessarily its owner now; `closing-word`: the PR says `Closes task_…`; `mention`: it only names the task and never closes it) and, once the forge reports it, `state` (`merged` or `closed`) and `mergedAt`. Links stay after the session that opened the PR is gone.",
       pitfalls: [
         "Closed tasks (done, failed, cancelled) are hidden unless `includeClosed` or a closed `status` is given.",
         "Read `verification` verbatim on a done task: a self-report, a gate, an `evidence` stamp (merged PR, gate or artifact, closed by the daemon) and a human decision are different evidence.",

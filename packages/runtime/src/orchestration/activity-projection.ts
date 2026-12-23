@@ -151,6 +151,8 @@ export interface ActivityTaskSlice {
    *  join reads. `kind` is required so the full `TaskVerification` union (whose
    *  `self-report`/`human` variants have no `policyId`) still satisfies this. */
   verification?: { kind: string; policyId?: string }
+  /** Pull requests linked on the task (`TaskRecord.prs`). */
+  prs?: readonly { url: string; state?: "merged" | "closed"; mergedAt?: string }[]
 }
 
 /** A task is still open — an ACTIVE turn should only link to work in flight. */
