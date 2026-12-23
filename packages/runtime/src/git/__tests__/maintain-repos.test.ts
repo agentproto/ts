@@ -417,6 +417,16 @@ describe("maintainWorkflowInput", () => {
 		expect(input).toMatchObject({ maxReviews: 2, reviewPreset: "opus", notify: { provider: "agentpush", source: "s" } })
 	})
 
+	it("passes resolveLeftovers and maxDraftPrs through", () => {
+		expect(maintainWorkflowInput("/r", { applyMerged: true, resolveLeftovers: true, maxDraftPrs: 0 }, {})).toEqual({
+			repoRoot: "/r",
+			applyMerged: true,
+			applyReviewed: false,
+			resolveLeftovers: true,
+			maxDraftPrs: 0,
+		})
+	})
+
 	it("leaves the keys out when neither sets them (workflow defaults apply)", () => {
 		expect(maintainWorkflowInput("/r", {}, {})).toEqual({ repoRoot: "/r", applyMerged: false, applyReviewed: false })
 	})

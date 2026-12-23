@@ -789,7 +789,8 @@ export function salvagePrCommand(item, opts = {}) {
  *  the remote with no open PR. Empty unless {@link openDraftPrsEnabled}. A
  *  local-only branch is never pushed by the run: its row keeps the command. */
 export function draftPrTargets(b) {
-  if (!openDraftPrsEnabled(b)) return []
+  // The leftover pass opens these same PRs (and more), under its own cap.
+  if (leftoversEnabled(b) || !openDraftPrsEnabled(b)) return []
   const base = baseBranchOf(b.steps?.branchGcVerify?.plan?.base)
   return (Array.isArray(b.steps?.salvageFollowUp) ? b.steps.salvageFollowUp : [])
     .filter(i => i.action === "pr-candidate" && i.pushed && (i.openPr === null || i.openPr === undefined))
@@ -808,6 +809,133 @@ export function openDraftPrsEnabled(b) {
   const got = results.find(r => r?.status === "fulfilled")?.value
   const row = Array.isArray(got?.keys) ? got.keys.find(k => k?.path === OPEN_DRAFT_PRS_CONFIG_KEY) : undefined
   return row?.effective === true
+}
+
+/** Draft PRs the leftover pass may open per run. */
+export const DEFAULT_MAX_DRAFT_PRS = 5
+
+/** Is the leftover pass on? It commits, pushes and removes worktrees, so it
+ *  needs `applyMerged` as well as its own opt-in. */
+export function leftoversEnabled(b) {
+  return b.input?.applyMerged === true && b.input?.resolveLeftovers === true
+}
+
+/** May the leftover pass act in this worktree_gc plan entry's worktree? The
+ *  plan's own holds (live session, recent activity) say no; worktree_gc
+ *  re-checks everything anyway. */
+function idleWorktreeEntry(w) {
+  return Boolean(w?.path && w.head) && !w.orphan && !w.prunable && !w.holdReason && w.class !== "reclaim" && w.liveness?.state === "idle"
+}
+
+/** What `worktree_gc` is asked to settle (`leftovers`), empty when the pass
+ *  is off:
+ *  - `publish`: every salvage tip, fresh or stale, clean merges first. A tip
+ *    checked out in a worktree that is dirty or in use is left alone; one with
+ *    an open PR is only there to have its idle worktree removed.
+ *  - `park`: idle worktrees with uncommitted changes or a detached HEAD, which
+ *    no reviewer can judge until the work sits on a branch. */
+export function leftoverRequests(b) {
+  if (!leftoversEnabled(b)) return []
+  const worktrees = Array.isArray(b.steps?.worktreeGcPlan?.plan) ? b.steps.worktreeGcPlan.plan : []
+  const out = []
+  for (const i of Array.isArray(b.steps?.salvageFollowUp) ? b.steps.salvageFollowUp : []) {
+    if (!i.refs?.some(r => /^refs\/(heads|remotes\/origin)\//.test(String(r)))) continue
+    const w = worktrees.find(x => x?.branch === i.name)
+    if (w && (!idleWorktreeEntry(w) || w.head !== i.sha || treeState(w.tree) !== "clean")) continue
+    if (!w && i.openPr !== null && i.openPr !== undefined) continue
+    out.push({
+      action: "publish",
+      branch: i.name,
+      sha: i.sha,
+      ...(w ? { path: w.path } : {}),
+      title: i.title,
+      body: salvagePrBody(i),
+    })
+  }
+  const publishing = new Set(out.map(r => r.path).filter(Boolean))
+  for (const w of worktrees) {
+    if (!idleWorktreeEntry(w) || publishing.has(w.path)) continue
+    if (treeState(w.tree) !== "dirty" && w.branch) continue
+    out.push({ action: "park", path: w.path, sha: w.head })
+  }
+  return out
+}
+
+/** The leftover pass's outcomes (empty when it was off, failed or idle). */
+function leftoverOutcomes(b) {
+  const got = b.steps?.leftoverResolve?.leftovers
+  return Array.isArray(got) ? got : []
+}
+
+/** The one list only a person can settle: leftovers the pass refused for
+ *  good, worktrees it could not remove, and stored verdicts that decide
+ *  nothing (`unclear`, `in-progress`, or a deletion the gate did not back).
+ *  `[{ name, why }]`, one per branch or worktree. */
+export function leftoverQuestions(b) {
+  const out = new Map()
+  for (const o of leftoverOutcomes(b)) {
+    const name = o.branch ?? o.path
+    if (o.result === "needs-human") out.set(name, { name, why: o.reason ?? "refused" })
+    else if (o.result === "published" && o.path && o.worktreeRemoved !== true)
+      out.set(name, { name, why: `PR open, worktree kept (${o.reason ?? "not removed"}): ${o.path}` })
+  }
+  const records = verdictRecordsBySha(b.steps?.verdictRecords)
+  for (const e of b.steps?.branchGcVerify?.plan?.entries ?? []) {
+    const v = e?.verdict
+    if (!v || v.triage === "salvage" || v.agree === true || openPrOf(e) !== null || out.has(e.name)) continue
+    if (e.class !== "review" && !(e.class === "hold" && e.holdReason === "worktree")) continue
+    const why = verdictReason(records.get(e.sha))
+    out.set(e.name, { name: e.name, why: `reviewer says ${v.triage}${why ? `: ${why}` : ""}` })
+  }
+  return [...out.values()]
+}
+
+/** Names listed per kind of question; the run output has them all, with details. */
+const QUESTION_LIST_CAP = 10
+
+/** The report's "Leftovers" section: what was settled, what waits, and the
+ *  questions. Empty when the pass is off. */
+export function leftoverLines(b) {
+  if (!leftoversEnabled(b)) return []
+  const lines = ["", "## Leftovers"]
+  const step = b.steps?.leftoverResolve
+  if (step?.failed) return [...lines, `- not run: ${step.error}`]
+  const outcomes = leftoverOutcomes(b)
+  const published = outcomes.filter(o => o.result === "published")
+  const opened = published.filter(o => o.prOpened)
+  const parked = outcomes.filter(o => o.result === "parked")
+  const removed = published.filter(o => o.worktreeRemoved === true)
+  const skipped = outcomes.filter(o => o.result === "skipped")
+  const waiting = skipped.filter(o => String(o.reason ?? "").startsWith("waiting:"))
+  const worktreeOutcomes = Array.isArray(b.steps?.worktreeGcApply?.outcomes) ? b.steps.worktreeGcApply.outcomes : []
+  const gone = countOutcomes(worktreeOutcomes, "reclaimed") + countOutcomes(worktreeOutcomes, "removed-keep-branch")
+  const questions = leftoverQuestions(b)
+  const approvals = operatorApprovalQueue(b).length
+  lines.push(
+    `- settled: ${gone + removed.length} worktree(s) removed, ${opened.length} draft PR(s) opened, ${parked.length} worktree(s) committed locally for the next review`,
+    `- waiting: ${waiting.length} for a later run (${b.input?.maxDraftPrs ?? DEFAULT_MAX_DRAFT_PRS} new PRs at most per run), ${skipped.length - waiting.length} in use or changed since the plan`,
+    `- needs your answer: ${questions.length + approvals}`,
+  )
+  for (const o of opened) lines.push(`  - draft PR for \`${o.branch}\`: ${o.prUrl}`)
+  for (const o of parked.slice(0, REPORT_LIST_CAP)) lines.push(`  - committed on \`${o.branch}\` (${String(o.sha ?? "").slice(0, 9)}): ${o.path}`)
+  if (parked.length > REPORT_LIST_CAP) lines.push(moreLine("  ", parked.length, "the run output's `leftovers`"))
+  if (questions.length + approvals > 0) {
+    lines.push("", "### Needs your answer", "Nothing below was changed or deleted.")
+    // One line per kind of question (the text before the first ":"), so twenty
+    // worktrees held for the same reason are one thing to decide.
+    const kinds = new Map()
+    for (const q of questions) {
+      const kind = q.why.split(":")[0]
+      kinds.set(kind, [...(kinds.get(kind) ?? []), q])
+    }
+    const short = s => (s.length > 200 ? `${s.slice(0, 199)}…` : s)
+    for (const [kind, qs] of kinds) {
+      if (qs.length === 1) lines.push(`- \`${qs[0].name}\`: ${short(qs[0].why)}`)
+      else lines.push(`- ${short(kind)} (${qs.length}): ${formatNameList(qs.map(q => String(q.name).split("/").slice(-2).join("/")), QUESTION_LIST_CAP, "the run output's `leftoverQuestions`")}`)
+    }
+    if (approvals > 0) lines.push(`- ${approvals} tip(s) the reviewer would delete, under the line guard: run the approval script of the "Human decision queue"`)
+  }
+  return lines
 }
 
 /** What the draft PR pass did per tip sha: `{ url }` or `{ error }`, from the
@@ -1523,6 +1651,7 @@ const TOLERANT_PARTS = [
   { step: "branchGcPlan", label: "branch gc plan", tool: "branch_gc", consequence: "no branch review, verify or apply this run" },
   { step: "checkpointGcPlan", label: "sandbox checkpoint plan", tool: "sandbox_checkpoint_gc", consequence: "no checkpoint apply this run" },
   { step: "branchGcVerify", label: "branch gc verify", tool: "branch_gc", consequence: "review gaps unknown" },
+  { step: "leftoverResolve", label: "leftovers", tool: "worktree_gc", consequence: "nothing committed, pushed or opened by it is listed; the next run picks the rest up" },
   { step: "branchGcApply", label: "branch gc apply", tool: "branch_gc", consequence: "no branch deleted" },
   { step: "checkpointGcApply", label: "sandbox checkpoint apply", tool: "sandbox_checkpoint_gc", consequence: "no checkpoint ref deleted" },
 ]
@@ -1749,6 +1878,7 @@ export function buildReport(b) {
       draftOutcomes: draftPrOutcomes(b),
     }),
   )
+  lines.push(...leftoverLines(b))
   lines.push("")
   lines.push("## Apply")
   if (!applyMerged) {
@@ -1947,6 +2077,8 @@ export default {
     salvageRereviewMoved: { type: "number", description: `Base commits since a salvage verdict that trigger its re-review. Default ${DEFAULT_SALVAGE_REREVIEW_MOVED}.`, default: DEFAULT_SALVAGE_REREVIEW_MOVED },
     salvageStaleDays: { type: "number", description: `A salvage verdict older than this many days is reported as \`stale-salvage\` (re-review or abandon, with its age), a newer one as \`pr-candidate\` (with the reviewer's proposed PR title, clean/conflict merge status and the \`gh pr create\` command that opens it). Nothing is deleted; no PR is opened unless \`openDraftPrs\` is on. Default ${DEFAULT_SALVAGE_STALE_DAYS}.`, default: DEFAULT_SALVAGE_STALE_DAYS },
     openDraftPrs: { type: "boolean", description: `Open each \`pr-candidate\` already on the remote with no open PR as a DRAFT PR (\`gh pr create --draft\` in the repo, with the reviewer's proposed title). A local-only branch is never pushed by the run. Unset: the daemon config \`${OPEN_DRAFT_PRS_CONFIG_KEY}\`, default false.` },
+    resolveLeftovers: { type: "boolean", description: "With `applyMerged`: settle what stopped sessions left behind, once idle for the repo's idle window (48 h when none is set). Uncommitted changes and detached commits are committed on a branch, locally, for the next run's review. A `salvage` tip is pushed (never unpushed work to a public repo, never a possible secret), opened as a draft PR, and its worktree removed; the branch stays. Anything doubtful is left untouched and listed under \"Needs your answer\". Replaces the `openDraftPrs` pass. Default false.", default: false },
+    maxDraftPrs: { type: "number", description: `With \`resolveLeftovers\`: most draft PRs opened per run. The rest wait for the next one. Default ${DEFAULT_MAX_DRAFT_PRS}.`, default: DEFAULT_MAX_DRAFT_PRS },
     reviewHeldWorktrees: { type: "boolean", description: `Also review branches held only because they're checked out in an idle, clean linked worktree with no open PR (tip ≥ ${HELD_WORKTREE_MIN_AGE_DAYS}d old). When the reviewer agreed, the worktree (never its branch) goes: with \`applyMerged\` + \`applyReviewed\`, worktree_gc removes it after re-checking it (same tip, clean, idle, no open PR, agreeing stored verdict) and the report gives each outcome; otherwise the report prints \`agentproto worktree rm <path> --keep-branch\`. Either way the branch is then judged by branch_gc's line-coverage guard. Default true.`, default: true },
     notify: {
       type: "object",
@@ -2285,6 +2417,41 @@ export default {
       compute: b => reviewedWorktreePaths(b),
     },
     {
+      id: "leftoverRequests",
+      kind: "transform",
+      compute: b => leftoverRequests(b),
+    },
+    {
+      id: "leftoverTargets",
+      kind: "transform",
+      compute: b => ({
+        over: b.steps.leftoverRequests.length > 0 ? [true] : [],
+        maxNewPrs: b.input?.maxDraftPrs ?? DEFAULT_MAX_DRAFT_PRS,
+      }),
+    },
+    // After the review (it acts on verdicts recorded this run) and before the
+    // applies. Safe to replay on a resumed run: a parked worktree is clean, a
+    // published tip has its PR. Tolerant: the rest of the run does not need it.
+    tolerantToolStep(
+      "leftoverResolve",
+      "worktree_gc",
+      {
+        repoRoot: "$input.repoRoot",
+        workspaceSlug: "$input.workspaceSlug",
+        apply: true,
+        leftovers: "$steps.leftoverRequests",
+        maxNewPrs: "$steps.leftoverTargets.maxNewPrs",
+        wait: true,
+      },
+      "$steps.leftoverTargets.over",
+    ),
+    {
+      id: "leftoverResolve",
+      kind: "transform",
+      // Nothing to settle is not a skipped part.
+      compute: b => (b.steps.leftoverRequests.length > 0 ? tolerantOutcome(b.steps.leftoverResolveTry) : { leftovers: [] }),
+    },
+    {
       id: "worktreeGcApply",
       kind: "tool",
       tool: "worktree_gc",
@@ -2362,6 +2529,11 @@ export default {
       id: "runHealth",
       kind: "transform",
       compute: b => computeRunHealth(b),
+    },
+    {
+      id: "leftoverQuestions",
+      kind: "transform",
+      compute: b => (leftoversEnabled(b) ? leftoverQuestions(b) : []),
     },
     {
       // Parts that failed or were skipped, for the report and the run output.
@@ -2544,6 +2716,8 @@ export default {
     salvage: "$steps.salvageFollowUp",
     approvalScript: "$steps.approvalScript",
     draftPrs: "$steps.draftPrs",
+    leftovers: "$steps.leftoverResolve",
+    leftoverQuestions: "$steps.leftoverQuestions",
     review: "$steps.review",
     verdictRecords: "$steps.verdictRecords",
     applyMerged: "$input.applyMerged",

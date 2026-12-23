@@ -257,6 +257,15 @@ export {
   type GcApplyOutcome,
 } from "./gc.js"
 export {
+  resolveLeftovers,
+  DEFAULT_LEFTOVER_IDLE_HOURS,
+  LEFTOVER_BRANCH_PREFIX,
+  NEW_PR_LIMIT_REASON,
+  type LeftoverRequest,
+  type LeftoverOutcome,
+  type ResolveLeftoversOptions,
+} from "./leftovers.js"
+export {
   proveDirtCarriesNoWork,
   type DirtyNoWorkCase,
   type DirtyNoWorkPath,

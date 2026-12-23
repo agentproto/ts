@@ -7,7 +7,7 @@
  * workflow's own report helpers, so the two can't drift apart again.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { realpathSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -46,7 +46,8 @@ beforeEach(async () => {
   // orphan-scan pool from the real machine.
   const home = realpathSync(await mkdtemp(join(tmpdir(), "wt-gc-report-home-")))
   cleanupPaths.push(home)
-  for (const k of ["HOME", "AGENTPROTO_WORKTREES_ROOT"]) savedEnv[k] = process.env[k]
+  for (const k of ["HOME", "AGENTPROTO_HOME", "AGENTPROTO_WORKTREES_ROOT"]) savedEnv[k] = process.env[k]
+  delete process.env["AGENTPROTO_HOME"]
   process.env["HOME"] = home
   process.env["AGENTPROTO_WORKTREES_ROOT"] = join(home, "worktrees")
 })
@@ -148,6 +149,39 @@ describe("worktree_gc dry run → maintain report", () => {
     const report = entry.buildReport({ input: {}, steps: { worktreeGcPlan: result } })
     expect(report).toContain("`plan` — 3 worktree(s) classified")
     expect(report).toContain(`reclaim=${expected.reclaim} salvage=${expected.salvage} hold=${expected.hold}`)
+  })
+
+  it("settles leftovers and nothing else: dry without apply, and never a worktree an installed app runs from", async () => {
+    const { repo, worktrees } = await makeRepoWithLinkedWorktrees()
+    const dirty = worktrees[2]!
+    const old = Date.now() - 72 * 3_600_000
+    utimesSync(join(dirty, "wip.txt"), old / 1000, old / 1000)
+    const git1 = (...args: string[]) => spawnSync("git", ["-C", dirty, ...args], { encoding: "utf8" }).stdout.trim()
+    const oldDate = { GIT_AUTHOR_DATE: new Date(old).toISOString(), GIT_COMMITTER_DATE: new Date(old).toISOString() }
+    spawnSync("git", ["-C", dirty, "commit", "-q", "--amend", "--no-edit"], { env: { ...process.env, ...oldDate } })
+    utimesSync(join(dirty, "f"), old / 1000, old / 1000)
+    const sha = git1("rev-parse", "HEAD")
+    // No remote in a unit fixture: a tip on the default branch needs no forge to be classified.
+    git(repo, "update-ref", "refs/remotes/origin/main", sha)
+    const run = (apply: boolean) =>
+      makeWorktreeGcRunner()({
+        repoRoot: repo, apply, salvageDirty: false, includeDetached: false, protectedPaths: [],
+        leftovers: [{ action: "park", path: dirty, sha }],
+      })
+
+    expect(await run(false)).toMatchObject({ mode: "plan", plan: [], leftovers: [{ result: "would-park" }] })
+    expect(git1("rev-parse", "HEAD")).toBe(sha)
+
+    const apps = join(process.env["HOME"]!, ".agentproto", "apps.json")
+    await mkdir(dirname(apps), { recursive: true })
+    await writeFile(apps, JSON.stringify({ apps: [{ appId: "a", dir: join(dirty, "app") }] }))
+    expect(await run(true)).toMatchObject({ leftovers: [{ result: "skipped", reason: expect.stringContaining("installed app") }] })
+    await rm(apps)
+
+    expect(await run(true)).toMatchObject({ mode: "apply", outcomes: [], leftovers: [{ result: "parked", branch: "wt/three" }] })
+    expect(git1("status", "--porcelain")).toBe("")
+    // The clean, reclaimable worktrees were not swept along.
+    expect(spawnSync("git", ["-C", repo, "worktree", "list"], { encoding: "utf8" }).stdout).toContain(worktrees[0])
   })
 
   it("threads activeMinutes to the engine: a just-created worktree holds by default, reclaims with activeMinutes: 0", async () => {

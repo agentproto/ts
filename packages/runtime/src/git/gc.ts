@@ -167,8 +167,26 @@ export interface WorktreeGcOutcomeView {
  * a second call and without importing gc types.
  */
 export type WorktreeGcResult =
-  | { mode: "plan"; plan: WorktreeGcPlanEntryView[] }
-  | { mode: "apply"; outcomes: WorktreeGcOutcomeView[] }
+  | { mode: "plan"; plan: WorktreeGcPlanEntryView[]; leftovers?: WorktreeLeftoverOutcomeView[] }
+  | { mode: "apply"; outcomes: WorktreeGcOutcomeView[]; leftovers?: WorktreeLeftoverOutcomeView[] }
+
+/** One idle leftover to settle (engine: `resolveLeftovers` in `@agentproto/worktree`). */
+export type WorktreeLeftoverRequest =
+  | { action: "park"; path: string; sha: string }
+  | { action: "publish"; branch: string; sha: string; path?: string; title: string; body?: string }
+
+export interface WorktreeLeftoverOutcomeView {
+  action: "park" | "publish"
+  branch: string | null
+  path?: string
+  /** `needs-human`: refused for good, `reason` says why. `skipped`: not now, a later run may do it. */
+  result: "parked" | "published" | "would-park" | "would-publish" | "needs-human" | "skipped"
+  sha?: string
+  prUrl?: string
+  prOpened?: boolean
+  worktreeRemoved?: boolean
+  reason?: string
+}
 
 /** Input to the injected runner. `apply` defaults to false at the tool/route
  *  boundary — a bare call is a dry run. */
@@ -231,6 +249,16 @@ export interface WorktreeGcRunInput {
    * reviewed rung and its line-coverage guard.
    */
   reviewedPaths?: string[]
+  /**
+   * Exclusive: settle these idle leftovers and do nothing
+   * else. `park` commits an idle worktree's uncommitted changes locally;
+   * `publish` pushes a `salvage`-verdict tip, opens a draft PR and removes
+   * its worktree. Every request is re-checked from scratch by the engine.
+   * Without `apply`, the checks run and nothing is written (`would-…`).
+   */
+  leftovers?: WorktreeLeftoverRequest[]
+  /** With `leftovers`: most PRs this call may open. */
+  maxNewPrs?: number
   /**
    * Called as the plan finishes each worktree (`done` of `total`, `path` the
    * one just classified), so a background job can show how far it got.

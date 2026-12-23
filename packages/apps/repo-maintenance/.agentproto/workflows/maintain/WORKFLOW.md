@@ -145,6 +145,23 @@ inputs:
       DRAFT PR (`gh pr create --draft` in the repo, with the reviewer's
       proposed title). A local-only branch is never pushed by the run. Unset:
       the daemon config `maintain.salvage.openDraftPrs`, default false.
+  resolveLeftovers:
+    type: boolean
+    description: >-
+      With `applyMerged`: settle what stopped sessions left behind, once idle
+      for the repo's idle window (48 h when none is set). Uncommitted changes
+      and detached commits are committed on a branch, locally, for the next
+      run's review. A `salvage` tip is pushed (never unpushed work to a public
+      repo, never a possible secret), opened as a draft PR, and its worktree
+      removed; the branch stays. Anything doubtful is left untouched and listed
+      under "Needs your answer". Replaces the `openDraftPrs` pass.
+    default: false
+  maxDraftPrs:
+    type: number
+    description: >-
+      With `resolveLeftovers`: most draft PRs opened per run. The rest wait for
+      the next one.
+    default: 5
   reviewHeldWorktrees:
     type: boolean
     description: >-
@@ -478,6 +495,44 @@ steps:
       Entry-based - see entry.mjs's reviewedWorktreePaths. Empty unless
       `applyMerged` and `applyReviewed` are both true.
 
+  - id: leftoverRequests
+    kind: transform
+    name: Idle leftovers to settle (resolveLeftovers only)
+    description: >-
+      Entry-based - see entry.mjs's leftoverRequests. Empty unless
+      `applyMerged` and `resolveLeftovers` are both true.
+
+  - id: leftoverTargets
+    kind: transform
+    name: One leftover call when there is something to settle, and its PR cap
+    description: Entry-based.
+
+  - id: leftoverResolveTry
+    kind: map
+    name: Settle the leftovers (tolerant)
+    description: >-
+      `worktree_gc` with `leftovers` does only that: each request is re-checked
+      from scratch, then parked (committed locally) or published (pushed, draft
+      PR, worktree removed). A refusal changes nothing and carries its reason.
+    over: $steps.leftoverTargets.over
+    onError: collect
+    steps:
+      - id: leftoverResolveCall
+        kind: tool
+        tool: worktree_gc
+        inputs:
+          repoRoot: $input.repoRoot
+          workspaceSlug: $input.workspaceSlug
+          apply: true
+          leftovers: $steps.leftoverRequests
+          maxNewPrs: $steps.leftoverTargets.maxNewPrs
+          wait: true
+
+  - id: leftoverResolve
+    kind: transform
+    name: Leftover outcomes, or the reason the call failed
+    description: Entry-based - see entry.mjs's tolerantOutcome.
+
   - id: worktreeGcApply
     kind: tool
     name: Apply worktree gc
@@ -566,6 +621,11 @@ steps:
     kind: transform
     name: Probe outcome and share of empty reviewer turns
     description: Entry-based - see entry.mjs's computeRunHealth.
+
+  - id: leftoverQuestions
+    kind: transform
+    name: What only a person can settle
+    description: Entry-based - see entry.mjs's leftoverQuestions.
 
   - id: partFailures
     kind: transform
@@ -671,6 +731,8 @@ result:
   gaps: $steps.gaps
   runHealth: $steps.runHealth
   salvage: $steps.salvageFollowUp
+  leftovers: $steps.leftoverResolve
+  leftoverQuestions: $steps.leftoverQuestions
   review: $steps.review
   verdictRecords: $steps.verdictRecords
   applyMerged: $input.applyMerged
@@ -900,3 +962,28 @@ The workflow deletes nothing for a salvage tip and opens no PR by default.
 With `maintain.salvage.openDraftPrs: true` in the daemon config (or the
 `openDraftPrs` input) it opens each pushed `pr-candidate` with no open PR as
 a draft PR and puts the url, or the refusal, on its row.
+
+### Leftovers
+
+A review alone leaves work where it was: a dirty worktree is never reviewed, a
+detached one has no branch to judge, and a `salvage` verdict only prints a
+command. With `applyMerged: true` and `resolveLeftovers: true` the run settles
+them, using `worktree_gc`'s `leftovers`:
+
+- an idle worktree with uncommitted changes or a detached HEAD is committed on
+  its branch (`leftover/<worktree>-<sha>` when it had none), locally, dated at
+  its last change. The next run reviews that tip like any other;
+- a `salvage` tip is pushed when needed, opened as a draft PR (at most
+  `maxDraftPrs` per run, default 5), and its worktree removed. The branch stays.
+
+"Idle" means no live session, no installed app in it, and no file or commit
+newer than the repo's `gc.minIdleHours` (48 h when unset). Refused, with nothing
+changed: a possible secret (file name or content, every outgoing commit
+included), an unpushed tip when the repo is public, a PR closed without merging,
+an unfinished merge or rebase, a nested repo, a changed submodule, very large
+files, a remote branch with other commits, a push the repo's own hooks reject.
+
+The report's "Leftovers" section counts what was settled and what waits, then
+lists once, under "Needs your answer", what only a person can decide: those
+refusals, the verdicts that settle nothing (`unclear`, `in-progress`, a deletion
+the gate did not back), and the approval queue.

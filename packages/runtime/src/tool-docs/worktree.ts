@@ -91,6 +91,25 @@ export const worktreeToolDoc = defineToolFamilyDoc({
           outcome:
             "Re-checks each entry (branch, HEAD, git index, live sessions) right before touching it; an entry that changed is `skipped-stale`.",
         },
+        {
+          label: "Settle reviewed work left in an idle worktree: push, draft PR, remove the worktree",
+          args: {
+            repoRoot: "/path/to/repo",
+            apply: true,
+            leftovers: [
+              {
+                action: "publish",
+                branch: "wt/old-task",
+                sha: "0123456789abcdef0123456789abcdef01234567",
+                path: "/path/to/worktrees/repo/old-task",
+                title: "feat: keep the retry queue",
+              },
+            ],
+            maxNewPrs: 5,
+          },
+          outcome:
+            "Only the leftovers are handled. Each comes back in `leftovers` as `parked`, `published`, `needs-human` or `skipped`, with the reason.",
+        },
       ],
       returns:
         "The plan (entries with `class` and reason) or, for an apply, the per-entry outcomes; a background reply carries `jobId`.",
