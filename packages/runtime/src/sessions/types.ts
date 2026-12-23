@@ -977,7 +977,7 @@ export interface SpawnAgentInput {
   /** Effective adapter confinement, resolved by the caller — see
    *  `SessionDescriptor.commandSandbox`. */
   commandSandbox?: "off" | "workspace" | "strict"
-  /** Write scope of that confinement — see `SessionDescriptor.commandSandboxWrites`. */
+  /** Write scope of that confinement — see {@link CommandSandboxEcho}. */
   commandSandboxWrites?: "workspace"
   /** Port-to-URL map from the booted sandbox — see
    *  `SessionDescriptor.sandboxPorts`. */
@@ -1276,3 +1276,17 @@ export type AgentSessionResumer = (input: {
    *  the original spawn did. */
   onActivity?: () => void
 }) => Promise<AgentSessionLike | null>
+
+/**
+ * Write scope of a session's OS confinement (`agent_start.commandSandboxWrites`).
+ * `"workspace"` limits what the adapter process may write to the cwd, the
+ * paths the daemon grants it and the OS scratch dirs. Refused (never ignored)
+ * with `commandSandbox: "off"`, `sandbox` or `cloud`, with no effective mode,
+ * or for an adapter that cannot apply it. On a descriptor it is set at spawn
+ * and immutable, and carried by restart, continue-fresh and lazy resume; a
+ * caller reads it there to learn the request was applied (a daemon too old to
+ * know the field never sets it).
+ */
+export interface CommandSandboxEcho {
+  commandSandboxWrites?: "workspace"
+}

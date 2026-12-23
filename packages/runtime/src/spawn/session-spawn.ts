@@ -16,13 +16,13 @@ import { AccessProfileAuthResult, adapterNotResolvedRefusal, resolveAccessProfil
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
 import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
-import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox, commandSandboxWritesProblem } from "./session-spawn/sandbox.js"
+import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
 import type { AcpMcpServer } from "@agentproto/acp"
-import { type SandboxMode, type SandboxWriteScope } from "@agentproto/command-sandbox"
+import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
 import { trackWorktreeProvision } from "../host/process-stats.js"
-import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type AgentSessionLike, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"
+import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, sandboxEcho, type AgentSessionLike, type CommandSandboxEcho, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"
 import { CLOUD_SESSION_META_FILE_ENV, cloudMetaOf, cloudSessionMetaFilePath, encodeCloudSessionMeta, watchCloudSessionMeta, type CloudSessionMeta } from "@agentproto/cloud-agent"
 import { RESUME_CONNECTION_LOST_RE, RESUME_ID_REJECTED_RE } from "../lifecycle/resume-strategies.js"
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "../lifecycle/turn-retry-policy.js"
@@ -281,7 +281,7 @@ export interface SpawnAgentSessionDeps {
   probeDeviceInference?: (device: string, modelId: string) => Promise<DeviceProbeResult>
 }
 
-export interface SpawnAgentSessionInput {
+export interface SpawnAgentSessionInput extends CommandSandboxEcho {
   /** Blind-secrets session for a LOCAL spawn: the agent gets fake tokens and a
    *  proxy, never the real values. See `secret-session.ts`. */
   secrets?: { mode: "blind"; allow?: string[]; spaces?: string[] | "default"; allowHosts?: string[]; envTemplate?: string }
@@ -818,12 +818,6 @@ export interface SpawnAgentSessionInput {
    * apply this itself).
    */
   commandSandbox?: SandboxMode
-  /** Write scope of the confinement: `"workspace"` limits writes to the cwd,
-   *  the daemon-granted paths and the OS scratch dirs. Refused (not ignored)
-   *  with `commandSandbox: "off"`, `sandbox` or `cloud`, or when no mode is
-   *  effective. Echoed on the descriptor; carried across restart,
-   *  continue-fresh and lazy resume. */
-  commandSandboxWrites?: SandboxWriteScope
 }
 
 export type SpawnAgentSessionResult =
@@ -873,8 +867,7 @@ export type SpawnAgentSessionResult =
         | "orchestrator_child_quota_exceeded"
         | "invalid_role"
         | "invalid_agent"
-        | "invalid_context_settings"
-        | "invalid_command_sandbox"
+        | "invalid_context_settings" | "invalid_command_sandbox"
         | "role_spawn_denied"
         | "unsupported_auth_mode"
         | "unsupported_auth_source"
@@ -1038,8 +1031,6 @@ async function spawnAgentSessionOnce(
   input: SpawnAgentSessionInput,
 ): Promise<SpawnAgentSessionResult> {
   const ctx = { deps, input } as SpawnContext
-  const writesProblem = commandSandboxWritesProblem(input)
-  if (writesProblem) return { ok: false, code: "invalid_command_sandbox", message: writesProblem }
   const resolveSpawnIntakeEarly = resolveSpawnIntake(ctx)
   if (resolveSpawnIntakeEarly !== undefined) return resolveSpawnIntakeEarly
   const resolveSpawnCloudAndPresetsEarly = await resolveSpawnCloudAndPresets(ctx)
@@ -1225,8 +1216,7 @@ async function spawnAgentSessionOnce(
         ...(ctx.authSpec ? { auth: ctx.authSpec } : {}),
         ...(adapterMcpServers ? { mcpServers: adapterMcpServers } : {}),
         ...(ctx.input.permissionHold ? { permissionHold: true } : {}),
-        ...(ctx.input.commandSandbox ? { commandSandbox: ctx.input.commandSandbox } : {}),
-        ...(ctx.input.commandSandboxWrites ? { commandSandboxWrites: ctx.input.commandSandboxWrites } : {}),
+        ...sandboxEcho(ctx.input),
         // App boundary (computed above from `appBoundary`). An app-boundaried
         // spawn is refused any worktree today (`app_boundary_worktree`), so
         // the async branch never carries one, but the zones still ride
@@ -1559,8 +1549,7 @@ async function spawnAgentSessionOnce(
           if (preparation) preparationLink.start(preparation, { id: pendingDesc.id, controller: provisionAbort })
           provisionAbort.signal.throwIfAborted()
           const effectiveCommandSandbox = await localCommandSandbox(finalCwd)
-          if (effectiveCommandSandbox) pendingDesc.commandSandbox = effectiveCommandSandbox
-          if (ctx.input.commandSandboxWrites) pendingDesc.commandSandboxWrites = ctx.input.commandSandboxWrites
+          Object.assign(pendingDesc, sandboxEcho({ commandSandbox: effectiveCommandSandbox, commandSandboxWrites: ctx.input.commandSandboxWrites }))
           const { agentSession, resumed } = await startLocalAgentSession(
             await localStartOptions(finalCwd, () => registry.pulseActivity(pendingDesc.id)),
           )
@@ -2191,8 +2180,7 @@ async function spawnAgentSessionOnce(
       ...(sandboxId && ctx.input.preflight && ctx.input.preflight.length > 0 ? { preflight: ctx.input.preflight } : {}),
       ...(sandboxPorts ? { sandboxPorts } : {}),
       ...(appServe ? { appServe } : {}),
-      ...(commandSandbox ? { commandSandbox } : {}),
-      ...(commandSandbox && ctx.input.commandSandboxWrites ? { commandSandboxWrites: ctx.input.commandSandboxWrites } : {}),
+      ...sandboxEcho({ commandSandbox, commandSandboxWrites: ctx.input.commandSandboxWrites }),
       // Hold mode is a local-driver capability; a sandbox spawn proxies to the
       // box's own daemon, which handles permissions there.
       ...(ctx.input.permissionHold && ctx.input.sandbox === undefined ? { permissionHold: true } : {}),

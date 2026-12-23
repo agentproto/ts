@@ -46,7 +46,7 @@
  * configured with.
  */
 
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -476,13 +476,16 @@ function seatbeltConfigProtection(workspace: string): string[] {
 
 /**
  * bubblewrap counterpart. A mount point cannot be deleted or renamed
- * (EBUSY), so the config directory is bound onto itself (still writable for
- * its other files) and the file is bound read-only on top. Differences from
- * Seatbelt, written down on purpose: when `.agentproto` does not exist (or
- * exists without the file) the whole directory is bound read-only / left
- * alone respectively, because bwrap cannot protect a path that does not exist
- * without creating a stub on the host; and a `.agentproto` that resolves
- * outside the workspace is bound read-only as a whole.
+ * (EBUSY), so when the config file exists the config directory is bound onto
+ * itself (still writable for its other files) and the file is bound
+ * read-only on top. Cases:
+ * - `.agentproto` exists without the file, is read-only zoned, or resolves
+ *   outside the workspace: the whole directory is bound read-only;
+ * - `.agentproto` does not exist: nothing is added HERE. {@link bwrapSandbox}
+ *   `.wrap` first creates the empty directory (bwrap would create the mount
+ *   point on the host anyway, since the workspace is a host bind), so a fresh
+ *   workspace falls in the previous case: the directory is read-only for the
+ *   session and the config file cannot be created.
  */
 function bwrapConfigProtection(workspace: string, zoned: boolean): string[] {
   const ws = canonicalizePath(workspace)
@@ -585,11 +588,27 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
   return out
 }
 
+/**
+ * Create the (empty) `.agentproto` directory of an existing workspace so it
+ * can be bound read-only: bwrap cannot protect a path that does not exist, and
+ * would create the mount point on the host itself. Best effort; a read-only
+ * workspace needs nothing.
+ */
+function ensureBwrapConfigDir(workspace: string): void {
+  try {
+    const ws = canonicalizePath(workspace)
+    if (existsSync(ws)) mkdirSync(join(ws, CONFIG_DIR_NAME), { recursive: true })
+  } catch {
+    // read-only or racing: the protection then simply binds what exists
+  }
+}
+
 /** Linux bubblewrap backend — wraps argv as `bwrap <binds> -- …`. */
 export const bwrapSandbox: CommandSandbox = {
   id: "bwrap",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
+    ensureBwrapConfigDir(policy.workspace)
     return ["bwrap", ...buildBwrapArgs(argv, policy)]
   },
 }

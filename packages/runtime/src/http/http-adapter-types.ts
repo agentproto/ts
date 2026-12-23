@@ -193,6 +193,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    *  an explicit `session:harness-warning` (or is refused when the app
    *  declares `boundaries.enforce: "required"`). */
   supportsFsZones?: boolean
+  /** True when `startSession` honours `commandSandboxWrites` (the adapter's
+   *  own spawn goes through the OS sandbox write scope). Omitted/false ⇒ a
+   *  spawn asking for the scope is refused, never run without it. */
+  supportsCommandSandboxWrites?: boolean
   /** True when `startSession` honours `isolateHostContext`. */
   supportsHostContextIsolation?: boolean
   /** True when this adapter declares a real system-prompt channel for

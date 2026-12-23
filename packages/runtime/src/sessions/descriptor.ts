@@ -28,9 +28,9 @@ import type { SessionMessage } from "../messaging/session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "../lifecycle/outcome.js"
 import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
-import type { OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
+import type { CommandSandboxEcho, OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
 
-export interface SessionDescriptor extends Omit<UsageDetail, "turns"> {
+export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho {
   id: string
   kind: SessionKind
   workspaceSlug: string
@@ -1275,12 +1275,6 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns"> {
    *  (confinement is the box's business), and for sessions persisted before
    *  this field existed. Set at spawn time, immutable thereafter. */
   commandSandbox?: "off" | "workspace" | "strict"
-  /** `"workspace"` when the spawn asked for writes to be limited to the cwd,
-   *  the granted paths and the OS scratch dirs (`agent_start.
-   *  commandSandboxWrites`). Absent otherwise. Set at spawn, immutable, carried
-   *  by restart, continue-fresh and lazy resume. A caller reads it to learn the
-   *  request was applied: a daemon too old to know the field never sets it. */
-  commandSandboxWrites?: "workspace"
   /** @deprecated Retired — child reports and `[child-crashed]` notices for a
    *  busy session are now queued as their own `promptQueue` items
    *  (`source:"child:<id>"`) instead of being string-prepended onto the next

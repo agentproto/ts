@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   buildBwrapArgs,
   buildSeatbeltProfile,
+  bwrapSandbox,
   type SandboxPolicy,
 } from "../index.js"
 import { probeSeatbelt } from "./seatbelt-capability.js"
@@ -94,7 +95,7 @@ describe("config protection: profile shape", () => {
     expect(args.slice(fileBind - 3, fileBind)).toEqual(["--bind", dir, dir])
   })
 
-  it("bwrap: .agentproto without the file -> whole dir read-only; no .agentproto -> nothing added (documented difference)", () => {
+  it("bwrap: .agentproto without the file -> whole dir read-only; the builder alone adds nothing for a missing dir, wrap() creates it first", () => {
     const base = tempBase()
     const ws = join(base, "ws")
     mkdirSync(join(ws, ".agentproto"), { recursive: true })
@@ -103,6 +104,9 @@ describe("config protection: profile shape", () => {
     const ws2 = join(base, "ws2")
     mkdirSync(ws2)
     expect(buildBwrapArgs(["true"], policy(ws2)).join(" ")).not.toContain(".agentproto")
+    const wrapped = bwrapSandbox.wrap(["true"], policy(ws2))
+    expect(existsSync(join(ws2, ".agentproto"))).toBe(true)
+    expect(wrapped.join(" ")).toContain(`--ro-bind ${join(ws2, ".agentproto")} ${join(ws2, ".agentproto")}`)
   })
 })
 
@@ -228,5 +232,59 @@ describe.skipIf(!canRunSeatbelt)("config protection: real sandbox-exec", () => {
     const { ws } = fixture(false)
     rmSync(join(ws, ".agentproto"), { recursive: true })
     expect(run(policy(ws), `mkdir '${ws}/.other' && echo ok > '${ws}/.other/x'`)).toBe(true)
+  })
+})
+
+const canRunBwrap =
+  process.platform === "linux" &&
+  ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"].some(p => existsSync(p)) &&
+  (() => {
+    try {
+      const w = bwrapSandbox.wrap(["true"], policy(tempBase()))
+      execFileSync(w[0]!, w.slice(1), { stdio: "pipe" })
+      return true
+    } catch {
+      return false
+    }
+  })()
+if (!canRunBwrap) console.warn("[skip] bwrap end-to-end config protection: no usable bwrap on this host")
+
+describe.runIf(canRunBwrap)("config protection: real bwrap", () => {
+  function run(p: SandboxPolicy, cmd: string): boolean {
+    const w = bwrapSandbox.wrap(["/bin/sh", "-c", cmd], p)
+    try {
+      execFileSync(w[0]!, w.slice(1), { stdio: "pipe" })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  it("refuses modify, delete, rename and directory rename of an existing config; the rest stays writable", () => {
+    const base = tempBase()
+    const ws = join(base, "ws")
+    const dir = join(ws, ".agentproto")
+    const file = join(dir, "command-sandbox.json")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, '{"mode":"strict"}')
+    const p = policy(ws)
+    expect(run(p, `echo '{}' > '${file}'`)).toBe(false)
+    expect(run(p, `rm '${file}'`)).toBe(false)
+    expect(run(p, `mv '${file}' '${ws}/moved.json'`)).toBe(false)
+    expect(run(p, `mv '${dir}' '${ws}/moved'`)).toBe(false)
+    expect(run(p, `rm -r '${dir}'`)).toBe(false)
+    expect(readFileSync(file, "utf8")).toBe('{"mode":"strict"}')
+    expect(run(p, `echo ok > '${ws}/a.txt'`)).toBe(true)
+    expect(run(p, `echo ok > '${dir}/other.json'`)).toBe(true)
+  })
+
+  it("a fresh workspace (no .agentproto): the config cannot be created", () => {
+    const base = tempBase()
+    const ws = join(base, "ws")
+    mkdirSync(ws)
+    const p = policy(ws)
+    expect(run(p, `mkdir -p '${ws}/.agentproto' && echo '{}' > '${ws}/.agentproto/command-sandbox.json'`)).toBe(false)
+    expect(existsSync(join(ws, ".agentproto", "command-sandbox.json"))).toBe(false)
+    expect(run(p, `echo ok > '${ws}/a.txt'`)).toBe(true)
   })
 })

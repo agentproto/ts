@@ -46,11 +46,15 @@ import { loadConfig } from "../../config/config.js"
 import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
+import { commandSandboxWritesProblem } from "./sandbox.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 
 export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult | undefined {
   const { deps } = ctx
+
+  const writesProblem = commandSandboxWritesProblem(ctx.input)
+  if (writesProblem) return { ok: false, code: "invalid_command_sandbox", message: writesProblem }
 
   const reactionStamp = reactionSpawnStamp(ctx.input.origin)
   ctx.reactionStamp = reactionStamp

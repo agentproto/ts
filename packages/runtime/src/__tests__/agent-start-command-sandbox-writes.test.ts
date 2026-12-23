@@ -16,6 +16,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { invalidSpawnHttpField } from "../http/http-spawn-args.js"
 import { commandSandboxWritesProblem } from "../spawn/session-spawn/sandbox.js"
+import { sandboxEcho, withSandboxEcho } from "../sessions/sandbox-echo.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
@@ -41,6 +42,7 @@ async function setup(startSession: (...args: any[]) => Promise<AgentSessionLike>
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
     startSession: startSession as any,
     commandPreview: "mock-adapter",
+    supportsCommandSandboxWrites: true,
   })
   const server = new McpServer({ name: "writes-server", version: "0.0.0" })
   registerAgentTools(server, { registry, resolveAgentAdapter })
@@ -117,6 +119,52 @@ describe("agent_start — commandSandboxWrites", () => {
     } finally {
       registry.shutdown()
     }
+  })
+})
+
+describe("an adapter that cannot apply the scope", () => {
+  it("is refused before it starts, so no descriptor ever claims a scope it did not get", async () => {
+    const startSession = vi.fn(async () => mockSession())
+    const registry = createSessionsRegistry({ persist: false })
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
+      startSession: startSession as any,
+      commandPreview: "mock-adapter",
+    })
+    const server = new McpServer({ name: "writes-server-2", version: "0.0.0" })
+    registerAgentTools(server, { registry, resolveAgentAdapter })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "writes-client-2", version: "0.0.0" })
+    await client.connect(clientTransport)
+    try {
+      const res = (await client.callTool({
+        name: "agent_start",
+        arguments: { adapter: "claude-code", cwd: "/tmp", commandSandbox: "workspace", commandSandboxWrites: "workspace" },
+      })) as { isError?: boolean }
+      expect(res.isError).toBe(true)
+      expect(startSession).not.toHaveBeenCalled()
+    } finally {
+      registry.shutdown()
+    }
+  })
+})
+
+describe("sandboxEcho / withSandboxEcho (restart, continuation and lazy-resume carriers)", () => {
+  it("copies both fields when set, none otherwise", () => {
+    expect(sandboxEcho({ commandSandbox: "strict", commandSandboxWrites: "workspace" })).toEqual({
+      commandSandbox: "strict",
+      commandSandboxWrites: "workspace",
+    })
+    expect(sandboxEcho({ commandSandbox: "strict" })).toEqual({ commandSandbox: "strict" })
+    expect(sandboxEcho({})).toEqual({})
+  })
+  it("a lazy resume gets the scope with its mode, and nothing extra when the row had none", () => {
+    expect(withSandboxEcho({ commandSandbox: "workspace", commandSandboxWrites: "workspace" }, { cwd: "/w" })).toEqual({
+      cwd: "/w",
+      commandSandbox: "workspace",
+      commandSandboxWrites: "workspace",
+    })
+    expect(withSandboxEcho({ commandSandbox: "workspace" }, { cwd: "/w" })).toEqual({ cwd: "/w" })
   })
 })
 

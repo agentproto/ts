@@ -37,6 +37,7 @@
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
+import { buildRuntimeStartOptions } from "./serve/runtime-start-options.js"
 import { hostname, userInfo } from "node:os"
 import { resolve as resolvePath } from "node:path"
 import { promises as fs } from "node:fs"
@@ -606,7 +607,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
         process.env,
       )
       return {
-        async startSession({ cwd, resumeSessionId, configDir, mode, options, model, effort, posture, contextProfile, mcpServers, sessionSkills, onActivity, permissionHold, auth, commandSandbox, additionalReadPaths, env, fsZones, isolateHostContext, preCompactCommand, permissionAllow, appendSystemPrompt, memoryProjection }) {
+        async startSession(startInput) {
+          const { mode, options, model, effort } = startInput
           // Build config.options only when there's something to set — an
           // empty object would pass undefined validation but trips the
           // "no declared options" early-return in composeSpawn. Caller-
@@ -648,50 +650,12 @@ export async function runServe(args: readonly string[]): Promise<number> {
           } = {}
           if (mode) config.mode = mode
           if (Object.keys(optionOverrides).length > 0) config.options = optionOverrides
-          return runtime.start({
-            cwd,
-            ...(resumeSessionId ? { resumeSessionId } : {}),
-            ...(configDir ? { configDir } : {}),
-            ...(Object.keys(config).length > 0 ? { config } : {}),
-            ...(mcpServers ? { mcpServers } : {}),
-            // Imported skills to deliver into the session's isolated config
-            // dir (skill imports) — forwarded to the driver's
-            // `start({ sessionSkills })`. Without this the resolver silently
-            // dropped the runtime's per-session skill delivery.
-            ...(sessionSkills?.length ? { sessionSkills } : {}),
-            ...(onActivity ? { onActivity } : {}),
-            ...(permissionHold ? { permissionHold: true } : {}),
-            ...(auth ? { auth } : {}),
-            ...(typeof posture === "string" ? { posture } : {}),
-            ...(contextProfile ? { contextProfile } : {}),
-            ...(commandSandbox ? { commandSandbox } : {}),
-            // Read grants for a confined adapter tree (the AGENTS.md pointer
-            // file, the headless browser's install + Chrome bundle).
-            ...(additionalReadPaths?.length ? { additionalReadPaths } : {}),
-            ...(env ? { env } : {}),
-            // App-boundary fs zones + isolated host context (the runtime only
-            // passes these to adapters that advertise support below).
-            ...(fsZones ? { fsZones } : {}),
-            ...(isolateHostContext ? { isolateHostContext: true } : {}),
-            // Projected PreCompact hook (`defaults.nativeHooks`); the driver
-            // writes it for claude-code only.
-            ...(preCompactCommand ? { preCompactCommand } : {}),
-            // Per-label permission grants (`defaults.permissionGrants`); the
-            // driver writes them for claude-code only.
-            ...(permissionAllow?.length ? { permissionAllow } : {}),
-            // AGENT.md system-prompt text — only forwarded for adapters that
-            // declare a channel (`supportsSystemPrompt` below); the runtime
-            // (session-spawn.ts) already fell back to prefix+warning for the
-            // ones that don't.
-            ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
-            // AIP-72 native-dir inject (items + fallback digest), for an
-            // adapter whose `memoryInject` below is `native-dir`.
-            ...(memoryProjection ? { memoryProjection } : {}),
-          })
+          return runtime.start(buildRuntimeStartOptions(startInput, config))
         },
         // Every agent-cli arm except `proprietary` (which owns its own
         // process) wraps its spawn through the OS sandbox, where zones apply.
         supportsFsZones: adapter.handle.protocol !== "proprietary",
+        supportsCommandSandboxWrites: adapter.handle.protocol !== "proprietary",
         supportsHostContextIsolation: agentCliSupportsHostContextIsolation(slug),
         // A declared channel is real unless a conditional one (hermes')
         // currently fails its live plugin check — plus its char budget and,

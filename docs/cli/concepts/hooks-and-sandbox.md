@@ -200,10 +200,11 @@ cannot modify, create, delete, rename, chmod or hard-link
 one in the profile, so no `extraWritePaths` grant re-opens it; the rest of the
 workspace, including other files in `.agentproto`, stays writable. On Linux
 (bubblewrap) the config directory is a mount point and the file is bound
-read-only, with two differences: a workspace with no `.agentproto` yet is not
-protected (bwrap cannot protect a path that does not exist without creating a
-stub on the host), and a `.agentproto` without the file is bound read-only
-whole. Change the file from outside the confinement.
+read-only. When `.agentproto` does not exist yet, the launch creates the empty
+directory and binds it read-only (bwrap would create the mount point on the host
+anyway), so the config file cannot be created there; the difference is that such
+a session cannot write other files in that `.agentproto` either, and a
+`.agentproto` without the config file is bound read-only whole. Change the file from outside the confinement.
 
 ## Open decision: promoting tier-2 to tier-1
 
