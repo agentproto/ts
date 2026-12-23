@@ -55,6 +55,7 @@ import {
   type ApprovalHostFacts,
 } from "./classification.js"
 import { admitIntake, withIntake, type RequestIntake } from "./request-intake/admit.js"
+import type { OwnerProof } from "./request-intake/owner.js"
 import { createReopen } from "./request-intake/reopen.js"
 import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
 import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
@@ -209,10 +210,11 @@ export interface ApprovalsEngineOptions {
    *  {@link ApprovalsEngine.armBootTimers} once every subscriber of the approval events is
    *  wired, so a record that lapsed while the daemon was down is not announced to nobody. */
   deferBootTimers?: true
-  /** The host's proof that a decision on this channel by this actor is the owner's. A personal request
-   *  and the reopening of a refusal need it: without it a personal request is refused at the opening
-   *  (`owner_unknown`) and nothing is reopened. A daemon token alone proves no one; a delegate never counts. */
-  isOwner?: (channel: ApprovalChannel, actorId: string | undefined) => boolean
+  /** What the host can prove about the owner (`approvals/owner-proof.ts`). A personal request and the
+   *  reopening of a refusal need it: without it, or with no enabled channel on which the owner can be
+   *  recognised, a personal request is refused at the opening (`owner_unknown`) and nothing is reopened.
+   *  A daemon token alone proves no one; a delegate never counts. */
+  owner?: OwnerProof
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -566,7 +568,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   /** The decision is the owner's only when the host says so. */
   const isOwnerDecision = (channel: ApprovalChannel, actorId: string | undefined): boolean =>
-    opts.isOwner?.(channel, actorId) === true
+    opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId)
+
+  /** The enabled channels on which the owner can be recognised. */
+  const ownerChannels = (): ApprovalChannel[] => enabledChannels.filter(c => opts.owner?.channels.includes(c) === true)
 
   const openRequest = (
     input: ApprovalRequestInput,
@@ -582,7 +587,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerKnown: opts.isOwner !== undefined },
+        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels() },
         input.intake,
         requester,
         {
@@ -818,7 +823,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       throw new Error(`approval ${id}: channel "${channel}" is not allowed for this approval`)
     }
     if (existing.personal && !isOwnerDecision(channel, actorId)) {
-      throw new ApprovalError("personal_only", `approval ${id} is for the owner in person`)
+      throw new ApprovalError("personal_only", `approval ${id} is for the owner in person: answer it from the owner's own verified approval channel (a daemon token alone does not prove the owner)`)
     }
     const record: ApprovalRecord = {
       ...existing,
@@ -1263,7 +1268,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       approvals.set(record.id, record)
     },
     enabledChannels,
-    isOwner: opts.isOwner,
+    isOwner: isOwnerDecision,
   })
 
   const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[]; keptOpen?: string[] }> => {

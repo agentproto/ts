@@ -38,8 +38,8 @@ export interface IntakeContext {
   records: Iterable<ApprovalRecord>
   attestedOperatorOfSession: (sessionId: string) => string | undefined
   enabledChannels: readonly ApprovalChannel[]
-  /** The host can tell who the owner is: a personal request needs it. */
-  ownerKnown: boolean
+  /** The enabled channels on which the host can recognise the owner. A personal request is opened on these only. */
+  ownerChannels: readonly ApprovalChannel[]
 }
 
 export interface IntakeAdjustments {
@@ -114,8 +114,16 @@ export function admitIntake(
       throw new ApprovalError("refused_content", `this content was refused by request ${refusal.id}; reopen it with a new reason`, { refusedRequestId: refusal.id })
     }
   }
-  if (personal && !ctx.ownerKnown) {
-    throw new ApprovalError("owner_unknown", "this host cannot tell who the owner is: a personal request would be decidable by anyone")
+  if (personal) {
+    const base = adjust.channels ?? ctx.enabledChannels
+    const channels = base.filter(c => ctx.ownerChannels.includes(c))
+    if (channels.length === 0) {
+      throw new ApprovalError(
+        "owner_unknown",
+        "this host cannot tell who the owner is, so a personal request would be answerable by anyone: declare exactly one human in approvals.humanTelegramIds and enable the Telegram approval channel",
+      )
+    }
+    adjust.channels = channels
   }
   if (intake.exception?.closed) {
     throw new ApprovalError("exception_closed", "this rule admits no exception (exception: none)")

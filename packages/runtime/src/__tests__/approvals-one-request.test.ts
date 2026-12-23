@@ -51,7 +51,7 @@ function boot(extra: Partial<ApprovalsEngineOptions> = {}): ApprovalsEngine {
     homeDir: home,
     sessionEvents: createSessionEventBus(),
     channels: [WEB_CLICK_CHANNEL],
-    isOwner,
+    owner: { channels: [WEB_CLICK_CHANNEL], isOwner },
     operatorOfSession: id => OPERATORS[id],
     // A label is what a session is called; it must never make two sessions one.
     agentIdOfSession: () => "shared-label",
@@ -302,7 +302,7 @@ describe("personal", () => {
   })
 
   it("a host that cannot tell the owner refuses it at the opening, whatever the channel", () => {
-    const e = boot({ isOwner: undefined })
+    const e = boot({ owner: undefined })
     expect(() => e.openRequest(input({}, { personal: true }), session("sess_a"))).toThrowError(/cannot tell who the owner is/)
     expect(e.list()).toHaveLength(0)
   })
@@ -399,7 +399,7 @@ describe("refusals in a chain", () => {
   })
 
   it("a host with no proof of the owner reopens nothing", async () => {
-    const e = boot({ isOwner: undefined })
+    const e = boot({ owner: undefined })
     const { record } = e.openRequest(input(), session("sess_a"))
     await deny(e, record.id)
     await expect(e.reopen(record.id, WEB_CLICK_CHANNEL, OWNER)).rejects.toMatchObject({ code: "not_owner" })

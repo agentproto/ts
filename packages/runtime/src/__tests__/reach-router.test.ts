@@ -181,6 +181,25 @@ describe("REACH router", () => {
     expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
   })
 
+  it("announces a personal request only where the owner can be recognised: the Telegram adapter, not a webhook", async () => {
+    engine.dispose()
+    engine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: bus,
+      channels: [UI_CARD_CHANNEL, "telegram"],
+      owner: { channels: ["telegram"], isOwner: (channel, actorId) => channel === "telegram" && actorId === OWNER },
+    })
+    const r = startReach()
+    const record = engine.request(
+      { kind: "crm.submit", title: "Submit", preview: {}, payload: { requestId: "req_p" }, intake: { operationId: "op_test", personal: true } },
+      { sessionId: "sess_emploi" },
+    )
+    expect(record.channels).toEqual(["telegram"])
+    await r.route(record.id)
+    expect(hook.calls).toHaveLength(0)
+    expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
+  })
+
   it("routes a protected agent approval only to delegates despite human routing", async () => {
     const deliverToDelegates = vi.fn(async () => ["sess_reviewer"])
     const r = startReach({ webhookOnly: true, deliverToDelegates })

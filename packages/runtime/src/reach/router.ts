@@ -280,6 +280,11 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     } catch (err) {
       log(`reach: could not resolve the delivery for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
     }
+    // A personal request is announced only where the owner can be recognised: the Telegram adapters of the route.
+    // With none, the route is empty and nothing is announced (the request was opened on owner channels only).
+    if (record.personal) {
+      return { ...delivery, approver: "human", channels: opts.route.filter(adapter => adapter.kind === "telegram").map(adapter => adapter.id) }
+    }
     if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND) return delivery
     if (record.approver === "agent") return { ...delivery, approver: "agent" }
     return { ...delivery, approver: "human", channels: opts.route

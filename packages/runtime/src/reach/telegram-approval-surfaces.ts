@@ -6,6 +6,8 @@
  */
 
 import { APPROVAL_CHANNEL as TELEGRAM_CHANNEL } from "@agentproto/reach-telegram"
+import { ownerProofFromHumans } from "../approvals/owner-proof.js"
+import type { OwnerProof } from "../approvals/request-intake/owner.js"
 
 import type { ApprovalsConfig } from "../config/config.js"
 import { NATIVE_ACTIONS_FORM, WEBVIEW_FORM, type ApprovalSurfaceRegistration } from "../approvals/registry.js"
@@ -55,4 +57,14 @@ export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): Ap
 
 export function telegramApprovalFacts(facts: Record<string, unknown>): TelegramApprovalFacts {
   return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false }
+}
+
+/** The trust the approvals engine is built with: the one-time-ticket channel, and the owner when the
+ *  configuration declares exactly one human (`approvals.humanTelegramIds`). */
+export function approvalTrustOptions(wiring: { ticketChannel?: string | undefined; facts: Record<string, unknown> }): {
+  ticketChannel?: string
+  owner?: OwnerProof
+} {
+  const owner = ownerProofFromHumans(telegramApprovalFacts(wiring.facts).humanTelegramIds, TELEGRAM_CHANNEL)
+  return { ...(wiring.ticketChannel ? { ticketChannel: wiring.ticketChannel } : {}), ...(owner ? { owner } : {}) }
 }
