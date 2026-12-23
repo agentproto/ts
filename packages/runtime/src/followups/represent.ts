@@ -579,14 +579,16 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         const permanent = isPermanentDeliveryError(err)
-        retryAfter.set(key, now() + retryDelayMs)
+        let most = 1
         for (const id of ids) {
           const attempts = ledger.recordDeliveryFailure(id, message, "silent")
+          most = Math.max(most, attempts)
           if (!permanent && attempts < maxOwnerAttempts) continue
           if (permanent) ledger.addFlag(id, "orphaned")
           ledger.addFlag(id, "undelivered")
           ledger.markReview(id, "owner-unreachable")
         }
+        retryAfter.set(key, now() + retryDelayMs * most)
       }
     }
   }
@@ -616,7 +618,15 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
     ;(handle as { unref?: () => void } | undefined)?.unref?.()
   }
 
+  /** Forget the retry dates of waits and owners that have nothing left to send. */
+  const pruneRetries = (): void => {
+    if (retryAfter.size === 0) return
+    const live = new Set([...ledger.list({ kind: "wait" }).map(f => f.id), ...silentGroups(now()).map(g => g.key)])
+    for (const key of [...retryAfter.keys()]) if (!live.has(key)) retryAfter.delete(key)
+  }
+
   async function processOnce(): Promise<void> {
+    pruneRetries()
     await tellOwners()
     const t = now()
     const due = ledger

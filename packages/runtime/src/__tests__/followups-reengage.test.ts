@@ -477,6 +477,54 @@ describe("the notice's delivery", () => {
     expect(waitOf(apr.id).flags).toEqual(["orphaned", "undelivered"])
   })
 
+  it("waits longer after each failed attempt", async () => {
+    const tries: number[] = []
+    boot(
+      { ...CONFIG, steps: [] },
+      {
+        ensureAgentSession: async () => ({ launch: true }),
+        deliverDueNotice: async () => {
+          tries.push((Date.now() - T0 - 2 * DAY) / 60_000)
+          throw new Error("no session")
+        },
+      },
+    )
+    ask()
+    vi.setSystemTime(T0 + 2 * DAY)
+    for (let i = 0; i <= 200; i += 5) {
+      vi.setSystemTime(T0 + 2 * DAY + i * 60_000)
+      await rep.tick()
+    }
+    expect(tries).toEqual([0, 15, 45, 90, 150])
+  })
+
+  it("a \"later\" on a wait whose owner could not be told brings the card back at the chosen date, then tries the owner again", async () => {
+    let down = true
+    boot(
+      { ...CONFIG, steps: [] },
+      {
+        ensureAgentSession: async () => ({ launch: true }),
+        deliverDueNotice: async notice => {
+          if (down) throw new Error("no session")
+          notices.push(notice)
+        },
+      },
+    )
+    const apr = ask()
+    await pass(2 * DAY + 6 * HOUR)
+    expect(waitOf(apr.id).represent?.review).toMatchObject({ reason: "owner-unreachable" })
+    expect(rep.snooze(waitOf(apr.id).id, "tomorrow")).toMatchObject({ ok: true })
+    down = false
+    await pass(DAY - HOUR)
+    expect(sent).toHaveLength(0)
+    await pass(HOUR)
+    expect(sent).toHaveLength(1)
+    expect(notices).toHaveLength(0)
+    await pass(2 * DAY)
+    expect(sent).toHaveLength(1)
+    expect(notices).toHaveLength(1)
+  })
+
   it("is late after downtime, not when it was held for active hours", async () => {
     boot({ ...CONFIG, steps: [] })
     vi.setSystemTime(Date.parse("2026-12-10T21:30:00Z")) // 22:30 Paris
