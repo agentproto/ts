@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, ensureOperatorCredential, reservedActsReport, runWithRequestProof, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -430,24 +430,7 @@ const DEFAULT_FRAME_ANCESTORS: readonly string[] = [
   "https://webz.telegram.org",
 ]
 
-/**
- * Request headers whose mere presence proves a proxy/tunnel forwarded the
- * request — so a loopback socket carrying any of them did NOT originate on
- * this machine and must not get the loopback auth bypass (`isLoopback`).
- * Cloudflared sets X-Forwarded-For; other proxies set X-Real-IP / Forwarded /
- * CF-* even when they strip XFF, so the bypass keys on the whole family.
- */
-const PROXY_FORWARDING_HEADERS: readonly string[] = [
-  "x-forwarded-for",
-  "forwarded",
-  "x-real-ip",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-forwarded-port",
-  "cf-connecting-ip",
-  "cf-ray",
-  "via",
-]
+import { PROXY_FORWARDING_HEADERS } from "../operator-proof/loopback.js"
 
 import type {
   AdapterCapabilitiesLister,
@@ -1300,6 +1283,7 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
+  ensureOperatorCredential() // creates the operator credential file when it is missing (never logged)
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
   const identityBoots: IdentityBoot[] = [
@@ -2470,7 +2454,7 @@ export async function startHttpServer(
           return
         }
         if (path === "/mcp" || path.startsWith("/mcp/caller/")) {
-          await handleMcp(req, res)
+          await runWithRequestProof(req, () => handleMcp(req, res))
           return
         }
         if (path === "/conversations" && req.method === "GET") {
@@ -5006,7 +4990,7 @@ export async function startHttpServer(
               refused: totals.refused,
               byRoute: totals.byRoute,
               claimOnlyByClass: totals.claimOnlyByClass,
-              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(),
+              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...reservedActsReport(),
               enforces: {
                 mode,
                 surfaces: ["/mcp", ...IDENTITY_GATED_SESSION_ROUTES.map(r => r.label)],

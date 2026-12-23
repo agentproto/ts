@@ -11,6 +11,7 @@
  * restarting the host: the loop reconnects when the transport closes or errors.
  */
 
+import { loopbackOperatorHeaders } from "./_daemon-helpers.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ErrorCode, McpError, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js"
@@ -144,6 +145,15 @@ export class DaemonUpstream {
     const client = new Client({ name: "agentproto-mcp-bridge", version: "0.1.0" }, { capabilities: {} })
     const transport = new StreamableHTTPClientTransport(new URL(this.url), {
       requestInit: { headers: this.headers },
+      // The operator credential is read from its file at each request, never
+      // held by the bridge, and only for the daemon on this machine.
+      fetch: (input, init) => {
+        const extra = loopbackOperatorHeaders(this.url)
+        if (Object.keys(extra).length === 0) return fetch(input, init)
+        const headers = new Headers(init?.headers)
+        for (const [k, v] of Object.entries(extra)) headers.set(k, v)
+        return fetch(input, { ...init, headers })
+      },
     })
     // A late close or error of an old transport must not tear down a newer
     // connection: only act while this client is current (or none is).

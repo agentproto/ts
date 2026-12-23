@@ -379,7 +379,7 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { withToolDenyGate } from "./tools/tool-deny-gate.js"
+import { withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -4846,7 +4846,7 @@ export async function createGateway(
       ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId))
       : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = detachServer(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer, callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
+    const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer), callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,

@@ -15,6 +15,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
+import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 /** config.json's documented default daemon port. Mirrors the
  *  `cfg.daemon?.port ?? 18790` fallback used across the CLI
@@ -328,6 +329,7 @@ export function httpPostJson<T>(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url))
     const req = lib.request(u, { method: "POST", headers, ...(opts?.signal ? { signal: opts.signal } : {}) }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -409,6 +411,7 @@ export function httpPatchRaw(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url))
     const req = lib.request(u, { method: "PATCH", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -435,6 +438,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     const lib = u.protocol === "https:" ? https : http
     const headers: Record<string, string> = {}
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url))
     const req = lib.request(u, { method: "DELETE", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -455,4 +459,19 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     req.on("error", reject)
     req.end()
   })
+}
+
+/**
+ * The operator-credential header for a call to the daemon on this machine,
+ * read from the file at call time. Nothing for a non-loopback URL, from inside
+ * a daemon-launched session, or when the file cannot be read.
+ */
+export function loopbackOperatorHeaders(url: string): Record<string, string> {
+  try {
+    const host = new URL(url).hostname
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]" && host !== "::1") return {}
+  } catch {
+    return {}
+  }
+  return operatorCredentialHeaders({ url })
 }

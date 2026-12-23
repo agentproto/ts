@@ -138,3 +138,6 @@ export function withToolDenyGate(
     },
   })
 }
+
+/** Reserved-act observation on a server's registrations (operator credential PR). */
+export { withReservedActCounting } from "../operator-proof/reserved-acts.js"
