@@ -3239,7 +3239,7 @@ jobs:
         env:
           KEY_ZEN: ${{ secrets.OPENCODE_API_KEY_HODL || secrets.OPENCODE_API_KEY_WS03 || secrets.OPENCODE_API_KEY }}
         run: |
-          MODEL=$(jq -r '.commands.fix.reviewerModel // .reviewerModel // "opencode/deepseek-v4.1-flash-free"' .github/agentic-review.json)
+          MODEL=$(jq -r '.commands.fix.reviewerModel // .agentPresets["opencode-deepseek-free"].reviewerModel // "opencode/deepseek-v4.1-flash-free"' .github/agentic-review.json)
           echo "model=$MODEL" >> "$GITHUB_OUTPUT"
           # The fixer is free by default; a Go model would need a Go-credit key,
           # which this lane deliberately does not use.

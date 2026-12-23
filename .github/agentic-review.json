@@ -1,6 +1,6 @@
 {
   "blocking": true,
-  "model": "opencode/deepseek-v4.1-flash-free",
+  "model": "claude-sonnet-5-5",
   "fixDelivery": "commit",
   "botMention": "@agentproto-bot",
   "maxFixIterations": 3,
@@ -44,7 +44,34 @@
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
-      ]
+      ],
+      "reviewerTurnRetry": {
+        "on": [
+          "rate-limit",
+          "upstream-5xx",
+          "no-output-stall",
+          "usage-limit"
+        ],
+        "maxRetries": 6,
+        "rotate": [
+          {
+            "model": "opencode/deepseek-v4.1-flash-free"
+          },
+          {
+            "model": "opencode-go/glm-5.3-flash"
+          }
+        ],
+        "rotateOn": [
+          "rate-limit",
+          "upstream-5xx",
+          "no-output-stall"
+        ],
+        "fallback": [
+          {
+            "model": "opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      }
     },
     "opencode-go-step5-free": {
       "reviewerAdapter": "opencode",
@@ -76,7 +103,34 @@
       "reviewerSandboxEnv": [
         "OPENCODE_API_KEY",
         "GITHUB_TOKEN"
-      ]
+      ],
+      "reviewerTurnRetry": {
+        "on": [
+          "rate-limit",
+          "upstream-5xx",
+          "no-output-stall",
+          "usage-limit"
+        ],
+        "maxRetries": 6,
+        "rotate": [
+          {
+            "model": "opencode/deepseek-v4.1-flash-free"
+          },
+          {
+            "model": "opencode-go/glm-5.3-flash"
+          }
+        ],
+        "rotateOn": [
+          "rate-limit",
+          "upstream-5xx",
+          "no-output-stall"
+        ],
+        "fallback": [
+          {
+            "model": "opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      }
     }
   },
   "agentActions": {
@@ -102,9 +156,9 @@
       ]
     }
   },
-  "reviewerAdapter": "opencode",
-  "reviewerAuthMode": "api-key",
-  "reviewerModel": "opencode/deepseek-v4.1-flash-free",
+  "reviewerAdapter": "claude-sdk",
+  "reviewerAuthMode": "subscription",
+  "reviewerModel": "claude-sonnet-5-5",
   "reviewerPlacement": {
     "ladder": [
       {
@@ -123,6 +177,7 @@
               "objects.githubusercontent.com",
               "raw.githubusercontent.com",
               "registry.npmjs.org",
+              "api.anthropic.com",
               "opencode.ai",
               "models.opencode.ai",
               "models.dev",
@@ -169,6 +224,7 @@
               "objects.githubusercontent.com",
               "raw.githubusercontent.com",
               "registry.npmjs.org",
+              "api.anthropic.com",
               "opencode.ai",
               "models.opencode.ai",
               "models.dev",
@@ -185,36 +241,9 @@
     ]
   },
   "reviewerSandboxEnv": [
-    "OPENCODE_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
     "GITHUB_TOKEN"
   ],
-  "reviewerTurnRetry": {
-    "on": [
-      "rate-limit",
-      "upstream-5xx",
-      "no-output-stall",
-      "usage-limit"
-    ],
-    "maxRetries": 6,
-    "rotate": [
-      {
-        "model": "opencode/deepseek-v4.1-flash-free"
-      },
-      {
-        "model": "opencode-go/glm-5.3-flash"
-      }
-    ],
-    "rotateOn": [
-      "rate-limit",
-      "upstream-5xx",
-      "no-output-stall"
-    ],
-    "fallback": [
-      {
-        "model": "opencode-go/deepseek-v4.1-flash"
-      }
-    ]
-  },
   "describe": {
     "auto": true,
     "minBodyChars": 80
@@ -254,8 +283,7 @@
       "skills": [
         "aip-conventions"
       ],
-      "fixDelivery": "pr",
-      "reviewerModel": "opencode/deepseek-v4.1-flash-free"
+      "fixDelivery": "pr"
     },
     "pr": {
       "skills": [
