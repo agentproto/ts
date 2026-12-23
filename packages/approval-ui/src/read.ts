@@ -1,0 +1,62 @@
+/**
+ * Tolerant readers for what the daemon serves. They read the derived `view`
+ * the daemon attaches to each record and compute nothing: a field that is
+ * missing stays missing and is shown as `unknown`. A malformed entry never
+ * throws and a well-formed one is never dropped for a value this package does
+ * not know.
+ */
+
+import type { ApprovalItem, ApprovalSourceView } from "./types.js"
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
+
+function readSource(v: unknown): ApprovalSourceView | undefined {
+  if (!isRecord(v)) return undefined
+  const type = str(v.type)
+  if (type === undefined || type === "") return undefined
+  // Verified only when the daemon said so, as the boolean `true`: nothing is deduced.
+  return { type, id: str(v.id) ?? "", verified: v.verified === true }
+}
+
+/** One record of `GET /approvals` or `GET /approvals/:id`, or `undefined` when it has no id. */
+export function readApproval(raw: unknown): ApprovalItem | undefined {
+  if (!isRecord(raw)) return undefined
+  const id = str(raw.id)
+  if (id === undefined || id === "") return undefined
+  const view = isRecord(raw.view) ? raw.view : {}
+  const source = readSource(view.source)
+  const category = str(view.category)
+  const state = str(view.state)
+  const control = str(view.control)
+  const reason = str(view.reason)
+  const target = str(view.target) ?? str(raw.target)
+  const requestedAt = str(raw.requestedAt)
+  const expiresAt = str(raw.expiresAt)
+  return {
+    id,
+    title: str(raw.title) ?? "",
+    status: str(raw.status) ?? "",
+    categoryVerified: view.categoryVerified === true,
+    ...(category !== undefined ? { category } : {}),
+    ...(state !== undefined ? { state } : {}),
+    ...(control !== undefined ? { control } : {}),
+    ...(reason !== undefined ? { reason } : {}),
+    ...(source ? { source } : {}),
+    ...(target !== undefined ? { target } : {}),
+    ...(raw.preview !== undefined ? { preview: raw.preview } : {}),
+    ...(requestedAt !== undefined ? { requestedAt } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  }
+}
+
+/** The body of `GET /approvals` (`{ approvals: [...] }`, or the bare array). Entries that are not records are skipped. */
+export function readApprovalList(body: unknown): ApprovalItem[] {
+  const list = Array.isArray(body) ? body : isRecord(body) && Array.isArray(body.approvals) ? body.approvals : []
+  const items: ApprovalItem[] = []
+  for (const entry of list) {
+    const item = readApproval(entry)
+    if (item) items.push(item)
+  }
+  return items
+}

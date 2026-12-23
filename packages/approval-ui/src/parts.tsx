@@ -1,0 +1,135 @@
+/**
+ * The small parts of a request: text, the type badge, the origin, the state
+ * and the four facts. Each one states its value in words; colour only adds.
+ * A value this package does not know is shown as it is.
+ */
+
+import type { ReactNode } from "react"
+
+import { fill, label, labelOfValue, type Labels } from "./labels.js"
+import { cleanText, clip, stripHidden } from "./text.js"
+import type { ApprovalItem } from "./types.js"
+
+/** Requester text, rendered as text only. `dir="auto"` isolates its direction from the page. */
+export function SafeText({ value, max, multiline = false }: { value: string; max: number; multiline?: boolean }) {
+  const text = multiline ? clip(stripHidden(value).trim(), max).text : cleanText(value, max)
+  return (
+    <span dir="auto" className={multiline ? "apui-text apui-multiline" : "apui-text"}>
+      {text}
+    </span>
+  )
+}
+
+type Tone = "neutral" | "wait" | "ok" | "warn" | "no"
+
+const STATE_STYLE: Readonly<Record<string, { glyph: string; tone: Tone }>> = {
+  pending: { glyph: "…", tone: "wait" },
+  granted: { glyph: "✓", tone: "ok" },
+  delivered: { glyph: "✓", tone: "ok" },
+  resumed: { glyph: "✓", tone: "ok" },
+  transmitted: { glyph: "✓", tone: "ok" },
+  consumed: { glyph: "✓", tone: "neutral" },
+  not_applied: { glyph: "!", tone: "warn" },
+  denied: { glyph: "✕", tone: "no" },
+  expired: { glyph: "–", tone: "neutral" },
+  cancelled: { glyph: "–", tone: "neutral" },
+}
+
+export function StateBadge({ state, labels }: { state: string | undefined; labels?: Labels }) {
+  const known = state !== undefined && Object.hasOwn(STATE_STYLE, state)
+  const style = known ? STATE_STYLE[state]! : { glyph: "?", tone: "warn" as Tone }
+  const { text } = labelOfValue(labels, "state", state)
+  return (
+    <span className="apui-badge" data-kind="state" data-tone={style.tone}>
+      <span className="apui-glyph" aria-hidden="true">
+        {style.glyph}
+      </span>
+      <span>{text}</span>
+    </span>
+  )
+}
+
+export function TypeBadge({
+  category,
+  verified,
+  labels,
+}: {
+  category: string | undefined
+  verified: boolean
+  labels?: Labels
+}) {
+  const { text, known } = labelOfValue(labels, "category", category)
+  return (
+    <span className="apui-badge" data-kind="type" data-known={known ? "true" : "false"}>
+      <span>{text}</span>
+      {category !== undefined && !verified ? (
+        <span className="apui-muted"> ({label(labels, "category.unverified")})</span>
+      ) : null}
+    </span>
+  )
+}
+
+/** The origin: where the request comes from, and whether the daemon vouches for it. */
+export function OriginBadge({ source, labels }: { source: ApprovalItem["source"]; labels?: Labels }) {
+  const verified = source?.verified === true
+  const kind = source ? labelOfValue(labels, "source", source.type).text : undefined
+  const named = source ? [kind, source.id === "" ? undefined : cleanText(source.id, 80)].filter(Boolean).join(" · ") : undefined
+  return (
+    <span className="apui-badge" data-kind="origin" data-tone={verified ? "ok" : "warn"} data-verified={verified ? "true" : "false"}>
+      <span className="apui-glyph" aria-hidden="true">
+        {verified ? "✓" : "!"}
+      </span>
+      <span>
+        {named ?? label(labels, "origin.none")}
+        {" · "}
+        {verified ? label(labels, "origin.verified") : label(labels, "origin.unverified")}
+      </span>
+    </span>
+  )
+}
+
+export function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="apui-fact">
+      <dt>{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+
+/** The four facts, never merged: subject, control, reason, state. Each reads `unknown` when the daemon did not say. */
+export function Facts({ approval, labels }: { approval: ApprovalItem; labels?: Labels }) {
+  const control = labelOfValue(labels, "control", approval.control)
+  const reason = labelOfValue(labels, "reason", approval.reason)
+  return (
+    <dl className="apui-facts" data-slot="facts">
+      <Fact name={label(labels, "fact.subject")}>
+        {approval.target !== undefined && approval.target !== "" ? (
+          <SafeText value={approval.target} max={200} />
+        ) : (
+          label(labels, "unknown")
+        )}
+      </Fact>
+      <Fact name={label(labels, "fact.control")}>{control.text}</Fact>
+      <Fact name={label(labels, "fact.reason")}>{reason.text}</Fact>
+      <Fact name={label(labels, "fact.state")}>
+        <StateBadge state={approval.state} labels={labels} />
+      </Fact>
+    </dl>
+  )
+}
+
+/** A date for people, in the app's locale. An unreadable date is shown as it came, cleaned. */
+export function When({ iso, locale }: { iso: string; locale?: string }) {
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return <SafeText value={iso} max={60} />
+  let text: string
+  try {
+    text = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at)
+  } catch {
+    text = new Date(at).toISOString()
+  }
+  return <time dateTime={new Date(at).toISOString()}>{text}</time>
+}
+
+export { fill }

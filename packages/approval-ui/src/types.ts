@@ -1,0 +1,59 @@
+/**
+ * What the components read. The shapes are what the daemon already serves:
+ * `GET /approvals` answers `{ approvals: [record + view] }`, where `view` is the
+ * type, origin, control, reason and state the daemon derived. This package
+ * never derives them again: a value it does not know is shown as it is.
+ */
+
+/** Where a request comes from. `verified` is true only when the daemon derived it. */
+export interface ApprovalSourceView {
+  /** `app`, `imported`, `harness`, `workflow`, `host`, `operator`, or a type this package has not seen. */
+  type: string
+  id: string
+  verified: boolean
+}
+
+/** One request, as the components need it. Every fact is optional: an absent one reads `unknown`. */
+export interface ApprovalItem {
+  id: string
+  title: string
+  /** The daemon's raw status (`pending`, `approved`, ...), kept for the controls. */
+  status: string
+  /** The daemon's derived type. Any string: a future category is shown as it is. */
+  category?: string
+  categoryVerified: boolean
+  /** The derived state. Any string. */
+  state?: string
+  control?: string
+  reason?: string
+  source?: ApprovalSourceView
+  target?: string
+  /** The preview as the daemon wrote it (`summary`, `sections`, `links`). Read by {@link readPreview}. */
+  preview?: unknown
+  requestedAt?: string
+  expiresAt?: string
+}
+
+export type ApprovalDecision = "approve" | "deny"
+
+/**
+ * How one decision attempt ended. The app maps its own transport to this once;
+ * a thrown error or a rejected promise reads as `retry`.
+ */
+export type DecideResult =
+  | { ok: true }
+  | { ok: false; reason: "forbidden" | "not-found" | "elsewhere" | "retry" }
+
+/** An extra action the app provides (for example a rule). No action, no button. */
+export interface ApprovalExtraAction {
+  id: string
+  label: string
+  run: (approval: ApprovalItem) => void | Promise<void>
+}
+
+/** The filters of the list: origin first, then category. Both optional. */
+export interface ApprovalFilter {
+  /** `type` alone, or `type:id`. Only a verified origin matches. */
+  origin?: string
+  category?: string
+}
