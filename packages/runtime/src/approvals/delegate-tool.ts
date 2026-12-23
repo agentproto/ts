@@ -16,6 +16,7 @@ import { attestedOperatorOf } from "../sessions/attested-identity.js"
 import { countDelegateRefusal } from "./delegate-refusals.js"
 import type { ApprovalsEngine } from "./engine.js"
 export { configDelegationResolver } from "./delegation-config.js"
+export { attestedOperatorOf }
 import { ApprovalDelegateError, ApprovalError, type DelegateCaller } from "./types.js"
 
 export const DELEGATED_DECIDE_TOOL = "approval_decide_delegated"
