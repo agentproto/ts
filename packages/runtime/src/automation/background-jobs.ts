@@ -21,8 +21,9 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
+import { writeFileAtomic } from "./atomic-write.js"
 
 const JOB_RETENTION_MS = 3_600_000
 /** Statuses a job can hold. `cancelled` and `timed-out` are only reached through
@@ -151,10 +152,11 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       const resultPath = join(jobsDir, `${job.id}.json`)
       try {
         await mkdir(jobsDir, { recursive: true, mode: 0o700 })
-        await writeFile(resultPath, JSON.stringify(fileBody(job)), { mode: 0o600 })
-        // `mode` only applies on create: tighten a directory and file left by an earlier version.
+        // Atomic: a reader never sees an empty or half-written result (the rename also replaces a
+        // file an earlier version left world-readable with an owner-only one).
+        await writeFileAtomic(resultPath, JSON.stringify(fileBody(job)))
+        // `mode` only applies on create: tighten a directory left by an earlier version.
         await chmod(jobsDir, 0o700).catch(() => {})
-        await chmod(resultPath, 0o600).catch(() => {})
         job.resultPath = resultPath
       } catch {
         // Best effort: the in-memory job still carries the result.
