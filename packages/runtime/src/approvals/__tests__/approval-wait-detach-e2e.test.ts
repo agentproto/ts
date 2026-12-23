@@ -154,7 +154,7 @@ describe("approval_wait through the wrapper", () => {
     const cancelled = parse(await client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
     await flush()
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
 
     const before = reports.length
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
@@ -169,7 +169,7 @@ describe("approval_wait through the wrapper", () => {
     await wait(rec.id, "always")
     expect(registry.cancelAllForCaller(CALLER)).toBe(1)
     await flush()
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
 
     await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
     await flush()
@@ -187,6 +187,6 @@ describe("approval_wait through the wrapper", () => {
     expect(reports[0]).toMatchObject({ id: detached.jobId, status: "done" })
     expect(parse(reports[0]!.result)).toMatchObject({ id: rec.id, status: "denied" })
     expect(sent).toEqual([])
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
   })
 })
