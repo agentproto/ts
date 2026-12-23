@@ -12,6 +12,22 @@ export const DEFAULT_TOOL_PREFIX = "mcp__"
 /** Anthropic/most providers cap tool names at 64 chars, `[a-zA-Z0-9_-]`. */
 const MAX_TOOL_NAME_LEN = 64
 
+/** The daemon's lookup tool. A server that lists it hides its other tools from
+ *  `tools/list` and only describes them on demand. */
+const TOOL_SEARCH = "tool_search"
+/** Pi can only call tools registered when it starts, so a server with hidden
+ *  tools also gets one tool that calls any of them by name. */
+const CALL_BY_NAME = "tool_call"
+
+const CALL_BY_NAME_SCHEMA: JsonObject = {
+  type: "object",
+  properties: {
+    name: { type: "string", description: `Tool name, exactly as ${TOOL_SEARCH} returned it.` },
+    arguments: { type: "object", description: "Arguments matching that tool's inputSchema." },
+  },
+  required: ["name"],
+}
+
 /** A tool discovered on a remote MCP server (from `tools/list`). */
 export interface RemoteTool {
   name: string
@@ -88,6 +104,21 @@ export function buildBridgeConfig(
         remoteName: remote.name,
         description: remote.description ?? `Bridged MCP tool ${remote.name} on ${server.name}.`,
         inputSchema: remote.inputSchema,
+      })
+    }
+    const search = tools.find(t => t.server === server.name && t.remoteName === TOOL_SEARCH)
+    if (search && !remoteTools.some(t => t.name === CALL_BY_NAME)) {
+      const toolName = bridgedToolName(prefix, server.name, CALL_BY_NAME, used)
+      search.description += ` Call a tool found here through ${toolName}.`
+      tools.push({
+        toolName,
+        server: server.name,
+        remoteName: CALL_BY_NAME,
+        description:
+          `Call a tool of ${server.name} that is not in your own tool list. ` +
+          `Get its name and inputSchema from ${search.toolName} first.`,
+        inputSchema: CALL_BY_NAME_SCHEMA,
+        callByName: true,
       })
     }
   }

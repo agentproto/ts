@@ -50,6 +50,15 @@ and capped at 64 chars (provider tool-name limits). Collisions after
 sanitizing/truncation get a `_2`, `_3`, … suffix. Namespacing avoids clashing
 with pi's built-in tools (`read`, `bash`, …).
 
+## Hidden tools
+
+Every registered tool costs its full schema on every turn. The daemon can list
+only its main tools plus `tool_search`, which describes the others on demand.
+Pi can only call tools registered when it starts, so a server that lists
+`tool_search` also gets `mcp__<server>__tool_call` (`{ name, arguments }`),
+which calls any of its tools by name. That is what lets the manifest declare
+`deferredToolDiscovery`.
+
 ## Result mapping (`map-result.ts`)
 
 MCP `callTool` returns `{ content: ContentBlock[], isError? }`. The bridge maps

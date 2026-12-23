@@ -83,6 +83,7 @@ function parseTool(value: unknown, path: string): BridgeToolSpec {
     remoteName,
     description: description ?? `Bridged MCP tool ${remoteName} on ${server}.`,
     inputSchema: asJsonObject(value.inputSchema),
+    ...(value.callByName === true ? { callByName: true } : {}),
   }
 }
 
