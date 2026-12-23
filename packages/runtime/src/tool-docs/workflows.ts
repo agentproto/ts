@@ -95,7 +95,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`runId` and `status`, same as `workflow_start`.",
-      pitfalls: ["Poll with `workflow_status`; a retry of a run started from a file can override `input` through `workflow_retry`."],
+      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`."],
       aip: [15, 58],
     },
     workflow_list: {

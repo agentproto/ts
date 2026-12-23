@@ -208,7 +208,8 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       "that spawn/reuse agent sessions and run CONCURRENTLY. An explicit barrier " +
       "gates entry into the next stage: stage N+1 does not start until every step " +
       "of stage N has finished (or failed). Returns a runId immediately; the " +
-      "workflow executes in the background. Poll with `workflow_status`.",
+      "workflow executes in the background. A calling session is prompted when it " +
+      "succeeds or fails; `workflow_status` reads progress, or serves a caller with no session.",
     {
       workflowId: z.string().describe("Arbitrary label for this workflow type (e.g. 'review-then-fix')."),
       stages: z
@@ -268,7 +269,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
     "workflow_run_file",
     "Load an AIP-15 WORKFLOW.md (+ optional entry.mjs) via the workflow-loader " +
       "and run it in the background through the same runner as `workflow_start`. " +
-      "Poll with `workflow_status`.",
+      "A calling session is prompted when it succeeds or fails; `workflow_status` reads progress.",
     {
       path: z.string().describe("Absolute or workspace-relative path to a WORKFLOW.md file."),
       input: z.record(z.string(), z.unknown()).optional().describe("Workflow invocation input — bound to `$input` in the compiled workflow."),
