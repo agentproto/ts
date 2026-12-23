@@ -102,7 +102,8 @@ export interface AppUiBuildConfig {
    * build's, so a rewrite with identical bytes doesn't rebuild. Defaults to
    * `["src/**"]`. Supports `**` (any number of path segments) and `*` (any
    * characters within one segment), plus `!pattern` entries that exclude
-   * matches — not full glob syntax (no brace expansion, no `?`). Test files
+   * matches, and `..` to watch files outside `cwd` (a sibling workspace
+   * package) — not full glob syntax (no brace expansion, no `?`). Test files
    * (`__tests__/` dirs, `*.test.*`, `*.spec.*`) are always excluded.
    */
   readonly sources?: readonly string[]

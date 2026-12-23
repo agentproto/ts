@@ -194,7 +194,8 @@ function segmentToRegex(segment: string): RegExp {
  * Resolve one glob pattern (already split into path segments, relative to
  * `baseDir`) to the absolute paths of every FILE it matches. Supports `**`
  * (zero or more path segments, so `"src/**"` matches every file anywhere
- * under `src/`, including `src/` itself) and `*` within a single segment —
+ * under `src/`, including `src/` itself) and `*` within a single segment,
+ * plus `..` to reach a sibling package (`"../../packages/ui/src/**"`) —
  * not full glob syntax (no brace expansion, no negation, no `?`). That
  * subset covers the documented default (`src/**`) and the common overrides
  * (`package.json`, `public/**`, `*.html`) without pulling in a glob
@@ -228,6 +229,9 @@ async function collectGlobFiles(baseDir: string, segments: readonly string[]): P
     }
     return results
   }
+  // `readdir` never lists `..`, so it has to be walked explicitly: an app in a
+  // monorepo names the workspace packages its bundle includes this way.
+  if (head === "..") return collectGlobFiles(dirname(baseDir), rest)
   const regex = segmentToRegex(head!)
   let entries: Dirent[]
   try {
