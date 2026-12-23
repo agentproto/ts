@@ -46,6 +46,9 @@ import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import { canonicalOperatorRef } from "../sessions/operator.js"
 import { delegateSigner } from "./delegation.js"
+import { createResponders } from "./responders/runtime.js"
+import { createDelegateFlow, createOwnerFlow } from "./responders/delegate-flow.js"
+import { validateResponders } from "./responders/steps.js"
 import { isRequesterOperator } from "./record-identity.js"
 import {
   classifyApproval,
@@ -98,6 +101,7 @@ import {
   UNDELIVERED_CHANNEL,
   CardTicketError,
   type DelegateCaller,
+  type DelegateVerdict,
   type AdapterStateEntry,
   type ApprovalChannel,
   type ApprovalDecision,
@@ -206,6 +210,8 @@ export interface ApprovalsEngineOptions {
    *  delegated and every `decideByDelegate` is refused `not_delegated`. The
    *  host wires it to the AIP-38 grant evaluation (`delegation.ts`). */
   resolveDelegation?: (operator: string, target: string) => DelegationGrant | undefined | Promise<DelegationGrant | undefined>
+  /** The operators holding a valid delegation over every one of some targets, with when it ends. Absent ⇒ no `delegate` step has a holder. */
+  delegationHolders?: (targets: readonly string[]) => Promise<Array<{ operator: string; until?: number }>>
   /** Do not arm the expiry timers of the records restored at boot: the host calls
    *  {@link ApprovalsEngine.armBootTimers} once every subscriber of the approval events is
    *  wired, so a record that lapsed while the daemon was down is not announced to nobody. */
@@ -222,6 +228,8 @@ export interface ApprovalsEngineOptions {
 /** A delegation that covers one request: `id` names it in the audit trail. */
 export interface DelegationGrant {
   id: string
+  /** When the grant ends (epoch ms), read again in the synchronous step that writes an answer. */
+  until?: number
 }
 
 export interface ApprovalCancelOptions {
@@ -369,7 +377,7 @@ export interface ApprovalsEngine {
    *  decision (an agent's or a human's) wins and the other is refused. An
    *  approve is signed `agent:<operator>` (`agent_confirm`); both outcomes
    *  are audited with `actorKind: "agent"`. */
-  decideByDelegate(id: string, caller: DelegateCaller, verdict: ApprovalDecision, reason?: string): Promise<ApprovalRecord>
+  decideByDelegate(id: string, caller: DelegateCaller, verdict: DelegateVerdict, reason?: string): Promise<ApprovalRecord>
   /** The delivery-routing policy `onUndelivered: "deny"`, applied by the REACH
    *  router: a pending approval whose channels never acknowledged past the
    *  delivery floor is refused. Not a human decision and never a signature:
@@ -468,6 +476,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
    *  expiry timer of the record is cleared in the same place. */
   const notifyWaiters = (record: ApprovalRecord): void => {
     clearExpiryTimer(record.id)
+    responders.clear(record.id)
     const list = waiters.get(record.id)
     if (!list) return
     waiters.delete(record.id)
@@ -574,6 +583,24 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   /** The enabled channels on which the owner can be recognised. */
   const ownerChannels = (): ApprovalChannel[] => enabledChannels.filter(c => opts.owner?.channels.includes(c) === true)
+
+  const defaultChannelList = (): ApprovalChannel[] => enabledChannels.filter(c => !(opts.explicitOnlyChannels ?? []).includes(c))
+  const stepContextOf = (record: ApprovalRecord) => ({
+    supervisorOperator: record.origin?.parentSessionId === undefined ? undefined : attestedOperatorOfSession(record.origin.parentSessionId),
+  })
+  const responders = createResponders({
+    liveGet,
+    commit: record => {
+      writeApprovalRecord(homeDir, record)
+      approvals.set(record.id, record)
+    },
+    announce: record => sessionEvents.emit({ type: "approval:responder", approvalId: record.id, step: record.responderStep?.index ?? 0, ts: new Date().toISOString() }),
+    contextOf: stepContextOf,
+    defaultChannels: defaultChannelList,
+    resolveDelegation: opts.resolveDelegation,
+    delegationHolders: opts.delegationHolders,
+    isDisposed: () => disposed,
+  })
 
   const openRequest = (
     input: ApprovalRequestInput,
@@ -683,7 +710,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...input.card,
     }) : undefined
 
-    const record: ApprovalRecord = {
+    let record: ApprovalRecord = {
       id,
       kind: input.kind,
       ...(input.target !== undefined ? { target: input.target } : {}),
@@ -716,6 +743,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(approverOperator !== undefined ? { approverOperator } : {}),
       ...intakeFields,
     }
+    // Responders: the rule's, or (a reopening) the delegate who said no, then the owner.
+    const steps = input.facts?.responders ?? (record.reopens && record.approverOperator ? [{ who: record.approverOperator }, { who: "owner" }] : undefined)
+    if (steps) record = responders.seed(record, validateResponders(steps, record.personal === true))
     // The disk write comes first: if it fails nothing is in memory and the caller gets no request.
     try {
       writePayload(homeDir, id, canonicalJson)
@@ -726,6 +756,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
     approvals.set(id, record)
     armExpiryTimer(record)
+    responders.watch(record)
     emit("approval:requested", record)
     return { record, reused: false }
   }
@@ -882,19 +913,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const config = resolveApprovalsGovernanceConfig(homeDir)
       let signaturePath: string | undefined
       if (record.decision?.decision === "approved") {
-        const result = await signArtifact(config, {
-          artifactPath: payloadRelativePath(record.id),
-          signer: "user:local",
-          signerKind: "user",
-          method: "click_through",
-          evidence: {
-            kind: "click_through",
-            ipAddress: evidence.ipAddress,
-            userAgent: evidence.userAgent,
-            signedUrlToken,
-          },
-        })
-        signaturePath = result.signaturePath
+        signaturePath = await signAsHuman(record, evidence, signedUrlToken)
       } else {
         await recordAuditEvent(config, {
           actorKind: "user",
@@ -905,13 +924,30 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
           payload: { approvalId: record.id, channel: record.decision?.channel },
         })
       }
-      const final = settledRecord(record, signaturePath)
+      let final = settledRecord(record, signaturePath)
+      // The owner outside the group (or at a later step) answers the request: recorded alone as a consent.
+      if (final.responders && signaturePath && record.decision && isOwnerDecision(record.decision.channel, record.decision.actorId)) {
+        const consent = { who: "owner", step: final.responderStep?.index ?? 0, channel: record.decision.channel, decidedAt: record.decision.decidedAt, signaturePath }
+        final = { ...final, consents: [...(final.consents ?? []), consent] }
+      }
       approvals.set(final.id, final)
       writeApprovalRecord(homeDir, final)
       emit("approval:decided", final)
       notifyWaiters(final)
       return final
     })
+
+  /** Sign a human's approval on the pinned payload (`click_through`); returns the signature path. */
+  const signAsHuman = async (record: ApprovalRecord, evidence: ApprovalDecideEvidence, signedUrlToken: string): Promise<string> =>
+    (
+      await signArtifact(resolveApprovalsGovernanceConfig(homeDir), {
+        artifactPath: payloadRelativePath(record.id),
+        signer: "user:local",
+        signerKind: "user",
+        method: "click_through",
+        evidence: { kind: "click_through", ipAddress: evidence.ipAddress, userAgent: evidence.userAgent, signedUrlToken },
+      })
+    ).signaturePath
 
   /** The one decide entry — see the interface doc. The trust boundary is
    *  the actor proof the surface checked before this ever runs (a route's
@@ -935,6 +971,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (needsTicket && !proof) throw new CardTicketError("missing", "this channel requires a decision ticket")
     if (!needsTicket && proof) throw new CardTicketError("mismatch", "this channel does not accept decision tickets")
     const signedUrlToken = proof ? takeCardTicket(id, proof.ticket) : randomBytes(16).toString("hex")
+    const pre = liveGet(id)
+    if (pre?.status === "pending" && pre.pendingResponders !== undefined && pre.channels.includes(channel)) {
+      // A group step: the owner, if a member, brings its own consent only.
+      const out = await ownerFlow(id, decision === "approve", isOwnerDecision(channel, evidence.actorId), channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
+      if (out) return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
+    }
     const record = decideCore(id, decision, channel, evidence.actorId)
     return finishDecide(record, evidence, signedUrlToken)
   }
@@ -971,57 +1013,66 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return before!.ticketHash
   }
 
+  /** Sign an agent's approval on the pinned payload as an ordinary approval (`agent_confirm`); returns the signature path. */
+  const signAsDelegate = async (
+    record: ApprovalRecord,
+    operator: string,
+    grant: DelegationGrant,
+    caller: DelegateCaller,
+    reason: string | undefined,
+  ): Promise<string> => {
+    const result = await signArtifact(resolveApprovalsGovernanceConfig(homeDir), {
+      artifactPath: payloadRelativePath(record.id),
+      signer: delegateSigner(operator),
+      signerKind: "agent",
+      method: "agent_confirm",
+      evidence: {
+        kind: "agent_confirm",
+        modelId: caller.modelId ?? "unknown",
+        promptContextHash: record.payloadHash,
+        ...(reason ? { reasoningSummary: reason } : {}),
+        authorizedByPolicy: `approvals.grants:${grant.id}`,
+      },
+      metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
+    })
+    return result.signaturePath
+  }
+
+  const delegateFlow = createDelegateFlow({ liveGet, responders, contextOf: stepContextOf, defaultChannels: defaultChannelList, signConsent: signAsDelegate })
+  const ownerFlow = createOwnerFlow({ liveGet, responders, contextOf: stepContextOf, defaultChannels: defaultChannelList })
+
+  /** A decision reached by consents: announce it like any other. */
+  const announceDecided = (record: ApprovalRecord): ApprovalRecord => {
+    emit("approval:decided", record)
+    notifyWaiters(record)
+    return record
+  }
+
   const decideByDelegate = async (
     id: string,
     caller: DelegateCaller,
-    verdict: ApprovalDecision,
+    verdict: DelegateVerdict,
     reason?: string,
   ): Promise<ApprovalRecord> => {
-    const first = liveGet(id)
-    if (!first) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    const operator = caller.operator === undefined ? undefined : canonicalOperatorRef(caller.operator)
-    const target = first.target ?? targetOfKind(first.kind)
-    const grant =
-      operator === undefined || target === undefined || opts.resolveDelegation === undefined
-        ? undefined
-        : await opts.resolveDelegation(operator, target)
-    // From here to the write: no await, so two deciders can never both pass.
-    const existing = liveGet(id)
-    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    if (existing.status !== "pending") {
-      throw new ApprovalDelegateError("not_pending", `approval ${id} is "${existing.status}", not pending`)
-    }
-    if (existing.personal) {
-      throw new ApprovalDelegateError("personal_only", `approval ${id} is for the owner in person`)
-    }
-    if (existing.approver !== "agent" && existing.approver !== "any") {
-      throw new ApprovalDelegateError("human_only", `approval ${id} is for a human to decide`)
-    }
-    // Never the requester itself, nor a session of the requester's operator
-    // (a relay gives the successor a new id and the same operator), whether or
-    // not the request names an approver operator.
-    const selfApproval =
-      (caller.sessionId !== undefined && caller.sessionId === existing.originSessionId) ||
-      isRequesterOperator(existing, operator)
-    if (operator === undefined || grant === undefined || selfApproval || (existing.approverOperator !== undefined &&
-      (operator !== existing.approverOperator || !caller.sessionId))) {
-      throw new ApprovalDelegateError("not_delegated", `this caller holds no delegation to decide approval ${id}`)
-    }
     const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
-    const record: ApprovalRecord = {
-      ...existing,
-      status: verdict === "approve" ? "approved" : "denied",
-      decision: {
-        decision: verdict === "approve" ? "approved" : "denied",
-        channel: DELEGATE_CHANNEL,
-        decidedAt: new Date().toISOString(),
-        by: `delegated:${operator}`,
-        ...(cleanReason ? { reason: cleanReason } : {}),
-      },
+    // The flow reads, plans and writes with no `await` between the last read and the write.
+    const out = await delegateFlow(id, caller, verdict, cleanReason)
+    if (out.kind === "decided") return finishDelegateDecide(out.record, out.operator, out.grant, caller, cleanReason)
+    if (out.kind === "declined") {
+      // The request is not cancelled: it is still pending, with its next responder.
+      return guardFinish(id, async () => {
+        await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+          actorKind: "agent",
+          actorId: delegateSigner(out.operator).slice("agent:".length),
+          entityType: "approval",
+          entityId: payloadRelativePath(id),
+          action: "approval.declined",
+          payload: { approvalId: id, operator: out.operator, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}), ...(cleanReason ? { reason: cleanReason } : {}) },
+        })
+        return settledRecord(out.record)
+      })
     }
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return finishDelegateDecide(record, operator, grant, caller, cleanReason)
+    return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
   }
 
   /** After the synchronous transition: sign (approve) or audit (deny) as the agent, then announce. */
@@ -1037,21 +1088,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const signer = delegateSigner(operator)
       let signaturePath: string | undefined
       if (record.decision?.decision === "approved") {
-        const result = await signArtifact(config, {
-          artifactPath: payloadRelativePath(record.id),
-          signer,
-          signerKind: "agent",
-          method: "agent_confirm",
-          evidence: {
-            kind: "agent_confirm",
-            modelId: caller.modelId ?? "unknown",
-            promptContextHash: record.payloadHash,
-            ...(reason ? { reasoningSummary: reason } : {}),
-            authorizedByPolicy: `approvals.grants:${grant.id}`,
-          },
-          metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
-        })
-        signaturePath = result.signaturePath
+        signaturePath = await signAsDelegate(record, operator, grant, caller, reason)
       } else {
         await recordAuditEvent(config, {
           actorKind: "agent",
@@ -1346,7 +1383,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const armBootTimers = (): void => {
     if (bootArmed) return
     bootArmed = true
-    for (const record of approvals.values()) armExpiryTimer(record)
+    for (const record of approvals.values()) {
+      armExpiryTimer(record)
+      responders.watch(record)
+    }
   }
 
   const engine: ApprovalsEngine = {
@@ -1398,6 +1438,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     recordDelegatedAnswer,
     dispose(): void {
       disposed = true
+      responders.clearAll()
       for (const timer of expiryTimers.values()) clearTimeout(timer)
       expiryTimers.clear()
       waiters.clear()

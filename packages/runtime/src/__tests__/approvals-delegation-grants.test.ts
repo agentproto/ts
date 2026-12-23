@@ -41,8 +41,8 @@ describe("the principal is the launch operator", () => {
 
 describe("grant matching", () => {
   it("a grant on the right target admits, exact or by prefix", () => {
-    expect(decide([grant({}, "app:crm/send")])).toEqual({ id: "grants[0]" })
-    expect(decide([grant()])).toEqual({ id: "grants[0]" })
+    expect(decide([grant({}, "app:crm/send")])).toMatchObject({ id: "grants[0]", until: expect.any(Number) })
+    expect(decide([grant()])).toMatchObject({ id: "grants[0]", until: expect.any(Number) })
   })
 
   it("another target is not delegated", () => {
@@ -85,7 +85,7 @@ describe("grant matching", () => {
   })
 
   it("the id names the grant that decided", () => {
-    expect(decide([grant({ principal: "operator://other" }), grant()])).toEqual({ id: "grants[1]" })
+    expect(decide([grant({ principal: "operator://other" }), grant()])).toMatchObject({ id: "grants[1]", until: expect.any(Number) })
   })
 })
 
@@ -128,7 +128,7 @@ describe("where the grants are read", () => {
   it("the daemon resolver reads approvals.grants fresh on every call", async () => {
     let grants: Grant[] = [grant({ granted_at: new Date().toISOString() })]
     const resolve = configDelegationResolver(async () => ({ approvals: { grants } }) as never)
-    expect(await resolve(OPERATOR, TARGET)).toEqual({ id: "grants[0]" })
+    expect(await resolve(OPERATOR, TARGET)).toMatchObject({ id: "grants[0]", until: expect.any(Number) })
     grants = [grant({ granted_at: new Date().toISOString(), revoked: true })]
     expect(await resolve(OPERATOR, TARGET)).toBeUndefined()
     const none = configDelegationResolver(async () => ({}) as never)

@@ -319,6 +319,8 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
    *  for the attempt under the `delegate` adapter id. A message no delegate
    *  received is `undelivered(no-delegate)` — never a channel fallback. */
   async function deliverToDelegates(record: ApprovalRecord, dedupeKey: string, trigger: ReachReceiptEntry["trigger"]): Promise<void> {
+    // One delivery per step: the next responder is announced, the previous one is not asked again.
+    if (record.responderStep) dedupeKey = `${dedupeKey}#${record.responderStep.index}`
     if (delegateDelivered(record.id, dedupeKey)) return
     let reached: string[] = []
     if (opts.deliverToDelegates) {
@@ -367,6 +369,11 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         // The delegates it may reach are the only delivery: never a channel send.
         await deliverToDelegates(record, message.dedupeKey, "route")
         return
+      }
+      if (record.pendingResponders?.some(member => member !== "owner")) {
+        // A group step: the member operators are asked through their sessions, the owner through the channels.
+        await deliverToDelegates(record, message.dedupeKey, "route")
+        if (!record.pendingResponders.includes("owner")) return
       }
       if (delivery.approver === "any") {
         // Both deliveries go out; the engine's synchronous transition makes
@@ -519,7 +526,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     start() {
       if (unsubscribe) return
       unsubscribe = opts.events.onAny(ev => {
-        if (ev.type === "approval:requested") routeApproval(ev.approvalId).catch(report)
+        if (ev.type === "approval:requested" || ev.type === "approval:responder") routeApproval(ev.approvalId).catch(report)
         else if (ev.type === "approval:decided") close(ev.approvalId, ev.decision).catch(report)
         else if (ev.type === "session:permission-request") routePermission(ev.permissionId).catch(report)
         else if (ev.type === "approval:expired") close(ev.approvalId, "expired").catch(report)

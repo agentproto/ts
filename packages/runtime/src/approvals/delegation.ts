@@ -83,6 +83,12 @@ function qualifying(grants: readonly Grant[]): Array<{ grant: Grant; index: numb
   return out
 }
 
+/** When a grant ends (`granted_at` + `ttl_seconds`), in epoch ms; `undefined` when it cannot be read. */
+function grantEnd(grant: Grant): number | undefined {
+  const at = grant.granted_at === undefined ? Number.NaN : Date.parse(grant.granted_at)
+  return Number.isFinite(at) && typeof grant.ttl_seconds === "number" ? at + grant.ttl_seconds * 1000 : undefined
+}
+
 /**
  * The delegation that lets `operator` decide a request about `target`, or
  * `undefined`. Pure: the grants are passed in; `now` is for tests.
@@ -104,7 +110,9 @@ export function evaluateDelegation(
     )
     if (decision.decision !== "allow" || decision.via !== "grant" || decision.inputIndex === undefined) return undefined
     const hit = usable[decision.inputIndex]
-    return hit === undefined ? undefined : { id: `grants[${hit.index}]` }
+    if (hit === undefined) return undefined
+    const end = grantEnd(hit.grant)
+    return { id: `grants[${hit.index}]`, ...(end !== undefined ? { until: end } : {}) }
   } catch (err) {
     if (err instanceof PolicyGrantError) return undefined
     throw err
@@ -123,4 +131,32 @@ export function delegateSigner(operator: string): string {
   const readable = canonical.replace(/^operator:/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
   const hash = createHash("sha256").update(canonical).digest("hex").slice(0, 8)
   return `agent:${readable === "" ? "agent" : readable}-${hash}`
+}
+
+/**
+ * Every operator holding, right now, a valid delegation that covers ALL of `targets` (the request's
+ * target and each of its subjects), with the instant its power ends (the earliest end among the grants
+ * that cover them). An empty list means a `delegate` step has lost its power.
+ */
+export function evaluateDelegationHolders(
+  grants: readonly Grant[],
+  targets: readonly string[],
+  now?: number | Date,
+): Array<{ operator: string; until?: number }> {
+  const operators = new Set<string>()
+  for (const { grant } of qualifying(grants)) {
+    const principal = grant.principal
+    if (typeof principal === "string" && principal.startsWith(OPERATOR_PRINCIPAL_PREFIX)) {
+      const ref = canonicalOperatorRef(`operator:${principal.slice(OPERATOR_PRINCIPAL_PREFIX.length)}`)
+      if (ref !== undefined) operators.add(ref)
+    }
+  }
+  const out: Array<{ operator: string; until?: number }> = []
+  for (const operator of operators) {
+    const found = targets.map(t => evaluateDelegation(grants, operator, t, now))
+    if (found.length === 0 || found.some(g => g === undefined)) continue
+    const ends = found.map(g => g?.until).filter((u): u is number => u !== undefined)
+    out.push({ operator, ...(ends.length > 0 ? { until: Math.min(...ends) } : {}) })
+  }
+  return out
 }

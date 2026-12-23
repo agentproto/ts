@@ -418,7 +418,7 @@ import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
-import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
+import { configDelegationHolders, configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
@@ -4170,7 +4170,7 @@ export async function createGateway(
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
-    ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
+    ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
   // An approval a session requested and a human has not decided yet:

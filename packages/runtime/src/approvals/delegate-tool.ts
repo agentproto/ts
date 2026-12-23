@@ -15,7 +15,7 @@ import { z } from "zod"
 import { attestedOperatorOf } from "../sessions/attested-identity.js"
 import { countDelegateRefusal } from "./delegate-refusals.js"
 import type { ApprovalsEngine } from "./engine.js"
-export { configDelegationResolver } from "./delegation-config.js"
+export { configDelegationHolders, configDelegationResolver } from "./delegation-config.js"
 import { ApprovalDelegateError, ApprovalError, type DelegateCaller } from "./types.js"
 
 export const DELEGATED_DECIDE_TOOL = "approval_decide_delegated"
@@ -61,10 +61,11 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
       "`approval:decide` grant that covers the request's target, and the request is still pending. " +
       "An approve is signed as `agent:<operator>`; the answer is never mistaken for a human decision. " +
       "Your session token must prove who you are, and you can never decide a request your own session, or a session of your own operator, opened. " +
+      "Answer `decline` when in doubt: the same request moves to the next responder and stays pending. Only the responder whose turn it is may answer. " +
       "Refusals carry a stable code: `not_delegated`, `human_only`, `not_pending`, `personal_only` (a request for the owner in person).",
     {
       id: z.string().min(1).describe("The approval id."),
-      verdict: z.enum(["approve", "deny"]),
+      verdict: z.enum(["approve", "deny", "decline"]).describe("`decline` = you do not know: the request is not cancelled, it moves to the next responder."),
       reason: z.string().max(500).optional().describe("Why, recorded with the decision."),
     },
     async input => {

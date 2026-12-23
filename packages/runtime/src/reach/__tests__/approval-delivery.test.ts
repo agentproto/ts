@@ -557,3 +557,45 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
     expect(await host.deliverToDelegates(record)).toEqual([])
   })
 })
+
+describe("createApprovalDeliveryHost: only the current responder is announced", () => {
+  const live = (id: string, operator: string) => ({ id, kind: "agent-cli", status: "running", alive: true, operator })
+  const sent: string[] = []
+  const host = () =>
+    createApprovalDeliveryHost({
+      sessions: {
+        list: () => [live("sess_a", "operator:editor"), live("sess_b", "operator:lead"), live("sess_c", "operator:other")],
+        sendMessage: async message => {
+          sent.push(message.to)
+          return {}
+        },
+      },
+      resolveDelegation: async () => ({ id: "g" }),
+    })
+  const record = (over: Partial<ApprovalRecord>): ApprovalRecord =>
+    ({ id: "apr_1", kind: "action:demo:send", title: "t", preview: {}, payloadHash: "h", status: "pending", requestedBy: { operator: true }, channels: [], requestedAt: new Date().toISOString(), target: "action:demo:send", subjects: ["action:demo:other"], ...over }) as ApprovalRecord
+
+  it("a named operator step reaches that operator only", async () => {
+    sent.length = 0
+    expect(await host().deliverToDelegates(record({ approver: "agent", pendingResponder: "operator://editor", approverOperator: "operator:editor" }))).toEqual(["sess_a"])
+  })
+
+  it("a group step reaches the members that have not consented, never the owner step or a member who did", async () => {
+    sent.length = 0
+    expect(await host().deliverToDelegates(record({ approver: "human", pendingResponders: ["owner", "operator://lead"] }))).toEqual(["sess_b"])
+  })
+
+  it("a step of the owner reaches no session", async () => {
+    sent.length = 0
+    expect(await host().deliverToDelegates(record({ approver: "human", pendingResponder: "owner" }))).toEqual([])
+  })
+
+  it("a delegate step reaches every delegate whose delegation covers the target and each subject", async () => {
+    sent.length = 0
+    const covers = createApprovalDeliveryHost({
+      sessions: { list: () => [live("sess_a", "operator:editor"), live("sess_c", "operator:other")], sendMessage: async m => (sent.push(m.to), {}) },
+      resolveDelegation: async (operator, target) => (operator === "operator:editor" || target === "action:demo:send" ? { id: "g" } : undefined),
+    })
+    expect(await covers.deliverToDelegates(record({ approver: "agent", pendingResponder: "delegate" }))).toEqual(["sess_a"])
+  })
+})

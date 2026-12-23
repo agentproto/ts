@@ -32,6 +32,8 @@
 
 import type { DelegationGrant, ApprovalsEngine } from "../approvals/engine.js"
 import { isRequesterOperator } from "../approvals/record-identity.js"
+import { announceTargets } from "../approvals/responders/steps.js"
+import { targetsOfRecord } from "../approvals/responders/runtime.js"
 import { delegateCallerOfSession, configDelegationResolver } from "../approvals/delegate-tool.js"
 import type { ApprovalApprover, ApprovalRecord } from "../approvals/types.js"
 import { loadConfig, type AgentprotoConfig } from "../config/config.js"
@@ -134,7 +136,7 @@ function delegateText(record: ApprovalRecord, target: string): string {
     `[Approval to decide as a delegate agent] ${record.title}`,
     `Id: ${record.id}`,
     `Target: ${target}`,
-    `Decide it with approval_decide_delegated (id, verdict approve or deny).`,
+    `Decide it with approval_decide_delegated (id, verdict approve, deny, or decline when in doubt).`,
   ].join("\n")
 }
 
@@ -159,11 +161,13 @@ export function createApprovalDeliveryHost(opts: CreateApprovalDeliveryHostOptio
       return resolveApprovalDelivery(routing, record)
     },
     async deliverToDelegates(record: ApprovalRecord): Promise<string[]> {
-      const approver = record.approver ?? "human"
-      if (approver !== "agent" && approver !== "any") return []
+      // Only the current responder is announced: the designated operator, the pending group members, or any delegate.
+      const current = announceTargets(record)
+      if (!current.anyDelegate && current.operators.length === 0) return []
       if (!opts.resolveDelegation) return []
       const target = record.target ?? targetOfKind(record.kind)
       if (target === undefined) return []
+      const covered = targetsOfRecord(record)
       const reached: string[] = []
       for (const desc of opts.sessions.list()) {
         if (desc.alive !== true) continue
@@ -172,11 +176,12 @@ export function createApprovalDeliveryHost(opts: CreateApprovalDeliveryHostOptio
         const caller = delegateCallerOfSession(desc.id, desc)
         if (caller?.operator === undefined) continue
         if (isRequesterOperator(record, caller.operator)) continue
-        if (record.approverOperator !== undefined &&
-          caller.operator !== record.approverOperator) continue
+        if (!current.anyDelegate && !current.operators.includes(caller.operator)) continue
         let grant: DelegationGrant | undefined
         try {
-          grant = await opts.resolveDelegation(caller.operator, target)
+          // The delegation must cover the target and every subject, as the answer will require.
+          const found = await Promise.all(covered.map(t => opts.resolveDelegation!(caller.operator!, t)))
+          grant = found.every(g => g !== undefined) ? found[0] : undefined
         } catch (err) {
           opts.onError?.(`reach: ${line(err)}`)
           continue
