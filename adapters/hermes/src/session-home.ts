@@ -199,6 +199,24 @@ function closingQuote(text: string, quote: string): number {
   return -1
 }
 
+/**
+ * Where hermes 1.x keeps the Python and tools it installed, named explicitly.
+ *
+ * Left alone it uses `$HERMES_HOME/tools`, and it fingerprints its shared
+ * package environment (under `installs`) with that path as written. Through a
+ * session's own link the path differs for every home, so each new session, and
+ * then the operator's own hermes, found the install outdated and finished "an
+ * interrupted update" again before answering: minutes, over the network.
+ *
+ * `facts.json` is hermes' record of that store: without it (0.x, or an install
+ * that keeps its tools elsewhere) there is nothing to name.
+ */
+function toolStoreEnv(ctx: AgentCliStateHomeContext): Record<string, string> {
+  const store = join(ctx.realHome, "tools")
+  if (ctx.env.HERMES_RUNTIME_DIR || !existsSync(join(store, "facts.json"))) return {}
+  return { HERMES_RUNTIME_DIR: realpathSync(store) }
+}
+
 /** Lines of a dotenv file, without the assignments of `drop`. A quoted value
  *  may span lines: they are kept or dropped with their name. */
 export function filterDotenv(source: string, drop: ReadonlySet<string>): string {
@@ -272,7 +290,7 @@ async function refreshSystemPrompt(ctx: AgentCliStateHomeContext): Promise<boole
     execFile(
       "hermes",
       ["sessions", "refresh-prompts"],
-      { env: { ...ctx.env, HERMES_HOME: ctx.dir, HERMES_SAFE_MODE: "1" }, timeout: 30_000, windowsHide: true },
+      { env: { ...ctx.env, ...toolStoreEnv(ctx), HERMES_HOME: ctx.dir, HERMES_SAFE_MODE: "1" }, timeout: 30_000, windowsHide: true },
       err => resolve(!err),
     )
   })
@@ -351,7 +369,7 @@ export async function prepareHermesSessionHome(
   }
   const marker: HomeMarker = { version: 1, systemPrompt }
   replaceFile(join(dir, HERMES_SESSION_HOME_MARKER), JSON.stringify(marker) + "\n")
-  return { env: { HERMES_GATEWAY_LOCK_DIR: locks }, readPaths }
+  return { env: { HERMES_GATEWAY_LOCK_DIR: locks, ...toolStoreEnv(ctx) }, readPaths }
 }
 
 /** Unlink first: a link left in a reused home must never be written through. */
