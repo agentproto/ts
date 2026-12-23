@@ -223,7 +223,7 @@ describe("finished tree boards", () => {
     const id = mk(h, { title: "t", boardId: board })
     h.sessions.push(
       session("root1", { endedReason: "operator-completed", endedAt: new Date(T0).toISOString() }),
-      session("kid", { parentSessionId: "root1", endedReason: "completed", resumable: false, endedAt: new Date(T0).toISOString() }),
+      session("kid", { parentSessionId: "root1", endedReason: "operator-completed", resumable: false, endedAt: new Date(T0).toISOString() }),
     )
     at(4)
     await sweep(h)
