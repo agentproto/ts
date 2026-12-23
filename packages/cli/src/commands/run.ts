@@ -19,6 +19,7 @@ import {
 import { formatToolCall, formatToolResult } from "@agentproto/runtime"
 import { resolveAdapter } from "../registry/resolve.js"
 import { readStdinIfPiped } from "../util/stdin.js"
+import { resolveEffortOption } from "./_effort-option.js"
 import {
   buildRetryInstruction,
   buildSchemaInstruction,
@@ -168,7 +169,13 @@ export async function runRun(args: readonly string[]): Promise<number> {
   // trips composeSpawn's "no declared options" early-return.
   const options: Record<string, string> = {}
   if (values.model) options.model = values.model
-  if (values.effort) options.effort = values.effort
+  if (values.effort) {
+    const mapped = resolveEffortOption(
+      (adapter.handle.options ?? []).map(o => o.id),
+      values.effort
+    )
+    if (mapped) options[mapped.id] = mapped.value
+  }
   const config =
     Object.keys(options).length > 0 ? { options } : undefined
 

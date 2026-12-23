@@ -36,6 +36,7 @@
 
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
+import { resolveEffortOption } from "./_effort-option.js"
 import { hostname, userInfo } from "node:os"
 import { resolve as resolvePath } from "node:path"
 import { promises as fs } from "node:fs"
@@ -609,7 +610,15 @@ export async function runServe(args: readonly string[]): Promise<number> {
             ...options,
           }
           if (model) optionOverrides.model = model
-          if (effort) optionOverrides.effort = effort
+          if (effort) {
+            // Harnesses name the effort axis differently (codex declares
+            // `reasoning_effort`); an undeclared id fails composeSpawn.
+            const mapped = resolveEffortOption(
+              (adapter.handle.options ?? []).map(o => o.id),
+              effort
+            )
+            if (mapped) optionOverrides[mapped.id] = mapped.value
+          }
           // composeSpawn validates `mode` against the manifest's declared
           // `modes` and throws RuntimeConfigError on an unknown id — for an
           // adapter with no `modes` at all (hermes) that means ANY `mode`
