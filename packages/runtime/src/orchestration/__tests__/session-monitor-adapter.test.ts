@@ -320,6 +320,73 @@ describe("session_monitor wait adapter", () => {
     })
   })
 
+  describe("which bus event settles the job", () => {
+    const awaitingEvent = (): void => bus.emit({ type: "session:awaiting-input", sessionId: "w", ts: NOW } as never)
+
+    it("awaiting-input waits for the awaiting-input event, not for a turn end that also left the session waiting", async () => {
+      const adapter = setup([running("chief"), running("w")])
+      const job = fakeJob("chief")
+      await adapter.subscribe({ sessionIds: ["w"], event: "awaiting-input" }, job)
+      turnEnd("w", { awaitingInput: true })
+      await handle!.flush()
+      expect(job.settled).toHaveLength(0)
+      expect(store.list()).toHaveLength(1)
+      expect(sent).toHaveLength(0)
+      awaitingEvent()
+      expect(job.settled).toHaveLength(1)
+      expect(parse(job.settled[0]).body).toMatchObject({ event: "awaiting-input" })
+      turnEnd("w", { awaitingInput: true })
+      expect(job.settled).toHaveLength(1)
+      expect(store.list()).toHaveLength(0)
+    })
+
+    it("turn-end settles once on whichever of the two events comes first, with that event's type", async () => {
+      const first = setup([running("chief"), running("w")])
+      const a = fakeJob("chief")
+      await first.subscribe({ sessionIds: ["w"], event: "turn-end" }, a)
+      turnEnd("w", { awaitingInput: true })
+      awaitingEvent()
+      expect(a.settled).toHaveLength(1)
+      expect(parse(a.settled[0]).body).toMatchObject({ event: "turn-end", awaitingInput: false })
+      handle!.dispose()
+
+      const second = setup([running("chief"), running("w", { awaitingInput: false })])
+      const b = fakeJob("chief")
+      await second.subscribe({ sessionIds: ["w"], event: "turn-end" }, b)
+      awaitingEvent()
+      turnEnd("w", { awaitingInput: true })
+      expect(b.settled).toHaveLength(1)
+      expect(parse(b.settled[0]).body).toMatchObject({ event: "awaiting-input" })
+    })
+  })
+
+  it("never collapses a one-shot digest into a standing follow's batch, nor makes it wait for that window", async () => {
+    vi.useFakeTimers()
+    setup([running("chief"), running("w")])
+    store.upsert({ follower: "chief", selector: { sessionIds: ["w"] }, batchMs: 15_000, excludeFollowerChildren: false, untilExit: false })
+    store.upsert({ key: "monitor:any:w:job_gone", follower: "chief", selector: { sessionIds: ["w"] }, batchMs: 0, excludeFollowerChildren: false, once: true })
+    turnEnd("w")
+    await vi.advanceTimersByTimeAsync(1)
+    // The one-shot digest went out on its own window.
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    // The standing follow's digest came later and was not replaced by, nor merged into, the first.
+    expect(sent).toHaveLength(2)
+  })
+
+  it("unsubscribe called before subscribe's promise settles still removes everything it armed", async () => {
+    const adapter = setup([running("chief"), running("w")])
+    const job = fakeJob("chief")
+    const subscribing = adapter.subscribe({ sessionIds: ["w"] }, job)
+    const unsubscribing = adapter.unsubscribe(job)
+    expect(store.list()).toHaveLength(0)
+    await Promise.all([subscribing, unsubscribing])
+    turnEnd("w")
+    await handle!.flush()
+    expect(job.settled).toHaveLength(0)
+    expect(sent).toHaveLength(0)
+  })
+
   it("keeps watching a session that is restarted (retargeted)", async () => {
     const adapter = setup([running("chief"), running("w"), running("w2")])
     const job = fakeJob("chief")

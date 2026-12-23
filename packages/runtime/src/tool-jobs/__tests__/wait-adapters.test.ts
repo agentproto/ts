@@ -565,6 +565,21 @@ describe("canDetach", () => {
     })
   })
 
+  it("false keeps the request abort wired: a client abort stops the blocking handler", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const f = fakeAdapter({ canDetach: () => false })
+    const h = await harness({ adapter: f.adapter, mode: { mode: "auto", afterMs: 1000 } })
+    const ctl = new AbortController()
+    const pending = h.client.callTool({ name: "wait_tool", arguments: {} }, undefined, { signal: ctl.signal })
+    pending.catch(() => undefined)
+    await h.started.promise
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(h.signals.wait_tool?.aborted).toBe(false)
+    ctl.abort()
+    await vi.waitFor(() => expect(h.signals.wait_tool?.aborted).toBe(true))
+    expect(f.subscribed).toHaveLength(0)
+  })
+
   it("true converts as before, and is asked with the args and the caller", async () => {
     const seen: unknown[] = []
     const f = fakeAdapter({

@@ -1128,14 +1128,14 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     }
   }
 
-  const batchKey = (followerId: string, urgency: FollowUrgency): string => `${followerId}\u0000${urgency}`
+  // A one-shot follow has its own batch: it never collapses with, nor waits for the window of, a standing follow.
+  const batchKey = (followerId: string, urgency: FollowUrgency, once = false): string => `${followerId}\u0000${urgency}${once ? "\u0000once" : ""}`
 
   /** Ids of followed sessions seen ending (exited/crashed events). */
   const endedSessions = new Set<string>()
 
   function hasEnded(id: string): boolean {
-    // A superseded session (restart / continue-fresh) lives on in its
-    // successor: the follow is retargeted, not finished.
+    // A superseded session (restart / continue-fresh) lives on in its successor: retargeted, not finished.
     if (registry.get(id)?.continuedTo) return false
     if (endedSessions.has(id)) return true
     const status = registry.get(id)?.status
@@ -1371,7 +1371,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   }
 
   function enqueue(followerId: string, follow: SessionFollow, entry: BatchEntry): void {
-    const key = batchKey(followerId, follow.urgency)
+    const key = batchKey(followerId, follow.urgency, follow.once === true)
     let batch = batches.get(key)
     if (!batch) {
       batch = { followerId, entries: [], followIds: new Set(), urgency: follow.urgency, timer: undefined }
@@ -1413,8 +1413,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       const desc = registry.get(signal.sessionId)
       // Resolve the source's declared urgency ONCE, at event time. Only a
       // non-crashed exit can be an informational success.
-      const sourceFyi =
-        signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
+      const sourceFyi = signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
       if (signal.event === "exited" || signal.event === "crashed") endedSessions.add(signal.sessionId)
       const claimed = new Set<string>()
       // next-turn follows first: an active follow claims the event from a passive one (no double delivery).
@@ -1454,7 +1453,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         if (!allowPrDelivery(prSent, signal, follow, registry, opts.sentinels)) continue
         if (follow.once) {
           // Removed before any delivery; an open job takes the event (no digest), else the digest goes out.
-          if (!store.consumeOnce(follow.id) || fireOnceFollow(follow.id, ev)) continue
+          const verdict = fireOnceFollow(follow.id, ev)
+          if (verdict === "skip" || !store.consumeOnce(follow.id) || verdict === "claimed") continue
         } else claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
           sessionId: signal.sessionId,

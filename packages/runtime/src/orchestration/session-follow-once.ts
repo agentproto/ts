@@ -15,8 +15,15 @@
 
 import type { SessionEvent } from "../sessions/event-bus.js"
 
-/** Returns true when an open job took the event (no digest), false when none did. */
-export type OnceFollowClaim = (ev: SessionEvent) => boolean
+/**
+ * What a claim answers when its one-shot follow matched `ev`:
+ * - `skip`: the job waits for another event kind; the follow stays armed.
+ * - `claimed`: the job took the event; the follow is consumed and no digest is sent.
+ * - `digest`: the job cannot be told (its caller was superseded); the follow is consumed
+ *   and the ordinary digest goes to the follower the follow now names.
+ */
+export type OnceFollowVerdict = "skip" | "claimed" | "digest"
+export type OnceFollowClaim = (ev: SessionEvent) => OnceFollowVerdict
 
 const claims = new Map<string, OnceFollowClaim>()
 
@@ -34,18 +41,20 @@ export function hasOnceFollowClaim(followId: string): boolean {
 }
 
 /**
- * The follow `followId` fired on `ev` (already removed from the store). True
- * when an open job took the event and the digest must not be sent. The claim
- * is used up either way.
+ * The follow `followId` matched `ev`. Without a claim (no job holds it: the
+ * daemon restarted) the answer is `digest`. The claim is used up unless it
+ * answers `skip`.
  */
-export function fireOnceFollow(followId: string, ev: SessionEvent): boolean {
+export function fireOnceFollow(followId: string, ev: SessionEvent): OnceFollowVerdict {
   const claim = claims.get(followId)
-  if (!claim) return false
-  claims.delete(followId)
+  if (!claim) return "digest"
   try {
-    return claim(ev)
+    const verdict = claim(ev)
+    if (verdict !== "skip") claims.delete(followId)
+    return verdict
   } catch (err) {
+    claims.delete(followId)
     console.warn(`[session-follow] one-shot claim ${followId} failed: ${err instanceof Error ? err.message : String(err)}`)
-    return false
+    return "digest"
   }
 }

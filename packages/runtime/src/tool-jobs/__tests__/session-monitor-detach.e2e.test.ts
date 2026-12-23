@@ -17,6 +17,7 @@ import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { createEventRing } from "../../event-ring.js"
 import { createSessionFollowStore } from "../../orchestration/session-follow-store.js"
 import { wireSessionFollow } from "../../orchestration/session-follow.js"
+import { wireRetirementCleanup } from "../../automation/retirement-cleanup.js"
 import { registerOrchestrationTools } from "../../orchestration/orchestration-tools.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
@@ -56,7 +57,7 @@ function scriptedAgent(sessionId: string) {
   }
 }
 
-describe("session_monitor detach end to end", () => {
+describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
   let tmp: string
   let jobsDir: string
 
@@ -93,6 +94,14 @@ describe("session_monitor detach end to end", () => {
       parentSessionId: chief.id,
     })
 
+    // The daemon's wiring: a superseded session's follows follow its successor.
+    const offRetire = wireRetirementCleanup({
+      registry: sessions,
+      followStore,
+      sentinelStore: { list: () => [] } as never,
+      cancelSentinel: async () => undefined,
+      log: () => {},
+    })
     const jobs = createToolJobRegistry({ dir: jobsDir })
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
@@ -123,11 +132,17 @@ describe("session_monitor detach end to end", () => {
       await sessions.enqueuePrompt(id, "work", {})
       await vi.waitFor(() => expect(sessions.get(id)?.busy).toBe(true))
     }
+    const spawnScripted = (id: string, extra: Record<string, unknown> = {}) => {
+      const agent = scriptedAgent(id)
+      const desc = sessions.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: agent.session, adapterSlug: "claude-code", ...extra })
+      return { agent, desc }
+    }
     const dispose = (): void => {
+      offRetire()
       follow.dispose()
       sessions.shutdown()
     }
-    return { bus, sessions, followStore, follow, caller, child, chief, kid, jobs, reports, client, monitor, watchers, startTurn, dispose }
+    return { spawnScripted, bus, sessions, followStore, follow, caller, child, chief, kid, jobs, reports, client, monitor, watchers, startTurn, dispose }
   }
 
   it("detaches, then a child's turn end settles the job once and sends no digest", async () => {
@@ -206,5 +221,79 @@ describe("session_monitor detach end to end", () => {
     expect(existsSync(jobsDir) ? readdirSync(jobsDir) : []).toEqual([])
     expect(t.watchers(t.kid.id)).toBe(0)
     t.dispose()
+  })
+
+  describe("a restart of the watched session (successor spawned first, then the old row is killed)", () => {
+    it("a turn-end monitor survives it and settles on the successor's turn end", async () => {
+      const t = await setup()
+      await t.startTurn(t.kid.id)
+      const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
+      const next = t.spawnScripted("acp-child-2", { parentSessionId: t.chief.id, resumedFrom: t.kid.id })
+      expect(t.sessions.get(t.kid.id)?.continuedTo).toBe(next.desc.id)
+      t.sessions.kill(t.kid.id, "SIGTERM", "restarted")
+      await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
+      await t.follow.flush()
+      expect(t.jobs.get(String(detached.jobId))?.status).toBe("running")
+      expect(t.followStore.list()).toHaveLength(1)
+      expect(t.followStore.list()[0]!.selector.sessionIds).toEqual([next.desc.id])
+
+      await t.startTurn(next.desc.id)
+      next.agent.finishTurn()
+      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ sessionId: next.desc.id, event: "turn-end" })
+      expect(t.caller.messages).toHaveLength(0)
+      t.dispose()
+    })
+
+    it("an exit monitor settles once, on the successor's exit and not on the restart's kill", async () => {
+      const t = await setup()
+      await t.startTurn(t.kid.id)
+      const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "exited" }))
+      const next = t.spawnScripted("acp-child-2", { parentSessionId: t.chief.id, resumedFrom: t.kid.id })
+      t.sessions.kill(t.kid.id, "SIGTERM", "restarted")
+      await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
+      await t.follow.flush()
+      expect(t.jobs.get(String(detached.jobId))?.status).toBe("running")
+
+      t.sessions.kill(next.desc.id, "SIGTERM", "operator-stopped")
+      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ sessionId: next.desc.id, event: "exited" })
+      expect(t.followStore.list()).toHaveLength(0)
+      t.dispose()
+    })
+
+    it("a plain kill with no successor ends the watch and fails the job (guard)", async () => {
+      const t = await setup()
+      await t.startTurn(t.kid.id)
+      const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
+      t.sessions.kill(t.kid.id, "SIGTERM", "operator-stopped")
+      await vi.waitFor(() => expect(t.jobs.get(String(detached.jobId))?.status).toBe("failed"))
+      expect(t.followStore.list()).toHaveLength(0)
+      t.dispose()
+    })
+  })
+
+  describe("a restart of the CALLER", () => {
+    it("the successor gets exactly one prompt (the digest); the retired caller's report cannot be delivered", async () => {
+      const t = await setup()
+      await t.startTurn(t.kid.id)
+      const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
+      const chief2 = t.spawnScripted("acp-chief-2", { resumedFrom: t.chief.id })
+      t.sessions.kill(t.chief.id, "SIGTERM", "restarted")
+      await vi.waitFor(() => expect(t.sessions.get(t.chief.id)?.status).toBe("killed"))
+      expect(t.followStore.list()[0]!.follower).toBe(chief2.desc.id)
+      // The generic tool-job report goes to the job's own caller, which a superseded row refuses.
+      await expect(t.sessions.enqueuePrompt(t.chief.id, "report", { source: "tool-job" })).rejects.toThrow()
+
+      t.child.finishTurn()
+      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      await t.follow.flush()
+      await vi.waitFor(() => expect(chief2.agent.messages).toHaveLength(1))
+      expect(String((chief2.agent.messages[0] as { text: string }).text)).toContain("[session-follow]")
+      expect(t.caller.messages).toHaveLength(0)
+      expect(t.jobs.get(String(detached.jobId))?.status).toBe("done")
+      expect(t.followStore.list()).toHaveLength(0)
+      t.dispose()
+    })
   })
 })

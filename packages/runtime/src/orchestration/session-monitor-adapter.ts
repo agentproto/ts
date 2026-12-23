@@ -54,6 +54,20 @@ export function followEventsOf(event: SessionMonitorArgs["event"]): FollowEvent[
   }
 }
 
+/** The bus events a blocking `session_monitor` of this `event` returns on. */
+function busTypesOf(event: SessionMonitorArgs["event"]): readonly string[] {
+  switch (event ?? "any") {
+    case "turn-end":
+      return ["session:turn-end", "session:awaiting-input"]
+    case "awaiting-input":
+      return ["session:awaiting-input"]
+    case "exited":
+      return ["session:exited"]
+    default:
+      return ["session:turn-end", "session:awaiting-input", "session:exited"]
+  }
+}
+
 /** setTimeout stores its delay on 32 bits: a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1
 
@@ -182,13 +196,20 @@ export function createSessionMonitorAdapter(deps: SessionMonitorAdapterDeps): Wa
         store: followStore,
         expiryTimer: undefined,
         unclaim: claimOnceFollow(follow.id, ev => {
+          // The follow also matches a turn end that left the session awaiting input as `awaiting-input`;
+          // the job settles only on an event the blocking wait would have returned on, so it waits on.
+          if (!busTypesOf(args.event).includes(ev.type)) return "skip"
           close(follow.id)
           // A cancelled job swallows the event: its caller asked to stop hearing about it.
-          if (job.signal.aborted) return true
+          if (job.signal.aborted) return "claimed"
           const hit = busHitResult(registry, ev)
-          if (!hit) return false
+          if (!hit) return "digest"
           job.settle(sessionMonitorToolResult(hit))
-          return true
+          // A caller that was superseded (and is no longer alive) cannot receive the job report: its
+          // successor, which the follow was moved to, gets the digest instead.
+          const caller = registry.get(job.callerSessionId)
+          const superseded = caller?.continuedTo !== undefined && caller.status !== "running" && caller.status !== "starting"
+          return superseded ? "digest" : "claimed"
         }),
       }
       open.set(follow.id, monitor)
