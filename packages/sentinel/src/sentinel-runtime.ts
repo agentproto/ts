@@ -209,6 +209,28 @@ function trimEventForEnvelope(event: SentinelEvent): Record<string, unknown> {
   return { id: event.id, type: event.type, subject: event.subject, summary: event.summary, truncated: true }
 }
 
+/** A park whose journal write failed: the event is NOT parked. Thrown by
+ *  `parkOrThrow` and never retried or re-parked by a surrounding catch. */
+class ParkWriteError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ParkWriteError"
+  }
+}
+
+/** A batch flush where only SOME items failed: the others reached a final
+ *  outcome (delivered, parked, retargeted...) and were booked. `failed` lists
+ *  exactly the items that were neither delivered nor parked, so the caller
+ *  never parks, counts or delivers a handled item a second time. */
+class BatchFlushError<T> extends Error {
+  readonly failed: readonly T[]
+  constructor(failed: readonly T[], message: string) {
+    super(message)
+    this.name = "BatchFlushError"
+    this.failed = failed
+  }
+}
+
 // ── Public surface ────────────────────────────────────────────────────
 
 /** The slice of `SessionsRegistry` the runtime needs — structural so this
@@ -489,7 +511,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
    *  so the event stays unseen (the poll keeps it, the feed path holds it
    *  under its bounded hold) instead of being booked as parked. */
   function parkOrThrow(sentinel: Sentinel, event: SentinelEvent, reason: string): void {
-    if (!parkEvent(sentinel, event, reason)) throw new Error(`parking journal write failed for ${sentinel.id}; event ${event.id} not parked`)
+    if (!parkEvent(sentinel, event, reason)) throw new ParkWriteError(`parking journal write failed for ${sentinel.id}; event ${event.id} not parked`)
   }
 
   /** Sentinels the replay can still reach with a journal entry: one read of
@@ -507,9 +529,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue
       try {
-        const entry = JSON.parse(line) as { sentinelId?: string; replay?: boolean }
+        const entry = JSON.parse(line) as { sentinelId?: string; event?: unknown; replay?: boolean }
         const id = entry.sentinelId
-        if (!id || entry.replay === false || held.has(id)) continue
+        // Same filter as `replayParkedNow`: a line without an event is never replayed.
+        if (!id || !entry.event || entry.replay === false || held.has(id)) continue
         let ok = reachable.get(id)
         if (ok === undefined) {
           ok = store.get(id)?.spec.target.kind === "session" && isDeliverableLive(id)
@@ -857,6 +880,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         ...(msg.id ? { messageId: msg.id } : {}),
       }
     } catch (err) {
+      // A failed journal write above is final: no second attempt under a
+      // misleading reason.
+      if (err instanceof ParkWriteError) throw err
       parkOrThrow(sentinel, event, describeError(err))
       markOrphaned(sentinel)
       return { outcome: "parked" }
@@ -1194,6 +1220,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // The target died between the burst and its flush. Fall back to the
         // per-event path so revive/retarget/park behave exactly as they do
         // without batching.
+        const failed: PreparedDelivery[] = []
         for (const item of items) {
           try {
             writeLedgerFor(item, await attemptSend(item))
@@ -1203,26 +1230,32 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
             pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
             deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
             log(`[sentinel-runtime] ${item.sentinel.id} batched delivery failed: ${describeError(itemError)}`)
+            failed.push(item)
           }
         }
+        // The items that did not reach a final outcome go back to the caller
+        // (a feed delivery holds its cursor for them, the poll re-offers them).
+        if (failed.length > 0) throw new BatchFlushError(failed, `${failed.length} of ${items.length} batched deliveries failed`)
         return
       }
       if (opts.sessionInfo && !opts.isSessionAlive(target) && !opts.sessionInfo(target)) {
-        let notParked: SentinelEvent | undefined
+        const notParked: PreparedDelivery[] = []
         for (const item of items) {
           if (!parkEvent(item.sentinel, item.event, `target session ${target} no longer exists`)) {
             // Journal write failed: the event is not parked, so free it for the next offer.
-            notParked = item.event
+            notParked.push(item)
             writeLedgerFor(item, { outcome: "dropped" })
             pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
             deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
             continue
           }
+          // Parked and journaled: book it like any parked event (seen, counted),
+          // so neither the poll nor the caller parks it a second time.
           markOrphaned(item.sentinel)
           writeLedgerFor(item, { outcome: "parked" })
-          pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+          await bookkeepPrepared(item)
         }
-        if (notParked) throw new Error(`parking journal write failed; event ${notParked.id} not parked`)
+        if (notParked.length > 0) throw new BatchFlushError(notParked, `parking journal write failed for ${notParked.length} of ${items.length} events`)
         return
       }
       for (const item of items) {
@@ -1609,12 +1642,15 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         await flushBatch(first.targetSessionId, replayGroup)
         delivered += replayGroup.length
       } catch (err) {
-        // The combined send failed for a reason other than a dead target:
-        // nothing was marked seen, so the next attempt delivers them again.
-        unholdReplayGroup(replayGroup)
+        // Either the whole combined send failed (nothing was marked seen: all
+        // items failed), or only some items did (`BatchFlushError`: the others
+        // were delivered or parked and booked, and must not be touched again).
+        const failedItems = err instanceof BatchFlushError ? (err.failed as readonly PreparedDelivery[]) : replayGroup
+        delivered += replayGroup.length - failedItems.length
+        unholdReplayGroup(failedItems)
         log(`[sentinel-runtime] ${first.sentinel.id} replayed delivery failed: ${describeError(err)}`)
         if (mode.parkFailures) {
-          for (const item of replayGroup) {
+          for (const item of failedItems) {
             const cur = store.get(item.sentinel.id)
             if (cur && !(await parkFailed(cur, item.event, err))) haltedOnError = true
           }
