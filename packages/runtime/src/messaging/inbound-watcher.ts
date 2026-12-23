@@ -28,6 +28,7 @@ import { resolve, dirname } from "node:path"
 import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withCommandGuardEnv } from "../command-guard-shim.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import {
@@ -371,12 +372,13 @@ export function createInboundWatcher(opts: {
 
       // Resolve adapter once per tick — shared across all contact spawns
       // so N contacts don't fan out N identical adapter-resolution calls.
-      const resolved = await resolveAgentAdapter(state.input.adapter).catch(
+      const removed = removedHarnessMessage(state.input.adapter)
+      const resolved = removed ? null : await resolveAgentAdapter(state.input.adapter).catch(
         () => null,
       )
       if (!resolved) {
         console.warn(
-          `[inbound-watcher:${state.watcherId}] adapter "${state.input.adapter}" not found — events not consumed`,
+          `[inbound-watcher:${state.watcherId}] ${removed ?? `adapter "${state.input.adapter}" not found`} — events not consumed`,
         )
         // Do NOT advance cursor: if the adapter is missing the events
         // should be re-delivered on the next tick once it's installed.

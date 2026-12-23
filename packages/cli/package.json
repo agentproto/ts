@@ -11,8 +11,7 @@
     "claude-code",
     "hermes",
     "opencode",
-    "goose",
-    "gemini-cli"
+    "goose"
   ],
   "homepage": "https://agentproto.sh",
   "repository": {
@@ -151,7 +150,6 @@
     "@agentproto/adapter-claude-code-cloud": "workspace:*",
     "@agentproto/adapter-claude-sdk": "workspace:*",
     "@agentproto/adapter-codex": "workspace:*",
-    "@agentproto/adapter-gemini": "workspace:*",
     "@agentproto/adapter-grok-cli": "workspace:*",
     "@agentproto/adapter-hermes": "workspace:*",
     "@agentproto/adapter-mastra-agent": "workspace:*",

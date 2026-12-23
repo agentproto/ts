@@ -2,11 +2,10 @@ import { describe, it, expect } from "vitest"
 import { CLI_ENGINES } from "../cli-engines.js"
 
 describe("CLI_ENGINES registry", () => {
-  it("registers claude-code + gemini + codex + opencode + hermes", () => {
+  it("registers claude-code + codex + opencode + hermes", () => {
     expect(Object.keys(CLI_ENGINES).sort()).toEqual([
       "claude-code",
       "codex",
-      "gemini",
       "hermes",
       "opencode",
     ])
@@ -26,12 +25,6 @@ describe("buildArgs — model injection", () => {
     expect(e.buildArgs({})).toEqual(["-p", "--output-format", "json", "--strict-mcp-config"])
     expect(e.buildArgs({ model: "haiku" })).toContain("--model")
     expect(e.buildArgs({ model: "haiku" })).toContain("haiku")
-  })
-
-  it("gemini: bare when no model, -m <model> when given", () => {
-    const e = CLI_ENGINES["gemini"]!
-    expect(e.buildArgs({})).toEqual([])
-    expect(e.buildArgs({ model: "gemini-2.5-pro" })).toEqual(["-m", "gemini-2.5-pro"])
   })
 
   it("codex: exec + skip-git-repo-check + json + stdin '-', -m <model> when given", () => {
@@ -84,7 +77,7 @@ describe("parseOutput", () => {
   it("plain-text engines strip ANSI and keep the JSON array text", () => {
     const esc = String.fromCharCode(27)
     const colored = `${esc}[32m[{"kind":"principle"}]${esc}[0m`
-    for (const id of ["gemini", "opencode", "hermes"]) {
+    for (const id of ["opencode", "hermes"]) {
       const cleaned = CLI_ENGINES[id]!.parseOutput(colored)
       expect(cleaned).toBe('[{"kind":"principle"}]')
     }

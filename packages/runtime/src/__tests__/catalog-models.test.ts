@@ -1201,8 +1201,8 @@ describe("buildCatalogModels — first-party ↔ router-key collision (firstpart
   // route runnable:true under a google api-key; `resolvePricingExact` keeps the
   // direct google route runnable:false — google's own SDK cannot bill it.
   it("an openrouter-only sibling variant (google/gemini-2.5-flash-image) stays NOT runnable on the direct google route", () => {
-    const geminiCli: CatalogAdapterInput = {
-      slug: "gemini-cli",
+    const googleCli: CatalogAdapterInput = {
+      slug: "google-agent",
       models: [{ id: "google/gemini-2.5-flash-image" }],
       authDescriptor: { provider: "google" },
     }
@@ -1213,7 +1213,7 @@ describe("buildCatalogModels — first-party ↔ router-key collision (firstpart
       credentialRef: "ref-google",
     }
     const response = buildCatalogModels({
-      adapters: [geminiCli],
+      adapters: [googleCli],
       profiles: [googleApiKey],
     })
     const direct = findRoute(response, "google", "gemini-2.5-flash-image", "google")

@@ -152,7 +152,7 @@ The install writes into each harness's own format:
 | `opencode` | `~/.config/opencode/skills` |
 
 Harnesses with no skills target are skipped and the command prints why:
-`codex`, `gemini`, `copilot-cli`, `grok-cli`, `pi`, `antigravity`, `openclaw`,
+`codex`, `copilot-cli`, `grok-cli`, `pi`, `antigravity`, `openclaw`,
 `jcode`, `claude-sdk` and the `mastra*` family.
 
 ## 4. See what a session actually received
@@ -298,7 +298,7 @@ bundle that does not exist there).
 - **Sandboxed spawns skip MCP mounts.** A session started in a sandbox does
   not receive bundle servers.
 - **Skills are applied at spawn by `hermes` only.** Claude Code and opencode
-  read skills installed on disk beforehand. Codex, Gemini and the others in
+  read skills installed on disk beforehand. Codex and the others in
   step 3 have no install target, so a bundle's `skills` list does nothing for
   them.
 - **An explicit `skills` list replaces the defaults.** It is not merged with

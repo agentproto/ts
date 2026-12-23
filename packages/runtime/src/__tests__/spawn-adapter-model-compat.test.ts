@@ -92,7 +92,7 @@ const OPENCODE_ADAPTER: CatalogAdapterInput = {
 // free-form-adapter case below a POSITIVE (route row exists but excludes the
 // adapter) rather than a vacuous "no row" pass.
 const GEMINI_ADAPTER: CatalogAdapterInput = {
-  slug: "gemini",
+  slug: "google-agent",
   models: [{ id: "gemini-4-neon", provider: "google" }],
 }
 
@@ -201,12 +201,12 @@ describe("checkModelAdapterEligibility — the pure predicate", () => {
   })
 
   it("still REJECTS a catalog-known adapter on a route it does not cover", async () => {
-    // gemini IS catalog-known (it curates gemini-4-neon), so a route row that
+    // google-agent IS catalog-known (it curates gemini-4-neon), so a route row that
     // excludes it is a proven mismatch and must keep failing.
     const catalog = await fixtureCatalog()
     const v = checkModelAdapterEligibility(catalog, "claude-code", "gemini-4-neon", "google")
     expect(v.ok).toBe(false)
-    expect(v.compatibleAdapters).toContain("gemini")
+    expect(v.compatibleAdapters).toContain("google-agent")
   })
 })
 

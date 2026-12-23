@@ -556,7 +556,7 @@ export function registerAuthProfileTools(server: McpServer): void {
     "Import a credential DISCOVERED by `auth_discover_credentials` into a " +
       "named auth profile (WS6). Materializes source-backed where possible " +
       "(claude-code → the self-refreshing `claude-code-oauth` source; " +
-      "codex/gemini → their external file-based login sources), else COPIES " +
+      "codex → its external file-based login source), else COPIES " +
       "the located api-key (env / `~/.hermes/config.yaml`) into the keychain. " +
       "The method is fixed by `origin` — a subscription bearer can never be " +
       "stored as an api-key. Refuses unless the credential is STILL discovered " +
@@ -565,7 +565,7 @@ export function registerAuthProfileTools(server: McpServer): void {
       "credential). Rejects a duplicate id.",
     {
       origin: z
-        .enum(["claude-code", "hermes-config", "env", "codex", "gemini"])
+        .enum(["claude-code", "hermes-config", "env", "codex"])
         .describe("Discovery origin to import from (from auth_discover_credentials)."),
       endpoint: z
         .string()

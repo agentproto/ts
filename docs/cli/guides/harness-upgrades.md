@@ -1,7 +1,7 @@
 # Harness upgrades
 
 An adapter (`@agentproto/adapter-opencode`) is the glue; the **harness**
-is the agent CLI binary it spawns (`opencode`, `gemini`, `copilot`, …).
+is the agent CLI binary it spawns (`opencode`, `pi`, `copilot`, …).
 `agentproto adapters outdated` tracks the glue. This guide is about
 keeping the binaries current — through three verbs, three guards, and one
 rollback story, all on by default report-only.
@@ -60,7 +60,7 @@ experimental npm channel) declare no `upgrade` block either — same
 refusal, same reason: agentproto will not improvise an installer.
 
 Currently declaring an in-place `upgrade` block: `opencode`,
-`gemini`, `pi`, `mastracode`, `copilot-cli` (npm) and `hermes`
+`pi`, `mastracode`, `copilot-cli` (npm) and `hermes`
 (newest GitHub release + `hermes update`).
 
 ## The range guard
@@ -71,7 +71,7 @@ latest published version and refuses to install it when it falls outside
 that band:
 
 ```text
-gemini: refused — latest 1.0.0 is outside >=0.1.0 — bump version_check.range (or pass --force)
+pi: refused — latest 1.0.0 is outside >=0.1.0 — bump version_check.range (or pass --force)
 ```
 
 This is deliberate: a harness major bump can break the adapter's ACP

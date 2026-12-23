@@ -1,5 +1,5 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
-import { slotRefusalOf } from "../session-spawn/profile-auth.js"
+import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
 import { loadWorkspacesConfig, findWorkspace, findWorkspaceByPath, getActiveWorkspace, type WorkspaceRemote } from "../../config/workspaces-config.js"
@@ -210,6 +210,9 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
       harness: cloudResolved.harness,
     }
   }
+  // Both keys: `adapter` is the one spawned, `harness` the one callers name.
+  const removedHarness = removedHarnessRefusal(ctx.input.adapter) ?? removedHarnessRefusal(ctx.input.harness ?? "")
+  if (removedHarness) return removedHarness
   // `inference` (SESSION-INFERENCE-BINDING): resolved FIRST, before presets
   // or the model/route reconciliation below, into ordinary `model`/`route`/
   // `access`/`auth`/`deferredTools` values — everything downstream of this

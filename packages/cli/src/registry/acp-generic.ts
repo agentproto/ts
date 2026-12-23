@@ -29,6 +29,7 @@ import {
   type AcpAgentConfigEntry,
   type AgentprotoConfig,
 } from "@agentproto/runtime/config"
+import { removedHarnessMessage } from "@agentproto/runtime"
 import { MISTRAL_VIBE_MODELS } from "@agentproto/model-catalog"
 import type { AdapterInfo } from "./resolve.js"
 
@@ -39,7 +40,7 @@ import type { AdapterInfo } from "./resolve.js"
  * two never drift.
  */
 export interface AcpAgentSpec extends AcpAgentConfigEntry {
-  /** Adapter slug, e.g. "gemini-cli". Lower-kebab, ≥3 chars (AIP-45 id). */
+  /** Adapter slug, e.g. "qwen-code". Lower-kebab, ≥3 chars (AIP-45 id). */
   slug: string
 }
 
@@ -192,16 +193,6 @@ export function acpHandleFromSpec(spec: AcpAgentSpec): AgentCliHandle {
  * public forks.
  */
 export const ACP_CATALOG: readonly AcpAgentSpec[] = [
-  {
-    slug: "gemini-cli",
-    name: "Gemini CLI",
-    description:
-      "Google's Gemini CLI in ACP mode (`gemini --experimental-acp`). Open-source terminal agent; drives Gemini models over the Agent Client Protocol.",
-    bin: "gemini",
-    bin_args: ["--experimental-acp"],
-    provider: "google",
-    install_hint: "npm install -g @google/gemini-cli",
-  },
   {
     slug: "qwen-code",
     name: "Qwen Code",
@@ -425,6 +416,8 @@ export async function listAcpGenericAdapters(opts?: {
   const out: AcpGenericListEntry[] = []
   for (const { spec, source } of bySlug.values()) {
     if (exclude.has(spec.slug)) continue
+    // A leftover `acpAgents` entry under a removed slug can't be spawned.
+    if (removedHarnessMessage(spec.slug)) continue
     const present = await binOnPath(spec.bin)
     const handle = acpHandleFromSpec(spec)
     out.push({

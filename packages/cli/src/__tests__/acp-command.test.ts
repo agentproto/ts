@@ -137,6 +137,15 @@ describe("agentproto acp ls", () => {
   })
 })
 
+describe("agentproto acp add: removed harnesses", () => {
+  it.each(["gemini", "gemini-cli"])("refuses to register '%s' again and names antigravity", async (slug) => {
+    expect(await runAcp(["add", slug, "--bin", "gemini", "--args=--experimental-acp"])).toBe(2)
+    expect(err.join("")).toMatch(/was removed.*Use harness "antigravity" instead/)
+    // Nothing was written.
+    expect(() => readConfig()).toThrow(/ENOENT/)
+  })
+})
+
 describe("agentproto acp rm", () => {
   it("removes a config entry (round-trip) and keeps the key absent when empty", async () => {
     await runAcp(["add", "temp-agent", "--bin", "temp"])
@@ -148,7 +157,7 @@ describe("agentproto acp rm", () => {
   })
 
   it("refuses to remove a curated catalog entry", async () => {
-    const code = await runAcp(["rm", "gemini-cli"])
+    const code = await runAcp(["rm", "qwen-code"])
     expect(code).toBe(1)
     expect(err.join("")).toContain("curated catalog entry")
   })

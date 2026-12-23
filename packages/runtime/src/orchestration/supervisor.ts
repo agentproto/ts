@@ -34,7 +34,6 @@
  * LADDER across multiple profiles is explicitly OUT of scope here (see
  * `runJudge`'s doc) — this is a single explicit pin, not fail-over.
  *
- *
  * State machine per attached policy:
  *   watching → gating → acting → done
  *                    ↘ nudging (retries < maxRetries) → watching  (gate failed, nudge sent)
@@ -120,6 +119,7 @@ import {
   promises as fsp,
 } from "node:fs"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "../sessions/event-bus.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
@@ -1196,12 +1196,12 @@ export function createCompletionPolicySupervisor(opts: {
       const judgeHarness = spec.harness ?? spec.adapter ?? ""
       let resolved
       try {
-        resolved = await resolveAgentAdapter(judgeHarness)
+        resolved = removedHarnessMessage(judgeHarness) ? null : await resolveAgentAdapter(judgeHarness)
       } catch (err) {
         return { passed: false, exitCode: 1, reason: `judge adapter resolve failed: ${err instanceof Error ? err.message : String(err)}` }
       }
       if (!resolved) {
-        return { passed: false, exitCode: 1, reason: `judge harness '${judgeHarness}' not found` }
+        return { passed: false, exitCode: 1, reason: removedHarnessMessage(judgeHarness) ?? `judge harness '${judgeHarness}' not found` }
       }
 
       // WP-D: resolve the judge's own billing pin, if requested. Failure here

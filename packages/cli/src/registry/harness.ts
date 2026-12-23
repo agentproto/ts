@@ -3,7 +3,7 @@
  * `agentproto harness outdated|check|upgrade`.
  *
  * A "harness" is the underlying agent CLI binary an adapter spawns
- * (opencode, gemini, copilot, …) — distinct from the adapter *package*
+ * (opencode, pi, copilot, …) — distinct from the adapter *package*
  * itself, which `agentproto adapters outdated` reports on. Three questions
  * live here, in increasing order of willingness to write:
  *

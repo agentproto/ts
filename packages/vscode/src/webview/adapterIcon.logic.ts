@@ -29,6 +29,7 @@ const ICON_FILES: Readonly<Record<string, string>> = {
   antigravity: "antigravity.png",
   browser: "browser.svg",
   deepseek: "deepseek.svg",
+  // Removed harnesses, kept so past sessions still show their logo.
   gemini: "gemini.svg",
   "gemini-cli": "gemini.svg",
   "grok-cli": "grok.svg",

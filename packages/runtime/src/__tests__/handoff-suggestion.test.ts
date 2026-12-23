@@ -42,7 +42,7 @@ const cap = (adapter: string, present: boolean | "no-providers") => ({
 const capabilities: AdapterCapabilitiesLister = async () => [
   cap("claude-code", true),
   cap("codex", true),
-  cap("gemini", false),
+  cap("antigravity", false),
   cap("pi", "no-providers"),
 ]
 
@@ -152,7 +152,7 @@ describe("ask-mode context question offers a handoff", () => {
   it("a handoff:<harness> answer that was never offered is a normal prompt, not a handoff", async () => {
     const { reg, desc } = spawnAsking({ listHarnessCapabilities: capabilities })
     await reg.sendPrompt(desc.id, "go")
-    await reg.sendPrompt(desc.id, "handoff:gemini")
+    await reg.sendPrompt(desc.id, "handoff:antigravity")
     expect(continueAgentSessionFresh).not.toHaveBeenCalled()
     reg.shutdown()
   })

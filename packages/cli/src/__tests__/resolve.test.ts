@@ -805,14 +805,18 @@ describe("resolveAdapter / listInstalledAdapters — packageVersion projection",
   })
 })
 
-describe("listInstalledAdapters — deprecation projection", () => {
-  it("retains the deprecation declared by the Gemini harness", { timeout: 15_000 }, async () => {
-    const { handle } = await resolveAdapter("gemini")
-    const adapters = await listInstalledAdapters()
-    expect(handle.deprecated).toMatchObject({ replacedBy: "antigravity" })
-    expect(adapters.find((adapter) => adapter.slug === "gemini")?.deprecated).toEqual(handle.deprecated)
-    const catalog = await listAdaptersWithCatalog(CATALOG)
-    expect(catalog.find((adapter) => adapter.slug === "gemini")?.deprecated).toEqual(handle.deprecated)
+describe("resolveAdapter / listInstalledAdapters: removed harnesses", () => {
+  it.each(["gemini", "gemini-cli"])("refuses '%s' with a message naming antigravity", async (slug) => {
+    await expect(resolveAdapter(slug)).rejects.toThrow(
+      `harness "${slug}" (the Gemini CLI) was removed from agentproto. Use harness "antigravity" instead.`,
+    )
+  })
+
+  it("no longer lists the Gemini CLI, and still lists antigravity", { timeout: 15_000 }, async () => {
+    const slugs = (await listAdaptersWithCatalog(CATALOG)).map((adapter) => adapter.slug)
+    expect(slugs).not.toContain("gemini")
+    expect(slugs).not.toContain("gemini-cli")
+    expect(slugs).toContain("antigravity")
   })
 })
 

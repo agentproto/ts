@@ -18,7 +18,7 @@
 
 import { z } from "zod"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { authProfileAsHarnessHint, type AuthProfileLookup } from "../harness-slug-hint.js"
+import { authProfileAsHarnessHint, removedHarnessMessage, type AuthProfileLookup } from "../harness-slug-hint.js"
 import { detachedAgentStartSchema, type DetachedAgentStartInput } from "../spawn/agent-start-schema.js"
 
 /** How loudly a job's SUCCESS is heard by its followers. Absent means
@@ -342,10 +342,11 @@ export async function assertCronAdapterResolvable(
   const slug = hostAdapterSlugOf(action)
   if (!slug || !deps.resolveAgentAdapter) return
   // `resolveAgentAdapter` collapses failures to null by contract; guard a throw anyway.
-  const resolved = await deps.resolveAgentAdapter(slug).catch(() => null)
+  const removed = removedHarnessMessage(slug)
+  const resolved = removed ? null : await deps.resolveAgentAdapter(slug).catch(() => null)
   if (resolved) return
 
-  let hint = await authProfileAsHarnessHint(slug, deps.getAuthProfile)
+  let hint = removed ?? (await authProfileAsHarnessHint(slug, deps.getAuthProfile))
   if (!hint) {
     const installed = await deps.listAgentAdapters?.().catch(() => undefined)
     if (installed && installed.length > 0) {

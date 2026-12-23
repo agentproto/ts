@@ -206,7 +206,7 @@ agentproto auth profile import claude-code anthropic --id my-claude --label "Cla
 
 Materializes a credential discovered by `agentproto auth discover` into a
 named profile. Source-backed where the origin self-refreshes. Origins:
-`claude-code`, `hermes-config`, `env`, `codex`, `gemini`.
+`claude-code`, `hermes-config`, `env`, `codex`.
 
 | Flag | Description |
 |------|-------------|
@@ -269,7 +269,7 @@ agentproto auth discover --endpoint anthropic --json
 
 Scans this host for credentials that can be imported into named profiles.
 Looks for: claude-code login files, hermes config, environment variables,
-codex auth, gemini login. Each hit prints:
+codex auth. Each hit prints:
 
 ```text
 origin: claude-code   endpoint: anthropic

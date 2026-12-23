@@ -183,6 +183,29 @@ describe("POST /sessions/:id/restart — typed failure payloads", () => {
     expect(body.sessionId).toBe(agent.id)
   })
 
+  it("refuses to restart a session on the removed Gemini CLI, naming antigravity in the reason and the message", async () => {
+    let resolved = 0
+    // A leftover adapter package would resolve: the restart must not run it.
+    const { registry, restart } = await boot(async () => {
+      resolved += 1
+      return { commandPreview: "fake-cli", startSession: async () => idleAgentSession() }
+    })
+    const old = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: idleAgentSession(),
+      adapterSlug: "gemini",
+    })
+
+    const res = await restart(old.id, {})
+    expect(res.status).toBe(500)
+    const body = (await res.json()) as RestartFailureBody
+    expect(body.error?.code).toBe("adapter_not_found")
+    expect(body.error?.reason).toMatch(/^harness "gemini" .* was removed from agentproto\. Use harness "antigravity" instead\./)
+    expect(body.message).toContain('Use harness "antigravity" instead.')
+    expect(resolved).toBe(0)
+  })
+
   it("wires the sandbox provider resolver into a sandbox session restart", async () => {
     const seen: string[] = []
     const { registry, restart } = await boot(async () => ({ commandPreview: "fake-cli", startSession: async () => idleAgentSession() }), {

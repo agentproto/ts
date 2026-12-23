@@ -9,6 +9,7 @@
  */
 
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./contract.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus } from "./event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
@@ -423,6 +424,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       return result.descriptor.id
     }
 
+    const removed = removedHarnessMessage(adapter)
+    if (removed) throw new Error(removed)
     const resolved = await this.resolveAgentAdapter(adapter)
     if (!resolved) throw new Error(`adapter '${adapter}' not found`)
     // Named billing profile (`AgentStep.access`): resolve it into the same

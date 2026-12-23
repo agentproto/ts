@@ -672,7 +672,7 @@ describe("continueAgentSessionFresh", () => {
 
     const first = await continueAgentSessionFresh(deps, prev, { baseDir: "/tmp/checkpoints", harness: "codex" })
     await expect(
-      continueAgentSessionFresh(deps, prev, { baseDir: "/tmp/checkpoints", harness: "gemini" }),
+      continueAgentSessionFresh(deps, prev, { baseDir: "/tmp/checkpoints", harness: "antigravity" }),
     ).rejects.toMatchObject({
       code: "already_continued",
       details: { continuedFrom: prev.id, continuedTo: "sess_codex" },

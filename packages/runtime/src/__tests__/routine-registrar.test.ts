@@ -405,6 +405,31 @@ describe("createRoutineRegistrar — unit (fakes)", () => {
     }
   })
 
+  it("reconcile() refuses a routine stored on the removed Gemini CLI, naming antigravity", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const sessionEvents = createSessionEventBus()
+    const cronScheduler = createCronScheduler({
+      sessionEvents,
+      registry: createSessionsRegistry({ sessionEvents, persistPath: join(workspace, "sessions.json") }),
+      workspace,
+      resolveAgentAdapter: async () => ({}) as never,
+    })
+    try {
+      const registrar = createRoutineRegistrar({ workspace, cronScheduler, dispatchTool: async () => ({}) })
+      writeRoutine(
+        workspace,
+        "old-gemini",
+        "schema: routine/v1\nid: old-gemini\ndescription: test\nschedule:\n  kind: cron\n  cron: \"50 20 * * *\"\ntarget:\n  agent:\n    harness: gemini\n    prompt: hi",
+      )
+      const result = await registrar.reconcile()
+      expect(result.registered).toEqual([])
+      expect(result.errors[0]!.error).toMatch(/was removed from agentproto\. Use harness "antigravity" instead\./)
+    } finally {
+      cronScheduler.shutdown()
+    }
+  })
+
   it("trigger() dispatches a tool-target routine even when disabled and not reconciled", async () => {
     const { workspace, calls, registrar } = setup()
     writeRoutine(

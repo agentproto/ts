@@ -35,8 +35,8 @@ Usage:
            again (a sub-account profile re-logs its PARENT: the login belongs to
            the parent, so one reauth fixes every sub-account under it, and
            switching sub-account never needs a re-login).
-<parent>   a source name instead (opencode-console, claude-code-oauth, codex,
-           gemini): logs that parent in again.
+<parent>   a source name instead (opencode-console, claude-code-oauth,
+           codex): logs that parent in again.
 
 The provider's own login runs interactively (browser sign-in); the rest is
 automated: the stored login is read before and after, the result is verified

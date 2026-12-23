@@ -23,6 +23,7 @@ import {
   saveConfig,
   type AcpAgentConfigEntry,
 } from "@agentproto/runtime/config"
+import { removedHarnessMessage } from "@agentproto/runtime"
 import {
   ACP_CATALOG,
   acpHandleFromSpec,
@@ -43,7 +44,7 @@ Usage:
        with a status: 'available' (bin found on PATH) or 'supported'
        (not installed — shows the install hint).
   add  Register a generic ACP agent in ~/.agentproto/config.json. Any CLI
-       that speaks ACP over stdio works — e.g. --bin gemini --args --experimental-acp.
+       that speaks ACP over stdio works — e.g. --bin qwen --args --experimental-acp.
        A config entry shadows a catalog entry of the same slug.
        --install-hint <cmd>  shell line that installs the binary when it isn't
        on PATH (e.g. "npm i -g @scope/pkg", "uv tool install pkg") — the same
@@ -53,7 +54,7 @@ Usage:
 Examples:
   agentproto acp ls
   agentproto acp add my-agent --bin my-agent --args acp --resumable
-  agentproto acp add gemini-cli --bin gemini --args --experimental-acp
+  agentproto acp add other-agent --bin other-agent --args --experimental-acp
   agentproto acp rm my-agent
 `
 
@@ -138,6 +139,11 @@ async function runAdd(args: readonly string[]): Promise<number> {
       "agentproto acp add: missing <slug>.\n" +
         "  Try: agentproto acp add my-agent --bin my-agent --args acp\n",
     )
+    return 2
+  }
+  const removed = removedHarnessMessage(slug)
+  if (removed) {
+    process.stderr.write(`agentproto acp add: ${removed}\n`)
     return 2
   }
   if (!values.bin) {

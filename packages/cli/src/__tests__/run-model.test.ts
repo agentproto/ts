@@ -26,7 +26,7 @@ vi.mock("../registry/resolve.js", () => ({
     handle: {
       id: slug,
       bin: "fake",
-      ...(slug === "gemini" ? { deprecated: { replacedBy: "antigravity" } } : {}),
+      ...(slug === "old-agent" ? { deprecated: { replacedBy: "new-agent" } } : {}),
     },
   })),
 }))
@@ -68,9 +68,9 @@ describe("agentproto run — --model / --effort", () => {
   it("warns before launching a deprecated harness", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true)
     try {
-      expect(await runRun(["gemini", "--prompt", "hi"])).toBe(0)
+      expect(await runRun(["old-agent", "--prompt", "hi"])).toBe(0)
       expect(stderr).toHaveBeenCalledWith(
-        'agentproto run: warning: harness "gemini" is deprecated; use "antigravity" instead.\n',
+        'agentproto run: warning: harness "old-agent" is deprecated; use "new-agent" instead.\n',
       )
       expect(startSpy).toHaveBeenCalledOnce()
     } finally {

@@ -75,7 +75,7 @@ describe("verifyLocalLoginPresent (file-based / external login)", () => {
     await expect(verifyLocalLoginPresent("codex", "codex")).resolves.toBeUndefined()
     // No methodId given ⇒ passed through as undefined, so `resolveRecipeMethod`
     // falls back to the recipe's default (first) method — today's behavior for
-    // every single-surface adapter (codex, gemini).
+    // every single-surface adapter (codex).
     expect(resolveRecipeMethod).toHaveBeenCalledWith("codex", undefined)
     expect(resolveSourceSpec).toHaveBeenCalledWith(fakeSource)
   })

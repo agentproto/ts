@@ -30,6 +30,7 @@ import { computeContextPct } from "./context-continuity.js"
 import {
   spawnAgentSession,
   adapterNotResolvedRefusal,
+  removedHarnessRefusal,
   validateAccessProfileEligibility,
   type SpawnAgentSessionDeps,
   type SpawnAgentSessionInput,
@@ -720,6 +721,8 @@ export async function validateHandoffSpawnEligibility(
 > {
   // The real run resolves the target harness's adapter before its eligibility
   // ladder; an unresolvable target fails identically here.
+  const removed = removedHarnessRefusal(opts.harness)
+  if (removed) return removed
   const resolved = await deps.resolveAgentAdapter(opts.harness)
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
 
