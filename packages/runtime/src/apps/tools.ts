@@ -1453,6 +1453,7 @@ interface AppRefsUi {
   readonly title?: string
   readonly description?: string
   readonly tools?: readonly string[]
+  readonly hidden?: boolean
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]
