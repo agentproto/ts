@@ -416,6 +416,7 @@ import { registerApprovalTools } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
 import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
+import { attestedOperatorOf } from "./sessions/attested-identity.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
@@ -4169,7 +4170,7 @@ export async function createGateway(
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => delegateCallerOfSession(id, sessions.get(id))?.operator,
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
     ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
@@ -4355,7 +4356,7 @@ export async function createGateway(
     engine: approvalsEngine,
     sessionEvents,
     resolveImport: resolveAip59Target,
-    operatorOfSession: id => sessions.get(id)?.operator,
+    operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
   })
   mcpProxy.setResultHook(browserTabs.wrapResultHook(call => bureauApprovals.handleToolResult(call)))
   // An installed app may set a call timeout on a tool of an import it exposes; when

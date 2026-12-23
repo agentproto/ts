@@ -105,6 +105,24 @@ describe("requestable target: what the daemon accepts", () => {
     expect(rec.originOperator).toBe(OTHER)
   })
 
+  it("a Desktop call carries the real conversation, and the shared name gets no wake", async () => {
+    // The daemon resolves the proven `cc:<id>` before this tool sees the call.
+    const real = await connect({ caller: "cc:abc123" })
+    const proven = await request(real, { wake: true })
+    expect(proven.requestedBy).toEqual({ sessionId: "cc:abc123" })
+    expect(proven.wake).toEqual({ sessionId: "cc:abc123" })
+    expect(proven.originOperator).toBeUndefined()
+
+    const shared = await connect({ caller: "claude-desktop" })
+    const rec = await request(shared, { wake: true }, { ...PAYLOAD, number: 13 })
+    expect(rec.status).toBe("pending")
+    expect(rec.wake).toBeUndefined()
+    expect(rec.wakeSet).toBe(false)
+    expect(rec.wakeReason).toBe("shared_identity")
+    expect(rec.originOperator).toBeUndefined()
+    expect(engine.get(rec.id)?.wake).toBeUndefined()
+  })
+
   it("refuses a payload outside the schema (extra key, bad sha, another action)", async () => {
     const req = await connect({ caller: "sess_req" })
     expect((await request(req, {}, { ...PAYLOAD, extra: 1 })).error).toMatch(/schema/)

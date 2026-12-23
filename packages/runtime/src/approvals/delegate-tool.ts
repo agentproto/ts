@@ -12,7 +12,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
+import { attestedOperatorOf } from "../sessions/attested-identity.js"
 import { countDelegateRefusal } from "./delegate-refusals.js"
 import type { ApprovalsEngine } from "./engine.js"
 export { configDelegationResolver } from "./delegation-config.js"
@@ -44,7 +44,7 @@ export function delegateCallerOfSession(
   desc: { kind?: string | undefined; operator?: string | undefined; model?: string | undefined } | undefined,
 ): DelegateCaller | undefined {
   if (!desc) return undefined
-  const operator = id !== SHARED_CLAUDE_DESKTOP_ID && desc.kind !== "external" ? desc.operator : undefined
+  const operator = attestedOperatorOf(id, desc)
   return { ...(operator ? { operator } : {}), ...(desc.model ? { modelId: desc.model } : {}) }
 }
 

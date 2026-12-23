@@ -17,9 +17,11 @@
 import type { SessionDescriptor } from "./sessions/types.js"
 
 export function agentIdentityOf(
-  desc: Pick<SessionDescriptor, "operatorLabel" | "parentSessionId"> | undefined,
+  desc: Pick<SessionDescriptor, "operatorLabel" | "parentSessionId" | "kind"> | undefined,
 ): string | undefined {
-  if (!desc || desc.parentSessionId) return undefined
+  // An external row (a Claude Desktop conversation) is not launched by the
+  // daemon: a label on it names no agent.
+  if (!desc || desc.parentSessionId || desc.kind === "external") return undefined
   const v = desc.operatorLabel?.trim().toLowerCase()
   return v ? v : undefined
 }

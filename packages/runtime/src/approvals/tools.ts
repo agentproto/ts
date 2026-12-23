@@ -16,6 +16,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
+import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
+
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
 import { ApprovalError, type ApprovalApprover } from "./types.js"
@@ -205,13 +207,21 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
             ...(input.appId !== undefined ? { appId: input.appId } : {}),
             ...(expiresAt !== undefined ? { expiresAt } : {}),
-            ...(input.wake && callerSessionId ? { wake: { sessionId: callerSessionId } } : {}),
+            ...(input.wake && callerSessionId && callerSessionId !== SHARED_CLAUDE_DESKTOP_ID
+              ? { wake: { sessionId: callerSessionId } }
+              : {}),
             ...(reach !== undefined ? { reach } : {}),
             ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
           },
           requester(),
         )
-        return jsonContent(withCardMeta(record))
+        // The shared `claude-desktop` name is not a conversation: nothing can be
+        // woken through it. Say so instead of promising a wake that never comes.
+        const wakeDropped = input.wake === true && callerSessionId === SHARED_CLAUDE_DESKTOP_ID
+        return jsonContent({
+          ...withCardMeta(record),
+          ...(wakeDropped ? { wakeSet: false, wakeReason: "shared_identity" } : {}),
+        })
       } catch (err) {
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })
       }

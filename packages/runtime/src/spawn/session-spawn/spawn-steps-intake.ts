@@ -20,6 +20,7 @@ import { AccountSlotError, accessNamesSlot, isSlotRef, resolveAccessSlots, resol
 import { mergeRoleRegistry } from "../../orchestration/role.js"
 import { type ManifestDelegates } from "../../permissions/delegation-gate.js"
 import { loadDefaultRoleRegistry } from "../../orchestration/role-registry.js"
+import { attestedOperatorOf } from "../../sessions/attested-identity.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
@@ -97,7 +98,7 @@ export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult |
     ...(ctx.input.operator !== undefined ? { operator: ctx.input.operator } : {}),
     ...(ctx.input.operatorDigest !== undefined ? { operatorDigest: ctx.input.operatorDigest } : {}),
     ...(ctx.input.callerSessionId !== undefined ? { callerSessionId: ctx.input.callerSessionId } : {}),
-    operatorOf: id => deps.registry.get(id)?.operator,
+    operatorOf: id => attestedOperatorOf(id, deps.registry.get(id)),
   })
   if (!operatorBinding.ok) {
     return {
