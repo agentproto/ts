@@ -57,7 +57,10 @@ import {
 
 /** A session as the projector reads it: the turn slice + the PR slice.
  *  The full `SessionDescriptor` satisfies this structurally. */
-export interface ActivityProjectorSession extends ActivityTurnSession, ActivityPrSession {}
+export interface ActivityProjectorSession extends ActivityTurnSession, ActivityPrSession {
+  /** Archived rows are left out, like the registry's no-arg `list()` does. */
+  archived?: boolean
+}
 
 /** The registry slice the projector needs — structurally satisfied by the
  *  full `SessionsRegistry` (whose no-arg `list()` already excludes archived
@@ -65,6 +68,9 @@ export interface ActivityProjectorSession extends ActivityTurnSession, ActivityP
  *  tests. */
 export interface ActivityProjectorRegistry {
   list(): readonly ActivityProjectorSession[]
+  /** One row by id. When present, an event that names its sessions
+   *  re-projects only those rows instead of the whole `list()`. */
+  get?(id: string): ActivityProjectorSession | undefined
 }
 
 /** The supervisor slice — structurally satisfied by
@@ -186,6 +192,21 @@ export function createActivityProjector(opts: {
   // its siblings still project. `list()`'s per-owner wrap stays as the outer
   // net for failures OUTSIDE these loops (`registry.list()` itself,
   // `linkTasks`, …).
+  const projectSession = (session: ActivityProjectorSession, now: string): ActivityRecord[] => {
+    try {
+      return [
+        ...turnToActivities(session, { now }),
+        ...prToActivities(session, {
+          resolvedPrState: url => prStates.get(url),
+          resolvedPrMergedAt: url => prMergedAt.get(url),
+        }),
+      ]
+    } catch (err) {
+      console.warn(`[activities] session "${session.id}" projection failed; skipping its records`, err)
+      return []
+    }
+  }
+
   const projectOwnerRaw = (owner: ActivityOwner): ActivityRecord[] => {
     switch (owner) {
       case "session": {
@@ -194,22 +215,7 @@ export function createActivityProjector(opts: {
         // PR states from the `resolvedPrState` lookup).
         const now = new Date().toISOString()
         const out: ActivityRecord[] = []
-        for (const session of opts.registry.list()) {
-          try {
-            out.push(
-              ...turnToActivities(session, { now }),
-              ...prToActivities(session, {
-                resolvedPrState: url => prStates.get(url),
-                resolvedPrMergedAt: url => prMergedAt.get(url),
-              }),
-            )
-          } catch (err) {
-            console.warn(
-              `[activities] session "${session.id}" projection failed; skipping its records`,
-              err,
-            )
-          }
-        }
+        for (const session of opts.registry.list()) out.push(...projectSession(session, now))
         return out
       }
       case "supervisor": {
@@ -259,7 +265,29 @@ export function createActivityProjector(opts: {
    * reloaded at boot) is cached silently — it isn't a *change*.
    */
   const reprojectOwner = (owner: ActivityOwner, announce: boolean): void => {
-    const next = projectOwner(owner)
+    reconcile(projectOwner(owner), announce, rec => OWNER_OF_SOURCE[rec.source] === owner)
+  }
+
+  /**
+   * Re-project only the named sessions' records (`registry.get`), the
+   * per-event path: one event used to re-run the whole `list()`, every row
+   * stamped, for a change that can only move the rows it names. A row that
+   * is gone or archived drops its cached records, as a full pass would.
+   */
+  const reprojectSessions = (get: (id: string) => ActivityProjectorSession | undefined, ids: ReadonlySet<string>): void => {
+    const now = new Date().toISOString()
+    const recs: ActivityRecord[] = []
+    for (const id of ids) {
+      const session = get(id)
+      if (session && !session.archived) recs.push(...projectSession(session, now))
+    }
+    const next = opts.taskLedger ? linkTasks(recs, opts.taskLedger.snapshot()) : recs
+    reconcile(next, true, rec => OWNER_OF_SOURCE[rec.source] === "session" && rec.sessionId !== undefined && ids.has(rec.sessionId))
+  }
+
+  /** Diff `next` against the cache and announce what moved; `mine` scopes the
+   *  vanished-record sweep to the records this pass re-projected. */
+  const reconcile = (next: readonly ActivityRecord[], announce: boolean, mine: (rec: ActivityRecord) => boolean): void => {
     const seen = new Set<string>()
     for (const rec of next) {
       seen.add(rec.id)
@@ -284,7 +312,7 @@ export function createActivityProjector(opts: {
     // registry). Silent — disappearance is not a state transition, and
     // records normally settle into a terminal state rather than vanish.
     for (const [id, rec] of cache) {
-      if (OWNER_OF_SOURCE[rec.source] === owner && !seen.has(id)) cache.delete(id)
+      if (mine(rec) && !seen.has(id)) cache.delete(id)
     }
   }
 
@@ -295,6 +323,29 @@ export function createActivityProjector(opts: {
    * policy/run event of its own); `cron:*` moves nothing in v1; and our own
    * `activity:changed` moves nothing — the re-entrance guard.
    */
+  /** The sessions an event names, or undefined when it names none (then the
+   *  caller keeps the full pass). Ids under other names are listed per event
+   *  type; the `sessionId` / `*SessionId` rule stays as the net that covers a
+   *  new field of that shape without an edit here. */
+  const sessionsNamedBy = (ev: SessionEvent): Set<string> | undefined => {
+    const ids = new Set<string>()
+    for (const [key, value] of Object.entries(ev)) {
+      if ((key === "sessionId" || key.endsWith("SessionId")) && typeof value === "string" && value) ids.add(value)
+    }
+    switch (ev.type) {
+      case "session:turn-retry":
+        if (ev.migratedTo) ids.add(ev.migratedTo)
+        break
+      case "session:lineage-handover":
+        for (const id of [...ev.adopted, ...ev.skipped]) ids.add(id)
+        break
+      case "session:pinned-reordered":
+        for (const id of ev.ids) ids.add(id)
+        break
+    }
+    return ids.size > 0 ? ids : undefined
+  }
+
   const ownersTouchedBy = (type: SessionEvent["type"]): readonly ActivityOwner[] => {
     if (type === "activity:changed") return []
     // A task claim/close moves no owner's *state*, but it can change the
@@ -354,7 +405,9 @@ export function createActivityProjector(opts: {
 
   const settleSessionPrs = (sessionId: string): void => {
     if (!opts.resolvePrState) return
-    const session = opts.registry.list().find(s => s.id === sessionId)
+    const session = opts.registry.get
+      ? opts.registry.get(sessionId)
+      : opts.registry.list().find(s => s.id === sessionId)
     if (!session) return
     // Fire-and-forget: a settlement error must never escape the bus callback
     // (the reconciler's `safeReconcile` idiom).
@@ -362,11 +415,15 @@ export function createActivityProjector(opts: {
   }
 
   const handler = (ev: SessionEvent): void => {
+    const named = sessionsNamedBy(ev)
     for (const owner of ownersTouchedBy(ev.type)) {
       // Best-effort per owner: one throwing owner list() must neither escape
       // the bus callback nor starve the remaining owners of their diff.
       try {
-        reprojectOwner(owner, true)
+        const get = opts.registry.get?.bind(opts.registry)
+        // `task:changed` moves the task join of any row: it keeps the full pass.
+        if (owner === "session" && get && named && ev.type !== "task:changed") reprojectSessions(get, named)
+        else reprojectOwner(owner, true)
       } catch {
         // Swallowed — the next event re-projects from scratch anyway.
       }
