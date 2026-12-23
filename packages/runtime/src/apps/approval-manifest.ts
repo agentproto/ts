@@ -7,7 +7,6 @@
 import type { AppApprovalsDecl } from "@agentproto/app"
 import { parseTargetId } from "../permissions/target-id.js"
 import { APPROVAL_CATEGORIES, type AppManifestCategories, type ApprovalCategory } from "../approvals/classification.js"
-import { appImportAliases } from "./import-binding.js"
 import type { InstalledApp } from "./registry.js"
 
 /** A key is a plain `kind`, or a target of this app (`app:<appId>/…`) or of an import it names. */
@@ -31,7 +30,7 @@ export function approvalsDeclError(
   app: Pick<InstalledApp, "exposes" | "ui">,
 ): string | undefined {
   if (!decl) return undefined
-  const aliases = appImportAliases(app)
+  const aliases = [...new Set([...(app.exposes?.tools ?? []).map(t => t.id), ...(app.ui?.tools ?? [])].map(id => /^imported:([^/]+)\//.exec(id)?.[1]).filter((a): a is string => a !== undefined))]
   for (const [key, category] of Object.entries(decl.categories ?? {})) {
     if (!(APPROVAL_CATEGORIES as readonly string[]).includes(category)) return `approvals.categories: unknown category "${category}"`
     const bad = keyError(appId, aliases, key)
@@ -52,4 +51,17 @@ export function appManifestOf(app: Pick<InstalledApp, "approvals"> | undefined):
     ...(decl.categories ? { categories: decl.categories as Readonly<Record<string, ApprovalCategory>> } : {}),
     ...(decl.controls ? { controls: decl.controls } : {}),
   }
+}
+
+/** The install-time check, from the loaded handle of the app. */
+export function approvalsInstallError(handle: {
+  id: string
+  approvals?: AppApprovalsDecl
+  exposes: { tools?: readonly { id: string }[] }
+  ui?: { tools?: readonly string[] }
+}): string | undefined {
+  return approvalsDeclError(handle.id, handle.approvals, {
+    ...(handle.exposes.tools?.length ? { exposes: { agents: [], workflows: [], tools: handle.exposes.tools } } : {}),
+    ...(handle.ui ? { ui: { path: "", ...(handle.ui.tools ? { tools: handle.ui.tools } : {}) } } : {}),
+  } as never)
 }
