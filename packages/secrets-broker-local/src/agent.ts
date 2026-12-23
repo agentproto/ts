@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import {
   BrokerError,
@@ -9,6 +10,50 @@ import {
   type SecretMeta,
 } from "@agentproto/secrets/broker"
 import { unixJson } from "./unix-http.js"
+
+/** What an agent-lane session may be scoped to. At least one of `spaces` / `secrets` is expected. */
+export interface AgentSessionInput {
+  label: string
+  /** Lifetime in seconds; omitted = the daemon's own ceiling (`--agent-max-ttl`). */
+  ttlSec?: number
+  /** Vault spaces (`project/env`, or `legacy`): the session holds only their fakes and host rules. */
+  spaces?: string[]
+  /** Individual secret names (combined with `spaces`). */
+  secrets?: string[]
+  /** Hosts a closed session may tunnel to blindly; must be pre-approved by the daemon's operator. */
+  allowHosts?: string[]
+}
+
+/** Result of opening an agent-lane session: fakes and the proxy address only, never a real value. */
+export interface AgentSession {
+  sessionId: string
+  expires: string
+  proxyUrl: string
+  /** Path of the daemon's public CA certificate, written to a private temp dir. */
+  caBundlePath: string
+  /** ENV VAR → fake token. */
+  env: Record<string, string>
+  /** Names of the secrets the session covers. */
+  secrets: string[]
+}
+
+const SEGMENT = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
+/** `project/env` (each segment `[a-z0-9_-]`, 32 chars max, never `legacy`) or the literal `legacy`. */
+export function isValidSpace(space: unknown): space is string {
+  if (typeof space !== "string") return false
+  if (space === "legacy") return true
+  const parts = space.split("/")
+  return parts.length === 2 && parts.every((p) => SEGMENT.test(p) && p !== "legacy")
+}
+
+const ENV_ALLOW = /^[A-Z][A-Z0-9_]*(_KEY|_TOKEN|_SECRET|_PASSWORD|_PASS|_PAT|_ID)$/
+const ENV_DENY = /^(LD_|DYLD_|GIT_|SSL_CERT_|CONSIGNE_)|^(NODE_OPTIONS|PATH|BASH_ENV|ENV|IFS)$|_PROXY$/i
+
+/** A fake-token variable name the daemon's response may set (the same policy as the broker's own CLI). */
+function acceptableEnvName(name: unknown): name is string {
+  return typeof name === "string" && ENV_ALLOW.test(name) && !ENV_DENY.test(name)
+}
 
 export interface AgentStatus {
   locked: boolean
@@ -57,7 +102,12 @@ export function toAgentSecretMeta(a: Record<string, unknown>): SecretMeta {
  */
 export class LocalBrokerAgent implements BrokerAgent {
   readonly socketPath: string
-  constructor(opts: { agentSocket: string }) {
+  /** Directory under which per-session CA files are written (private, per session). */
+  private readonly caRoot: string
+  /** sessionId → the private dir holding its CA file, removed on revoke. */
+  private readonly caDirs = new Map<string, string>()
+  constructor(opts: { agentSocket: string; caDir?: string }) {
+    this.caRoot = opts.caDir ?? os.tmpdir()
     if (path.basename(opts.agentSocket) !== "agent.sock") {
       throw new BrokerError(
         "plane_violation",
@@ -132,6 +182,89 @@ export class LocalBrokerAgent implements BrokerAgent {
         path: `/v1/requests/${encodeURIComponent(id)}`,
       }),
     )
+  }
+
+  /**
+   * Opens a closed session on the agent lane, limited to `spaces` and/or `secrets`.
+   * Returns the proxy address and the fake-token env; the daemon never sends a real
+   * value on this lane and nothing here asks for one. A session that names neither
+   * a space nor a secret is refused client-side (the daemon would grant everything
+   * unless it runs with `--agent-require-scope`).
+   */
+  async openSession(i: AgentSessionInput): Promise<AgentSession> {
+    const spaces = i.spaces ?? []
+    const secrets = i.secrets ?? []
+    if (spaces.length === 0 && secrets.length === 0) {
+      throw new BrokerError("invalid_argument", "an agent session must name at least one space or secret")
+    }
+    for (const sp of spaces) {
+      if (!isValidSpace(sp)) throw new BrokerError("invalid_argument", "invalid space name (expected project/env or legacy)")
+    }
+    const sock = this.checkedSocket()
+    const r = await unixJson<Record<string, unknown>>(sock, {
+      method: "POST",
+      path: "/v1/run/session",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        label: i.label,
+        ...(i.ttlSec !== undefined ? { ttl: `${Math.max(1, Math.round(i.ttlSec * 1000))}ms` } : {}),
+        ...(secrets.length ? { secrets } : {}),
+        ...(spaces.length ? { spaces } : {}),
+        ...(i.allowHosts?.length ? { allow_hosts: i.allowHosts } : {}),
+      }),
+    })
+    const sessionId = String(r.session_id ?? "")
+    const listen = String(r.listen ?? "")
+    if (!sessionId || !/^(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(listen)) {
+      // Never relay a non-loopback proxy: the fakes would travel to a host we did not choose.
+      if (sessionId) await this.revokeSession(sessionId).catch(() => undefined)
+      throw new BrokerError("internal", "broker returned an unusable session")
+    }
+    const env: Record<string, string> = {}
+    for (const e of Array.isArray(r.env) ? (r.env as Array<Record<string, unknown>>) : []) {
+      if (acceptableEnvName(e?.name) && typeof e.value === "string") env[e.name] = e.value
+    }
+    let caBundlePath: string
+    try {
+      caBundlePath = this.writeCa(sessionId, String(r.ca_pem ?? ""))
+    } catch (err) {
+      await this.revokeSession(sessionId).catch(() => undefined)
+      throw err
+    }
+    return {
+      sessionId,
+      expires: String(r.expires ?? ""),
+      proxyUrl: `http://session:${encodeURIComponent(sessionId)}@${listen}`,
+      caBundlePath,
+      env,
+      secrets: Array.isArray(r.secrets) ? r.secrets.map((n) => String(n)) : [],
+    }
+  }
+
+  /** Closes a session this client opened (the daemon refuses any other) and removes its CA file. Idempotent. */
+  async revokeSession(sessionId: string): Promise<void> {
+    try {
+      await unixJson<unknown>(this.checkedSocket(), {
+        method: "DELETE",
+        path: `/v1/run/session/${encodeURIComponent(sessionId)}`,
+      })
+    } finally {
+      const dir = this.caDirs.get(sessionId)
+      if (dir) {
+        this.caDirs.delete(sessionId)
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }
+
+  private writeCa(sessionId: string, pem: string): string {
+    if (!pem.includes("BEGIN CERTIFICATE")) throw new BrokerError("internal", "broker returned no CA certificate")
+    const dir = fs.mkdtempSync(path.join(this.caRoot, "agentproto-ca-"))
+    fs.chmodSync(dir, 0o700)
+    const file = path.join(dir, "ca.pem")
+    fs.writeFileSync(file, pem, { mode: 0o600 })
+    this.caDirs.set(sessionId, dir)
+    return file
   }
 
   /** Read-only views the agent socket serves. */

@@ -552,7 +552,7 @@ export function spawnFailureStatus(code: string): number {
     code === "device_offline" ||
     code === "cloud_spawn_refused" ||
     code === "resume_conversation_unavailable" ||
-    code === "secrets_unsupported_target" ||
+    code === "secrets_unsupported_target" || code === "secrets_spaces_unsupported" || code === "secrets_spaces_unresolved" ||
     code === "model_policy_refused" ||
     code === "unknown_bundle" ||
     code === "session_preset_invalid" ||
@@ -959,7 +959,7 @@ export function invalidSpawnHttpField(
   ) {
     return {
       error: "secrets_invalid",
-      message: 'secrets must be { mode: "blind", allow: [secret names], allowHosts?: [hosts] }; unknown keys are rejected.',
+      message: 'secrets must be { mode: "blind", allow?: [secret names], spaces?: ["project/env", ...] | "default", allowHosts?: [hosts] } with allow or spaces set; unknown keys are rejected.',
     }
   }
   if (

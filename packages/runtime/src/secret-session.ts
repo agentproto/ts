@@ -13,22 +13,50 @@
 
 import { z } from "zod"
 
+const SPACE_SEGMENT = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
+/** A vault space: `project/env` (segments `[a-z0-9_-]`, 32 chars max, never `legacy`) or the literal `legacy`. */
+export function isValidSpaceName(space: unknown): space is string {
+  if (typeof space !== "string") return false
+  if (space === "legacy") return true
+  const parts = space.split("/")
+  return parts.length === 2 && parts.every(p => SPACE_SEGMENT.test(p) && p !== "legacy")
+}
+
+const spaceNameSchema = z.string().refine(isValidSpaceName, { message: "expected a space like project/env" })
+
 /** `agent_start.secrets` input: blind-secrets session for a local spawn. */
 export const secretsInputSchema = z
   .object({
     mode: z.literal("blind"),
-    allow: z.array(z.string().min(1)).max(64),
+    allow: z.array(z.string().min(1)).max(64).optional(),
+    /** Vault spaces (`project/env`), or `"default"` for the workspace's entry in the daemon's local config. */
+    spaces: z.union([z.literal("default"), z.array(spaceNameSchema).min(1).max(16)]).optional(),
     allowHosts: z.array(z.string().min(1)).max(64).optional(),
   })
   .strict()
+  .refine(v => v.allow !== undefined || v.spaces !== undefined, { message: "name `allow`, `spaces`, or both" })
 
 /** What a spawn asks the provider for. */
 export interface SecretSessionRequest {
   sessionId: string
   /** Secret names the session may hold fakes for (empty = none). */
   allow: string[]
+  /** Vault spaces the session is limited to (agent-lane providers only; already resolved and validated). */
+  spaces?: string[]
   /** When set, the session is closed to every host outside this list. */
   allowHosts?: string[]
+}
+
+/** Extra fields a spawn passes to the provider beyond the secret names. */
+export function secretRequestExtras(
+  secrets: { allowHosts?: string[] },
+  spaces: string[] | undefined,
+): Pick<SecretSessionRequest, "allowHosts" | "spaces"> {
+  return {
+    ...(spaces?.length ? { spaces } : {}),
+    ...(secrets.allowHosts ? { allowHosts: secrets.allowHosts } : {}),
+  }
 }
 
 /** The opened session: env for the agent process and its revoke handle. */
@@ -37,7 +65,10 @@ export interface SecretSessionGrant {
   revoke(): Promise<void>
 }
 
-export type SecretSessionProvider = (req: SecretSessionRequest) => Promise<SecretSessionGrant>
+export type SecretSessionProvider = ((req: SecretSessionRequest) => Promise<SecretSessionGrant>) & {
+  /** True for a provider that honours `SecretSessionRequest.spaces` (the agent-lane one). */
+  supportsSpaces?: boolean
+}
 
 /** The slice of a broker session `buildBlindEnv` needs. */
 export interface BlindSessionLike {
