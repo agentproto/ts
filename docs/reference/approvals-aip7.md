@@ -376,7 +376,7 @@ a card).
   approvals (`approval_*`, `permissions_respond`, `workflow_escalation_resolve`) are
   never held by a rule, so no approval can wait on another.
 - **Unreadable.** A configuration that cannot be read, or a seal file that is gone
-  while the journal records `approval:rule-changed`, asks the owner; it is never read
+  while the journal records `approval.rule_changed` (the spec's `approval:rule-changed`, in the audit grammar), asks the owner; it is never read
   as "no rules".
 - **Harness prompts.** Only a session that holds its permission requests
   (`permissionHold`) can be answered by the daemon: elsewhere the ACP client answers
@@ -401,3 +401,8 @@ a card).
   on the root `/mcp` with no session (the CLI, the interface) is not gated: it is the
   operator's call until an operator proof exists; once it does, a call with proof stays
   ungated and one without it becomes an unknown agent.
+
+- **A call no rule names.** Once an `approvals.rules` block exists, an imported tool that no rule and no `"*"`
+  names asks the owner (AIP-7, step 5: no declared default, then `"*"`, else `ask`); a `hooks.json` `allow` does not
+  loosen it, because that file lives in the workspace and an agent can write it. Write a `"*"` or a rule to change
+  this. A harness prompt that no *written* rule names keeps the path it has today (the harness already asks).

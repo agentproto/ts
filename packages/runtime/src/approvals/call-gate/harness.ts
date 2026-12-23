@@ -50,7 +50,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
   const payload = { harness: p.harness ?? "unknown", tool: p.toolName, ...(p.command !== undefined ? { command: p.command } : {}), inputSha256: payloadSha256(p.rawInput ?? null) }
   const input = p.rawInput !== null && typeof p.rawInput === "object" && !Array.isArray(p.rawInput) ? (p.rawInput as Record<string, unknown>) : undefined
   const callOf = (peek: boolean) => ({
-    site: "harness" as const, target, sessionId: p.sessionId, payload,
+    site: "harness" as const, target, sessionId: p.sessionId, payload, pathWithoutRule: true as const,
     ...(p.command !== undefined ? { matchString: p.command, shell: true as const } : {}),
     ...(input !== undefined ? { input } : {}),
     ...(p.hookDeny !== undefined ? { hookDeny: { rule: p.hookDeny } } : {}),

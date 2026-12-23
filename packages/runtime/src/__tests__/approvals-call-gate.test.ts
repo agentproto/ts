@@ -381,6 +381,23 @@ describe("the harness prompt, the hard cases", () => {
     expect(ruledPermissionOf("tcX")).toBeUndefined()
   })
 
+  it("a prompt no written rule names keeps today's path: nothing reserved, nothing said; a written `*` does reserve it", async () => {
+    rules = sealed({ defaults: { rules: { "app:other/thing": "deny" } } })
+    const gate = gateWith()
+    const held = io(true)
+    await gateHarnessPrompt(gate, prompt({ toolCallId: "tcU" }), held.io)
+    expect(held.state.answers).toEqual([])
+    expect(ruledPermissionOf("tcU")).toBeUndefined()
+    const free = io(false)
+    await gateHarnessPrompt(gate, prompt({ held: false, sessionId: "sess_a" }), free.io)
+    expect(free.state.said).toEqual([])
+    rules = sealed({ defaults: { "*": "ask", rules: { "app:other/thing": "deny" } } })
+    const star = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ toolCallId: "tcS" }), star.io)
+    expect(ruledPermissionOf("tcS")?.state).toBe("ruled")
+    forgetRuledPermission("tcS")
+  })
+
   it("an error never approves: the held prompt stays held and the error is said", async () => {
     const boom = { ...gateWith(), check: async () => { throw new Error("rules unreadable") } } as CallGate
     const x = io(true)
@@ -434,7 +451,7 @@ describe("what the daemon reads", () => {
     expect(journalHasRuleChange(dir)).toBe(false)
     writeFileSync(log, '{"action":"approval:decided"}\n')
     expect(journalHasRuleChange(dir)).toBe(false)
-    appendFileSync(log, '{"action":"approval:rule-changed"}\n')
+    appendFileSync(log, '{"action":"approval.rule_changed"}\n')
     expect(journalHasRuleChange(dir)).toBe(true)
   })
 })
@@ -498,5 +515,35 @@ describe("every site goes through the one resolution", () => {
     const callers = execFileSync("grep", ["-rlE", "resolvePolicy\\(", join(__dirname, ".."), "--include=*.ts"], { encoding: "utf8" })
       .split("\n").filter(f => f !== "" && !f.includes("__tests__") && !f.includes("/rules/resolve.ts")).map(f => f.slice(join(__dirname, "..").length + 1)).sort()
     expect(callers).toEqual(["approvals/call-gate/gate.ts", "approvals/rules/explain.ts"])
+  })
+})
+
+describe("the imported site under a block no rule of which names the tool", () => {
+  const guard = async (block: unknown) => {
+    rules = sealed(block)
+    const { createImportedCallGuard } = await import("../permissions/imported-call-gate.js")
+    const registry = { get: (id: string) => (id === "sess_a" ? { operator: OPERATORS.sess_a } : undefined) }
+    return createImportedCallGuard({ registry: registry as never, workspace: home, toolModes: {}, callGate: gateWith(), log: () => {} })
+  }
+  const run = (g: Awaited<ReturnType<typeof guard>>) => g({ alias: "crm", toolName: "list", args: {}, context: { callerSessionId: "sess_a" } } as never)
+
+  it("asks the owner (AIP-7 step 5); a written `*` or rule changes that; a hooks allow does not", async () => {
+    const asked = await run(await guard({ defaults: { rules: { "app:other/thing": "deny" } } }))
+    expect(asked).toMatchObject({ allow: false })
+    expect((asked as { reason: string }).reason).toMatch(/requires approval|no approvals engine/)
+    expect(await run(await guard({ defaults: { "*": "allow" } }))).toMatchObject({ allow: true })
+    expect(await run(await guard({ defaults: { rules: { "crm/list": "allow" } } }))).toMatchObject({ allow: true })
+  })
+})
+
+describe("approval_request { exception } takes nothing beside it", () => {
+  it("another field is refused, not ignored", async () => {
+    const server = new McpServer({ name: "t", version: "1" })
+    registerApprovalTools(server, { engine, callerSessionId: "sess_a" })
+    const client = new Client({ name: "c", version: "1" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+    const out = await client.callTool({ name: "approval_request", arguments: { exception: { refusal: "ref_x" }, target: SEND, payload: { n: 1 } } })
+    expect(JSON.parse((out.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ code: "field_not_allowed" })
   })
 })

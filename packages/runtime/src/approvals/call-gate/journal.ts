@@ -1,13 +1,13 @@
 /**
  * Has a proven human ever sealed rules here? The audit journal says so
- * (`approval:rule-changed`), whatever happened to the seal file since. Read
+ * (`approval.rule_changed`), whatever happened to the seal file since. Read
  * incrementally: only the bytes added since the last look are scanned.
  */
 
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 
-const MARK = "approval:rule-changed"
+const MARK = "approval.rule_changed"
 const seen = new Map<string, { size: number; found: boolean; tail: string }>()
 
 export function journalHasRuleChange(dir: string): boolean {

@@ -194,6 +194,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         refuseDaemonOnlyFields(input)
         if (input.exception !== undefined) {
           // The content, the rule and the responders come from the refusal the daemon kept, never from this call.
+          // The refusal says everything: a field sent beside it would be dropped without a word.
+          const extra = Object.entries(input).find(([key, value]) => key !== "exception" && value !== undefined)
+          if (extra !== undefined) throw new ApprovalError("field_not_allowed", `send nothing else with \`exception\`: \`${extra[0]}\` is not read`)
           const gate = installedCallGate()
           if (gate === undefined) throw new ApprovalError("refusal_unknown", "no refusal is kept by this daemon")
           const open = gate.exception(input.exception.refusal, callerSessionId)

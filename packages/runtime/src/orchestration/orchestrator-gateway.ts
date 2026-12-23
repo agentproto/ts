@@ -56,6 +56,7 @@ import type { WebhookNotifier } from "../webhook-notifier.js"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AllowlistEntry } from "../command-allowlist.js"
 import { SUPERVISOR_ROLE } from "./role.js"
+import { configDelegationResolver } from "../approvals/delegation-config.js"
 import { extractOrchestratorScopeToken } from "./orchestrator-scope-ref.js"
 
 /**
@@ -906,7 +907,7 @@ export function createOrchestratorMcpServerFactory(
       callerScope: scope,
       ...(deps.supervisor ? { supervisor: deps.supervisor } : {}),
       ...(deps.taskLedger ? { taskLedger: deps.taskLedger } : {}),
-      ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals } } : {}),
+      ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals, resolveDelegation: configDelegationResolver() } } : {}),
     })
     return server
   }

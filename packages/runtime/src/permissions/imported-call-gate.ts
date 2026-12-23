@@ -207,6 +207,8 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
     const gate = opts.callGate ?? installedCallGate()
     const gated = await gate?.check({
       site: "imported", target, payload: { alias, toolName, args },
+      // The host built this site: an imported call is a tool, whatever the server calls it.
+      category: "tool", categoryVerified: true,
       ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
       ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
       ...(refusal ? { explicitDenial: { source: "aip38" as const, detail: refusal.reason } }

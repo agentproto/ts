@@ -25,6 +25,8 @@ export interface GateCall extends PolicyCall {
   policyVerdict?: (ref: string) => Promise<Verdict | undefined>
   /** Only look at what the call would get: nothing is remembered, no approval is looked for or used, no request is offered. */
   peek?: true
+  /** Nothing written names this call and no `"*"` was written: the site keeps its own path instead of the default `ask`. */
+  pathWithoutRule?: true
   /** Already minted by the daemon for this call (a second check of the same call hands it on). */
   operationId?: string
 }

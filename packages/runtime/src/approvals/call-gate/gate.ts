@@ -192,7 +192,9 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       }
     }
 
-    if (resolution === undefined || resolution.verdict === undefined || call.hardenOnly === true) return { ...base, kind: "path" }
+    // No rule names this call and no `"*"` was written: the answer is only the default of AIP-7, `ask`. A site that already holds the call itself (the harness prompt) keeps the path it follows today.
+    const onlyImpliedAsk = call.pathWithoutRule === true && resolution?.reason === "no-rule" && resolution.origins.length > 0 && resolution.origins.every(o => o.kind === "star" && o.layer === undefined)
+    if (resolution === undefined || resolution.verdict === undefined || call.hardenOnly === true || onlyImpliedAsk) return { ...base, kind: "path" }
     if (resolution.verdict === "allow") {
       // Every origin is judged, not the first: one subject that rests on rules nobody can read or nobody sealed is not an allow.
       const doubtful = resolution.origins.some(o => o.kind === "unreadable" || o.copy === "unsealed")
