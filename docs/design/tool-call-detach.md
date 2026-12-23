@@ -546,7 +546,7 @@ part.
 |---|---|---|
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
 | `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
-| `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
+| `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
 
 ## 6. What stays synchronous
 

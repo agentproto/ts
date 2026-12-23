@@ -2809,12 +2809,12 @@ export function createWorkflowRunner(opts: {
 
   // ── Caller notifications ───────────────────────────────────────────
   //
-  // One inbox item per milestone to the session that started the run. `fyi`
-  // urgency: it lands in the durable inbox without waking the caller — a
-  // daemon-spawned agent finds it on its next `inbox_list`, and an `external`
-  // Desktop session (which has no turn the daemon could start) is reached the
-  // same way. A delivery failure (caller gone / expired) must never affect
-  // the run, so it is swallowed.
+  // One notice per milestone to the session that asked for the run (only
+  // `workflow_start`, `workflow_run_file` and their retries stamp one). The
+  // OUTCOME (succeeded / failed) is `next-turn`: it starts a turn for an idle
+  // caller and queues behind a busy one. Approval and input pauses stay `fyi`
+  // (durable inbox, no wake). A delivery failure (caller gone / reaped) must
+  // never affect the run, so it is swallowed.
   const notifyCaller = (
     runId: string,
     milestone: "succeeded" | "failed" | "approval" | "input",
@@ -2828,7 +2828,7 @@ export function createWorkflowRunner(opts: {
         to,
         from: { relation: "system" },
         kind: "notice",
-        urgency: "fyi",
+        urgency: milestone === "succeeded" || milestone === "failed" ? "next-turn" : "fyi",
         correlationId: `workflow:${runId}`,
         text: detail.text,
         data: { runId, workflowId: run.workflowId, milestone, ...(detail.data ?? {}) },
