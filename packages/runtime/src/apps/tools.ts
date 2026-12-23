@@ -3787,9 +3787,9 @@ export function registerAppTools(
         }
 
         // B — sequential orchestration: one-at-a-time under ONE appRunId. Only a call running in the
-        // detach wrapper has an abort signal (tool_job_cancel): it spawns no further agent, leaves the
+        // detach wrapper has a job signal (tool_job_cancel, never a request abort): it spawns no further agent, leaves the
         // running session alone, and records the run as cancelled.
-        const { aborted } = await runSequentially({ sequence, spawnOne, waitForTerminal, sessions, signal: currentDetachContext()?.signal })
+        const { aborted } = await runSequentially({ sequence, spawnOne, waitForTerminal, sessions, signal: currentDetachContext()?.jobSignal })
         const run = appRegistry.createRun({
           appId: app.appId,
           sessions,

@@ -63,6 +63,33 @@ describe("runSequentially", () => {
   })
 })
 
+describe("runSequentially: a waiter that rejects after the abort", () => {
+  it("raises no unhandled rejection when the signal was already aborted", async () => {
+    const seen: unknown[] = []
+    const onRejection = (e: unknown): void => void seen.push(e)
+    process.on("unhandledRejection", onRejection)
+    try {
+      const ctl = new AbortController()
+      const out = await runSequentially({
+        sequence: ["a", "b"],
+        sessions: [],
+        signal: ctl.signal,
+        spawnOne: async agentId => {
+          ctl.abort() // the abort lands while the agent is spawning
+          return { agentId, sessionId: `s_${agentId}` }
+        },
+        waitForTerminal: () => Promise.reject(new Error("poll failed")),
+      })
+      expect(out).toEqual({ aborted: true })
+      await new Promise<void>(r => setImmediate(r))
+      await new Promise<void>(r => setImmediate(r))
+      expect(seen).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onRejection)
+    }
+  })
+})
+
 describe("sequenceEnd", () => {
   it("keeps today's outcomes and adds cancelled", () => {
     expect(sequenceEnd([], false, 2, 2)).toEqual({ status: "succeeded" })

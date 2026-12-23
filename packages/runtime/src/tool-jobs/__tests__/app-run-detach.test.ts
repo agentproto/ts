@@ -54,6 +54,7 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
       /** Wait for a session to end: default ends at once. */
       gate?: boolean
       failSpawnFrom?: number
+      bare?: boolean
     } = {},
   ) {
     initDataRoot(join(homedir(), ".agentproto", "app-data"))
@@ -77,14 +78,16 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
     const raw = new McpServer({ name: "t", version: "0" })
-    const server = withToolDetach(raw, {
-      callerSessionId: "sess_a",
-      registry: jobs,
-      resolve: resolveDetach,
-      injectsArgument: () => false,
-      settings: () => ({ ...(opts.config ? { config: opts.config } : {}), ...(opts.hostDefault ? { hostDefault: opts.hostDefault } : {}) }),
-    })
-    registerToolJobTools(server, { registry: jobs, callerSessionId: "sess_a", stopWaitMs: 50 })
+    const server = opts.bare
+      ? raw
+      : withToolDetach(raw, {
+          callerSessionId: "sess_a",
+          registry: jobs,
+          resolve: resolveDetach,
+          injectsArgument: () => false,
+          settings: () => ({ ...(opts.config ? { config: opts.config } : {}), ...(opts.hostDefault ? { hostDefault: opts.hostDefault } : {}) }),
+        })
+    if (!opts.bare) registerToolJobTools(server, { registry: jobs, callerSessionId: "sess_a", stopWaitMs: 50 })
     registerAppTools(server, {
       registry: sessions,
       listRegisteredToolIds: async () => ["known_tool"],
@@ -98,8 +101,8 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     const client = new Client({ name: "c", version: "0" })
     await client.connect(a)
     await client.callTool({ name: "app_install", arguments: { dir: appDir } })
-    const run = (args: Record<string, unknown>) =>
-      client.callTool({ name: "app_run", arguments: { appId: "@test/seq-app", ...args } })
+    const run = (args: Record<string, unknown>, signal?: AbortSignal) =>
+      client.callTool({ name: "app_run", arguments: { appId: "@test/seq-app", ...args } }, undefined, signal ? { signal } : undefined)
     return { appRegistry, jobs, reports, client, run, startSession, releases, waitForSessionTerminal }
   }
 
@@ -171,6 +174,25 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     expect(runs[0]!.sessions.map(s => s.agentId)).toEqual(["job-scout"])
     expect(runs[0]!.error).toMatch(/cancelled after 1 of 2/)
   })
+
+  for (const bare of [false, true]) {
+    it(`a request aborted before the threshold still spawns every agent and does not cancel the run (${bare ? "without" : "with"} the wrapper)`, async () => {
+      const t = await setup({ gate: true, bare })
+      const ctl = new AbortController()
+      const call = t.run({ sequence: seq }, ctl.signal).catch(() => "aborted")
+      await vi.waitFor(() => expect(t.releases).toHaveLength(1), { interval: 5 })
+      ctl.abort()
+      expect(await call).toBe("aborted")
+      t.releases[0]!()
+      await vi.waitFor(() => expect(t.releases).toHaveLength(2), { interval: 5 })
+      t.releases[1]!()
+      await vi.waitFor(() => expect(t.appRegistry.listRuns()).toHaveLength(1), { interval: 5 })
+      expect(t.startSession).toHaveBeenCalledTimes(2)
+      const run = t.appRegistry.listRuns()[0]!
+      expect(run.status).toBe("succeeded")
+      expect(run.sessions).toHaveLength(2)
+    })
+  }
 
   it("a spawn failure after the threshold is reported in the body", async () => {
     const t = await setup({ config: { "agentproto/app_run": { mode: "always" } }, failSpawnFrom: 2 })

@@ -251,8 +251,9 @@ export function registerDeviceTools(
       },
       async ({ target, sessionId, prompt, wait, interrupt, force, pollMs, maxWaitMs }) => {
         try {
-          // Only a call running in the detach wrapper has a signal: a plain call never follows an abort.
-          const signal = wait ? currentDetachContext()?.signal : undefined
+          // Only a call running in the detach wrapper has a job signal, and it fires only on a cancel of the
+          // job: a client that gives up before the call detaches leaves the poll as it was.
+          const signal = wait ? currentDetachContext()?.jobSignal : undefined
           const result = await promptDeviceSession(registryHosts, sessions, target, sessionId, {
             prompt,
             ...(signal ? { signal } : {}),

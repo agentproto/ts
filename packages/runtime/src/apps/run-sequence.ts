@@ -39,7 +39,10 @@ export async function waitForSessionTerminal(
 /** Settles when `work` does, or at once when `signal` fires (the work is then left to finish alone). */
 function raceAbort(work: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
   if (!signal) return work
-  if (signal.aborted) return Promise.resolve()
+  if (signal.aborted) {
+    work.catch(() => undefined) // left to finish alone: its failure is nobody's to handle
+    return Promise.resolve()
+  }
   return new Promise<void>((resolve, reject) => {
     const onAbort = (): void => resolve()
     signal.addEventListener("abort", onAbort, { once: true })

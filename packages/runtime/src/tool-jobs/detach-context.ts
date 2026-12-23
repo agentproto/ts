@@ -20,6 +20,10 @@ export interface DetachCallContext {
   mode: DetachMode
   /** The handler's own abort signal: the request's until the call detaches, then the job's. */
   signal: AbortSignal
+  /** The JOB's abort signal: fires only on a cancel of the job (`tool_job_cancel`, session kill, boot
+   *  sweep), never on an abort of the request before the call detached. For a tool whose work must go
+   *  on when a client gives up early, and stop only when the job is cancelled. */
+  jobSignal?: AbortSignal
 }
 
 const storage = new AsyncLocalStorage<DetachCallContext>()

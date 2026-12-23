@@ -362,7 +362,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             if (signal.aborted) handlerCtl.abort(signal.reason)
             else signal.addEventListener("abort", onJobAbort, { once: true })
             const call = (): Promise<unknown> =>
-              new Promise<unknown>(resolve => resolve(runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))))
+              new Promise<unknown>(resolve => resolve(runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal, jobSignal: signal }, () => invoke(handlerExtra))))
             if (!adapter) return await call()
             // A tool with a wait adapter: the job's promise is a gate, so that after conversion it can
             // settle through the handle as well as through a genuine handler result.

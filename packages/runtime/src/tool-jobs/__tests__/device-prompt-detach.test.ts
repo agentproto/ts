@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { registerDeviceTools } from "../../devices/tools.js"
 import type { DeviceRegistry } from "../../devices/registry.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../../host-registry.js"
+import { isUpstreamCallOf } from "../install.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
@@ -39,7 +40,7 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  async function setup(settings: { config?: Record<string, DetachSetting>; hostDefault?: DetachSetting } = {}) {
+  async function setup(settings: { config?: Record<string, DetachSetting>; hostDefault?: DetachSetting } = {}, bare = false) {
     const remote = { busy: true, getStatus: 200, dialError: undefined as Error | undefined, gets: 0, posts: 0 }
     const forwardHttp = vi.fn(async (_target: string, req: ForwardHttpRequest): Promise<ForwardHttpResponse> => {
       if (req.method === "POST") {
@@ -76,22 +77,25 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
     const raw = new McpServer({ name: "t", version: "0" })
-    const server = withToolDetach(raw, {
-      callerSessionId: "sess_a",
-      registry: jobs,
-      resolve: resolveDetach,
-      injectsArgument: () => false,
-      settings: () => settings,
-    })
-    registerToolJobTools(server, { registry: jobs, callerSessionId: "sess_a", stopWaitMs: 50 })
+    const server = bare
+      ? raw
+      : withToolDetach(raw, {
+          callerSessionId: "sess_a",
+          registry: jobs,
+          resolve: resolveDetach,
+          injectsArgument: () => false,
+          isUpstreamCall: isUpstreamCallOf,
+          settings: () => settings,
+        })
+    if (!bare) registerToolJobTools(server, { registry: jobs, callerSessionId: "sess_a", stopWaitMs: 50 })
     registerDeviceTools(server, { registry, hosts })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await raw.connect(b)
     const client = new Client({ name: "c", version: "0" })
     await client.connect(a)
-    const prompt = (args: Record<string, unknown>) =>
-      client.callTool({ name: "device_prompt", arguments: { target: "box", sessionId: "s1", prompt: "go", pollMs: 10, ...args } })
-    return { remote, jobs, reports, client, prompt }
+    const prompt = (args: Record<string, unknown>, signal?: AbortSignal) =>
+      client.callTool({ name: "device_prompt", arguments: { target: "box", sessionId: "s1", prompt: "go", pollMs: 10, ...args } }, undefined, signal ? { signal } : undefined)
+    return { remote, jobs, reports, client, prompt, forwardHttp }
   }
 
   it("a quick wait is identical to today: the normal body, no job", async () => {
@@ -141,17 +145,34 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     expect(t.jobs.listByCaller("sess_a").length).toBe(0)
   })
 
-  it("tool_job_cancel ends the poll at once, sleep included, and says the remote turn goes on", async () => {
+  it("tool_job_cancel ends the poll at once, sleep included, and sends the host nothing more", async () => {
     const t = await setup({ config: { "agentproto/device_prompt": { mode: "always" } } })
     const detached = parse(await t.prompt({ wait: true, pollMs: 10_000 }))
     expect(detached).toMatchObject({ detached: true })
     const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
-    expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
+    // The poll ended, but the remote turn goes on: a local abort proves nothing about it.
+    expect(cancelled).toMatchObject({ cancelled: true, stopped: "unknown" })
     expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
     // The first poll never ran: the 10 s sleep was cut by the abort.
     expect(t.remote.gets).toBe(0)
     expect(t.remote.posts).toBe(1)
+    // Nothing tells the host to stop: its turn goes on.
+    expect(vi.mocked(t.forwardHttp)).toHaveBeenCalledTimes(1)
   })
+
+  for (const bare of [false, true]) {
+    it(`a request aborted before the threshold leaves the poll going (${bare ? "without" : "with"} the wrapper)`, async () => {
+      const t = await setup({}, bare)
+      const ctl = new AbortController()
+      const call = t.prompt({ wait: true }, ctl.signal).catch(() => "aborted")
+      await vi.waitFor(() => expect(t.remote.gets).toBeGreaterThan(1))
+      ctl.abort()
+      expect(await call).toBe("aborted")
+      const after = t.remote.gets
+      await vi.waitFor(() => expect(t.remote.gets).toBeGreaterThan(after + 2))
+      t.remote.busy = false // let the poll end
+    })
+  }
 
   it("a 404 from the host after the threshold is reported", async () => {
     const t = await setup({ config: { "agentproto/device_prompt": { mode: "always" } } })
@@ -167,5 +188,11 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     const detached = parse(await t.prompt({ wait: true }))
     await vi.waitFor(() => expect(t.reports).toHaveLength(1))
     expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ ok: false, message: "dial failed" })
+  })
+
+  it("only a waiting device_prompt counts as work that goes on elsewhere", () => {
+    expect(isUpstreamCallOf("device_prompt", { wait: true })).toBe(true)
+    expect(isUpstreamCallOf("device_prompt", {})).toBe(false)
+    expect(isUpstreamCallOf("app_run", { sequence: ["a"] })).toBe(false)
   })
 })

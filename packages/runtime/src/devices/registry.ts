@@ -568,6 +568,14 @@ export async function promptDeviceSession(
         : {}),
     }
   }
+  // A cancel during the controller-id lookup: the first attempt sent nothing, so send nothing now.
+  if (input.signal?.aborted) {
+    return {
+      ok: false,
+      aborted: true,
+      message: `cancelled before the prompt was sent to session ${mapping.hostSessionId} on host ${target}: the prompt was not sent`,
+    }
+  }
   const mapped = await promptHostSession(
     hosts,
     target,

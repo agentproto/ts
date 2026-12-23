@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { promptHostSession } from "../devices/registry.js"
+import { promptDeviceSession, promptHostSession } from "../devices/registry.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../host-registry.js"
 
 interface Call {
@@ -215,5 +215,22 @@ describe("promptHostSession: abort signal on the wait", () => {
   it("without a signal the wait is unchanged", async () => {
     const { hosts } = fakeHosts([() => jsonRes(202, { ok: true }), busy, () => jsonRes(200, { alive: true, busy: false })])
     expect(await promptHostSession(hosts, "h1", "s1", { prompt: "hi", wait: true, sleep: noSleep })).toMatchObject({ ok: true })
+  })
+})
+
+describe("promptDeviceSession: cancel during the controller-id lookup", () => {
+  it("does not send the prompt to the mapped session, and says so", async () => {
+    const ctl = new AbortController()
+    const { hosts, calls } = fakeHosts([() => jsonRes(404, { message: 'no session "c1"' })])
+    const sessions = {
+      findByIdOrName: () => {
+        ctl.abort() // the cancel lands while the mapping is being resolved
+        return { id: "c1", hostSessionId: "h1s", hostFingerprint: "fp1" }
+      },
+    }
+    const res = await promptDeviceSession(hosts, sessions, "fp1", "c1", { prompt: "hi", wait: true, signal: ctl.signal, sleep: noSleep })
+    expect(res).toMatchObject({ ok: false, aborted: true })
+    expect(res.message).toMatch(/not sent/)
+    expect(calls).toHaveLength(1) // only the first, failed attempt
   })
 })
