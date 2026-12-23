@@ -198,7 +198,7 @@ import {
   NATIVE_COMPACTION_GUARD_WINDOW_MS,
   type UsageSample,
 } from "../lifecycle/native-compaction.js"
-import { resolveWorktreeIdentity } from "../git/identity.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
+import { resolveWorktreeIdentity } from "../git/identity.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"; import { terminalCommandGuardEnv } from "../command-guard/env.js"
 import {
   attachParentRelayStore,
   forgetRelayToken,
@@ -8356,7 +8356,7 @@ export function createSessionsRegistry(opts?: {
         command: bin,
         args,
         cwd: input.cwd,
-        env,
+        env: terminalCommandGuardEnv(env), // the guard's shims first on PATH, observed only
         cols: input.cols,
         rows: input.rows,
       })

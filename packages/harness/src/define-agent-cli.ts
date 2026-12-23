@@ -26,6 +26,7 @@ import {
   OPENCODE_SPAWN_ENFORCED_POSTURES,
   opencodePermissionForPosture,
 } from "./opencode-permission.js"
+import { CODEX_CONFIG_ENV, codexGuardedPathConfig } from "./codex-shell-path.js"
 import { applySessionSkills, readSessionSkillsMetadata } from "./session-skills.js"
 import {
   NATIVE_MEMORY_DIR,
@@ -1017,6 +1018,11 @@ export function createAgentCliRuntime(
           claim?.end(started)
         }
       }
+      // Codex's login shell would put the real tools back ahead of the command
+      // guard's shims. Last inline-config write, and after the state home: the
+      // config file it reads is the one this spawn will use.
+      const codexConfig = definition.id === "codex" ? codexGuardedPathConfig(opts?.env, env) : undefined
+      if (codexConfig !== undefined) env[CODEX_CONFIG_ENV] = codexConfig
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
       // build a fresh one per session. Link those caches back to the
