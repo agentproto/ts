@@ -128,6 +128,11 @@ repos/{repo}/statuses/{sha}`. The ruleset accepts either a check-run or a commit
 with the same context name, so this guarantees the required check is always present on the
 correct commit — regardless of whether CI was re-triggered.
 
+The status is only posted when the reviewed commit is the one this run built (or on the
+job's own push on top of it). If a push landed before the reviewer started, the run built
+the old commit but reviewed the new head: it posts no `Agentic review` status there, and
+the new head's own run decides.
+
 The status state is determined by the `gate` step:
 
 | `AGENTIC_REVIEW_BLOCKING` | review decision | status posted | job result |

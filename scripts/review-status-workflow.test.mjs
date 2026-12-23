@@ -2,6 +2,9 @@
 // the step that posts the commit statuses, against a fake `gh`. The statuses
 // API only accepts error|failure|pending|success; `neutral` (a check-run
 // conclusion) used to reach it and fail with 422 on every red build.
+// The status is only posted on a commit this run built, or on this job's own
+// push on top of it: a run overtaken by a push reviews the new head but built
+// the old one.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,6 +15,9 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const wf = readFileSync(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8')
+const BUILT = 'a'.repeat(40)
+const NEW_HEAD = 'b'.repeat(40)
+const OWN_PUSH = 'c'.repeat(40)
 const VALID = new Set(['error', 'failure', 'pending', 'success'])
 
 /** One step of ci.yml: its `run: |` script and its `env:` map, both raw. */
@@ -69,8 +75,11 @@ ${fakeGh}
   return { status: res.status, log: `${res.stdout}${res.stderr}`, outputs, ghCalls }
 }
 
-/** Decision step, then status step; returns the state posted for "Agentic review". */
-function gateAndPost(t, { buildOk, verifyPosted = 'true', verifyMoved = 'false', decision = 'APPROVED' }) {
+/**
+ * Decision step, then status step; returns the state posted for "Agentic
+ * review" (undefined when none is) and the commit it was posted on.
+ */
+function gateAndPost(t, { buildOk, verifyPosted = 'true', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed }) {
   const ctx = {
     'secrets.GITHUB_TOKEN': 'x',
     'github.event.pull_request.number': '42',
@@ -78,13 +87,14 @@ function gateAndPost(t, { buildOk, verifyPosted = 'true', verifyMoved = 'false',
     'github.server_url': 'https://github.com',
     'github.run_id': '1',
     'vars.AGENTIC_REVIEW_BLOCKING': 'true',
-    'needs.pr-review.outputs.bypass__skip': 'false',
+    'github.event.pull_request.head.sha': built,
+    'needs.pr-review.outputs.bypass__skip': bypass,
     'needs.pr-review.outputs.reviewer__outcome': 'success',
-    'needs.pr-review.outputs.headsha__sha': 'a'.repeat(40),
+    'needs.pr-review.outputs.headsha__sha': reviewed,
     'steps.verify.outputs.posted': verifyPosted,
     'steps.verify.outputs.external_move': verifyMoved,
     'steps.buildwait.outputs.build_ok': buildOk,
-    'steps.finalhead.outputs.sha': 'a'.repeat(40),
+    'steps.finalhead.outputs.sha': finalHead,
   }
   const gate = run(t, 'Resolve review decision + blocking config', ctx, `process.stdout.write(${JSON.stringify(decision)} + '\\n')`)
   assert.equal(gate.status, 0, gate.log)
@@ -98,7 +108,12 @@ if (!/^state=(error|failure|pending|success)$/.test(a.find((x) => x.startsWith('
 }
 process.stdout.write('{}')`)
   const review = post.ghCalls.find((c) => c.includes('context=Agentic review'))
-  return { gate, post, state: review?.find((x) => x.startsWith('state='))?.slice(6) }
+  return {
+    gate,
+    post,
+    state: review?.find((x) => x.startsWith('state='))?.slice(6),
+    sha: review?.find((x) => x.includes('/statuses/'))?.split('/statuses/')[1],
+  }
 }
 
 test('a red build with an approving review posts failure, not neutral', (t) => {
@@ -117,6 +132,46 @@ test('a head moved outside the job posts pending on the old commit', (t) => {
 test('green build and approval post success; changes requested post failure', (t) => {
   assert.equal(gateAndPost(t, { buildOk: 'true' }).state, 'success')
   assert.equal(gateAndPost(t, { buildOk: 'true', decision: 'CHANGES_REQUESTED' }).state, 'failure')
+})
+
+// PR #3704, run 51193316560: built a7c362544, overtaken by a push while the
+// reviewer job was queued, so it reviewed (and stamped) 0d8b95c84.
+test('a red build of an older commit is not posted on the new head', (t) => {
+  const r = gateAndPost(t, { buildOk: 'false', reviewed: NEW_HEAD })
+  assert.equal(r.state, undefined)
+  assert.equal(r.post.status, 0, r.post.log)
+  assert.match(r.post.log, /not posting 'Agentic review'/)
+  // The run stays red for the commit it did build.
+  assert.equal(r.gate.outputs.status, 'failure')
+})
+
+test('nor is a green build, a bypass, or a push made on top of the unbuilt head', (t) => {
+  assert.equal(gateAndPost(t, { buildOk: 'true', reviewed: NEW_HEAD }).state, undefined)
+  assert.equal(gateAndPost(t, { buildOk: '', bypass: 'true', reviewed: NEW_HEAD }).state, undefined)
+  assert.equal(gateAndPost(t, { buildOk: 'true', reviewed: NEW_HEAD, finalHead: OWN_PUSH }).state, undefined)
+})
+
+test("the changeset rule is still evaluated on a head this run did not build", (t) => {
+  // A commit that exists in this checkout, so the mirror branch really runs.
+  // Its answer depends on the branch under test: only assert that it was asked.
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim()
+  const r = gateAndPost(t, { buildOk: 'false', reviewed: head })
+  assert.equal(r.state, undefined)
+  assert.match(r.post.log, /Changeset present\? \(exit \d\)/)
+})
+
+test('an unknown built or reviewed commit posts nothing', (t) => {
+  assert.equal(gateAndPost(t, { buildOk: 'true', built: '' }).state, undefined)
+  assert.equal(gateAndPost(t, { buildOk: 'true', built: '', reviewed: '', finalHead: NEW_HEAD }).state, undefined)
+})
+
+test("this job's own push on top of the built commit still gets the status", (t) => {
+  const r = gateAndPost(t, { buildOk: 'true', finalHead: OWN_PUSH })
+  assert.equal(r.state, 'success')
+  assert.equal(r.sha, OWN_PUSH)
+  const red = gateAndPost(t, { buildOk: 'false' })
+  assert.equal(red.state, 'failure')
+  assert.equal(red.sha, BUILT)
 })
 
 test('the job goes red exactly when the posted status is failure', () => {
