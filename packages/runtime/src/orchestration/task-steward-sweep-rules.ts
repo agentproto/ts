@@ -38,6 +38,9 @@ export interface SweepSession {
   resumable?: boolean
   endedReason?: string
   continuedTo?: string
+  /** Declared replacement (`agent_start.succeeds`, adoption, restart handover), set without `continuedTo`. */
+  succeededBy?: string
+  succeeds?: string
   /** Archived, deliberately ended or superseded: the one retirement predicate, evaluated by the caller. */
   retired?: boolean
 }
@@ -96,15 +99,17 @@ function causeOf(task: TaskRecord, byId: ReadonlyMap<string, SweepSession>, conf
   if (heldByPerson && task.status === "in_progress") {
     return idle > config.staleDays * DAY_MS ? { rule: "sweep-operator", reason: "operator-held", closes: false } : undefined
   }
-  if (task.expiresAt !== undefined && Date.parse(task.expiresAt) <= now) return { rule: "sweep-expired", reason: "expired", closes: !heldByPerson }
-  if (task.status === "pending" && idle > config.staleDays * DAY_MS) return { rule: "sweep-stale", reason: "stale", closes: !heldByPerson }
+  // A task with an open PR is flagged, never cancelled: the PR is the work.
+  const closes = !heldByPerson && prVerdict(task).open.length === 0
+  if (task.expiresAt !== undefined && Date.parse(task.expiresAt) <= now) return { rule: "sweep-expired", reason: "expired", closes }
+  if (task.status === "pending" && idle > config.staleDays * DAY_MS) return { rule: "sweep-stale", reason: "stale", closes }
   return undefined
 }
 
 function staleSweep(task: TaskRecord, byId: ReadonlyMap<string, SweepSession>, config: TaskStewardConfig, now: number): SweepEffect | undefined {
   if (config.excludeBoards.includes(task.boardId)) return undefined
   const mark = flaggedMark(task)
-  const ours = mark !== undefined && SWEEP_RULES.includes(mark.rule) && mark.rule !== "sweep-lineage"
+  const ours = mark !== undefined && SWEEP_RULES.includes(mark.rule)
   if (mark !== undefined && !ours) return undefined // another rule's flag: a person decides
   const cause = causeOf(task, byId, config, now)
   if (ours) {
@@ -114,11 +119,13 @@ function staleSweep(task: TaskRecord, byId: ReadonlyMap<string, SweepSession>, c
       if (protectedReason(task, config) !== undefined) return undefined
       return { ...sweepBase(task, mark.rule as TaskStewardRule, `unflag|${task.updatedAt}`), type: "unflag", rev: task.rev }
     }
-    if (!cause || !cause.closes || cause.rule !== mark.rule || !Number.isFinite(since)) return undefined
+    // A stale flag whose task then expired is cancelled as expired, on the countdown already running.
+    const sameCause = cause?.rule === mark.rule || (cause?.rule === "sweep-expired" && mark.rule === "sweep-stale")
+    if (!cause || !cause.closes || !sameCause || !Number.isFinite(since)) return undefined
     if (now - since < config.closeAfterFlagDays * DAY_MS) return undefined
     if (protectedReason(task, config) !== undefined) return undefined
     return {
-      ...sweepBase(task, cause.rule, `cancel|${mark.since}`),
+      ...sweepBase(task, mark.rule as TaskStewardRule, `cancel|${mark.since}`),
       type: "cancel",
       rev: task.rev,
       closedReason: cause.reason === "expired" ? "expired" : "stale",
@@ -129,9 +136,22 @@ function staleSweep(task: TaskRecord, byId: ReadonlyMap<string, SweepSession>, c
 
 // ── finished tree boards ─────────────────────────────────────────────
 
+/** The session that replaced `id`: `continuedTo`, else the declared `succeededBy`, else a row declaring `succeeds: id`. */
+function successorMap(sessions: readonly SweepSession[]): Map<string, string> {
+  const ids = new Set(sessions.map(s => s.id))
+  const next = new Map<string, string>()
+  for (const s of sessions) {
+    const to = s.continuedTo ?? s.succeededBy
+    if (to !== undefined && ids.has(to)) next.set(s.id, to)
+  }
+  for (const s of sessions) if (s.succeeds !== undefined && ids.has(s.succeeds) && !next.has(s.succeeds)) next.set(s.succeeds, s.id)
+  return next
+}
+
 /** `id` and everything attached to it: spawn descendants and successors, to a fixpoint. */
 function lineageOf(rootId: string, sessions: readonly SweepSession[]): SweepSession[] {
   const byId = new Map(sessions.map(s => [s.id, s]))
+  const successors = successorMap(sessions)
   const members = new Set<string>([rootId])
   let grew = true
   for (let i = 0; grew && i < WALK_CAP; i++) {
@@ -144,8 +164,8 @@ function lineageOf(rootId: string, sessions: readonly SweepSession[]): SweepSess
       }
     }
     for (const id of [...members]) {
-      const next = byId.get(id)?.continuedTo
-      if (next !== undefined && byId.has(next) && !members.has(next)) {
+      const next = successors.get(id)
+      if (next !== undefined && !members.has(next)) {
         members.add(next)
         grew = true
       }
@@ -154,11 +174,11 @@ function lineageOf(rootId: string, sessions: readonly SweepSession[]): SweepSess
   return [...members].map(id => byId.get(id)).filter((s): s is SweepSession => s !== undefined)
 }
 
-function chainEnd(rootId: string, byId: ReadonlyMap<string, SweepSession>): string | undefined {
+function chainEnd(rootId: string, successors: ReadonlyMap<string, string>, byId: ReadonlyMap<string, SweepSession>): string | undefined {
   let current = rootId
   const seen = new Set([rootId])
   for (let i = 0; i < WALK_CAP; i++) {
-    const next = byId.get(current)?.continuedTo
+    const next = successors.get(current)
     if (!next || seen.has(next) || !byId.has(next)) break
     seen.add(next)
     current = next
@@ -208,6 +228,7 @@ function lineageEffect(task: TaskRecord, config: TaskStewardConfig, now: number,
 function treeSweep(tasks: readonly TaskRecord[], sessions: readonly SweepSession[], config: TaskStewardConfig, now: number): Map<string, SweepEffect> {
   const out = new Map<string, SweepEffect>()
   const byId = new Map(sessions.map(s => [s.id, s]))
+  const successors = successorMap(sessions)
   const boards = new Map<string, TaskRecord[]>()
   for (const t of tasks) {
     if (!t.boardId.startsWith("tree:") || !isOpenStatus(t)) continue
@@ -215,7 +236,7 @@ function treeSweep(tasks: readonly TaskRecord[], sessions: readonly SweepSession
   }
   for (const [boardId, open] of boards) {
     const rootId = boardId.slice("tree:".length)
-    const end = chainEnd(rootId, byId)
+    const end = chainEnd(rootId, successors, byId)
     const successor = end !== undefined ? byId.get(end) : undefined
     if (successor !== undefined && canWork(successor)) {
       // The root was replaced by a live session: its work follows it.

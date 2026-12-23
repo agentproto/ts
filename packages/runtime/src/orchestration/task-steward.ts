@@ -385,6 +385,8 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
             ...(d.resumable !== undefined ? { resumable: d.resumable } : {}),
             ...(d.endedReason !== undefined ? { endedReason: d.endedReason } : {}),
             ...(d.continuedTo !== undefined ? { continuedTo: d.continuedTo } : {}),
+            ...(d.succeededBy !== undefined ? { succeededBy: d.succeededBy } : {}),
+            ...(d.succeeds !== undefined ? { succeeds: d.succeeds } : {}),
             retired: isRetired(d),
           }))
           const tasks = ledger.snapshot().map((t): TaskRecord => ({ ...t }))

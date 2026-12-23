@@ -144,6 +144,47 @@ describe("stale and expired work: flag, then cancel", () => {
     expect(read(h, id)).toMatchObject({ status: "cancelled", closedReason: "expired" })
   })
 
+  it("a stale flag on a task that then expires is cancelled as expired", async () => {
+    const h = harness()
+    const id = mk(h, { title: "t", expiresAt: new Date(T0 + 16 * DAY).toISOString() })
+    at(15)
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale" })
+    at(22)
+    await sweep(h)
+    expect(read(h, id)).toMatchObject({ status: "cancelled", closedReason: "expired" })
+  })
+
+  it("a stale task with an open PR is flagged, never cancelled", async () => {
+    const h = harness()
+    const id = mk(h)
+    h.ledger.linkPr({ url: "https://example.test/o/r/pull/7", number: 7, text: `Closes ${id}` })
+    at(15)
+    await sweep(h)
+    at(60)
+    await sweep(h)
+    expect(read(h, id).status).toBe("pending")
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale" })
+  })
+
+  it("a lineage flag is cleared by a write, and the task is then swept like any other", async () => {
+    const h = harness({ current: { ...APPLY, orphanBoard: "ws:orphans" } })
+    const id = mk(h, { title: "pr", boardId: "tree:root1" })
+    h.ledger.linkPr({ url: "https://example.test/o/r/pull/9", number: 9, text: `Closes ${id}` })
+    h.sessions.push(session("root1", { endedReason: "operator-completed", endedAt: new Date(T0).toISOString() }))
+    at(5)
+    await sweep(h)
+    expect(read(h, id)).toMatchObject({ boardId: "ws:orphans" })
+    at(6)
+    write(h, id)
+    at(7)
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toBeUndefined()
+    at(21)
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale" })
+  })
+
   it("a fresh task is left alone", async () => {
     const h = harness()
     const id = mk(h)
@@ -240,6 +281,20 @@ describe("finished tree boards", () => {
     at(1)
     await sweep(h)
     expect(read(h, id)).toMatchObject({ status: "pending", boardId: "tree:root2" })
+  })
+
+  it("hands the tasks over to a successor declared only with succeededBy or succeeds", async () => {
+    for (const declared of [{ succeededBy: "root2" }, {}]) {
+      const h = harness()
+      const id = mk(h, { title: "t", boardId: board })
+      h.sessions.push(
+        session("root1", { endedReason: "operator-completed", endedAt: new Date(T0).toISOString(), ...declared }),
+        session("root2", { status: "running", ...("succeededBy" in declared ? {} : { succeeds: "root1" }) }),
+      )
+      at(10)
+      await sweep(h)
+      expect(read(h, id)).toMatchObject({ status: "pending", boardId: "tree:root2" })
+    }
   })
 
   it("never closes a lineage with a live descendant or a keepAlive root", async () => {
