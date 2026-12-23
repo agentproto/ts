@@ -22,7 +22,7 @@
  */
 
 import { parseTargetId, targetOfKind, TARGET_SPACES, type TargetSpace } from "../permissions/target-id.js"
-import type { ApprovalRecord } from "./types.js"
+import type { ApprovalRecord, ResponderStepRecord } from "./types.js"
 
 export const APPROVAL_CATEGORIES = [
   "tool",
@@ -86,6 +86,8 @@ export interface ApprovalHostFacts {
   policyRuleId?: string
   /** True when an agent opened the request on its own. */
   voluntary?: boolean
+  /** The ordered responders the resolved rule names. Absent: the request opens as it always did. */
+  responders?: ResponderStepRecord[]
 }
 
 /** What an installed app's manifest says about its own requests. */

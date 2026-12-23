@@ -10,6 +10,7 @@ import { ownerProofFromHumans } from "../approvals/owner-proof.js"
 import type { OwnerProof } from "../approvals/request-intake/owner.js"
 
 import type { ApprovalsConfig } from "../config/config.js"
+import { telegramBotCredsReadableSync } from "../messaging/telegram-bot-creds.js"
 import { NATIVE_ACTIONS_FORM, WEBVIEW_FORM, type ApprovalSurfaceRegistration } from "../approvals/registry.js"
 import type { ApprovalSurfaceContribution, ApprovalSurfaceContributor } from "../approvals/surfaces.js"
 
@@ -24,6 +25,8 @@ export interface TelegramApprovalFacts {
   cardUserIds: string[]
   /** The approval page is configured (`approvals.uiBaseUrl`), where a verified approval link can answer. */
   pageOn: boolean
+  /** The alias of the bot whose stored token verifies a link answer (`approvals.permissionTelegramAlias`). */
+  botAlias: string
 }
 
 function cardsEnabled(config?: ApprovalsConfig): boolean {
@@ -42,6 +45,7 @@ export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): Ap
     telegramCardsOn: native,
     cardUserIds: native ? [...(config?.permissionTelegramUserIds ?? [])].map(String) : [],
     pageOn: typeof config?.uiBaseUrl === "string" && config.uiBaseUrl.length > 0,
+    botAlias: config?.permissionTelegramAlias ?? "default",
   }
   const base = { reservedChannels: [TELEGRAM_CHANNEL], facts: { [FACTS_KEY]: facts } }
   if (!(native || link || secret)) return base
@@ -65,17 +69,22 @@ export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): Ap
 }
 
 export function telegramApprovalFacts(facts: Record<string, unknown>): TelegramApprovalFacts {
-  return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false, cardUserIds: [], pageOn: false }
+  return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false, cardUserIds: [], pageOn: false, botAlias: "default" }
 }
 
 const OWNER_HINT =
-  "Declare exactly one human in approvals.humanTelegramIds, and let that human answer: list the same id in approvals.permissionTelegramUserIds (with the Telegram approval cards on) to answer on the card, or set approvals.uiBaseUrl so the verified approval link can answer."
+  "Declare exactly one human in approvals.humanTelegramIds, and let that human answer: list the same id in approvals.permissionTelegramUserIds (with the Telegram approval cards on) to answer on the card, or set approvals.uiBaseUrl so the verified approval link can answer (the link also needs the stored Telegram bot token, set with telegram_bot_token_set)."
 
 /** The trust the approvals engine is built with: the one-time-ticket channel, and the owner when the
  *  configuration declares exactly one human (`approvals.humanTelegramIds`) who can really answer on that
  *  channel: a tap on a native card (the id is also in `approvals.permissionTelegramUserIds`, else every tap of
  *  theirs is refused), or the verified approval link (the page, `approvals.uiBaseUrl`, is configured). */
-export function approvalTrustOptions(wiring: { ticketChannel?: string | undefined; facts: Record<string, unknown> }): {
+export function approvalTrustOptions(wiring: {
+  ticketChannel?: string | undefined
+  facts: Record<string, unknown>
+  /** Whether the stored bot token of an alias can be read; tests pass their own. Default: the credential file exists. */
+  botTokenReadable?: (alias: string) => boolean
+}): {
   ticketChannel?: string
   owner?: OwnerProof
   ownerHint: string
@@ -83,7 +92,7 @@ export function approvalTrustOptions(wiring: { ticketChannel?: string | undefine
   const facts = telegramApprovalFacts(wiring.facts)
   const proof = ownerProofFromHumans(facts.humanTelegramIds, TELEGRAM_CHANNEL)
   const [only] = facts.humanTelegramIds
-  const canAnswer = only !== undefined && ((facts.telegramCardsOn && facts.cardUserIds.includes(only)) || facts.pageOn)
+  const canAnswer = only !== undefined && ((facts.telegramCardsOn && facts.cardUserIds.includes(only)) || (facts.pageOn && (wiring.botTokenReadable ?? telegramBotCredsReadableSync)(facts.botAlias)))
   const owner = canAnswer ? proof : undefined
   return {
     ...(wiring.ticketChannel ? { ticketChannel: wiring.ticketChannel } : {}),

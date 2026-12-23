@@ -4,6 +4,7 @@
  * Consumers: EventRing, WebhookNotifier, WorkflowRunner, session_monitor.
  */
 
+import type { ApprovalResponderEvent } from "../approvals/responders/event.js"
 import { EventEmitter } from "node:events"
 import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 
@@ -86,6 +87,7 @@ export type SessionEventType =
   | "approval:consumed"
   | "approval:expired"
   | "approval:cancelled"
+  | "approval:responder"
   | "reach:undelivered"
   | "app:event"
 
@@ -1459,6 +1461,7 @@ export type SessionEvent =
   | ApprovalDecidedEvent
   | ApprovalConsumedEvent
   | ApprovalExpiredEvent
+  | ApprovalResponderEvent
   | ApprovalCancelledEvent
   | ReachUndeliveredEvent
   | AppEvent

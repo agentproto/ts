@@ -8,6 +8,9 @@
  */
 
 import { createHash, randomBytes } from "node:crypto"
+import { existsSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { makeCredsStore } from "@agentproto/provider-kit"
@@ -23,6 +26,11 @@ export interface TelegramBotCredsStore {
 }
 
 export const TELEGRAM_BOT_CREDS_FAMILY = "telegram-bot"
+
+/** Whether a bot credential file exists for `alias`, read without waiting (same location as the store). */
+export function telegramBotCredsReadableSync(alias: string, home?: string): boolean {
+  return existsSync(join(home ?? process.env["AGENTPROTO_HOME"] ?? join(homedir(), ".agentproto"), `${TELEGRAM_BOT_CREDS_FAMILY}-creds`, `${alias}.json`))
+}
 
 export function makeTelegramBotCredsStore(home?: string): TelegramBotCredsStore {
   const store = makeCredsStore<TelegramBotCreds>({

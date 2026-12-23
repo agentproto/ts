@@ -14,6 +14,18 @@
 
 import type { ApprovalCategory, ApprovalControl, ApprovalReason, ApprovalSource } from "./classification.js"
 
+/** One responder step as stored: a responder, or a joint group. */
+export type ResponderStepRecord = { who: string; timeoutMs?: number } | { all: string[]; timeoutMs?: number }
+
+/** One member's signed approval inside a group step. */
+export interface ApprovalConsent {
+  who: string
+  step: number
+  channel: string
+  decidedAt: string
+  signaturePath: string
+}
+
 export const APPROVAL_STATUSES = [
   "pending",
   "approved",
@@ -204,6 +216,16 @@ export interface ApprovalRecord {
   reopenReason?: string
   /** The owner changed a refusal: the record keeps its decision, the refusal no longer binds. */
   reopened?: { at: string; channel: ApprovalChannel; actorId?: string }
+  /** The ordered responders as the rule wrote them (daemon code only). Absent: the single `approver` of old. */
+  responders?: ResponderStepRecord[]
+  /** The responder being asked now (`owner`, `operator://<ref>`, `supervisor`, `delegate`). Absent during a group step and when none is left. */
+  pendingResponder?: string
+  /** During a group step: the members that have not consented yet. */
+  pendingResponders?: string[]
+  /** Where the sequence stands: the step index, when it began and when it lapses. Written to disk so a restart re-arms it. */
+  responderStep?: { index: number; startedAt: string; dueAt?: string }
+  /** The consents of a group step, each signed as an ordinary approval. */
+  consents?: ApprovalConsent[]
   /** Persisted with consumption by the isolated sudo approval engine. */
   sudoTicket?: { envelope: string; expires: number }
   /** Set when the producer cancelled the request (`pending -> cancelled`):
@@ -280,6 +302,9 @@ export const DELEGATE_CHANNEL = "delegate"
  *  floor, so the routing line the operator declared refuses the request.
  *  Never a signature: the audit event carries it. */
 export const UNDELIVERED_CHANNEL = "undelivered"
+
+/** What a delegate may answer: approve, deny, or decline (doubt: the request moves on, it is not cancelled). */
+export type DelegateVerdict = ApprovalDecision | "decline"
 
 /** Stable refusal codes of `decideByDelegate`. */
 export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending" | "personal_only"

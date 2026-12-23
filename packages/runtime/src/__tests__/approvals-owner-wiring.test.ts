@@ -20,10 +20,13 @@ import { approvalTrustOptions, telegramApprovalSurfaces } from "../reach/telegra
 import { createSessionEventBus } from "../sessions/event-bus.js"
 
 let home: string
+/** Whether the stored bot token of the link's alias can be read. */
+let botToken = true
 let engine: ApprovalsEngine | undefined
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-owner-"))
+  botToken = true
 })
 afterEach(() => {
   engine?.dispose()
@@ -38,7 +41,7 @@ async function hostEngine(config: ApprovalsConfig): Promise<ApprovalsEngine> {
     homeDir: join(home, "approvals"),
     sessionEvents: createSessionEventBus(),
     channels: wiring.channels,
-    ...approvalTrustOptions(wiring),
+    ...approvalTrustOptions({ ...wiring, botTokenReadable: () => botToken }),
   })
   return engine
 }
@@ -89,6 +92,16 @@ describe("the owner, from the configuration", () => {
     // Approval links on, no page and no card for them: nothing can reach the owner.
     const none = await hostEngine({ humanTelegramIds: ["42"] })
     expect(() => none.request(personal(), { sessionId: "sess_a" })).toThrowError(/approvals\.humanTelegramIds/)
+  })
+
+  it("the approval link proves the owner only when the stored bot token can be read: the link is verified against it", async () => {
+    botToken = false
+    const e = await hostEngine({ humanTelegramIds: ["42"], uiBaseUrl: "https://ui.example" })
+    expect(() => e.request(personal(), { sessionId: "sess_a" })).toThrowError(/bot token/)
+    e.dispose()
+    // A card the owner can tap does not need the token for the link.
+    const onCard = await hostEngine({ humanTelegramIds: ["42"], telegramApprovalCards: true, permissionTelegramChatId: "1", permissionTelegramUserIds: ["42"], uiBaseUrl: "https://ui.example" })
+    expect(onCard.request(personal(), { sessionId: "sess_a" }).personal).toBe(true)
   })
 
   it("an owner on a channel that is not enabled leaves nobody to answer: refused at the opening", () => {

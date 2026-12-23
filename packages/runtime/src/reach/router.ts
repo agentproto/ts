@@ -268,12 +268,25 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
   }
 
+  const stepOf = (approvalId: string): number | undefined => opts.engine.get(approvalId)?.responderStep?.index
+  /** The step each running pass started on. */
+  const passStep = new Map<string, number | undefined>()
+  /** Approvals whose request or responder event arrived while another pass held them. */
+  const routeAgain = new Set<string>()
+
   /** One pass at a time per approval: the route and the watchdog never send
    *  the same approval concurrently. */
   function exclusive(approvalId: string, run: () => Promise<void>): Promise<void> {
     const running = inflight.get(approvalId)
     if (running) return running
-    const p = run().finally(() => inflight.delete(approvalId))
+    passStep.set(approvalId, stepOf(approvalId))
+    const p = run().finally(() => {
+      const started = passStep.get(approvalId)
+      inflight.delete(approvalId)
+      passStep.delete(approvalId)
+      // An event that arrived meanwhile only matters if the request moved to another responder since the pass began.
+      if (routeAgain.delete(approvalId) && stepOf(approvalId) !== started && opts.engine.get(approvalId)?.status === "pending") routeApproval(approvalId).catch(err => log(`reach: ${err instanceof Error ? err.message : String(err)}`))
+    })
     inflight.set(approvalId, p)
     return p
   }
@@ -319,6 +332,8 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
    *  for the attempt under the `delegate` adapter id. A message no delegate
    *  received is `undelivered(no-delegate)` — never a channel fallback. */
   async function deliverToDelegates(record: ApprovalRecord, dedupeKey: string, trigger: ReachReceiptEntry["trigger"]): Promise<void> {
+    // One delivery per step: the next responder is announced, the previous one is not asked again.
+    if (record.responderStep) dedupeKey = `${dedupeKey}#${record.responderStep.index}`
     if (delegateDelivered(record.id, dedupeKey)) return
     let reached: string[] = []
     if (opts.deliverToDelegates) {
@@ -357,36 +372,61 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
   }
 
+  /** One pass at a time, but a step that changed while it ran is never lost: when the pass ends, the
+   *  record is read again and a new pass starts if the request moved to another responder. */
   function routeApproval(approvalId: string): Promise<void> {
+    const running = inflight.get(approvalId)
+    if (running) {
+      // Whatever pass holds the approval (route, watchdog or re-presentation), another route pass follows it:
+      // the flag is drained in the same tick the pass releases the approval, so no event falls in a gap.
+      routeAgain.add(approvalId)
+      return running
+    }
     return exclusive(approvalId, async () => {
-      const record = opts.engine.get(approvalId)
-      if (!record || record.status !== "pending" || record.reach === false) return
-      const delivery = await resolveDelivery(record)
-      const message = buildApprovalReachMessage(record)
-      if (delivery.approver === "agent") {
-        // The delegates it may reach are the only delivery: never a channel send.
-        await deliverToDelegates(record, message.dedupeKey, "route")
-        return
+      for (;;) {
+        const step = opts.engine.get(approvalId)?.responderStep?.index
+        await routeApprovalOnce(approvalId)
+        // The step this turn handled: the `finally` compares to it, so a step the loop routes itself is not routed twice.
+        passStep.set(approvalId, step)
+        const after = opts.engine.get(approvalId)
+        if (!after || after.status !== "pending" || after.responderStep?.index === step) return
       }
-      if (delivery.approver === "any") {
-        // Both deliveries go out; the engine's synchronous transition makes
-        // the first decision win.
-        await deliverToDelegates(record, message.dedupeKey, "route")
-      }
-      if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
-      const route = routeFor(delivery)
-      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) {
-        reportNoOwnerChannel(record, message.dedupeKey)
-        return
-      }
-      const attempts: Attempt[] = []
-      for (const adapter of route) {
-        const receipt = await attempt(approvalId, adapter, message, "route")
-        attempts.push(summarize(receipt))
-        if (isAcknowledged(receipt)) return
-      }
-      undelivered(approvalId, message.dedupeKey, "route", attempts)
     })
+  }
+
+  async function routeApprovalOnce(approvalId: string): Promise<void> {
+    const record = opts.engine.get(approvalId)
+    if (!record || record.status !== "pending" || record.reach === false) return
+    const delivery = await resolveDelivery(record)
+    const message = buildApprovalReachMessage(record)
+    if (delivery.approver === "agent") {
+      // The delegates it may reach are the only delivery: never a channel send.
+      await deliverToDelegates(record, message.dedupeKey, "route")
+      return
+    }
+    if (record.pendingResponders?.some(member => member !== "owner")) {
+      // A group step: the member operators are asked through their sessions, the owner through the channels.
+      await deliverToDelegates(record, message.dedupeKey, "route")
+      if (!record.pendingResponders.includes("owner")) return
+    }
+    if (delivery.approver === "any") {
+      // Both deliveries go out; the engine's synchronous transition makes
+      // the first decision win.
+      await deliverToDelegates(record, message.dedupeKey, "route")
+    }
+    if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
+    const route = routeFor(delivery)
+    if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) {
+      reportNoOwnerChannel(record, message.dedupeKey)
+      return
+    }
+    const attempts: Attempt[] = []
+    for (const adapter of route) {
+      const receipt = await attempt(approvalId, adapter, message, "route")
+      attempts.push(summarize(receipt))
+      if (isAcknowledged(receipt)) return
+    }
+    undelivered(approvalId, message.dedupeKey, "route", attempts)
   }
 
   async function sweep(): Promise<void> {
@@ -427,6 +467,9 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
             // received the ask is not an unacknowledged delivery, so the deny
             // waits for the first decision (or the expiry).
             if (delivery.approver === "any" && delegateDelivered(record.id, message.dedupeKey)) return
+            // The delivery was computed before the send: a request that moved to another responder meanwhile is not refused.
+            const now = opts.engine.get(record.id)
+            if (!now || now.status !== "pending" || now.responderStep?.index !== current.responderStep?.index) return
             await deny(record.id)
           }
         }),
@@ -519,7 +562,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     start() {
       if (unsubscribe) return
       unsubscribe = opts.events.onAny(ev => {
-        if (ev.type === "approval:requested") routeApproval(ev.approvalId).catch(report)
+        if (ev.type === "approval:requested" || ev.type === "approval:responder") routeApproval(ev.approvalId).catch(report)
         else if (ev.type === "approval:decided") close(ev.approvalId, ev.decision).catch(report)
         else if (ev.type === "session:permission-request") routePermission(ev.permissionId).catch(report)
         else if (ev.type === "approval:expired") close(ev.approvalId, "expired").catch(report)
