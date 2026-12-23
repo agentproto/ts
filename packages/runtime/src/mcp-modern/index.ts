@@ -34,6 +34,7 @@ export { forwardParams } from "./bridge.js"
 export { decodeHeaderValue, isJsonContentType, normalizeHeaders, type ParsedRequest } from "./validate.js"
 import type { HumanGate } from "./human-gate.js"
 import { runWithTurnTaskReservation } from "../lifecycle/turn-task-context.js"
+import { unwrapToolCall } from "../tools/tool-call-by-name.js"
 import { TASKS_EXTENSION, clientDeclaresTasks, handleTaskRequest, type TaskProjector } from "./tasks.js"
 
 export function extractClientCapabilities(req: ParsedRequest): Record<string, unknown> | undefined {
@@ -217,6 +218,9 @@ async function answer(
   deps: ModernDeps,
   hints: CacheHints,
 ): Promise<Record<string, unknown>> {
+  // A `tool_call` is the call it names, for the gate and the tasks below too.
+  if (request.method === "tools/call") request = { ...request, params: unwrapToolCall(request.params).params }
+
   if (request.method === "server/discover") {
     const capabilities: Record<string, unknown> = { ...bridge.capabilities }
     delete capabilities.logging // removed in the modern era

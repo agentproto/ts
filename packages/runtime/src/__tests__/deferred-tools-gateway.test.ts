@@ -118,7 +118,7 @@ describe("createGateway({ deferredTools }) — a real boot, not just the wrapper
     const names = tools.map(t => t.name).sort()
     // agent_start/agent_prompt are forced always-on: a session told to
     // delegate must see them without a tool_search round-trip.
-    expect(names).toEqual(["agent_prompt", "agent_start", "file_read", "tool_search"])
+    expect(names).toEqual(["agent_prompt", "agent_start", "file_read", "tool_call", "tool_search"])
     await client.close()
   })
 
@@ -130,7 +130,7 @@ describe("createGateway({ deferredTools }) — a real boot, not just the wrapper
     )
     const { tools } = await client.listTools()
     const names = tools.map(t => t.name).sort()
-    expect(names).toEqual(["file_read", "tool_search"])
+    expect(names).toEqual(["file_read", "tool_call", "tool_search"])
     await client.close()
   })
 })

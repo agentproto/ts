@@ -253,7 +253,10 @@ most of them. Deferred mode hides everything except a small always-on set
 itself) from `tools/list`; every tool stays fully callable via `tools/call`
 regardless — `tool_search` just returns a hidden tool's full schema by
 keyword (or `select:name1,name2`) so the model can look it up on demand
-instead of loading all ~190 upfront. Measured on a real daemon boot: 191
+instead of loading all ~190 upfront. A client that refuses to send a tool
+name it was not listed uses `tool_call` instead: `{ "name": "<hidden tool>",
+"arguments": { ... } }` is handled exactly as a direct call to that tool, with
+the same deny lists, approvals and argument validation. Measured on a real daemon boot: 191
 tools / ~238 KB / ~60K tokens (chars/4) eager vs. 18 tools / ~58 KB / ~14K
 tokens deferred — a ~76% smaller `tools/list` payload.
 
@@ -274,9 +277,10 @@ wins):
    hide tools from that search (a tool the daemon keeps out of `tools/list`
    is invisible to the harness's native search).
 4. **Harness that cannot drive deferred discovery** — when the adapter's
-   manifest omits `capabilities.deferredToolDiscovery` (every adapter today;
-   only a harness able to look up a hidden tool's schema via `tool_search`
-   and then still call it may declare it), the self-mount is **eager**
+   manifest omits `capabilities.deferredToolDiscovery` (declared by
+   mastracode and pi; only a harness proved able to look up a hidden tool via
+   `tool_search` and then call it, directly or through `tool_call`, may
+   declare it), the self-mount is **eager**
    (`?deferred=0`): that harness validates tool calls against its own last
    `tools/list`, so a tool the daemon hid is rejected client-side before
    the call reaches the gateway (`tool_search` returning the schema is not

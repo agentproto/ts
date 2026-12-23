@@ -191,6 +191,10 @@ export const mastracode: AgentCliHandle = defineHarness({
     // thread id, correct continuity). `print.resume` below drives this.
     resumable: true,
     bidirectional: false,
+    // It refuses a tool name it was not listed, but the daemon's `tool_call`
+    // is listed and reaches the hidden ones. Without this an executor loads
+    // the schema of every daemon tool on each turn.
+    deferredToolDiscovery: true,
   },
   modes: [
     {
