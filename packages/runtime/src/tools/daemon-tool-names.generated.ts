@@ -224,6 +224,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "message_parent",
   "message_reply",
   "message_send",
+  "model_complete",
   "model_list_delete",
   "model_list_list",
   "model_list_resolve",

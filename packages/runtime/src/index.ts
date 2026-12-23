@@ -1327,7 +1327,7 @@ import { registerDeviceTools } from "./devices/tools.js"
 import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
-import { registerQuotaStatusTool } from "./accounts/quota-status-tool.js"
+import { registerAccountTools } from "./accounts/account-tools.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
@@ -5009,7 +5009,7 @@ export async function createGateway(
     // session's own access profile from the trusted `callerSessionId`, the
     // same identity plumbing `boundary` above reads, so a caller that omits
     // `profileRef` gets its own quota rather than inventing a fallback.
-    registerQuotaStatusTool(server, {
+    registerAccountTools(server, {
       currentProfileRef: callerSessionId
         ? () => sessions.get(callerSessionId)?.accessProfile?.profileRef
         : undefined,

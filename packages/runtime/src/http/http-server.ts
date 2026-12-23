@@ -83,7 +83,6 @@ import { createSessionPrsReader, handleSessionPrsRoute } from "../review/session
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import { retireSession } from "../automation/session-retirement.js"
 import { continueInterruptedSessions } from "../lifecycle/continue-interrupted.js"
-import { injectProviderKeysIntoEnv } from "../accounts/providers-store.js"
 import {
   CLAUDE_SESSION_HEADER,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -4188,32 +4187,19 @@ export async function startHttpServer(
           return
         }
 
-        // Hot-reload `providers.json` into the daemon's own env after
-        // `agentproto auth provider set`. A restart would pick the key up
-        // too, but it would also kill every live session — this mutates
-        // only env vars that are not already set (explicit env wins, same
-        // rule as boot) and never returns key material.
-        if (path === "/providers/reload" && req.method === "POST") {
-          const gate = checkSessionsToken(req)
-          if (gate !== "ok") {
-            rejectUnauthorizedSession(req, res, gate)
-            return
-          }
-          try {
-            const providers = await injectProviderKeysIntoEnv(process.env)
-            res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ ok: true, providers }))
-          } catch (err) {
-            res.writeHead(500, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: "providers_reload_failed",
-                message: err instanceof Error ? err.message : String(err),
-              })
-            )
-          }
+        // `/providers/reload` and `/model/complete` live in routes/provider-credentials.ts.
+        if (
+          await handleProviderCredentialRoutes(req, res, path, {
+            refuseToken: () => {
+              const gate = checkSessionsToken(req)
+              if (gate === "ok") return false
+              rejectUnauthorizedSession(req, res, gate)
+              return true
+            },
+            refuseWrite: label => refuseUnlessAuthorizedWrite(req, res, label),
+          })
+        )
           return
-        }
 
         if (path === "/mcps/imports" && req.method === "GET") {
           const config = await loadImportedMcps()
@@ -9031,6 +9017,7 @@ import { handlePresets } from "./routes/presets.js"
 import { handleTunnels } from "./routes/tunnels.js"
 import { handleSentinels } from "./routes/sentinels.js"
 import { handleFollows } from "./routes/follows.js"
+import { handleProviderCredentialRoutes } from "./routes/provider-credentials.js"
 import { handleLlmEndpoint } from "./routes/llm-endpoint.js"
 import { handleDeviceInference } from "./routes/device-inference.js"
 import { handleDeviceSpawn } from "./routes/device-spawn.js"
