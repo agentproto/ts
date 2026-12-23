@@ -26,10 +26,10 @@ import {
   type ApplyGcOptions,
 } from "./gc.js"
 import { execGh } from "./gh-exec.js"
+import { leftoverIdleRule } from "./leftover-idle.js"
+import { readSessionsRegistry } from "./provenance.js"
 import { describeSecretFinding, secretDiffFinding, secretPathFinding, secretTextFinding } from "./secret-scan.js"
 
-/** Idle hours required before a worktree is parked or removed, when the gc rules set none. */
-export const DEFAULT_LEFTOVER_IDLE_HOURS = 48
 export const NEW_PR_LIMIT_REASON = "waiting: this run reached its limit of new PRs"
 export const LEFTOVER_BRANCH_PREFIX = "leftover/"
 const MAX_FILES = 2_000
@@ -101,14 +101,21 @@ async function idleWorktree(path: string, sha: string, options: ResolveLeftovers
   if (isProtectedPath(path, options.protectedPaths)) throw later("in use: a live session or an installed app points inside it")
   // Content age first: it reads commits and files, never the index a status read could touch.
   const activeAt = await worktreeContentActivityMs(options.repoRoot, path)
-  const read = await freshGcStatus(path, options)
+  const registry = await readSessionsRegistry(options.sessionsPath)
+  const read = await freshGcStatus(path, options, registry)
   if (!read) throw later("the worktree is gone")
   const { worktree, status } = read
   if (worktree.head !== sha) throw later(`the tip moved to ${worktree.head.slice(0, 9)} since the plan`)
   if (status.liveness.state !== "idle") throw later(`not idle (${status.liveness.state})`)
-  const idleMs = (options.minIdleHours || DEFAULT_LEFTOVER_IDLE_HOURS) * 3_600_000
   if (activeAt === null) throw human("its files could not all be read, so its age is unknown")
-  if ((options.nowMs ?? Date.now()) - activeAt < idleMs) throw later("changed too recently")
+  // A window set in the gc rules is the owner's choice: it wins, on file age alone.
+  const rule = options.minIdleHours
+    ? { hours: options.minIdleHours, endedAt: null, why: "set by the gc rules" }
+    : leftoverIdleRule(status.provenance.sessions, registry ?? [])
+  const quietSince = Math.max(activeAt, rule.endedAt ?? 0)
+  if ((options.nowMs ?? Date.now()) - quietSince < rule.hours * 3_600_000) {
+    throw later(`changed too recently (waits ${rule.hours} h: ${rule.why})`)
+  }
   return { worktree, status, activeAt }
 }
 

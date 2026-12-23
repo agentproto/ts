@@ -70,7 +70,7 @@ import { sweepWorktreeTrash } from "./fast-remove.js"
 import type { ForgeClient } from "./forge.js"
 import { mapWithConcurrency } from "./concurrency.js"
 import { newestMtimeOf } from "./content-scan.js"
-import { readSessionsRegistry } from "./provenance.js"
+import { readSessionsRegistry, type SessionRef } from "./provenance.js"
 import {
   classify,
   DEFAULT_STATUS_CONCURRENCY,
@@ -1686,7 +1686,11 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
 }
 
 /** A worktree and its status as they are right now, with gc's own noise and ignored-data rules; null when it is gone. */
-export async function freshGcStatus(path: string, options: ApplyGcOptions): Promise<{ worktree: GitWorktreeRef; status: WorktreeStatusEntry } | null> {
+export async function freshGcStatus(
+  path: string,
+  options: ApplyGcOptions,
+  sessionsRegistry?: SessionRef[] | null,
+): Promise<{ worktree: GitWorktreeRef; status: WorktreeStatusEntry } | null> {
   const worktree = await findWorktree(options.repoRoot, path)
   if (!worktree) return null
   const status = await computeWorktreeStatus({
@@ -1701,6 +1705,7 @@ export async function freshGcStatus(path: string, options: ApplyGcOptions): Prom
     ...resolveGcNoise(options.noisePaths),
     ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     ...(options.liveSessionCwds ? { liveSessionCwds: options.liveSessionCwds } : {}),
+    ...(sessionsRegistry !== undefined ? { sessionsRegistry } : {}),
   })
   return { worktree, status }
 }
