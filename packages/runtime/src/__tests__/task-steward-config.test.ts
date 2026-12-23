@@ -18,19 +18,24 @@ import { registerTaskTools } from "../orchestration/task-tools.js"
 import type { TaskLedger } from "../orchestration/task-ledger.js"
 
 describe("defaults.tasks.steward config", () => {
-  it("exposes its three keys in CONFIG_KEYS with their defaults", () => {
+  it("exposes its keys in CONFIG_KEYS with their defaults", () => {
     const byPath = new Map(CONFIG_KEYS.map(k => [k.path, k]))
     expect(byPath.get("defaults.tasks.steward.mode")).toMatchObject({ default: "dry-run", writable: true, apply: "hot" })
     expect(byPath.get("defaults.tasks.steward.excludeBoards")).toMatchObject({ default: [] })
     expect(byPath.get("defaults.tasks.steward.digestWindowMs")).toMatchObject({ default: 600_000 })
+    expect(byPath.get("defaults.tasks.steward.staleDays")).toMatchObject({ default: 14, writable: true, apply: "hot" })
+    expect(byPath.get("defaults.tasks.steward.closeAfterFlagDays")).toMatchObject({ default: 7, writable: true, apply: "hot" })
+    expect(byPath.get("defaults.tasks.steward.treeQuietDays")).toMatchObject({ default: 3, writable: true, apply: "hot" })
+    expect(byPath.get("defaults.tasks.steward.orphanBoard")).toMatchObject({ writable: true, apply: "hot" })
+    expect(byPath.get("defaults.tasks.steward.orphanBoard")?.default).toBeUndefined()
   })
 
   it("is accepted by the config schema and validates its fields", () => {
     const ok = agentprotoConfigSchema.safeParse({
-      defaults: { tasks: { steward: { mode: "apply", excludeBoards: ["ws:x"], digestWindowMs: 60_000 } } },
+      defaults: { tasks: { steward: { mode: "apply", excludeBoards: ["ws:x"], digestWindowMs: 60_000, staleDays: 10, closeAfterFlagDays: 5, treeQuietDays: 2, orphanBoard: "ws:orphans" } } },
     })
     expect(ok.success).toBe(true)
-    for (const bad of [{ mode: "yes" }, { excludeBoards: "ws:x" }, { digestWindowMs: 5 }]) {
+    for (const bad of [{ mode: "yes" }, { excludeBoards: "ws:x" }, { digestWindowMs: 5 }, { staleDays: 0 }, { treeQuietDays: 1.5 }, { orphanBoard: "" }]) {
       expect(agentprotoConfigSchema.safeParse({ defaults: { tasks: { steward: bad } } }).success).toBe(false)
     }
     // operatorDelegates survives next to it
@@ -43,8 +48,10 @@ describe("defaults.tasks.steward config", () => {
   })
 
   it("resolves to dry-run with a 10 minute window by default, and ignores a bad value", () => {
-    expect(resolveTaskStewardConfig(undefined)).toEqual({ mode: "dry-run", excludeBoards: [], digestWindowMs: 600_000 })
-    expect(resolveTaskStewardConfig({ mode: "apply", excludeBoards: ["b"], digestWindowMs: 5_000 })).toEqual({ mode: "apply", excludeBoards: ["b"], digestWindowMs: 5_000 })
+    expect(resolveTaskStewardConfig(undefined)).toEqual({ mode: "dry-run", excludeBoards: [], digestWindowMs: 600_000, staleDays: 14, closeAfterFlagDays: 7, treeQuietDays: 3 })
+    expect(resolveTaskStewardConfig({ mode: "apply", excludeBoards: ["b"], digestWindowMs: 5_000, staleDays: 30, orphanBoard: "ws:o" })).toEqual({
+      mode: "apply", excludeBoards: ["b"], digestWindowMs: 5_000, staleDays: 30, closeAfterFlagDays: 7, treeQuietDays: 3, orphanBoard: "ws:o",
+    })
     expect(resolveTaskStewardConfig({ mode: "bogus" as never }).mode).toBe("dry-run")
   })
 

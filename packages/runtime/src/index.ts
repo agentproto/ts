@@ -4141,7 +4141,7 @@ export async function createGateway(
     ...(operatorWorkspaceSlug ? { operatorWorkspaceSlug } : {}),
   })
   // The steward is off the hermetic test gateways (it journals under the daemon home).
-  const taskSteward = persist ? startTaskSteward(taskLedger, sessionEvents) : undefined
+  const taskSteward = persist ? startTaskSteward(taskLedger, sessionEvents, sessions) : undefined
   prTextLinker = createPrTextLinker(taskLedger, opts.readPrText)
 
   // Approvals engine (approvals/engine.ts) — the daemon's human-approval

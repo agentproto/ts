@@ -62,6 +62,8 @@ export interface TaskSystemNote {
   meta: Record<string, string>
   /** Drop the owner/claim; an `in_progress` task goes back to `pending`. */
   release?: string
+  /** Move the task to another board. Like a mark: `rev` moves, `updatedAt` does not. Ignored with `release`. */
+  moveToBoard?: string
 }
 
 export interface TaskSystemOptions {

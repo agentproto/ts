@@ -21,7 +21,9 @@ import { dirname, join } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
 import { loadConfig } from "../config/config.js"
 import { resolveTaskStewardConfig, type TaskStewardDefaults } from "../config/task-steward-config.js"
+import { isRetired } from "../automation/session-retirement.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
+import type { SessionsRegistry } from "../sessions/types.js"
 import type { TaskLedger, TaskRecord } from "./task-ledger.js"
 import type { TaskSystemWriter } from "./task-ledger-types.js"
 import {
@@ -32,6 +34,7 @@ import {
   type TaskStewardRule,
   type TaskStewardTrigger,
 } from "./task-steward-rules.js"
+import { decideTaskSweep, type SweepSession } from "./task-steward-sweep-rules.js"
 
 export type TaskStewardOutcome = "applied" | "dry-run" | "stale" | "skipped"
 
@@ -64,6 +67,8 @@ export interface TaskStewardHandle {
   apply(effects: readonly TaskStewardEffect[], config: TaskStewardConfig): void
   /** Emit the pending digests now (one per board that moved). */
   flushDigest(): void
+  /** Run one daily sweep (stale, expired, finished lineages) now, serialized with the event passes. */
+  sweep(): Promise<void>
   /** Resolves once every queued pass has run. */
   idle(): Promise<void>
   status(limit?: number): Promise<TaskStewardStatus>
@@ -80,6 +85,10 @@ export interface TaskStewardDeps {
   now?: () => number
   /** How often the duplicate scan runs, 0 = never. Default 10 minutes. */
   scanIntervalMs?: number
+  /** Session lineage source for the sweep's `tree:*` rules. Without it those boards are left alone. */
+  sessions?: Pick<SessionsRegistry, "list">
+  /** How often the sweep runs, 0 = never. Default one day, and 0 when the scan is off. */
+  sweepIntervalMs?: number
 }
 
 /** Read per pass: an unreadable config keeps the safe default (dry-run). */
@@ -94,6 +103,9 @@ export async function loadTaskStewardConfig(
 }
 
 const DEFAULT_SCAN_INTERVAL_MS = 10 * 60_000
+const DEFAULT_SWEEP_INTERVAL_MS = 86_400_000
+/** Examples listed per board in a sweep digest; the counts carry the rest. */
+const SWEEP_DIGEST_EXAMPLES = 5
 /** Journal bytes read back for the counters and for a status call. */
 const JOURNAL_READ_BYTES = 1024 * 1024
 /** A journal over this size is rotated to `<path>.1` at startup. */
@@ -107,8 +119,8 @@ export function attachTaskSteward(ledger: object, handle: TaskStewardHandle): vo
 export { TASK_STEWARD_ACTOR_ID } from "./task-steward-rules.js"
 
 /** Create the steward on a ledger's own bus and make it findable by `task_steward_status`. */
-export function startTaskSteward(ledger: TaskStewardDeps["ledger"], events: TaskStewardDeps["events"]): TaskStewardHandle {
-  const steward = createTaskSteward({ ledger, events })
+export function startTaskSteward(ledger: TaskStewardDeps["ledger"], events: TaskStewardDeps["events"], sessions?: TaskStewardDeps["sessions"]): TaskStewardHandle {
+  const steward = createTaskSteward({ ledger, events, ...(sessions ? { sessions } : {}) })
   attachTaskSteward(ledger, steward)
   return steward
 }
@@ -237,7 +249,34 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
     buckets.clear()
   }
 
+  // The daily sweep reports once per board, capped, when its pass ends.
+  let sweepBuckets: Map<string, { closed: string[]; flagged: Array<{ taskId: string; reason: string }>; moved: number }> | undefined
+  const sweepDigest = (e: TaskStewardEffect): void => {
+    const b = sweepBuckets!.get(e.boardId) ?? { closed: [], flagged: [], moved: 0 }
+    sweepBuckets!.set(e.boardId, b)
+    if (e.type === "cancel") b.closed.push(e.taskId)
+    else if (e.type === "flag") b.flagged.push({ taskId: e.taskId, reason: e.reason })
+    else if (e.type === "notice") b.flagged.push({ taskId: e.taskId, reason: e.reason })
+    else if (e.type === "move") {
+      b.moved++
+      if (e.flagReason) b.flagged.push({ taskId: e.taskId, reason: e.flagReason })
+    }
+  }
+  const flushSweepDigest = (): void => {
+    const buckets = sweepBuckets
+    sweepBuckets = undefined
+    for (const [boardId, b] of buckets ?? []) {
+      if (b.closed.length + b.flagged.length + b.moved === 0) continue
+      const ts = new Date(now()).toISOString()
+      const closed = b.closed.slice(0, SWEEP_DIGEST_EXAMPLES)
+      const flagged = b.flagged.slice(0, SWEEP_DIGEST_EXAMPLES)
+      lastDigest = { ts, boardId, closed: b.closed.length, flagged: b.flagged.length, unblocked: 0 }
+      events.emit({ type: "task:digest", boardId, closed, flagged, unblocked: [], counts: { closed: b.closed.length, flagged: b.flagged.length, moved: b.moved }, ts })
+    }
+  }
+
   const digest = (e: TaskStewardEffect): void => {
+    if (sweepBuckets) return sweepDigest(e)
     const b = buckets.get(e.boardId) ?? { closed: new Set(), flagged: new Map(), unblocked: new Set() }
     buckets.set(e.boardId, b)
     if (e.type === "close" || e.type === "cancel-duplicate") b.closed.add(e.taskId)
@@ -265,8 +304,18 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
         return ledger.applySystemNote(e.taskId, { meta: { reviewNeeded: e.note }, ...(e.release ? { release: "session-ended" } : {}) }, { rev: e.rev })
       case "flag":
         return ledger.applySystemNote(e.taskId, { meta: { flagged: JSON.stringify({ reason: e.reason, since: new Date(now()).toISOString(), rule: e.rule }) } }, { rev: e.rev })
+      case "cancel":
+        return ledger.applySystem(e.taskId, { status: "cancelled", closedReason: e.closedReason }, { rev: e.rev, reason: e.rule })
+      case "unflag":
+        return ledger.applySystemNote(e.taskId, { meta: { flagged: "" } }, { rev: e.rev })
+      case "move":
+        return ledger.applySystemNote(
+          e.taskId,
+          { meta: e.flagReason ? { flagged: JSON.stringify({ reason: e.flagReason, since: new Date(now()).toISOString(), rule: e.rule }) } : {}, moveToBoard: e.toBoard },
+          { rev: e.rev },
+        )
       default:
-        return undefined // an unblock is a notice: readiness is derived, nothing to write
+        return undefined // an unblock or a notice is a notice: readiness is derived, nothing to write
     }
   }
 
@@ -312,6 +361,49 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
   let chain: Promise<void> = Promise.resolve()
   let scanQueued = false
   let disposed = false
+  let sweepQueued = false
+  const sweep = (): Promise<void> => {
+    if (disposed) return chain
+    if (!sweepQueued) {
+      sweepQueued = true
+      chain = chain.then(async () => {
+        sweepQueued = false
+        if (disposed) return
+        try {
+          const config = await loadCfg()
+          lastMode = config.mode
+          if (config.mode === "off") return
+          const sessions = deps.sessions
+          const snapshot: SweepSession[] = (sessions?.list({ includeArchived: true, includeCold: true }) ?? []).map(d => ({
+            id: d.id,
+            ...(d.parentSessionId !== undefined ? { parentSessionId: d.parentSessionId } : {}),
+            status: d.status,
+            startedAt: d.startedAt,
+            ...(d.endedAt !== undefined ? { endedAt: d.endedAt } : {}),
+            ...(d.lastActivityAt !== undefined ? { lastActivityAt: d.lastActivityAt } : {}),
+            ...(d.keepAlive !== undefined ? { keepAlive: d.keepAlive } : {}),
+            ...(d.resumable !== undefined ? { resumable: d.resumable } : {}),
+            ...(d.endedReason !== undefined ? { endedReason: d.endedReason } : {}),
+            ...(d.continuedTo !== undefined ? { continuedTo: d.continuedTo } : {}),
+            ...(d.succeededBy !== undefined ? { succeededBy: d.succeededBy } : {}),
+            ...(d.succeeds !== undefined ? { succeeds: d.succeeds } : {}),
+            retired: isRetired(d),
+          }))
+          const tasks = ledger.snapshot().map((t): TaskRecord => ({ ...t }))
+          const effects = decideTaskSweep({ tasks, sessions: snapshot, config, now: now(), lineageKnown: sessions !== undefined })
+          sweepBuckets = new Map()
+          try {
+            apply(effects, config)
+          } finally {
+            flushSweepDigest()
+          }
+        } catch {
+          // A failed sweep is dropped; the next one decides again.
+        }
+      })
+    }
+    return chain
+  }
   const enqueue = (trigger: TaskStewardTrigger): void => {
     if (disposed) return
     if (trigger.kind === "scan") {
@@ -347,11 +439,19 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
     scanTimer.unref?.()
     enqueue({ kind: "scan" })
   }
+  const sweepEvery = deps.sweepIntervalMs ?? (scanEvery > 0 ? DEFAULT_SWEEP_INTERVAL_MS : 0)
+  let sweepTimer: ReturnType<typeof setInterval> | undefined
+  if (sweepEvery > 0) {
+    sweepTimer = setInterval(() => void sweep(), sweepEvery)
+    sweepTimer.unref?.()
+    void sweep() // after the startup scan: same chain, queued behind it
+  }
 
   return {
     decide,
     apply,
     flushDigest,
+    sweep,
     idle: async () => {
       // A pass may enqueue nothing new, so one await of the tail is enough.
       await chain
@@ -369,6 +469,7 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
       disposed = true
       for (const off of unsubscribe) off()
       if (scanTimer) clearInterval(scanTimer)
+      if (sweepTimer) clearInterval(sweepTimer)
       flushDigest() // a window still open is reported, not dropped
     },
   }

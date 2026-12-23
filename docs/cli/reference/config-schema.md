@@ -618,3 +618,7 @@ change applies at once.
 | `defaults.tasks.steward.mode` | `"dry-run"` | `off`, `dry-run` (journal only, no write) or `apply`. |
 | `defaults.tasks.steward.excludeBoards` | `[]` | Board ids the steward never touches. |
 | `defaults.tasks.steward.digestWindowMs` | `600000` | Window over which a board's moves are grouped into one `task:digest`. |
+| `defaults.tasks.steward.staleDays` | `14` | Daily sweep: a `pending` task with no live owner untouched this long is flagged (an `operator`/`human`-held `in_progress` one too, flag only). |
+| `defaults.tasks.steward.closeAfterFlagDays` | `7` | A task flagged stale or expired is cancelled this long after the flag if nobody wrote to it; a write clears the flag. |
+| `defaults.tasks.steward.treeQuietDays` | `3` | A `tree:<root>` board closes once its whole lineage has been finished this long. |
+| `defaults.tasks.steward.orphanBoard` | none | Board that receives, flagged, the tasks of a finished tree board that cannot be cancelled (open PR, hold, awaiting approval, human owner). |

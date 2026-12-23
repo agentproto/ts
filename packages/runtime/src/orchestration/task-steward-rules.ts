@@ -21,12 +21,23 @@ export interface TaskStewardConfig {
   excludeBoards: readonly string[]
   /** How long a board's moves are grouped before one digest is emitted. */
   digestWindowMs: number
+  /** Daily sweep: a `pending` task untouched this long is flagged. */
+  staleDays: number
+  /** Daily sweep: a flagged task nobody wrote to for this long is cancelled. */
+  closeAfterFlagDays: number
+  /** Daily sweep: a `tree:*` board is closed once its whole lineage has been finished this long. */
+  treeQuietDays: number
+  /** Daily sweep: where tasks that cannot be cancelled move when their `tree:*` board ends. Default: they stay. */
+  orphanBoard?: string
 }
 
 export const DEFAULT_TASK_STEWARD_CONFIG: TaskStewardConfig = {
   mode: "dry-run",
   excludeBoards: [],
   digestWindowMs: 10 * 60_000,
+  staleDays: 14,
+  closeAfterFlagDays: 7,
+  treeQuietDays: 3,
 }
 
 export const TASK_STEWARD_RULES = [
@@ -37,6 +48,10 @@ export const TASK_STEWARD_RULES = [
   "prereq-failed",
   "duplicate-key",
   "duplicate-probable",
+  "sweep-stale",
+  "sweep-expired",
+  "sweep-operator",
+  "sweep-lineage",
 ] as const
 export type TaskStewardRule = (typeof TASK_STEWARD_RULES)[number]
 
@@ -65,6 +80,14 @@ export type TaskStewardEffect =
   | (EffectBase & { type: "note"; rev: number; note: string; release: boolean })
   | (EffectBase & { type: "flag"; rev: number; reason: string })
   | (EffectBase & { type: "unblock"; reason: string })
+  /** Sweep: cancel (`closedReason`), never `done`. */
+  | (EffectBase & { type: "cancel"; rev: number; closedReason: "stale" | "expired" | "lineage-ended" })
+  /** Sweep: clear a sweep flag a write made obsolete. */
+  | (EffectBase & { type: "unflag"; rev: number })
+  /** Sweep: move to another board, optionally flagging (`flagReason`). */
+  | (EffectBase & { type: "move"; rev: number; toBoard: string; flagReason?: string })
+  /** Sweep: a flag the ledger cannot write (human owner, hold, awaiting approval): journal and digest only. */
+  | (EffectBase & { type: "notice"; reason: string })
   /** A rule fired but a "never touches" guard blocked it. */
   | (EffectBase & { type: "skip"; reason: string })
 
