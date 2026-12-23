@@ -224,7 +224,7 @@ export interface SessionTurnEndEvent {
    * Read by the turn-retry controller to refuse re-running a turn that
    * already did something with possible side effects.
    */
-  toolCalls?: string[]; lastMessage?: string
+  toolCalls?: string[]; lastMessage?: string // FINAL assistant message, trimmed: text after the last tool call (whole text if none; whole turn on a flattened remote relay)
 }
 
 export interface SessionAwaitingInputEvent {

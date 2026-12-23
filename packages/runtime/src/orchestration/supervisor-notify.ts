@@ -66,12 +66,57 @@ function isUnexpectedDeath(ev: SessionExitedEvent): boolean {
   return ev.status === "error" || ev.reason === "crashed"
 }
 
-/** First non-empty line of a message, capped so a notice stays a notice. */
+const HEADING_OR_FENCE = /^(#{1,6}(\s|$)|```|~~~)/
+
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|approx)$/i
+
+/** Sentences of one line. A sentence ends at . ! or ? (then any closing
+ *  quotes, brackets, backticks or asterisks) followed by white space or the
+ *  end, so "src/a.ts" and "v1.2.3" never split it. The dot of a common
+ *  abbreviation (e.g., i.e., etc., vs., cf., approx.) ends one only when the
+ *  next word starts with a capital. */
+function sentencesOf(line: string): string[] {
+  const out: string[] = []
+  let start = 0
+  for (const m of line.matchAll(/[.!?]+[)\]}"'`*\u201d\u2019\u00bb]*(?=\s|$)/g)) {
+    const end = m.index + m[0].length
+    if (m[0] === "." && ABBREVIATION.test(line.slice(start, m.index))) {
+      const next = line.slice(end).trimStart()[0]
+      if (next !== undefined && !/\p{Lu}/u.test(next)) continue
+    }
+    out.push(line.slice(start, end).trim())
+    start = end
+  }
+  const rest = line.slice(start).trim()
+  if (rest) out.push(rest)
+  return out.length > 0 ? out : [line]
+}
+
+/** Cut at a word boundary, ellipsis last, never beyond `max` characters. */
+function cutAtWord(text: string, max: number): string {
+  const head = text.slice(0, max - 1)
+  const at = head.search(/\s\S*$/)
+  return `${(at > 0 ? head.slice(0, at) : head).trimEnd()}…`
+}
+
+/** The summary line of a message: its first real line (a bare markdown
+ *  heading or fence is skipped when a sentence follows), whole when it fits
+ *  `max`, else the whole sentences that fit, else the first sentence cut at
+ *  a word boundary. */
 function firstLine(text: string | undefined, max = 240): string | undefined {
   if (!text) return undefined
-  const line = text.split("\n").map(l => l.trim()).find(l => l.length > 0)
+  const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0)
+  const line = lines.find(l => !HEADING_OR_FENCE.test(l)) ?? lines[0]
   if (!line) return undefined
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+  if (line.length <= max) return line
+  const sentences = sentencesOf(line)
+  let out = ""
+  for (const sentence of sentences) {
+    const next = out ? `${out} ${sentence}` : sentence
+    if (next.length > max) break
+    out = next
+  }
+  return out || cutAtWord(sentences[0] ?? line, max)
 }
 
 /** Plain-words account of what the child was doing when it died, from the
