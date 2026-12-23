@@ -66,7 +66,7 @@ describe("the engine reads the installed app's declaration", () => {
     engine.request({ kind: "k", title: "t", preview: {}, payload: { n: Math.random() }, ...input } as never, { operator: true })
 
   it("a daemon-written request of the app gets its declared category and control, verified", () => {
-    const rec = open({ appId: "@a/forge", target: "app:@a/forge/key_create", facts: {} })
+    const rec = open({ appId: "@a/forge", target: "app:@a/forge/key_create", facts: { attested: true } })
     expect(rec).toMatchObject({ category: "secret", categoryVerified: true, control: "service" })
   })
   it("the same request over HTTP (no facts) gets the category unverified and no control", () => {
@@ -75,6 +75,6 @@ describe("the engine reads the installed app's declaration", () => {
     expect(rec.control).toBeUndefined()
   })
   it("an app that declared nothing changes nothing", () => {
-    expect(open({ appId: "@a/other", target: "app:@a/other/x", facts: {} }).control).toBeUndefined()
+    expect(open({ appId: "@a/other", target: "app:@a/other/x", facts: { attested: true } }).control).toBeUndefined()
   })
 })

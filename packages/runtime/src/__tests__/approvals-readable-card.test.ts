@@ -113,7 +113,7 @@ describe("the engine writes the card into the preview the cards share", () => {
     engine.request({
       kind: "app-tool:@demo/keys/key_create", target: "app:@demo/keys/key_create", appId: "@demo/keys", title: "Approve Create key",
       preview: { args: maskedPreview({ consumer: "c" }) }, payload: { n: 1 },
-      facts: { source: { type: "app", id: "@demo/keys", verified: true }, control: "host", reason: "declared-default" },
+      facts: { attested: true, source: { type: "app", id: "@demo/keys", verified: true }, control: "host", reason: "declared-default" },
       card: { tool: keyCreate, args: { consumer: "c", ratePerMinute: 5 } }, ...extra,
     } as never, { operator: true })
 
