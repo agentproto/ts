@@ -466,6 +466,13 @@ describe("permission requests that carry no tool name (resolved from the tool_ca
     expect(a.lookup("s", "b")).toEqual({ kind: "none" })
     expect(MAX_ANNOUNCED_TOOL_CALLS).toBeGreaterThan(0)
   })
+  it("falls back to the default bound for a cap that is not a positive integer", () => {
+    for (const bad of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      const a = createToolCallAnnouncements(bad)
+      a.observeUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "x", _meta: { claudeCode: { toolName: "t" } } } })
+      expect(a.lookup("s", "x")).toEqual({ kind: "name", name: "t" })
+    }
+  })
   it("is the one function that names the tool of a request", () => {
     const a = createToolCallAnnouncements()
     a.observeUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c", _meta: { claudeCode: { toolName: "mcp__pm__x" } } } })

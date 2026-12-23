@@ -57,7 +57,10 @@ export interface ToolCallAnnouncements {
 
 const keyOf = (sessionId: string, toolCallId: string): string => `${sessionId}\u0000${toolCallId}`
 
-export function createToolCallAnnouncements(cap: number = MAX_ANNOUNCED_TOOL_CALLS): ToolCallAnnouncements {
+export function createToolCallAnnouncements(capacity: number = MAX_ANNOUNCED_TOOL_CALLS): ToolCallAnnouncements {
+  // A cap that is not a positive integer (negative, zero, NaN, infinite) would
+  // loop forever or never evict: fall back to the default.
+  const cap = Number.isInteger(capacity) && capacity > 0 ? capacity : MAX_ANNOUNCED_TOOL_CALLS
   const names = new Map<string, string | typeof AMBIGUOUS>()
   return {
     observeUpdate(params) {
