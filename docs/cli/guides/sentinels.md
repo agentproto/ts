@@ -63,9 +63,10 @@ To add a provider for another system, see
    activity, slower once a sentinel's been quiet for 10+ minutes), the
    daemon diffs the PR's state over the host's already-authenticated `gh`
    CLI - no credentials to configure, no public URL, no webhook to manage.
-   It produces events for: a check suite completing, a new commit pushed, a
-   review submitted, the PR closing or merging. (It does not poll comments -
-   see [Providers](../verbs/sentinel.md#providers).)
+   It produces events for: the checks of the current head reaching a verdict,
+   a review submitted, the PR closing or merging. A new commit produces no
+   event of its own: the verdict of its checks does. (It does not poll
+   comments - see [Providers](../verbs/sentinel.md#providers).)
 
 4. **CI finishes, or a review lands.** The next poll sees the state change
    and emits a matching event.
@@ -79,18 +80,19 @@ To add a provider for another system, see
    respond to review comments, merge) in the same session that opened the PR
    - no new session, no lost context.
 
-   If the session already exited (crashed, or was resumable but torn down),
-   the daemon resumes it via the same path `inbound-router.ts` uses for any
-   other inbound message before delivering. A session closed on purpose
-   (`done`/`abandoned`) is never resumed - the notice instead goes to its
-   live parent at `fyi` urgency, or is parked if there's no live parent.
+   If the session crashed or was torn down, a push provider (`webhook`,
+   `agentpush`) restarts it before delivering. Under `local-gh` every event is a
+   catch-up event and never resumes anything: it is parked. A session closed on
+   purpose, archived or replaced is never resumed by either: the notice goes
+   to its successor session if it has one, else to its live parent (the watch
+   moves there; the first notice is prefixed `[for closed session ...]`), at
+   the notice's own urgency. It is parked only when there is neither.
 
-   Parked events are not lost: the daemon retries them once the sentinel's
-   target becomes reachable again - when the sentinel is retargeted to a live
-   session, when that session registers, or on a later poll if an unchanged
-   target starts accepting delivery. Each successfully redelivered event is
-   dropped from `sentinels-parked.jsonl`, so it is not sent twice. Events
-   parked only because their PR/issue had already closed are never replayed.
+   Parked events are kept in `sentinels-parked.jsonl` and retried when that
+   same session id starts again (a resume or restart) or when the sentinel is
+   re-pointed at another session. Each successfully redelivered event is
+   dropped from the journal, so it is not sent twice. Events parked only
+   because their PR/issue had already closed are never replayed.
 
    **Superseded commits.** After a push, GitHub keeps reporting the CI that
    ran on the previous head (a `check_suite` or `workflow_run` completing
@@ -163,12 +165,12 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
 
 ## What it doesn't do
 
-- **No backfill, except a check that is already red.** A sentinel only sees
-  events from the moment it's created onward - it does not retroactively
-  discover a review, a merge/close, or a passing check that already finished
-  before the watch started. The one exception: a check already failing on a
-  PR watch's first poll is reported once, since the watcher would never see it
-  otherwise. A repo-scope watch still treats pre-existing red runs as history.
+- **No backfill.** A sentinel only sees events from the moment it's created
+  onward. Nothing that happened before the watch is reported: not a review, not
+  a merge or close, not a passing check, and not a check that is already
+  failing. After creating the watch, read the PR's state once (for example
+  `gh pr view <PR url> --json
+  state,headRefOid,reviewDecision,reviews,statusCheckRollup`) and act on that.
 - **`local-gh` doesn't watch comments.** `github.issue_comment.created` is
   in the default PR type set but `local-gh` doesn't produce it - add
   `webhook` or `agentpush` for comment events.
@@ -176,9 +178,10 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
   event in the session's inbox at the requested urgency. Whether that
   starts a new turn immediately, queues, or just sits in the inbox as `fyi`
   is ordinary inbox-delivery behaviour, not something sentinels add on top.
-- **A deliberately closed session is never resumed** to receive an event -
-  the notice is rerouted to a live parent (if any) instead, never silently
-  dropped, but also never forces a closed session back open.
+- **A deliberately closed, archived or replaced session is never resumed**
+  to receive an event - the notice goes to its successor or, failing that,
+  its live parent, never silently dropped, but also never forces a closed
+  session back open.
 - **No non-GitHub external source built in.** The built-in providers watch
   GitHub subjects and this daemon's own sessions (`session:<id>`); there's no
   built-in sentinel for, say, a CI system that isn't GitHub Actions reporting

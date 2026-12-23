@@ -16,6 +16,7 @@ recipes.
 | See what an agent did so far | `ap-read-output` |
 | Wait for it / them to finish, blocking my turn | `ap-wait-fanin` |
 | Wait without blocking, notified later | `ap-wait-durable` |
+| Be woken by a PR, CI, a review or a session event | `ap-sentinel` |
 | Kill, archive, restart, or GC sessions | `ap-lifecycle` |
 | Gate its completion before calling it done | `ap-policies` |
 | Run a one-shot shell command | `ap-run-command` |
