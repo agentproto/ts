@@ -84,9 +84,16 @@ export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> 
  * The run family (design 2.2): tools that can wait for a run, by bare name. The built-in setting
  * applies only to a call for which `waits(args)` is true. A call that does not wait stays
  * synchronous (its fast answer carries an id the caller needs) unless the call itself asks.
- * Ships empty: each tool's PR adds one entry.
+ * Each tool's PR adds one entry.
  */
-export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({})
+export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({
+  // A plain job, no wait adapter (design 5.4): the handler holds only an in-memory promise on the
+  // first turn, the session id is not known from the arguments, and the spawn core kills the child
+  // when its first prompt is rejected, so releasing the handler would kill the work.
+  // `waits` mirrors the handler (`input.wait && effectivePrompt`): `effectivePrompt` comes only from `prompt`
+  // (a string, a content block or a block array), so any truthy `prompt` waits.
+  agent_start: { setting: { mode: "auto" }, waits: args => args.wait === true && Boolean(args.prompt) },
+})
 
 /** True when `tool` (a bare native name) is in the run table. */
 export function isDetachRunTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {

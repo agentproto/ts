@@ -90,7 +90,7 @@ For every other call, the most specific setting wins:
 4. **The built-in defaults**: a small table in code that gives a starting
    mode and threshold to the long-work list and the wait family. It only
    holds defaults, never a prohibition. A third table, the run family
-   (`BUILTIN_DETACH_RUN_TOOLS`, empty until a tool's PR adds its entry),
+   (`BUILTIN_DETACH_RUN_TOOLS`, one entry per run tool, added by that tool's PR),
    keys a tool name to a setting and a predicate `waits(args)`. Its setting
    applies only to a call for which the predicate is true (a throwing
    predicate counts as false). A call of such a tool that does not wait stays
@@ -585,8 +585,56 @@ part.
 | Call | Today | Slice |
 |---|---|---|
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
-| `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
+| `agent_start` with `wait: true` | Blocks for the child's whole first turn. Nothing tells the caller when it ends. | 3, **done**: a run table entry (`auto`, only for a call with `wait: true` and a non-empty `prompt`), as a plain job. See below. |
+| `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
 | `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
+
+`agent_start` is a plain job, with no wait adapter, on purpose. A wait adapter
+converts a blocking handler into a subscription and releases the handler; here the
+handler only holds an in-memory promise on the child's first turn (nothing polls),
+the session id is not known from the arguments (so there is nothing to subscribe to
+before the spawn answers), and `spawn/session-spawn.ts` kills the child when its
+first `sendPrompt` rejects, so releasing the handler would kill the work. The
+handler therefore keeps running after the threshold and the job settles with the
+normal answer (`id`, `output`).
+
+- After the threshold the call returns a job id; the report brings the session id
+  and the output. Meanwhile the child is in `session_list` with `parentSessionId` set
+  to the caller.
+- A call with `wait: false` is never detached, even under a host default `auto`: its
+  fast answer carries the session id the caller needs (`run-no-wait`). A spawn that
+  fails after the threshold is reported with its error text.
+- `tool_job_cancel` aborts the handler's signal, which `agent_start` does not
+  observe: the child keeps running and the answer says `stopped: false`. `agent_kill`
+  stops the child.
+- A mount outside the wrapper still blocks. Checked: only the per-request server of
+  `index.ts` goes through `detachServer`; the scoped orchestrator gateway
+  (`orchestration/orchestrator-gateway.ts`) builds its own server without it, so an
+  `agent_start` with `wait: true` through that mount blocks as before.
+- The run table predicate is `wait === true` and any truthy `prompt` (a string, a content
+  block or a block array), which is what the handler tests. `effectivePrompt` is built
+  only from the call's own `prompt`: no preset, role or AGENT.md manifest can supply one,
+  so nothing that decides the wait is hidden from the arguments.
+- The job record of an `agent_start` (`tool-jobs/<id>.json`, and `tool_job_get`) stores an
+  allowlist of its arguments: scalar `harness`, `adapter`, `model`, `mode`, `effort`,
+  `label`, `cwd`, `workspaceSlug`, `role`, `agent`, `agentId`, `presetId`,
+  `parentSessionId`, `wait`, `idempotencyKey`, scrubbed like any string. `prompt` and
+  `promptAppend` become a length marker (the child session holds the prompt), and every
+  other field present (`mcpServers`, `options`, `notifyUrl`, `hooks`, a field added
+  later...) is listed by name only in `omitted`.
+- `notifyParent: ["turn-end"]` on the child stays an explicit second prompt to the
+  parent. Nothing prompts the parent at the child's TURN END by default
+  (`orchestration/supervisor-notify.ts` reads the child's `notifyParent`). The set is
+  not empty by default, though: `resolveNotifyParent` gives an `executor` child that has
+  a parent `["exited"]`. So a child that dies unexpectedly (status `error` or reason
+  `crashed`) in its detached first turn can send its crash notice to a live parent
+  besides the job's own error report.
+- The job file keeps the answer the caller asked for (`full: true` and `fields` can
+  return descriptor fields such as `mcpServers` args, `appendSystemPrompt` or
+  `ptyResumeEnv`) for 24 h, owner-only (0600). `id` and `output` lead the serialized
+  answer of a `wait: true` call, so the report (cut at 2 000 characters) keeps them
+  whatever the size of the descriptor; a very long `output` is still cut and the report
+  points to `tool_job_get`.
 
 ## 6. What stays synchronous
 
