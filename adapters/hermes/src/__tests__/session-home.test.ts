@@ -98,6 +98,23 @@ describe.runIf(posix)("hermesRuntime: one home per session", () => {
     expect(existsSync(join(real, "seen"))).toBe(false)
   })
 
+  it("every home names the operator's tool store by the same path", async () => {
+    // hermes fingerprints its shared install with this path: one path per home
+    // made each session, then the operator's hermes, redo an update.
+    put("tools/facts.json", "{}")
+    writeFileSync(
+      join(base, "bin", "hermes"),
+      `#!/bin/sh\nprintf '%s' "$HERMES_RUNTIME_DIR" > "$HERMES_HOME/seen"\nexit 1\n`,
+      { mode: 0o755 },
+    )
+    vi.stubEnv("HERMES_RUNTIME_DIR", undefined)
+    for (const name of ["a", "b"]) {
+      const configDir = join(base, "cfg", name)
+      await expect(hermesRuntime().start({ cwd: base, configDir })).rejects.toThrow()
+      expect(readFileSync(join(configDir, "seen"), "utf8")).toBe(join(real, "tools"))
+    }
+  })
+
   it("hands the session its system prompt even when the operator's .env names another file", async () => {
     put(".env", "AGENTPROTO_SYSTEM_PROMPT_FILE=/theirs.md\nHERMES_HOME=/theirs\nOTHER=1\n")
     const configDir = join(base, "cfg", "a")
@@ -178,6 +195,17 @@ describe("the session's files", () => {
     expect(warn).toHaveBeenCalledOnce()
     expect(parse(readFileSync(join(base, "s", "config.yaml"), "utf8")).platforms.telegram).toEqual({ enabled: false })
   })
+})
+
+it("names no tool store when hermes keeps none here, or the operator already chose one", async () => {
+  put("tools/other", "")
+  expect(await prepare(join(base, "s"))).not.toHaveProperty("env.HERMES_RUNTIME_DIR")
+  put("tools/facts.json", "{}")
+  const dir = join(base, "t")
+  mkdirSync(dir)
+  const env = { HERMES_RUNTIME_DIR: "/theirs" }
+  const own = await hermesStateHome.prepare!({ dir, realHome: real, env, pinnedEnv: new Set() })
+  expect(own).not.toHaveProperty("env.HERMES_RUNTIME_DIR")
 })
 
 describe.runIf(posix)("a respawn with another system prompt", () => {
