@@ -327,7 +327,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     t.dispose()
   })
 
-  it("a job still inside the threshold is not lost: it detaches under the successor", async () => {
+  it("registry level: a job whose request survives changes caller and detaches under the successor (a real restart closes the request, see with-tool-detach-handover.test.ts)", async () => {
     const t = await setup()
     const started = toolJobRegistry.start({ callerSessionId: t.prev.desc.id, tool: "command_execute", targetId: "agentproto/command_execute", run: () => new Promise(() => {}) })
     const next = t.adoptWithoutKill()
@@ -339,7 +339,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     t.dispose()
   })
 
-  it("a migrate-style adoption of another kind than restart moves the jobs too (the `continued` event is what counts)", async () => {
+  it("an adoption through `markRetired(..., \"continued\")`, the call `continue-fresh` makes (not the real continue-fresh or migrate path), moves the jobs too", async () => {
     const t = await setup()
     const detached = await t.call("command_execute", { x: "sleep" })
     const next = t.spawn("acp-next", {})

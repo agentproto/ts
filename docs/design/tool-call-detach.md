@@ -249,7 +249,7 @@ Three tools, one family doc (`tool-docs/tool-jobs.ts`):
 
 | Tool | Effect |
 |---|---|
-| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants. |
+| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants; `tool_job_get` also reads the jobs of a session it succeeds (`continuedTo` chain). |
 | `tool_job_list` | The caller's open and recent jobs. |
 | `tool_job_cancel` | Aborts the job's signal and settles it as `cancelled`. |
 
@@ -365,15 +365,31 @@ a migrate, a continue-fresh: the registry's `continued` retirement event, raised
 synchronously when the successor is adopted and before any kill of the old row),
 its open jobs move to the successor: `callerSessionId`, the per-caller open count
 and the durable record change, and the reports still waiting in the batch (open
-window, held for a question, retry, or in flight) are re-keyed to it. A job whose
-call is still inside the threshold changes caller too and detaches under the
-successor. The kill that follows finds nothing to cancel or drop, and a sandbox
+window, held for a question, retry, or in flight) are re-keyed to it. What moves is
+what had already detached, plus reports waiting or in flight. A call that had not
+detached yet ends with its request: a real restart closes the old request, and an
+aborted request before the threshold ends the call as for any tool (the job is
+dropped, nothing is left open). The registry still changes the caller of such a job
+whose request survives, so it never reports to a retired row, and the cap and
+`canDetach` then read that current caller. The kill that follows finds nothing to cancel or drop, and a sandbox
 restart (the old row is never killed) is covered by the same event. Rule 7 of the
 wait family: read the caller live (`job.callerSessionId`); a store kept outside the
 process under the caller's id is re-pointed by the adapter's optional
 `retarget(job, fromSessionId)`. An operator "retire with successor" kills first
-(`operator-stopped`), so its jobs are cancelled before the event: not covered, on
-purpose, the operator asked to stop it.
+(`operator-stopped`, `automation/session-retirement.ts:137`) and only then calls
+`markRetired` with `cause: "killed"` and a `continuedTo` (line 138), so its jobs are
+cancelled before any event and the hand-over, which reacts to `cause: "continued"`
+only, would not fire anyway: not covered, on purpose, the operator asked to stop it.
+Two limits, accepted. The cap of 16 open jobs is not re-checked on a move: a
+successor can hold more until its count drops (new calls then stay synchronous with
+the cap note). The move is made in memory first and the record is rewritten after: a
+daemon stop between the two leaves the record under the old id, and the boot sweep
+reports that job to a row that no longer exists, so that report reaches nobody.
+Settled jobs that were already reported stay under the old id; `tool_job_get`
+(not `cancel`, not `list`) lets a successor read them by following `continuedTo` from
+the job's caller row (bounded, cycle-safe): a resumed transcript may carry a cut
+report that points at `tool_job_get`. A caller row no longer in the registry gives
+`not_found`; labels, cwd and parent are never used for this.
 
 ### 5.1 `inbox_wait`
 

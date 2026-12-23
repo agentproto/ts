@@ -96,8 +96,11 @@ export function createApprovalWaitAdapter(
       const open = openJobs.get(job.jobId)
       if (!open || open.settled) return
       try {
-        engine.removeLateWake(open.approvalId, job.jobId)
-        engine.addLateWake(open.approvalId, { sessionId: job.callerSessionId, jobId: job.jobId })
+        // Atomic: the old target stays unless the new one is accepted. When the record is no longer
+        // pending the terminal wake is coming (or ran): it settles this job through `openJobs`, the report
+        // is the one prompt, and the old target, which resolves to the same successor, is deduplicated
+        // against it by the wake. Nothing is removed here, so a prompt can never be lost.
+        engine.moveLateWake(open.approvalId, job.jobId, job.callerSessionId)
       } catch {
         // The job settles through `openJobs` anyway; only the plain notice target is lost.
       }

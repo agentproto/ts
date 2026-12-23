@@ -507,13 +507,14 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         // Only a call that really detaches takes a slot: the check and `markDetached`'s synchronous
         // start (which counts the job as open) have no await in between, so parallel calls cannot
         // all pass the cap.
-        const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
+        // The job's current caller: a handover may have moved it to a successor while it was inside the threshold.
+        const capped = registry.openCount(job.callerSessionId) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
         // An adapter may know that nothing will ever wake the caller (`canDetach`): the call then stays
         // synchronous like a capped one, without the cap note. A throw counts as false.
         let waitable = true
         if (adapter?.canDetach && !capped) {
           try {
-            waitable = adapter.canDetach(args, caller) !== false
+            waitable = adapter.canDetach(args, job.callerSessionId) !== false
           } catch {
             waitable = false
           }

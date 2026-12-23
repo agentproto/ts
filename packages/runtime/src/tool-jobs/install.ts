@@ -49,7 +49,22 @@ export function redactJobArgs(tool: string, args: Record<string, unknown>): Reco
   }
 }
 
-type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefined }
+type LineageRegistry = { get(id: string): { parentSessionId?: string; continuedTo?: string } | undefined }
+
+/** `continuedTo` hops followed at most, and never twice through one row. */
+const SUCCESSOR_HOPS_MAX = 32
+
+/** True when `sessionId` is reached from `predecessorId` by following `continuedTo`. A missing row ends the walk. */
+export function isSuccessorOf(sessions: Pick<LineageRegistry, "get">, sessionId: string, predecessorId: string): boolean {
+  const seen = new Set<string>([predecessorId])
+  let cur = sessions.get(predecessorId)?.continuedTo
+  for (let n = 0; cur !== undefined && n < SUCCESSOR_HOPS_MAX && !seen.has(cur); n++) {
+    if (cur === sessionId) return true
+    seen.add(cur)
+    cur = sessions.get(cur)?.continuedTo
+  }
+  return false
+}
 
 /** The sessions registry as the wake predicate and the lineage walk read it. */
 type WakeRegistry = Omit<DeliveryPortRegistry, "get"> & {
@@ -261,6 +276,7 @@ export function registerJobTools(server: McpServer, callerSessionId: string | un
   registerToolJobTools(server, {
     registry: toolJobRegistry,
     ...(callerSessionId ? { callerSessionId } : {}),
+    isSuccessor: (id, predecessor) => isSuccessorOf(sessions, id, predecessor),
     isDescendant: (id, ancestor) => {
       for (let cur = sessions.get(id)?.parentSessionId, n = 0; cur && n < 32; cur = sessions.get(cur)?.parentSessionId, n++) {
         if (cur === ancestor) return true

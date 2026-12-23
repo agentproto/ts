@@ -401,6 +401,77 @@ describe("report batcher", () => {
       expect(calls.map(c => c.sessionId)).toEqual(["s2"])
     })
 
+    // The real order of a restart: the successor is adopted (move), then the old row is killed with a
+    // reason that is not kept (`restarted`), which drops the old session's batcher state.
+    function flight() {
+      const rejects: Array<(e: Error) => void> = []
+      let attempts = 0
+      port.deliver = (sessionId, text, opts) => {
+        attempts++
+        if (attempts > 1) {
+          calls.push({ sessionId, text, opts })
+          return Promise.resolve()
+        }
+        return new Promise<void>((_ok, no) => rejects.push(no))
+      }
+      return { reject: (): void => rejects.forEach(r => r(new Error("the old row is retired"))) }
+    }
+
+    it("move then drop of the old row (the real restart order): the in-flight report is still retried on the successor", async () => {
+      const f = flight()
+      const errors: string[] = []
+      const b = createReportBatcher({ port, retryMs: 1_000, onError: s => errors.push(s) })
+      b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(b.move("s1", "s2")).toEqual(["tj_00000001"])
+      b.drop("s1")
+      f.reject()
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(calls.map(c => c.sessionId)).toEqual(["s2"])
+      expect(errors).toEqual([])
+    })
+
+    it("a kill of the SUCCESSOR while the moved delivery is in flight drops it", async () => {
+      const f = flight()
+      const b = createReportBatcher({ port, retryMs: 1_000 })
+      b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+      await vi.advanceTimersByTimeAsync(2_100)
+      b.move("s1", "s2")
+      b.drop("s1")
+      b.drop("s2")
+      f.reject()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls).toEqual([])
+      expect(b.pending()).toEqual([])
+    })
+
+    it("two moves in a row (s1 to s2 to s3) with the delivery in flight: the retry lands on s3", async () => {
+      const f = flight()
+      const b = createReportBatcher({ port, retryMs: 1_000 })
+      b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(b.move("s1", "s2")).toEqual(["tj_00000001"])
+      b.drop("s1")
+      expect(b.move("s2", "s3")).toEqual(["tj_00000001"])
+      b.drop("s2")
+      f.reject()
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(calls.map(c => c.sessionId)).toEqual(["s3"])
+    })
+
+    it("a drop of a row that was not moved still cancels its in-flight delivery (as before)", async () => {
+      const f = flight()
+      const errors: string[] = []
+      const b = createReportBatcher({ port, retryMs: 1_000, onError: s => errors.push(s) })
+      b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+      await vi.advanceTimersByTimeAsync(2_100)
+      b.drop("s1")
+      f.reject()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls).toEqual([])
+      expect(errors).toEqual([])
+    })
+
     it("moving a session with nothing waiting is a no-op", () => {
       const b = createReportBatcher({ port })
       expect(b.move("s1", "s2")).toEqual([])
