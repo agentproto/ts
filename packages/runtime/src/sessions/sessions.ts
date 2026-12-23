@@ -3703,7 +3703,7 @@ export function createSessionsRegistry(opts?: {
                 "stderr",
               )
             })
-        } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve") {
+        } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve" || rt.permissionHold === true) {
           // A "gate" decision with no toolCallId to resolve can't auto-approve
           // or auto-deny (there is nothing to call `respondPermission` with),
           // so it degrades to the same hold-for-human path as "hold"/"deny"

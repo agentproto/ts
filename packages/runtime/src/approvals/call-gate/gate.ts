@@ -35,7 +35,7 @@ export interface CallGateDeps {
   attestedOperatorOf: (sessionId: string) => string | undefined
   /** The no that still binds this content for this requester, if any (a call under `allow` is held to it too). */
   findRefusal?: (query: RefusalQuery) => { id: string } | undefined
-  findApprovalForCall: (query: ApprovalForCallQuery) => { record: { id: string }; class: RequestClass } | undefined
+  findApprovalForCall: (query: ApprovalForCallQuery) => { record: { id: string; policyRuleId?: string; policyRuleIds?: string[] }; class: RequestClass } | undefined
   /** Uses an approval once, for the session that holds it. Throws when the content differs or it was used. */
   consume?: (id: string, sessionId: string | undefined, payload: unknown) => void
   /** The engine a daemon tool opens its request on and waits on. */
@@ -80,6 +80,8 @@ interface RefusalContext {
   operationId: string
   at: number
 }
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every(x => b.includes(x))
 
 const hasBlock = (input: RulesInput): boolean =>
   input.sealed.state !== "absent" || input.unsealed.state !== "absent" || (input.reports ?? []).some(r => r.code === "seal_corrupt")
@@ -152,7 +154,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       }
       if (loaded.sealMissing) {
         // The sealed rules are gone: nothing can say what they allowed. A refusal still refuses; anything looser asks the owner.
-        reports = [...reports, { code: "seal_missing", message: "the rules seal is gone while the journal records sealed rules; the owner is asked" }]
+        if (!reports.some(r => r.code === "seal_corrupt")) reports = [...reports, { code: "seal_missing", message: "the rules seal is gone while the journal records sealed rules; the owner is asked" }]
         if (resolution?.verdict !== "deny" && resolution?.final !== true) resolution = askOrRefuse(call, reports)
       }
     }
@@ -162,7 +164,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     const base = { operationId, reports }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
     const demandeur: Demandeur = demandeurOfRequester(call.sessionId === undefined ? { operator: true } : { sessionId: call.sessionId }, deps.attestedOperatorOf)
-    const found = (): { record: { id: string }; class: RequestClass } | undefined =>
+    const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> =>
       deps.findApprovalForCall({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)), subjects })
 
     // A refusal: a final one no rule changes, a rule's `deny`, or the `deny` of hooks.json (the stricter wins; a rule's own exception first).
@@ -178,7 +180,12 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     if (denial !== undefined) {
       if (!denial.final && call.peek !== true) {
         const approved = found()
-        if (approved?.class === "exception") return { ...base, kind: "approved", id: approved.record.id }
+        // An exception is for the rule it departed from: a closed door (`none`), another rule, or a rule added since lifts nothing, and the approval is not used.
+        const sameRule = approved !== undefined
+          && denial.exception !== "none"
+          && approved.record.policyRuleId === (denial.rule ?? "unknown")
+          && sameSet(approved.record.policyRuleIds ?? [], denial.ruleIds)
+        if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id }
       }
       // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
       const recognisable = demandeur.sessionId !== undefined
@@ -193,7 +200,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     }
 
     // No rule names this call and no `"*"` was written: the answer is only the default of AIP-7, `ask`. A site that already holds the call itself (the harness prompt) keeps the path it follows today.
-    const onlyImpliedAsk = call.pathWithoutRule === true && resolution?.reason === "no-rule" && resolution.origins.length > 0 && resolution.origins.every(o => o.kind === "star" && o.layer === undefined)
+    const onlyImpliedAsk = call.pathWithoutRule === true && resolution?.impliedDefault === true
     if (resolution === undefined || resolution.verdict === undefined || call.hardenOnly === true || onlyImpliedAsk) return { ...base, kind: "path" }
     if (resolution.verdict === "allow") {
       // Every origin is judged, not the first: one subject that rests on rules nobody can read or nobody sealed is not an allow.

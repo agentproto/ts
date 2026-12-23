@@ -90,6 +90,8 @@ export async function authorizeAppTool(
   const payload = { appId, toolId: tool.id, version: tool.version ?? null, approval: tool.approval, inputHash: payloadSha256(args) }
   const target = appToolModeTarget(appId, tool.id)
   const agentSession = opts.callerSessionId ?? opts.origin?.rootSessionId
+  // An explicit deny verdict from the action gate is final, in every mode: it answers before any rule is read, and no rule or exception lifts it.
+  if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
   // One resolution for every site. No `approvals.rules` block: it says `path` and nothing below changes.
   const gated = await (opts.callGate ?? installedCallGate())?.check({
     site: "app", target, payload,
@@ -98,15 +100,11 @@ export async function authorizeAppTool(
     declaredDefault: declaredDefaultOf(tool.approval),
     mutates: tool.mutates.length > 0,
     ...(declaredToolAction(tool.metadata) !== undefined ? { action: declaredToolAction(tool.metadata)! } : {}),
-    // The action gate's own `deny` is final: no rule and no exception lifts it.
-    ...(action?.verdict === "deny" ? { explicitDenial: { source: "action-gate" as const, ...(action.reason ? { detail: action.reason } : {}) } } : {}),
     ...(tool.approval.startsWith("policy:") && opts.policy
       ? { policyVerdict: async (ref: string) => { const d = await opts.policy!(ref, tool, args, appId); return d === "allow" ? "allow" as const : d === "approve" ? "ask" as const : "deny" as const } }
       : {}),
   })
   if (gated?.kind === "refuse") throw new CallGateRefusal(gated.refusal)
-  // An explicit deny verdict from the action gate is applied in every mode.
-  if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
   // Whoever the gate looked for the approval under is who asks and who consumes: the session of the call, else the root of its lineage.
   const requester: ApprovalRequester = gated !== undefined && gated.kind !== "path" && agentSession !== undefined
     ? { sessionId: agentSession }

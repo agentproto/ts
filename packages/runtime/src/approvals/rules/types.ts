@@ -224,6 +224,8 @@ export interface PolicyResolution {
   delegable: boolean
   /** The agent could not be named by an attested operator reference. */
   identified: boolean
+  /** Every retained answer is the implicit `ask` of step 5: no rule names the call and no `"*"` was written (set by the resolution, whatever the origin says). */
+  impliedDefault?: true
   /** Doubt about a compound command: a text pattern could not loosen the result. */
   doubt: boolean
   reports: RuleReport[]

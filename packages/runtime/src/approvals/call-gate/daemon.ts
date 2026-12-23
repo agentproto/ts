@@ -69,7 +69,9 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
       const config = await readConfigStrict(path)
       if (config === "unreadable") return "unreadable"
       const input = loadRulesInput(config, dir)
-      const value = { input, sealMissing: readRulesSeal(dir).kind === "absent" && journalHasRuleChange(dir) }
+      // A seal that cannot be read proves there was one: it is treated as a vanished seal even with no trace in the journal.
+      const seal = readRulesSeal(dir)
+      const value = { input, sealMissing: seal.kind === "corrupt" || (seal.kind === "absent" && journalHasRuleChange(dir)) }
       cached = { key, value }
       return value
     },

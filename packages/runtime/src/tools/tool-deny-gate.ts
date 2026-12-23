@@ -134,7 +134,8 @@ export function withToolDenyGate(
               }
               // The tools that ask for, wait on and answer approvals are never held by a rule (`call-gate/exempt.ts`).
               const gate = installedCallGate()
-              if (gate === undefined || isAnswerTool(name)) return own()
+              // An explicit refusal (AIP-38 grant, action-gate `deny`) keeps exactly its own answer, before any rule is read: nothing lifts it.
+              if (gate === undefined || isAnswerTool(name) || refusal || action?.verdict === "deny") return own()
               const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
               const call: GateCall = {
                 site: "daemon", target: nativeTarget(name), payload: { tool: name, args: input ?? null },
@@ -144,12 +145,9 @@ export function withToolDenyGate(
                 ...(name === "created_tool_call" ? { hardenOnly: true as const } : {}),
                 ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
                 ...(input !== undefined ? { input } : {}),
-                ...(refusal ? { explicitDenial: { source: "aip38" as const, detail: refusal.reason } }
-                  : action?.verdict === "deny" ? { explicitDenial: { source: "action-gate" as const, ...(action.reason ? { detail: action.reason } : {}) } } : {}),
               }
               return gate.check(call).then(async g => {
                 if (g.kind === "refuse") return refusalResult(g.refusal)
-                if (refusal || action?.verdict === "deny") return own()
                 if (g.kind === "approved") {
                   try {
                     gate.consume(g.id, callerSessionId, call.payload)

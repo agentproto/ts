@@ -480,7 +480,9 @@ describe("the app tool site, end to end", () => {
     const deny = { mode: "enforce", registry: { lookup: () => undefined }, decide: () => ({ verdict: "deny", reason: "unclassified", mode: "enforce", wouldDeny: true }), bypassed: () => {} } as never
     rules = sealed({ defaults: { rules: { "app:crm/send_mail": "allow" } } })
     const final = await authorizeAppTool(sample(), APP, {}, { callGate: gateWith(), callerSessionId: "sess_a", actionGate: deny }).catch(e => e as Error & { refusal?: { final: boolean } })
-    expect(final).toMatchObject({ refusal: { code: "explicit_denial", final: true } })
+    // The site's own refusal comes first and keeps its pre-gate answer: no rule, not even an `allow`, lifts it.
+    expect(final).toMatchObject({ message: expect.stringContaining("unclassified") })
+    expect((final as { refusal?: unknown }).refusal).toBeUndefined()
   })
 
   it("an ask opens the request with the rule's responders; the answer lets the call through once", async () => {
@@ -545,5 +547,160 @@ describe("approval_request { exception } takes nothing beside it", () => {
     await Promise.all([server.connect(a), client.connect(b)])
     const out = await client.callTool({ name: "approval_request", arguments: { exception: { refusal: "ref_x" }, target: SEND, payload: { n: 1 } } })
     expect(JSON.parse((out.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ code: "field_not_allowed" })
+  })
+})
+
+describe("an approved exception is for the rule it departed from", () => {
+  const DENY_A = { agents: { drafter: { rules: { [SEND]: { decision: "deny", exception: ["owner"] } } } } }
+  async function approveFor(gate: CallGate) {
+    const first = await gate.check(call())
+    if (first.kind !== "refuse") throw new Error("expected a refusal")
+    const open = gate.exception(first.refusal.request!.input.exception.refusal, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    return record.id
+  }
+
+  it("the same rule: the exception passes once", async () => {
+    rules = sealed(DENY_A)
+    const gate = gateWith()
+    const id = await approveFor(gate)
+    expect(await gate.check(call())).toMatchObject({ kind: "approved", id })
+  })
+
+  it("the rule set to `none` after the yes: a normal refusal, and the exception is not used", async () => {
+    rules = sealed(DENY_A)
+    const gate = gateWith()
+    const id = await approveFor(gate)
+    rules = sealed({ agents: { drafter: { rules: { [SEND]: { decision: "deny", exception: "none" } } } } })
+    expect(await gate.check(call())).toMatchObject({ kind: "refuse", refusal: { exception: "none" } })
+    rules = sealed(DENY_A)
+    expect(await gate.check(call())).toMatchObject({ kind: "approved", id })
+  })
+
+  it("another deny rule added after the yes: not the rule the owner agreed to depart from", async () => {
+    rules = sealed(DENY_A)
+    const gate = gateWith()
+    const id = await approveFor(gate)
+    rules = sealed({ agents: { drafter: { rules: { "app:crm/*": { decision: "deny", exception: ["owner"] } } } } })
+    const g = await gate.check(call())
+    expect(g.kind).toBe("refuse")
+    expect(engine.get(id)?.status).not.toBe("consumed")
+  })
+})
+
+describe("an explicit refusal of a site holds against a rule", () => {
+  const ALLOW = { defaults: { rules: { SEND_TARGET: "allow" } } }
+  const allowAll = () => sealed({ defaults: { rules: { [SEND]: "allow", "daemon:t/tool": "allow", "mcp:srv/tool": "allow" } } })
+
+  it("the app site: an action-gate deny stays its own, with an allow written", async () => {
+    rules = allowAll()
+    const deny = { mode: "enforce", registry: { lookup: () => undefined }, decide: () => ({ verdict: "deny", reason: "unclassified", mode: "enforce", wouldDeny: true }), bypassed: () => {} } as never
+    const err = await authorizeAppTool({ id: "send_mail", name: "m", version: "1.0.0", approval: "always", mutates: [] } as never, "crm", {}, { callGate: gateWith(), callerSessionId: "sess_a", actionGate: deny }).catch(e => e as Error)
+    expect(String((err as Error).message)).toContain("unclassified")
+    expect((err as { refusal?: unknown }).refusal).toBeUndefined()
+  })
+
+  it("the daemon-tool site: an AIP-38 deny grant stays its own refusal under a block `allow`", async () => {
+    const { toolDenyGrants } = await import("@agentproto/operator")
+    rules = sealed({ defaults: { rules: { "agentproto/config_get": "allow" } } })
+    installCallGate(gateWith())
+    const raw = new McpServer({ name: "t", version: "1" })
+    const wrapped = withToolDenyGate(raw, toolDenyGrants([{ kind: "mcp", server: "agentproto", deny: ["config_get"] }]), "sess_a")
+    const ran = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ran" }] }))
+    wrapped.tool("config_get", "x", { v: z.string().optional() }, ran)
+    const client = new Client({ name: "c", version: "1" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([raw.connect(a), client.connect(b)])
+    const out = await client.callTool({ name: "config_get", arguments: {} })
+    expect(out.isError).toBe(true)
+    expect(JSON.parse((out.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ error: "tool_denied", rule: "policy.explicit-deny" })
+    expect(ran).not.toHaveBeenCalled()
+  })
+
+  it("the imported site: an AIP-38 deny grant and an action-gate deny stay their own refusals under a block `allow`", async () => {
+    const { toolDenyGrants } = await import("@agentproto/operator")
+    const { createImportedCallGuard } = await import("../permissions/imported-call-gate.js")
+    rules = sealed({ defaults: { rules: { "imported:crm/list": "allow", "imported:crm/other": "allow" } } })
+    const registry = { get: (id: string) => (id === "sess_a" ? { operator: OPERATORS.sess_a, toolDenyGrants: toolDenyGrants([{ kind: "mcp", server: "crm", deny: ["list"] }]) } : undefined) }
+    const g = createImportedCallGuard({ registry: registry as never, workspace: home, toolModes: {}, callGate: gateWith(), log: () => {} })
+    const grant = await g({ alias: "crm", toolName: "list", args: {}, context: { callerSessionId: "sess_a" } } as never)
+    expect(grant).toMatchObject({ allow: false })
+    expect((grant as { reason: string }).reason).not.toContain("approval_request")
+    const deny = { mode: "enforce", registry: { lookup: () => undefined }, decide: () => ({ verdict: "deny", reason: "unclassified", mode: "enforce", wouldDeny: true }), bypassed: () => {} } as never
+    const g2 = createImportedCallGuard({ registry: registry as never, workspace: home, toolModes: {}, callGate: gateWith(), actionGate: deny, log: () => {} })
+    const act = await g2({ alias: "crm", toolName: "other", args: {}, context: { callerSessionId: "sess_a" } } as never)
+    expect(act).toMatchObject({ allow: false })
+    expect((act as { reason: string }).reason).toContain("unclassified")
+  })
+
+  it("the gate keeps `explicitDenial` as a second protection under an allow", async () => {
+    rules = allowAll()
+    expect(await gateWith().check(call({ explicitDenial: { source: "aip38", detail: "denied" } }))).toMatchObject({ kind: "refuse", refusal: { code: "explicit_denial", final: true } })
+  })
+})
+
+describe("the harness prompt is always registered on a held session", () => {
+  const io = (parked: boolean) => {
+    const state = { parked, answers: [] as Array<[string, string | undefined]> }
+    return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]); state.parked = false }, say: () => {} } }
+  }
+  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: "tcH", command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
+  const WRITE_ASK = { defaults: { rules: { "harness:claude/Write": { decision: "ask", approver: ["owner"] } } } }
+  const WRITE_DENY = { defaults: { rules: { "harness:claude/Write": { decision: "deny", exception: ["owner"] } } } }
+
+  it("a rule `ask` leaves the prompt parked and answerable (reserved for the owner)", async () => {
+    rules = sealed(WRITE_ASK)
+    const x = io(true)
+    await gateHarnessPrompt(gateWith(), prompt(), x.io)
+    expect(x.state.answers).toEqual([])
+    expect(x.state.parked).toBe(true)
+    expect(ruledPermissionOf("tcH")?.state).toBe("ruled")
+    forgetRuledPermission("tcH")
+  })
+
+  it("an approved exception is used once and the prompt answered; a prompt already answered consumes nothing", async () => {
+    rules = sealed(WRITE_DENY)
+    const gate = gateWith()
+    const first = io(true)
+    await gateHarnessPrompt(gate, prompt(), first.io)
+    const open = gate.exception(/"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    const gone = io(false)
+    await gateHarnessPrompt(gate, prompt(), gone.io)
+    expect(gone.state.answers).toEqual([])
+    expect(engine.get(record.id)?.status).not.toBe("consumed")
+    const live = io(true)
+    await gateHarnessPrompt(gate, prompt(), live.io)
+    expect(live.state.answers.map(a => a[0])).toEqual(["approve"])
+    expect(engine.get(record.id)?.status).toBe("consumed")
+  })
+
+  it("a daemon-served tool: a sealed `allow` approves the prompt; `ask` and `deny` leave it as it is", async () => {
+    const served = { toolName: "mcp__agentproto__config_get", rawInput: {} }
+    for (const [decision, answers] of [["allow", ["approve"]], ["ask", []], ["deny", []]] as const) {
+      rules = sealed({ defaults: { rules: { "harness:claude/mcp__agentproto__config_get": decision } } })
+      const x = io(true)
+      await gateHarnessPrompt(gateWith(), prompt({ ...served, toolCallId: `tc_${decision}` }), x.io)
+      expect(x.state.answers.map(a => a[0])).toEqual(answers)
+    }
+  })
+})
+
+describe("the implicit ask of step 5 on a harness prompt, for a session the daemon cannot name", () => {
+  const harnessCall = (): GateCall => ({ site: "harness", target: "harness:claude/Write", payload: {}, sessionId: "sess_unattested", pathWithoutRule: true })
+
+  it("a block no rule of which names the tool keeps today's path, even though the origin is rewritten to unidentified", async () => {
+    rules = sealed({ defaults: { rules: { "app:other/thing": "deny" } } })
+    const g = await gateWith().check(harnessCall())
+    expect(g.kind).toBe("path")
+  })
+
+  it("a written `*` ask still reserves the prompt for the owner", async () => {
+    rules = sealed({ defaults: { "*": "ask", rules: { "app:other/thing": "deny" } } })
+    const g = await gateWith().check(harnessCall())
+    expect(g).toMatchObject({ kind: "ask" })
+    expect(g.kind === "ask" && g.open.facts.responders).toEqual([{ who: "owner" }])
   })
 })

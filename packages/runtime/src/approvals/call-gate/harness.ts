@@ -4,8 +4,7 @@
  * looks, so a rule cannot apply and the daemon says so instead of pretending. On a held prompt a rule `allow` approves it,
  * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the wait it already has (the full card and the
  * translation into each harness are not enforced yet) and remembers who the rule named, so a delegate cannot answer for the owner.
- * A tool the daemon serves itself (`mcp__agentproto__*`) is decided where the daemon runs it, so the harness asks no first
- * question about it, but a refusal or an exception on it is still answered here. An error never approves: the prompt stays held.
+ * A tool the daemon serves itself (`mcp__agentproto__*`) is approved here only when a sealed rule clearly says `pass`; the daemon's own site then decides for good. An error never approves: the prompt stays held.
  */
 
 import { harnessTarget } from "../../permissions/target-id.js"
@@ -86,20 +85,26 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       if (p.hookDeny !== undefined) await refuse(buildRefusal({ code: "hook_denied", target, rule: `hooks.json:${p.hookDeny}`, final: false, exception: [{ who: "owner" }] }).message)
       return
     }
-    // A daemon-served tool is not asked about here: its own site decides. A `deny` of hooks.json still refuses.
     if (served && p.hookDeny === undefined) {
+      // A tool the daemon serves is decided again where the daemon runs it. Only a sealed rule that clearly says `pass` lets the prompt through
+      // here. For `ask`, `refuse` and `path` the prompt stays registered as it is today: calls on the root `/mcp` with no session are not under
+      // the rules yet, so an `ask` is never left to the second site.
       forgetRuledPermission(p.toolCallId)
+      const looked = await gate.check(callOf(true))
+      if (looked.kind === "pass" && io.parked()) await io.answer("approve")
       return
     }
     const g = await gate.check(callOf(false))
-    if (g.kind === "ask" && !served && g.open.facts.responders !== undefined) {
+    // Only a prompt still registered can be answered or reserved: one already answered is left alone, and nothing is consumed for it.
+    if (g.kind === "ask" && io.parked() && g.open.facts.responders !== undefined) {
       markRuledPermission(p.toolCallId, { state: "ruled", responders: g.open.facts.responders, target, ...(g.open.facts.policyRuleId !== undefined ? { rule: g.open.facts.policyRuleId } : {}) })
     } else {
       forgetRuledPermission(p.toolCallId)
     }
     if (g.kind === "refuse") return await refuse(g.refusal.message)
     if (g.kind === "approved") {
-      // The exception is used once, here; a daemon-served tool is then decided by its own site.
+      if (!io.parked()) return
+      // The exception is used once, here, and the prompt it was for is answered right after.
       try {
         gate.consume(g.id, p.sessionId, payload)
       } catch (err) {
@@ -109,7 +114,6 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       if (io.parked()) await io.answer("approve")
       return
     }
-    if (served) return
     if (g.kind === "pass" && io.parked()) await io.answer("approve")
   } catch (err) {
     // An error never approves. A held prompt whose rules could not be read is for the owner alone.

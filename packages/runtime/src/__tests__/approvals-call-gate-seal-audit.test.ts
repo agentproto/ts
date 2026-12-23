@@ -46,3 +46,37 @@ describe("a sealed change in the real audit log", () => {
     expect(after.reports.map(r => r.code)).toContain("seal_missing")
   })
 })
+
+describe("a seal that cannot be read", () => {
+  const sealThenBreak = async (write: (path: string) => void) => {
+    await sealRules(dir, BLOCK, createHumanProof({ channel: "web_click", actor: "owner", decidedAt: new Date().toISOString() }))
+    writeFileSync(configPath, JSON.stringify({ version: 1, approvals: { rules: BLOCK } }))
+    write(join(dir, RULES_SEAL_FILE))
+  }
+  const cases: Array<[string, (path: string) => void]> = [
+    ["unreadable JSON", path => writeFileSync(path, "{ not json")],
+    ["a missing field", path => writeFileSync(path, JSON.stringify({ version: 1 }))],
+    ["a block that does not match its hash", path => { const raw = JSON.parse(readFileSync(path, "utf8")) as { block: { defaults: { rules: Record<string, string> } } }; raw.block.defaults.rules[TARGET] = "deny"; writeFileSync(path, JSON.stringify(raw)) }],
+  ]
+  for (const [name, write] of cases) {
+    it(`${name}: the owner is asked, with a seal_corrupt report of its own`, async () => {
+      await sealThenBreak(write)
+      expect(readRulesSeal(dir).kind).toBe("corrupt")
+      const g = await gate().check(call)
+      expect(g.kind).toBe("ask")
+      expect(g.kind === "ask" && g.open.facts.responders).toEqual([{ who: "owner" }])
+      expect(g.reports.map(r => r.code)).toContain("seal_corrupt")
+      expect(g.reports.map(r => r.code)).not.toContain("seal_missing")
+    })
+  }
+
+  it("a corrupt seal with no trace in the journal still asks; a refusal stays a refusal", async () => {
+    await sealThenBreak(path => writeFileSync(path, "{ not json"))
+    rmSync(join(dir, "audit"), { recursive: true, force: true })
+    expect(journalHasRuleChange(dir)).toBe(false)
+    expect((await gate().check(call)).kind).toBe("ask")
+    const denied = createDaemonCallGate({ registry: { get: () => ({ operator: "operator:writer" }) } as never, findApprovalForCall: () => undefined, stateDir: dir, configPath, log: () => {} })
+    writeFileSync(configPath, JSON.stringify({ version: 1, approvals: { rules: { defaults: { rules: { [TARGET]: "deny" } } } } }))
+    expect((await denied.check(call)).kind).toBe("refuse")
+  })
+})
