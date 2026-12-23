@@ -13,6 +13,7 @@ import { agentCliFrontmatterSchema } from "../schema.js"
 import { DEFAULT_START_TIMEOUT_MS, HarnessStartTimeoutError } from "../start-timeout.js"
 import type { AgentCliDefinition } from "../types.js"
 
+// With REFUSE it answers every request with an error and stays alive.
 // Answers `initialize` and `session/new` only when ANSWER is set, and never a
 // prompt. Writes both pids once the grandchild runs.
 const STUB = `
@@ -28,6 +29,10 @@ process.stdin.on("data", chunk => {
   for (let nl; (nl = buf.indexOf("\\n")) >= 0; ) {
     const msg = JSON.parse(buf.slice(0, nl))
     buf = buf.slice(nl + 1)
+    if (process.env.REFUSE) {
+      console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "refused by stub" } }))
+      continue
+    }
     const result =
       msg.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} }
       : msg.method === "session/new" ? { sessionId: "stub-1" }
@@ -146,6 +151,39 @@ describe.skipIf(process.platform === "win32")("start time limit", () => {
     expect(release).toHaveBeenCalledTimes(1)
     await expectNothingLeft()
   }, 15_000)
+
+  it("lets the caller's startTimeoutMs win over the manifest", async () => {
+    const err = await failure(
+      createAgentCliRuntime(stub({ session: { start_timeout_ms: 60_000 } })).start({
+        cwd: dir,
+        env: { PID_FILE: pidFile },
+        startTimeoutMs: 1300,
+      }),
+    )
+    expect(err.message).toContain("timed out after 1300ms")
+    await expectNothingLeft()
+  }, 15_000)
+
+  it("stops the grandchild too when the harness refuses the handshake", async () => {
+    const err = await failure(
+      createAgentCliRuntime(stub()).start({
+        cwd: dir,
+        env: { PID_FILE: pidFile, ANSWER: "1", REFUSE: "1" },
+      }),
+    )
+    expect(err.message).toContain("refused by stub")
+    expect(release).toHaveBeenCalledTimes(1)
+    await expectNothingLeft()
+  }, 15_000)
+
+  it.each([0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])(
+    "refuses startTimeoutMs %s before spawning anything",
+    async startTimeoutMs => {
+      const err = await failure(createAgentCliRuntime(stub()).start({ cwd: dir, env: { PID_FILE: pidFile }, startTimeoutMs }))
+      expect(err).toBeInstanceOf(RangeError)
+      expect(pids()).toEqual([])
+    },
+  )
 
   it("leaves a harness that answers in time running", async () => {
     const session = await createAgentCliRuntime(stub()).start({

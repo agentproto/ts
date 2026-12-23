@@ -1496,7 +1496,8 @@ export interface AgentCliStartOptions {
   /**
    * How long this start may take (ms) before the process tree is stopped and
    * `start()` rejects. When omitted, falls back to the manifest's
-   * `session.start_timeout_ms`, then to `DEFAULT_START_TIMEOUT_MS`.
+   * `session.start_timeout_ms`, then to `DEFAULT_START_TIMEOUT_MS`. Must be
+   * a positive integer; anything else rejects before the harness is spawned.
    */
   startTimeoutMs?: number
   /**

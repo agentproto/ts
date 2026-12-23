@@ -18,6 +18,13 @@ export const DEFAULT_START_TIMEOUT_MS = 300_000
 /** Longest delay a Node timer accepts; a larger one fires immediately. */
 const MAX_TIMER_MS = 2 ** 31 - 1
 
+/** Refuse a caller's limit a timer cannot honour (the manifest's own is
+ *  checked by its schema). */
+export function assertStartTimeoutMs(value: number): void {
+  if (Number.isInteger(value) && value > 0 && value <= MAX_TIMER_MS) return
+  throw new RangeError(`startTimeoutMs must be an integer from 1 to ${MAX_TIMER_MS}, got ${value}`)
+}
+
 /** The harness spawned but did not finish starting in time. */
 export class HarnessStartTimeoutError extends Error {
   readonly harness: string

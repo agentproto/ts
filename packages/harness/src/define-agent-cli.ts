@@ -35,7 +35,7 @@ import {
   writeNativeMemorySnapshot,
 } from "./native-memory.js"
 import { terminateChildTree } from "./process-tree.js"
-import { createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
+import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
 import { resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
@@ -261,6 +261,8 @@ export function createAgentCliRuntime(
   const runtime: AgentCliRuntime = {
     definition,
     async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
+      // Before anything is spawned: a refusal must leave nothing to clean up.
+      if (opts?.startTimeoutMs !== undefined) assertStartTimeoutMs(opts.startTimeoutMs)
       const cwd = opts?.cwd ?? process.cwd()
       // Read the override from the host, before applying per-session env.
       // Only replace the npm launcher; retain the harness's ACP flags.
@@ -1300,11 +1302,11 @@ export function createAgentCliRuntime(
       // behind an npx wrapper, a command it is blocked on) would then reparent
       // to init, out of reach.
       const abandonStart = async (): Promise<void> => {
-        abortController.abort()
         if (child) {
           await terminateChildTree(child)
           if (!child.killed) child.kill("SIGTERM")
         }
+        abortController.abort()
         let closeTimer: ReturnType<typeof setTimeout> | undefined
         await Promise.race([
           arm.close().catch(() => {}),
