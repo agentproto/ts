@@ -38,6 +38,8 @@ interface Entry {
   reason?: ToolJobFailureReason
   /** Settled before it was detached: reported as soon as it detaches. */
   settledBeforeDetach?: boolean
+  /** Resolves `settled` once the outcome is stored and settle listeners ran. */
+  resolveSettled: (job: ToolJob) => void
   /** The outcome was copied (and the result cut) once: later reads do no work. */
   final?: boolean
 }
@@ -181,6 +183,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       return
     }
     if (!entry.silent) notify(job)
+    entry.resolveSettled(job)
   }
 
   const dirOf = (): string => bg.dir()
@@ -197,6 +200,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         callerSessionId: input.callerSessionId,
         onSettle: settleHook,
       })
+      let resolveSettled!: (job: ToolJob) => void
+      const settled = new Promise<ToolJob>(resolve => (resolveSettled = resolve))
       const job: ToolJob = {
         id: bgJob.id,
         status: "running",
@@ -208,8 +213,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         ownerPid: process.pid,
         ...(input.label !== undefined ? { label: input.label } : {}),
       }
-      entries.set(job.id, { job, controller })
-      return { job, promise }
+      entries.set(job.id, { job, controller, resolveSettled })
+      return { job, promise, settled }
     },
 
     async markDetached(id) {
@@ -232,6 +237,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         entry.settledBeforeDetach = false
         sync(entry, bgJob)
         if (!entry.silent) notify(entry.job)
+        entry.resolveSettled(entry.job)
       }
       return entry.job
     },
