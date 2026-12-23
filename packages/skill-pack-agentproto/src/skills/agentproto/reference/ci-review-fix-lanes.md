@@ -356,9 +356,10 @@ not a fixed sleep.
 ## Hard rules (non-negotiable)
 
 - **No AI attribution** in commits/PR bodies (`hygiene-check` fails the PR).
-- **Never `gh pr merge`** on your own initiative, and no auto-merge. Only on an
-  explicit request from Jeremy naming the PR, after re-checking it, with
-  `--squash`, touching no other PR (see `AGENTS.md`).
+- **Never `gh pr merge`** on your own initiative, and no auto-merge. Only under
+  the operator's standing go-ahead in `AGENTS.md`, when every check it lists
+  holds, or on an explicit request naming the PR; re-check it first, use
+  `--squash`, and touch no other PR.
 - **Never echo** `GITHUB_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` / any secret — the
   prompt blocks reference env vars by name only.
 - **Don't hand-write changesets** — the reviewer writes them; `changeset-check`
