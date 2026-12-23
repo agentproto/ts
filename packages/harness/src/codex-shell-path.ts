@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, isAbsolute, join } from "node:path"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { parse as parseToml } from "smol-toml"
 
 export const CODEX_CONFIG_ENV = "CODEX_CONFIG"
@@ -82,7 +82,9 @@ function userConfigPath(env: Record<string, string | undefined>): string | undef
  * The `CODEX_CONFIG` value that gives the session's commands `sessionEnv.PATH`,
  * or undefined to leave the spawn alone. `sessionEnv` is what the host passed
  * for this session, `env` the final spawn env. A PATH the user set for Codex
- * commands stays, behind the shim directory.
+ * commands stays, behind the shim directory. Node's own directory closes the
+ * list, as it does on the spawn's PATH: this value replaces that one, and a
+ * daemon with a minimal PATH would leave `#!/usr/bin/env node` tools without it.
  */
 export function codexGuardedPathConfig(
   sessionEnv: Record<string, string | undefined> | undefined,
@@ -103,9 +105,11 @@ export function codexGuardedPathConfig(
   const set = asTable(policy.set)
   const userPath = nonEmptyString(set.PATH) ?? userConfigPath(env)
   const shimDir = guardedPath.split(delimiter)[0]!
-  const path =
+  const dirs =
     userPath === undefined
-      ? guardedPath
-      : [shimDir, ...userPath.split(delimiter).filter(dir => dir !== shimDir)].join(delimiter)
+      ? guardedPath.split(delimiter)
+      : [shimDir, ...userPath.split(delimiter).filter(dir => dir !== shimDir)]
+  const nodeDir = dirname(process.execPath)
+  const path = (dirs.includes(nodeDir) ? dirs : [...dirs, nodeDir]).join(delimiter)
   return JSON.stringify({ ...rest, [POLICY_KEY]: { ...policy, set: { ...set, PATH: path } } })
 }

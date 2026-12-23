@@ -363,7 +363,8 @@ PATH. For a guarded session the harness therefore also sets
 PATH the daemon computed. Codex merges it key by key over
 `$CODEX_HOME/config.toml`: that file is only read, and the other variables of
 your `[shell_environment_policy.set]` table still apply. A `PATH` you set in
-that table stays, behind the shims. Nothing is set when the guard is off or the
+that table stays, behind the shims. The directory of the daemon's own `node` is
+added last when missing. Nothing is set when the guard is off or the
 shims could not be prepared. The mode is the host's, like any agent session.
 
 Inside Codex's own sandbox (`workspace-write`, `read-only`) a command cannot

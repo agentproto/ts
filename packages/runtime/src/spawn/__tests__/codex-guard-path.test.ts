@@ -6,7 +6,7 @@
  */
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { createAgentCliRuntime, defineHarness } from "@agentproto/harness"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
@@ -54,7 +54,7 @@ async function configFor(env: Record<string, string>): Promise<string> {
 
 it("a guarded codex session gets the daemon's PATH for its commands; an unguarded one gets no config", async () => {
   const shimDir = join(root, "shims")
-  const base = { PATH: ["/opt/tools/bin", "/usr/bin", "/bin"].join(delimiter) }
+  const base = { PATH: ["/opt/tools/bin", "/usr/bin", "/bin", dirname(process.execPath)].join(delimiter) }
 
   const guarded = await withSessionCommandGuardEnv(base, { shimDir, processEnv: {} })
   expect(guarded.PATH).toBe([shimDir, base.PATH].join(delimiter))

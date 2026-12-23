@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import type { ChildProcess } from "node:child_process"
 
 /**
@@ -80,7 +80,8 @@ const harness = (id: string): AgentCliDefinition => ({
 
 const SHIMS = "/fake/home/.agentproto/shims"
 const path = (...dirs: string[]): string => dirs.join(delimiter)
-const GUARDED = path(SHIMS, "/opt/tools/bin", "/usr/bin")
+const NODE_DIR = dirname(process.execPath)
+const GUARDED = path(SHIMS, "/opt/tools/bin", "/usr/bin", NODE_DIR)
 /** What the runtime's `withSessionCommandGuardEnv` hands a guarded session. */
 const guardedEnv = (PATH = GUARDED): Record<string, string> => ({ PATH, AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "90" })
 
@@ -120,6 +121,11 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
     expect(acpCalls.loadSession).toHaveLength(1)
   })
 
+  it("adds node's directory last when the daemon's PATH lacks it", async () => {
+    const minimal = path(SHIMS, "/usr/bin")
+    expect(commandPath(await configOf({ env: guardedEnv(minimal) }))).toBe(path(minimal, NODE_DIR))
+  })
+
   it("only for a guarded session of codex", async () => {
     expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(GUARDED)
     // Guard off, or shims that could not be prepared: no marker, even with a PATH (the gh shim's).
@@ -156,7 +162,7 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
       }),
     )
     expect(JSON.parse((await configOf({ env: guardedEnv() }))!)).toEqual({
-      shell_environment_policy: { inherit: "all", set: { FOO: "1", PATH: path(SHIMS, "/mine") } },
+      shell_environment_policy: { inherit: "all", set: { FOO: "1", PATH: path(SHIMS, "/mine", NODE_DIR) } },
     })
   })
 
@@ -178,13 +184,13 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
     ["a dotted key", 'shell_environment_policy.set.PATH = "/mine:/usr/bin"'],
   ])("puts a PATH the user set for codex commands behind the shims (%s)", async (_form, toml) => {
     writeFileSync(join(home, "config.toml"), `${toml}\n`)
-    expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(path(SHIMS, "/mine", "/usr/bin"))
+    expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(path(SHIMS, "/mine", "/usr/bin", NODE_DIR))
   })
 
   it("prefers the inline config's PATH to the file's, with the shims there once", async () => {
     writeFileSync(join(home, "config.toml"), '[shell_environment_policy.set]\nPATH = "/file"\n')
     vi.stubEnv("CODEX_CONFIG", JSON.stringify({ shell_environment_policy: { set: { PATH: path("/inline", SHIMS) } } }))
-    expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(path(SHIMS, "/inline"))
+    expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(path(SHIMS, "/inline", NODE_DIR))
   })
 
   it("a config file codex cannot parse does not lose the guard", async () => {
@@ -193,7 +199,7 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
   })
 
   it("carries quotes, backslashes, spaces and newlines unchanged", async () => {
-    const odd = path(SHIMS, '/a "b"/c\\d', "/e f'g", "/h\ni", "/é")
+    const odd = path(SHIMS, '/a "b"/c\\d', "/e f'g", "/h\ni", "/é", NODE_DIR)
     expect(commandPath(await configOf({ env: guardedEnv(odd) }))).toBe(odd)
   })
 
