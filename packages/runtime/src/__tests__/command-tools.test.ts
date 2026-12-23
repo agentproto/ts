@@ -7,9 +7,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -39,6 +40,7 @@ vi.mock("@agentproto/command-sandbox", async importOriginal => {
 })
 
 import { registerCommandTools, runCommand, withSanePath } from "../command-tools.js"
+import { ensureCommandGuardShims } from "../command-guard-shim.js"
 import { COMMAND_SANDBOX_MODE_ENV } from "@agentproto/command-sandbox"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 
@@ -1185,4 +1187,68 @@ describe("pr_open → target workspace, allowlist + caller scope", () => {
       expect(gh.calls).toEqual([])
     }
   })
+})
+
+describe.skipIf(process.platform === "win32")("runCommand: command guard", () => {
+  let root: string
+  let realDir: string
+  let shimDir: string
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "command-tools-guard-"))
+    realDir = join(root, "real")
+    mkdirSync(realDir)
+    writeFileSync(join(realDir, "pnpm"), "#!/bin/sh\necho real\n")
+    chmodSync(join(realDir, "pnpm"), 0o755)
+    // The package-wide setup turns the guard off; these tests turn it back on.
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", undefined)
+    vi.stubEnv("AGENTPROTO_HOME", join(root, "home"))
+    vi.stubEnv("PATH", realDir)
+    shimDir = await ensureCommandGuardShims({ baseDir: join(root, "shims"), home: join(root, "home") })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const probe = (timeoutMs: number) =>
+    runCommand({
+      command: "sh",
+      args: ["-c", 'command -v pnpm; echo "$AGENTPROTO_COMMAND_GUARD_CALLER $AGENTPROTO_COMMAND_GUARD_MAX_WAIT $AGENTPROTO_SESSION_ID"'],
+      cwd: root,
+      timeoutMs,
+      guardShimDir: shimDir,
+      env: { AGENTPROTO_SESSION_ID: "sess_cmd" },
+    })
+
+  it("resolves the shims before the real binaries, with its caller and a wait of half its timeout", async () => {
+    const result = await probe(60_000)
+    expect(result.stdout.trim().split("\n")).toEqual([join(shimDir, "pnpm"), "command-execute 30 sess_cmd"])
+  })
+
+  it("never raises a shorter max wait, and leaves the command alone when the guard is off", async () => {
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MAX_WAIT", "7")
+    expect((await probe(60_000)).stdout).toContain("command-execute 7 sess_cmd")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "off")
+    expect((await probe(60_000)).stdout.trim().split("\n")).toEqual([join(realDir, "pnpm"), " 7 sess_cmd"])
+  })
+
+  it("a command that never gets a slot is refused with 75 before its own timeout", async () => {
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MEMORY", "10,60")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_SLOTS", "1")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
+    const holder = spawn("/bin/sleep", ["60"])
+    try {
+      const slot = join(root, "home", "command-guard", "slot-locks", "slot")
+      mkdirSync(slot, { recursive: true })
+      writeFileSync(join(slot, "info.json"), JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
+      const result = await runCommand({ command: "pnpm", args: ["build"], cwd: root, timeoutMs: 6_000, guardShimDir: shimDir })
+      expect(result).toMatchObject({ exitCode: 75, timedOut: false })
+      expect(result.stdout).not.toContain("real")
+    } finally {
+      holder.kill("SIGKILL")
+    }
+  }, 20_000)
 })

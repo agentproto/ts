@@ -285,7 +285,12 @@ the daemon's `GET /apps/:appId/ui`, and the MCP panel all resolve it
 through the same `ensureAppUiBuilt` (`@agentproto/runtime/app-ui-build`),
 single-flight per bundle path so concurrent first requests build once.
 Output is captured to `~/.agentproto/logs/app-ui-build/<app>-<hash>.log` (outside the app dir); a failing build
-surfaces that log's tail in the error instead of a bare 404. This is
+surfaces that log's tail in the error instead of a bare 404. The build goes
+through the [command guard](host.md#command-guard-heavy-local-commands) when its
+shims are installed, and is stopped with everything it started after 180 s. A
+build refused as busy (exit 75) is not a failure: the previous bundle keeps being
+served and the next request tries again; with no previous bundle, the error says
+the machine is busy. This is
 distinct from [`agentproto app build`](#build-appdir---json), which only
 knows the `<appDir>/ui/` Vite-project convention and must be run by hand —
 `ui.build` is declarative (any command, any layout) and runs automatically.
@@ -374,7 +379,8 @@ directories, `*` stays inside one segment (no braces, no negation).
 **`--release`** is the mode for a bundle you publish:
 
 1. Runs `ui.build` first when the UI bundle is missing or stale (same check
-   as `app build` / the daemon).
+   as `app build` / the daemon). Fails when the machine is too busy to build
+   (exit 75): a stale bundle is never packed.
 2. Adds the default excludes to `package.exclude` (a declared `exclude`
    adds to these, it never removes them):
    - dev trees: `ui/**`, `docs/**`, `data/**`, `scripts/**`, and at the app

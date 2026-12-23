@@ -58,6 +58,11 @@
       "import": "./dist/command-allowlist.mjs",
       "default": "./dist/command-allowlist.mjs"
     },
+    "./command-guard-env": {
+      "types": "./dist/command-guard-env.d.ts",
+      "import": "./dist/command-guard-env.mjs",
+      "default": "./dist/command-guard-env.mjs"
+    },
     "./conversations": {
       "types": "./dist/conversations.d.ts",
       "import": "./dist/conversations.mjs",

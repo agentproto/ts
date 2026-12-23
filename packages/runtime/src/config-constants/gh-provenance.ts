@@ -12,3 +12,8 @@ export const PROVENANCE_WRAP_GH_ENV = "AGENTPROTO_PROVENANCE_WRAP_GH"
 /** The default when nothing is configured. OFF: provenance stamping is an
  *  opt-in feature, never applied to a session that didn't ask for it. */
 export const DEFAULT_WRAP_GH = false
+
+/** Flag the daemon sets so the shim knows it was intentionally installed
+ *  (belt-and-braces; the shim's presence on PATH is the real signal). `0` makes
+ *  the shim pass every call through. */
+export const GH_PROVENANCE_ENABLE_ENV = "AGENTPROTO_GH_PROVENANCE"

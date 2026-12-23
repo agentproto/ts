@@ -90,6 +90,7 @@ import { stampPrProvenance } from "./git/provenance-stamp.js"
 import { checkPrOpenScope, openPrForSession, resolvePrOpenWorkspace } from "./git/open.js"
 import type { GhRunner } from "./git/provenance-stamp.js"
 import { loadFooterSkipRepos } from "./git/provenance-skip.js"
+import { commandGuardCallerEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
 import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./apps/boundary.js"
 import type { ToolCallRecord } from "./tools/tool-call-record.js"
@@ -817,6 +818,8 @@ export interface RunCommandInput {
    *  `process.env`/`withSanePath`. Not caller-exposed by `command_execute`'s
    *  tool schema, so there's no forgery surface here yet — merged plainly. */
   env?: Record<string, string>
+  /** Command guard shims to use instead of the installed ones (tests). */
+  guardShimDir?: string
 }
 
 const STREAM_BUFFER_CAP = 1_048_576 // 1 MiB per stream
@@ -856,6 +859,23 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const missing = DEFAULT_PATH_DIRS.filter(dir => !existingSet.has(dir))
   if (missing.length === 0) return env
   return { ...env, PATH: [...existing, ...missing].join(":") }
+}
+
+/**
+ * Env of a spawned command: the sane PATH, with the command guard shims in
+ * front of it (`withSanePath` only appends, so the real binaries stay behind).
+ * The guard may hold a heavy command for at most half its timeout: a wait then
+ * ends in a readable refusal (exit 75), with time left to run when it does not.
+ */
+async function commandEnv(input: RunCommandInput): Promise<NodeJS.ProcessEnv> {
+  const env = withSanePath({ ...process.env, ...(input.env ?? {}) })
+  if (process.platform === "win32") return env // the shims are POSIX scripts
+  const { PATH } = await withCommandGuardEnv(
+    {},
+    { basePath: env.PATH ?? "", ...(input.guardShimDir ? { shimDir: input.guardShimDir } : {}) },
+  )
+  if (PATH === undefined) return env
+  return { ...env, PATH, ...commandGuardCallerEnv("command-execute", input.timeoutMs / 2_000, env) }
 }
 
 /** True while the child's process group still has a member (kill 0 probes without signalling). */
@@ -899,6 +919,7 @@ function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 
 export async function runCommand(input: RunCommandInput): Promise<ExecuteResult> {
+  const env = await commandEnv(input)
   return new Promise<ExecuteResult>(resolvePromise => {
     const startedAt = Date.now()
     const child = spawn(input.command, input.args, {
@@ -909,7 +930,7 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
       // inherited PATH can't ENOENT common tools like `git`. See
       // `DEFAULT_PATH_DIRS`'s doc for why the inherited PATH alone isn't
       // always enough.
-      env: withSanePath({ ...process.env, ...(input.env ?? {}) }),
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       // Lead a new process group on POSIX so a timeout can reap the whole
       // subtree, not just the direct child — see `killProcessGroup`. Piped

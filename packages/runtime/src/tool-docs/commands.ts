@@ -40,7 +40,7 @@ export const commandsToolDoc = defineToolFamilyDoc({
         "Default deny: the command's basename must be in `<workspace>/.agentproto/allowed-commands.json`.",
         "No shell: `args` are passed verbatim (`shell: false`), so pipes, globs and `&&` do not work.",
         "Short synchronous work only: `timeoutMs` defaults to 60000 and is capped at 600000 with a hard kill. A build or a long run belongs in `terminal_start` or `agent_start`. A call that detaches still stops at `timeoutMs`.",
-        "A non-zero `exitCode` is a normal result, not a tool error; check it.",
+        "A non-zero `exitCode` is a normal result, not a tool error; check it. 75 from a heavy command (install, build, test suite) usually means the command guard found the machine busy, after up to half of `timeoutMs`: it did not run, retry later.",
         "The versioned `allowed-commands.repo.json` at the repo root is the canonical list: `scripts/agentproto/allowed-commands.mjs` derives `<workspace>/.agentproto/allowed-commands.json` from it (byte-identical, mode 0600), and a sandbox box workspace seeds that same list when its clone carries the canonical.",
       ],
     },

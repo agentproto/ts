@@ -7,9 +7,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { spawn } from "node:child_process"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
+import { ensureCommandGuardShims } from "../../command-guard-shim.js"
 import {
   ensureAppUiBuilt,
   appUiBuildLogPath,
@@ -410,4 +412,158 @@ describe("content-hash staleness, source excludes, stale-while-revalidate", () =
     expect((await resolveAppUiBuildState({ dir, uiPath, build: { command: failing } })).kind).toBe("error")
     expect(await runs()).toBe(2)
   })
+})
+
+describe.skipIf(process.platform === "win32")("command guard around ui.build", () => {
+  let root: string
+  let dir: string
+  let uiPath: string
+  let shimDir: string
+  let realDir: string
+  let out: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "agentproto-app-ui-guard-"))
+    dir = join(root, "my app")
+    uiPath = join(dir, ".agentproto", "ui", "index.html")
+    out = join(root, "out.txt")
+    realDir = join(root, "real")
+    await mkdir(join(dir, "src"), { recursive: true })
+    await mkdir(dirname(uiPath), { recursive: true })
+    await mkdir(realDir)
+    await writeFile(join(dir, "src", "main.ts"), "v1", "utf8")
+    // The package manager behind the shim: writes the bundle.
+    await writeFile(join(realDir, "pnpm"), `#!/bin/sh\nprintf built > "${uiPath}"\n`, "utf8")
+    await chmod(join(realDir, "pnpm"), 0o755)
+    vi.stubEnv("AGENTPROTO_HOME", join(root, "home"))
+    // The package-wide setup turns the guard off; these tests turn it back on.
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", undefined)
+    vi.stubEnv("PATH", [realDir, "/usr/bin", "/bin"].join(delimiter))
+    shimDir = await ensureCommandGuardShims({ baseDir: join(root, "shims"), home: join(root, "home") })
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const printEnv = (): string =>
+    `{ command -v pnpm; echo "caller=$AGENTPROTO_COMMAND_GUARD_CALLER"; echo "wait=$AGENTPROTO_COMMAND_GUARD_MAX_WAIT"; } > "${out}"` +
+    ` && printf built > "${uiPath}"`
+
+  async function staleBundle(): Promise<void> {
+    await writeFile(uiPath, "old", "utf8")
+    await utimes(uiPath, new Date("2020-01-01"), new Date("2020-01-01"))
+  }
+
+  it("runs the build with the shims first on PATH, its own caller and a 60 s max wait", async () => {
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_CALLER", "desktop")
+    const result = await ensureAppUiBuilt({ dir, uiPath, build: { command: printEnv() }, guardShimDir: shimDir })
+    expect(result).toEqual({ ok: true, built: true })
+    expect((await readFile(out, "utf8")).trim().split("\n")).toEqual([join(shimDir, "pnpm"), "caller=ui-build", "wait=60"])
+  })
+
+  it("never raises a shorter max wait set on the host", async () => {
+    await mkdir(join(root, "home", "command-guard"), { recursive: true })
+    await writeFile(join(root, "home", "command-guard", "max-wait"), "5\n", "utf8")
+    await ensureAppUiBuilt({ dir, uiPath, build: { command: printEnv() }, guardShimDir: shimDir })
+    expect(await readFile(out, "utf8")).toContain("wait=5\n")
+  })
+
+  it("builds without the guard when no shim is installed, or when a shim's interpreter is gone", async () => {
+    const unguarded = [join(realDir, "pnpm"), "caller=", "wait="]
+    await ensureAppUiBuilt({ dir, uiPath, build: { command: printEnv() }, guardShimDir: join(root, "none") })
+    expect((await readFile(out, "utf8")).trim().split("\n")).toEqual(unguarded)
+
+    await rm(uiPath)
+    await writeFile(join(shimDir, "gh"), "#!/gone/bin/node\n", "utf8")
+    await ensureAppUiBuilt({ dir, uiPath, build: { command: printEnv() }, guardShimDir: shimDir })
+    expect((await readFile(out, "utf8")).trim().split("\n")).toEqual(unguarded)
+  })
+
+  it("a build refused as busy (75) is not remembered: the old bundle is served and the next render retries", async () => {
+    await staleBundle()
+    const go = join(root, "go")
+    const input = { dir, uiPath, build: { command: `[ -e "${go}" ] || exit 75; printf built > "${uiPath}"` } }
+    expect(await resolveAppUiBuildState(input)).toEqual({ kind: "ready", stale: "build-deferred" })
+    expect(await readFile(uiPath, "utf8")).toBe("old")
+
+    await writeFile(go, "", "utf8")
+    expect(await resolveAppUiBuildState(input)).toEqual({ kind: "ready" })
+    expect(await readFile(uiPath, "utf8")).toBe("built")
+  })
+
+  it("a refused build is a deferral with a bundle on disk, and a readable error without one", async () => {
+    const input = { dir, uiPath, build: { command: "exit 75" } }
+    const missing = await ensureAppUiBuilt(input)
+    expect(missing).toMatchObject({ ok: false, error: expect.stringContaining("not run") })
+    await staleBundle()
+    expect(await ensureAppUiBuilt(input)).toMatchObject({ ok: true, built: false, deferred: expect.stringContaining("not run") })
+  })
+
+  it("a real refusal of the guard ends before the build timeout and reads as busy", async () => {
+    await staleBundle()
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MEMORY", "10,60")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_SLOTS", "1")
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_POLL_MS", "50")
+    const holder = spawn("sleep", ["60"])
+    try {
+      const slot = join(root, "home", "command-guard", "slot-locks", "slot")
+      await mkdir(slot, { recursive: true })
+      await writeFile(join(slot, "info.json"), JSON.stringify({ pid: holder.pid, startedAt: new Date().toISOString(), token: "t", command: "pnpm build" }))
+      const result = await ensureAppUiBuilt({ dir, uiPath, build: { command: "pnpm build" }, guardShimDir: shimDir, timeoutMs: 6_000 })
+      expect(result).toMatchObject({ ok: true, built: false, deferred: expect.stringContaining("exit 75") })
+      expect(await readFile(uiPath, "utf8")).toBe("old")
+    } finally {
+      holder.kill("SIGKILL")
+    }
+  }, 20_000)
+
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const pidFrom = async (file: string): Promise<number> => {
+    await vi.waitFor(async () => expect(Number(await readFile(file, "utf8"))).toBeGreaterThan(0), { timeout: 5_000 })
+    return Number(await readFile(file, "utf8"))
+  }
+
+  it("leaves no descendant alive once the build times out, even one that ignores SIGTERM", async () => {
+    const pidFile = join(root, "pid")
+    // Detached from the build's stdio, so nothing but its process group ties it to the build.
+    const stubborn = `sh -c 'trap "" TERM; echo $$ > "${pidFile}"; while :; do sleep 0.2; done' >/dev/null 2>&1 &`
+    const result = await ensureAppUiBuilt({ dir, uiPath, build: { command: `${stubborn} sleep 30` }, timeoutMs: 700 })
+    const pid = await pidFrom(pidFile)
+    const survived = alive(pid)
+    if (survived) process.kill(pid, "SIGKILL")
+    expect(survived).toBe(false)
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("timed out") })
+  }, 20_000)
+
+  it("a signal that ends this process also ends the running build", async () => {
+    const pidFile = join(root, "pid")
+    // Another listener on the signal, so the test process itself survives it.
+    const other = vi.fn()
+    process.on("SIGHUP", other)
+    const listeners = process.listenerCount("SIGHUP")
+    try {
+      const pending = ensureAppUiBuilt({ dir, uiPath, build: { command: `echo $$ > "${pidFile}"; sleep 20` } })
+      const pid = await pidFrom(pidFile)
+      const signalled = Date.now()
+      process.emit("SIGHUP", "SIGHUP")
+      expect((await pending).ok).toBe(false)
+      expect(Date.now() - signalled).toBeLessThan(10_000)
+      expect(alive(pid)).toBe(false)
+      expect(other).toHaveBeenCalledTimes(1)
+      expect(process.listenerCount("SIGHUP")).toBe(listeners)
+    } finally {
+      process.off("SIGHUP", other)
+    }
+  }, 30_000)
 })

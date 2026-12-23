@@ -1358,6 +1358,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto app serve: ${ensured.error}\n`)
       return 2
     }
+    if (ensured.deferred) process.stderr.write(`agentproto app serve: serving the previous bundle. ${ensured.deferred}\n`)
   }
   if (!(await pathExists(uiRoot))) {
     process.stderr.write(

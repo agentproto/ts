@@ -13,6 +13,8 @@
  * `setup`/`depsCmd` hook it launches ({@link commandGuardHookEnv}), so a
  * bootstrap build queues like any other (those hooks run with the broad
  * policy set to `queue`, so the workspace-wide build is held, never refused).
+ * `command_execute`, app UI builds and, through an opt-in hook, Claude Desktop
+ * sessions use the same folder; `command-guard/env.ts` holds their env.
  *
  * Behaviour (the shim is a self-contained CommonJS program, node built-ins
  * only, no daemon round-trip, so it answers even when the daemon is down):
@@ -74,7 +76,7 @@
  *   - max wait, seconds: `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / `max-wait` /
  *     {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC} (0 = refuse at once)
  *   - top-level wait, seconds: `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` (env only,
- *     set by {@link withSessionCommandGuardEnv}): lowers the max wait of the
+ *     set by {@link withSessionCommandGuardEnv} and the desktop hook): lowers the max wait of the
  *     command an agent session runs itself, so it ends before the harness's own
  *     tool timeout. The shim drops it from its child env, so inner tasks keep
  *     the max wait above, and ignores it for installs.
@@ -94,18 +96,28 @@ import { join, resolve, sep } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { commandGuardClassifier } from "./command-guard/classify.js"
-import { assembleShimPath, defaultGhShimBaseDir } from "./git/provenance-shim.js"
+import {
+  COMMAND_GUARD_BROAD_ENV,
+  COMMAND_GUARD_CALLER_ENV,
+  COMMAND_GUARD_HOME_ENV,
+  COMMAND_GUARD_MAX_WAIT_ENV,
+  COMMAND_GUARD_MODE_ENV,
+  COMMAND_GUARD_REFUSED_EXIT_CODE,
+  COMMAND_GUARD_SESSION_TOP_WAIT_SEC,
+  COMMAND_GUARD_TOP_WAIT_ENV,
+  commandGuardInstalled,
+  type CommandGuardMode,
+} from "./command-guard/env.js"
+import { assembleShimPath, defaultGhShimBaseDir } from "./git/shim-path.js"
 import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "./command-guard/memory-probe.js"
 import { DEFAULT_POLL_MS, DEFAULT_WAIT_TIMEOUT_MS, machineSlotKit } from "./command-guard/machine-slots.mjs"
 import { SESSION_ID_ENV } from "./sessions/contract.js"
 
+export * from "./command-guard/env.js"
+
 /** Names the guard shims: package managers, `npx`, and the heavy build tools. */
 export const COMMAND_GUARD_BINARIES = ["pnpm", "npm", "yarn", "npx", "turbo", "tsup", "tsc", "vitest"] as const
 
-/** Env override of the mode (session or daemon level). */
-export const COMMAND_GUARD_MODE_ENV = "AGENTPROTO_COMMAND_GUARD"
-/** Env override of the agentproto home the shim reads/writes (tests, sandboxes). */
-export const COMMAND_GUARD_HOME_ENV = "AGENTPROTO_COMMAND_GUARD_HOME"
 /** Env: `<reason>` lets one command through, journaled with the reason. */
 export const COMMAND_GUARD_ALLOW_ENV = "AGENTPROTO_COMMAND_GUARD_ALLOW"
 /** Env marker the shim sets for an admitted heavy command: nested calls are not re-judged. */
@@ -127,24 +139,12 @@ export const COMMAND_GUARD_LOAD_ENV = "AGENTPROTO_COMMAND_GUARD_LOAD"
 export const COMMAND_GUARD_MEMORY_ENV = "AGENTPROTO_COMMAND_GUARD_MEMORY"
 /** Machine-wide heavy slots (env; file `slots` next to the mode file). */
 export const COMMAND_GUARD_SLOTS_ENV = "AGENTPROTO_COMMAND_GUARD_SLOTS"
-/** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
-export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
-/** Max seconds the command an agent session runs itself waits (env only; see the header). */
-export const COMMAND_GUARD_TOP_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
-/** Below the 120 s after which an agent CLI's shell tool commonly gives up. */
-export const COMMAND_GUARD_SESSION_TOP_WAIT_SEC = 90
-/** Env: who started the command (e.g. a daemon feature), journaled as is. */
-export const COMMAND_GUARD_CALLER_ENV = "AGENTPROTO_COMMAND_GUARD_CALLER"
-/** Exit code of a refusal: "busy, not run", the meaning `pnpm gate` gives 75. */
-export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
 /** Slots for bypasses that find no normal slot free. */
 export const COMMAND_GUARD_OVERFLOW_SLOTS = 4
 /** Max seconds a heavy command waits on a saturated host before it is refused (env; file `host-wait`). */
 export const COMMAND_GUARD_HOST_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_HOST_WAIT"
 /** Short bounded wait on host pressure: the long wait is for slot queues only. */
 export const COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC = 20
-/** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
-export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
 export type CommandGuardBroadPolicy = "deny" | "queue"
 /** Workspace-wide builds and suites run on CI: refused at once by default. */
 export const COMMAND_GUARD_DEFAULT_BROAD: CommandGuardBroadPolicy = "deny"
@@ -160,31 +160,11 @@ export const COMMAND_GUARD_DEFAULT_SLOTS = 2
 /** Default max wait: the same foreground wait `pnpm gate` uses. */
 export const COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC = Math.round(DEFAULT_WAIT_TIMEOUT_MS / 1000)
 
-export type CommandGuardMode = "off" | "observe" | "active"
 export const DEFAULT_COMMAND_GUARD_MODE: CommandGuardMode = "observe"
-
-/** Parse a mode token; `enforce` is accepted as an alias of `active`. */
-export function parseCommandGuardMode(raw: string | undefined): CommandGuardMode | undefined {
-  if (raw === undefined) return undefined
-  const v = raw.trim().toLowerCase()
-  if (v === "off" || v === "0" || v === "false") return "off"
-  if (v === "observe" || v === "observation") return "observe"
-  if (v === "active" || v === "enforce" || v === "on" || v === "1") return "active"
-  return undefined
-}
 
 /** Where the shim keeps its mode file, settings, slots and journal. */
 export function defaultCommandGuardDir(): string {
   return join(agentprotoHome(), "command-guard")
-}
-
-/**
- * The daemon-side switch: `off` in the daemon's own env removes the shim from
- * the PATH of every session spawned afterwards. Any other value (or none)
- * installs it; the shim then resolves its own mode at each call.
- */
-export function commandGuardInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return parseCommandGuardMode(env[COMMAND_GUARD_MODE_ENV]) !== "off"
 }
 
 /**
@@ -761,7 +741,8 @@ async function admitAndRun() {
       }
 
       const rec = record(decision)
-      if (reason && decision === "bypass") rec.reason = String(reason).slice(0, 200)
+      // Kept for every accepted command: on a calm host the decision is "allow".
+      if (reason && decision !== "deny") rec.reason = String(reason).slice(0, 200)
       journal(rec)
       if (broadDenied) {
         process.stderr.write(

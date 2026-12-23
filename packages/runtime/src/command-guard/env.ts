@@ -1,0 +1,133 @@
+/**
+ * The env side of the command guard: variable names, mode parsing, and the env
+ * for callers that USE the shims already on disk without being able to write
+ * them. A lean module on purpose (node built-ins and leaf modules only): the
+ * `./app-ui-build` and `./command-guard-env` entries load it, while
+ * `command-guard-shim.ts`, which renders the shims, brings in the classifier,
+ * the slot lock and the session contract. That file re-exports these names.
+ */
+import { accessSync, constants, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { agentprotoHome } from "../agentproto-home.js"
+import { GH_PROVENANCE_ENABLE_ENV } from "../config-constants/gh-provenance.js"
+import { assembleShimPath, defaultGhShimBaseDir } from "../git/shim-path.js"
+
+/** Env override of the mode (session or daemon level). */
+export const COMMAND_GUARD_MODE_ENV = "AGENTPROTO_COMMAND_GUARD"
+/** Env override of the agentproto home the shim reads/writes (tests, sandboxes). */
+export const COMMAND_GUARD_HOME_ENV = "AGENTPROTO_COMMAND_GUARD_HOME"
+/** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
+export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
+/** Max seconds the command an agent session runs itself waits (env only; see `command-guard-shim.ts`). */
+export const COMMAND_GUARD_TOP_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
+/** Below the 120 s after which an agent CLI's shell tool commonly gives up. */
+export const COMMAND_GUARD_SESSION_TOP_WAIT_SEC = 90
+/** Env: who started the command (e.g. a daemon feature), journaled as is. */
+export const COMMAND_GUARD_CALLER_ENV = "AGENTPROTO_COMMAND_GUARD_CALLER"
+/** The caller of a Claude Desktop session, set by `agentproto hook command-guard`. */
+export const COMMAND_GUARD_DESKTOP_CALLER = "desktop"
+/** Exit code of a refusal: "busy, not run", the meaning `pnpm gate` gives 75. */
+export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
+/** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
+export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
+export { GH_PROVENANCE_ENABLE_ENV }
+
+export type CommandGuardMode = "off" | "observe" | "active"
+
+/** Parse a mode token; `enforce` is accepted as an alias of `active`. */
+export function parseCommandGuardMode(raw: string | undefined): CommandGuardMode | undefined {
+  if (raw === undefined) return undefined
+  const v = raw.trim().toLowerCase()
+  if (v === "off" || v === "0" || v === "false") return "off"
+  if (v === "observe" || v === "observation") return "observe"
+  if (v === "active" || v === "enforce" || v === "on" || v === "1") return "active"
+  return undefined
+}
+
+/**
+ * The daemon-side switch: `off` in the daemon's own env removes the shim from
+ * the PATH of every session spawned afterwards. Any other value (or none)
+ * installs it; the shim then resolves its own mode at each call.
+ */
+export function commandGuardInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseCommandGuardMode(env[COMMAND_GUARD_MODE_ENV]) !== "off"
+}
+
+/**
+ * `limitSec`, or the max wait already set for this host (env, then the
+ * `max-wait` file) when that one is shorter. The env wins over the file inside
+ * the shim, so a caller that sets the variable must not lengthen the file's.
+ */
+export function boundedMaxWaitSec(limitSec: number, env: NodeJS.ProcessEnv = process.env): number {
+  const fromFile = (): string => {
+    try {
+      return readFileSync(join(env[COMMAND_GUARD_HOME_ENV] || agentprotoHome(), "command-guard", "max-wait"), "utf8")
+    } catch {
+      return ""
+    }
+  }
+  const limit = Math.max(0, Math.floor(limitSec))
+  const configured = [env[COMMAND_GUARD_MAX_WAIT_ENV] ?? "", fromFile()].map(v => v.trim()).find(v => /^\d+$/.test(v))
+  return configured === undefined ? limit : Math.min(limit, Number(configured))
+}
+
+/**
+ * `dir` when it holds shims this machine can run, else undefined. The shebang
+ * is an absolute node path that a Node upgrade can remove: one dead shim (the
+ * `gh` one shares the folder) would make that command fail outright, so every
+ * script there is checked.
+ */
+export function usableShimDir(dir: string = defaultGhShimBaseDir()): string | undefined {
+  // The shims are POSIX scripts.
+  if (process.platform === "win32") return undefined
+  try {
+    accessSync(join(dir, "pnpm"), constants.X_OK)
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const interpreter = /^#!(.+)/.exec(readFileSync(join(dir, entry.name), "utf8"))?.[1]?.trim()
+      if (interpreter) accessSync(interpreter, constants.X_OK)
+    }
+    return dir
+  } catch {
+    return undefined
+  }
+}
+
+/** What a daemon feature tells the guard about the commands it launches. */
+export function commandGuardCallerEnv(caller: string, maxWaitSec: number, env?: NodeJS.ProcessEnv): Record<string, string> {
+  return {
+    [COMMAND_GUARD_CALLER_ENV]: caller,
+    [COMMAND_GUARD_MAX_WAIT_ENV]: String(boundedMaxWaitSec(maxWaitSec, env)),
+    // The `gh` shim shares the folder: these callers want the plain `gh`.
+    [GH_PROVENANCE_ENABLE_ENV]: "0",
+  }
+}
+
+/**
+ * `env` with the shims already on disk first on PATH, or undefined when the
+ * guard is off or no usable shim is installed (the caller then runs unguarded).
+ * Unlike `withCommandGuardEnv`, never writes a shim.
+ */
+export function installedCommandGuardEnv(
+  opts: { caller: string; maxWaitSec: number; shimDir?: string; env?: NodeJS.ProcessEnv },
+): NodeJS.ProcessEnv | undefined {
+  const env = opts.env ?? process.env
+  const shimDir = commandGuardInstalled(env) ? usableShimDir(opts.shimDir) : undefined
+  if (!shimDir) return undefined
+  return { ...env, PATH: assembleShimPath(shimDir, env.PATH ?? ""), ...commandGuardCallerEnv(opts.caller, opts.maxWaitSec, env) }
+}
+
+/**
+ * Drop from `env` what a Claude Desktop shell passes to a daemon started by
+ * hand inside it. Those variables describe the desktop session; the daemon
+ * would hand them to everything it launches. Only under the desktop signature:
+ * a mode set for the daemon itself (`off` included) is a valid setting.
+ */
+export function dropDesktopCommandGuardEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (env[COMMAND_GUARD_CALLER_ENV] !== COMMAND_GUARD_DESKTOP_CALLER) return
+  delete env[COMMAND_GUARD_CALLER_ENV]
+  delete env[COMMAND_GUARD_TOP_WAIT_ENV]
+  delete env[GH_PROVENANCE_ENABLE_ENV]
+  if (env[COMMAND_GUARD_MODE_ENV] === "observe") delete env[COMMAND_GUARD_MODE_ENV]
+}

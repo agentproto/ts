@@ -32,17 +32,25 @@
  * background rebuild keeps serving it, without retrying until the sources
  * change again. Only a MISSING bundle shows the "building" placeholder.
  *
+ * The build goes through the command guard like any other local build (see
+ * `command-guard-shim.ts`): the shims already on disk come first on its PATH.
+ * A build refused as busy (exit 75) never ran, so it is not a failure: it is
+ * not remembered, an existing bundle keeps being served, and the next caller
+ * tries again.
+ *
  * An app with no `ui.build` declared keeps today's behavior exactly: the
  * bundle must already exist on disk, and a missing one is a clear error
  * naming the path rather than a bare 404.
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
-import { spawn } from "node:child_process"
+import { COMMAND_GUARD_BROAD_ENV, COMMAND_GUARD_REFUSED_EXIT_CODE, installedCommandGuardEnv } from "../command-guard/env.js"
+import { spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import type { Dirent, Stats } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import type { AppUiBuildConfig } from "@agentproto/app"
 
 /**
@@ -51,10 +59,8 @@ import type { AppUiBuildConfig } from "@agentproto/app"
  * unrelated to running a build), which would drag the whole session
  * subsystem into this module's own `tsup` entry (`./app-ui-build`,
  * `tsup.config.ts`), a lean subpath the CLI imports on its own (same
- * pattern as `app-ui-delivery.ts`, which only imports node builtins). A
- * one-shot build command doesn't need `runCommand`'s process-group
- * bookkeeping either — it has no long-lived subtree to reap beyond its own
- * (possibly shell-spawned) child.
+ * pattern as `app-ui-delivery.ts`, which only imports node builtins). Same
+ * reason for `command-guard/env.ts` rather than `command-guard-shim.ts`.
  */
 interface RunResult {
   readonly exitCode: number
@@ -63,16 +69,85 @@ interface RunResult {
   readonly stderr: string
 }
 
-function runShellCommand(command: string, cwd: string, timeoutMs: number): Promise<RunResult> {
+const HARD_KILL_AFTER_MS = 2_000
+
+/**
+ * Signal a build's whole tree, not only its shell: the bundler is a
+ * grandchild that would otherwise outlive it. POSIX: the build leads its own
+ * process group. Windows has none, `taskkill /T` walks the tree there.
+ */
+function killBuild(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" })
+      .on("error", () => child.kill(signal))
+    return
+  }
+  try {
+    process.kill(-child.pid, signal)
+  } catch {
+    // The group is already gone.
+  }
+}
+
+/** True while a process of the build's group is left (POSIX only). */
+function buildAlive(child: ChildProcess): boolean {
+  if (child.pid === undefined || process.platform === "win32") return false
+  try {
+    process.kill(-child.pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+/** Builds running now. In their own process group they no longer get the
+ *  terminal's Ctrl-C (`agentproto app serve`) nor a signal sent to this
+ *  process's group, so this process passes its own end on to them. */
+const runningBuilds = new Set<ChildProcess>()
+const END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+
+function endBuildsOnExit(): void {
+  for (const child of runningBuilds) killBuild(child, "SIGTERM")
+}
+
+function endBuildsOnSignal(signal: NodeJS.Signals): void {
+  endBuildsOnExit()
+  // A listener replaces the default action: without another one, take it.
+  if (process.listenerCount(signal) > 1) return
+  process.off(signal, endBuildsOnSignal)
+  process.kill(process.pid, signal)
+}
+
+function trackBuild(child: ChildProcess): void {
+  if (runningBuilds.size === 0) {
+    process.on("exit", endBuildsOnExit)
+    for (const signal of END_SIGNALS) process.on(signal, endBuildsOnSignal)
+  }
+  runningBuilds.add(child)
+}
+
+function untrackBuild(child: ChildProcess): void {
+  runningBuilds.delete(child)
+  if (runningBuilds.size > 0) return
+  process.off("exit", endBuildsOnExit)
+  for (const signal of END_SIGNALS) process.off(signal, endBuildsOnSignal)
+}
+
+function runShellCommand(command: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv): Promise<RunResult> {
   return new Promise(resolvePromise => {
     const child = spawn(command, {
       cwd,
+      env,
       shell: true,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
     })
+    trackBuild(child)
     let stdout = ""
     let stderr = ""
     let timedOut = false
+    let hardKill: Promise<void> | undefined
     child.stdout?.on("data", d => {
       stdout += d.toString("utf8")
     })
@@ -81,18 +156,26 @@ function runShellCommand(command: string, cwd: string, timeoutMs: number): Promi
     })
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill("SIGTERM")
-      setTimeout(() => child.kill("SIGKILL"), 2_000).unref()
+      killBuild(child, "SIGTERM")
+      hardKill = (async () => {
+        const deadline = Date.now() + HARD_KILL_AFTER_MS
+        while (buildAlive(child) && Date.now() < deadline) await sleep(50)
+        if (!buildAlive(child)) return
+        killBuild(child, "SIGKILL")
+        // Dying takes a moment; an unkillable process must not hang the caller.
+        for (let i = 0; i < 20 && buildAlive(child); i++) await sleep(50)
+      })()
     }, timeoutMs)
     timer.unref()
-    child.on("error", err => {
+    const finish = async (exitCode: number, error = ""): Promise<void> => {
       clearTimeout(timer)
-      resolvePromise({ exitCode: -1, timedOut, stdout, stderr: stderr + (err as Error).message })
-    })
-    child.on("close", code => {
-      clearTimeout(timer)
-      resolvePromise({ exitCode: code ?? -1, timedOut, stdout, stderr })
-    })
+      // The shell can be gone while a descendant still ignores SIGTERM.
+      await hardKill
+      untrackBuild(child)
+      resolvePromise({ exitCode, timedOut, stdout, stderr: stderr + error })
+    }
+    child.on("error", err => void finish(-1, err.message))
+    child.on("close", code => void finish(code ?? -1))
   })
 }
 
@@ -336,7 +419,9 @@ async function writeStamp(uiPath: string, stamp: AppUiBuildStamp): Promise<void>
   }
 }
 
-const DEFAULT_BUILD_TIMEOUT_MS = 120_000
+/** Time for the build itself plus the wait for a slot of the command guard. */
+const DEFAULT_BUILD_TIMEOUT_MS = 180_000
+const MAX_GUARD_WAIT_SEC = 60
 const DEFAULT_SOURCE_GLOBS = ["src/**"]
 const LOG_TAIL_LINES = 40
 
@@ -395,8 +480,11 @@ export interface EnsureAppUiBuiltInput {
    *  already resolved absolute). Also the single-flight key. */
   readonly uiPath: string
   readonly build?: AppUiBuildConfig
-  /** Hard timeout for the build command. Defaults to 120s. */
+  /** Hard timeout for the build command. Defaults to 180s, of which
+   *  at most a third is spent waiting for the command guard. */
   readonly timeoutMs?: number
+  /** Command guard shims to use instead of the installed ones (tests). */
+  readonly guardShimDir?: string
   /** Return the previous build's failure, without re-running the command,
    *  when the sources hash to what that failed build saw. Set by page
    *  renders (`resolveAppUiBuildState`), which would otherwise re-run a
@@ -406,7 +494,9 @@ export interface EnsureAppUiBuiltInput {
 }
 
 export type EnsureAppUiBuiltResult =
-  | { readonly ok: true; readonly built: boolean }
+  /** `deferred`: the bundle on disk is stale, but the machine was too busy to
+   *  rebuild it now; the text says so. Serve it; do not ship it as current. */
+  | { readonly ok: true; readonly built: boolean; readonly deferred?: string }
   | { readonly ok: false; readonly error: string }
 
 /** The last failed build per `uiPath` and the source hash it ran on —
@@ -497,7 +587,20 @@ async function runEnsure(input: EnsureAppUiBuiltInput): Promise<EnsureAppUiBuilt
   const logPath = appUiBuildLogPath(dir)
   const startedAt = new Date().toISOString()
   buildStartedAt.set(uiPath, Date.now())
-  const result = await runShellCommand(build.command, buildCwd, input.timeoutMs ?? DEFAULT_BUILD_TIMEOUT_MS)
+  const timeoutMs = input.timeoutMs ?? DEFAULT_BUILD_TIMEOUT_MS
+  const guardEnv = installedCommandGuardEnv({
+    caller: "ui-build",
+    maxWaitSec: Math.min(MAX_GUARD_WAIT_SEC, timeoutMs / 3_000),
+    ...(input.guardShimDir ? { shimDir: input.guardShimDir } : {}),
+  })
+  const result = await runShellCommand(
+    build.command,
+    buildCwd,
+    timeoutMs,
+    // The app declared this build: when it spans a workspace it waits its turn,
+    // a refusal at every attempt would leave the app without a UI.
+    guardEnv ? { ...guardEnv, [COMMAND_GUARD_BROAD_ENV]: "queue" } : process.env,
+  )
 
   const logBody =
     `[${startedAt}] ui.build: ${build.command}\n` +
@@ -509,6 +612,14 @@ async function runEnsure(input: EnsureAppUiBuiltInput): Promise<EnsureAppUiBuilt
     await writeFile(logPath, logBody, "utf8")
   } catch {
     // Best-effort — a log write failure must not hide a build failure.
+  }
+
+  if (result.exitCode === COMMAND_GUARD_REFUSED_EXIT_CODE) {
+    const busy =
+      `ui.build command "${build.command}" was not run: the machine is busy (exit ${result.exitCode}). ` +
+      `Try again later. See "${logPath}" for full output. ` +
+      `Last lines:\n${tailLines(result.stderr || result.stdout, LOG_TAIL_LINES)}`
+    return existing ? { ok: true, built: false, deferred: busy } : { ok: false, error: busy }
   }
 
   if (result.exitCode !== 0) {
@@ -584,9 +695,10 @@ export type AppUiBuildState =
   /** Serve `uiPath`. `stale` is set when the bundle on disk is NOT the
    *  current sources' build — `"rebuilding"` (a background build is running;
    *  the next render picks up its output) or `"build-failed"` (the last
-   *  rebuild failed; see the build log) — but is still the best page there
+   *  rebuild failed; see the build log) or `"build-deferred"` (the machine was
+   *  too busy; the next render tries again), but is still the best page there
    *  is. */
-  | { readonly kind: "ready"; readonly stale?: "rebuilding" | "build-failed" }
+  | { readonly kind: "ready"; readonly stale?: "rebuilding" | "build-failed" | "build-deferred" }
   | { readonly kind: "building"; readonly startedAt: number; readonly logTail?: string }
   | { readonly kind: "error"; readonly message: string; readonly logPath: string; readonly logTail?: string }
 
@@ -641,5 +753,5 @@ export async function resolveAppUiBuildState(input: EnsureAppUiBuiltInput): Prom
       logTail: await readLogTailSafe(dir, READABLE_LOG_TAIL_LINES),
     }
   }
-  return { kind: "ready" }
+  return result.deferred ? { kind: "ready", stale: "build-deferred" } : { kind: "ready" }
 }

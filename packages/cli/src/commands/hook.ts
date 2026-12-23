@@ -15,11 +15,14 @@
  * checkpoint of the session it runs in before the harness compacts. Always
  * exits 0 with nothing on stdout, bounded to 20 s: a missed checkpoint must
  * never break the compaction.
+ *
+ * `agentproto hook command-guard`: see `hook-command-guard.ts`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
+import { runHookCommandGuard } from "./hook-command-guard.js"
 import { DESKTOP_HOST, runHookInstall } from "./hook-install.js"
 import { runPrStamp } from "./hook-pr-stamp.js"
 import {
@@ -34,7 +37,9 @@ Usage:
   agentproto hook inbox [--session <id>] [--event <name>] [--max <n>]
   agentproto hook pre-compact
   agentproto hook pr-stamp
-  agentproto hook install --host claude-desktop [--session <id>] [--settings <path>] [--port <n>] [--dry-run]
+  agentproto hook command-guard [--mode observe|configured]
+  agentproto hook install --host claude-desktop [--command-guard observe|configured|off]
+                          [--session <id>] [--settings <path>] [--port <n>] [--dry-run]
 
 \`inbox\` is meant to run as a Claude Code UserPromptSubmit / PostToolUse /
 SessionStart / Stop hook. It lists the session's unread daemon inbox items
@@ -75,12 +80,22 @@ It skips daemon-spawned sessions (AGENTPROTO_SESSION_ID starting with sess_),
 never stamps twice, records the PR even when the footer is already there, and
 always exits 0.
 
+\`command-guard\` is a Claude Code SessionStart hook for sessions the daemon did
+not spawn. It appends to $CLAUDE_ENV_FILE the exports that put the daemon's
+command guard shims (~/.agentproto/shims) first on PATH, with caller "desktop"
+and a 90 s max wait. --mode observe (default) only journals; --mode configured
+leaves the mode to the guard's own settings. It writes nothing when the shims
+or their node are missing, when the guard is off, or inside an agentproto
+session, prints nothing on stdout and always exits 0.
+
 \`install --host claude-desktop\` merges the five \`hook inbox\` hooks
 (UserPromptSubmit, PostToolUse, SessionStart, Stop, Notification) and the
 \`hook pr-stamp\` hook into a Claude Desktop settings file (default ~/.claude/settings.json, or
 $CLAUDE_CONFIG_DIR). It no longer writes \`env.AGENTPROTO_SESSION_ID\` (each
 chat uses \`cc:<session_id>\`); a legacy \`claude-desktop\` value is removed. It
-is idempotent and prints the MCP URL; --dry-run writes nothing.
+is idempotent and prints the MCP URL; --dry-run writes nothing. The
+\`hook command-guard\` hook is only installed on request: --command-guard
+observe|configured adds it (or switches its mode), --command-guard off removes it.
 
 Migration for machines already installed: re-run the install command, or
 remove \`env.AGENTPROTO_SESSION_ID\` from ~/.claude/settings.json, then restart
@@ -311,9 +326,10 @@ export async function runHook(args: readonly string[], deps: HookDeps = {}): Pro
       return 0
     }
   }
+  if (args[0] === "command-guard") return runHookCommandGuard(args.slice(1), deps.env ?? process.env)
   if (args[0] === "install") return runHookInstall(args.slice(1), { env: deps.env })
   if (args[0] !== "inbox") {
-    process.stderr.write(`agentproto hook: unknown subcommand "${args[0]}"\n  Known: inbox, pre-compact, pr-stamp, install\n`)
+    process.stderr.write(`agentproto hook: unknown subcommand "${args[0]}"\n  Known: inbox, pre-compact, pr-stamp, command-guard, install\n`)
     return 2
   }
   try {

@@ -6,12 +6,14 @@ Status: Experimental
 agentproto hook inbox [--session <id>] [--event <name>] [--max <n>]
 agentproto hook pre-compact
 agentproto hook pr-stamp
-agentproto hook install --host claude-desktop [--session <id>] [--settings <path>]
-                        [--port <n>] [--dry-run]
+agentproto hook command-guard [--mode observe|configured]
+agentproto hook install --host claude-desktop [--command-guard observe|configured|off]
+                        [--session <id>] [--settings <path>] [--port <n>] [--dry-run]
 ```
 
-Claude Code hook commands: `inbox`, `pre-compact` and `pr-stamp`, plus
-`install` to wire `inbox` and `pr-stamp` into a Claude Desktop settings file.
+Claude Code hook commands: `inbox`, `pre-compact`, `pr-stamp` and
+`command-guard`, plus `install` to wire `inbox`, `pr-stamp` and, on request,
+`command-guard` into a Claude Desktop settings file.
 
 ## `hook inbox`
 
@@ -171,6 +173,7 @@ nothing), and refuses to touch a file it cannot parse. It no longer writes
 | `--session <id>` | ignored | Accepted for compatibility, but the printed MCP URL always carries `claude-desktop`; a non-empty value prints a one-line warning. Not written to `env`. |
 | `--settings <path>` | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR` honoured) | Settings file to merge into. |
 | `--port <n>` | `18790` | Daemon port used in the printed MCP URL. |
+| `--command-guard <mode>` | not touched | Opt-in. `observe` or `configured` adds the [`command-guard`](#hook-command-guard) `SessionStart` hook, or switches its mode; `off` removes it. Without the flag, an installed one is left as is. |
 | `--dry-run` | off | Print the merged settings JSON on stdout (and the target path and MCP URL on stderr); write nothing. |
 
 The printed MCP URL is always
@@ -237,6 +240,59 @@ the session.
 `hook install --host claude-desktop` wires it in; wire it by hand as a
 matcher-`Bash` `PostToolUse` entry in the settings file if you are setting the
 hooks up yourself.
+
+## `hook command-guard`
+
+A Claude Code `SessionStart` hook for sessions the daemon did **not** spawn. It
+puts the daemon's [command guard](host.md#command-guard-heavy-local-commands)
+shims (`~/.agentproto/shims`) first on the PATH of the session's Bash commands,
+so its heavy commands share the machine-wide queue and journal.
+
+It appends one marked block to the file named by `$CLAUDE_ENV_FILE`, which
+Claude Code runs before each Bash command:
+
+| Variable | Value |
+|----------|-------|
+| `PATH` | the shim folder, then the `$PATH` of the moment; nothing is added when it already comes first |
+| `AGENTPROTO_COMMAND_GUARD_CALLER` | `desktop` |
+| `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | `90`, less than the Bash tool timeout |
+| `AGENTPROTO_GH_PROVENANCE` | `0`: the `gh` shim of the same folder passes everything through |
+| `AGENTPROTO_COMMAND_GUARD` | `observe` (journal only), unless `--mode configured` |
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--mode <mode>` | `observe` | `observe` never holds a command. `configured` leaves the mode out: the guard's own settings (`~/.agentproto/command-guard/mode`) apply, `active` included. |
+
+It writes nothing when `$CLAUDE_ENV_FILE` is unset, when the shims or the node
+one of them runs on are missing (the daemon writes the shims when it first
+starts a session), when `AGENTPROTO_COMMAND_GUARD=off` is set, on Windows, or
+when `AGENTPROTO_SESSION_ID` is set. That last case is an agentproto session,
+already guarded; a legacy `claude-desktop` value of that variable also counts,
+so [migrate it](#migration-for-machines-already-installed) first. The hook can
+fire again on resume, clear and compaction without adding a second block. It
+prints nothing on stdout and always exits `0`.
+
+Not part of the default install. For every session:
+
+```sh
+agentproto hook install --host claude-desktop --command-guard observe
+agentproto hook install --host claude-desktop --command-guard off   # undo
+```
+
+To limit it to the sessions of one folder, put this in
+`<folder>/.claude/settings.local.json` instead:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "agentproto hook command-guard" }] }
+    ]
+  }
+}
+```
+
+Either way it takes effect in sessions started afterwards.
 
 ## `hook pre-compact`
 

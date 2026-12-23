@@ -22,6 +22,7 @@ export default createTsupConfig({
     "browser-screencast": "src/browser/screencast.ts",
     "catalog-models": "src/catalog-models.ts",
     "command-allowlist": "src/command-allowlist.ts",
+    "command-guard-env": "src/command-guard/env.ts",
     conversations: "src/conversations/conversations.ts",
     heartbeat: "src/automation/heartbeat.ts",
     "workspace-fs": "src/workspace-fs.ts",
