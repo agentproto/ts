@@ -52,7 +52,7 @@ export const HOST_DETACH_DEFAULT: Readonly<Required<DetachSetting>> = Object.fre
 
 /** Which layer decided a resolution. `floor` means the call is in the hard
  *  `never` set (design section 6). */
-export type DetachLayer = "floor" | "call" | "meta" | "session" | "config" | "builtin" | "host"
+export type DetachLayer = "floor" | "call" | "meta" | "session" | "config" | "builtin" | "host" | "run-no-wait"
 
 /** Why a call is held synchronous by the floor (or by a cap). */
 export type DetachFloorReason =
@@ -82,6 +82,9 @@ export interface DetachResolveInput {
   configTargetId?: string
   /** The caller session id; absent means nobody can be woken. */
   callerSessionId?: string
+  /** The call's arguments (without `detach`), read only by the run-tool predicate of
+   *  `BUILTIN_DETACH_RUN_TOOLS` (design 2.2). Absent: treated as `{}`. */
+  args?: Record<string, unknown>
   /** The call's own `detach` argument (design 2.4). Layer 1. */
   callArg?: DetachMode
   /** `_meta["io.agentproto/detach"]` of the request. Same rank as `callArg`,
@@ -108,6 +111,13 @@ export interface DetachResolveInput {
   callerWakeable?: boolean
   /** The mount exposes `tool_job_get` to the caller. `false` forces synchronous. Absent: assumed. */
   jobToolsAvailable?: boolean
+}
+
+/** A built-in entry of the run table (design 2.2): `setting` applies only when `waits(args)` is true. */
+export interface DetachRunTool {
+  setting: DetachSetting
+  /** True when this call waits for a run to end. Throwing counts as false. */
+  waits: (args: Record<string, unknown>) => boolean
 }
 
 export interface DetachResolution {

@@ -14,6 +14,7 @@ import {
   type DetachMode,
   type DetachResolution,
   type DetachResolveInput,
+  type DetachRunTool,
   type DetachSetting,
 } from "./types.js"
 
@@ -79,9 +80,24 @@ export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> 
   inbox_wait: { mode: "auto", afterMs: 10000 },
 })
 
+/**
+ * The run family (design 2.2): tools that can wait for a run, by bare name. The built-in setting
+ * applies only to a call for which `waits(args)` is true. A call that does not wait stays
+ * synchronous (its fast answer carries an id the caller needs) unless the call itself asks.
+ * Ships empty: each tool's PR adds one entry.
+ */
+export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({})
+
+/** True when `tool` (a bare native name) is in the run table. */
+export function isDetachRunTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {
+  return Object.hasOwn(runTools, tool)
+}
+
 /** True when `tool` (a bare native name) is in a built-in table: it gets the optional `detach` argument. */
-export function isBuiltinDetachTool(tool: string): boolean {
-  return BUILTIN_DETACH_NATIVE_TOOLS.includes(tool) || Object.hasOwn(BUILTIN_DETACH_WAIT_TOOLS, tool)
+export function isBuiltinDetachTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {
+  return (
+    BUILTIN_DETACH_NATIVE_TOOLS.includes(tool) || Object.hasOwn(BUILTIN_DETACH_WAIT_TOOLS, tool) || isDetachRunTool(tool, runTools)
+  )
 }
 
 /** Built-in defaults by target-id pattern: exposed app tools (`app:<id>/<tool>`). */
@@ -89,9 +105,25 @@ export const BUILTIN_DETACH_PATTERNS: readonly string[] = ["app:*"]
 
 const BUILTIN_SETTING: Readonly<DetachSetting> = Object.freeze({ mode: "auto" })
 
+/** The predicate of a run tool; a throw counts as "does not wait". */
+function runToolWaits(entry: DetachRunTool, args: Record<string, unknown>): boolean {
+  try {
+    return entry.waits(args) === true
+  } catch {
+    return false
+  }
+}
+
 /** The built-in setting of a target, or `undefined` when it has none. */
-export function builtinDetachSetting(targetId: string): DetachSetting | undefined {
+export function builtinDetachSetting(
+  targetId: string,
+  args: Record<string, unknown> = {},
+  runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS,
+): DetachSetting | undefined {
   const native = nativeName(targetId)
+  if (native !== undefined && Object.hasOwn(runTools, native)) {
+    return runToolWaits(runTools[native]!, args) ? runTools[native]!.setting : undefined
+  }
   if (native !== undefined && BUILTIN_DETACH_NATIVE_TOOLS.includes(native)) return BUILTIN_SETTING
   if (native !== undefined && Object.hasOwn(BUILTIN_DETACH_WAIT_TOOLS, native)) return BUILTIN_DETACH_WAIT_TOOLS[native]
   if (BUILTIN_DETACH_PATTERNS.some(p => targetMatches(p, targetId))) return BUILTIN_SETTING
@@ -136,7 +168,10 @@ function finish(mode: DetachMode, afterMs: number | undefined, fallback: number,
  * `_meta`, session, `tools.detach`, built-in defaults, host default. A layer
  * that gives only a mode inherits `afterMs` from the next layer that has one.
  */
-export function resolveDetach(input: DetachResolveInput): DetachResolution {
+export function resolveDetach(
+  input: DetachResolveInput,
+  runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS,
+): DetachResolution {
   const reason = floorReason(input)
   if (reason !== undefined) {
     return { mode: "never", afterMs: clampAfterMs(undefined), layer: "floor", reason }
@@ -148,9 +183,15 @@ export function resolveDetach(input: DetachResolveInput): DetachResolution {
   const cfg =
     (input.configTargetId !== undefined ? configDetachSetting(input.config, input.configTargetId) : undefined) ??
     configDetachSetting(input.config, input.targetId)
+  const args = input.args ?? {}
   const builtin =
-    (input.configTargetId !== undefined ? builtinDetachSetting(input.configTargetId) : undefined) ??
-    builtinDetachSetting(input.targetId)
+    (input.configTargetId !== undefined ? builtinDetachSetting(input.configTargetId, args, runTools) : undefined) ??
+    builtinDetachSetting(input.targetId, args, runTools)
+  const runNative = nativeName(input.targetId)
+  // A run tool whose call does not wait keeps its fast answer (it carries an id): synchronous
+  // unless the call itself asks, whatever the session, config or host default says.
+  const runNoWait =
+    runNative !== undefined && Object.hasOwn(runTools, runNative) && !runToolWaits(runTools[runNative]!, args)
   const meta: DetachSetting | undefined =
     typeof input.meta === "string"
       ? isDetachMode(input.meta) ? { mode: input.meta } : undefined
@@ -164,6 +205,7 @@ export function resolveDetach(input: DetachResolveInput): DetachResolution {
     return finish(input.callArg, afterFrom(meta, session, cfg, builtin, host), hostAfter, "call")
   }
   if (meta) return finish(meta.mode, afterFrom(meta, session, cfg, builtin, host), hostAfter, "meta")
+  if (runNoWait) return { mode: "never", afterMs: hostAfter, layer: "run-no-wait" }
   if (session) return finish(session.mode, afterFrom(session, cfg, builtin, host), hostAfter, "session")
   if (cfg) return finish(cfg.mode, afterFrom(cfg, builtin, host), hostAfter, "config")
   if (builtin) return finish(builtin.mode, afterFrom(builtin, host), hostAfter, "builtin")
