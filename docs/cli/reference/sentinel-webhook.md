@@ -225,7 +225,7 @@ binding the result keeps `cursor: null`, and any supplied cursor answers
 | Tool | Description |
 |------|-------------|
 | `sentinel_watch` | Create a sentinel (subject or `prUrl`, types, until, provider, session target). |
-| `sentinel_list` | List all sentinels (credentials never returned; webhook targets add `deliveryStatus`). |
+| `sentinel_list` | List sentinels, newest first, with filters `sessionId`, `status`, `subject` (credentials never returned; webhook targets add `deliveryStatus`). |
 | `sentinel_unwatch` | Stop and remove a sentinel. |
 | `sentinel_poll_now` | Trigger an immediate poll cycle. |
 | `list_sentinel_adapters` | Report provider readiness. |

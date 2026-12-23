@@ -131,7 +131,9 @@ To add a provider for another system, see
 ## Listing, stopping, expiry
 
 ```bash
-agentproto sentinel list                 # every sentinel the daemon knows about
+agentproto sentinel list                 # live sentinels, newest first (50 at most)
+agentproto sentinel list --session sess_abc123 --subject 'github:owner/repo*'   # find a lost watch
+agentproto sentinel list --include-ended # expired ones too (--all: also no 50 cut)
 agentproto sentinel status sen_01ABC...  # one sentinel's full detail
 agentproto sentinel rm sen_01ABC...      # stop and remove it
 ```
@@ -144,8 +146,13 @@ way out).
 
 Expiry is checked on every poll, on every delivery, and swept periodically
 on daemon boot and while running - an expired sentinel's provider-side watch
-is torn down and it's flipped to `status: expired` (still visible in
-`sentinel list`, no longer polled).
+is torn down and it's flipped to `status: expired` (no longer polled; hidden
+by `sentinel list` unless you pass `--status expired` or `--include-ended`).
+The list says what it left out (`N ended left out`, `showing the newest 50 of
+M`), so an empty list is never "no watch". The filters `--session` (delivery
+target), `--status`, `--subject` (exact, a `*` prefix, or a PR URL) combine
+with AND; the daemon route `GET /sentinels` takes the same as query
+parameters and answers `{ sentinels, total, endedOmitted, truncated? }`.
 
 Full reference, including every flag: [`sentinel.md`](../verbs/sentinel.md).
 

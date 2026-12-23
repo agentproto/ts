@@ -34,7 +34,8 @@ Usage:
   agentproto sentinel watch <subject> [--types <t1,t2,...>] [--session <id>]
                                      [--urgency <u>] [--until closed|never]
                                      [--provider <slug>] [--json]
-  agentproto sentinel list   [--json]
+  agentproto sentinel list   [--session <id>] [--status <s1,s2>] [--subject <subject|pr-url|prefix*>]
+                                     [--include-ended] [--limit <n>] [--all] [--json]
   agentproto sentinel rm     <id> [--json]       (alias: delete, unwatch)
   agentproto sentinel status <id> [--json]
   agentproto sentinel routes [list] [--json]
@@ -241,12 +242,49 @@ async function runWatchSubject(args: readonly string[]): Promise<number> {
 
 // ── list ──────────────────────────────────────────────────────────────
 
+/** The query string of `GET /sentinels` for the `list` flags. */
+export function buildListQuery(values: {
+  session?: string
+  status?: string
+  subject?: string
+  "include-ended"?: boolean
+  limit?: string
+  all?: boolean
+}): string {
+  const q = new URLSearchParams()
+  if (values.session) q.set("sessionId", values.session)
+  if (values.status) q.set("status", values.status)
+  if (values.subject) q.set("subject", values.subject)
+  if (values["include-ended"] || values.all) q.set("includeEnded", "true")
+  if (values.all) q.set("limit", "0")
+  else if (values.limit) q.set("limit", values.limit)
+  const text = q.toString()
+  return text ? `?${text}` : ""
+}
+
+/** What a list answer left out, in plain words; empty when it left nothing out. */
+export function formatListOmissions(body: { sentinels?: unknown[]; total?: number; endedOmitted?: number; truncated?: boolean }): string {
+  const shown = body.sentinels?.length ?? 0
+  const parts: string[] = []
+  if (body.truncated) parts.push(`showing the newest ${shown} of ${body.total}: raise --limit, or --all`)
+  if (body.endedOmitted) parts.push(`${body.endedOmitted} ended (expired) left out: add --include-ended`)
+  return parts.length > 0 ? `(${parts.join("; ")})\n` : ""
+}
+
 async function runList(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({
     args: [...args],
     allowPositionals: false,
     strict: true,
-    options: { json: { type: "boolean" } },
+    options: {
+      json: { type: "boolean" },
+      session: { type: "string" },
+      status: { type: "string" },
+      subject: { type: "string" },
+      "include-ended": { type: "boolean" },
+      limit: { type: "string" },
+      all: { type: "boolean" },
+    },
   })
 
   const report = await discoverDaemon()
@@ -256,22 +294,25 @@ async function runList(args: readonly string[]): Promise<number> {
   }
   const endpoint = report.found
 
-  let result: { sentinels: SentinelView[] }
+  let result: { sentinels: SentinelView[]; total?: number; endedOmitted?: number; truncated?: boolean }
   try {
-    result = await httpGetJson<{ sentinels: SentinelView[] }>(`${endpoint.url}/sentinels`)
+    result = await httpGetJson<typeof result>(`${endpoint.url}/sentinels${buildListQuery(values)}`)
   } catch (err) {
     process.stderr.write(`agentproto sentinel list: ${err instanceof Error ? err.message : String(err)}\n`)
     return 1
   }
 
   const sentinels = result.sentinels ?? []
+  const omitted = formatListOmissions(result)
   if (values.json) {
+    // Still the bare array (scripts parse it); what was left out goes to stderr.
     process.stdout.write(JSON.stringify(sentinels, null, 2) + "\n")
+    if (omitted) process.stderr.write(omitted)
     return 0
   }
 
   if (sentinels.length === 0) {
-    process.stdout.write("No sentinels.\n")
+    process.stdout.write(omitted ? `No sentinels match. ${omitted}` : "No sentinels.\n")
     return 0
   }
 
@@ -286,6 +327,7 @@ async function runList(args: readonly string[]): Promise<number> {
       `${s.id.padEnd(28)}  ${s.status.padEnd(9)}  ${s.provider.padEnd(10)}  ${String(s.eventCount).padEnd(6)}  ${age.padEnd(6)}  ${subject}\n`,
     )
   }
+  process.stdout.write(omitted)
   return 0
 }
 

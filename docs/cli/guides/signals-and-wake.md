@@ -68,8 +68,9 @@ subject (the session being watched).
   sentinel expires once the watched session exits. Independently of that, every
   session-target sentinel gets a hard `expiresAt` of 7 days after creation
   (`DEFAULT_SENTINEL_TTL_MS`), overridable with the `expiresAt` argument of
-  `sentinel_watch`. An expired sentinel stays visible in `sentinel_list` with
-  `status: "expired"` and is no longer polled.
+  `sentinel_watch`. An expired sentinel keeps `status: "expired"` and is no
+  longer polled; `sentinel_list` leaves it out unless you pass
+  `status: "expired"` or `includeEnded: true`.
 - **No replay of past turns.** The watch starts from the moment it is created:
   a turn that ended before it existed is not delivered. If the watched session
   has already exited when you create the watch, you get one synthetic

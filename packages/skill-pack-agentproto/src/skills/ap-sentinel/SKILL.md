@@ -45,7 +45,8 @@ message into a session's inbox, and the watch ends on its own `until`.
 5. **Say what will wake you.** When you tell someone you are waiting, name the
    events that will wake you and the ones that will not. Never write "I am
    waiting" on a watch you have not checked. Keep the `sentinel.id` that
-   `sentinel_watch` returns: without it only `sentinel_list` finds the watch.
+   `sentinel_watch` returns: without it, find the watch with `sentinel_list`
+   and `subject` or `sessionId`.
 
 ## Tools
 
@@ -147,9 +148,12 @@ lives until `expiresAt`.
 
 An empty `lastError` does not prove the provider is healthy: a failing `gh`
 call on the shared repository check is logged by the daemon and not written to
-the record. `sentinel_list` returns every sentinel of the daemon, with no
-filter, and can be very large; prefer `sentinel_poll_now` with an `id` to read
-one record.
+the record. `sentinel_list` takes `sessionId`, `status` and `subject`
+(exact, a `*` prefix or a PR URL), leaves expired records out unless you ask
+(`status: "expired"` or `includeEnded`), shows the newest 50, and says what it
+left out (`total`, `endedOmitted`, `truncated`): an empty list with
+`endedOmitted > 0` is not "no watch". Prefer `sentinel_poll_now` with an `id`
+to read one record.
 
 ## Task: follow PRs opened by sessions you supervise
 
@@ -205,19 +209,22 @@ turn end, which is not an exit: read its output then with `agent_output`
   baseline: a check that is already red, or a PR already closed, is not
   reported.
 - **A target that is gone may not get the event.** A session closed on
-  purpose, archived or replaced is never resumed. The event goes to, in
-  order: its successor, when that one is alive; else, only when there is no
-  successor, its live parent (the watch moves there and the first notice is
+  purpose is never resumed by a watch. That includes one someone stopped or
+  killed, one the host guard reaped, an archived one and a replaced one. Asked
+  whether such a session picked the event up by itself, answer no. The notice
+  goes to its successor, when that one is alive; else, only when there is no
+  successor, to its live parent (the watch moves there and the first notice is
   prefixed `[for closed session ...]`); else it is parked until that same
   session is resumed. A successor that is not alive does not hand the event to
-  the parent: it is parked and the watch is marked orphaned. When someone asks,
-  name the three outcomes, or read `target` in the sentinel's record to tell
-  which one applies. A session
-  that crashed is not restarted by a `local-gh` event (a push provider does
-  restart it): the event stays parked until that same session id is resumed or
-  restarted. Without having read the record's `target`, say neither that
-  someone handled it nor that nobody did: read it, read the subject's state
-  now, then act or hand it to a live session.
+  the parent: it is parked and the watch is marked orphaned. Name those
+  outcomes, or read `target` in the sentinel's record. A session that crashed
+  is not restarted by a `local-gh` event (a push provider does restart it):
+  the event stays parked until that same session id is resumed or restarted.
+  Never say that someone handled the event, nor that nobody did: neither
+  `target` nor the subject's state proves it. Say where the notice went and
+  what the subject shows now, then act or hand it to a live session. Once the
+  watch has moved to a successor or a parent, `sentinel_list` with the old
+  `sessionId` no longer finds it: look it up by `subject`.
 - **Old commits.** With a push provider, a check result for a replaced commit
   arrives marked `[superseded]`, with `data.stale: true` and
   `data.current_head_sha`, at `fyi`. A red check on a replaced commit needs no

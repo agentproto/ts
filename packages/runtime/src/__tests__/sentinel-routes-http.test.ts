@@ -37,7 +37,11 @@ const handles: Record<string, SentinelProviderHandle> = {
   session: provider("session", ["session"]),
 }
 
-async function withServer(routes: SentinelRoute[], fn: (base: string, log: SentinelRouteLogLine[]) => Promise<void>): Promise<void> {
+async function withServer(
+  routes: SentinelRoute[],
+  fn: (base: string, log: SentinelRouteLogLine[]) => Promise<void>,
+  store: ReturnType<typeof createSentinelStore> = createSentinelStore({ persist: false }),
+): Promise<void> {
   const port = await freePort()
   const log: SentinelRouteLogLine[] = []
   const http = await startHttpServer({
@@ -49,7 +53,7 @@ async function withServer(routes: SentinelRoute[], fn: (base: string, log: Senti
     heartbeat: noopHeartbeat(),
     meta: { workspace: process.cwd(), registered: [] },
     sentinels: {
-      store: createSentinelStore({ persist: false }),
+      store,
       resolveProvider: async slug => handles[slug] ?? null,
       isSessionAlive: () => true,
       routing: { config: () => ({ routes }), log: line => void log.push(line) },
@@ -105,6 +109,46 @@ describe("sentinel routes over HTTP (shadow)", () => {
     } finally {
       delete (gh as { emittedTypes?: unknown }).emittedTypes
     }
+  })
+
+  it("GET /sentinels filters, leaves ended records out and says so, and answers 400 to a bad query", async () => {
+    const store = createSentinelStore({ persist: false })
+    const add = (subject: string, sessionId: string) =>
+      store.create({
+        provider: "local-gh",
+        handle: { provider: "local-gh" },
+        spec: {
+          match: [{ subject }],
+          until: { kind: "never" },
+          target: { kind: "session", sessionId, urgency: "next-turn" },
+          provider: "local-gh",
+        },
+      })
+    add("github:o/r#1", "sess_a")
+    const ended = add("github:o/r#2", "sess_a")
+    store.update(ended.id, { status: "expired" })
+    add("github:o/r#1", "sess_b")
+    await withServer(
+      [],
+      async base => {
+        const get = async (q: string) => ((await fetch(`${base}/sentinels${q}`)).json() as Promise<Record<string, unknown> & { sentinels: unknown[] }>)
+        const all = await get("")
+        expect(all).toMatchObject({ total: 2, endedOmitted: 1 })
+        expect(all.sentinels).toHaveLength(2)
+        const mine = await get("?sessionId=sess_a")
+        expect(mine).toMatchObject({ total: 1, endedOmitted: 1 })
+        expect((await get("?sessionId=sess_a&status=expired")).sentinels).toHaveLength(1)
+        expect((await get("?subject=github:o/r*&includeEnded=true")).sentinels).toHaveLength(3)
+        expect((await get("?limit=1")).truncated).toBe(true)
+        // An empty limit is absent: the default cut stays, nothing is truncated here.
+        expect((await get("?limit=")).sentinels).toHaveLength(2)
+        const bad = await fetch(`${base}/sentinels?status=gone`)
+        expect(bad.status).toBe(400)
+        expect(await bad.json()).toMatchObject({ error: "invalid_query" })
+        expect((await fetch(`${base}/sentinels?limit=-1`)).status).toBe(400)
+      },
+      store,
+    )
   })
 
   it("GET /sentinels/routes lists the table and is not read as a sentinel id", async () => {
