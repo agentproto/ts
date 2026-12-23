@@ -444,8 +444,13 @@ export class SandboxConfigError extends Error {
  * that is only decided later. So such a workspace is refused at launch, with a
  * message that says what to fix: a link chain that ends on an existing
  * directory is fine (its real path is protected), anything else is not.
+ *
+ * `noLinks` (bubblewrap) refuses ANY link there. A mount protects the resolved
+ * directory, not the link inside the writable workspace, so the session could
+ * remove the link, make a real `.agentproto` and write its own config; and a
+ * link as the mount destination of the config file does not launch.
  */
-export function configPathProblem(workspace: string): string | undefined {
+export function configPathProblem(workspace: string, opts: { noLinks?: boolean } = {}): string | undefined {
   const dirPath = join(canonicalizePath(workspace), CONFIG_DIR_NAME)
   const isLink = (p: string): boolean => {
     try {
@@ -457,6 +462,16 @@ export function configPathProblem(workspace: string): string | undefined {
   const refuse = (p: string, what: string): string =>
     `refusing to launch confined: ${p} is a symbolic link that does not lead to an existing ${what}, ` +
     `so the sandbox config it stands for cannot be protected. Remove the link or point it at an existing ${what}.`
+  if (opts.noLinks) {
+    for (const p of [dirPath, join(dirPath, "command-sandbox.json")]) {
+      if (isLink(p)) {
+        return (
+          `refusing to launch confined: ${p} is a symbolic link, and this sandbox cannot protect a linked ` +
+          `sandbox config (the session could replace the link with its own file). Replace the link with the real file or directory.`
+        )
+      }
+    }
+  }
   let dir = dirPath
   if (isLink(dirPath)) {
     let cur = dirPath
@@ -482,8 +497,8 @@ export function configPathProblem(workspace: string): string | undefined {
   return undefined
 }
 
-function assertConfigPath(workspace: string): void {
-  const problem = configPathProblem(workspace)
+function assertConfigPath(workspace: string, opts: { noLinks?: boolean } = {}): void {
+  const problem = configPathProblem(workspace, opts)
   if (problem) throw new SandboxConfigError(problem)
 }
 
@@ -669,7 +684,7 @@ export const bwrapSandbox: CommandSandbox = {
   id: "bwrap",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
-    assertConfigPath(policy.workspace)
+    assertConfigPath(policy.workspace, { noLinks: true })
     ensureBwrapConfigDir(policy.workspace)
     return ["bwrap", ...buildBwrapArgs(argv, policy)]
   },

@@ -159,6 +159,22 @@ describe("config protection: broken symbolic links are refused at launch", () =>
     expect(configPathProblem(b.w)).toMatch(/existing file/)
   })
 
+  it("bubblewrap refuses ANY link there (a mount cannot protect the link itself); Seatbelt does not", () => {
+    const a = ws()
+    mkdirSync(join(a.w, "real"))
+    symlinkSync(join(a.w, "real"), join(a.w, ".agentproto"))
+    expect(configPathProblem(a.w)).toBeUndefined()
+    expect(configPathProblem(a.w, { noLinks: true })).toMatch(/symbolic link/)
+    expect(() => bwrapSandbox.wrap(["true"], policy(a.w))).toThrow(SandboxConfigError)
+    expect(() => seatbeltSandbox.wrap(["true"], policy(a.w))).not.toThrow()
+    const b = ws()
+    mkdirSync(join(b.w, ".agentproto"))
+    writeFileSync(join(b.w, "cfg.json"), "{}")
+    symlinkSync(join(b.w, "cfg.json"), join(b.w, ".agentproto", "command-sandbox.json"))
+    expect(configPathProblem(b.w, { noLinks: true })).toMatch(/command-sandbox.json is a symbolic link/)
+    expect(() => bwrapSandbox.wrap(["true"], policy(b.w))).toThrow(/symbolic link/)
+  })
+
   it("accepts links that end on an existing directory (chain) or file, and a plain workspace", () => {
     const a = ws()
     mkdirSync(join(a.w, "real"))
@@ -368,5 +384,24 @@ describe.runIf(canRunBwrap)("config protection: real bwrap", () => {
     expect(run(p, `mkdir -p '${ws}/.agentproto' && echo '{}' > '${ws}/.agentproto/command-sandbox.json'`)).toBe(false)
     expect(existsSync(join(ws, ".agentproto", "command-sandbox.json"))).toBe(false)
     expect(run(p, `echo ok > '${ws}/a.txt'`)).toBe(true)
+  })
+
+  it("the workspace directory itself cannot be renamed or removed to swap in another tree", () => {
+    const base = tempBase()
+    const ws = join(base, "ws")
+    mkdirSync(join(ws, ".agentproto"), { recursive: true })
+    writeFileSync(join(ws, ".agentproto", "command-sandbox.json"), '{"mode":"strict"}')
+    const p = policy(ws)
+    expect(run(p, `mv '${ws}' '${base}/ws2'`)).toBe(false)
+    expect(run(p, `rm -r '${ws}'`)).toBe(false)
+    expect(readFileSync(join(ws, ".agentproto", "command-sandbox.json"), "utf8")).toBe('{"mode":"strict"}')
+  })
+
+  it("a linked .agentproto or command-sandbox.json is refused before bwrap starts", () => {
+    const a = tempBase()
+    mkdirSync(join(a, "ws"))
+    mkdirSync(join(a, "real"))
+    symlinkSync(join(a, "real"), join(a, "ws", ".agentproto"))
+    expect(() => bwrapSandbox.wrap(["true"], policy(join(a, "ws")))).toThrow(SandboxConfigError)
   })
 })
