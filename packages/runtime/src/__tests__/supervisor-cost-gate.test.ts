@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
@@ -8,10 +9,26 @@ import type { SessionEventBus, PolicyFailedEvent, PolicyPassedEvent } from "../s
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
-// A path holding no session sidecars: `collectSessionSnapshots` unions the
-// registry with the on-disk store, so the stub must name an empty directory or
-// the rollup would also pick up the host's real sessions.
-const EMPTY_SESSIONS_DIR = join(tmpdir(), "agentproto-supervisor-cost-gate-no-sessions")
+// A fresh sessions dir per registry: `collectSessionSnapshots` unions the
+// registry with the on-disk store, so the stub must not name the host's real
+// sessions. It holds one transcript per seeded session (and nothing else):
+// the gate reads its window only, which skips a session whose transcript was
+// not appended to inside it.
+const sessionDirs: string[] = []
+function seededSessionsDir(sessions: Array<{ desc: SessionDescriptor; transcriptAgeMs?: number }>): string {
+  const dir = mkdtempSync(join(tmpdir(), "agentproto-supervisor-cost-gate-sessions-"))
+  sessionDirs.push(dir)
+  for (const { desc, transcriptAgeMs } of sessions) {
+    mkdirSync(join(dir, desc.id), { recursive: true })
+    const path = join(dir, desc.id, "events.jsonl")
+    writeFileSync(path, "")
+    if (transcriptAgeMs !== undefined) {
+      const at = (Date.now() - transcriptAgeMs) / 1000
+      utimesSync(path, at, at)
+    }
+  }
+  return dir
+}
 
 // A registry seeded with per-session usage snapshots so the cost gate can roll
 // up a windowed spend without touching disk. Only the members the cost gate +
@@ -20,6 +37,7 @@ function makeSeededRegistry(
   sessions: Array<{
     desc: SessionDescriptor
     snapshots: UsageSnapshotRecord[]
+    transcriptAgeMs?: number
   }>,
 ): SessionsRegistry {
   const byId = new Map(sessions.map(s => [s.desc.id, s]))
@@ -27,7 +45,7 @@ function makeSeededRegistry(
     get: vi.fn((id: string) => byId.get(id)?.desc),
     list: vi.fn(() => sessions.map(s => s.desc)),
     readUsageSnapshots: vi.fn(async (id: string) => byId.get(id)?.snapshots ?? []),
-    transcriptBaseDir: EMPTY_SESSIONS_DIR,
+    transcriptBaseDir: seededSessionsDir(sessions),
     findByIdOrName: vi.fn(),
     spawn: vi.fn(),
     register: vi.fn(),
@@ -107,6 +125,7 @@ describe("supervisor cost-budget gate", () => {
 
   afterEach(async () => {
     await rm(workspace, { recursive: true, force: true })
+    for (const dir of sessionDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
   it("session over its window budget → gate fails → policy:failed", async () => {
@@ -182,6 +201,34 @@ describe("supervisor cost-budget gate", () => {
 
     await waitFor(() => supervisor.getStatus(state.policyId)?.status === "blocked")
     expect(failed).toHaveLength(1)
+  })
+
+  it("profile scope reads only the transcripts appended to inside the window", async () => {
+    // A profile-wide gate used to read every transcript of the profile, which
+    // filled the incremental usage cache with one entry per session ever run.
+    const registry = makeSeededRegistry([
+      { desc: agentDesc("sess_now", { accessProfile: teamMax }), snapshots: [nowSnapshot(6)] },
+      {
+        desc: agentDesc("sess_old", { accessProfile: teamMax, status: "exited" }),
+        snapshots: [{ ts: new Date(Date.now() - 3 * 60 * 60_000).toISOString(), costUsd: 50, source: "computed" }],
+        transcriptAgeMs: 2 * 60 * 60_000,
+      },
+    ])
+    const supervisor = createCompletionPolicySupervisor({ registry, sessionEvents: bus, workspace })
+    const passed: PolicyPassedEvent[] = []
+    bus.on("policy:passed", ev => passed.push(ev))
+
+    const state = supervisor.attach({
+      sessionId: "sess_now",
+      gate: { costBudget: { maxCostUsd: 10, window: "1h", scope: "profile" } },
+      then: "emit",
+    })
+    bus.emit({ type: "session:turn-end", sessionId: "sess_now", awaitingInput: false, ts: new Date().toISOString() })
+
+    await waitFor(() => supervisor.getStatus(state.policyId)?.status === "done")
+    expect(passed).toHaveLength(1)
+    const readIds = (registry.readUsageSnapshots as unknown as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+    expect(readIds).toEqual(["sess_now"])
   })
 
   it("unreadable snapshots → spend treated as 0 → gate passes", async () => {

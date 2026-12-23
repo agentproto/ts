@@ -94,7 +94,7 @@ export async function collectSessionSnapshots(
       touchedSince(sessionEventsPath(desc.id, baseDir), since),
     )
     live = live.filter((_, i) => touched[i])
-    durable = await recentDiskDescriptors(baseDir, liveIds, since)
+    durable = await recentDiskDescriptors(baseDir, liveIds, since, opts.onlyIds)
   } else {
     // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
     // filter already drops `.forgotten` sidecars (a forgotten session must not
@@ -164,11 +164,13 @@ async function touchedSince(path: string, sinceMs: number): Promise<boolean> {
  *  was appended to at or after `sinceMs`. Lists the base directory and stats
  *  each transcript; only the few that pass have their sidecar read (a missing
  *  or corrupt one is recovered from the transcript tail, like the full scan).
- *  `.forgotten` sessions are dropped. */
+ *  `.forgotten` sessions are dropped. With `onlyIds`, only those directories
+ *  are stat-ed (a session-scoped cost gate reads one transcript, not the host). */
 async function recentDiskDescriptors(
   baseDir: string,
   liveIds: ReadonlySet<string>,
   sinceMs: number,
+  onlyIds?: ReadonlySet<string>,
 ): Promise<SessionDescriptor[]> {
   let names: string[]
   try {
@@ -176,7 +178,7 @@ async function recentDiskDescriptors(
   } catch {
     return []
   }
-  const candidates = names.filter(id => !liveIds.has(id))
+  const candidates = names.filter(id => !liveIds.has(id) && (!onlyIds || onlyIds.has(id)))
   const recent = await mapWithConcurrency(candidates, STAT_CONCURRENCY, id =>
     touchedSince(sessionEventsPath(id, baseDir), sinceMs),
   )
