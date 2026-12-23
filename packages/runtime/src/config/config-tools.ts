@@ -268,6 +268,10 @@ const OPERATOR_ONLY_KEYS = [
   "defaults.tasks.steward",
   "defaults.permissionGrants",
   "approvals.grants",
+  // Listing is NOT the proof: a rule is only trusted once a proven human sealed
+  // it (approvals/rules/seal.ts); anything written here or by hand is read as
+  // unsealed and can only tighten.
+  "approvals.rules",
 ] as const
 
 export function isOperatorOnlyConfigKey(key: string): boolean {

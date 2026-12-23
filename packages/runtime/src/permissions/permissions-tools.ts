@@ -16,6 +16,10 @@ import { DRIVE_TOOL_ACTIONS } from "./drive-gate.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { loadConfig } from "../config/config.js"
+import { defaultApprovalsHomeDir } from "../approvals/store.js"
+import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
+import { loadRulesInput } from "../approvals/rules/source.js"
+import type { RulesInput } from "../approvals/rules/types.js"
 import { callerProfileSet } from "../accounts/profile-gate.js"
 import {
   decide,
@@ -49,6 +53,8 @@ export interface RegisterPermissionsToolsOptions {
   workspaceOfCwd?: (cwd: string) => string | undefined
   /** `defaults.spawn.sharedProfiles`, resolved for this request. Omitted: read from config per call. */
   sharedProfiles?: readonly string[]
+  /** Test seam: the rules the explanation reads. Omitted: the configuration and the daemon's seal. */
+  rulesInput?: () => Promise<RulesInput> | RulesInput
 }
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
@@ -72,6 +78,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     anonymousSend,
     workspaceOfCwd,
     sharedProfiles,
+    rulesInput,
   } = opts
 
   server.tool(
@@ -84,7 +91,20 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     {
       action: z
         .enum(PERMISSION_ACTIONS as unknown as [PermissionAction, ...PermissionAction[]])
-        .describe("The action, e.g. session.message, session.message.interrupt, session.drive."),
+        .optional()
+        .describe("The action, e.g. session.message, session.message.interrupt, session.drive. Omit it when you give `target`."),
+      target: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "A target id (app:<app>/<tool>, <alias>/<tool>, agentproto/<tool>...): explain the agent x tool rule for the principal instead of an action. " +
+            "Read-only; shows the verdict, the rule, the reason, the responders and where the answer comes from (sealed rules, a stricter unsealed rule, or today's path).",
+        ),
+      matchString: z.string().optional().describe("With `target`: the text a (glob) pattern is matched against, e.g. a shell command line."),
+      shell: z.boolean().optional().describe("With `target`: matchString is a shell command, so a compound command is split."),
+      category: z.string().min(1).optional().describe("With `target`: the call's category, for category: rules."),
+      toolInput: z.record(z.string(), z.unknown()).optional().describe("With `target`: the top-level input of the call, for [field] patterns."),
       sessionId: z.string().min(1).optional().describe("Target session id."),
       asSessionId: z
         .string()
@@ -148,6 +168,37 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ? { kind: "operator", via: "anonymous-local" }
             : { kind: "session", session: self }
       }
+      if (input.target !== undefined) {
+        const chain = agentChainOf(selfId, id => registry.get(id))
+        const rules = rulesInput
+          ? await rulesInput()
+          : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
+        const explained = explainPolicy({
+          agent: chain.agent,
+          launchers: chain.launchers,
+          rules,
+          call: {
+            target: input.target,
+            ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
+            ...(input.shell !== undefined ? { shell: input.shell } : {}),
+            // The caller names the category: it is only declared, so it can tighten and never loosen.
+            ...(input.category !== undefined ? { category: input.category, categoryVerified: false } : {}),
+            ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
+          },
+        })
+        return text({
+          ok: true,
+          target: input.target,
+          ...explained,
+          ...(input.category !== undefined
+            ? { categoryNote: "category was given by the caller and is read as declared only: a category rule can tighten the answer, never allow" }
+            : {}),
+        })
+      }
+      if (input.action === undefined) {
+        return text({ ok: false, error: "invalid_input", message: "give `action` or `target`" }, true)
+      }
+      const action = input.action
       let resource: PermissionResource = { kind: "none" }
       if (input.profile) {
         resource = { kind: "profile", ref: input.profile }
@@ -160,7 +211,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           )
         }
         resource = { kind: "session", session: target }
-        if (input.action === "session.drive") {
+        if (action === "session.drive") {
           const tool = input.tool ?? "agent_prompt"
           resource = {
             kind: "session",
@@ -184,7 +235,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
         registry,
         ...(workspaceOfCwd ? { workspaceOfCwd } : {}),
       })
-      const decision = decide(principal, input.action, resource, {
+      const decision = decide(principal, action, resource, {
         ...messagingContext,
         ...(input.profile
           ? {
@@ -204,7 +255,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ? { kind: "session", sessionId: principal.session.id }
             : { kind: principal.kind, ...(principal.kind === "operator" ? { via: principal.via } : {}) },
         decision,
-        action: PERMISSION_ACTION_INFO[input.action],
+        action: PERMISSION_ACTION_INFO[action],
       })
     },
   )

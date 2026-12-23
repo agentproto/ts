@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerConfigTools, deriveValueType, isOperatorOnlyConfigKey, type ConfigToolsDeps } from "../config/config-tools.js"
+import { registerConfigTools, configSet, deriveValueType, isOperatorOnlyConfigKey, type ConfigToolsDeps } from "../config/config-tools.js"
 import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
 import { createRuntimeEvents, type RuntimeEvents } from "../events.js"
 import { WORKTREE_ISOLATION_ENV } from "../git/isolation.js"
@@ -764,5 +764,18 @@ describe("operator-only config keys (AIP-46 §Operator-only configuration)", () 
     expect(JSON.stringify(res.content)).toContain("defaults.messaging.grants")
     expect(await loadConfig(configPath)).toEqual({ version: 1 })
     await client.close()
+  })
+  it("refuses approvals.rules for a session and for an anonymous call, and writes nothing", async () => {
+    await writeCfg({})
+    const value = { defaults: { rules: { "app:a/b": "allow" } } }
+    expect(isOperatorOnlyConfigKey("approvals.rules")).toBe(true)
+    expect(isOperatorOnlyConfigKey("approvals.rules.defaults")).toBe(true)
+    expect(isOperatorOnlyConfigKey("approvals")).toBe(true)
+    const asSession = await configSet({ key: "approvals.rules", value }, makeDeps({}), { claimedSessionId: "sess_x", isHostSpawned: () => true })
+    expect(asSession).toMatchObject({ ok: false, error: "operator_only" })
+    const anonymous = await configSet({ key: "approvals.rules", value }, makeDeps({}))
+    expect(anonymous).toMatchObject({ ok: false })
+    expect(anonymous.ok === false && anonymous.error).toBe("unknown_key")
+    expect(await loadConfig(configPath)).toEqual({ version: 1 })
   })
 })

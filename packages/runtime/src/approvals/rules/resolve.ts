@@ -1,0 +1,376 @@
+/**
+ * `resolvePolicy`: the one resolution of AIP-7 §Rules, a pure function.
+ *
+ * Reading the configuration, the sealed copy and the sessions registry is the
+ * caller's job (`source.ts`, `explain.ts`); this file only computes. The five
+ * steps run in order: (1) a refusal the host already holds, (2) an agent the
+ * daemon cannot name, (3) the written rules, (4) the default the tool
+ * declares, (5) `"*"`.
+ *
+ * Two copies of the rules are looked at. The SEALED copy (written by a proven
+ * human, see `seal.ts`) decides. An UNSEALED block (anything else: a
+ * `config_set`, a file edit, an anonymous call) is only allowed to make a
+ * call STRICTER: it is resolved too, and kept only when its verdict is
+ * strictly stricter than the sealed one for this call. It never picks a
+ * responder, an exception or a timeout (the owner answers), and it only
+ * counts through a rule that names the call: its `"*"`, its declared-default
+ * fallback and a lone `*` pattern are never read.
+ *
+ * Two things the CALLER of this function must do (the next PR wires them):
+ *
+ *   - An answer with `source: "unsealed-stricter"` and no seal is only the
+ *     unsealed block's say. The caller must still combine it with today's
+ *     path, the stricter of the two winning: today's path may refuse where the
+ *     unsealed rule only asks.
+ *   - A compound call answered `allow` must be judged on EVERY entry of
+ *     `origins`, not on `origin` (the first one): a call that touches several
+ *     subjects, or a command with several parts, is only as agent-written as
+ *     its least agent-written entry.
+ *
+ * Nothing here knows an agent, an app or a person by name.
+ */
+
+import { comparePrecision, isUnknownSpace, isUnnameable, patternMatches, type PatternSubject } from "./pattern.js"
+import { stricterUnderDoubt } from "./guard.js"
+import { agentLayerKey, layerChain } from "./parse.js"
+import { splitCompound } from "./shell.js"
+import type {
+  AgentIdentity,
+  DeclaredDefault,
+  ExceptionSpec,
+  Layer,
+  ParsedRules,
+  PolicyCall,
+  PolicyReason,
+  PolicyResolution,
+  PolicySubjectInput,
+  ResponderStep,
+  Rule,
+  RulesInput,
+  OriginCopy,
+  OriginEntry,
+  RuleOrigin,
+  RulesState,
+  Verdict,
+} from "./types.js"
+
+const OWNER: ResponderStep[] = [{ who: "owner" }]
+
+export interface PolicyInput {
+  /** The agent that makes the call, as attested. */
+  agent: AgentIdentity
+  /** Its launchers, nearest first. */
+  launchers?: AgentIdentity[]
+  call: PolicyCall
+  rules: RulesInput
+  deps?: {
+    /** The verdict of a named policy (`policy:<ref>` default). Absent or `undefined`: unreadable, `ask`. */
+    policyVerdict?: (ref: string) => Verdict | undefined
+  }
+}
+
+/** One answer for one subject. */
+interface Answer {
+  verdict: Verdict
+  ruleId?: string
+  reason: PolicyReason
+  origin: RuleOrigin
+  step: 1 | 2 | 3 | 4 | 5
+  responders: ResponderStep[]
+  exception?: ExceptionSpec
+  timeoutMs?: number
+  delegable: boolean
+  /** The answer comes from an unsealed rule. */
+  unsealed?: boolean
+}
+
+const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
+const rankOf = (a: Answer): number => RANK[a.verdict]
+
+function inherited<K extends "approver" | "exception">(chain: Layer[], from: number, key: K): Layer[K] {
+  for (let i = from; i < chain.length; i += 1) {
+    const value = chain[i]![key]
+    if (value !== undefined) return value
+  }
+  return undefined
+}
+
+interface Mode {
+  /** Unsealed copy: only explicit named rules, never responders. */
+  explicit: boolean
+  ignoreGlob: boolean
+}
+
+interface Candidate {
+  rule: Rule
+  layer: Layer
+  index: number
+}
+
+function lookupKeys(subject: PolicySubjectInput): string[] {
+  const keys = [subject.target]
+  if (subject.action !== undefined) keys.push(`action:${subject.action}`)
+  for (const policy of subject.policies ?? []) keys.push(`policy:${policy}`)
+  return keys
+}
+
+function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined): PatternSubject {
+  return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, input }
+}
+
+/** A matching rule, with the verdict `allow` of an only-declared category never counted. */
+function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
+  if (mode.explicit && rule.pattern.toolKind === "any") return false
+  if (!patternMatches(rule.pattern, ps, mode.ignoreGlob)) return false
+  if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
+  return true
+}
+
+function best(candidates: Candidate[]): Candidate {
+  return candidates.reduce((a, b) => {
+    const p = comparePrecision(a.rule.pattern.precision, b.rule.pattern.precision)
+    if (p !== 0) return p > 0 ? a : b
+    const v = RANK[a.rule.decision] - RANK[b.rule.decision]
+    if (v !== 0) return v > 0 ? a : b
+    return a.rule.pattern.text <= b.rule.pattern.text ? a : b
+  })
+}
+
+function originOfRule(c: Candidate, ownKey: string | undefined): RuleOrigin {
+  if (c.rule.legacy) return { kind: "legacy-setting" }
+  if (c.layer.kind === "defaults") return { kind: "defaults" }
+  if (c.index === 0) {
+    return `${c.layer.kind}:${c.layer.name}` === ownKey ? { kind: "agent-layer", layer: c.layer.name } : { kind: "launcher-layer", layer: c.layer.name }
+  }
+  return { kind: "extended-layer", layer: c.layer.name, layerKind: c.layer.kind === "group" ? "group" : "agent" }
+}
+
+function answerOfRule(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string): Answer {
+  const id = `${c.layer.name}:${c.rule.pattern.text}`
+  const reason: PolicyReason = c.layer.kind === "agent" ? "agent-rule" : "shared-rule"
+  const origin = originOfRule(c, ownKey)
+  if (mode.explicit) {
+    // An unsealed rule never picks who answers: the owner does, with the default exception.
+    return {
+      verdict: c.rule.decision, ruleId: id, reason, origin, step: 3, unsealed: true,
+      responders: c.rule.decision === "allow" ? [] : OWNER, delegable: false,
+      ...(c.rule.decision === "deny" ? { exception: OWNER } : {}),
+    }
+  }
+  const responders = c.rule.decision === "allow" ? [] : (c.rule.approver ?? inherited(chain, c.index, "approver") ?? OWNER)
+  const exception = c.rule.decision !== "deny"
+    ? undefined
+    : (c.rule.exception ?? inherited(chain, c.index, "exception") ?? inherited(chain, c.index, "approver") ?? OWNER)
+  return {
+    verdict: c.rule.decision, ruleId: id, reason, origin, step: 3, delegable: true, responders,
+    ...(exception !== undefined ? { exception } : {}),
+    ...(c.rule.timeoutMs !== undefined ? { timeoutMs: c.rule.timeoutMs } : {}),
+  }
+}
+
+function declaredVerdict(d: DeclaredDefault, mutates: boolean | undefined, deps: PolicyInput["deps"]): Verdict {
+  if (d === "auto") return "allow"
+  if (d === "always") return "ask"
+  if (d === "on-mutate") return mutates === false ? "allow" : "ask"
+  if (typeof d === "string" && d.startsWith("policy:")) return deps?.policyVerdict?.(d.slice("policy:".length)) ?? "ask"
+  return "ask"
+}
+
+/** Steps 3 to 5 for an identified agent whose chain is `chain`. */
+function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"], ownKey?: string): Answer | undefined {
+  if (!isUnnameable(subject.target)) {
+    for (const key of lookupKeys(subject)) {
+      const ps = patternSubject(key, subject, input, match)
+      for (let i = 0; i < chain.length; i += 1) {
+        const found = chain[i]!.rules.filter(r => ruleMatches(r, ps, mode)).map(rule => ({ rule, layer: chain[i]!, index: i }))
+        if (found.length > 0) return answerOfRule(best(found), chain, mode, ownKey)
+      }
+    }
+  }
+  if (mode.explicit) return undefined
+  const approver = inherited(chain, 0, "approver") ?? OWNER
+  if (subject.declaredDefault !== undefined) {
+    const verdict = declaredVerdict(subject.declaredDefault, subject.mutates, deps)
+    return { verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
+      ...(verdict === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
+  }
+  const starLayer = chain.find(l => l.star !== undefined)
+  const star = starLayer?.star ?? "ask"
+  return { verdict: star, reason: "no-rule", origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, responders: star === "allow" ? [] : approver,
+    ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
+}
+
+/** Step 2: the agent cannot be named. */
+function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"]): Answer | undefined {
+  const all: Candidate[] = []
+  if (!isUnnameable(subject.target)) {
+    for (const key of lookupKeys(subject)) {
+      const ps = patternSubject(key, subject, input, match)
+      for (const layer of rules.layers.values()) {
+        for (const rule of layer.rules) if (ruleMatches(rule, ps, mode)) all.push({ rule, layer, index: 0 })
+      }
+      if (all.length > 0) break
+    }
+  }
+  const candidates: Answer[] = []
+  if (all.length > 0) {
+    const strictest = Math.max(...all.map(c => RANK[c.rule.decision]))
+    const winner = best(all.filter(c => RANK[c.rule.decision] === strictest))
+    const anyNone = all.some(c => c.rule.decision === "deny" && c.rule.exception === "none")
+    // The responders are the owner's whatever the copy; only an unsealed copy is reported as unsealed.
+    const { unsealed: _always, ...a } = answerOfRule(winner, [winner.layer], { ...mode, explicit: true })
+    candidates.push({ ...a, ...(mode.explicit ? { unsealed: true } : {}), ...(a.verdict === "deny" ? { exception: anyNone ? ("none" as const) : OWNER } : {}) })
+  }
+  if (!mode.explicit) {
+    const floor = stepsThreeToFive(layerChain(rules, undefined), subject, input, match, mode, deps)
+    if (floor) candidates.push(floor)
+  }
+  if (candidates.length === 0) return undefined
+  const top = candidates.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
+  const { exception: _e, ...rest } = top
+  return {
+    ...rest, origin: { kind: "unidentified" }, delegable: false, responders: top.verdict === "allow" ? [] : OWNER,
+    ...(top.verdict === "deny" ? { exception: top.exception === "none" ? ("none" as const) : OWNER } : {}),
+  }
+}
+
+/** One copy of the rules, one subject, the agent and its launchers: the strictest link wins, the nearest on a tie. */
+function answerForCopy(rules: ParsedRules, ids: AgentIdentity[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"]): Answer | undefined {
+  let chosen: Answer | undefined
+  for (let i = 0; i < ids.length; i += 1) {
+    let answer: Answer | undefined
+    if (ids[i]!.operator === undefined) {
+      answer = unidentifiedAnswer(rules, subject, input, match, mode, deps)
+    } else {
+      // The layers of its own role, or its launcher's when its role has none.
+      let key: string | undefined
+      for (let j = i; j < ids.length && key === undefined; j += 1) {
+        const k = agentLayerKey(ids[j]!.operator)
+        if (k !== undefined && rules.layers.has(k)) key = k
+      }
+      answer = stepsThreeToFive(layerChain(rules, key), subject, input, match, mode, deps, agentLayerKey(ids[i]!.operator))
+    }
+    if (answer && (chosen === undefined || rankOf(answer) > rankOf(chosen))) chosen = answer
+  }
+  return chosen
+}
+
+function untilReadable(state: RulesState): ParsedRules | undefined {
+  return state.state === "ok" ? state.rules : undefined
+}
+
+/** The answer of one atomic subject: the copies combined, the doubt guard applied. */
+function answerForSubject(
+  p: PolicyInput, subject: PolicySubjectInput, match: string | undefined, doubt: boolean, ids: AgentIdentity[],
+): Answer | undefined {
+  const sealed = p.rules.sealed
+  const unsealed = p.rules.unsealed
+  const run = (ignoreGlob: boolean): Answer | undefined => {
+    let base: Answer | undefined
+    if (sealed.state === "unreadable") {
+      base = { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
+    } else if (sealed.state === "ok") {
+      base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob }, p.deps)
+    } else if (unsealed.state === "unreadable") {
+      // No seal and a block nobody can read: the spec says ask the owner.
+      return { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
+    }
+    const loose = untilReadable(unsealed)
+    const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob }, p.deps) : undefined
+    if (over !== undefined && over.verdict !== "allow" && (base === undefined || RANK[over.verdict] > RANK[base.verdict])) return over
+    return base
+  }
+  const answer = run(false)
+  if (!doubt) return answer
+  // A text pattern never makes the result looser than it would be without it. The guard only replaces a
+  // looser answer by a stricter one; it never drops a strict one, and it also runs when the glob answer
+  // was discarded (an unsealed `allow`), since a stricter rule can win once the globs are ignored.
+  return stricterUnderDoubt(answer, run(true))
+}
+
+/** The strictest answer of several, ties merged as AIP-7 §Several subjects asks. */
+function combine(answers: Answer[]): Answer {
+  const top = Math.max(...answers.map(rankOf))
+  const tied = answers.filter(a => rankOf(a) === top)
+  const first = tied[0]!
+  if (top === 0) return first
+  const same = tied.every(a => JSON.stringify([a.responders, a.timeoutMs, a.exception]) === JSON.stringify([first.responders, first.timeoutMs, first.exception]))
+  if (same) return first
+  const anyNone = tied.some(a => a.exception === "none")
+  const { timeoutMs: _dropped, exception: _unused, ...rest } = first
+  return {
+    ...rest, responders: OWNER, delegable: false,
+    ...(first.verdict === "deny" ? { exception: anyNone ? ("none" as const) : OWNER } : {}),
+  }
+}
+
+function copyOf(a: Answer, sealedState: RulesState["state"]): OriginCopy {
+  if (a.unsealed === true) return "unsealed"
+  if (a.origin.kind === "unreadable") return sealedState === "unreadable" ? "sealed" : "unsealed"
+  return "sealed"
+}
+
+function unknownSpaceOf(call: PolicyCall): boolean {
+  return [call.target, ...(call.subjects ?? []).map(s => s.target)].some(isUnknownSpace)
+}
+
+export function resolvePolicy(p: PolicyInput): PolicyResolution {
+  const ids = [p.agent, ...(p.launchers ?? [])]
+  const identified = p.agent.operator !== undefined
+  const reports = p.rules.reports ?? []
+  const base = { ruleIds: [] as string[], identified, doubt: false, reports }
+  const refused = (refusal: "unknown_space" | "explicit_denial"): PolicyResolution => ({
+    ...base, verdict: "deny", source: "refusal", final: true, refusal, reason: "unknown", origin: { kind: "refusal", copy: "none" }, origins: [{ kind: "refusal", copy: "none" }], step: 1, responders: OWNER, delegable: false,
+  })
+
+  // Step 1: a refusal the host already holds, or a target of a space this reader does not know.
+  const all: PolicySubjectInput[] = [p.call, ...(p.call.subjects ?? [])]
+  if (all.some(s => s.explicitDenial !== undefined)) return refused("explicit_denial")
+  if (unknownSpaceOf(p.call)) return refused("unknown_space")
+
+  // The subjects: the target first (a compound command split in place), then the others once each.
+  const seen = new Set<string>([p.call.target])
+  const subjects: Array<{ subject: PolicySubjectInput; match: string | undefined; doubt: boolean }> = []
+  for (const s of all) {
+    if (s !== p.call) {
+      if (seen.has(s.target)) continue
+      seen.add(s.target)
+    }
+    if (s.shell === true && s.matchString !== undefined) {
+      const split = splitCompound(s.matchString)
+      for (const part of split.parts) subjects.push({ subject: s, match: part, doubt: split.doubt })
+    } else {
+      subjects.push({ subject: s, match: s.matchString, doubt: false })
+    }
+  }
+
+  const answers: Answer[] = []
+  let doubt = false
+  for (const s of subjects) {
+    doubt = doubt || s.doubt
+    const a = answerForSubject(p, s.subject, s.match, s.doubt, ids)
+    if (a) answers.push(a)
+  }
+  const sealedState = p.rules.sealed.state
+  if (answers.length === 0) {
+    return { ...base, verdict: undefined, source: "current-path", final: false, reason: "unknown", origin: { kind: "none", copy: "none" }, origins: [{ kind: "none", copy: "none" }], step: undefined, responders: [], delegable: true, doubt }
+  }
+  const chosen = combine(answers)
+  const retained = chosen.verdict === "allow" ? answers : answers.filter(a => rankOf(a) === rankOf(chosen))
+  const ruleIds = [...new Set(retained.flatMap(a => (a.ruleId !== undefined ? [a.ruleId] : [])))]
+  // Independent of the order of the subjects: sealed when any retained answer is sealed (the sealed rules
+  // alone give this verdict), unsealed-stricter only when every retained answer is an unsealed rule.
+  const entries: OriginEntry[] = retained.map(a => ({ ...a.origin, copy: copyOf(a, sealedState) }))
+  const anySealed = entries.some(e => e.copy === "sealed")
+  const source: PolicyResolution["source"] = anySealed
+    ? (sealedState === "ok" ? "sealed" : "unreadable")
+    : entries[0]!.kind === "unreadable" ? "unreadable" : "unsealed-stricter"
+  return {
+    ...base, verdict: chosen.verdict, source, final: false,
+    origin: entries[0]!, origins: entries,
+    ...(ruleIds[0] !== undefined ? { rule: ruleIds[0] } : {}), ruleIds, reason: chosen.reason, step: chosen.step,
+    responders: chosen.responders, delegable: chosen.delegable, doubt,
+    ...(chosen.exception !== undefined ? { exception: chosen.exception } : {}),
+    ...(chosen.timeoutMs !== undefined ? { timeoutMs: chosen.timeoutMs } : {}),
+  }
+}
