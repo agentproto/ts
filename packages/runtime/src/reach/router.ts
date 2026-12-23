@@ -386,6 +386,8 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       for (;;) {
         const step = opts.engine.get(approvalId)?.responderStep?.index
         await routeApprovalOnce(approvalId)
+        // The step this turn handled: the `finally` compares to it, so a step the loop routes itself is not routed twice.
+        passStep.set(approvalId, step)
         const after = opts.engine.get(approvalId)
         if (!after || after.status !== "pending" || after.responderStep?.index === step) return
       }

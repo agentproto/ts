@@ -299,6 +299,28 @@ describe("REACH router over approvals.routing", () => {
     expect(hook.calls.length + tg.calls.filter(c => c.method === "sendMessage").length).toBe(1)
   })
 
+  it("a step the route loop handles itself is attempted once: a failed send gives one attempt and one reach:undelivered", async () => {
+    configObj = { approvals: { routing: { owner: { "app:crm/send_mail": routingLine(["tg"]) } } } }
+    startReach({ tgRefuse: c => (c.method === "sendMessage" ? "Bad Request: chat not found" : undefined) })
+    // The first step has no power: the request moves to the owner while the opening is being routed, and the owner's send fails.
+    const record = engine.request(
+      {
+        kind: "app-tool:crm/send_mail",
+        target: "app:crm/send_mail",
+        title: "Send the quote",
+        preview: {},
+        payload: { requestId: "req_5" },
+        facts: { responders: [{ who: "operator://x" }, { who: "owner" }] },
+      },
+      { sessionId: "sess_emploi" },
+    )
+    await until(() => events.some(e => e.type === "reach:undelivered"))
+    await new Promise(res => setTimeout(res, 150))
+    expect(tg.calls.filter(c => c.method === "sendMessage")).toHaveLength(1)
+    expect(events.filter(e => e.type === "reach:undelivered")).toHaveLength(1)
+    expect(receipts(record.id).filter(x => x.adapterId === "tg")).toHaveLength(1)
+  })
+
   /** An owner step with a short delay then a named operator, the owner not reached: the watchdog's slow send is running when the step changes. */
   const slowWatchdog = (line: Record<string, unknown>) => {
     configObj = { approvals: { routing: { owner: { "app:crm/send_mail": line } }, grants: [grantFor("accountant", "app:crm/send_mail")] } }
