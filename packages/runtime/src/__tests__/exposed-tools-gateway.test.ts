@@ -617,6 +617,19 @@ describe("exposes.tools on the /mcp gateway", () => {
       expect(applied.isError, applied.text).toBe(false)
     })
 
+    it("an installed optional provider that does not expose a listed tool: install passes, reported with optional: true, nothing granted", async () => {
+      await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
+      const consumer = await buildConsumer("@test/pyg", [
+        { id: "@test/crm", tools: ["crm_leads_upsert", "crm_delete"], optional: true },
+      ])
+      const res = await install(consumer.dir)
+      expect(res.isError, res.text).toBe(false)
+      const dropped = { id: "@test/crm", reason: "tool-not-exposed", tools: ["crm_delete"], optional: true }
+      expect(JSON.parse(res.text).unmetRequires).toEqual([dropped])
+      expect((await appList()).find(a => a.appId === "@test/pyg")?.unmetRequires).toEqual([dropped])
+      expect(await listTools(spawnCaller({ meta: { appAgent: "@test/pyg" } }))).not.toContain("crm_leads_upsert")
+    })
+
     it("app_unapply and uninstalling the provider are not blocked by an optional dependent, but are by a required one", async () => {
       await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
       const optional = await buildConsumer("@test/pyg", [{ id: "@test/crm", optional: true }])
