@@ -58,6 +58,9 @@ export interface BridgeToolSpec {
   remoteName: string
   description: string
   inputSchema: JsonObject
+  /** Calls the remote tool named by its `name` argument instead of
+   *  `remoteName`: the way to a tool the server does not list. */
+  callByName?: boolean
 }
 
 /** The full per-session config the adapter writes and the extension reads. */

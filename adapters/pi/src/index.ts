@@ -271,6 +271,10 @@ export const pi: AgentCliHandle = defineHarness({
     resumable: true,
     // Pi's RPC mode is a live duplex — steer / follow_up / abort mid-turn.
     bidirectional: true,
+    // The bridge gives pi one tool that calls any daemon tool `tool_search`
+    // described, so the daemon need not send every schema with every turn
+    // (about 213k input tokens for one word, 13k with the hidden list).
+    deferredToolDiscovery: true,
     // AIP-72 section 9: no native memory projection here, the in-force
     // memory digest rides the declared system-prompt channel at spawn.
     memory: { inject: "system-prompt", capture: "none" },

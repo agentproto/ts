@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { AcpMcpServer } from "../mcp-bridge/acp-types.js"
+import { pi } from "../index.js"
 import {
   bridgedToolName,
   buildBridgeConfig,
@@ -286,6 +287,51 @@ describe("registerBridge", () => {
     await tools[0]?.execute("id-3", { text: "hi", n: 3 }, undefined)
     // Proxies to the ORIGINAL (un-namespaced) remote tool name + verbatim args.
     expect(callMcpToolMock).toHaveBeenCalledWith(expect.anything(), "echo", { text: "hi", n: 3 }, undefined)
+  })
+})
+
+// A server that lists `tool_search` hides its other tools: pi, which can only
+// call what it registered at start, reaches them through one call-by-name tool.
+describe("hidden tools", () => {
+  beforeEach(() => callMcpToolMock.mockReset())
+  const servers: AcpMcpServer[] = [{ name: "gw", transport: "http", ref: "http://gw/mcp" }]
+  const search: RemoteTool = { name: "tool_search", description: "Look up tools.", inputSchema: { type: "object" } }
+  const build = (...tools: RemoteTool[]) =>
+    parseBridgeConfig(JSON.parse(JSON.stringify(buildBridgeConfig(servers, new Map([["gw", tools]])))), "cfg.json")
+
+  it("adds the call-by-name tool, and tells the model about it, only next to tool_search", () => {
+    const built = build(search)
+    expect(built.tools.map(t => t.toolName)).toEqual(["mcp__gw__tool_search", "mcp__gw__tool_call"])
+    expect(built.tools[0]?.description).toContain("mcp__gw__tool_call")
+    expect(build({ ...search, name: "echo" }).tools).toHaveLength(1)
+  })
+
+  it("calls the named tool with its arguments, sent as an object or as JSON text", async () => {
+    callMcpToolMock.mockImplementation(async () => ({ content: [{ type: "text", text: "ok" }] }))
+    const { api, tools } = fakeApi()
+    registerBridge(api, build(search))
+    const call = tools[1]!
+    await call.execute("1", { name: "agent_start", arguments: { harness: "pi" } }, undefined)
+    await call.execute("2", { name: "agent_start", arguments: '{"harness":"pi"}' }, undefined)
+    await call.execute("3", { name: "session_list" }, undefined)
+    expect(callMcpToolMock.mock.calls.map(c => [c[1], c[2]])).toEqual([
+      ["agent_start", { harness: "pi" }],
+      ["agent_start", { harness: "pi" }],
+      ["session_list", {}],
+    ])
+  })
+
+  it("reports a missing name or bad arguments to the model without calling the server", async () => {
+    const { api, tools } = fakeApi()
+    registerBridge(api, build(search))
+    for (const params of [{}, { name: "x", arguments: [1] }, { name: "x", arguments: "{" }] as JsonObject[]) {
+      expect((await tools[1]!.execute("1", params, undefined)).details.isError).toBe(true)
+    }
+    expect(callMcpToolMock).not.toHaveBeenCalled()
+  })
+
+  it("lets the daemon hide tools from pi", () => {
+    expect(pi.capabilities?.deferredToolDiscovery).toBe(true)
   })
 })
 

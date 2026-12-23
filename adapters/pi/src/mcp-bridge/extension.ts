@@ -21,10 +21,13 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { callMcpTool, connectMcpClient } from "./mcp-client.js"
 import { mapMcpResultToPiResult } from "./map-result.js"
 import {
+  asJsonObject,
+  isRecord,
   type BridgeConfig,
   type BridgeServerSpec,
   type BridgeToolSpec,
   type JsonObject,
+  type JsonValue,
   type PiExtensionAPI,
   type PiToolResult,
 } from "./types.js"
@@ -63,22 +66,37 @@ function createClientPool(servers: readonly BridgeServerSpec[]): (name: string) 
   }
 }
 
+/** Some models send a nested object as its JSON text. */
+function parseArguments(value: JsonValue | undefined): JsonObject {
+  const parsed: unknown = typeof value === "string" && value.trim() ? JSON.parse(value) : (value ?? {})
+  if (parsed === "") return {}
+  if (!isRecord(parsed)) throw new Error("`arguments` must be an object")
+  return asJsonObject(parsed)
+}
+
 function buildExecute(
   getClient: (name: string) => Promise<Client>,
   spec: BridgeToolSpec,
 ): (id: string, params: JsonObject, signal: AbortSignal | undefined) => Promise<PiToolResult> {
   return async (_id, params, signal) => {
+    let remoteName = spec.remoteName
+    let args = params
     try {
+      if (spec.callByName) {
+        if (typeof params.name !== "string" || !params.name) throw new Error("`name` is required")
+        remoteName = params.name
+        args = parseArguments(params.arguments)
+      }
       const client = await getClient(spec.server)
-      const raw = await callMcpTool(client, spec.remoteName, params, signal)
-      return mapMcpResultToPiResult(raw, spec.server, spec.remoteName)
+      const raw = await callMcpTool(client, remoteName, args, signal)
+      return mapMcpResultToPiResult(raw, spec.server, remoteName)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       return {
         content: [
-          { type: "text", text: `MCP bridge error (${spec.server}/${spec.remoteName}): ${message}` },
+          { type: "text", text: `MCP bridge error (${spec.server}/${remoteName}): ${message}` },
         ],
-        details: { server: spec.server, tool: spec.remoteName, isError: true },
+        details: { server: spec.server, tool: remoteName, isError: true },
       }
     }
   }
@@ -95,11 +113,15 @@ export function registerBridge(pi: PiExtensionAPI, config: BridgeConfig): number
       name: spec.toolName,
       label: spec.remoteName,
       description: spec.description,
-      promptSnippet: `Call the ${spec.remoteName} MCP tool (bridged from server "${spec.server}").`,
-      promptGuidelines: [
-        `${spec.toolName} proxies to the "${spec.remoteName}" tool on MCP server "${spec.server}". ` +
-          `Use it exactly like a native tool; arguments follow its JSON Schema.`,
-      ],
+      ...(spec.callByName
+        ? { promptSnippet: spec.description }
+        : {
+            promptSnippet: `Call the ${spec.remoteName} MCP tool (bridged from server "${spec.server}").`,
+            promptGuidelines: [
+              `${spec.toolName} proxies to the "${spec.remoteName}" tool on MCP server "${spec.server}". ` +
+                `Use it exactly like a native tool; arguments follow its JSON Schema.`,
+            ],
+          }),
       parameters: spec.inputSchema,
       execute: buildExecute(getClient, spec),
     })
