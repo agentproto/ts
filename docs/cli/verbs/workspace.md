@@ -14,6 +14,8 @@ agentproto workspace remote set <slug> --url <https-url> [--branch <branch>]
                                [--credential-ref <ref> | --token-stdin]
 agentproto workspace remote show <slug> [--json]
 agentproto workspace remote unset <slug>
+agentproto workspace remote apply <slug> [--block-ssh] [--dry-run | --revert]
+agentproto workspace remote verify <slug> [--json] [--warn-days <n>]
 agentproto workspace check <dir> [--json] [--max-report-age-hours <n>]
 ```
 
@@ -114,6 +116,55 @@ can only be reused by that same workspace. At teardown the work branch is
 pushed to `origin` if it is ahead of its base, with a `git bundle` fallback
 saved to `~/.agentproto/sessions/<id>/delivery.bundle`; the outcome is
 recorded on the session descriptor as `sandboxDelivery`.
+
+### `remote apply <slug>`
+
+Make git in the local checkout use the registered remote and token, the way a
+sandbox already does. Use it when a machine's own git access (an ssh key, a
+`gh` login) reaches more repositories than this checkout should ever push to.
+
+```bash
+agentproto workspace remote apply my-project --dry-run
+agentproto workspace remote apply my-project --block-ssh
+agentproto workspace remote apply my-project --revert
+```
+
+- It sets `origin` to the registered https URL and installs a git credential
+  helper in the checkout's `.git/config`. That file is shared by all the
+  checkout's worktrees, so they switch together. The token stays in the OS key
+  store and is never written there.
+- The helper answers for the registered repository only. A push that ends up
+  aimed at another repository on the same host gets no token, even if the token
+  could write there, and the machine's other credentials for that host are not
+  used as a fallback. Credentials for other hosts are left alone.
+- `--block-ssh` also disables ssh for that checkout, so an ssh key cannot be
+  used from it either. A `GIT_SSH_COMMAND` or `GIT_SSH` environment variable
+  takes precedence over this setting.
+- `--revert` restores the settings from before the first `apply`.
+- It refuses, and changes nothing, when `origin` is a different repository (an
+  ssh host alias is resolved first) or the same path on another host, when
+  the folder is inside another repository, or when no token is stored.
+- `agentproto` must be on the `PATH` of whatever runs git.
+
+This guards against mistakes. It does not stop a process that reads another
+credential on purpose, or that passes a URL with a token in it.
+
+### `remote verify <slug>`
+
+```bash
+agentproto workspace remote verify my-project
+agentproto workspace remote verify my-project --json --warn-days 30
+```
+
+Check, without pushing anything, that the stored token can write to the
+registered repository, can write to no other one, and does not expire within
+`--warn-days` days (default `14`). Exit `0` when all of that holds, `1` when
+something is wrong or could not be fully checked (no stored token included), `2`
+for bad arguments or a workspace without a remote.
+
+The list of other repositories and the expiry date come from the GitHub API, so
+for other hosts only write access to the registered repository is checked. At
+most 300 repositories are looked at; beyond that the check counts as incomplete.
 
 ### `check <dir>`
 
