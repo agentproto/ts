@@ -77,13 +77,14 @@ function collectOutput(child: ChildProcess, opts: ExecOptions): () => { stdout: 
       // An observer must never break the command.
     }
   }
-  child.stdout?.on("data", (d: Buffer) => {
-    const text = d.toString("utf8")
+  // Decode per stream, not per chunk: a chunk can end inside a multi-byte character.
+  child.stdout?.setEncoding("utf8")
+  child.stderr?.setEncoding("utf8")
+  child.stdout?.on("data", (text: string) => {
     stdout += text
     tap(text, "stdout")
   })
-  child.stderr?.on("data", (d: Buffer) => {
-    const text = d.toString("utf8")
+  child.stderr?.on("data", (text: string) => {
     stderr += text
     tap(text, "stderr")
   })
