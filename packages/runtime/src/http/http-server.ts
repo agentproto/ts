@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, ensureOperatorCredential, reservedActsReport, runWithRequestProof, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, enterRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -1283,7 +1283,8 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
-  ensureOperatorCredential() // creates the operator credential file when it is missing (never logged)
+  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)))
+  if (opts.identity?.observations) ensureOperatorCredential() // a real daemon creates its operator credential file; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
   const identityBoots: IdentityBoot[] = [
@@ -2319,6 +2320,7 @@ export async function startHttpServer(
   }
 
   const server: Server = createServer((req, res) => {
+    enterRequestProof(req, res)
     const finishRequestTiming = requestTiming.start(req, res)
     if (finishRequestTiming) res.once("finish", finishRequestTiming)
     void (async () => {
@@ -2454,7 +2456,7 @@ export async function startHttpServer(
           return
         }
         if (path === "/mcp" || path.startsWith("/mcp/caller/")) {
-          await runWithRequestProof(req, () => handleMcp(req, res))
+          await handleMcp(req, res)
           return
         }
         if (path === "/conversations" && req.method === "GET") {

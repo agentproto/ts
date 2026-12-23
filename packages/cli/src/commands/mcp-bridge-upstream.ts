@@ -145,14 +145,20 @@ export class DaemonUpstream {
     const client = new Client({ name: "agentproto-mcp-bridge", version: "0.1.0" }, { capabilities: {} })
     const transport = new StreamableHTTPClientTransport(new URL(this.url), {
       requestInit: { headers: this.headers },
-      // The operator credential is read from its file at each request, never
-      // held by the bridge, and only for the daemon on this machine.
+      // A proof bound to each request, computed from the credential file at the
+      // moment of the call; the bridge never holds the secret, and only the
+      // daemon on this machine gets a proof.
       fetch: (input, init) => {
-        const extra = loopbackOperatorHeaders(this.url)
-        if (Object.keys(extra).length === 0) return fetch(input, init)
-        const headers = new Headers(init?.headers)
-        for (const [k, v] of Object.entries(extra)) headers.set(k, v)
-        return fetch(input, { ...init, headers })
+        const body = init?.body
+        if (typeof input === "string" || input instanceof URL) {
+          const extra = loopbackOperatorHeaders(String(input), init?.method ?? "GET", body === null ? undefined : (body as string | Uint8Array | undefined))
+          if (Object.keys(extra).length > 0) {
+            const headers = new Headers(init?.headers)
+            for (const [k, v] of Object.entries(extra)) headers.set(k, v)
+            return fetch(input, { ...init, headers })
+          }
+        }
+        return fetch(input, init)
       },
     })
     // A late close or error of an old transport must not tear down a newer

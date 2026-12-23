@@ -329,7 +329,7 @@ export function httpPostJson<T>(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url))
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
     const req = lib.request(u, { method: "POST", headers, ...(opts?.signal ? { signal: opts.signal } : {}) }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -411,7 +411,7 @@ export function httpPatchRaw(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url))
+    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload))
     const req = lib.request(u, { method: "PATCH", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -438,7 +438,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     const lib = u.protocol === "https:" ? https : http
     const headers: Record<string, string> = {}
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url))
+    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE"))
     const req = lib.request(u, { method: "DELETE", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -462,16 +462,11 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
 }
 
 /**
- * The operator-credential header for a call to the daemon on this machine,
- * read from the file at call time. Nothing for a non-loopback URL, from inside
- * a daemon-launched session, or when the file cannot be read.
+ * The operator proof header for one call to the daemon on this machine: a
+ * proof bound to this request, never the secret itself, read from the file at
+ * call time. Nothing for a non-loopback URL, from inside a daemon-launched
+ * session, or when the file cannot be read.
  */
-export function loopbackOperatorHeaders(url: string): Record<string, string> {
-  try {
-    const host = new URL(url).hostname
-    if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]" && host !== "::1") return {}
-  } catch {
-    return {}
-  }
-  return operatorCredentialHeaders({ url })
+export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array): Record<string, string> {
+  return operatorCredentialHeaders({ url, method, body })
 }

@@ -1,0 +1,123 @@
+/**
+ * Root of request handling for caller proof: builds the (lazy) proof of a
+ * request, makes it available to everything the request does, and counts the
+ * reserved acts reached through HTTP routes and `/mcp` requests.
+ *
+ * The proof is bound to the request body (`proof.ts`). The body is hashed as
+ * it is buffered by the HTTP parser, without consuming it, so no handler sees
+ * a different stream; the proof is evaluated when asked, which for a tool call
+ * or at the end of a response is after the body was read. A body that was
+ * never read cannot be checked: a proof for such a request is `invalid`.
+ */
+
+import { createHash } from "node:crypto"
+import type { IncomingMessage, ServerResponse } from "node:http"
+
+import { callerProof, type CallerProof } from "./caller.js"
+import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
+import { enterProof, type ProofHandle } from "./context.js"
+import { sharedOperatorCredentialStore } from "./credential.js"
+import { countCallerProof } from "./counts.js"
+import { httpReservedActOf } from "./http-routes.js"
+import { isLoopbackDirect } from "./loopback.js"
+import { EMPTY_BODY_SHA256 } from "./proof.js"
+import { observeReservedAct } from "./reserved-acts.js"
+import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
+import { CALLER_SESSION_ID_HEADER } from "../sessions/env.js"
+import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
+
+const first = (v: string | string[] | undefined): string | undefined => {
+  const value = (Array.isArray(v) ? v[0] : v)?.trim()
+  return value ? value : undefined
+}
+
+/** The claim a request makes about who calls: query, `/mcp/caller/<id>` path, or header. */
+function claimOf(req: IncomingMessage): string | undefined {
+  const url = req.url ?? ""
+  const q = url.indexOf("?")
+  const fromQuery = q === -1 ? undefined : (new URLSearchParams(url.slice(q + 1)).get("callerSessionId") ?? undefined)
+  return fromQuery || callerSessionIdFromMcpPath(url) || first(req.headers[CALLER_SESSION_ID_HEADER])
+}
+
+/** Hash the body as the parser buffers it. Returns the digest once the body is complete. */
+function tapBody(req: IncomingMessage): () => string | undefined {
+  const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0
+  if (!hasBody) return () => EMPTY_BODY_SHA256
+  const hash = createHash("sha256")
+  let digest: string | undefined
+  const push = req.push.bind(req)
+  req.push = (chunk, encoding) => {
+    if (digest === undefined) {
+      if (chunk === null) digest = hash.digest("hex")
+      else hash.update(chunk as Uint8Array | string)
+    }
+    return push(chunk, encoding)
+  }
+  return () => digest
+}
+
+/** `host:port` of the Host header, checked against the port this daemon listens on (not the header alone). */
+function boundHost(req: IncomingMessage): { host: string; port: number } | undefined {
+  const raw = first(req.headers.host)
+  const localPort = req.socket.localPort
+  if (raw === undefined || localPort === undefined) return undefined
+  const m = /^(\[[^\]]+\]|[^:]+)(?::(\d{1,5}))?$/.exec(raw)
+  if (!m) return undefined
+  const host = m[1]!.replace(/^\[|\]$/g, "").toLowerCase()
+  const port = m[2] === undefined ? 80 : Number(m[2])
+  if (port !== localPort) return undefined
+  if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") return undefined
+  return { host, port }
+}
+
+/** The proof of `req`, evaluated now. */
+function proofHandle(req: IncomingMessage): ProofHandle {
+  const presented = first(req.headers[OPERATOR_CREDENTIAL_HEADER])
+  const digest = presented === undefined ? undefined : tapBody(req)
+  let memo: CallerProof | undefined
+  return {
+    current() {
+      if (memo) return memo
+      const bodyDone = digest === undefined || digest() !== undefined
+      const proof = callerProof({
+        ...(presented !== undefined ? { operatorProof: presented } : {}),
+        loopbackDirect: isLoopbackDirect(req),
+        verifyOperatorProof: p => {
+          const bound = boundHost(req)
+          const body = digest?.()
+          if (!bound || body === undefined) return false
+          return sharedOperatorCredentialStore().verifyProof(p, {
+            method: req.method ?? "GET",
+            host: bound.host,
+            port: bound.port,
+            target: req.url ?? "/",
+            bodySha256: body,
+          })
+        },
+        ...(first(req.headers[SESSION_TOKEN_HEADER]) !== undefined ? { sessionToken: first(req.headers[SESSION_TOKEN_HEADER])! } : {}),
+        ...(claimOf(req) !== undefined ? { claimedSessionId: claimOf(req)! } : {}),
+        verifySessionToken: t => verifySessionToken(t),
+      })
+      if (bodyDone) memo = proof
+      return proof
+    },
+  }
+}
+
+/**
+ * Call first thing for every request: carries the proof to the handlers and
+ * counts the reserved acts (HTTP routes, once answered with a non-error
+ * status) and the `/mcp` requests by proof. Reads headers only; it never
+ * answers, refuses or changes the request.
+ */
+export function enterRequestProof(req: IncomingMessage, res: ServerResponse): void {
+  const handle = proofHandle(req)
+  enterProof(handle)
+  const path = (req.url ?? "").split("?")[0] ?? ""
+  if (path === "/mcp" || path.startsWith("/mcp/")) {
+    res.once("finish", () => countCallerProof(handle.current().kind))
+    return
+  }
+  const route = httpReservedActOf(req.method ?? "GET", path)
+  if (route) res.once("finish", () => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined))
+}

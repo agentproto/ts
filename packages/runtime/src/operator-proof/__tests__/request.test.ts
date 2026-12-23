@@ -1,0 +1,140 @@
+/** The proof on a real HTTP request: bound to the body as read, to the port, and counted per route. */
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { currentCallerProof } from "../context.js"
+import { ensureOperatorCredentialFile, operatorCredentialHeaders, OPERATOR_CREDENTIAL_HEADER } from "../client.js"
+import { enterRequestProof } from "../request.js"
+import { reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
+import { HTTP_RESERVED_ROUTES, httpReservedActOf } from "../http-routes.js"
+
+let home: string
+let prev: string | undefined
+let server: Server
+let answers: Array<{ kind: string; of?: string }>
+
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), "op-req-"))
+  prev = process.env.AGENTPROTO_HOME
+  process.env.AGENTPROTO_HOME = home
+  ensureOperatorCredentialFile()
+  resetReservedActCounts()
+  answers = []
+  server = createServer((req, res) => {
+    enterRequestProof(req, res)
+    void (async () => {
+      let raw = ""
+      for await (const c of req) raw += c
+      answers.push(currentCallerProof() as { kind: string; of?: string })
+      res.writeHead(raw === "boom" ? 500 : 200)
+      res.end("{}")
+    })()
+  })
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r))
+})
+afterEach(async () => {
+  if (prev === undefined) delete process.env.AGENTPROTO_HOME
+  else process.env.AGENTPROTO_HOME = prev
+  await new Promise<void>(r => server.close(() => r()))
+  rmSync(home, { recursive: true, force: true })
+})
+
+const port = (): number => (server.address() as AddressInfo).port
+const urlOf = (path: string, host = "127.0.0.1"): string => `http://${host}:${port()}${path}`
+
+async function send(path: string, init: { method?: string; body?: string; signFor?: { path?: string; body?: string; port?: number; method?: string }; headers?: Record<string, string> } = {}): Promise<void> {
+  const method = init.method ?? "POST"
+  const signed = init.signFor
+    ? operatorCredentialHeaders({
+        url: `http://127.0.0.1:${init.signFor.port ?? port()}${init.signFor.path ?? path}`,
+        method: init.signFor.method ?? method,
+        body: init.signFor.body ?? init.body,
+        env: {},
+      })
+    : {}
+  const res = await fetch(urlOf(path), { method, ...(init.body !== undefined ? { body: init.body } : {}), headers: { ...signed, ...(init.headers ?? {}) } })
+  await res.text()
+}
+
+describe("operator proof on a real request", () => {
+  it("a proof for this exact request makes the call the operator's", async () => {
+    await send("/permissions/abc", { body: '{"decision":"deny"}', signFor: {} })
+    expect(answers).toEqual([{ kind: "operator" }])
+  })
+
+  it("the same proof does not carry to another body, path, method or port", async () => {
+    await send("/permissions/abc", { body: '{"decision":"allow"}', signFor: { body: '{"decision":"deny"}' } })
+    await send("/permissions/abc", { body: "{}", signFor: { path: "/permissions/other" } })
+    await send("/permissions/abc", { body: "{}", signFor: { method: "PATCH" } })
+    await send("/permissions/abc", { body: "{}", signFor: { port: port() + 1 } })
+    expect(answers.map(a => a.kind)).toEqual(["invalid", "invalid", "invalid", "invalid"])
+  })
+
+  it("a proof for a request with no body works for a GET, and the body is still readable by the handler", async () => {
+    await send("/x", { method: "GET", signFor: {} })
+    await send("/x", { body: "hello", signFor: {} })
+    expect(answers.map(a => a.kind)).toEqual(["operator", "operator"])
+  })
+
+  it("a stale proof, a forwarded request and a made-up header are invalid, never anonymous", async () => {
+    await send("/x", { method: "GET", headers: { [OPERATOR_CREDENTIAL_HEADER]: "v1.1.00" } })
+    await send("/x", { method: "GET", signFor: {}, headers: { "x-forwarded-for": "1.2.3.4" } })
+    await send("/x", { method: "GET", headers: { [OPERATOR_CREDENTIAL_HEADER]: "garbage" } })
+    expect(answers).toEqual([
+      { kind: "invalid", of: "operator-proof" },
+      { kind: "invalid", of: "operator-proof" },
+      { kind: "invalid", of: "operator-proof" },
+    ])
+  })
+
+  it("the Host header alone does not carry a proof to another port", async () => {
+    const signed = operatorCredentialHeaders({ url: `http://127.0.0.1:${port() + 1}/x`, method: "GET", env: {} })
+    const res = await fetch(urlOf("/x"), { headers: { ...signed, host: `127.0.0.1:${port() + 1}` } }).catch(() => undefined)
+    await res?.text()
+    // Node's fetch refuses to override Host; either way no request becomes the operator's.
+    expect(answers.every(a => a.kind !== "operator")).toBe(true)
+  })
+})
+
+describe("reserved acts on HTTP routes", () => {
+  it("counts by proof, per route label, once answered without an error", async () => {
+    await send("/permissions/abc", { body: "{}" })
+    await send("/permissions/abc", { body: "{}", signFor: {} })
+    await send("/permissions/abc", { body: "{}", headers: { "x-agentproto-caller-session-id": "someone" } })
+    await send("/permissions/abc", { body: "boom" })
+    await new Promise(r => setTimeout(r, 30))
+    const r = reservedActsReport().reservedActs.permission_answer!
+    expect(r.calls).toBe(3)
+    expect(r.byProof).toEqual({ anonymous: 1, operator: 1, claim: 1 })
+    expect(r.wouldBeRefused).toBe(2)
+    expect(r.via).toEqual({ "POST /permissions/:id": 3 })
+  })
+
+  it("counts a read of the same path as nothing, and /mcp requests by proof", async () => {
+    await send("/permissions/abc", { method: "GET" })
+    await send("/mcp", { body: "{}" })
+    await new Promise(r => setTimeout(r, 30))
+    expect(reservedActsReport().reservedActs.permission_answer!.calls).toBe(0)
+    expect(reservedActsReport().callerProofs).toEqual({ anonymous: 1 })
+  })
+
+  it("the route table names the acts of the survey", () => {
+    const at = (m: string, p: string) => httpReservedActOf(m, p)?.act
+    expect(at("POST", "/approvals/a1/decision")).toBe("approval_card_decision")
+    expect(at("POST", "/approvals/a1/decision/web")).toBe("approval_card_decision")
+    expect(at("POST", "/permissions/p1")).toBe("permission_answer")
+    expect(at("PATCH", "/config")).toBe("config_write")
+    expect(at("POST", "/sessions/agent")).toBe("operator_launch")
+    expect(at("POST", "/sessions")).toBe("operator_launch")
+    for (const s of ["prompt", "kill", "restart", "interrupt", "handoff", "terminal/input"]) expect(at("POST", `/sessions/s1/${s}`)).toBe("session_drive")
+    expect(at("DELETE", "/sessions/s1")).toBe("session_drive")
+    expect(at("POST", "/auth/profiles")).toBe("host_exec_and_auth")
+    expect(at("DELETE", "/cron/c1")).toBe("host_exec_and_auth")
+    expect(at("GET", "/sessions")).toBeUndefined()
+    expect(HTTP_RESERVED_ROUTES.length).toBeGreaterThan(10)
+  })
+})

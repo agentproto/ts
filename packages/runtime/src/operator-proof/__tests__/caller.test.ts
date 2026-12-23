@@ -4,7 +4,7 @@ import { actsAsOperatorToday, callerProof, wouldBeRefused, type CallerEvidence }
 
 const base: CallerEvidence = {
   loopbackDirect: true,
-  verifyOperatorCredential: p => p === "good-secret",
+  verifyOperatorProof: p => p === "good-proof",
   verifySessionToken: t => (t === "tok-a" ? "sess-a" : undefined),
 }
 
@@ -14,46 +14,38 @@ describe("callerProof", () => {
     expect(callerProof({ ...base, claimedSessionId: "x" })).toEqual({ kind: "claim", claimedSessionId: "x" })
   })
 
-  it("operator with the right secret on a direct loopback request", () => {
-    expect(callerProof({ ...base, operatorCredential: "good-secret" })).toEqual({ kind: "operator" })
+  it("operator with a valid proof on a direct loopback request", () => {
+    expect(callerProof({ ...base, operatorProof: "good-proof" })).toEqual({ kind: "operator" })
   })
 
-  it("a wrong secret is invalid, never anonymous", () => {
-    expect(callerProof({ ...base, operatorCredential: "nope" })).toEqual({ kind: "invalid", of: "operator-credential" })
+  it("a wrong proof is invalid, never anonymous; so is a good one on a forwarded request", () => {
+    expect(callerProof({ ...base, operatorProof: "nope" })).toEqual({ kind: "invalid", of: "operator-proof" })
+    expect(callerProof({ ...base, loopbackDirect: false, operatorProof: "good-proof" })).toEqual({ kind: "invalid", of: "operator-proof" })
   })
 
-  it("the right secret on a forwarded request is invalid", () => {
-    expect(callerProof({ ...base, loopbackDirect: false, operatorCredential: "good-secret" })).toEqual({
-      kind: "invalid",
-      of: "operator-credential",
-    })
+  it("rule 1: a valid session token wins over the operator proof", () => {
+    expect(callerProof({ ...base, operatorProof: "good-proof", sessionToken: "tok-a" })).toEqual({ kind: "session", sessionId: "sess-a" })
+    expect(callerProof({ ...base, operatorProof: "good-proof", sessionToken: "tok-a", claimedSessionId: "sess-a" }).kind).toBe("session")
   })
 
-  it("rule 1: a valid session token wins over the operator secret", () => {
-    expect(callerProof({ ...base, operatorCredential: "good-secret", sessionToken: "tok-a" })).toEqual({
-      kind: "session",
-      sessionId: "sess-a",
-    })
-    expect(callerProof({ ...base, operatorCredential: "good-secret", sessionToken: "tok-a", claimedSessionId: "sess-a" }).kind).toBe("session")
-  })
-
-  it("a bad token, or a token contradicting the claim, is invalid even with the secret", () => {
-    expect(callerProof({ ...base, operatorCredential: "good-secret", sessionToken: "bad" })).toEqual({ kind: "invalid", of: "session-token" })
+  it("a bad token, or one contradicting the claim, is invalid even with a good proof", () => {
+    expect(callerProof({ ...base, operatorProof: "good-proof", sessionToken: "bad" })).toEqual({ kind: "invalid", of: "session-token" })
     expect(callerProof({ ...base, sessionToken: "tok-a", claimedSessionId: "sess-b" })).toEqual({ kind: "invalid", of: "session-token" })
   })
 
-  it("an operator secret beats a bare claim", () => {
-    expect(callerProof({ ...base, operatorCredential: "good-secret", claimedSessionId: "x" })).toEqual({ kind: "operator" })
+  it("a proof beats a bare claim", () => {
+    expect(callerProof({ ...base, operatorProof: "good-proof", claimedSessionId: "x" })).toEqual({ kind: "operator" })
   })
 
-  it("who acts as the operator today, and who a host that closed it would refuse", () => {
+  it("AIP-46 rule 7: a claim is served as the operator today, and would be refused", () => {
+    expect(actsAsOperatorToday({ kind: "claim", claimedSessionId: "s" })).toBe(true)
     expect(actsAsOperatorToday({ kind: "anonymous" })).toBe(true)
-    expect(actsAsOperatorToday({ kind: "operator" })).toBe(true)
-    expect(actsAsOperatorToday({ kind: "invalid", of: "operator-credential" })).toBe(true)
+    expect(actsAsOperatorToday({ kind: "invalid", of: "operator-proof" })).toBe(true)
     expect(actsAsOperatorToday({ kind: "session", sessionId: "s" })).toBe(false)
-    expect(actsAsOperatorToday({ kind: "claim", claimedSessionId: "s" })).toBe(false)
+    expect(wouldBeRefused({ kind: "claim", claimedSessionId: "s" })).toBe(true)
     expect(wouldBeRefused({ kind: "anonymous" })).toBe(true)
     expect(wouldBeRefused({ kind: "invalid", of: "session-token" })).toBe(true)
     expect(wouldBeRefused({ kind: "operator" })).toBe(false)
+    expect(wouldBeRefused({ kind: "session", sessionId: "s" })).toBe(false)
   })
 })

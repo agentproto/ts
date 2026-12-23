@@ -1,30 +1,45 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { IncomingMessage } from "node:http"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { runWithRequestProof } from "../context.js"
+import type { CallerProof } from "../caller.js"
+import { configureClaimClassifier } from "../counts.js"
+import { runWithProof } from "../context.js"
 import { reservedActOf, reservedActsReport, resetReservedActCounts, withReservedActCounting } from "../reserved-acts.js"
-
-const fakeReq = (headers: Record<string, string> = {}, url = "/mcp", remote = "127.0.0.1"): IncomingMessage =>
-  ({ headers, url, socket: { remoteAddress: remote } }) as unknown as IncomingMessage
 
 afterEach(() => resetReservedActCounts())
 
 describe("reservedActOf", () => {
-  it("maps tools to acts; agent_start only when it names an operator", () => {
+  it("maps tools to acts", () => {
     expect(reservedActOf("approval_card_decide")).toBe("approval_card_decision")
     expect(reservedActOf("permissions_respond")).toBe("permission_answer")
     expect(reservedActOf("config_set")).toBe("config_write")
     expect(reservedActOf("agent_kill")).toBe("session_drive")
-    expect(reservedActOf("command_execute")).toBe("host_exec_and_auth")
+    expect(reservedActOf("terminal_input")).toBe("session_drive")
+    expect(reservedActOf("sandbox_exec")).toBe("host_exec_and_auth")
+    expect(reservedActOf("join_token_create")).toBe("host_exec_and_auth")
     expect(reservedActOf("session_list")).toBeUndefined()
+  })
+
+  it("agent_start only when it asks for an operator, an access or a changed protection", () => {
     expect(reservedActOf("agent_start", [{ adapter: "x" }])).toBeUndefined()
-    expect(reservedActOf("agent_start", [{ adapter: "x", operator: "someone" }])).toBe("operator_launch")
+    expect(reservedActOf("agent_start", [{ adapter: "x", commandSandbox: "workspace" }])).toBeUndefined()
+    for (const extra of [
+      { operator: "someone" },
+      { access: "full" },
+      { posture: "x" },
+      { mode: "auto" },
+      { commandSandbox: "off" },
+      { hooks: {} },
+      { mcpServers: [] },
+      { allowPromptFrom: ["a"] },
+    ]) {
+      expect(reservedActOf("agent_start", [{ adapter: "x", ...extra }])).toBe("operator_launch")
+    }
   })
 })
 
 describe("withReservedActCounting", () => {
-  async function call(req: IncomingMessage | undefined, tool = "config_set"): Promise<string> {
+  async function call(proof: CallerProof | undefined, tool = "config_set"): Promise<void> {
     const server = new McpServer({ name: "t", version: "0" })
     let ran = 0
     withReservedActCounting(server).tool(tool, "d", async () => {
@@ -33,41 +48,50 @@ describe("withReservedActCounting", () => {
     })
     const registered = (server as unknown as { _registeredTools: Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }> })._registeredTools[tool]!
     const run = () => registered.handler({}, {})
-    if (req) await runWithRequestProof(req, run)
+    if (proof) await runWithProof({ current: () => proof }, run)
     else await run()
     expect(ran).toBe(1)
-    return "ok"
   }
 
-  it("counts anonymous calls as 'would have been refused' and still runs the handler", async () => {
-    await call(fakeReq())
+  it("counts an anonymous call as would-be-refused and still runs the handler", async () => {
+    await call({ kind: "anonymous" })
     const r = reservedActsReport().reservedActs.config_write!
-    expect(r.calls).toBe(1)
-    expect(r.wouldBeRefused).toBe(1)
-    expect(r.byProof.anonymous).toBe(1)
+    expect(r).toMatchObject({ calls: 1, wouldBeRefused: 1, byProof: { anonymous: 1 }, via: { config_set: 1 } })
   })
 
-  it("an invalid operator secret counts as would-be-refused, not as anonymous", async () => {
-    await call(fakeReq({ "x-agentproto-operator-credential": "wrong-wrong-wrong-wrong-wrong-wrong-wrong" }))
+  it("an invalid proof is counted as invalid, not anonymous", async () => {
+    await call({ kind: "invalid", of: "operator-proof" })
     const r = reservedActsReport().reservedActs.config_write!
-    expect(r.byProof.invalid).toBe(1)
-    expect(r.byProof.anonymous).toBeUndefined()
+    expect(r.byProof).toEqual({ invalid: 1 })
     expect(r.wouldBeRefused).toBe(1)
   })
 
-  it("a bare claim is not an anonymous-operator call and is not counted", async () => {
-    await call(fakeReq({}, "/mcp?callerSessionId=abc"))
-    expect(reservedActsReport().reservedActs.config_write!.calls).toBe(0)
-    expect(reservedActsReport().callerProofs.claim).toBe(1)
+  it("a proven operator is counted, but would not be refused", async () => {
+    await call({ kind: "operator" })
+    expect(reservedActsReport().reservedActs.config_write).toMatchObject({ calls: 1, wouldBeRefused: 0, byProof: { operator: 1 } })
   })
 
-  it("outside a request nothing is counted; a non-reserved tool is never counted", async () => {
+  it("a claim is counted with its class; an undelivered claim is shown apart and not in would-be-refused", async () => {
+    configureClaimClassifier(id => (id === "u" ? "undelivered" : id === "e" ? "external" : "unknown"))
+    await call({ kind: "claim", claimedSessionId: "e" })
+    await call({ kind: "claim", claimedSessionId: "u" })
+    await call({ kind: "claim", claimedSessionId: "zzz" })
+    const r = reservedActsReport().reservedActs.config_write!
+    expect(r.calls).toBe(3)
+    expect(r.claimClasses).toEqual({ external: 1, undelivered: 1, unknown: 1 })
+    expect(r.undeliveredClaims).toBe(1)
+    expect(r.wouldBeRefused).toBe(2)
+    configureClaimClassifier(() => "unknown")
+  })
+
+  it("a proven session is not counted; outside a request and for a non-reserved tool nothing is counted", async () => {
+    await call({ kind: "session", sessionId: "s" })
     await call(undefined)
-    await call(fakeReq(), "session_list")
+    await call({ kind: "anonymous" }, "session_list")
     for (const c of Object.values(reservedActsReport().reservedActs)) expect(c.calls).toBe(0)
   })
 
   it("the report holds counts only", () => {
-    expect(JSON.stringify(reservedActsReport())).not.toMatch(/secret|token/i)
+    expect(JSON.stringify(reservedActsReport())).not.toMatch(/secret|credential|token|session-id|"v1\./i)
   })
 })

@@ -1,32 +1,37 @@
 /**
  * Reserved acts: calls that only the operator should make, and that today
- * work for any caller who names no session (AIP-46 rule 5).
+ * work for any caller who proves no session (AIP-46 rules 5 and 7).
  *
- * This module only OBSERVES. For each reserved act reached through an MCP
- * tool it counts the call by caller proof, and counts separately the calls a
- * host that stopped treating anonymous callers as the operator would have
- * refused ("would have been refused"). Nothing is refused or changed here:
- * the original handler always runs.
+ * This module only OBSERVES. For each reserved act, reached through an MCP
+ * tool or an HTTP route, it counts the call by caller proof, and counts
+ * separately the calls a host that stopped serving unproven callers as the
+ * operator would have refused ("would have been refused"). Nothing is refused
+ * or changed here: the original handler always runs.
  *
- * Only calls that act as the operator today are counted (proven operator,
- * anonymous, invalid credential). A session or a claim is not the operator,
- * so it is not an anonymous-operator call. Counts are per boot, in memory.
+ * Counted: everything except a proven session (a proven operator, an
+ * anonymous call, an invalid proof, and any claim: a claim carries no proof,
+ * and rule 7 evaluates an external id as anonymous). `undeliveredClaims`
+ * (claims from a session whose token was never deliverable, rule 8) are shown
+ * apart and are NOT part of `wouldBeRefused`: they must never be refused.
+ * Counts are per boot, in memory.
  *
  * For the next step: a refusal must use `wouldBeRefused` from `caller.ts`
- * with the same {@link currentCallerProof}, so the counters and a later
- * refusal cannot disagree.
+ * with the same proof, so the counters and a later refusal cannot disagree.
+ * The next PR closes acts one at a time; a zero or a low count here for one
+ * act is not a green light for the others. A compound call answered `allow`
+ * is judged elsewhere; this module says who called.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
-import { actsAsOperatorToday, wouldBeRefused, type CallerProofKind } from "./caller.js"
+import { actsAsOperatorToday, wouldBeRefused, type CallerProof, type CallerProofKind } from "./caller.js"
+import { callerProofs, classifyClaim, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
 import { currentCallerProof } from "./context.js"
-import { callerProofs, resetCallerProofs, startedAt } from "./counts.js"
 
 export type ReservedAct =
   | "approval_card_decision" // 1: decide an approval from a card
   | "permission_answer" // 3: answer a permission request
-  | "operator_launch" // 5: start a session as/for an operator
+  | "operator_launch" // 5: start a session as/for an operator, or without protection
   | "config_write" // 6: change configuration
   | "session_drive" // 7: kill or steer another session
   | "host_exec_and_auth" // 10: run commands, change auth profiles, open the host
@@ -40,75 +45,133 @@ export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "host_exec_and_auth",
 ]
 
-/** MCP tool name -> the reserved act it performs. */
-const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
+/** MCP tool name -> the reserved act it performs. Checked against the real registrations by a test. */
+export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   approval_card_decide: "approval_card_decision",
   permissions_respond: "permission_answer",
   config_set: "config_write",
   tool_modes_set: "config_write",
+  agent_set_posture: "config_write",
+  agent_set_prompt_policy: "config_write",
+  agent_set_operator_label: "config_write",
+  telegram_bot_token_set: "config_write",
   agent_kill: "session_drive",
   agent_interrupt: "session_drive",
-  agent_prompt: "session_drive",
   session_restart: "session_drive",
   session_continue_fresh: "session_drive",
+  session_continue_interrupted: "session_drive",
   session_handoff: "session_drive",
+  session_adopt: "session_drive",
+  session_migrate: "session_drive",
+  session_queue_promote: "session_drive",
+  session_queue_deliver: "session_drive",
+  session_queue_drop: "session_drive",
+  terminal_input: "session_drive",
+  terminal_kill: "session_drive",
+  message_send: "session_drive",
   command_execute: "host_exec_and_auth",
   terminal_start: "host_exec_and_auth",
+  sandbox_exec: "host_exec_and_auth",
   cron_create: "host_exec_and_auth",
+  cron_update: "host_exec_and_auth",
+  cron_run: "host_exec_and_auth",
+  workflow_run_file: "host_exec_and_auth",
+  mcp_import: "host_exec_and_auth",
+  app_install: "host_exec_and_auth",
   remote_enable: "host_exec_and_auth",
   tunnel_create: "host_exec_and_auth",
+  tunnel_login: "host_exec_and_auth",
+  pair_confirm: "host_exec_and_auth",
+  pair_offer: "host_exec_and_auth",
+  join_token_create: "host_exec_and_auth",
+  device_add: "host_exec_and_auth",
   auth_profile_create: "host_exec_and_auth",
+  auth_profile_update: "host_exec_and_auth",
+  auth_profile_set_enabled: "host_exec_and_auth",
   auth_profile_delete: "host_exec_and_auth",
   auth_profile_import: "host_exec_and_auth",
 }
 
-/** Arguments of `agent_start` that start a session as or for the operator. */
-function startsAsOperator(args: unknown): boolean {
+/** `agent_start` arguments that start a session as or for the operator, or with a protection changed. */
+const LAUNCH_FIELDS_PRESENT = [
+  "operator",
+  "operatorLabel",
+  "operatorDigest",
+  "access",
+  "posture",
+  "mode",
+  "hooks",
+  "mcpServers",
+  "allowPromptFrom",
+  "permissionHold",
+  "credentialRelay",
+  "deviceBridge",
+  "secrets",
+  "auth",
+] as const
+
+function startsUnprotected(args: unknown): boolean {
   const first = Array.isArray(args) ? args[0] : undefined
   if (typeof first !== "object" || first === null) return false
   const a = first as Record<string, unknown>
-  return a.operator !== undefined || a.operatorLabel !== undefined || a.access !== undefined
+  if (a.commandSandbox === "off") return true
+  return LAUNCH_FIELDS_PRESENT.some(k => a[k] !== undefined)
 }
 
 export function reservedActOf(tool: string, args?: unknown): ReservedAct | undefined {
-  if (tool === "agent_start") return startsAsOperator(args) ? "operator_launch" : undefined
+  if (tool === "agent_start") return startsUnprotected(args) ? "operator_launch" : undefined
   return ACT_OF_TOOL[tool]
 }
 
 interface ActCounts {
   calls: number
   wouldBeRefused: number
+  /** Claims from a session whose token was never deliverable (rule 8): never to be refused. */
+  undeliveredClaims: number
   byProof: Partial<Record<CallerProofKind, number>>
+  claimClasses: Partial<Record<ClaimClass, number>>
+  /** Where the calls came from: a tool name or `METHOD /route`. */
+  via: Record<string, number>
 }
 
+const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, via: {} })
 const counts = new Map<ReservedAct, ActCounts>()
+const registered = new Set<string>()
 
-/** Count a reserved act reached by the current request. No-op outside a request. */
-export function observeReservedAct(act: ReservedAct): void {
-  const proof = currentCallerProof()
+/** Count one reserved act reached by a call of this proof. */
+export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string): void {
   if (!proof || !actsAsOperatorToday(proof)) return
-  const c = counts.get(act) ?? { calls: 0, wouldBeRefused: 0, byProof: {} }
+  const c = counts.get(act) ?? fresh()
   c.calls++
-  if (wouldBeRefused(proof)) c.wouldBeRefused++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
+  c.via[via] = (c.via[via] ?? 0) + 1
+  if (proof.kind === "claim") {
+    const cls = classifyClaim(proof.claimedSessionId)
+    c.claimClasses[cls] = (c.claimClasses[cls] ?? 0) + 1
+    if (cls === "undelivered") c.undeliveredClaims++
+    else c.wouldBeRefused++
+  } else if (wouldBeRefused(proof)) c.wouldBeRefused++
   counts.set(act, c)
 }
 
 /**
  * Count reserved-act calls on a server's tool registrations. The handler is
  * the last argument of `tool()` / `registerTool()`; it is always called.
+ * Every registered name is remembered so a test can check the table above
+ * against the tools that really exist.
  */
 export function withReservedActCounting(server: McpServer): McpServer {
   return new Proxy(server, {
     get(target, prop, receiver) {
       if (prop === "tool" || prop === "registerTool") {
         return (name: string, ...rest: unknown[]): unknown => {
+          registered.add(name)
           const last = rest.length - 1
           const handler = rest[last]
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
               const act = reservedActOf(name, args)
-              if (act) observeReservedAct(act)
+              if (act) observeReservedAct(act, currentCallerProof(), name)
               return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
@@ -121,7 +184,12 @@ export function withReservedActCounting(server: McpServer): McpServer {
   })
 }
 
-/** The `GET /identity` fields: counts only, never a secret, token or id. */
+/** Tool names that went through {@link withReservedActCounting} in this process. */
+export function countedToolNames(): ReadonlySet<string> {
+  return registered
+}
+
+/** The `GET /identity` fields: counts only, never a secret, proof, token or session id. */
 export function reservedActsReport(): {
   reservedActs: Record<string, ActCounts>
   callerProofs: Partial<Record<CallerProofKind, number>>
@@ -130,13 +198,14 @@ export function reservedActsReport(): {
   const reservedActs: Record<string, ActCounts> = {}
   for (const act of RESERVED_ACT_IDS) {
     const c = counts.get(act)
-    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof } } : { calls: 0, wouldBeRefused: 0, byProof: {} }
+    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, via: { ...c.via } } : fresh()
   }
   return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt }
 }
 
-/** Test helper: forget every count. */
+/** Test helper: forget every count and every remembered tool name. */
 export function resetReservedActCounts(): void {
   counts.clear()
+  registered.clear()
   resetCallerProofs()
 }
