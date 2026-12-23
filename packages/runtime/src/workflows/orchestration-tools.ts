@@ -515,7 +515,10 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       // try/catch is defense in depth for anything else, mirroring
       // `workflow_run_file`'s own handler above.
       try {
-        const result = await workflowRunner.retry(input.runId, input.input !== undefined ? { input: input.input } : undefined)
+        const result = await workflowRunner.retry(input.runId, {
+          ...(input.input !== undefined ? { input: input.input } : {}),
+          ...(callerSessionId ? { callerSessionId } : {}),
+        })
         if (!result.ok) {
           return {
             content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],

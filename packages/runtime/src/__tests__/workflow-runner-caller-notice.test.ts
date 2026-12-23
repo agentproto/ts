@@ -176,6 +176,31 @@ describe("workflow outcome notice to the caller", () => {
     expect(runner.status(run.runId)?.status).toBe("done")
   })
 
+  it("tells the session that retries a run, not the original caller", async () => {
+    const c = collector()
+    const { runner } = setup("fail", c.send)
+    const first = await runner.start({ workflowId: "w", stages: oneStep, callerSessionId: "sess_a" })
+    await c.reached(1)
+    const res = await runner.retry(first.runId, { callerSessionId: "sess_b" })
+    expect(res.ok).toBe(true)
+    await c.reached(2)
+    await settle()
+    expect(c.messages.map(m => m.to)).toEqual(["sess_a", "sess_b"])
+    expect(res.ok && runner.status(res.run.runId)?.callerSessionId).toBe("sess_b")
+  })
+
+  it("keeps telling the original caller when a retry has no calling session", async () => {
+    const c = collector()
+    const { runner } = setup("fail", c.send)
+    const first = await runner.start({ workflowId: "w", stages: oneStep, callerSessionId: "sess_a" })
+    await c.reached(1)
+    const res = await runner.retry(first.runId)
+    expect(res.ok).toBe(true)
+    await c.reached(2)
+    await settle()
+    expect(c.messages.map(m => m.to)).toEqual(["sess_a", "sess_a"])
+  })
+
   it("starts a turn on an idle caller through the real sessions registry", async () => {
     const real = createSessionsRegistry({ persist: false })
     registries.push(real)

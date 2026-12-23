@@ -301,7 +301,7 @@ export interface WorkflowRunner {
    */
   retry(
     runId: string,
-    input?: { input?: unknown },
+    input?: { input?: unknown; callerSessionId?: string },
   ): Promise<
     | { ok: true; run: WorkflowRun }
     | { ok: false; error: "run_not_found" | "not_retryable"; message: string }
@@ -3559,7 +3559,7 @@ export function createWorkflowRunner(opts: {
         ...(orig.appId !== undefined ? { appId: orig.appId } : {}),
         ...(orig.appRunId !== undefined ? { appRunId: orig.appRunId } : {}),
         ...(orig.item !== undefined ? { item: orig.item } : {}),
-        ...(orig.callerSessionId !== undefined ? { callerSessionId: orig.callerSessionId } : {}),
+        ...(((c) => (c !== undefined ? { callerSessionId: c } : {}))(retryInput?.callerSessionId ?? orig.callerSessionId)),
         ...(orig.concurrency !== undefined ? { concurrency: orig.concurrency } : {}),
       }
       const abort = new AbortController()
