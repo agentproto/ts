@@ -52,8 +52,8 @@ ready):
 
 | Type | Sent when | Useful fields in `data` |
 | --- | --- | --- |
-| `github.check_suite.completed` | the checks of the current head reach a verdict: `failure` as soon as one check fails, `success` or `neutral` once all have settled; once per head and verdict | `conclusion`, `head_sha`, `failed` (names of the failed checks) |
-| `github.pull_request_review.submitted` | a review is submitted | `state` (for example `approved`), `actor` |
+| `github.check_suite.completed` | the checks of the current head reach a verdict: `failure` as soon as one check fails; `success` or `neutral` only once all have settled and no workflow run of the head is still going (`neutral` when a check was cancelled); once per head and verdict | `conclusion`, `head_sha`, `failed` (names of the failed checks) |
+| `github.pull_request_review.submitted` | a review is submitted | `state` (lowercase: `approved`, `changes_requested`, `commented`), `actor` |
 | `github.pull_request.closed` | the PR is merged or closed; this is the terminal event | `merged` (true for a merge), `closed_at` |
 | `github.pull_request.opened` | repo watch only: a new PR appears | |
 | `github.pull_request.ready_for_review` | a draft becomes ready | |
