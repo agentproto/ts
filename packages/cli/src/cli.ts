@@ -540,7 +540,8 @@ main(process.argv.slice(2)).then(
     process.exitCode = code
   },
   (err: unknown) => {
-    const msg = err instanceof Error ? err.stack ?? err.message : String(err)
+    const removed = err instanceof Error && err.name === "HarnessRemovedError"
+    const msg = err instanceof Error ? (removed ? err.message : err.stack ?? err.message) : String(err)
     process.stderr.write(`agentproto: ${msg}\n`)
     process.exitCode = 1
   }

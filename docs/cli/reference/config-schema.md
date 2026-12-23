@@ -377,7 +377,7 @@ resolution order: npm → config → catalog). Managed via
 
 | Field          | Type                                  | Meaning                                                        |
 | -------------- | ------------------------------------- | -------------------------------------------------------------- |
-| `bin`          | `string` (**required**)               | Executable to spawn (e.g. `"gemini"`).                         |
+| `bin`          | `string` (**required**)               | Executable to spawn (e.g. `"my-agent"`).                        |
 | `bin_args`     | `string[]`                            | Extra argv, e.g. `["--experimental-acp"]`.                     |
 | `name`         | `string`                              | Display name. Default: the slug.                               |
 | `description`  | `string`                              | One-line summary shown in `acp ls`.                            |

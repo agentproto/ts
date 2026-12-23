@@ -346,19 +346,19 @@ describe("agentproto install — vendored (generic ACP) step", () => {
 
   it("not on PATH ⇒ npm-hint runs `npm install -g`", async () => {
     resolveAdapterMock.mockResolvedValue(
-      fakeGenericAcpHandle("gemini-cli", "gemini", "npm install -g @google/gemini-cli")
+      fakeGenericAcpHandle("qwen-code", "qwen", "npm install -g @qwen-code/qwen-code")
     )
     binOnPathMock.mockResolvedValue(false)
     spawnExits(0)
     const io = captureStdio()
 
-    const code = await runInstall(["gemini-cli"])
+    const code = await runInstall(["qwen-code"])
 
     expect(code).toBe(0)
     expect(spawnMock).toHaveBeenCalledTimes(1)
     const [cmd, argv] = spawnMock.mock.calls[0]!
     expect(cmd).toBe("npm")
-    expect(argv).toEqual(["install", "-g", "@google/gemini-cli"])
+    expect(argv).toEqual(["install", "-g", "@qwen-code/qwen-code"])
     io.restore()
   })
 

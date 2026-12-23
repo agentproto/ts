@@ -1006,7 +1006,7 @@ const HARNESS_DEFAULTS_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "harnesses",
     label: "Harness daemon self-mount opt-in",
-    help: "Explicitly mount the daemon's own scoped /mcp for spawns of this harness, for harnesses outside the default self-mount allowlist (opencode, codex, gemini, …).",
+    help: "Explicitly mount the daemon's own scoped /mcp for spawns of this harness, for harnesses outside the default self-mount allowlist (opencode, codex, …).",
     default: false,
   },
   {

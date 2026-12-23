@@ -1053,7 +1053,7 @@ describe("spawnAgentSession", () => {
     expect(shouldInjectDaemonSelfMount("claude-code", undefined)).toBe(true)
     expect(shouldInjectDaemonSelfMount("opencode", undefined)).toBe(true)
     expect(shouldInjectDaemonSelfMount("codex", undefined)).toBe(true)
-    expect(shouldInjectDaemonSelfMount("gemini", undefined)).toBe(true)
+    expect(shouldInjectDaemonSelfMount("antigravity", undefined)).toBe(true)
     expect(shouldInjectDaemonSelfMount("kimi", undefined)).toBe(true)
     expect(shouldInjectDaemonSelfMount("some-future-adapter", undefined)).toBe(true)
     // Sandbox: only hermes (box runs its own daemon).
@@ -1061,7 +1061,7 @@ describe("spawnAgentSession", () => {
     expect(shouldInjectDaemonSelfMount("claude-code", "e2b")).toBe(false)
     expect(shouldInjectDaemonSelfMount("opencode", "e2b")).toBe(false)
     expect(shouldInjectDaemonSelfMount("codex", "e2b")).toBe(false)
-    expect(shouldInjectDaemonSelfMount("gemini", "e2b")).toBe(false)
+    expect(shouldInjectDaemonSelfMount("antigravity", "e2b")).toBe(false)
     expect(shouldInjectDaemonSelfMount("some-future-adapter", "computer")).toBe(false)
   })
 
@@ -5756,12 +5756,12 @@ describe("spawnAgentSession — auth.source self-refreshing subscription (Mode 3
 
   // Regression: spawning a modelDerivedApiKey adapter with NO `authSubscription`
   // (e.g. `pi`) using `auth.source: "codex"` — a value that IS real elsewhere
-  // (the codex/gemini adapters' own file-based `authSubscription.external`
+  // (the codex adapter's own file-based `authSubscription.external`
   // login) but names a file this adapter's own CLI never reads. Still fails
   // loud (DECISION 5 — unchanged), but the message must explain the file-based/
   // bearer-fetch mismatch instead of implying claude-code-oauth is the only
   // auth concept that exists.
-  it("a file-based source (codex/gemini) on an adapter with no authSubscription.external ⇒ unsupported_auth_source with an actionable message", async () => {
+  it("a file-based source (codex) on an adapter with no authSubscription.external ⇒ unsupported_auth_source with an actionable message", async () => {
     const { resolver, captured } = makeAuthResolver({ modelDerivedApiKey: true })
     const { registry } = baseDeps()
     const result = await spawnAgentSession(
@@ -5827,6 +5827,34 @@ describe("spawnAgentSession — access.profileRef (named auth profile)", () => {
         "access.profileRef: 'claude-team' (or presetId).",
     )
     expect(result.message).not.toContain("agentproto install")
+  })
+
+  // The resolver here WOULD succeed (a leftover adapter package), so the refusal
+  // cannot come from a failed lookup: a removed harness is never started.
+  it.each([
+    ["gemini", undefined],
+    ["gemini-cli", undefined],
+    ["gemini", "device:work-mac"],
+  ])("refuses the removed harness %s (sandbox: %s), names antigravity and starts nothing", async (harness, sandbox) => {
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const { registry, deps } = baseDeps({
+      resolveAgentAdapter: async () => ({ startSession, commandPreview: "mock-adapter" }),
+    })
+    const result = await spawnAgentSession(deps, {
+      adapter: harness,
+      cwd: "/tmp",
+      ...(sandbox !== undefined ? { sandbox } : {}),
+    })
+    expect(result).toEqual({
+      ok: false,
+      code: "adapter_not_found",
+      message:
+        `agent_start: harness "${harness}" (the Gemini CLI) was removed from agentproto. ` +
+        'Use harness "antigravity" instead. It runs Gemini models through `agy acp` with your Google login, ' +
+        "not a Gemini API key: run `agentproto install antigravity`, then `agy` once to sign in.",
+    })
+    expect(startSession).not.toHaveBeenCalled()
+    expect(registry.list()).toHaveLength(0)
   })
 
   it("an unknown adapter that is not a profile id keeps the mid-rebuild / install advice", async () => {
@@ -6931,137 +6959,6 @@ describe("spawnAgentSession — external verification uses the adapter's recipe,
     // NOT the "claude-code-oauth" recipe (Claude Code's own Keychain login) —
     // mastracode's login is the one that matters for an external spawn.
     expect(verify).toHaveBeenCalledWith("mastracode", "mastracode", "anthropic-oauth")
-  })
-})
-
-// "Use my existing Gemini login" — the SAME file-based (external) subscription
-// primitive as codex, on the native `@agentproto/adapter-gemini` adapter. The
-// Gemini CLI reads its own ~/.gemini/oauth_creds.json, so the daemon injects
-// NOTHING — it verifies the login is present (fail-loud, via the `gemini`
-// provision recipe) and echoes `cli-local-login`. Money-safety: the resolved
-// spec never carries a bearer, so nothing can land in an api-key var.
-describe("spawnAgentSession — gemini file-based (external) subscription login", () => {
-  const GEMINI_EXTERNAL_DESCRIPTOR: AdapterAuthDescriptor = {
-    provider: "google",
-    authSubscription: {
-      external: true,
-      conflictEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    },
-  }
-
-  function authDeps() {
-    const startSession = vi.fn(async () => fakeAgentSession())
-    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
-      startSession,
-      commandPreview: "mock-adapter",
-      authDescriptor: GEMINI_EXTERNAL_DESCRIPTOR,
-    })
-    return baseDeps({ resolveAgentAdapter })
-  }
-
-  beforeEach(() => {
-    authProfileState.profiles = {}
-    authProfileState.keychain = {}
-    oauthState.verifyImpl = async () => {}
-  })
-
-  it("config-defaults `auth.source: gemini` + login present ⇒ subscription, cli-local-login, no bearer injected", async () => {
-    const verify = vi.fn(async () => {})
-    oauthState.verifyImpl = verify
-    const { deps } = authDeps()
-    const result = await spawnAgentSession(deps, {
-      adapter: "gemini",
-      cwd: "/tmp",
-      auth: { source: "gemini" },
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error("expected spawn")
-    expect(result.descriptor.auth?.mode).toBe("subscription")
-    expect(result.descriptor.auth?.credentialSource).toBe("cli-local-login")
-    // No env var is SET — the CLI reads its own login file.
-    expect(result.descriptor.auth?.setEnv).toBe("")
-    expect(result.descriptor.auth?.fingerprint).toBe("subscription · local-login")
-    // The login was verified against the `gemini` recipe.
-    expect(verify).toHaveBeenCalledWith("gemini", "gemini", undefined)
-  })
-
-  it("`auth.mode: subscription` with no source verifies against the adapter slug", async () => {
-    const verify = vi.fn(async () => {})
-    oauthState.verifyImpl = verify
-    const { deps } = authDeps()
-    const result = await spawnAgentSession(deps, {
-      adapter: "gemini",
-      cwd: "/tmp",
-      auth: { mode: "subscription" },
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error("expected spawn")
-    expect(result.descriptor.auth?.credentialSource).toBe("cli-local-login")
-    expect(verify).toHaveBeenCalledWith("gemini", "gemini", undefined)
-  })
-
-  it("login NOT present ⇒ loud spawn failure (auth_source_unresolved), no session, nothing injected", async () => {
-    oauthState.verifyImpl = async () => {
-      throw new SubscriptionSourceError(
-        "auth_source_unresolved",
-        "no gemini login found — run `gemini login` and sign in with your subscription first.",
-      )
-    }
-    const { registry, deps } = authDeps()
-    const result = await spawnAgentSession(deps, {
-      adapter: "gemini",
-      cwd: "/tmp",
-      auth: { source: "gemini" },
-    })
-    expect(result.ok).toBe(false)
-    if (result.ok) throw new Error("expected failure")
-    expect(result.code).toBe("auth_source_unresolved")
-    expect(result.message).toMatch(/no gemini login found/)
-    expect(registry.list()).toHaveLength(0)
-  })
-
-  it("a source-backed gemini PROFILE (endpoint google / oauth-bearer) resolves the external login", async () => {
-    const verify = vi.fn(async () => {})
-    oauthState.verifyImpl = verify
-    authProfileState.profiles["gemini-local"] = {
-      id: "gemini-local",
-      endpoint: "google",
-      method: "oauth-bearer",
-      source: "gemini",
-      label: "My Gemini login",
-    }
-    const { deps } = authDeps()
-    const result = await spawnAgentSession(deps, {
-      adapter: "gemini",
-      cwd: "/tmp",
-      access: { profileRef: "gemini-local" },
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error("expected spawn")
-    expect(result.descriptor.auth?.mode).toBe("subscription")
-    expect(result.descriptor.auth?.credentialSource).toBe("cli-local-login")
-    expect(verify).toHaveBeenCalledWith("gemini", "gemini", undefined)
-    expect(result.descriptor.accessProfile).toMatchObject({
-      profileRef: "gemini-local",
-      endpoint: "google",
-      method: "oauth-bearer",
-    })
-  })
-
-  it("an unconfigured gemini spawn stays ambient — no external login verified, no auth echo engaged", async () => {
-    const verify = vi.fn(async () => {})
-    oauthState.verifyImpl = verify
-    const { deps } = authDeps()
-    const result = await spawnAgentSession(deps, {
-      adapter: "gemini",
-      cwd: "/tmp",
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error("expected spawn")
-    // Not explicit ⇒ the login is never verified and nothing is stamped as a
-    // used local login (gemini uses its own oauth_creds.json precedence).
-    expect(verify).not.toHaveBeenCalled()
-    expect(result.descriptor.auth?.credentialSource).not.toBe("cli-local-login")
   })
 })
 

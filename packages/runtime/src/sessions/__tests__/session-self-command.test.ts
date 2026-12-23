@@ -28,7 +28,7 @@ describe("planSelfCommand", () => {
   })
 
   it("refuses everything when the harness declares no self-commands", () => {
-    const p = planSelfCommand({ command: "compact", harness: "gemini", allow: undefined, available: undefined })
+    const p = planSelfCommand({ command: "compact", harness: "antigravity", allow: undefined, available: undefined })
     expect(p).toMatchObject({ ok: false, code: "no_self_commands" })
   })
 

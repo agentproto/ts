@@ -80,16 +80,16 @@ describe("agentproto sessions start — orchestrator / mcpServers flags", () => 
   })
 
   it.each([false, true])("surfaces spawn warnings (JSON: %s)", async (json) => {
-    const warning = 'harness "gemini" is deprecated; use "antigravity" instead.'
+    const warning = 'harness "old-agent" is deprecated; use "new-agent" instead.'
     httpPostJson.mockResolvedValue({
       id: "sess_001",
       kind: "agent",
       status: "running",
-      command: "gemini",
+      command: "old-agent",
       warnings: [warning],
     })
 
-    expect(await runSessions(["start", "gemini", ...(json ? ["--json"] : [])])).toBe(0)
+    expect(await runSessions(["start", "old-agent", ...(json ? ["--json"] : [])])).toBe(0)
     if (json) {
       expect(JSON.parse(stdoutChunks.join(""))).toMatchObject({ warnings: [warning] })
       expect(stderrChunks.join("")).toBe("")

@@ -1242,7 +1242,6 @@ export type CredentialOrigin =
   | "hermes-config"
   | "env"
   | "codex"
-  | "gemini"
 
 /** One found-but-not-imported credential from `auth_discover_credentials` — a
  *  read-only scan of the known local credential locations. Carries provenance

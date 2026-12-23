@@ -674,7 +674,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     let subscriptionCredential: string | undefined
     let subscriptionCredentialSource: CredentialSource | undefined
     let externalSubscriptionVerified = false
-    // File-based (external) subscription — codex/gemini/mastracode/opencode:
+    // File-based (external) subscription — codex/mastracode/opencode:
     // the CLI reads its OWN login file, so an explicit subscription opt-in
     // (mode:"subscription" or a configured source) verifies the login is
     // present (fail-loud) and injects NOTHING — never routed through

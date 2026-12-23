@@ -221,7 +221,7 @@ const authSchema = z.object({
 // shapes:
 //   - bearer-injection (claude-code): `setEnv` is the var the runtime SETS to
 //     the resolved OAuth bearer.
-//   - external / file-based (codex, gemini): `external: true` and NO `setEnv` —
+//   - external / file-based (codex): `external: true` and NO `setEnv` —
 //     the CLI reads its own local-login file (`~/.codex/auth.json`, …), so the
 //     runtime injects NOTHING and only scrubs the conflicting api-key vars.
 // `conflictEnv` are sibling credential vars scrubbed in every mode (except when

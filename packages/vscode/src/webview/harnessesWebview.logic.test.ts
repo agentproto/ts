@@ -133,7 +133,7 @@ describe("buildHarnessesWebviewModel", () => {
 
   it("leaves other rows' actions untouched by an unrelated slug in the optimistic set", () => {
     const adapters = [adapter({ slug: "codex", status: "available" }), adapter({ slug: "claude-code", status: "ready" })]
-    const model = buildHarnessesWebviewModel(adapters, "", new Set(["gemini-cli"]))
+    const model = buildHarnessesWebviewModel(adapters, "", new Set(["qwen-code"]))
     expect(model.rows.find(r => r.slug === "codex")?.action).toBe("install")
     expect(model.rows.find(r => r.slug === "claude-code")?.action).toBe("start")
   })

@@ -2,7 +2,7 @@
  * CliAgentDistiller — a DistillPort backed by any local agent CLI running in
  * one-shot mode (prompt on stdin, response on stdout). The transport is generic;
  * the per-CLI specifics (command, argv, output parse) come from a CliEngine
- * descriptor, so claude / gemini / goose / … are one descriptor each.
+ * descriptor, so claude / codex / goose / … are one descriptor each.
  *
  * Same DistillPort contract + same prompt/parse as AnthropicDistiller (both use
  * the shared `distill-prompt` core), so the two are drop-in swappable behind the

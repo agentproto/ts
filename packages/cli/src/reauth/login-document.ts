@@ -1,5 +1,5 @@
 /**
- * Shared shape of the file/keychain-backed logins (Claude Code, Codex, Gemini):
+ * Shared shape of the file/keychain-backed logins (Claude Code, Codex):
  * one JSON login document written by the vendor's own CLI. A source module
  * only says where that document is, how to read the expiry and identity out of
  * it, and which command logs in again; this builds the {@link ReauthAdapter}.

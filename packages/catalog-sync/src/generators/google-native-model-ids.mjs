@@ -6,10 +6,8 @@
  * (aistudio.google.com/docs/models) and that the `google/<id>` route exists in
  * the OpenRouter snapshot. The `google/...` routes resolve through
  * `OPENROUTER_ROUTES` in `model-catalog/src/llm/catalog.ts`, so no alias row is
- * needed. (The older recipe also named `adapters/gemini/src/index.ts`
- * `models.allowed`; that adapter is deprecated and antigravity, which
- * supersedes it, declares no allow-list. If a Gemini CLI adapter list is ever
- * reinstated, keep it in step with this one.)
+ * needed. No adapter carries a copy of this list: antigravity declares
+ * no allow-list.
  *
  * Plain `.mjs` (no TypeScript syntax) so both `llm-context-windows.ts` (the
  * context-window generator, imported as compiled JS via the `.js` extension

@@ -50,6 +50,7 @@
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection } from "../memory/digest.js"
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
@@ -1218,12 +1219,11 @@ async function restartAgentSessionOnce(
     )
   }
 
-  const resolved = await resolveAgentAdapter(adapterSlug)
-  if (!resolved && sandboxId === undefined) {
-    throw new SessionRestartError(
-      "adapter_not_found",
-      `restartAgentSession: adapter '${adapterSlug}' not found.`,
-    )
+  const removed = removedHarnessMessage(adapterSlug)
+  const resolved = removed ? null : await resolveAgentAdapter(adapterSlug)
+  if (removed || (!resolved && sandboxId === undefined)) {
+    const message = `restartAgentSession: ${removed ?? `adapter '${adapterSlug}' not found.`}`
+    throw new SessionRestartError("adapter_not_found", message, removed ? { reason: removed } : {})
   }
 
   let cwd = prev.cwd

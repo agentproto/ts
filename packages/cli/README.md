@@ -487,7 +487,6 @@ The terminal tools let one agent **orchestrate** other sessions: an agent in a s
 - `@agentproto/adapter-claude-code` — Anthropic Claude Code (protocol: ACP, structured events)
 - `@agentproto/adapter-claude-sdk` — Anthropic Claude Agent SDK
 - `@agentproto/adapter-codex` — OpenAI Codex
-- `@agentproto/adapter-gemini` — Google Gemini CLI (`gemini --experimental-acp`)
 - `@agentproto/adapter-grok-cli` — xAI Grok Build CLI (`grok agent stdio`)
 - `@agentproto/adapter-hermes` — Hermes (protocol: ACP)
 - `@agentproto/adapter-opencode` — OpenCode

@@ -97,6 +97,7 @@ import {
   hasProviderCatalog,
   refreshProviderCatalog,
 } from "../provider-catalog.js"
+import { removedHarnessMessage } from "@agentproto/runtime"
 import { resolveAdapter } from "../registry/resolve.js"
 import { CATALOG } from "../registry/catalog.js"
 import {
@@ -248,7 +249,7 @@ Usage:
 \`defaults.harnesses.<slug>.auth.mode\`) and asks a running daemon to reload the
 provider store, so no manual JSON edit or daemon restart is required. Without
 --harness, enabled harnesses whose declared provider matches are updated, plus
-the canonical harness for anthropic/openai/google/xai. --adapter is a
+the canonical harness for anthropic/openai/xai. --adapter is a
 deprecated alias of --harness.
 
 Known providers (env var): ${Object.entries(PROVIDER_ENV_VARS)
@@ -308,6 +309,21 @@ async function runProviderSet(args: readonly string[]): Promise<number> {
     )
     return 2
   }
+  const explicit = [
+    ...new Set(
+      harnessFlags(values, "agentproto auth provider set")
+        .flatMap(value => value.split(","))
+        .map(value => value.trim())
+        .filter(Boolean)
+        .map(value => catalogSlugForAdapterId(value) ?? value),
+    ),
+  ]
+  for (const slug of explicit) {
+    const removed = removedHarnessMessage(slug)
+    if (!removed) continue
+    process.stderr.write(`agentproto auth provider set: ${removed}\n`)
+    return 2
+  }
   const envVar = await setProviderKey(provider, apiKey, values["base-url"])
   const aliases = providerEnvAliases(provider)
   process.stdout.write(
@@ -318,15 +334,6 @@ async function runProviderSet(args: readonly string[]): Promise<number> {
       `  saved to ${providersPath()} (mode 0600)\n`,
   )
 
-  const explicit = [
-    ...new Set(
-      harnessFlags(values, "agentproto auth provider set")
-        .flatMap(value => value.split(","))
-        .map(value => value.trim())
-        .filter(Boolean)
-        .map(value => catalogSlugForAdapterId(value) ?? value),
-    ),
-  ]
   const slugs = await adapterSlugsForProvider(provider, explicit)
   if (slugs.length > 0) {
     const changed: string[] = []
@@ -391,7 +398,6 @@ const PROVIDER_DEFAULT_ADAPTERS: Readonly<Record<string, readonly string[]>> =
   {
     anthropic: ["claude-code"],
     openai: ["codex"],
-    google: ["gemini"],
     xai: ["grok-cli"],
   }
 
@@ -826,8 +832,8 @@ key identity per profile: keyStatus (stored / self-refreshing / unavailable)
 and, for a stored secret, a one-way fingerprint + last4. Never the secret.
 
 import <origin> materializes a credential discovered by
-\`agentproto auth discover\` (origins: claude-code, hermes-config, env, codex,
-gemini) into a named profile — source-backed where the origin self-refreshes,
+\`agentproto auth discover\` (origins: claude-code, hermes-config, env,
+codex) into a named profile — source-backed where the origin self-refreshes,
 a keychain COPY otherwise. The method is fixed by the origin.
 
 --subaccount <kind>:<id> pins the profile to one sub-account (org, workspace,
@@ -911,7 +917,7 @@ async function runAuthProfile(args: readonly string[]): Promise<number> {
  *  `auth_profile_import` tool's z.enum and `@agentproto/runtime`'s
  *  `CredentialOrigin`. Kept as strings (not imported) so the CLI usage text
  *  can render them without touching runtime for the common help path. */
-const IMPORT_ORIGINS = ["claude-code", "hermes-config", "env", "codex", "gemini"]
+const IMPORT_ORIGINS = ["claude-code", "hermes-config", "env", "codex"]
 
 /** The stream a piped credential is read from — `process.stdin`, except in
  *  unit tests, where `process.stdin` is a getter that cannot be swapped. */
@@ -1639,7 +1645,7 @@ async function runProfileSetEnabled(args: readonly string[]): Promise<number> {
 const DISCOVER_USAGE = `agentproto auth discover — scan this host for importable credentials
 
 Probes the well-known local locations where the CLIs and gateways you already
-use write their credentials (Claude Code's OAuth item, Codex/Gemini login
+use write their credentials (Claude Code's OAuth item, Codex login
 files, ~/.hermes/config.yaml, provider API-key env vars) and reports what it
 FINDS — so you can import what you have instead of pasting it again.
 

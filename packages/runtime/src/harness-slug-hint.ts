@@ -1,6 +1,7 @@
 /**
- * Shared wording for a harness slug that didn't resolve because it's
- * actually an auth-profile id (`~/.agentproto/auth-profiles.json`), e.g.
+ * Shared wording for a harness slug that can't be used: a harness agentproto
+ * removed ({@link removedHarnessMessage}), or one that didn't resolve because
+ * it's actually an auth-profile id (`~/.agentproto/auth-profiles.json`), e.g.
  * `harness: "claude-team"` where `access.profileRef` was meant.
  * Used by both the cron create-time check (`cron-scheduler.ts`) and
  * `agent_start`'s fire-time error (`session-spawn.ts`) so the two messages
@@ -12,6 +13,36 @@
  * `adapter_not_found` until the next major, so this wording is the only place
  * that has to say the right word.
  */
+
+/**
+ * Harnesses agentproto used to ship, by slug. The ONE list of removed slugs:
+ * every surface that accepts a harness (spawn, restart, cron, `agentproto run`,
+ * `install`, ...) words its refusal from here. Never an alias: a removed slug is
+ * refused, not redirected, because the replacement bills another login.
+ */
+const REMOVED_HARNESSES: ReadonlyMap<string, { was: string; replacedBy: string; note: string }> = new Map(
+  ["gemini", "gemini-cli"].map(slug => [
+    slug,
+    {
+      was: "the Gemini CLI",
+      replacedBy: "antigravity",
+      note:
+        "It runs Gemini models through `agy acp` with your Google login, not a Gemini API key: " +
+        "run `agentproto install antigravity`, then `agy` once to sign in.",
+    },
+  ]),
+)
+
+/** Why a removed harness slug is refused and what to use instead, or
+ *  undefined for any other slug. */
+export function removedHarnessMessage(slug: string): string | undefined {
+  const removed = REMOVED_HARNESSES.get(slug)
+  if (!removed) return undefined
+  return (
+    `harness "${slug}" (${removed.was}) was removed from agentproto. ` +
+    `Use harness "${removed.replacedBy}" instead. ${removed.note}`
+  )
+}
 
 export type AuthProfileLookup = (id: string) => Promise<{ endpoint?: string } | undefined>
 

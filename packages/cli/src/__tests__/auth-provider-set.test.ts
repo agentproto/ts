@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -115,6 +115,16 @@ describe("agentproto auth provider set — writes adapter auth defaults", () => 
     expect(stderr.mock.calls.map(c => String(c[0])).join("")).not.toContain("deprecated")
     stderr.mockRestore()
     io.restore()
+  })
+
+  it.each(["gemini", "gemini-cli"])("refuses the removed harness '%s' before storing anything", async (slug) => {
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const code = await runAuth(["provider", "set", "google", "AIza-FAKE", "--harness", slug])
+    expect(code).toBe(2)
+    expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).toMatch(
+      /was removed.*Use harness "antigravity" instead/,
+    )
+    expect(existsSync(join(home, ".agentproto"))).toBe(false)
   })
 
   it("still honors the deprecated --adapter slug, with a stderr warning", async () => {

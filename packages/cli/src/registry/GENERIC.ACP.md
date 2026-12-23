@@ -17,7 +17,7 @@ the shared `createAcpProtocolArm`, and streams turns. This file is the AIP-45
 `acp` ref that every generic handle points at — the wire behaviour is the
 standard ACP contract, so there is nothing agent-specific to document here.
 
-- **Spawn** — `bin` + `bin_args` from the spec (e.g. `gemini --experimental-acp`).
+- **Spawn** — `bin` + `bin_args` from the spec (e.g. `qwen --experimental-acp`).
 - **Working directory** — passed to the agent over the ACP `session/new`
   `cwd` field. A spec's optional `cwd_flag` also forwards it on argv for CLIs
   that additionally want it as a flag.

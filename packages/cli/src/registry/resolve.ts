@@ -44,7 +44,7 @@ import {
   type HarnessCapabilities,
   type DiscoverCtx,
 } from "@agentproto/provider-kit"
-import { isAgentCliAuthConfigured, type AdapterAuthDescriptor } from "@agentproto/runtime"
+import { isAgentCliAuthConfigured, removedHarnessMessage, type AdapterAuthDescriptor } from "@agentproto/runtime"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import {
   acpHandleFromSpec,
@@ -760,7 +760,16 @@ async function readInstalledPackageVersion(
   return undefined
 }
 
+/** A harness agentproto removed. `cli.ts` prints its message without a stack. */
+export class HarnessRemovedError extends Error {
+  override readonly name = "HarnessRemovedError"
+}
+
 export async function resolveAdapter(slug: string): Promise<ResolvedAdapter> {
+  // Before any lookup: an adapter package left on disk, or an `acpAgents` entry
+  // under the old slug, must not keep a removed harness running.
+  const removed = removedHarnessMessage(slug)
+  if (removed) throw new HarnessRemovedError(removed)
   if (!/^[a-z][a-z0-9-]*$/.test(slug)) {
     throw new Error(
       `agentproto: invalid adapter slug '${slug}'. Slugs are lower-kebab.`
@@ -1044,7 +1053,7 @@ export async function listInstalledAdapters(opts?: {
     for (const entry of [...entries].sort((a, b) => rank(a) - rank(b))) {
       const slug = adapterSlugFromDirEntry(entry)
       if (slug === null) continue
-      if (seen.has(slug)) continue
+      if (seen.has(slug) || removedHarnessMessage(slug)) continue
       seen.add(slug)
       try {
         const resolved = await resolveAdapter(slug)
@@ -1083,7 +1092,7 @@ export async function listInstalledAdapters(opts?: {
   // workspace dependency anywhere). Same `resolveAdapter()` call, same
   // `seen` dedupe, so a slug reachable both ways is never listed twice.
   for (const slug of await discoverWorkspaceLocalSlugs()) {
-    if (seen.has(slug)) continue
+    if (seen.has(slug) || removedHarnessMessage(slug)) continue
     seen.add(slug)
     try {
       const resolved = await resolveAdapter(slug)

@@ -25,7 +25,7 @@ export function controlCenterAppId(appInstalled: (appId: string) => boolean): st
 }
 
 /** Most-capable-first; the first usable one is the test harness. */
-const PREFERRED_HARNESSES = ["claude-code", "codex", "opencode", "antigravity", "gemini", "claude-sdk", "grok-cli", "hermes", "pi"]
+const PREFERRED_HARNESSES = ["claude-code", "codex", "opencode", "antigravity", "claude-sdk", "grok-cli", "hermes", "pi"]
 
 export function pickHarness(agentChecks: readonly StepCheck[]): string | null {
   const usable = agentChecks

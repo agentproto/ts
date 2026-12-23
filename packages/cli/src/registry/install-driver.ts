@@ -5,7 +5,7 @@
  * Three install classes, decided purely by `planAdapterInstall` (below):
  *
  *   - **acp-catalog / acp-config (npm)** — a generic ACP CLI whose
- *     `install_hint` is an `npm install -g` line (gemini-cli, qwen-code,
+ *     `install_hint` is an `npm install -g` line (qwen-code,
  *     iflow-cli). We parse the package name and run `npm i -g <package>`.
  *
  *   - **acp-catalog / acp-config (shell-hint)** — a generic ACP CLI whose
@@ -26,7 +26,7 @@
  */
 
 import { spawn } from "node:child_process"
-import type { AdapterInstallResult } from "@agentproto/runtime"
+import { removedHarnessMessage, type AdapterInstallResult } from "@agentproto/runtime"
 import { listAdaptersWithAcp, type AdapterListing } from "./resolve.js"
 import { CATALOG } from "./catalog.js"
 import { runInstall } from "../commands/install.js"
@@ -55,7 +55,7 @@ export interface AdapterInstallCandidate {
    *  absent on native `@agentproto/adapter-*` catalog entries. */
   source?: "acp-config" | "acp-catalog"
   /** Human "how to install" line — for acp entries this carries the npm
-   *  package (`npm install -g @google/gemini-cli`). */
+   *  package (`npm install -g @qwen-code/qwen-code`). */
   hint?: string
 }
 
@@ -241,6 +241,9 @@ export async function installAdapter(
       message: `invalid adapter slug '${slug}' — slugs are lower-kebab.`,
     }
   }
+
+  const removed = removedHarnessMessage(slug)
+  if (removed) return { slug, ok: false, method: "unsupported", message: removed }
 
   let listing: AdapterListing[]
   try {

@@ -17,7 +17,6 @@ const HARNESS_DISPLAY_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   "claude-sdk": "Claude SDK",
   codex: "Codex",
-  gemini: "Gemini CLI",
   opencode: "OpenCode",
   pi: "Pi",
 }

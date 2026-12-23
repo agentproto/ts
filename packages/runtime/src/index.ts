@@ -1652,6 +1652,7 @@ export {
   adapterDeprecation,
   resolveHarnessAlias,
 } from "./harness-alias.js"
+export { removedHarnessMessage } from "./harness-slug-hint.js"
 export type {
   SessionConfig,
   EffortLevel,
@@ -5471,9 +5472,8 @@ export async function createGateway(
     // User-owned model lists — model_list_save/list/delete/resolve. Same
     // no-host-wiring stance: the store reads/writes model-lists.json.
     registerModelListTools(server)
-    // Read-only scanner: report locally-present credentials (Claude Code /
-    // Codex / Gemini logins, ~/.hermes/config.yaml, provider env keys) with
-    // provenance, so onboarding can offer an import. Never returns a value.
+    // Read-only scanner: report locally-present credentials with provenance,
+    // so onboarding can offer an import. Never returns a value.
     registerCredentialDiscoveryTools(server)
     // Multi-candidate AIP-30 tool: Brave (free tier) + Serper HTTP drivers,
     // resolved by the 6-phase resolver. Key-gated — registers nothing when

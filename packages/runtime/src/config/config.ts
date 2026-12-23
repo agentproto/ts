@@ -1021,7 +1021,7 @@ export interface AcpAgentConfigEntry {
   name?: string
   /** One-line description surfaced in `agentproto acp ls`. */
   description?: string
-  /** Executable to spawn, e.g. "gemini". */
+  /** Executable to spawn, e.g. "my-agent". */
   bin: string
   /** Extra argv appended after `bin`, e.g. ["--experimental-acp"]. */
   bin_args?: string[]

@@ -128,7 +128,7 @@ export const defineHarness = createDoctype<AgentCliDefinition, AgentCliHandle>(
  * to the bare name (PATH lookup, prior behavior) when no sibling exists —
  * e.g. a trimmed container image exposing npx elsewhere on PATH.
  *
- * Every other bin (hermes, gemini, …) is left untouched — those are meant
+ * Every other bin (hermes, opencode, …) is left untouched — those are meant
  * to be resolved off PATH.
  */
 export function resolveSpawnBin(
@@ -354,7 +354,7 @@ export function createAgentCliRuntime(
         for (const key of authSpec.unsetEnv) {
           if (!(key in composed.env)) delete env[key]
         }
-        // File-based (external) subscription — codex/gemini: the CLI reads its
+        // File-based (external) subscription — codex: the CLI reads its
         // OWN local-login file (`~/.codex/auth.json`, …), so there is no bearer
         // to inject and no credential to fail-fast on. The scrub above (the
         // api-key vars) is the whole job: it stops a leftover OPENAI_API_KEY /

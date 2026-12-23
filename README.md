@@ -13,7 +13,7 @@ a sandbox.
 
 - **Run agents the same way.** Start, message, watch, and stop agent sessions
   with the same commands. Claude Code, Codex and opencode are the adapters we
-  use and test day to day; the other adapters (Hermes, Gemini, Grok CLI and
+  use and test day to day; the other adapters (Hermes, Antigravity, Grok CLI and
   more) exist at varying maturity.
 - **Checked work, opt-in per session.** Attach a gate (a shell command such as
   your test suite, or a judge agent) with `agentproto policy attach`. If the
@@ -256,7 +256,6 @@ packages/provider-presets/    @agentproto/provider-presets   Shared gateway pres
 adapters/claude-code/         @agentproto/adapter-claude-code   AIP-45 adapter for Claude Code
 adapters/claude-sdk/          @agentproto/adapter-claude-sdk    AIP-45 adapter for Claude SDK (Anthropic/Moonshot/OpenRouter gateway modes)
 adapters/codex/                @agentproto/adapter-codex          AIP-45 adapter for Codex
-adapters/gemini/              @agentproto/adapter-gemini        AIP-45 adapter for Gemini
 adapters/hermes/              @agentproto/adapter-hermes         AIP-45 adapter for Hermes
 adapters/opencode/            @agentproto/adapter-opencode       AIP-45 adapter for OpenCode
 adapters/openclaw/            @agentproto/adapter-openclaw       AIP-45 adapter for Openclaw

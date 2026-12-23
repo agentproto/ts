@@ -707,7 +707,7 @@ export function credentialFingerprint(
 
 /**
  * One subscription (OAuth/bearer) surface — mirrors the driver's
- * `AgentCliAuthSubscription`. `external: true` (codex/gemini/mastracode/
+ * `AgentCliAuthSubscription`. `external: true` (codex/mastracode/
  * opencode) ⇒ file-based: the CLI reads its own local-login file, so
  * `setEnv` is absent and the runtime injects NO bearer — it only scrubs the
  * conflicting api-key vars.
@@ -843,7 +843,7 @@ export interface ResolvedAuthSpec {
  *  self-refreshing source: the subscription bearer was read fresh from the
  *  local Claude Code login via the `claude-code-oauth` provision recipe.
  *  `"cli-local-login"` is the file-based (external) subscription: the CLI
- *  (codex/gemini) reads its OWN local-login file — the runtime injected no
+ *  (codex) reads its OWN local-login file — the runtime injected no
  *  bearer, it only verified the login is present and scrubbed api-key vars. */
 export type CredentialSource =
   | "explicit-config"
@@ -1164,7 +1164,7 @@ export function resolveAuthSpec(
     sub !== undefined && (gatewayRoute === undefined || isNativeGatewayPreset)
   const enforce = input.descriptor.authEnforce ?? "when-configured"
 
-  // File-based (external) subscription (codex/gemini): the CLI reads its OWN
+  // File-based (external) subscription (codex): the CLI reads its OWN
   // local-login file, so there is no bearer to inject. The login file IS the
   // credential — availability comes from the caller's fail-loud presence check
   // (`externalSubscriptionVerified`), NOT from an injected token.
@@ -1329,7 +1329,7 @@ export const CLAUDE_CODE_OAUTH_SOURCE = "claude-code-oauth"
 
 /**
  * `auth.source`/profile-`source` values that are RECOGNIZED elsewhere in the
- * system (the codex/gemini adapters' own `authSubscription: { external: true
+ * system (the codex adapter's own `authSubscription: { external: true
  * }` file-based login, and the "Use my existing Codex/Gemini login" profile
  * flow — see `verifyLocalLoginPresent`) but can never be satisfied by {@link
  * resolveSubscriptionCredential}: they name a FILE the target CLI reads
@@ -1341,7 +1341,7 @@ export const CLAUDE_CODE_OAUTH_SOURCE = "claude-code-oauth"
  * generic "only claude-code-oauth is supported" message, which doesn't
  * explain why a seemingly-valid value (codex IS a real source elsewhere)
  * failed here. Does NOT change behavior — still fails loud either way. */
-export const FILE_BASED_AUTH_SOURCES: ReadonlySet<string> = new Set(["codex", "gemini"])
+export const FILE_BASED_AUTH_SOURCES: ReadonlySet<string> = new Set(["codex", "gemini"]) // gemini: harness removed, stored profiles may still name it
 
 /**
  * Raised when `auth.source` is configured but cannot yield a credential — an
@@ -1415,15 +1415,15 @@ export async function resolveSubscriptionCredential(
   // (b) Opt-in self-refreshing source.
   if (input.source !== undefined) {
     if (input.source !== CLAUDE_CODE_OAUTH_SOURCE) {
-      // A file-based source (codex/gemini) is a real value elsewhere in the
+      // A file-based source (codex) is a real value elsewhere in the
       // system — just not one this bearer-fetch resolver can ever satisfy.
       // Name that explicitly so the caller understands WHY a seemingly-valid
       // source failed here, instead of implying "claude-code-oauth" is the
       // only auth concept that exists.
       const message = FILE_BASED_AUTH_SOURCES.has(input.source)
         ? `auth.source: "${input.source}" is a file-based (external) login — only ` +
-          `adapters that declare "authSubscription.external" (e.g. codex, gemini ` +
-          `themselves) can use it, and this adapter isn't one of them, so there is ` +
+          `adapters that declare "authSubscription.external" (e.g. codex ` +
+          `itself) can use it, and this adapter isn't one of them, so there is ` +
           `no bearer to inject. Use auth.source: "${CLAUDE_CODE_OAUTH_SOURCE}" for ` +
           `a Claude subscription, or configure a real API key for this adapter's ` +
           `target provider instead.`

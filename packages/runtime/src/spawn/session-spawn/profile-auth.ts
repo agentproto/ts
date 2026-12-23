@@ -10,7 +10,7 @@ import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../acco
 import { resolveCodexProfileLogin } from "../../accounts/codex-profile-login.js"
 import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "../../accounts/subaccount-resolution.js"
 import { serviceableModelRoutes } from "../../catalog-models.js"
-import { authProfileAsHarnessHint, gatewayAsHarnessHint } from "../../harness-slug-hint.js"
+import { authProfileAsHarnessHint, gatewayAsHarnessHint, removedHarnessMessage } from "../../harness-slug-hint.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import { getAuthProfile, listAuthProfiles, KeychainStore, type AuthMethod, type AdapterAuthManifest, type AuthProfile, type SubaccountPin } from "@agentproto/auth"
 import type { RouteSpec } from "../../config/session-config.js"
@@ -26,10 +26,10 @@ export function profileMethodToAuthMode(method: AuthMethod): "subscription" | "a
  *  under — convention `<provider>-oauth` (mastracode/opencode's
  *  `anthropic-oauth`/`openai-oauth`). Only meaningful for a MULTI-SURFACE
  *  adapter (`authSubscription` is an array): a single-surface adapter
- *  (codex, gemini) keeps today's behavior — undefined, so
+ *  (codex) keeps today's behavior — undefined, so
  *  `verifyLocalLoginPresent` falls back to the recipe's default (first)
  *  method — since its recipe's method id doesn't follow this convention
- *  (codex: `"oauth-subscription"`, gemini: `"oauth-token"`). */
+ *  (codex: `"oauth-subscription"`). */
 export function subscriptionOauthMethodId(
   descriptor: AdapterAuthDescriptor | undefined,
   provider: string | undefined,
@@ -203,6 +203,16 @@ export async function validateAccessProfileEligibility(
   }
 }
 
+/** The refusal for a harness agentproto removed, or undefined. Checked by the
+ *  spawn path before presets, billing and any side effect, so a box or
+ *  a leftover adapter package cannot run it either. */
+export function removedHarnessRefusal(
+  adapter: string,
+): { ok: false; code: "adapter_not_found"; message: string } | undefined {
+  const removed = removedHarnessMessage(adapter)
+  return removed ? { ok: false, code: "adapter_not_found", message: `agent_start: ${removed}` } : undefined
+}
+
 /** The `adapter_not_found` refusal for a slug `resolveAgentAdapter` could not
  *  resolve. Shared by the spawn path and the dry-run handoff gate (via
  *  {@link validateHandoffSpawnEligibility}) so both fail with the IDENTICAL
@@ -225,6 +235,8 @@ export async function adapterNotResolvedRefusal(
   adapter: string,
   listAgentAdapters?: AgentAdapterLister,
 ): Promise<{ ok: false; code: "adapter_not_found"; message: string }> {
+  const removed = removedHarnessRefusal(adapter)
+  if (removed) return removed
   const profileHint = await authProfileAsHarnessHint(adapter, getAuthProfile)
   if (!profileHint && adapter === "opencode") {
     return {
@@ -502,7 +514,7 @@ export async function resolveAccessProfileAuth(
   let apiKeyCredential: string | undefined
   let externalSubscriptionVerified = false
   let codexLoginHome: string | undefined
-  // File-based (external) subscription — codex/gemini/mastracode/opencode:
+  // File-based (external) subscription — codex/mastracode/opencode:
   // the CLI reads its OWN login file, so a source-backed profile injects
   // NOTHING. Verify the login is present (fail-loud) and let
   // `resolveAuthSpec` produce a scrub-only external spec; never

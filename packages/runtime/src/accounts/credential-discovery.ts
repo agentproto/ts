@@ -2,8 +2,8 @@
  * Read-only DISCOVERY SCANNER — `auth_discover_credentials`.
  *
  * Probes the well-known local locations where the CLIs and gateways this host
- * knows about write their credentials (Claude Code's OAuth item, Codex/Gemini
- * login files, `~/.hermes/config.yaml`, and the provider API-key env vars) and
+ * knows about write their credentials (Claude Code's OAuth item, Codex
+ * login file, `~/.hermes/config.yaml`, and the provider API-key env vars) and
  * reports what it FINDS — so onboarding can offer to import a credential the
  * user already has, instead of making them paste it again.
  *
@@ -27,7 +27,7 @@
  * The source recipes (Keychain service name, file paths, jsonPaths) mirror the
  * builtin provision recipes in
  * `@agentproto/secrets/provision/recipe` (`claudeCodeOauthRecipe`,
- * `codexRecipe`, `geminiRecipe`) so discovery and provisioning agree on where a
+ * `codexRecipe`) so discovery and provisioning agree on where a
  * credential lives.
  *
  * PHASE 1 (this file) is pure discovery: it reports EVERYTHING it finds, with
@@ -55,7 +55,6 @@ export type CredentialOrigin =
   | "hermes-config"
   | "env"
   | "codex"
-  | "gemini"
 
 /** One found-but-not-imported credential. Carries provenance and a non-secret
  *  locator only — NEVER the credential value. */
@@ -182,7 +181,7 @@ const CLAUDE_CODE_KEYCHAIN = "Claude Code-credentials"
 const CLAUDE_CODE_JSON_PATH = "claudeAiOauth.accessToken"
 const CLAUDE_CODE_FILE = "~/.claude/.credentials.json"
 
-/** File-based OAuth logins — mirror `codexRecipe` / `geminiRecipe`. */
+/** File-based OAuth logins — mirror `codexRecipe`. */
 const CODEX_DEFAULT_FILE = "~/.codex/auth.json"
 const FILE_OAUTH_PROBES: ReadonlyArray<{
   origin: CredentialOrigin
@@ -191,7 +190,6 @@ const FILE_OAUTH_PROBES: ReadonlyArray<{
   jsonPath: string
 }> = [
   { origin: "codex", endpoint: "openai", file: CODEX_DEFAULT_FILE, jsonPath: "tokens.access_token" },
-  { origin: "gemini", endpoint: "google", file: "~/.gemini/oauth_creds.json", jsonPath: "access_token" },
 ]
 
 /** `~/.hermes/config.yaml` gateway keys — presence only. */
@@ -424,15 +422,14 @@ export class CredentialImportError extends Error {
   }
 }
 
-/** The three source-backed origins and the spawn-valid `source` + endpoint each
+/** The source-backed origins and the spawn-valid `source` + endpoint each
  *  materializes as. `claude-code-oauth` resolves a fresh bearer at spawn;
- *  `codex`/`gemini` are EXTERNAL file-based logins the CLI reads itself — their
+ *  `codex` is an EXTERNAL file-based login the CLI reads itself — its
  *  source is verified (`verifyLocalLoginPresent`) but injects no bearer
  *  (session-spawn.ts external branch). */
 const SOURCE_BACKED_ORIGINS: Record<string, { source: string; endpoint: string }> = {
   "claude-code": { source: "claude-code-oauth", endpoint: "anthropic" },
   codex: { source: "codex", endpoint: "openai" },
-  gemini: { source: "gemini", endpoint: "google" },
 }
 
 /** How a chosen `{ origin, endpoint }` becomes a profile. Discriminated: a
@@ -631,7 +628,7 @@ export function registerCredentialDiscoveryTools(server: McpServer): void {
   server.tool(
     "auth_discover_credentials",
     "Read-only scan of the known local credential locations (Claude Code's " +
-      "Keychain/OAuth file, Codex/Gemini login files, `~/.hermes/config.yaml`, " +
+      "Keychain/OAuth file, Codex login file, `~/.hermes/config.yaml`, " +
       "and the provider API-key env vars). Reports which credentials are " +
       "PRESENT and where they came from, so onboarding can offer to import one " +
       "you already have. Returns only non-secret provenance — `{ endpoint, " +

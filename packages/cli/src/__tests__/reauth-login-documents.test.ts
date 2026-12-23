@@ -1,5 +1,5 @@
 /**
- * The file/keychain-backed re-login adapters (Claude Code, Codex, Gemini): how
+ * The file/keychain-backed re-login adapters (Claude Code, Codex): how
  * each login document is read, which state it yields, and what `verify` can
  * and cannot claim. Fixtures carry fake tokens and example.test identities.
  */
@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { profileAuthStatus, registerReauthAdapter, unregisterReauthAdapter } from "@agentproto/auth"
 import { createClaudeCodeReauthAdapter, parseClaudeCodeLogin } from "../reauth/claude-code.js"
 import { createCodexReauthAdapter, parseCodexLogin } from "../reauth/codex.js"
-import { createGeminiReauthAdapter, parseGeminiLogin } from "../reauth/gemini.js"
 
 // verify() reads the wall clock, so fixtures are relative to it
 const NOW = Math.floor(Date.now() / 1000) * 1000
@@ -29,14 +28,6 @@ const codexDoc = (over: { exp?: number; account_id?: string; refresh?: boolean }
     account_id: over.account_id ?? "acct_codex_1",
   },
 })
-const geminiDoc = (over: Record<string, unknown> = {}) => ({
-  access_token: "ya29.FAKE-1",
-  refresh_token: "1//FAKE",
-  expiry_date: NOW + 48 * HOUR,
-  id_token: jwt({ sub: "gem_sub_1" }),
-  ...over,
-})
-
 describe("login document parsers", () => {
   it("claude: access token expiry in ms, refresh token presence, no account id", () => {
     expect(parseClaudeCodeLogin(claudeDoc())).toMatchObject({ expiresAtMs: NOW + 48 * HOUR, hasRefreshToken: true })
@@ -47,17 +38,11 @@ describe("login document parsers", () => {
     expect(parseCodexLogin(codexDoc())).toMatchObject({ expiresAtMs: NOW + 48 * HOUR, accountId: "acct_codex_1", hasRefreshToken: true })
     expect(() => parseCodexLogin({ tokens: {} })).toThrow(/access_token/)
   })
-  it("gemini: expiry_date in ms, account id from the id_token subject", () => {
-    expect(parseGeminiLogin(geminiDoc())).toMatchObject({ expiresAtMs: NOW + 48 * HOUR, accountId: "gem_sub_1", hasRefreshToken: true })
-    expect(parseGeminiLogin(geminiDoc({ id_token: "garbage" })).accountId).toBeUndefined()
-    expect(() => parseGeminiLogin({})).toThrow(/access_token/)
-  })
 })
 
 describe("inspect", () => {
   afterEach(() => {
     unregisterReauthAdapter("codex")
-    unregisterReauthAdapter("gemini")
   })
 
   it("claude: an expired access token is expired, because nothing renews it for agentproto", async () => {
@@ -66,18 +51,13 @@ describe("inspect", () => {
     expect(info).toMatchObject({ loggedIn: true, expiresAtMs: NOW - HOUR })
     expect(info.selfRefreshing).toBeUndefined()
   })
-  it("codex and gemini: a refresh token makes the state unknown, with the expiry still shown", async () => {
-    for (const make of [
-      () => createCodexReauthAdapter(async () => codexDoc({ exp: NOW - HOUR })),
-      () => createGeminiReauthAdapter(async () => geminiDoc({ expiry_date: NOW - HOUR })),
-    ]) {
-      const a = make()
-      registerReauthAdapter(a)
-      const st = await profileAuthStatus({ id: "p", endpoint: "e", method: "oauth-bearer", source: a.source }, { now: NOW })
-      expect(st.state).toBe("unknown")
-      expect(st.expiresAt).toBe(new Date(NOW - HOUR).toISOString())
-      expect(st.note).toMatch(/renews this access token itself/)
-    }
+  it("codex: a refresh token makes the state unknown, with the expiry still shown", async () => {
+    const a = createCodexReauthAdapter(async () => codexDoc({ exp: NOW - HOUR }))
+    registerReauthAdapter(a)
+    const st = await profileAuthStatus({ id: "p", endpoint: "e", method: "oauth-bearer", source: a.source }, { now: NOW })
+    expect(st.state).toBe("unknown")
+    expect(st.expiresAt).toBe(new Date(NOW - HOUR).toISOString())
+    expect(st.note).toMatch(/renews this access token itself/)
   })
   it("nothing stored, an unreadable or malformed document: not logged in, with the reason", async () => {
     const none = await createCodexReauthAdapter(async () => undefined).inspect({ source: "codex" })
@@ -86,9 +66,9 @@ describe("inspect", () => {
     const bad = await createClaudeCodeReauthAdapter(async () => ({ nope: 1 })).inspect({ source: "claude-code-oauth" })
     expect(bad.loggedIn).toBe(false)
     expect(bad.note).toMatch(/not usable/)
-    const boom = await createGeminiReauthAdapter(async () => {
+    const boom = await createCodexReauthAdapter(async () => {
       throw new Error("keychain locked")
-    }).inspect({ source: "gemini" })
+    }).inspect({ source: "codex" })
     expect(boom.note).toMatch(/keychain locked/)
   })
   it("never returns a token", async () => {
@@ -103,10 +83,6 @@ describe("plan", () => {
   it("claude and codex delegate to their own CLI login", () => {
     expect(createClaudeCodeReauthAdapter().plan(target, { loggedIn: true })).toMatchObject({ kind: "command", command: "claude", args: ["auth", "login"] })
     expect(createCodexReauthAdapter().plan(target, { loggedIn: true })).toMatchObject({ kind: "command", command: "codex", args: ["login"] })
-  })
-  it("gemini has no login command: manual instructions", () => {
-    const plan = createGeminiReauthAdapter().plan(target, { loggedIn: true })
-    expect(plan.kind).toBe("manual")
   })
 })
 
@@ -156,7 +132,7 @@ describe("verify", () => {
     expect(v.notChecked.join("\n")).toMatch(/which account was meant/)
   })
   it("a first login (none stored before) verifies as new", async () => {
-    const v = await run(undefined, geminiDoc(), createGeminiReauthAdapter)
+    const v = await run(undefined, codexDoc())
     expect(v.status).toBe("verified")
     expect(v.checked.join("\n")).toMatch(/now exists where none was stored/)
   })

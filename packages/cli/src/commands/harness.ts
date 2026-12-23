@@ -1,6 +1,6 @@
 /**
  * `agentproto harness <subverb>` — freshness and safe upgrades of the
- * agent CLI binary an adapter spawns (the "harness": opencode, gemini,
+ * agent CLI binary an adapter spawns (the "harness": opencode, pi,
  * copilot, …). Distinct from `agentproto adapters`, which manages the
  * adapter *PACKAGES* (`@agentproto/adapter-*`); this verb manages the
  * thing those packages spawn.
@@ -71,7 +71,7 @@ Use \`agentproto adapters list\` to list installed harness adapters.
 Examples:
   agentproto harness outdated --json
   agentproto harness check opencode
-  agentproto harness upgrade opencode gemini
+  agentproto harness upgrade opencode pi
   agentproto harness upgrade --all --dry-run
 `
 
