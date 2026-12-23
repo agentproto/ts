@@ -179,6 +179,9 @@ export interface RestartCandidate {
    *  matter how it's presented. Omitted/`true` preserves today's behaviour
    *  (assumed resumable) for every adapter/row that doesn't set this. */
   resumable?: boolean
+  /** Turns the session finished. With no `adapterSessionId`, it tells a session
+   *  that never started talking from one whose conversation cannot be found. */
+  turnsCompleted?: number
   /**
    * Manifest-declared `capabilities.nativeTerminalResume` for `adapterSlug`.
    * The `pty-native` strategy requires this flag for ACP-origin sessions.
@@ -277,7 +280,7 @@ export function decideRestartStrategy(
   }
   if (prev.adapterSlug) {
     // Honesty gate (resume-honesty fix): an adapter that declares
-    // `resumable: false` (hermes, mastra-agent, …) cannot rehydrate a prior
+    // `resumable: false` (mistral-vibe, …) cannot rehydrate a prior
     // conversation from `adapterSessionId` at all — passing it as
     // `resumeSessionId` either silently comes back blank or gets rejected by
     // the wrapper, and either way the caller must never present it as
@@ -291,7 +294,7 @@ export function decideRestartStrategy(
       ...(prev.adapterSessionId && canResumeAtAcpLevel
         ? { resumeSessionId: prev.adapterSessionId }
         : {}),
-      ...(prev.adapterSessionId && !canResumeAtAcpLevel
+      ...((prev.adapterSessionId && !canResumeAtAcpLevel) || lostConversationId(prev)
         ? { resumeFallback: true }
         : {}),
     }
@@ -366,6 +369,23 @@ export function restoresConversation(
 ): boolean {
   if (prev.adapterSlug && RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir) return hasNativeConversation(prev)
   return prev.resumable !== false
+}
+
+/**
+ * Take the conversation id the adapter reports now, and say whether it
+ * changed. A print CLI (mastracode, antigravity, jcode) names its conversation
+ * only during a turn, so the id read at spawn was empty: ask again when a turn
+ * ends, or a restart has nothing to resume from.
+ */
+export function adoptConversationId(desc: { adapterSessionId?: string }, reported: string | undefined): boolean {
+  if (!reported || reported === desc.adapterSessionId) return false
+  desc.adapterSessionId = reported
+  return true
+}
+
+/** The session did talk, but nothing recorded which conversation it was. */
+function lostConversationId(prev: RestartCandidate): boolean {
+  return !prev.adapterSessionId && (prev.turnsCompleted ?? 0) > 0
 }
 
 /**
@@ -517,6 +537,9 @@ export function describeResumePath(
       return `fresh — resume not supported by ${prev.adapterSlug}`
     }
     return "resumed via ACP"
+  }
+  if (prev.adapterSlug && prev.pty !== true && lostConversationId(prev)) {
+    return `fresh: no ${prev.adapterSlug} conversation id was recorded`
   }
   return ""
 }

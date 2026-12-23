@@ -359,6 +359,18 @@ describe("decideRestartStrategy", () => {
   // must never hand back a phantom `resumeSessionId` for one of these, and
   // must flag the downgrade so callers stamp `resumeFallback: true`.
 
+  it("flags a session that talked but has no conversation id, instead of restarting it blank", () => {
+    const prev = { adapterSlug: "mastracode", adapterSessionId: "", resumable: true, turnsCompleted: 1 }
+    expect(decideRestartStrategy(prev)).toEqual({ kind: "agent", resumeFallback: true })
+    expect(describeResumePath(prev)).toBe("fresh: no mastracode conversation id was recorded")
+  })
+
+  it("leaves a session that never finished a turn unflagged: there is nothing to hand over", () => {
+    const prev = { adapterSlug: "mastracode", adapterSessionId: "", resumable: true }
+    expect(decideRestartStrategy(prev)).toEqual({ kind: "agent" })
+    expect(describeResumePath(prev)).toBe("")
+  })
+
   it("resumable:false never emits resumeSessionId, even with a captured adapterSessionId — flags resumeFallback instead", () => {
     const strategy = decideRestartStrategy({
       adapterSlug: "hermes",

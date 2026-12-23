@@ -32,7 +32,7 @@ import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
-import { restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import { adoptConversationId, restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
@@ -4511,15 +4511,11 @@ export function createSessionsRegistry(opts?: {
         const interrupted =
           rt.desc.killedMidTurn === true &&
           rt.desc.endedReason === "daemon-restart"
-        // Symmetric honesty banner (resume-honesty fix): this adapter declared
-        // `capabilities.resumable: false` (hermes, mastra-agent, …) — the
-        // in-place revival got a live process back, but it CANNOT rehydrate
-        // the prior conversation from `adapterSessionId`, so what just came
-        // back is a blank session wearing the old id, not a continuation.
-        // Announced exactly as loudly as the interrupted-turn banner below so
-        // a lazily-revived unresumable session never looks like a silent,
-        // empty continuation. `resumable !== false` (true/unknown — every
-        // adapter this fix doesn't touch, including claude-code) stays silent.
+        // Symmetric honesty banner: `restoresConversation` said no (manifest
+        // `resumable: false`, or a hermes row without its private home), so
+        // what came back is a blank session wearing the old id. Announced as
+        // loudly as the interrupted-turn banner below; every other row stays
+        // silent.
         const contextNotRestored = !contextRestorable
         // Fix D: this is an in-place revival — same session id, same
         // `events.jsonl` — so that file's own pre-death content IS the prior
@@ -6746,6 +6742,10 @@ export function createSessionsRegistry(opts?: {
         turnEndReason = reason
       }
 
+      if (adoptConversationId(rt.desc, rt.agentSession?.sessionId)) {
+        schedulePersist()
+        recordConversationLink(rt)
+      }
       if (turnCompleted) {
         // Record that a turn finished so a late `session_monitor` (subscribed
         // after a fast turn already ended) can still fast-return.
