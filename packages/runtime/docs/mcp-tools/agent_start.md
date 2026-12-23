@@ -1125,6 +1125,24 @@ with no backend installed for this platform (macOS needs `sandbox-exec`,
 Linux needs `bwrap`) FAILS the spawn rather than silently running
 unconfined.
 
+## commandSandboxWrites
+
+`"workspace"` limits what the confined adapter process may WRITE to the
+session's `cwd`, the grants the daemon adds for the adapter to start (toolchain
+caches, its isolated config dir) and the OS scratch dirs (`/tmp`, the per-user
+temp dir). Without it, `commandSandbox: "workspace"` only closes `$HOME` on
+macOS and the process can still write anywhere else (another volume, a checkout
+elsewhere); Linux already shows only the bound paths. Reads outside `$HOME` do
+not change. Off by default: a session whose caches or tools live on another
+volume (a pnpm store, npx or node installs) would stop working, so turn it on
+per session. Needs an effective `commandSandbox` of `"workspace"` or `"strict"`:
+with `"off"`, with no mode at all, with `sandbox` or `cloud`, the spawn is
+REFUSED, never run without the scope. It cannot be set or cleared from
+`.agentproto/command-sandbox.json`, and it survives `session_restart`,
+`session_continue_fresh` and lazy resume. To know it is applied, read
+`commandSandboxWrites: "workspace"` on the returned session descriptor; a
+daemon too old to know the field leaves it absent.
+
 ## worktree
 
 Isolate this session in its OWN git worktree instead of spawning directly

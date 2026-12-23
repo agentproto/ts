@@ -977,6 +977,8 @@ export interface SpawnAgentInput {
   /** Effective adapter confinement, resolved by the caller — see
    *  `SessionDescriptor.commandSandbox`. */
   commandSandbox?: "off" | "workspace" | "strict"
+  /** Write scope of that confinement — see `SessionDescriptor.commandSandboxWrites`. */
+  commandSandboxWrites?: "workspace"
   /** Port-to-URL map from the booted sandbox — see
    *  `SessionDescriptor.sandboxPorts`. */
   sandboxPorts?: Record<number, string>

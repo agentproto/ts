@@ -30,6 +30,7 @@ import { unknownAuthKeys } from "../accounts/spawn-auth-intent.js"
 import {
   attachFieldSchema,
   commandSandboxSchema,
+  commandSandboxWritesSchema,
   contextContinuityInputSchema,
 } from "../spawn/field-schemas.js"
 import { parseTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
@@ -91,6 +92,7 @@ export function buildSpawnSessionHttpArgs(
   // `agentproto sessions wait`), and the daemon-derived `appId` /
   // `autoParentSessionId`, which no caller may set.
   const commandSandbox = parseCommandSandboxField(b.commandSandbox)
+  const commandSandboxWrites = commandSandboxWritesSchema.safeParse(b.commandSandboxWrites).data
   const skills = b.skills !== undefined ? parseSkillsField(b.skills) : undefined
   const bundles = b.bundles !== undefined ? parseSkillsField(b.bundles) : undefined
   const bundleValidation =
@@ -121,6 +123,7 @@ export function buildSpawnSessionHttpArgs(
   const agentStartParity: Pick<
     SpawnAgentSessionInput,
     | "commandSandbox"
+    | "commandSandboxWrites"
     | "skills"
     | "bundles"
     | "bundleValidation"
@@ -134,6 +137,7 @@ export function buildSpawnSessionHttpArgs(
     | "notifySecret"
   > = {
     ...(commandSandbox !== undefined ? { commandSandbox } : {}),
+    ...(commandSandboxWrites !== undefined ? { commandSandboxWrites } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(bundles !== undefined ? { bundles } : {}),
     ...(bundleValidation !== undefined ? { bundleValidation } : {}),
@@ -537,6 +541,7 @@ export function spawnFailureStatus(code: string): number {
     code === "invalid_role" ||
     code === "invalid_agent" ||
     code === "invalid_context_settings" ||
+    code === "invalid_command_sandbox" ||
     code === "browser_unsupported" ||
     code === "worktree_requires_explicit_repo" ||
     code === "device_spawn_requires_repo_identity" ||
@@ -934,6 +939,12 @@ export function invalidSpawnHttpField(
     return {
       error: "invalid_command_sandbox",
       message: `commandSandbox must be one of "off", "workspace", "strict" (got ${JSON.stringify(b.commandSandbox)}).`,
+    }
+  }
+  if (b.commandSandboxWrites !== undefined && !commandSandboxWritesSchema.safeParse(b.commandSandboxWrites).success) {
+    return {
+      error: "invalid_command_sandbox",
+      message: `commandSandboxWrites must be "workspace" (got ${JSON.stringify(b.commandSandboxWrites)}).`,
     }
   }
   if (b.placement !== undefined && b.placement !== null) {

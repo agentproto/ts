@@ -83,6 +83,29 @@ describe("handoff fidelity", () => {
     }
   })
 
+  it("carries the write scope, with the mode it rides on, onto the fresh session", async () => {
+    const prev = makePrev({ commandSandbox: "strict", commandSandboxWrites: "workspace" })
+    await continueAgentSessionFresh(
+      { registry, resolveAgentAdapter: vi.fn() },
+      prev,
+      { baseDir: "/tmp/checkpoints", readNativeMcp: async () => ({ servers: [] }) },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.commandSandboxWrites).toBe("workspace")
+    expect(input.commandSandbox).toBe("strict")
+  })
+
+  it("adds no sandbox field when the source had no write scope", async () => {
+    await continueAgentSessionFresh(
+      { registry, resolveAgentAdapter: vi.fn() },
+      makePrev({ commandSandbox: "strict" }),
+      { baseDir: "/tmp/checkpoints", readNativeMcp: async () => ({ servers: [] }) },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.commandSandboxWrites).toBeUndefined()
+    expect(input.commandSandbox).toBeUndefined()
+  })
+
   it("prefers the resolved descriptor skills and fills policy fields of an older row", async () => {
     const prev = makePrev({
       meta: undefined,

@@ -53,6 +53,16 @@ import { dirname, join, resolve } from "node:path"
 
 export type SandboxMode = "off" | "workspace" | "strict"
 
+/**
+ * Write scope of a confinement. Absent keeps today's behavior: Seatbelt only
+ * closes `$HOME` and lets a process write anywhere else (another volume,
+ * `/tmp`, a checkout elsewhere). `"workspace"` limits writes to the workspace,
+ * `extraWritePaths` and the OS scratch dirs; reads outside `$HOME` do not
+ * change. Chosen by the launch request only, never by the config file the
+ * confined process could rewrite.
+ */
+export type SandboxWriteScope = "workspace"
+
 /** Per-workspace config read from `.agentproto/command-sandbox.json`. */
 export interface CommandSandboxConfig {
   /**
@@ -99,6 +109,9 @@ export interface SandboxPolicy {
    * zones (toolchain caches, the per-spawn claude config dir).
    */
   zones?: SandboxZones
+  /** See {@link SandboxWriteScope}. Ignored when `zones` is set (zones
+   *  already close every write outside the writable zones). */
+  writeScope?: SandboxWriteScope
   network: "deny" | "allow"
 }
 
@@ -336,8 +349,18 @@ const SEATBELT_SCRATCH_WRITE_PATHS: readonly string[] = [
 export function buildSeatbeltProfile(policy: SandboxPolicy): string {
   const home = homedir()
   const zones = policy.zones
+  const scoped = !zones && policy.writeScope === "workspace"
+  // Seatbelt judges the REAL path: with zones or a write scope, a symlinked
+  // grant (a cache under $HOME pointing at another volume, `/tmp`) must be
+  // resolved or its rule never matches. The lexical path is granted too when
+  // it differs, so the grant never depends on how the caller spelled it.
   const canon = (p: string): string =>
-    zones ? canonicalizePath(p) : resolve(p)
+    zones || scoped ? canonicalizePath(p) : resolve(p)
+  const grant = (ops: string, p: string): string[] => {
+    const paths = new Set([canon(p)])
+    if (scoped) paths.add(resolve(p))
+    return [...paths].map(x => `(allow ${ops} (subpath "${sbplQuote(x)}"))`)
+  }
   const ws = canon(policy.workspace)
   const parts = [
     "(version 1)",
@@ -377,15 +400,19 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
       )
     }
   } else {
-    parts.push(`(allow file-read* file-write* (subpath "${sbplQuote(ws)}"))`)
+    if (scoped) {
+      parts.push("(deny file-write*)")
+      for (const scratch of SEATBELT_SCRATCH_WRITE_PATHS) {
+        parts.push(`(allow file-read* file-write* (subpath "${scratch}"))`)
+      }
+    }
+    parts.push(...grant("file-read* file-write*", policy.workspace))
     for (const extra of policy.extraReadPaths) {
-      parts.push(`(allow file-read* (subpath "${sbplQuote(resolve(extra))}"))`)
+      parts.push(...grant("file-read*", extra))
     }
   }
   for (const extra of policy.extraWritePaths ?? []) {
-    parts.push(
-      `(allow file-read* file-write* (subpath "${sbplQuote(canon(extra))}"))`,
-    )
+    parts.push(...grant("file-read* file-write*", extra))
   }
   // Last, so no zone or extra path allow above can re-open them.
   for (const u of zones?.unreadable ?? []) {

@@ -304,3 +304,55 @@ describe.runIf(canRunSeatbeltKeychainProbe)(
     })
   },
 )
+
+describe("wrapAgentCliSpawn — writeScope (launch-request write scope)", () => {
+  it("refuses a write scope with mode \"off\" instead of ignoring it", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "off", writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxWrites/)
+    })
+  })
+
+  it("refuses a write scope when no mode is effective (no explicit mode, no config)", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/unset \(unconfined\)/)
+    })
+  })
+
+  it("refuses when the config file says off, even though the file is not where the scope comes from", async () => {
+    await withWorkspace(JSON.stringify({ adapterSpawn: { mode: "off", writeScope: "workspace" } }), async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxWrites/)
+    })
+  })
+
+  it("a writeScope key in the config file never engages the scope", async () => {
+    await withWorkspace(JSON.stringify({ adapterSpawn: { mode: "workspace", writeScope: "workspace" } }), async dir => {
+      const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, cwd: dir, label: "test" }).catch(
+        () => ["node", ["x.js"]] as [string, string[]],
+      )
+      const text = [bin, ...args].join(" ")
+      expect(text.includes("(deny file-write*)")).toBe(false)
+    })
+  })
+
+  it.skipIf(!backendAvailable || process.platform !== "darwin")(
+    "with a mode and a scope, the Seatbelt profile closes writes outside the workspace",
+    async () => {
+      await withWorkspace(null, async dir => {
+        const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], {
+          mode: "workspace",
+          writeScope: "workspace",
+          cwd: dir,
+          label: "test",
+        })
+        expect(bin).toBe("sandbox-exec")
+        expect(args[1]).toContain("(deny file-write*)")
+      })
+    },
+  )
+})

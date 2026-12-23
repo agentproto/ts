@@ -11,6 +11,10 @@ import { z } from "zod"
  *  spawned process (`@agentproto/command-sandbox`'s `SandboxMode`). */
 export const commandSandboxSchema = z.enum(["off", "workspace", "strict"])
 
+/** `commandSandboxWrites` — write scope of that confinement. Only
+ *  `"workspace"` exists; an unknown value is rejected, never ignored. */
+export const commandSandboxWritesSchema = z.enum(["workspace"])
+
 /** `attach` — parent-attach control: `false` = independent root, `true` =
  *  force attach, `{ parent }` = pin an explicit parent. */
 export const attachFieldSchema = z.union([

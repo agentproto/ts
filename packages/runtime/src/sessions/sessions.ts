@@ -7842,6 +7842,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.preflight && input.preflight.length > 0 ? { preflight: input.preflight } : {}),
         ...(input.sandboxPorts ? { sandboxPorts: input.sandboxPorts } : {}),
         ...(input.commandSandbox ? { commandSandbox: input.commandSandbox } : {}),
+        ...(input.commandSandboxWrites ? { commandSandboxWrites: input.commandSandboxWrites } : {}),
         // Descriptor echo of the hold flag (it also lands on the runtime,
         // below): what `session_restart` / `session_continue_fresh` read to
         // keep a held session in hold, and what summaries report.
@@ -8097,6 +8098,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.preflight && input.preflight.length > 0 ? { preflight: input.preflight } : {}),
         ...(input.sandboxPorts ? { sandboxPorts: input.sandboxPorts } : {}),
         ...(input.commandSandbox ? { commandSandbox: input.commandSandbox } : {}),
+        ...(input.commandSandboxWrites ? { commandSandboxWrites: input.commandSandboxWrites } : {}),
         // Descriptor echo of the hold flag (it also lands on the runtime,
         // below): what `session_restart` / `session_continue_fresh` read to
         // keep a held session in hold, and what summaries report.

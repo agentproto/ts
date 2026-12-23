@@ -23,6 +23,7 @@ import { placementInputSchema } from "../placement-ladder.js"
 import {
   attachFieldSchema,
   commandSandboxSchema,
+  commandSandboxWritesSchema,
   contextContinuityInputSchema,
   promptInputSchema,
 } from "./field-schemas.js"
@@ -528,6 +529,9 @@ export const agentStartInputShape = {
   commandSandbox: commandSandboxSchema
     .optional()
     .describe(help("commandSandbox")),
+  commandSandboxWrites: commandSandboxWritesSchema
+    .optional()
+    .describe(help("commandSandboxWrites")),
   worktree: jsonTolerant(
     opaque(
       z.union([

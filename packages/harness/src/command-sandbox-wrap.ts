@@ -20,6 +20,7 @@ import {
   resolveCommandSandbox,
   type SandboxMode,
   type SandboxPolicy,
+  type SandboxWriteScope,
   type SandboxZones,
 } from "@agentproto/command-sandbox"
 
@@ -170,6 +171,14 @@ export interface WrapAgentCliSpawnOptions {
    * own boundary from a file the boundary is meant to make read-only).
    */
   zones?: SandboxZones
+  /**
+   * Limit writes to the workspace, the granted write paths and the OS scratch
+   * dirs (see `SandboxWriteScope`). Requires an effective mode of
+   * `"workspace"` / `"strict"`: with `"off"` or no mode the spawn is REFUSED,
+   * never silently run without the scope. Comes from the launch request only;
+   * the config file is never consulted for it.
+   */
+  writeScope?: SandboxWriteScope
   /** Adapter/arm identifier for the fail-closed error message. */
   label: string
 }
@@ -232,6 +241,14 @@ export async function wrapAgentCliSpawn(
 ): Promise<[string, string[]]> {
   const cfg = await loadAdapterSpawnSandboxConfig(opts.cwd)
   const mode = effectiveSpawnSandboxMode(opts, cfg.mode)
+  if (opts.writeScope && (mode === undefined || mode === "off")) {
+    throw new Error(
+      `agent-cli '${opts.label}': commandSandboxWrites "${opts.writeScope}" needs ` +
+        `an active commandSandbox mode ("workspace" or "strict"), but the ` +
+        `effective mode is ${mode === undefined ? "unset (unconfined)" : '"off"'}. ` +
+        `Refusing to spawn without the write scope.`,
+    )
+  }
   if (mode === undefined) return [bin, args]
   if (mode === "off" && opts.zones) {
     throw new Error(
@@ -271,6 +288,7 @@ export async function wrapAgentCliSpawn(
       ...(opts.extraWritePaths ?? []),
     ],
     ...(opts.zones ? { zones: opts.zones } : {}),
+    ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
   const wrapped = backend.wrap([bin, ...args], policy)

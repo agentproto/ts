@@ -470,3 +470,29 @@ export async function resolveEffectiveCommandSandbox(
 export function harnessDeprecationPrefix(harness: string): string {
   return `harness "${harness}" is deprecated; `
 }
+
+/**
+ * Why a `commandSandboxWrites` request cannot be honored, or `undefined`.
+ * The scope only exists inside a host confinement, so it is refused (never
+ * dropped) next to `commandSandbox: "off"`, a `sandbox` box or a `cloud`
+ * agent. The "no mode at all" case is refused by the driver at spawn, where
+ * the workspace config's mode is known.
+ */
+export function commandSandboxWritesProblem(input: {
+  commandSandbox?: SandboxMode
+  commandSandboxWrites?: unknown
+  sandbox?: unknown
+  cloud?: unknown
+}): string | undefined {
+  if (input.commandSandboxWrites === undefined) return undefined
+  if (input.commandSandboxWrites !== "workspace") {
+    return `agent_start: commandSandboxWrites must be "workspace" (got ${JSON.stringify(input.commandSandboxWrites)}).`
+  }
+  if (input.commandSandbox === "off") {
+    return 'agent_start: commandSandboxWrites cannot be combined with commandSandbox "off".'
+  }
+  if (input.sandbox !== undefined || input.cloud !== undefined) {
+    return "agent_start: commandSandboxWrites confines this host's own process and cannot be combined with `sandbox` or `cloud`."
+  }
+  return undefined
+}

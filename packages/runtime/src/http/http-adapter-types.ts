@@ -5,7 +5,7 @@
  * Moved verbatim out of `http-server.ts`, which re-exports them.
  */
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { SandboxMode } from "@agentproto/command-sandbox"
+import type { SandboxMode, SandboxWriteScope } from "@agentproto/command-sandbox"
 import type { AgentCliHandle } from "@agentproto/harness"
 import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provider-kit"
 import type { CatalogModelsQuery, CatalogModelsResponse } from "../catalog-models.js"
@@ -116,6 +116,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  command-sandbox`'s `loadAdapterSpawnSandboxConfig`), or stays
      *  unconfined if that's unset too. */
     commandSandbox?: SandboxMode
+    /** Write scope of that confinement (`agent_start.commandSandboxWrites`),
+     *  forwarded to `runtime.start({ commandSandboxWrites })`. */
+    commandSandboxWrites?: SandboxWriteScope
     /** Extra env for the spawned adapter process — forwarded verbatim to the
      *  driver's `runtime.start({ env })`, which the AIP-45 driver already
      *  applies LAST (after manifest/mode/option env and billing-auth), so

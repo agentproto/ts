@@ -569,6 +569,13 @@ async function continueAgentSessionFreshOnce(
     notifyParentOnCrash: prev.notifyParentOnCrash,
     notifyParent: prev.notifyParent,
     permissionHold: prev.permissionHold,
+    // The write scope never drops on a handoff; it needs the mode it rides on.
+    ...(prev.commandSandboxWrites
+      ? {
+          commandSandboxWrites: prev.commandSandboxWrites,
+          ...(prev.commandSandbox ? { commandSandbox: prev.commandSandbox } : {}),
+        }
+      : {}),
     // The lineage's AGENT.md system-prompt text — `spawnAgentSession`
     // re-decides the delivery path for whatever adapter this fresh session
     // lands on (channel vs prefix+warning), including after a harness switch.

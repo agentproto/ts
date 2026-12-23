@@ -1075,6 +1075,7 @@ export function createAgentCliRuntime(
           ...(opts?.mcpServers ? { mcpServers: opts.mcpServers } : {}),
           printConfig: definition.print,
           commandSandbox: opts?.commandSandbox,
+          ...(opts?.commandSandboxWrites ? { commandSandboxWrites: opts.commandSandboxWrites } : {}),
           ...(opts?.fsZones ? { fsZones: opts.fsZones } : {}),
           ...(extraWritePaths.length ? { extraWritePaths } : {}),
           // READ-only grants, see the ACP arm's wrapAgentCliSpawn call.
@@ -1121,6 +1122,7 @@ export function createAgentCliRuntime(
           finalArgs,
           {
             mode: opts?.commandSandbox,
+            ...(opts?.commandSandboxWrites ? { writeScope: opts.commandSandboxWrites } : {}),
             cwd,
             ...(opts?.fsZones ? { zones: opts.fsZones } : {}),
             ...(extraWritePaths.length ? { extraWritePaths } : {}),

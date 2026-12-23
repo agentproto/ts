@@ -3416,6 +3416,15 @@ export async function createGateway(
                       ...(descriptor.commandSandbox === "off" ? { commandSandbox: "off" as const } : {}),
                     })
                   : {}),
+                // The write scope rides with the mode it was granted under; a
+                // resume that cannot honor it fails (resume returns null)
+                // rather than coming back with a wider boundary.
+                ...(descriptor.commandSandboxWrites
+                  ? {
+                      commandSandboxWrites: descriptor.commandSandboxWrites,
+                      ...(descriptor.commandSandbox ? { commandSandbox: descriptor.commandSandbox } : {}),
+                    }
+                  : {}),
                 // Point the respawned adapter at the SAME persistent
                 // isolated-config dir the original spawn used — the
                 // provider's conversation store lives inside it, so this is

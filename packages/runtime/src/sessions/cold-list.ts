@@ -105,6 +105,7 @@ function coldRestartFields(entry: SessionIndexEntry): Partial<SessionDescriptor>
   if (r.postureCeiling !== undefined) out.postureCeiling = r.postureCeiling
   if (r.keepAlive === true) out.keepAlive = true
   if (r.commandSandbox !== undefined) out.commandSandbox = r.commandSandbox
+  if (r.commandSandboxWrites !== undefined) out.commandSandboxWrites = r.commandSandboxWrites
   if (r.permissionHold === true) out.permissionHold = true
   if (r.allowPromptFrom?.length) out.allowPromptFrom = [...r.allowPromptFrom]
   return out as Partial<SessionDescriptor>
@@ -131,6 +132,7 @@ export function coldRestartMissing(entry: SessionIndexEntry | undefined): string
       "contextContinuity",
       "keepAlive",
       "commandSandbox",
+      "commandSandboxWrites",
       "permissionHold",
       "allowPromptFrom",
     )

@@ -1699,6 +1699,7 @@ async function restartAgentSessionOnce(
       // spawned in permission-hold keeps routing its permission requests to
       // the human inbox instead of auto-answering them.
       ...(prev.commandSandbox ? { commandSandbox: prev.commandSandbox } : {}),
+      ...(prev.commandSandboxWrites ? { commandSandboxWrites: prev.commandSandboxWrites } : {}),
       ...(prev.permissionHold ? { permissionHold: true } : {}),
       // AIP-72 native-dir inject, recomputed for the restarted id.
       ...(memoryProjection ? { memoryProjection } : {}),
@@ -1819,6 +1820,7 @@ async function restartAgentSessionOnce(
       ...(resolved.commandPreview ? { commandPreview: resolved.commandPreview } : {}),
       // Echoed so the NEXT restart (and every reader) still sees them.
       ...(prev.commandSandbox ? { commandSandbox: prev.commandSandbox } : {}),
+      ...(prev.commandSandboxWrites ? { commandSandboxWrites: prev.commandSandboxWrites } : {}),
       ...(prev.permissionHold ? { permissionHold: true } : {}),
       // Lineage carry-forward (#session-visibility). A restart is a NEW
       // descriptor, but it is the same logical session continued — so its
