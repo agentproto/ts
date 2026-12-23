@@ -51,6 +51,15 @@ export interface PreviewModel {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+/** A section whose `text` the parser drops for its `body` while the two differ. Identical or empty `text` drops nothing. */
+const droppedText = (item: unknown): boolean =>
+  isRecord(item) &&
+  typeof item.title === "string" &&
+  typeof item.body === "string" &&
+  typeof item.text === "string" &&
+  item.text.trim() !== "" &&
+  item.text.trim() !== item.body.trim()
+
 const KNOWN_KEYS = ["summary", "sections", "links", "attachments"]
 
 export interface Bounds {
@@ -152,11 +161,10 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
     malformed("summary", v => typeof v === "string") +
     malformed("sections", isList) +
     malformed("links", isList) +
-    malformed("attachments", isList)
+    malformed("attachments", isList) +
+    // A section with both `body` and a different `text`: the parser keeps `body` and drops `text`.
+    (Array.isArray(raw.sections) ? raw.sections.filter(droppedText).length : 0)
 
   const complete = Object.values(leftOut).every(n => n === 0)
   return { ...(summary ? { summary } : {}), sections, links, files, leftOut, complete }
 }
-
-/** How many things are left out, in all. */
-export const leftOutTotal = (l: LeftOut): number => l.sections + l.cuts + l.links + l.files + l.other

@@ -377,3 +377,31 @@ describe("a record without a view", () => {
     expect(screen.queryByRole("button", { name: /approve|deny/i })).toBeNull()
   })
 })
+
+describe("a section with both body and a different text", () => {
+  const decide = async () => ({ ok: true as const })
+  const withBoth = (body: string, text: unknown) => ({ summary: "s", sections: [{ title: "Limit", body, text }] })
+
+  it("the parser keeps body; the dropped text is counted and Approve is withheld on a compact card", () => {
+    render(<ApprovalCard approval={item({ preview: withBoth("60 a minute", "unlimited") })} onOpen={open} onDecide={decide} />)
+    expect(screen.getByText("60 a minute")).toBeTruthy()
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain("unreadable content: 1")
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+  })
+  it("the full page counts it and keeps Approve", () => {
+    render(<ApprovalPage approval={item({ preview: withBoth("60 a minute", "unlimited") })} onDecide={decide} />)
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain("unreadable content: 1")
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+  it.each([
+    ["an identical text", "60 a minute"],
+    ["the same text with other spacing", "  60 a minute "],
+    ["an empty text", ""],
+    ["a blank text", "   "],
+    ["no text", undefined],
+  ])("%s counts for nothing", (_n, text) => {
+    render(<ApprovalCard approval={item({ preview: withBoth("60 a minute", text) })} onOpen={open} onDecide={decide} />)
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+})
