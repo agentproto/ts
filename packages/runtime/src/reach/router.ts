@@ -271,6 +271,8 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   const stepOf = (approvalId: string): number | undefined => opts.engine.get(approvalId)?.responderStep?.index
   /** The step each running pass started on. */
   const passStep = new Map<string, number | undefined>()
+  /** Approvals whose request or responder event arrived while another pass held them. */
+  const routeAgain = new Set<string>()
 
   /** One pass at a time per approval: the route and the watchdog never send
    *  the same approval concurrently. */
@@ -279,8 +281,11 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     if (running) return running
     passStep.set(approvalId, stepOf(approvalId))
     const p = run().finally(() => {
+      const started = passStep.get(approvalId)
       inflight.delete(approvalId)
       passStep.delete(approvalId)
+      // An event that arrived meanwhile only matters if the request moved to another responder since the pass began.
+      if (routeAgain.delete(approvalId) && stepOf(approvalId) !== started && opts.engine.get(approvalId)?.status === "pending") routeApproval(approvalId).catch(err => log(`reach: ${err instanceof Error ? err.message : String(err)}`))
     })
     inflight.set(approvalId, p)
     return p
@@ -372,12 +377,10 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   function routeApproval(approvalId: string): Promise<void> {
     const running = inflight.get(approvalId)
     if (running) {
-      // Whatever pass is running (the route or the watchdog), a step that changed meanwhile is announced after it.
-      const started = passStep.get(approvalId)
-      return running.then(() => {
-        const now = opts.engine.get(approvalId)
-        return now?.status === "pending" && now.responderStep?.index !== started ? routeApproval(approvalId) : undefined
-      })
+      // Whatever pass holds the approval (route, watchdog or re-presentation), another route pass follows it:
+      // the flag is drained in the same tick the pass releases the approval, so no event falls in a gap.
+      routeAgain.add(approvalId)
+      return running
     }
     return exclusive(approvalId, async () => {
       for (;;) {

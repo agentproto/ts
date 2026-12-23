@@ -155,6 +155,11 @@ export function createResponders(deps: RespondersDeps): Responders {
     if (!record || record.status !== "pending" || currentIndexOf(record) !== index) return
     const step = currentStepOf(record)
     if (step === undefined || (!isGroupStep(step) && step.who === "owner")) return
+    // After every await: the request must still be on this very step, and the engine alive, before a timer is armed.
+    const stillHere = (): boolean => {
+      const now = deps.liveGet(id)
+      return !deps.isDisposed() && now !== undefined && now.status === "pending" && currentIndexOf(now) === index
+    }
     let ends: number[] = []
     let lost = false
     try {
@@ -176,11 +181,13 @@ export function createResponders(deps: RespondersDeps): Responders {
       }
     } catch {
       // A resolver that fails is doubt, not an answer: try again later (bounded), the due date still moves the request.
+      if (!stillHere()) return
       timerAt(powerTimers, id, Date.now() + Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** attempt), () => {
         void verifyPower(id, index, attempt + 1)
       })
       return
     }
+    if (!stillHere()) return
     if (lost) {
       advance(id, index)
       return

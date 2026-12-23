@@ -602,4 +602,27 @@ describe("review of the sequence", () => {
   it("a record with no approver is the owner's: nothing is announced to a delegate", () => {
     expect(announceTargets({ status: "pending" } as ApprovalRecord)).toEqual({ owner: true, operators: [], anyDelegate: false })
   })
+
+  it("a step that changes during a slow resolution keeps its own power timer: the stale resolution arms nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    grants.set("operator:lead", Date.now() + 1500)
+    grants.set("operator:editor", Date.now() + 5000)
+    let calls = 0
+    const e = boot({
+      resolveDelegation: async operator => {
+        // The very first resolution (the opening step's) is slow; every later one is immediate.
+        if (++calls === 1) await new Promise<void>(res => setTimeout(res, 600))
+        const until = grants.get(operator)
+        return grants.has(operator) && (until === undefined || until > Date.now()) ? { id: "g", ...(until !== undefined ? { until } : {}) } : undefined
+      },
+    })
+    const r = open(e, [{ who: "operator://editor" }, { who: "operator://lead" }, { who: "owner" }])
+    await vi.advanceTimersByTimeAsync(100)
+    await e.decideByDelegate(r.id, caller("sess_ed"), "decline")
+    expect(e.get(r.id)?.pendingResponder).toBe("operator://lead")
+    await vi.advanceTimersByTimeAsync(600)
+    // The stale resolution of step 0 is over; the lead's step still has its timer and passes at the end of the lead's power.
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(e.get(r.id)).toMatchObject({ status: "pending", pendingResponder: "owner" })
+  })
 })

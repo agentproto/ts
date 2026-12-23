@@ -324,6 +324,29 @@ describe("REACH router over approvals.routing", () => {
     expect(inbox.filter(m => m.to === "sess_delegate")).toHaveLength(1)
   })
 
+  it("a step that changes during a re-presentation is announced to the next responder once it ends", async () => {
+    configObj = { approvals: { routing: { owner: { "app:crm/send_mail": routingLine(["tg"]) } }, grants: [grantFor("accountant", "app:crm/send_mail")] } }
+    const r = startReach({ tgSlowAfterFirstMs: 250 })
+    const record = engine.request(
+      {
+        kind: "app-tool:crm/send_mail",
+        target: "app:crm/send_mail",
+        title: "Send the quote",
+        preview: {},
+        payload: { requestId: "req_4" },
+        facts: { responders: [{ who: "owner", timeoutMs: 120 }, { who: "operator://accountant" }] },
+      },
+      { sessionId: "sess_emploi" },
+    )
+    await until(() => tg.calls.filter(c => c.method === "sendMessage").length === 1)
+    // The reminder's send is slow: the owner's delay lapses while it runs.
+    const reminder = r.represent(record.id, { ordinal: 2, reminder: "r" })
+    await until(() => engine.get(record.id)?.pendingResponder === "operator://accountant")
+    await reminder
+    await until(() => inbox.some(m => m.to === "sess_delegate"))
+    expect(inbox.filter(m => m.to === "sess_delegate")).toHaveLength(1)
+  })
+
   it("onUndelivered deny does not refuse a request that moved to another responder during the watchdog's send", async () => {
     const { record } = slowWatchdog({ channels: ["tg"], onUndelivered: "deny" })
     await until(() => engine.get(record.id)?.pendingResponder === "operator://accountant")
