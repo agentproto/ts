@@ -17,6 +17,10 @@ import { configTargetOf } from "../install.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
 import type { ToolJob } from "../types.js"
+import { until, waitIo } from "./wait-until.js"
+
+// Above the 10 s budget of `until` / `waitIo`, so a slow machine fails on the check, not on the test timeout.
+vi.setConfig({ testTimeout: 30_000 })
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
@@ -122,7 +126,8 @@ describe("withToolDetach", () => {
     expect(s.seen.signal?.aborted).toBe(false)
     expect(s.reports).toHaveLength(0)
     s.release()
-    await sleep(150)
+    await waitIo(() => expect(s.reports).toHaveLength(1))
+    await sleep(150) // a second report would come right after the first
     expect(s.reports).toHaveLength(1)
     expect(s.reports[0]).toMatchObject({ status: "done", id: res.jobId })
     const got = parse(await s.client.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } }))
@@ -233,11 +238,10 @@ describe("withToolDetach", () => {
     const s = await setup({ config: cfg("auto", 5000) })
     const ctl = new AbortController()
     const p = s.client.callTool({ name: "slow_tool", arguments: {} }, undefined, { signal: ctl.signal }).catch(() => "aborted")
-    await sleep(50)
+    await waitIo(() => expect(s.seen.signal).toBeDefined())
     ctl.abort()
     expect(await p).toBe("aborted")
-    await sleep(50)
-    expect(s.seen.signal?.aborted).toBe(true)
+    await waitIo(() => expect(s.seen.signal?.aborted).toBe(true))
     expect(readdirSync(s.dir)).toEqual([])
     s.release()
   })
@@ -401,7 +405,7 @@ describe("withToolDetach", () => {
     await c.connect(a)
     const calls = Array.from({ length: 30 }, () => c.callTool({ name: "slow", arguments: {} }))
     await sleep(1500)
-    expect(registry.openCount("sess_race")).toBe(16)
+    await waitIo(() => expect(registry.openCount("sess_race")).toBe(16))
     release()
     const results = (await Promise.all(calls)) as Array<{ content: Array<{ text: string }>; _meta?: Record<string, any> }>
     const detached = results.filter(r => r.content[0]!.text.includes('"detached":true'))
@@ -409,7 +413,7 @@ describe("withToolDetach", () => {
     expect(detached).toHaveLength(16)
     expect(sync).toHaveLength(14)
     for (const r of sync) expect(r._meta?.["io.agentproto/detach"]).toMatchObject({ detached: false, reason: "job-cap" })
-  }, 15_000)
+  })
 
   it("quick parallel calls never take a slot: the 17th is not told the session holds 16 jobs", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
@@ -439,7 +443,7 @@ describe("withToolDetach", () => {
       expect(r._meta?.["io.agentproto/detach"]).toBeUndefined()
     }
     expect(registry.openCount("sess_quick")).toBe(0)
-  }, 15_000)
+  })
 
   it("a call kept synchronous by the job cap is not killed by a request abort", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
@@ -474,13 +478,13 @@ describe("withToolDetach", () => {
     // its threshold takes it, the other is kept synchronous by the cap at detach time.
     const first = Array.from({ length: 15 }, (_, n) => c.callTool({ name: "slow", arguments: { n } }))
     await sleep(1500)
-    expect(registry.openCount("sess_f4")).toBe(15)
+    await waitIo(() => expect(registry.openCount("sess_f4")).toBe(15))
     const ctl = new AbortController()
     const takesTheSlot = c.callTool({ name: "slow", arguments: { n: 15 } })
     const last = c.callTool({ name: "slow", arguments: { n: 16 } }, undefined, { signal: ctl.signal })
     last.catch(() => undefined)
     await sleep(1500)
-    expect(registry.openCount("sess_f4")).toBe(16)
+    await waitIo(() => expect(registry.openCount("sess_f4")).toBe(16))
     ctl.abort()
     await sleep(100)
     releaseLast()
@@ -490,7 +494,7 @@ describe("withToolDetach", () => {
     await sleep(50)
     // The handler of the capped call kept running and never saw an abort.
     expect(observed).toEqual([false])
-  }, 20_000)
+  })
 
   it("at the job cap, only a call that would have detached gets the cap note", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
@@ -523,7 +527,7 @@ describe("withToolDetach", () => {
     const never = (await c.callTool({ name: "listed", arguments: { detach: "never" } })) as { content: Array<{ text: string }> }
     expect(never.content[0]!.text).toBe("listed-done")
     expect(note(never)).toBeUndefined()
-  }, 15_000)
+  })
 
   it("a handler that throws synchronously settles the job instead of leaving it running", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
@@ -544,8 +548,7 @@ describe("withToolDetach", () => {
     const c = new Client({ name: "c", version: "0" })
     await c.connect(a)
     const res = parse(await c.callTool({ name: "boom", arguments: {} }))
-    await sleep(50)
-    expect(registry.get(res.jobId)).toMatchObject({ status: "failed" })
+    await waitIo(() => expect(registry.get(res.jobId)).toMatchObject({ status: "failed" }))
     expect(registry.openCount("sess_a")).toBe(0)
     // And the registry itself turns a synchronous throw into a rejection.
     const { job, promise } = registry.start({
@@ -607,19 +610,19 @@ describe("run table tools with a UI or an output schema", () => {
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
-      let answered: unknown
-      const pending = c.callTool({ name: "ui_run", arguments: { slow: true } }).then(r => (answered = r))
-      for (let i = 0; i < 200 && answered === undefined; i++) {
-        await vi.advanceTimersByTimeAsync(1000)
-        await new Promise<void>(r => setImmediate(r))
-      }
-      await pending
-      expect(parse(answered)).toMatchObject({ detached: true, tool: "ui_run" })
+      const pending = c.callTool({ name: "ui_run", arguments: { slow: true } })
+      // Once the threshold fires, the job file is written (real I/O) before the call answers, and the
+      // client's own 60 s request timeout sits on the same fake clock. A loop that keeps advancing it
+      // while the disk is slow times the request out (MCP -32001). So: wait until both timers (request
+      // timeout and threshold) exist, cross the threshold exactly once, then only wait for real I/O.
+      await until(() => expect(vi.getTimerCount()).toBeGreaterThanOrEqual(2))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(parse(await pending)).toMatchObject({ detached: true, tool: "ui_run" })
     } finally {
       vi.useRealTimers()
     }
     release()
-    for (let i = 0; i < 200 && registry.listByCaller("sess_a").some(j => j.status === "running"); i++) await sleep(5)
+    await waitIo(() => expect(registry.listByCaller("sess_a").some(j => j.status === "running")).toBe(false))
     const [job] = registry.listByCaller("sess_a")
     expect(job).toMatchObject({ status: "done", tool: "ui_run" })
     expect(job!.result).toEqual(ok)
@@ -708,7 +711,6 @@ describe("run table tool at the job cap", () => {
     const waiting = await c.callTool({ name: "cap_run", arguments: { wait: true } })
     expect(note(waiting)).toMatchObject({ detached: false, reason: "job-cap" })
     release()
-    for (let i = 0; i < 200 && registry.openCount("sess_cap") > 0; i++) await sleep(5)
-    expect(registry.openCount("sess_cap")).toBe(0)
-  }, 15_000)
+    await waitIo(() => expect(registry.openCount("sess_cap")).toBe(0))
+  })
 })
