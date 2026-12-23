@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 // ---------------------------------------------------------------------------
 // Same mock pattern as client-tool-call-render.test.ts — captures the
-// handlers factory passed to `new ClientSideConnection(factory, stream)` so
+// handlers factory passed to the SDK client app so
 // tests can drive `sessionUpdate` directly, as the SDK would on an incoming
 // notification, and read the resulting StreamEvent off `session.prompt()`.
 // ---------------------------------------------------------------------------
@@ -16,22 +16,21 @@ const mockCancel = vi.fn()
 
 let capturedHandlersFactory: (() => { sessionUpdate: (params: unknown) => Promise<void> }) | undefined
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation((handlersFactory: typeof capturedHandlersFactory) => {
-    capturedHandlersFactory = handlersFactory
-    return {
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
       initialize: mockInitialize,
       newSession: mockNewSession,
       loadSession: mockLoadSession,
       setSessionConfigOption: mockSetSessionConfigOption,
       prompt: mockPrompt,
       cancel: mockCancel,
-      on: vi.fn(),
-      off: vi.fn(),
-    }
+    }),
+    onConnect: handlers => {
+      capturedHandlersFactory = handlers
+    },
   }),
-}))
+)
 
 import { createAcpClient } from "../client/index.js"
 

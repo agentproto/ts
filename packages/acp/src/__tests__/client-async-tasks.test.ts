@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest"
-import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
 
 import { createAcpClient } from "../client/index.js"
 import type { StreamEvent } from "../types.js"
+import { startTestAgent } from "./fixtures/test-agent.js"
 
 // ---------------------------------------------------------------------------
 // A real (in-process) ACP agent over the real SDK wire, standing in for
@@ -34,73 +34,64 @@ function advertisesAsyncTasks(params: Record<string, unknown> | undefined): bool
 }
 
 function startFakeAgent(): { agent: FakeAgent; clientStreams: { output: WritableStream<Uint8Array>; input: ReadableStream<Uint8Array> } } {
-  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
-  const toClient = new TransformStream<Uint8Array, Uint8Array>()
   const agent: FakeAgent = { settleAndWake: async () => {} }
-  const conn = new AgentSideConnection(
-    client => {
-      const update = (u: Record<string, unknown>) =>
-        client.sessionUpdate({ sessionId: SESSION_ID, update: u as never })
-      agent.settleAndWake = async () => {
-        if (!advertisesAsyncTasks(agent.initParams)) return
-        await update({
-          sessionUpdate: "async_task_state_update",
-          asyncTaskId: "bx1",
-          state: "completed",
-          summary: 'Background command "sleep 20; echo done" completed (exit code 0)',
-          outputFilePath: "/tmp/tasks/bx1.output",
-          toolCallId: "toolu_1",
-        })
+  const clientStreams = startTestAgent(client => {
+    const update = (u: Record<string, unknown>) =>
+      client.sessionUpdate({ sessionId: SESSION_ID, update: u as never })
+    agent.settleAndWake = async () => {
+      if (!advertisesAsyncTasks(agent.initParams)) return
+      await update({
+        sessionUpdate: "async_task_state_update",
+        asyncTaskId: "bx1",
+        state: "completed",
+        summary: 'Background command "sleep 20; echo done" completed (exit code 0)',
+        outputFilePath: "/tmp/tasks/bx1.output",
+        toolCallId: "toolu_1",
+      })
+      await update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The background command printed: done" },
+      })
+      await update({
+        sessionUpdate: "usage_update",
+        size: 200_000,
+        used: 12_000,
+        cost: { amount: 0.02, currency: "USD" },
+        _meta: { "_claude/origin": { kind: "task-notification" } },
+      })
+    }
+    return {
+      async initialize(params) {
+        agent.initParams = params as unknown as Record<string, unknown>
+        return { protocolVersion: 1, agentCapabilities: {} }
+      },
+      async newSession() {
+        return { sessionId: SESSION_ID }
+      },
+      async prompt() {
+        if (advertisesAsyncTasks(agent.initParams)) {
+          await update({
+            sessionUpdate: "async_task_spawned",
+            asyncTaskId: "bx1",
+            name: "sleep 20; echo done",
+            taskType: "shell",
+            description: "sleep 20; echo done",
+            showInTranscript: true,
+            canStop: true,
+            outputFilePath: "/tmp/tasks/bx1.output",
+            toolCallId: "toolu_1",
+          })
+        }
         await update({
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "The background command printed: done" },
+          content: { type: "text", text: "Started it in the background." },
         })
-        await update({
-          sessionUpdate: "usage_update",
-          size: 200_000,
-          used: 12_000,
-          cost: { amount: 0.02, currency: "USD" },
-          _meta: { "_claude/origin": { kind: "task-notification" } },
-        })
-      }
-      return {
-        async initialize(params) {
-          agent.initParams = params as unknown as Record<string, unknown>
-          return { protocolVersion: 1, agentCapabilities: {} }
-        },
-        async newSession() {
-          return { sessionId: SESSION_ID }
-        },
-        async authenticate() {
-          return {}
-        },
-        async prompt() {
-          if (advertisesAsyncTasks(agent.initParams)) {
-            await update({
-              sessionUpdate: "async_task_spawned",
-              asyncTaskId: "bx1",
-              name: "sleep 20; echo done",
-              taskType: "shell",
-              description: "sleep 20; echo done",
-              showInTranscript: true,
-              canStop: true,
-              outputFilePath: "/tmp/tasks/bx1.output",
-              toolCallId: "toolu_1",
-            })
-          }
-          await update({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "Started it in the background." },
-          })
-          return { stopReason: "end_turn" }
-        },
-        async cancel() {},
-      }
-    },
-    ndJsonStream(toClient.writable, toAgent.readable),
-  )
-  void conn
-  return { agent, clientStreams: { output: toAgent.writable, input: toClient.readable } }
+        return { stopReason: "end_turn" }
+      },
+      async cancel() {},
+    }
+  })
+  return { agent, clientStreams }
 }
 
 async function drain(iter: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
@@ -202,53 +193,45 @@ describe("createAcpClient — AIR asyncTasks + out-of-turn events", () => {
 // ---------------------------------------------------------------------------
 
 function startFoldingAgent(opts: { continueAfterAutonomousResult: boolean }) {
-  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
-  const toClient = new TransformStream<Uint8Array, Uint8Array>()
   const calls = { cancel: 0 }
   let settle: ((r: { stopReason: "end_turn" | "cancelled" }) => void) | undefined
-  new AgentSideConnection(
-    client => {
-      const update = (u: Record<string, unknown>) =>
-        client.sessionUpdate({ sessionId: SESSION_ID, update: u as never })
-      return {
-        async initialize() {
-          return { protocolVersion: 1, agentCapabilities: {} }
-        },
-        async newSession() {
-          return { sessionId: SESSION_ID }
-        },
-        async authenticate() {
-          return {}
-        },
-        async prompt() {
-          await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "final report" } })
-          await update({
-            sessionUpdate: "usage_update",
-            size: 200_000,
-            used: 1_000,
-            cost: { amount: 8.3, currency: "USD" },
-            _meta: { "_claude/origin": { kind: "task-notification" } },
-          })
-          if (opts.continueAfterAutonomousResult) {
-            // Not folded: the agent goes on to run this prompt for real.
-            await new Promise(r => setTimeout(r, 30))
-            await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } })
-            await new Promise(r => setTimeout(r, 120))
-            return { stopReason: "end_turn" }
-          }
-          return new Promise(resolve => {
-            settle = resolve
-          })
-        },
-        async cancel() {
-          calls.cancel++
-          settle?.({ stopReason: "cancelled" })
-        },
-      }
-    },
-    ndJsonStream(toClient.writable, toAgent.readable),
-  )
-  return { calls, clientStreams: { output: toAgent.writable, input: toClient.readable } }
+  const clientStreams = startTestAgent(client => {
+    const update = (u: Record<string, unknown>) =>
+      client.sessionUpdate({ sessionId: SESSION_ID, update: u as never })
+    return {
+      async initialize() {
+        return { protocolVersion: 1, agentCapabilities: {} }
+      },
+      async newSession() {
+        return { sessionId: SESSION_ID }
+      },
+      async prompt() {
+        await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "final report" } })
+        await update({
+          sessionUpdate: "usage_update",
+          size: 200_000,
+          used: 1_000,
+          cost: { amount: 8.3, currency: "USD" },
+          _meta: { "_claude/origin": { kind: "task-notification" } },
+        })
+        if (opts.continueAfterAutonomousResult) {
+          // Not folded: the agent goes on to run this prompt for real.
+          await new Promise(r => setTimeout(r, 30))
+          await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } })
+          await new Promise(r => setTimeout(r, 120))
+          return { stopReason: "end_turn" }
+        }
+        return new Promise(resolve => {
+          settle = resolve
+        })
+      },
+      async cancel() {
+        calls.cancel++
+        settle?.({ stopReason: "cancelled" })
+      },
+    }
+  })
+  return { calls, clientStreams }
 }
 
 describe("createAcpClient — orphaned prompt after an autonomous result", () => {

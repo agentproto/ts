@@ -94,7 +94,7 @@ jobs:
             body += `\nIndeterminate: the registry lookup failed for ${unknown.map((row) => `\`${row.package}\``).join(", ")}. A fresh result is not proven while these remain unknown, so an existing issue is left open.\n`;
             console.log(`::warning::Adapter pin lookup failed for ${unknown.map((row) => row.package).join(", ")}; not treating the run as fresh.`);
           }
-          body += `\nMinor/patch drift of an explicit spawn pin or adapter package.json harness dependency is proposed in the PR titled \`chore(adapters): bump adapter pins\` (branch \`chore/adapter-pins-auto\`). Major drift and the pin issues above are never fixed automatically. This workflow does not merge.\n`;
+          body += `\nMinor/patch drift of an explicit spawn pin or adapter package.json harness dependency is proposed in the PR titled \`chore(adapters): bump adapter pins\` (branch \`chore/adapter-pins-auto\`). Major drift, \`packages/*\` rows and the pin issues above are never fixed automatically. This workflow does not merge.\n`;
 
           fs.writeFileSync("/tmp/adapter-pins.md", body);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `drifted=${drifted.length > 0 || issues.length > 0}\n`);

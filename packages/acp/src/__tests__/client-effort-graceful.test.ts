@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
 // ---------------------------------------------------------------------------
-// Mock the ACP SDK so we can control what ClientSideConnection does without
+// Mock the ACP SDK so we can control what the SDK connection does without
 // a real subprocess. The fake connection lets us verify that a rejected
 // set_config_option for "effort" does NOT propagate as a newSession failure.
 // ---------------------------------------------------------------------------
@@ -10,16 +10,15 @@ const mockSetSessionConfigOption = vi.fn()
 const mockNewSession = vi.fn()
 const mockInitialize = vi.fn()
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(() => ({
-    initialize: mockInitialize,
-    newSession: mockNewSession,
-    setSessionConfigOption: mockSetSessionConfigOption,
-    on: vi.fn(),
-    off: vi.fn(),
-  })),
-}))
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
+      initialize: mockInitialize,
+      newSession: mockNewSession,
+      setSessionConfigOption: mockSetSessionConfigOption,
+    }),
+  }),
+)
 
 import { createAcpClient } from "../client/index.js"
 

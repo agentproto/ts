@@ -1,18 +1,20 @@
 /**
  * AIP-44 ACP server — exposes an AIP-9 operator to ACP-speaking clients.
  *
- * Thin wrapper around `@agentclientprotocol/sdk`'s `AgentSideConnection`.
+ * Thin wrapper around `@agentclientprotocol/sdk`'s `agent()` app.
  * Hosts the connection, maps incoming `session/prompt` requests onto an
  * `onPrompt` handler, and bridges `session/update` notifications to the
  * caller's audit emitter via the per-session context.
  */
 
 import {
-  AgentSideConnection,
+  agent,
+  methods,
   ndJsonStream,
-  type Agent as AcpAgentHandlers,
+  type AgentApp,
+  type AgentConnection,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import type { AcpHandle } from "../types.js"
 
 export interface AcpServerOptions {
@@ -37,17 +39,14 @@ export interface AcpServerSessionContext {
 }
 
 export interface AcpServer {
-  readonly connection: AgentSideConnection
+  readonly connection: AgentConnection
   close(): Promise<void>
 }
 
 export function createAcpServer(options: AcpServerOptions): AcpServer {
   const stream: Stream = ndJsonStream(options.output, options.input)
 
-  const connection = new AgentSideConnection(
-    (conn) => buildAgentHandlers(conn, options),
-    stream,
-  )
+  const connection = buildAgentApp(options).connect(stream)
 
   return {
     connection,
@@ -55,46 +54,30 @@ export function createAcpServer(options: AcpServerOptions): AcpServer {
   }
 }
 
-function buildAgentHandlers(
-  conn: AgentSideConnection,
-  options: AcpServerOptions,
-): AcpAgentHandlers {
-  void options.handle
+/**
+ * `initialize`, `authenticate`, `session/new` and `session/load` are not
+ * implemented, so they are not registered and the SDK answers "method not
+ * found". Registering `initialize` also makes the SDK refuse every other
+ * request until it has succeeded: add it only once it is implemented.
+ */
+function buildAgentApp(options: AcpServerOptions): AgentApp {
+  const { session } = methods.agent
 
-  return {
-    async initialize(params) {
-      void params
-      throw new Error("AcpServer.initialize: not yet implemented")
-    },
-    async authenticate(params) {
-      void params
-      throw new Error("AcpServer.authenticate: not yet implemented")
-    },
-    async newSession(params) {
-      void params
-      throw new Error("AcpServer.newSession: not yet implemented")
-    },
-    async loadSession(params) {
-      void params
-      throw new Error("AcpServer.loadSession: not yet implemented")
-    },
-    async cancel(params) {
-      if (options.onCancel) {
-        await options.onCancel(params.sessionId)
-        return
-      }
-    },
-    async prompt(params) {
+  return agent()
+    .onNotification(session.cancel, async ({ params }) => {
+      await options.onCancel?.(params.sessionId)
+    })
+    .onRequest(session.prompt, async ({ params, client }) => {
       if (!options.onPrompt) {
         throw new Error("AcpServer.prompt: no onPrompt handler configured")
       }
-      const sessionId = (params as { sessionId?: string }).sessionId ?? "unknown"
+      const { sessionId } = params
       const controller = new AbortController()
       const ctx: AcpServerSessionContext = {
         sessionId,
         signal: controller.signal,
         sendUpdate: async (update) => {
-          await conn.sessionUpdate(update as never)
+          await client.notify(methods.client.session.update, update as never)
         },
       }
       try {
@@ -103,6 +86,5 @@ function buildAgentHandlers(
         controller.abort()
         throw err
       }
-    },
-  } as AcpAgentHandlers
+    })
 }
