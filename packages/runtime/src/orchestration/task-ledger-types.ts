@@ -84,7 +84,7 @@ export type TaskSystemResult =
 /** In-process only: never wired to a tool, route or app call. */
 export interface TaskSystemWriter {
   applySystem(taskId: string, change: TaskSystemChange, opts: TaskSystemOptions): TaskSystemResult
-  /** Same checks per item; ONE aggregated `task:changed` (`change: "bulk"`). */
+  /** Same checks per item; ONE aggregated `task:changed` (`change: "bulk"`) PER BOARD, listing that board's task ids. */
   applySystemBatch(
     items: ReadonlyArray<{ taskId: string; change: TaskSystemChange; opts: TaskSystemOptions }>,
   ): TaskSystemResult[]

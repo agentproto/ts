@@ -1004,7 +1004,7 @@ export function createTaskLedger(opts: {
     // Red or green, announce — a supervisor's own onFail nudge reacts to
     // the red one.
     emitChanged(task, "status", undefined, systemActor)
-    if (announceAfter) announceUnblocked([taskId])
+    if (announceAfter) announceUnblocked(new Map([[taskId, "in_progress"]]))
     schedulePersist()
   }
 
@@ -1352,6 +1352,7 @@ export function createTaskLedger(opts: {
         delete task.lastVerifyError
       }
 
+      const prevStatus = task.status
       task.status = target
       if (isClosedTaskStatus(target)) {
         task.closedAt = new Date().toISOString()
@@ -1363,7 +1364,7 @@ export function createTaskLedger(opts: {
         "status",
         caller.kind === "session" ? caller.sessionId : undefined,
       )
-      if (target === "done") announceUnblocked([task.taskId])
+      if (target === "done") announceUnblocked(new Map([[task.taskId, prevStatus]]))
       schedulePersist()
       return { ok: true, task }
     }

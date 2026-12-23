@@ -378,6 +378,41 @@ describe("unblocked", () => {
   })
 })
 
+describe("unblocked only on a real transition", () => {
+  it("does not announce a dependent that was already ready, and re-announces after a reopen", () => {
+    const { ledger, seen } = harness()
+    const pre = mk(ledger, { title: "pre" })
+    const dep = mk(ledger, { title: "dep", blockedBy: [pre.taskId] })
+    const unblocked = () => seen.filter(e => e.change === "unblocked" && e.taskId === dep.taskId)
+    expect(ledger.applySystem(pre.taskId, { status: "done" }, { rev: pre.rev, evidence: EVIDENCE }).ok).toBe(true)
+    expect(unblocked()).toHaveLength(1)
+
+    // A done prerequisite does not re-announce when an unrelated task closes.
+    const other = mk(ledger, { title: "other" })
+    ledger.applySystem(other.taskId, { status: "done" }, { rev: other.rev, evidence: EVIDENCE })
+    expect(unblocked()).toHaveLength(1)
+
+    // Reopen the prerequisite (dependent waits again), then close it again: one more announcement.
+    const done = ledger.get(pre.taskId, OPERATOR)!
+    const re = ledger.update({ taskId: pre.taskId, rev: done.rev, status: "pending" }, OPERATOR)
+    if (!re.ok) throw new Error("reopen")
+    expect(ledger.get(dep.taskId, OPERATOR)?.readiness).toBe("waiting")
+    ledger.applySystem(pre.taskId, { status: "done" }, { rev: re.task.rev, evidence: EVIDENCE })
+    expect(unblocked()).toHaveLength(2)
+  })
+
+  it("a dependent whose other prerequisite is still open is not announced", () => {
+    const { ledger, seen } = harness()
+    const a = mk(ledger, { title: "a" })
+    const b = mk(ledger, { title: "b" })
+    const dep = mk(ledger, { title: "dep", blockedBy: [a.taskId, b.taskId] })
+    ledger.applySystem(a.taskId, { status: "done" }, { rev: a.rev, evidence: EVIDENCE })
+    expect(seen.some(e => e.change === "unblocked" && e.taskId === dep.taskId)).toBe(false)
+    ledger.applySystem(b.taskId, { status: "done" }, { rev: b.rev, evidence: EVIDENCE })
+    expect(seen.filter(e => e.change === "unblocked" && e.taskId === dep.taskId)).toHaveLength(1)
+  })
+})
+
 describe("reopen", () => {
   it("clears closedReason, hold and meta.systemReason", () => {
     const { ledger } = harness()

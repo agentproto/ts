@@ -5,7 +5,7 @@
  * is wired to it, and the acting id is fixed at construction.
  */
 
-import type { TaskClosedReason, TaskRecord } from "./task-ledger.js"
+import type { TaskClosedReason, TaskRecord, TaskStatus } from "./task-ledger.js"
 import { readiness } from "./task-ledger-types.js"
 import type {
   TaskSystemChange,
@@ -23,15 +23,17 @@ export function createSystemWriter(deps: {
   /** `taskIds` is set for one aggregated bulk event (one board). */
   emit(task: TaskRecord, change: "status" | "bulk" | "unblocked", taskIds?: string[]): void
   persist(): void
-}): TaskSystemWriter & { announceUnblocked(doneIds: readonly string[]): void } {
+}): TaskSystemWriter & { announceUnblocked(prev: ReadonlyMap<string, TaskStatus>): void } {
   const { tasks, actorId } = deps
 
-  /** After `doneIds` reached done: every open dependent whose prerequisites
-   *  are now all done moved from waiting to ready — announce each once. */
-  const announceUnblocked = (doneIds: readonly string[]): void => {
+  /** `prev` maps each task that JUST reached done to its status before. A
+   *  dependent is announced once, only on a real waiting → ready move: not
+   *  ready before (those prerequisites at their previous status), ready now. */
+  const announceUnblocked = (prev: ReadonlyMap<string, TaskStatus>): void => {
     for (const dep of tasks.values()) {
-      if (dep.status === "done" || dep.status === "failed" || dep.status === "cancelled" || !dep.blockedBy?.some(id => doneIds.includes(id))) continue
-      if (readiness(dep.blockedBy, id => tasks.get(id)?.status) === "ready") deps.emit(dep, "unblocked")
+      if (dep.status === "done" || dep.status === "failed" || dep.status === "cancelled" || !dep.blockedBy?.some(id => prev.has(id))) continue
+      const before = readiness(dep.blockedBy, id => prev.get(id) ?? tasks.get(id)?.status)
+      if (before !== "ready" && readiness(dep.blockedBy, id => tasks.get(id)?.status) === "ready") deps.emit(dep, "unblocked")
     }
   }
 
@@ -87,17 +89,20 @@ export function createSystemWriter(deps: {
     applySystem(taskId, change, o) {
       const checked = check(taskId, change, o)
       if (!("taskId" in checked)) return checked
+      const was = checked.status
       commit(checked, change, o)
       deps.emit(checked, "status")
-      if (change.status === "done") announceUnblocked([taskId])
+      if (change.status === "done") announceUnblocked(new Map([[taskId, was]]))
       deps.persist()
       return { ok: true, task: checked }
     },
     applySystemBatch(items) {
       const applied: TaskRecord[] = []
+      const was = new Map<string, TaskStatus>()
       const results = items.map(({ taskId, change, opts }): TaskSystemResult => {
         const checked = check(taskId, change, opts)
         if (!("taskId" in checked)) return checked
+        if (change.status === "done") was.set(taskId, checked.status)
         commit(checked, change, opts)
         applied.push(checked)
         return { ok: true, task: checked }
@@ -109,8 +114,7 @@ export function createSystemWriter(deps: {
       for (const group of byBoard.values()) {
         deps.emit(group[0]!, "bulk", group.map(t => t.taskId))
       }
-      const doneIds = applied.filter(t => t.status === "done").map(t => t.taskId)
-      if (doneIds.length > 0) announceUnblocked(doneIds)
+      if (was.size > 0) announceUnblocked(was)
       if (applied.length > 0) deps.persist()
       return results
     },
