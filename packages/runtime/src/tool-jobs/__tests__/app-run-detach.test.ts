@@ -19,6 +19,7 @@ import { initDataRoot } from "../../apps/data-markers.js"
 import type { AgentAdapterResolver } from "../../http/http-server.js"
 import { createSessionsRegistry } from "../../sessions/sessions.js"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { HOST_DETACH_DEFAULT } from "../types.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
@@ -29,13 +30,55 @@ const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: str
 
 /** Wall-clock bound (Date is not faked) for every wait on real I/O or on a settle. */
 const DEADLINE_MS = 10_000
-/** Poll `cond` with setImmediate until it holds, bounded by DEADLINE_MS; `advanceMs` also moves a fake clock. */
+/** The request's own timeout (60 s) sits on the same fake clock: never advance it that far. */
+const FAKE_CAP_MS = 30_000
+const THRESHOLD_MS = HOST_DETACH_DEFAULT.afterMs
+const yieldToIo = () => new Promise<void>(r => setImmediate(r))
+/** Poll `cond` with setImmediate until it holds, bounded by DEADLINE_MS. `advanceMs` also moves a fake
+ *  clock, for at most FAKE_CAP_MS in total. */
 async function until(cond: () => boolean, advanceMs = 0): Promise<void> {
   const end = Date.now() + DEADLINE_MS
+  let advanced = 0
   while (!cond()) {
     if (Date.now() > end) throw new Error("timed out waiting for the condition")
-    if (advanceMs > 0) await vi.advanceTimersByTimeAsync(advanceMs)
-    await new Promise<void>(r => setImmediate(r))
+    if (advanceMs > 0 && advanced < FAKE_CAP_MS) {
+      await vi.advanceTimersByTimeAsync(advanceMs)
+      advanced += advanceMs
+    }
+    await yieldToIo()
+  }
+}
+
+/**
+ * Drive the fake clock until a call answers, bounded by a wall-clock deadline. The job file is written
+ * (real I/O, as slow as the machine) before the threshold timer is armed, so: only yield to I/O until
+ * a timer of the threshold's length exists (seen directly on `setTimeout`, so the poll sleep or the
+ * request timeout cannot be mistaken for it), then advance in steps, capped at FAKE_CAP_MS.
+ */
+async function answer(start: () => Promise<unknown>): Promise<unknown> {
+  const spy = vi.spyOn(globalThis, "setTimeout")
+  try {
+    let out: unknown
+    let done = false
+    const tracked = start().then(r => {
+      out = r
+      done = true
+    })
+    const armed = (): boolean => spy.mock.calls.some(c => c[1] === THRESHOLD_MS)
+    const end = Date.now() + DEADLINE_MS
+    let advanced = 0
+    while (!done && Date.now() < end) {
+      if (armed() && advanced < FAKE_CAP_MS) {
+        await vi.advanceTimersByTimeAsync(500)
+        advanced += 500
+      }
+      await yieldToIo()
+    }
+    expect(done, "the call answered before the deadline").toBe(true)
+    await tracked
+    return out
+  } finally {
+    spy.mockRestore()
   }
 }
 
@@ -132,11 +175,7 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
   it("past the threshold: one detached answer, then one report with the normal body", async () => {
     const t = await setup({ gate: true })
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    const pending = t.run({ sequence: seq })
-    let answered = false
-    void pending.then(() => (answered = true))
-    await until(() => answered, 100)
-    const detached = parse(await pending)
+    const detached = parse(await answer(() => t.run({ sequence: seq })))
     expect(detached).toMatchObject({ detached: true, tool: "app_run" })
     expect(t.reports).toHaveLength(0)
 
