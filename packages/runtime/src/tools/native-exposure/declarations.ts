@@ -1,0 +1,28 @@
+import type { AppExposedToolAccess } from "@agentproto/app"
+
+/** A surface a native tool deliberately does not have. */
+export type NativeToolSurface = "mcp" | "rest" | "cli"
+
+export interface NativeToolDeclaration {
+  /** The MCP tool name, as registered by the daemon. */
+  readonly name: string
+  /** Same meaning as an app's `exposes.tools[].access` (AIP-53). */
+  readonly access: AppExposedToolAccess
+  /** Surfaces this tool will not have, each with the reason why. */
+  readonly exceptions?: Partial<Record<NativeToolSurface, string>>
+}
+
+/**
+ * One declaration per native tool, the single place its exposure is stated.
+ * A tool without one is listed in `frozen-undeclared.json` until it gets one.
+ * To declare a tool: add it here, then delete its name from that list.
+ */
+export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
+  { name: "cron_create", access: "write" },
+  { name: "cron_delete", access: "write" },
+  { name: "cron_get", access: "read" },
+  { name: "cron_list", access: "read" },
+  { name: "cron_run", access: "write" },
+  { name: "cron_runs", access: "read" },
+  { name: "cron_update", access: "write" },
+]

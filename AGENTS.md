@@ -128,6 +128,16 @@ its family doc and fixing it if it went stale (the tests catch a schema drift,
 not a behavior change); and a new tool ships with its family doc: the
 partition test in `tool-docs.test.ts` fails for a tool no family documents.
 
+**Declaring a native tool's exposure.** A new daemon tool gets one entry in
+`packages/runtime/src/tools/native-exposure/declarations.ts`: its MCP `name`,
+its `access` (`read`, `write` or `approve`) and, only if needed, `exceptions`
+(a surface it will not have, with the reason). Do not add its name to
+`frozen-undeclared.json`: that list only shrinks, and `declarations.test.ts`
+fails when it grows. Declaring an existing tool means deleting its name from
+that list in the same change. A declared `read` tool must also be in
+`READ_ONLY_NATIVE_TOOLS` (`permissions/default-action-declarations.ts`),
+except the exemptions named in `declarations.test.ts`.
+
 **Don't stamp `[agentflow-reviewed]`** in a commit message, and don't run
 `review:ai --stamp` locally, unless a human explicitly told you to. That
 marker makes the cloud reviewer skip its pass entirely
