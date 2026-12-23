@@ -12,6 +12,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import type { ReservedAct } from "./acts.js"
 import { callerProof, type CallerProof } from "./caller.js"
 import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
 import { runWithProof, type ProofHandle } from "./context.js"
@@ -152,10 +153,11 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
       res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
       return run()
     }
-    if (!route || ownChannel) return run()
+    if (!route) return run()
+    // Counted for every reserved route, a channel route (proven by its own channel, never refused here) included.
     let refused = false
     res.once("finish", () => safely(() => (!refused && res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined)))
-    if (!gated) return run()
+    if (ownChannel || !gated) return run()
     // The gate cannot throw into the server: a failure of the gate (or of the route it let through) is a plain 500.
     admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented)
       .then(allowed => {
@@ -172,10 +174,10 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
  * accepted: the refusal to give, or undefined when it may go on. No body, so
  * the proof is complete at once.
  */
-export async function admitUpgrade(req: IncomingMessage): Promise<{ message: string } | undefined> {
+export async function admitUpgrade(req: IncomingMessage): Promise<{ message: string; act: ReservedAct } | undefined> {
   if (!(await refusedActs()).has("session_drive")) return undefined
   const refusal = refuseIf("session_drive", proofHandle(req).current())
-  return refusal ? { message: `${refusal.message} (act: ${refusal.act})` } : undefined
+  return refusal ? { message: refusal.message, act: refusal.act } : undefined
 }
 
 /**

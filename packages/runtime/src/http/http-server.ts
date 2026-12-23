@@ -5560,7 +5560,7 @@ export async function startHttpServer(
       )
       return
     }
-    admitUpgrade(req).then(refusal => refusal ? rejectUpgrade(socket, 403, "operator_proof_required", refusal.message) : wss.handleUpgrade(req, socket, head, ws => {
+    admitUpgrade(req).then(refusal => refusal ? rejectUpgrade(socket, 403, "operator_proof_required", refusal.message, { act: refusal.act }) : wss.handleUpgrade(req, socket, head, ws => {
       countAcceptedUpgrade(req); handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
     }), () => socket.destroy())
   })

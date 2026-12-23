@@ -20,9 +20,11 @@ export function rejectUpgrade(
   status: number,
   reason: string,
   message?: string,
+  /** Extra fields of the JSON body (e.g. the act of an `operator_proof_required` refusal). */
+  extra?: Record<string, string>,
 ): void {
   const reasonText = `${status} ${reason}`
-  const body: { error: string; message?: string } = { error: reason }
+  const body: { error: string; message?: string; [k: string]: string | undefined } = { error: reason, ...extra }
   if (message) body.message = message
   try {
     socket.write(

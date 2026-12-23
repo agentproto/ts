@@ -58,7 +58,12 @@ export function parseAnonymousOperator(raw: unknown): ParsedSetting {
     if (typeof act === "string" && KNOWN.has(act)) refused.add(act as ReservedAct)
     else unknown++
   }
-  return { refused, problems: unknown > 0 ? [`${unknown} unknown act(s) ignored`] : [] }
+  const problems: string[] = []
+  if (unknown > 0) problems.push(`${unknown} unknown act(s) ignored`)
+  // Like a strict schema: a key other than `refuse` is a problem, so the last valid value is kept with it.
+  const extra = Object.keys(raw as object).filter(k => k !== "refuse").length
+  if (extra > 0) problems.push(`${extra} unknown key(s) ignored`)
+  return { refused, problems }
 }
 
 /** Read the setting out of the config file, strictly. */
@@ -97,16 +102,34 @@ async function loadState(): Promise<ReadonlySet<ReservedAct>> {
   }
 }
 
+/** What the state file is known to hold (sorted acts joined), once this run wrote or confirmed it. */
+let savedKey: string | undefined
+
+const keyOf = (refused: ReadonlySet<ReservedAct>): string => [...refused].sort().join(",")
+
+/** Write the state file only when the effective set changed since the last write; in doubt (first pass, file gone), write. */
 async function saveState(refused: ReadonlySet<ReservedAct>): Promise<void> {
   try {
+    const key = keyOf(refused)
+    if (key === savedKey) {
+      if (refused.size === 0) return
+      try {
+        await fs.access(stateFile())
+        return
+      } catch {
+        // the file was removed meanwhile: write it again
+      }
+    }
     if (refused.size === 0) {
       await fs.rm(stateFile(), { force: true })
+      savedKey = key
       return
     }
     const tmp = `${stateFile()}.${process.pid}.tmp`
     await fs.mkdir(agentprotoHome(), { recursive: true })
     await fs.writeFile(tmp, JSON.stringify({ refuse: [...refused] }), { mode: 0o600 })
     await fs.rename(tmp, stateFile())
+    savedKey = key
   } catch {
     // best effort: the in-memory last valid value still holds for this run
   }
@@ -194,6 +217,7 @@ export function anonymousOperatorProblem(): string | undefined {
 /** Test helper. */
 export function resetAnonymousOperatorPolicy(opts?: { read?: () => Promise<ConfigRead>; now?: () => number }): void {
   lastValid = undefined
+  savedKey = undefined
   cached = undefined
   inflight = undefined
   epoch++
