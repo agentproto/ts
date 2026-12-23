@@ -83,7 +83,9 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     jobsDir = join(tmp, "jobs")
     toolJobRegistry.setDir(jobsDir)
   })
-  afterEach(() => {
+  afterEach(async () => {
+    // A cancel or a move queues a record write: let it land before the directory goes.
+    await toolJobRegistry.idle()
     rmSync(tmp, { recursive: true, force: true })
   })
 

@@ -112,6 +112,11 @@ export interface BackgroundJobRegistry<T> {
   surface(id: string): Promise<void>
   /** Rewrite the file of a surfaced lazy job with its current body (queued behind any write in flight). */
   rewrite(id: string): Promise<void>
+  /** Resolves once every file write queued so far (record on detach, rewrite on
+   *  settle or move) has landed. A caller that removes the jobs directory (a
+   *  test, a shutdown) awaits this first, or a write still in flight races the
+   *  removal. */
+  idle(): Promise<void>
   /** Forget a job and its file at once (a call that finished before it was
    *  surfaced). Settle callbacks do not fire for a dropped job. */
   drop(id: string): void
@@ -280,6 +285,15 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       if (!job || job.surfacedAt) return
       job.surfacedAt = new Date().toISOString()
       if (opts.lazyFile) await writeJobFile(job)
+    },
+    async idle() {
+      // One macrotask first: a settle or a move queues its write from a promise
+      // reaction, which has run by then; then wait for every chain, until none is left.
+      for (;;) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        if (writeChains.size === 0) return
+        await Promise.allSettled([...writeChains.values()])
+      }
     },
     async rewrite(id) {
       const job = jobs.get(id)
