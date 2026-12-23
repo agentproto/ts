@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -5561,7 +5561,7 @@ export async function startHttpServer(
       return
     }
     wss.handleUpgrade(req, socket, head, ws => {
-      handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
+      countAcceptedUpgrade(req); handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
     })
   })
 

@@ -135,3 +135,13 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     return runWithProof(handle, () => handler(req, res))
   }
 }
+
+/**
+ * Count one accepted terminal WebSocket upgrade (`/sessions/:id/pty`): that
+ * connection can write into the terminal, like `POST /sessions/:id/terminal/input`.
+ * Call once the upgrade is accepted, never for a refused one. Same proof
+ * evaluation as an HTTP request.
+ */
+export function countAcceptedUpgrade(req: IncomingMessage): void {
+  observeReservedAct("session_drive", proofHandle(req).current(), "GET /sessions/:id/pty (upgrade)")
+}

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { DAEMON_TOOL_NAMES } from "../../tools/daemon-tool-names.generated.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders, operatorCredentialPath, OPERATOR_CREDENTIAL_HEADER } from "../client.js"
-import { actOfCall, ACT_OF_TOOL, countedToolNames, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
+import { actOfCall, ACT_OF_TOOL, RESERVED_ACT_IDS, countedToolNames, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -128,18 +128,31 @@ describe("reserved acts on a real gateway", () => {
     expect(countedToolNames().has("approval_card_decide")).toBe(true)
   })
 
-  it("every tool the real server registers is a reserved act, a known read, or shows up as unclassified when called", async () => {
+  /** Written, not sliced from the registration order: tools with no effect and no required argument. */
+  const HARMLESS_UNCLASSIFIED = ["followup_list", "tool_modes_get", "model_roles"] as const
+
+  it("every tool the real server registers is a reserved act, a known read or unclassified (checked by name, no call)", async () => {
     const g = await boot()
     const c = await connect(g.url, false)
     const { tools } = await c.listTools()
-    const unclassified = tools.map(t => t.name).filter(n => actOfCall(n) === "unclassified")
-    expect(unclassified.length).toBeGreaterThan(0)
-    // Call them with no arguments: those whose input needs none reach the handler and land in the report under their own name.
-    for (const name of unclassified.slice(0, 25)) await c.callTool({ name, arguments: {} }).catch(() => {})
     await c.close()
-    const via = Object.keys(reservedActsReport().reservedActs.unclassified!.via)
-    expect(via.length).toBeGreaterThan(0)
-    expect(via.filter(n => !unclassified.includes(n))).toEqual([])
+    const classes = tools.map(t => ({ name: t.name, act: actOfCall(t.name) }))
+    expect(classes.some(t => t.act === "unclassified")).toBe(true)
+    expect(classes.every(t => t.act === undefined || RESERVED_ACT_IDS.includes(t.act))).toBe(true)
+  })
+
+  it("a harmless unclassified tool called on the real server is counted under its own name", async () => {
+    const g = await boot()
+    const c = await connect(g.url, false)
+    const names = (await c.listTools()).tools.map(t => t.name)
+    for (const name of HARMLESS_UNCLASSIFIED) {
+      expect(names).toContain(name)
+      expect(actOfCall(name)).toBe("unclassified")
+      await c.callTool({ name, arguments: {} }).catch(() => {})
+    }
+    await c.close()
+    const via = reservedActsReport().reservedActs.unclassified!.via
+    for (const name of HARMLESS_UNCLASSIFIED) expect(via[name]).toBeGreaterThanOrEqual(1)
   })
 
   it("and with deferred tools, where tools/list hides most of them", async () => {

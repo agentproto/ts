@@ -3,7 +3,8 @@
  * work for any caller who proves no session (AIP-46 rules 5 and 7).
  *
  * This module only OBSERVES. For each reserved act, reached through an MCP
- * tool or an HTTP route, it counts the call by caller proof, and counts
+ * tool, an HTTP route or an accepted terminal WebSocket upgrade (counted once
+ * per accepted connection, under `session_drive`), it counts the call by caller proof, and counts
  * separately the calls a host that stopped serving unproven callers as the
  * operator would have refused ("would have been refused"). Nothing is refused
  * or changed here: the original handler always runs.
