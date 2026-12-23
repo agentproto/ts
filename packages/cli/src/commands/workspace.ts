@@ -9,6 +9,8 @@
  *   remote set <slug> --url <https-url> [--branch <b>] [--credential-ref <ref>] [--token-stdin]
  *   remote show <slug> [--json]                   print the workspace's git remote
  *   remote unset <slug>                           drop the git remote
+ *   remote apply <slug> [--block-ssh] [--dry-run | --revert]   use it in the local checkout
+ *   remote verify <slug> [--json] [--warn-days <n>]            check the token's reach and expiry
  *   check <dir> [--json] [--max-report-age-hours <n>]   AIP-34 workspace/v2 tree verifier
  *
  * `add`/`list`/`remove`/`use`/`remote` read/write `~/.agentproto/workspaces.json`
@@ -40,6 +42,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { checkWorkspaceTree, type CheckLevel } from "@agentproto/workspace/checker"
 import { readSecretFromStdin } from "./auth.js"
+import { runRemoteApply, runRemoteCredential, runRemoteVerify } from "./workspace-remote-local.js"
 
 const USAGE = `agentproto workspace — manage local workspaces
 
@@ -52,6 +55,14 @@ Usage:
                                  [--credential-ref <ref> | --token-stdin]
   agentproto workspace remote show <slug> [--json]
   agentproto workspace remote unset <slug>
+  agentproto workspace remote apply <slug> [--block-ssh] [--dry-run | --revert]
+                                 make git in the local checkout use the
+                                 registered URL and token, for that repository
+                                 only (--block-ssh also disables ssh there)
+  agentproto workspace remote verify <slug> [--json] [--warn-days <n>]
+                                 check, read-only, that the token writes to
+                                 that repository, to no other one, and does
+                                 not expire within <n> days (default 14)
   agentproto workspace check <dir> [--json] [--max-report-age-hours <n>]
                                  verify an AIP-34 workspace/v2 tree:
                                  node types vs TYPES.md, wall floors,
@@ -324,10 +335,17 @@ async function runRemote(args: readonly string[]): Promise<number> {
       return runRemoteShow(rest)
     case "unset":
       return runRemoteUnset(rest)
+    case "apply":
+      return runRemoteApply(rest)
+    case "verify":
+      return runRemoteVerify(rest)
+    // The git credential helper that `apply` installs; not meant to be typed.
+    case "credential":
+      return runRemoteCredential(rest)
     default:
       process.stderr.write(
         `agentproto workspace remote: ${
-          action ? `unknown action '${action}'` : "missing action (set | show | unset)"
+          action ? `unknown action '${action}'` : "missing action (set | show | unset | apply | verify)"
         }\n\n${USAGE}`
       )
       return 2
