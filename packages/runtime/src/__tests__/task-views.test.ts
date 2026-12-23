@@ -260,8 +260,12 @@ describe("manual drop back to pending", () => {
     if (!dropped.ok) throw new Error("drop")
     expect(dropped.task.meta?.releasedReason).toBe("released")
     expect(dropped.task.meta?.releasedAt).toBeTruthy()
+    expect(dropped.task.owner).toBeUndefined()
+    expect(dropped.task.claimedBy).toBeUndefined()
     const view = buildInflightView(ledger.list({ boardId: "ws:test" }, OPERATOR))
     expect(ids(view.toResume.items)).toEqual([created.task.taskId])
+    const again = ledger.claim({ taskId: created.task.taskId, rev: dropped.task.rev }, { kind: "session", sessionId: "exec" })
+    expect(again.ok).toBe(true)
   })
 })
 

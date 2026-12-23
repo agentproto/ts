@@ -201,7 +201,7 @@ export function buildInflightView(
     sections.inProgress.push(
       item(t, t.updatedAt, "owner-live", {
         owner,
-        ownerName: s ? sessionDisplayName({ id: owner, kind: s.kind ?? "session", ...s }) : owner,
+        ownerName: s ? sessionDisplayName({ ...s, id: owner, kind: s.kind ?? "session" }) : owner,
         ...(s?.lastActivityAt ? { lastActivityAt: s.lastActivityAt } : {}),
       }),
     )
