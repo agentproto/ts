@@ -687,7 +687,10 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     }
     const resolved = await resolveSecretSpaces(ctx.input.secrets.spaces, secretSessionProvider, async () => {
       const wsConfig = await loadWorkspacesConfig()
-      const slug = ctx.input.workspaceSlug ?? (ctx.input.cwd ? findWorkspaceByPath(wsConfig, ctx.input.cwd)?.slug : undefined)
+      // Same order as the workspace resolution below for a root spawn: named slug, workspace of `cwd`, else (no cwd) the active one.
+      const slug =
+        ctx.input.workspaceSlug ??
+        (ctx.input.cwd ? findWorkspaceByPath(wsConfig, ctx.input.cwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
       return defaultSpacesFromConfig(await loadConfig(), slug)
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }

@@ -90,6 +90,16 @@ describe("agent-lane sessions", () => {
     expect(seen).toHaveLength(3)
   })
 
+  it("treats a session the daemon no longer knows (404) as already revoked, and still cleans the CA file", async () => {
+    const c = client()
+    const s = await c.openSession({ label: "l", spaces: ["acme/dev"] })
+    reply = () => ({ status: 404, body: { error: "unknown session" } })
+    await expect(c.revokeSession(s.sessionId)).resolves.toBeUndefined()
+    expect(fs.existsSync(s.caBundlePath)).toBe(false)
+    reply = () => ({ status: 500, body: { error: "boom" } })
+    await expect(c.revokeSession("other")).rejects.toBeInstanceOf(BrokerError)
+  })
+
   it("refuses an empty scope and a malformed space without calling the daemon", async () => {
     const c = client()
     await expect(c.openSession({ label: "l" })).rejects.toBeInstanceOf(BrokerError)

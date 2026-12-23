@@ -241,13 +241,18 @@ export class LocalBrokerAgent implements BrokerAgent {
     }
   }
 
-  /** Closes a session this client opened (the daemon refuses any other) and removes its CA file. Idempotent. */
+  /**
+   * Closes a session this client opened (the daemon refuses any other) and removes its CA file.
+   * Idempotent: a session the daemon no longer knows (already revoked or expired, 404) is not an error.
+   */
   async revokeSession(sessionId: string): Promise<void> {
     try {
       await unixJson<unknown>(this.checkedSocket(), {
         method: "DELETE",
         path: `/v1/run/session/${encodeURIComponent(sessionId)}`,
       })
+    } catch (err) {
+      if (!(err instanceof BrokerError && err.code === "not_found")) throw err
     } finally {
       const dir = this.caDirs.get(sessionId)
       if (dir) {
