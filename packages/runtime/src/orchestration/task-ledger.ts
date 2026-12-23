@@ -23,7 +23,7 @@
  * `approval_request` time (see `session-event-bus.ts`'s
  * `ApprovalRequestedEvent` doc); `task_update` can set the same fields
  * directly. The ledger itself subscribes to `approval:decided`: approved →
- * `in_progress`; denied → `cancelled` with `meta.reason = "denied"` — a
+ * `in_progress`; denied → `cancelled` with `closedReason: "denied"` — a
  * SYSTEM transition, not subject to the update() ACL (mirrors `settleVerify`
  * and `releaseTask` below).
  *
@@ -104,6 +104,9 @@ import type {
   SessionEventBus,
   TaskChangedEvent,
 } from "../sessions/event-bus.js"
+import { createSystemWriter } from "./task-ledger-system.js"
+import { readiness } from "./task-ledger-types.js"
+import type { TaskClosedReason, TaskEvidenceSource, TaskHold, TaskReadiness, TaskSystemWriter } from "./task-ledger-types.js"
 import type { GateSpec, JudgeGateSpec, CostGateSpec } from "./supervisor.js"
 import { runCommand as defaultRunCommand } from "../command-tools.js"
 import type { RunCommandInput, ExecuteResult } from "../command-tools.js"
@@ -113,6 +116,9 @@ import {
   loadAllowlistEntries,
   resolveShellGateExec,
 } from "../command-allowlist.js"
+
+export { readiness, TASK_CLOSED_REASONS, TASK_EVIDENCE_SOURCES } from "./task-ledger-types.js"
+export type * from "./task-ledger-types.js"
 
 // ── Data model ───────────────────────────────────────────────────────
 
@@ -146,6 +152,13 @@ export type TaskVerification =
   | { kind: "self-report"; by: string; ts: string }
   | { kind: "gate"; policyId?: string; exitCode?: number; ts: string }
   | { kind: "human"; ts: string }
+  | {
+      kind: "evidence"
+      source: TaskEvidenceSource
+      ref: string
+      by: string
+      ts: string
+    }
 
 /**
  * A link on a task, pointing either at a durable session artifact
@@ -197,6 +210,18 @@ export interface TaskRecord {
   createdAt: string
   updatedAt: string
   closedAt?: string
+  /** Why the task was closed without completing. The only place it is
+   *  written is `setClosedReason`; legacy `meta.reason === "denied"` is read
+   *  as `closedReason: "denied"` on load. */
+  closedReason?: TaskClosedReason
+  /** Set when the task is parked on an answer or an external event. */
+  hold?: TaskHold
+  /** Same-board dedupe key given at create time. */
+  idempotencyKey?: string
+  /** ISO date after which the task is considered stale. Stored only. */
+  expiresAt?: string
+  /** Derived on reads (`get`/`list`); never persisted. */
+  readiness?: TaskReadiness
   /** Free-form provenance: prUrl, worktreePath, actionId, release reasons. */
   meta?: Record<string, string>
 }
@@ -483,6 +508,11 @@ export interface TaskCreateInput {
   blockedBy?: string[]
   verify?: GateSpec
   meta?: Record<string, string>
+  /** Same key on the same board: an open task is returned (`existing: true`),
+   *  a closed one answers `idempotency_key_closed`. */
+  idempotencyKey?: string
+  /** ISO date; stored, nothing acts on it. */
+  expiresAt?: string
 }
 
 export interface TaskListFilter {
@@ -518,6 +548,9 @@ export interface TaskUpdateInput {
   /** Replace the linked artifact/approval evidence trail. Owner-settable,
    *  same as `approvalIds`. */
   artifacts?: TaskArtifactLink[]
+  /** Park the task (`{kind, reason}`; `since` is stamped) or clear the hold
+   *  with `null`. Owner, creator or operator. */
+  hold?: { kind: TaskHold["kind"]; reason: string } | null
 }
 
 /**
@@ -528,9 +561,17 @@ export interface TaskUpdateInput {
  * outcome via `task:changed`.
  */
 export type TaskWriteResult =
-  | { ok: true; task: TaskRecord; verifying?: boolean }
+  | { ok: true; task: TaskRecord; verifying?: boolean; existing?: boolean }
   | { ok: false; conflict: true; current: TaskRecord }
-  | { ok: false; conflict: false; error: string }
+  | {
+      ok: false
+      conflict: false
+      error: string
+      /** Machine-readable refusal, e.g. `idempotency_key_closed`. */
+      code?: string
+      taskId?: string
+      status?: TaskStatus
+    }
 
 export interface TaskLedger {
   create(input: TaskCreateInput, caller: TaskCaller): TaskWriteResult
@@ -592,6 +633,10 @@ function loadTasks(persistPath: string): Map<string, TaskRecord> {
   if (!Array.isArray(parsed)) return result
   for (const item of parsed) {
     if (!isPersistedTaskRecord(item)) continue
+    // Legacy denied-approval cancellations carried `meta.reason`.
+    if (item.closedReason === undefined && item.meta?.reason === "denied") {
+      item.closedReason = "denied"
+    }
     result.set(item.taskId, item)
   }
   return result
@@ -639,11 +684,14 @@ export function createTaskLedger(opts: {
    * `createGateway` passes `persist: true`.
    */
   persist?: boolean
-}): TaskLedger {
+  /** Actor id stamped on internal (system) writes. Default "system". */
+  systemActorId?: string
+}): TaskLedger & TaskSystemWriter {
   const { registry, sessionEvents, supervisor } = opts
   const workspace = opts.workspace ?? process.cwd()
   const persistPath = opts.persistPath ?? DEFAULT_PERSIST_PATH()
   const persist = opts.persist ?? (opts.persistPath !== undefined)
+  const systemActorId = opts.systemActorId ?? "system"
   const operatorBoardId = `ws:${opts.operatorWorkspaceSlug ?? "default"}`
   const gateRunner =
     opts.gateRunner ??
@@ -787,7 +835,12 @@ export function createTaskLedger(opts: {
     task: TaskRecord,
     change: TaskChangedEvent["change"],
     sessionId?: string,
+    who?: { actor: "session" | "operator" | "system"; actorId: string },
+    taskIds?: string[],
   ): void => {
+    const by = who ?? (sessionId
+      ? { actor: "session" as const, actorId: sessionId }
+      : { actor: "operator" as const, actorId: "operator" })
     sessionEvents.emit({
       type: "task:changed",
       taskId: task.taskId,
@@ -796,9 +849,13 @@ export function createTaskLedger(opts: {
       status: task.status,
       rev: task.rev,
       ...(sessionId ? { sessionId } : {}),
+      actor: by.actor,
+      actorId: by.actorId,
+      ...(taskIds ? { taskIds } : {}),
       ts: new Date().toISOString(),
     })
   }
+  const systemActor = { actor: "system" as const, actorId: systemActorId }
 
   const touch = (task: TaskRecord): void => {
     task.rev++
@@ -824,6 +881,24 @@ export function createTaskLedger(opts: {
     task.meta = { ...(task.meta ?? {}), [key]: value }
   }
 
+  /** The single writer of `closedReason`. */
+  const setClosedReason = (task: TaskRecord, reason: TaskClosedReason): void => {
+    task.closedReason = reason
+  }
+
+  /** The task is being taken again: forget why/when it was released. */
+  const clearReleased = (task: TaskRecord): void => {
+    if (!task.meta) return
+    const { releasedReason: _r, releasedAt: _a, ...rest } = task.meta
+    task.meta = rest
+  }
+
+  /** A read copy carrying the derived `readiness`. */
+  const withReadiness = (task: TaskRecord): TaskRecord => ({
+    ...task,
+    readiness: readiness(task.blockedBy, id => tasks.get(id)?.status),
+  })
+
   /** Release an in_progress task back to `pending` (owner death / boot). */
   const releaseTask = (task: TaskRecord, reason: string, announce: boolean): void => {
     const dead = task.owner
@@ -831,8 +906,9 @@ export function createTaskLedger(opts: {
     delete task.owner
     task.status = "pending"
     setMeta(task, "releasedReason", reason)
+    setMeta(task, "releasedAt", new Date().toISOString())
     touch(task)
-    if (announce) emitChanged(task, "released", dead)
+    if (announce) emitChanged(task, "released", dead, systemActor)
     schedulePersist()
   }
 
@@ -890,10 +966,10 @@ export function createTaskLedger(opts: {
         } else {
           task.status = "cancelled"
           task.closedAt = new Date().toISOString()
-          setMeta(task, "reason", "denied")
+          setClosedReason(task, "denied")
         }
         touch(task)
-        emitChanged(task, "status")
+        emitChanged(task, "status", undefined, systemActor)
         schedulePersist()
       }
     },
@@ -925,7 +1001,7 @@ export function createTaskLedger(opts: {
     touch(task)
     // Red or green, announce — a supervisor's own onFail nudge reacts to
     // the red one.
-    emitChanged(task, "status")
+    emitChanged(task, "status", undefined, systemActor)
     schedulePersist()
   }
 
@@ -980,6 +1056,28 @@ export function createTaskLedger(opts: {
         error: `board "${boardId}" is outside the caller's lineage`,
       }
     }
+    let expiresAt: string | undefined
+    if (input.expiresAt !== undefined) {
+      const ms = Date.parse(input.expiresAt)
+      if (Number.isNaN(ms)) {
+        return { ok: false, conflict: false, error: "expiresAt must be an ISO date" }
+      }
+      expiresAt = new Date(ms).toISOString()
+    }
+    if (input.idempotencyKey) {
+      for (const prior of tasks.values()) {
+        if (prior.boardId !== boardId || prior.idempotencyKey !== input.idempotencyKey) continue
+        if (!isClosedTaskStatus(prior.status)) return { ok: true, task: prior, existing: true }
+        return {
+          ok: false,
+          conflict: false,
+          code: "idempotency_key_closed",
+          error: `idempotency_key_closed: task "${prior.taskId}" with this key is ${prior.status}`,
+          taskId: prior.taskId,
+          status: prior.status,
+        }
+      }
+    }
     const now = new Date().toISOString()
     const task: TaskRecord = {
       taskId: `task_${randomUUID().slice(0, 8)}`,
@@ -993,6 +1091,8 @@ export function createTaskLedger(opts: {
         ? { blockedBy: [...input.blockedBy] }
         : {}),
       ...(input.verify !== undefined ? { verify: input.verify } : {}),
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
       rev: 0,
       createdAt: now,
       updatedAt: now,
@@ -1018,6 +1118,7 @@ export function createTaskLedger(opts: {
       .filter(t => (filter?.status !== undefined ? t.status === filter.status : true))
       .filter(t => includeClosed || !isClosedTaskStatus(t.status))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map(withReadiness)
   }
 
   const claim = (input: TaskClaimInput, caller: TaskCaller): TaskWriteResult => {
@@ -1038,6 +1139,7 @@ export function createTaskLedger(opts: {
     }
     task.owner = callerId(caller)
     task.status = "in_progress"
+    clearReleased(task)
     if (caller.kind === "session") {
       task.claimedBy = caller.sessionId
       task.sessions = [...(task.sessions ?? []), caller.sessionId]
@@ -1192,6 +1294,7 @@ export function createTaskLedger(opts: {
       if (wantsReassign && typeof input.owner === "string") {
         delete task.claimedBy
         task.owner = input.owner
+        clearReleased(task)
         // Only session owners land in the sessions[] edge — "human"/
         // "operator" aren't sessions Activity could ever join on.
         if (!NON_SESSION_OWNERS.includes(input.owner)) {
@@ -1222,7 +1325,8 @@ export function createTaskLedger(opts: {
             input.blockedBy !== undefined ||
             input.note !== undefined ||
             input.approvalIds !== undefined ||
-            input.artifacts !== undefined
+            input.artifacts !== undefined ||
+            input.hold !== undefined
           applySideEdits(task, input)
           if (hadSideEdits) {
             touch(task)
@@ -1277,6 +1381,7 @@ export function createTaskLedger(opts: {
     if (wantsReassign && typeof input.owner === "string") {
       delete task.claimedBy
       task.owner = input.owner
+      clearReleased(task)
       // Only session owners land in the sessions[] edge — "human"/"operator"
       // aren't sessions the Activity projector could ever join on.
       if (!NON_SESSION_OWNERS.includes(input.owner)) {
@@ -1287,12 +1392,23 @@ export function createTaskLedger(opts: {
     touch(task)
     emitChanged(
       task,
-      "edited",
+      input.hold !== undefined ? "flagged" : "edited",
       caller.kind === "session" ? caller.sessionId : undefined,
     )
     schedulePersist()
     return { ok: true, task }
   }
+
+  // ── system writes (in-process only) — see task-ledger-system.ts ──
+  const { applySystem, applySystemBatch } = createSystemWriter({
+    tasks,
+    actorId: systemActorId,
+    touch,
+    setMeta,
+    setClosedReason,
+    emit: (task, taskIds) => emitChanged(task, taskIds ? "bulk" : "status", undefined, systemActor, taskIds),
+    persist: schedulePersist,
+  })
 
   // ── linkApproval ─────────────────────────────────────────────────
 
@@ -1345,14 +1461,23 @@ export function createTaskLedger(opts: {
     if (input.note !== undefined) setMeta(task, "note", input.note)
     if (input.approvalIds !== undefined) task.approvalIds = [...input.approvalIds]
     if (input.artifacts !== undefined) task.artifacts = [...input.artifacts]
+    if (input.hold === null) delete task.hold
+    else if (input.hold !== undefined) {
+      task.hold = { ...input.hold, since: new Date().toISOString() }
+    }
   }
 
   return {
     create,
     list,
-    get: (taskId, caller) => lookup(taskId, caller),
+    get: (taskId, caller) => {
+      const task = lookup(taskId, caller)
+      return task ? withReadiness(task) : undefined
+    },
     claim,
     update,
+    applySystem,
+    applySystemBatch,
     linkApproval,
     resolveBoardId,
     snapshot: () => Array.from(tasks.values()),

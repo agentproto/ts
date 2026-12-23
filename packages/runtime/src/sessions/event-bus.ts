@@ -1012,7 +1012,7 @@ export interface ActivityChangedEvent {
  * actually changed — created, claimed (the CAS win), a status transition
  * (including a Tier-1 verify gate settling, green or red), an owner release
  * (voluntary or owner-death), or a field edit. One event per accepted
- * write. Because EventRing wires via `onAny`, `session_events_poll`, SSE
+ * write, except `bulk` (one aggregated event per system batch). Because EventRing wires via `onAny`, `session_events_poll`, SSE
  * `/events`, the webhook notifier, and `session_monitor` all carry it for
  * free. `sessionId` is the acting/affected session when one is involved
  * (the claimer, the released owner) — absent for pure operator gestures.
@@ -1021,10 +1021,25 @@ export interface TaskChangedEvent {
   type: "task:changed"
   taskId: string
   boardId: string
-  change: "created" | "claimed" | "status" | "released" | "edited"
+  change:
+    | "created"
+    | "claimed"
+    | "status"
+    | "released"
+    | "edited"
+    | "unblocked"
+    | "flagged"
+    | "bulk"
+  /** For `bulk` the task fields describe the first task; `taskIds` lists all. */
   status: TaskStatus
   rev: number
   sessionId?: string
+  /** Who made the write: a session, the operator, or an in-process system
+   *  writer. Always set by the ledger. */
+  actor?: "session" | "operator" | "system"
+  actorId?: string
+  /** Every task touched by a `bulk` change. */
+  taskIds?: string[]
   ts: string
 }
 

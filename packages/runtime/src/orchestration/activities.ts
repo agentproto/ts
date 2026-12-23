@@ -349,7 +349,8 @@ export function createActivityProjector(opts: {
   const ownersTouchedBy = (type: SessionEvent["type"]): readonly ActivityOwner[] => {
     if (type === "activity:changed") return []
     // A task claim/close moves no owner's *state*, but it can change the
-    // `taskId` join on turn + policy activities — re-project those two.
+    // `taskId` join on turn + policy activities — re-project those two. A
+    // system batch is ONE `bulk` event, so it costs one pass, not one per task.
     if (type === "task:changed") return ["session", "supervisor"]
     if (type.startsWith("policy:")) return ["supervisor"]
     if (type.startsWith("cron:")) return []

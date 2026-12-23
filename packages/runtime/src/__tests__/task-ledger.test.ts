@@ -916,7 +916,7 @@ describe("awaiting_approval — approval:decided settlement", () => {
     expect(seen.at(-1)).toMatchObject({ change: "status", status: "in_progress" })
   })
 
-  it("denied cancels the task with meta.reason = \"denied\"", () => {
+  it("denied cancels the task with closedReason = \"denied\"", () => {
     const { ledger, bus } = harness({ sessions: LINEAGE })
     const t = mustOk(ledger.create({ title: "t" }, session("sup")))
     mustOk(ledger.claim({ taskId: t.taskId, rev: 0 }, session("exec")))
@@ -924,7 +924,7 @@ describe("awaiting_approval — approval:decided settlement", () => {
     bus.emit(approvalDecided({ approvalId: "apr_1", decision: "denied" }))
     const resolved = ledger.get(t.taskId, OPERATOR)
     expect(resolved?.status).toBe("cancelled")
-    expect(resolved?.meta?.reason).toBe("denied")
+    expect(resolved?.closedReason).toBe("denied")
     expect(resolved?.closedAt).toBeDefined()
   })
 

@@ -95,12 +95,18 @@ function writeResultContent(result: TaskWriteResult): {
     return jsonContent({
       task: result.task,
       ...(result.verifying ? { verifying: true } : {}),
+      ...(result.existing ? { existing: true } : {}),
     })
   }
   if (result.conflict) {
     return jsonContent({ conflict: true, current: result.current })
   }
-  return jsonContent({ error: result.error })
+  return jsonContent({
+    error: result.error,
+    ...(result.code ? { code: result.code } : {}),
+    ...(result.taskId ? { taskId: result.taskId } : {}),
+    ...(result.status ? { status: result.status } : {}),
+  })
 }
 
 export function registerTaskTools(
@@ -186,6 +192,17 @@ export function registerTaskTools(
       meta: jsonTolerant(z.record(z.string(), z.string()))
         .optional()
         .describe("Free-form provenance (prUrl, worktreePath, actionId, …)."),
+      idempotencyKey: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          `Same key on the same board: an open task is returned (existing:true); a closed one answers idempotency_key_closed. Details: tool_help {name:"task_create", topic:"idempotency"}`,
+        ),
+      expiresAt: z
+        .string()
+        .optional()
+        .describe("ISO date after which the task is stale. Stored only; nothing acts on it yet."),
     },
     async input => {
       if (!ledger) return notAvailable
@@ -206,6 +223,8 @@ export function registerTaskTools(
           ...(input.blockedBy !== undefined ? { blockedBy: input.blockedBy } : {}),
           ...(input.verify !== undefined ? { verify: input.verify } : {}),
           ...(input.meta !== undefined ? { meta: input.meta } : {}),
+          ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
+          ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
         },
         caller,
       )
@@ -226,6 +245,12 @@ export function registerTaskTools(
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     closedAt: t.closedAt,
+    readiness: t.readiness,
+    closedReason: t.closedReason,
+    hold: t.hold,
+    verification: t.verification,
+    releasedAt: t.meta?.releasedAt,
+    expiresAt: t.expiresAt,
   })
 
   const taskListSchema = z.object({
@@ -351,6 +376,13 @@ export function registerTaskTools(
         .describe(
           `Replace the evidence trail. Details: tool_help {name:"task_update", topic:"artifacts"}`
         ),
+      hold: z
+        .union([
+          z.object({ kind: z.enum(["needs-input", "external"]), reason: z.string().min(1) }),
+          z.null(),
+        ])
+        .optional()
+        .describe("Park the task (needs-input | external) so system writers leave it alone; null clears."),
     },
     async input => {
       if (!ledger) return notAvailable
@@ -372,6 +404,7 @@ export function registerTaskTools(
             ...(input.note !== undefined ? { note: input.note } : {}),
             ...(input.approvalIds !== undefined ? { approvalIds: input.approvalIds } : {}),
             ...(input.artifacts !== undefined ? { artifacts: input.artifacts } : {}),
+            ...(input.hold !== undefined ? { hold: input.hold } : {}),
           },
           caller,
         ),
