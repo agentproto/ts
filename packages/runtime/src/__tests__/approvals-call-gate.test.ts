@@ -622,14 +622,22 @@ describe("a written \"*\" has a name of its own", () => {
     expect(await gateWith().check(call())).toMatchObject({ kind: "ask", open: { facts: { policyRuleId: "drafter:app:crm/send_mail" } } })
   })
 
-  it("an answer with no rule name recognises no exception", async () => {
-    rules = sealed(STAR("defaults"))
+  it("an answer with no rule name recognises no exception: a policy-declared deny, same session, is refused again after the yes", async () => {
+    // A real answer with no name: the tool's own `policy:` default says deny and no written rule names the call.
+    rules = sealed({ defaults: { rules: { "app:other/thing": "ask" } } })
     const gate = gateWith()
-    await approveFor(gate)
-    // A denial the daemon cannot name a rule for (an unknown agent) is not covered by an approval recorded under any name.
-    const g = await gate.check(call({ sessionId: undefined }))
-    expect(g.kind).toBe("refuse")
+    const policyCall = (): GateCall => call({ declaredDefault: "policy:no-mail", policyVerdict: async () => "deny" })
+    const first = await gate.check(policyCall())
+    if (first.kind !== "refuse") throw new Error("expected a refusal, got " + JSON.stringify(first))
+    expect(first.refusal.rule).toBeUndefined()
+    const open = gate.exception(first.refusal.request!.input.exception.refusal, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    expect(engine.get(record.id)).toMatchObject({ status: "approved" })
+    expect((await gate.check(policyCall())).kind).toBe("refuse")
+    expect(engine.get(record.id)?.status).not.toBe("consumed")
   })
+
 })
 
 describe("an explicit refusal of a site holds against a rule", () => {
