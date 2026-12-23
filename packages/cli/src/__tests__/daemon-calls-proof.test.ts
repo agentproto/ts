@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import WebSocket from "ws"
 
@@ -69,7 +70,7 @@ describe("direct CLI calls to the daemon", () => {
     const http = await startHttpServer({
       port,
       auth: { mode: "none" },
-      mcpServerFactory: async () => (await (await import("@agentproto/mcp-server")).createMcpServer({ specs: [], name: "main", version: "0" })).server,
+      mcpServerFactory: async () => new McpServer({ name: "main", version: "0" }),
       conversations: { async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (i: string) => i },
       events: createRuntimeEvents(),
       heartbeat: { start() {}, stop() {}, async fireNow() {} },
