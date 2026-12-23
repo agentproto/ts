@@ -250,7 +250,7 @@ async function ensureMaintenanceAgent(deps: MaintainRunDeps, appDir: string): Pr
 	const role = (roles.payload as { roles?: ResolvedModelRole[] }).roles?.[0]
 	const reply = readToolReply(
 		await deps.dispatchTool("agent_start", {
-			adapter: role?.adapter ?? "claude-code",
+			harness: role?.adapter ?? "claude-code",
 			...(role ? { model: role.model } : {}),
 			...(role?.route ? { route: { gateway: role.route } } : {}),
 			...(role?.profile ? { access: { profileRef: role.profile } } : {}),

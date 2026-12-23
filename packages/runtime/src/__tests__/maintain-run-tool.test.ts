@@ -284,7 +284,7 @@ describe("maintain_run", () => {
 			const starts = calls.filter(c => c.name === "agent_start")
 			expect(starts.map(c => c.inputs)).toEqual([
 				{
-					adapter: "claude-code",
+					harness: "claude-code",
 					model: "model-x",
 					access: { profileRef: "sub-x" },
 					agentPath: "/apps/repo-maintenance/.agentproto/agents/repo-maintenance/AGENT.md",

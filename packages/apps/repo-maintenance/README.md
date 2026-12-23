@@ -15,7 +15,9 @@ that requires the `entry:` loader path.
 when it is not live. Opening it in a session list shows the whole pass, whoever
 started it. It runs on the `review.large` model role, so its model and account
 are set in the daemon config, never here. Asked directly, it can start a pass
-and report on it. It has no tool that removes anything on its own.
+and report on it. Its instructions forbid removing anything itself;
+like the reviewers, it keeps its harness's native tools, so that is a rule, not a
+technical block.
 
 ## What it does
 
