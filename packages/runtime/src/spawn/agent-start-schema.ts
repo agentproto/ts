@@ -136,7 +136,7 @@ export const agentStartInputShape = {
     .min(1)
     .optional()
     .describe(
-      help("harness")
+      `Harness slug. ${help("harness")}`
     ),
   adapter: z
     .string()
