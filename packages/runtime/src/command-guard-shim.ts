@@ -19,37 +19,49 @@
  *   - classify the command (`command-guard/classify.ts`); only a heavy one is
  *     ever held. Scoped work stays light: one glob-free `--filter`, explicit
  *     file arguments, `vitest --project`, `turbo` run from a package dir.
- *   - "saturated" = any of: the host-guard marker (`host-guard/state.json`)
- *     holds an unexpired WARN/CRIT verdict; the 1-minute load average exceeds
+ *   - "saturated" = any of: the 1-minute load average exceeds
  *     {@link COMMAND_GUARD_LOAD_PER_CORE} per core; memory is exhausted (swap
  *     and available RAM both past {@link HOST_MEM_PRESSURE_LIMITS}, the limits
  *     `agentproto host health` grades `mem pressure` CRIT on, measured in the
  *     shim with the shared parsers of `command-guard/memory-probe.ts`). A probe that
- *     fails counts as healthy (fail-open).
+ *     fails counts as healthy (fail-open). The host-guard marker
+ *     (`host-guard/state.json`) never holds a command: it is armed for causes
+ *     unrelated to load or memory, and stays armed long after they clear. Its
+ *     verdict is only journaled.
  *   - N slots machine-wide (`command-guard/machine-slots.mjs`, the same lock `pnpm gate`
  *     uses; a killed holder's slot is reclaimed, never leaked).
  *   - three modes: `off` (pass through, no journal), `observe` (journal only,
  *     the shipped default) and `active`: a heavy command on a saturated host,
  *     or with every slot taken, WAITS (one stderr line naming the reason and
  *     the holders, repeated every 30 s), re-checking health each poll, up to
- *     the max wait, then exits 1.
+ *     the max wait, then exits {@link COMMAND_GUARD_REFUSED_EXIT_CODE}.
  *   - a non-install command started under an admitted one passes without a slot: the
  *     shim marks its child env with {@link COMMAND_GUARD_ADMITTED_ENV}, and
  *     when that marker was stripped (turbo `envMode: "strict"` without a
  *     passThroughEnv entry) it still sees a slot holder among its ancestors.
+ *     When `ps` fails that lookup cannot be made: the command passes, journaled.
  *   - a broad command (workspace-wide build / test / check-types, see
  *     `command-guard/classify.ts`) is refused at once in active mode, with no
  *     wait: that work belongs on CI. The message names what stays allowed
  *     (one package, one test file, a dependency-graph build).
  *     {@link COMMAND_GUARD_ALLOW_ENV} still lets one through, journaled.
  *     Observe mode journals it as `would-deny`.
+ *   - a bypass ({@link COMMAND_GUARD_ALLOW_ENV}) never waits. It takes a normal
+ *     slot when one is free, else one of {@link COMMAND_GUARD_OVERFLOW_SLOTS}
+ *     overflow slots, a separate pool that delays nobody and only makes the
+ *     bypass visible; with that pool full too it runs without a slot. (An
+ *     install only skips the host-pressure check and still queues.)
  *   - every heavy decision is appended to `<home>/command-guard/journal.jsonl`
- *     (rotated): command, session, class, verdict, load, memory, slot, wait
- *     seconds, decision.
+ *     (rotated): command, session, caller, cwd, filters, class, verdict, load,
+ *     memory, slot, wait seconds, decision. Targeted commands are journaled as
+ *     `pass`, with no memory or `ps` probe. A `phase: "waiting"` line marks the
+ *     start of a wait, a `phase: "finished"` line the end of the command, with
+ *     its duration. Never the full argv nor environment values.
  *   - active installs acquire one additional quota shared by guard homes under
  *     the same OS account. An install started by an install that already holds
  *     the quota reuses it instead of waiting, so its ancestor can finish.
- *   - internal shim errors fail open except while enforcing install admission.
+ *   - internal shim errors fail open, journaled as `error`, except while
+ *     enforcing install admission.
  *
  * Settings, first hit wins (env, then a one-line file in
  * `<home>/command-guard/`, then the default); files apply to running sessions:
@@ -61,6 +73,11 @@
  *     short; only slot queues wait up to the max wait below.
  *   - max wait, seconds: `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / `max-wait` /
  *     {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC} (0 = refuse at once)
+ *   - top-level wait, seconds: `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` (env only,
+ *     set by {@link withSessionCommandGuardEnv}): lowers the max wait of the
+ *     command an agent session runs itself, so it ends before the harness's own
+ *     tool timeout. The shim drops it from its child env, so inner tasks keep
+ *     the max wait above, and ignores it for installs.
  *   - broad commands: `AGENTPROTO_COMMAND_GUARD_BROAD` / `broad` /
  *     {@link COMMAND_GUARD_DEFAULT_BROAD} (`deny` refuses at once, `queue`
  *     treats them like any other heavy command)
@@ -106,12 +123,22 @@ export const COMMAND_GUARD_MAX_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_DEPTH"
 export const COMMAND_GUARD_DEFAULT_MAX_DEPTH = 32
 /** Test-only: `<load1>,<cores>` replaces the measured load. */
 export const COMMAND_GUARD_LOAD_ENV = "AGENTPROTO_COMMAND_GUARD_LOAD"
-/** Test-only: `<swapPercent>,<memAvailablePercent>` replaces the measured memory. */
+/** Test-only: `<swapPercent>,<memAvailablePercent>[,<kernelPressureLevel>]` replaces the measured memory. */
 export const COMMAND_GUARD_MEMORY_ENV = "AGENTPROTO_COMMAND_GUARD_MEMORY"
 /** Machine-wide heavy slots (env; file `slots` next to the mode file). */
 export const COMMAND_GUARD_SLOTS_ENV = "AGENTPROTO_COMMAND_GUARD_SLOTS"
 /** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
 export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
+/** Max seconds the command an agent session runs itself waits (env only; see the header). */
+export const COMMAND_GUARD_TOP_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
+/** Below the 120 s after which an agent CLI's shell tool commonly gives up. */
+export const COMMAND_GUARD_SESSION_TOP_WAIT_SEC = 90
+/** Env: who started the command (e.g. a daemon feature), journaled as is. */
+export const COMMAND_GUARD_CALLER_ENV = "AGENTPROTO_COMMAND_GUARD_CALLER"
+/** Exit code of a refusal: "busy, not run", the meaning `pnpm gate` gives 75. */
+export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
+/** Slots for bypasses that find no normal slot free. */
+export const COMMAND_GUARD_OVERFLOW_SLOTS = 4
 /** Max seconds a heavy command waits on a saturated host before it is refused (env; file `host-wait`). */
 export const COMMAND_GUARD_HOST_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_HOST_WAIT"
 /** Short bounded wait on host pressure: the long wait is for slot queues only. */
@@ -188,6 +215,10 @@ const MEMORY_ENV = ${JSON.stringify(COMMAND_GUARD_MEMORY_ENV)}
 const SLOTS_ENV = ${JSON.stringify(COMMAND_GUARD_SLOTS_ENV)}
 const MAX_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_WAIT_ENV)}
 const HOST_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_HOST_WAIT_ENV)}
+const TOP_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_TOP_WAIT_ENV)}
+const CALLER_ENV = ${JSON.stringify(COMMAND_GUARD_CALLER_ENV)}
+const REFUSED_EXIT_CODE = ${COMMAND_GUARD_REFUSED_EXIT_CODE}
+const OVERFLOW_SLOTS = ${COMMAND_GUARD_OVERFLOW_SLOTS}
 const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
 const POLL_MS_ENV = ${JSON.stringify(COMMAND_GUARD_POLL_MS_ENV)}
 const BROAD_ENV = ${JSON.stringify(COMMAND_GUARD_BROAD_ENV)}
@@ -237,12 +268,14 @@ function findReal() {
 }
 
 let releaseSlot = function () {}
+// The journaled decision of the command about to run; closed by a finished line.
 let execution = null
 const elapsedMs = () => Number(process.hrtime.bigint() / 1000000n)
+// 75 is a refusal ("not run, try again later"); a guard failure keeps 1.
 function deny(reason) {
   const file = process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT
   if (file) appendFileSync(file, JSON.stringify({ outcome: "denied", reason: reason }) + "\n")
-  process.exit(1)
+  process.exit(reason === "admission_error" || reason === "unsupported_process_group" ? 1 : REFUSED_EXIT_CODE)
 }
 const ADMISSION_STATUS_ENV = "AGENTPROTO_WORKTREE_ADMISSION_STATUS"
 const ADMISSION_GATE_ENV = "AGENTPROTO_WORKTREE_ADMISSION_GATE"
@@ -267,6 +300,7 @@ async function waitForAdmissionGate() {
 }
 const INSTALL_WORKER_ENV = "AGENTPROTO_INSTALL_WORKER"
 const INSTALL_OWNER_ENV = "AGENTPROTO_INSTALL_OWNER_PID"
+const INSTALL_PPID_ENV = "AGENTPROTO_INSTALL_PPID"
 const installWorker = Boolean(process.send && process.env[INSTALL_WORKER_ENV] === "1")
 let runningInstall = false
 let cancellingInstall = false
@@ -291,7 +325,7 @@ function startInstallWorker() {
   const worker = spawn(process.execPath, process.argv.slice(1), {
     detached: true,
     stdio: ["inherit", "inherit", "inherit", "ipc"],
-    env: { ...process.env, [INSTALL_WORKER_ENV]: "1" },
+    env: { ...process.env, [INSTALL_WORKER_ENV]: "1", [INSTALL_PPID_ENV]: String(process.ppid) },
   })
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => worker.kill(signal))
@@ -307,6 +341,9 @@ function startInstallWorker() {
 
 function run(real, env) {
   const started = elapsedMs()
+  const finished = (code, signal) => {
+    if (execution) journal({ ...execution, phase: "finished", runMs: elapsedMs() - started, exitCode: code, signal: signal })
+  }
   if (installWorker) {
     runningInstall = true
     const child = spawn(real, args, { stdio: "inherit", env: env })
@@ -316,7 +353,7 @@ function run(real, env) {
         setTimeout(() => finish(code, signal), 100)
         return
       }
-      if (execution) journal({ ...execution, phase: "finished", runMs: elapsedMs() - started, exitCode: code, signal })
+      finished(code, signal)
       try { releaseSlot() } catch { /* the heavy slot is reclaimed when the worker exits */ }
       process.exit(code == null ? 1 : code)
     }
@@ -329,6 +366,7 @@ function run(real, env) {
   }
   const r = spawnSync(real, args, { stdio: "inherit", env: env })
   try { releaseSlot() } catch { /* the slot is reclaimed once this pid is gone */ }
+  finished(r.error ? 127 : r.status, r.signal)
   if (r.error) {
     process.stderr.write("agentproto command guard: cannot run " + NAME + ": " + r.error.message + "\n")
     process.exit(127)
@@ -357,6 +395,9 @@ if (depth > maxDepth) {
 const baseEnv = Object.assign({}, process.env)
 baseEnv[DEPTH_ENV] = String(depth)
 delete baseEnv[INSTALL_WORKER_ENV]
+delete baseEnv[INSTALL_PPID_ENV]
+// Meant for the command the session runs itself, never for what it starts.
+delete baseEnv[TOP_WAIT_ENV]
 
 const home = process.env[HOME_ENV] || BAKED_HOME
 const guardDir = path.join(home, "command-guard")
@@ -392,6 +433,7 @@ function broadPolicy() {
   return DEFAULT_BROAD
 }
 
+// Journal only: the marker never holds a command (see the header).
 function hostVerdict(now) {
   try {
     const st = JSON.parse(readFileSync(path.join(home, "host-guard", "state.json"), "utf8"))
@@ -399,16 +441,6 @@ function hostVerdict(now) {
     if (st && (st.verdict === "CRIT" || st.verdict === "WARN") && Number.isFinite(exp) && exp > now) return st.verdict
   } catch { /* unreadable marker: not armed */ }
   return "OK"
-}
-
-// Reasons recorded by the live host-guard marker, [] when none.
-function hostGuardReasons(now) {
-  try {
-    const st = JSON.parse(readFileSync(path.join(home, "host-guard", "state.json"), "utf8"))
-    const exp = Date.parse(st && st.expiresAt)
-    if (st && Array.isArray(st.reasons) && Number.isFinite(exp) && exp > now) return st.reasons.map(String).slice(0, 5)
-  } catch { /* unreadable marker */ }
-  return []
 }
 
 // Top memory consumers ("name pid MB"), best effort, for the refusal message.
@@ -435,13 +467,15 @@ function loadFacts() {
   return { load1: os.loadavg()[0], cores: Math.max(1, os.cpus().length) }
 }
 
-// { swapPercent, memAvailablePercent } or null when it cannot be measured.
+// { swapPercent, memAvailablePercent, level } or null when it cannot be
+// measured. level: the macOS kernel's own pressure level (1 normal, 2 warning,
+// 4 critical), journaled only; null elsewhere.
 function memoryFacts() {
   const forced = process.env[MEMORY_ENV]
   if (forced) {
     const p = forced.split(",")
     const s = Number(p[0]); const a = Number(p[1])
-    if (Number.isFinite(s) && Number.isFinite(a)) return { swapPercent: s, memAvailablePercent: a }
+    if (Number.isFinite(s) && Number.isFinite(a)) return { swapPercent: s, memAvailablePercent: a, level: Number(p[2]) || null }
   }
   try {
     if (process.platform === "linux") {
@@ -449,16 +483,18 @@ function memoryFacts() {
       if (!m || !m.totalBytes) return null
       // No swap configured: the swap leg is already exhausted.
       const swapPercent = m.swapTotalBytes ? (m.swapUsedBytes / m.swapTotalBytes) * 100 : 100
-      return { swapPercent: swapPercent, memAvailablePercent: (m.availableBytes / m.totalBytes) * 100 }
+      return { swapPercent: swapPercent, memAvailablePercent: (m.availableBytes / m.totalBytes) * 100, level: null }
     }
     if (process.platform === "darwin") {
       const opt = { encoding: "utf8", timeout: 2000 }
-      const sw = memParsers.swapUsage(String(spawnSync("sysctl", ["-n", "vm.swapusage"], opt).stdout || ""))
+      const sysctl = String(spawnSync("sysctl", ["-n", "vm.swapusage", "kern.memorystatus_vm_pressure_level"], opt).stdout || "")
+      const sw = memParsers.swapUsage(sysctl)
+      const level = /^\d+$/m.exec(sysctl)
       const avail = memParsers.vmStatAvailable(String(spawnSync("vm_stat", [], opt).stdout || ""))
       const total = os.totalmem()
       if (!sw || avail === undefined || !total) return null
       const swapPercent = sw.totalBytes > 0 ? (sw.usedBytes / sw.totalBytes) * 100 : 100
-      return { swapPercent: swapPercent, memAvailablePercent: (avail / total) * 100 }
+      return { swapPercent: swapPercent, memAvailablePercent: (avail / total) * 100, level: level ? Number(level[0]) : null }
     }
   } catch { /* fail-open: unmeasured memory never saturates */ }
   return null
@@ -470,29 +506,34 @@ function health(now) {
   const perCore = f.load1 / f.cores
   const mem = memoryFacts()
   const reasons = []
-  const hostReasons = hostGuardReasons(now)
-  if (verdict !== "OK") reasons.push("host-guard " + verdict)
-  if (perCore > LOAD_PER_CORE) reasons.push("charge " + perCore.toFixed(1) + " par coeur")
+  const codes = []
+  if (perCore > LOAD_PER_CORE) {
+    codes.push("load")
+    reasons.push("charge " + perCore.toFixed(1) + " par coeur")
+  }
   if (mem && memParsers.memoryExhausted(mem.swapPercent, mem.memAvailablePercent, MEM_LIMITS)) {
+    codes.push("memory")
     reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
   }
-  return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, hostReasons: hostReasons, saturated: reasons.length > 0 }
+  return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, codes: codes, saturated: reasons.length > 0 }
 }
 
 // Pids above this process (parent, grandparent...), for nested detection when
-// the env marker was stripped on the way down.
+// the env marker was stripped on the way down. null when ps fails: unknown.
 function ancestorPids() {
   const out = new Set()
   try {
     const r = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
+    if (r.status !== 0) return null
     const parent = new Map()
     for (const line of String(r.stdout || "").split("\n")) {
       const m = /^\s*(\d+)\s+(\d+)/.exec(line)
       if (m) parent.set(Number(m[1]), Number(m[2]))
     }
+    if (parent.size === 0) return null
     let pid = process.ppid
     for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
-  } catch { /* no ps: rely on the env marker */ }
+  } catch { return null }
   return out
 }
 
@@ -520,21 +561,51 @@ const admittedEnv = Object.assign({}, baseEnv)
 admittedEnv[ADMITTED_ENV] = "1"
 let childEnv = baseEnv
 
+function currentDir() {
+  try { return process.cwd() } catch { return null }
+}
+
+// Journal fields known before any probe. Of the command line, only the verb and
+// the filter values: argv and environment values may carry secrets.
+function commandFacts(start, attempt, c) {
+  const caller = process.env[CALLER_ENV]
+  return {
+    t: new Date(start).toISOString(),
+    session: process.env[SESSION_ID_ENV] || null,
+    caller: caller ? caller.slice(0, 80) : null,
+    cwd: currentDir(),
+    // An install is judged by a worker: report the parent of the outer shim.
+    ppid: Number(installWorker && process.env[INSTALL_PPID_ENV]) || process.ppid,
+    command: !c ? NAME : c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb,
+    class: c ? c.kind : null,
+    filters: classifier.filters(args).slice(0, 20).map(function (f) { return f.slice(0, 200) }),
+    mode: mode,
+    attempt: attempt,
+  }
+}
+
 async function admitAndRun() {
   let enforcingInstall = false
+  const start = Date.now()
+  const token = process.pid + "-" + start + "-" + Math.random().toString(36).slice(2)
+  let c = null
   try {
-    const start = Date.now()
     const queuedAt = elapsedMs()
-    const c = classifier.classify(NAME, args, process.cwd(), {
+    c = classifier.classify(NAME, args, process.cwd(), {
       watchDefault: Boolean(process.stdout.isTTY && process.stdin.isTTY) && !process.env.CI,
     })
-    if (classifier.isHeavy(c)) {
+    if (c.kind === "targeted") {
+      // Never held: no memory probe, no ps, two appended lines.
+      const f = loadFacts()
+      execution = { ...commandFacts(start, token, c), loadPerCore: Math.round((f.load1 / f.cores) * 100) / 100, decision: "pass" }
+      journal(execution)
+    } else if (classifier.isHeavy(c)) {
       const install = c.kind === "install"
       enforcingInstall = install && mode === "active"
       const resultFile = process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT
       let refused = false
       try { refused = Boolean(resultFile) && statSync(resultFile).size > 0 } catch { /* no result file: nothing was refused */ }
-      if (refused) process.exit(1)
+      if (refused) process.exit(REFUSED_EXIT_CODE)
       if (enforcingInstall && process.platform === "win32") {
         process.stderr.write("agentproto command guard: install admission requires process-group support\n")
         deny("unsupported_process_group")
@@ -542,26 +613,30 @@ async function admitAndRun() {
       // An install started by an install that already holds the quota is
       // re-entrant: it runs inside that quota instead of waiting on it.
       const ownerPid = Number(process.env[INSTALL_OWNER_ENV])
-      const nestedInstall = enforcingInstall && !installWorker && ownerPid > 0 && ancestorPids().has(ownerPid)
+      const ownerLookup = enforcingInstall && !installWorker && ownerPid > 0 ? ancestorPids() : null
+      const nestedInstall = Boolean(ownerLookup && ownerLookup.has(ownerPid))
       if (enforcingInstall && !installWorker && !nestedInstall) {
         startInstallWorker()
         return
       }
       childEnv = admittedEnv
       if (installWorker) childEnv[INSTALL_OWNER_ENV] = String(process.pid)
-      const command = c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb
-      const session = process.env[SESSION_ID_ENV] || null
+      const facts = commandFacts(start, token, c)
+      const command = facts.command
+      const session = facts.session
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
-      const maxWaitMs = intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0) * 1000
+      const topWaitSec = install ? Infinity : intSetting(TOP_WAIT_ENV, "", Infinity, 0)
+      const maxWaitMs = Math.min(topWaitSec, intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0)) * 1000
       const hostWaitMs = Math.min(maxWaitMs, intSetting(HOST_WAIT_ENV, "host-wait", DEFAULT_HOST_WAIT_SEC, 0) * 1000)
       const pollMs = intSetting(POLL_MS_ENV, "", DEFAULT_POLL_MS, 10)
       const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
+      const overflowPaths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "overflow"), OVERFLOW_SLOTS)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
       const processGroup = installWorker ? process.pid : 0
-      const token = process.pid + "-" + start + "-" + Math.random().toString(36).slice(2)
       const reason = process.env[ALLOW_ENV]
       let decision = null
       let slot = null
+      let overflow = null
       let h = null
       let holders = []
       let waitReason = ""
@@ -572,9 +647,13 @@ async function admitAndRun() {
       if (nestedInstall || (!install && marker && marker !== "0")) decision = "nested"
       else {
         holders = slotKit.liveHolders(paths, Date.now())
-        if (holders.length > 0) {
+        const owners = install ? [] : holders.concat(slotKit.liveHolders(overflowPaths, Date.now()))
+        if (owners.length > 0) {
           const up = ancestorPids()
-          if (!install && holders.some(function (x) { return up.has(x.pid) })) decision = "nested"
+          // Unknown ancestry: a nested command that waited could block the very
+          // holder it runs under, so it passes.
+          if (!up) { decision = "pass"; reasonCode = "ps_failed" }
+          else if (owners.some(function (x) { return up.has(x.pid) })) decision = "nested"
         }
       }
 
@@ -584,6 +663,28 @@ async function admitAndRun() {
         reasonCode = "broad"
         if (mode === "active") { decision = "deny"; broadDenied = true }
         else decision = "would-deny"
+      }
+
+      const record = function (outcome) {
+        const waitMs = elapsedMs() - queuedAt
+        return {
+          ...facts,
+          verdict: h ? h.verdict : null,
+          loadPerCore: h ? Math.round(h.perCore * 100) / 100 : null,
+          swapPercent: h && h.mem ? Math.round(h.mem.swapPercent) : null,
+          memAvailablePercent: h && h.mem ? Math.round(h.mem.memAvailablePercent * 10) / 10 : null,
+          memPressureLevel: h && h.mem ? h.mem.level : null,
+          reasons: h ? h.codes : [],
+          slot: slot,
+          slots: slots,
+          holders: holders.length,
+          waitSec: Math.round(waitMs / 100) / 10,
+          waitMs: waitMs,
+          reasonCode: reasonCode,
+          decision: outcome,
+          ...(overflow ? { overflow: overflow } : {}),
+          ...(c.broad ? { broad: true } : {}),
+        }
       }
 
       let lastNotice = -1
@@ -597,7 +698,11 @@ async function admitAndRun() {
           decision = h.saturated ? "would-deny" : holders.length >= slots ? "would-queue" : "allow"
           break
         }
-        if (!h.saturated || (install && reason)) {
+        if (h.saturated) {
+          reasonCode = "host_pressure"
+          waitReason = "machine saturée (" + h.reasons.join(", ") + ")"
+        }
+        if (!h.saturated || reason) {
           const got = slotKit.acquireFirstFree(paths, token, now, { command: command, session: session })
           if (got.index >= 0) {
             releaseSlot = function () { slotKit.releaseSlot(got.path, token) }
@@ -619,10 +724,17 @@ async function admitAndRun() {
           }
         } else {
           holders = slotKit.liveHolders(paths, now)
-          reasonCode = "host_pressure"
-          waitReason = "machine saturée (" + h.reasons.join(", ") + ")"
         }
-        if (reason && !install) { decision = "bypass"; break }
+        if (reason && !install) {
+          decision = "bypass"
+          const extra = slotKit.acquireFirstFree(overflowPaths, token, now, { command: command, session: session })
+          overflow = extra.index >= 0 ? "held" : "full"
+          if (extra.index >= 0) {
+            slot = extra.index
+            releaseSlot = function () { slotKit.releaseSlot(extra.path, token) }
+          }
+          break
+        }
         const waited = elapsedMs() - queuedAt
         // Host pressure rarely clears within minutes: wait briefly, then refuse.
         limitMs = reasonCode === "host_pressure" ? hostWaitMs : maxWaitMs
@@ -636,34 +748,20 @@ async function admitAndRun() {
             ". Attendu " + Math.round(waited / 1000) + " s sur " + Math.round(limitMs / 1000) + " s max.\n"
           )
         }
-        if (!announcedWait) { announcedWait = true; writeAdmissionStatus("waiting") }
+        if (!announcedWait) {
+          announcedWait = true
+          writeAdmissionStatus("waiting")
+          // Written now: a killed waiter never reaches its decision line.
+          journal({ ...record("waiting"), phase: "waiting" })
+        }
         const delay = Math.min(pollMs, Math.max(1, limitMs - waited))
         if (installWorker) await new Promise(resolve => setTimeout(resolve, delay))
         else sleepMs(delay)
         slept = true
       }
 
-      const rec = {
-        t: new Date(start).toISOString(),
-        session: session,
-        command: command,
-        class: c.kind,
-        mode: mode,
-        verdict: h ? h.verdict : null,
-        loadPerCore: h ? Math.round(h.perCore * 100) / 100 : null,
-        swapPercent: h && h.mem ? Math.round(h.mem.swapPercent) : null,
-        memAvailablePercent: h && h.mem ? Math.round(h.mem.memAvailablePercent * 10) / 10 : null,
-        slot: slot,
-        slots: slots,
-        holders: holders.length,
-        waitSec: Math.round((elapsedMs() - queuedAt) / 100) / 10,
-        waitMs: elapsedMs() - queuedAt,
-        attempt: token,
-        reasonCode: reasonCode,
-        decision: decision,
-      }
+      const rec = record(decision)
       if (reason && decision === "bypass") rec.reason = String(reason).slice(0, 200)
-      if (c.broad) rec.broad = true
       journal(rec)
       if (broadDenied) {
         process.stderr.write(
@@ -681,7 +779,6 @@ async function admitAndRun() {
           const top = topConsumers(5)
           process.stderr.write(
             "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s : " + command + " (" + waitReason + "). " +
-            (h.hostReasons.length ? "Raisons host-guard : " + h.hostReasons.join("; ") + ". " : "") +
             (h.mem ? "Mémoire : swap " + Math.round(h.mem.swapPercent) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. " : "") +
             (top.length ? "Principaux consommateurs : " + top.join(", ") + ". " : "") +
             "Libère de la mémoire (ferme des sessions ou des processus orphelins), ou pousse ta branche et lis la CI. " +
@@ -699,7 +796,7 @@ async function admitAndRun() {
         writeAdmissionStatus("admitted")
         if (!(await waitForAdmissionGate())) deny("admission_error")
       }
-      if (install && mode === "active") execution = rec
+      execution = rec
     }
   } catch (error) {
     if (enforcingInstall) {
@@ -710,6 +807,10 @@ async function admitAndRun() {
     }
     // Only an enforced install fails closed; every other command keeps the
     // guard's fail-open behavior.
+    try {
+      execution = { ...commandFacts(start, token, c), decision: "error", error: String((error && (error.code || error.name)) || error).slice(0, 80) }
+      journal(execution)
+    } catch { /* fail-open: the journal never touches the command */ }
   }
 
   run(real, childEnv)
@@ -766,8 +867,8 @@ export function ensureCommandGuardShims(opts: {
 /**
  * The ONE injection point for the command guard. Every code path that starts
  * an agent process (spawn, restart, lazy resume, judges, inbound watchers,
- * workflow steps) passes the env it is about to hand the adapter through this
- * function and uses the result. Returns a copy with the shimmed PATH; returns
+ * workflow steps) passes the env it is about to hand the adapter through it,
+ * by way of {@link withSessionCommandGuardEnv}, and uses the result. Returns a copy with the shimmed PATH; returns
  * `env` unchanged when the guard is off at daemon level or the shim can't be
  * prepared (a regulation aid, never a reason to block a spawn).
  */
@@ -784,6 +885,21 @@ export async function withCommandGuardEnv(
   } catch {
     return env
   }
+}
+
+/**
+ * {@link withCommandGuardEnv} for the process of an agent SESSION (spawn,
+ * restart, resume, judge, workflow step...): also bounds how long a command the
+ * session runs itself may wait ({@link COMMAND_GUARD_TOP_WAIT_ENV}). Callers
+ * that are not sessions have no such tool timeout and must not use it.
+ */
+export async function withSessionCommandGuardEnv(
+  env: Record<string, string>,
+  opts: Parameters<typeof withCommandGuardEnv>[1] = {},
+): Promise<Record<string, string>> {
+  const guarded = await withCommandGuardEnv(env, opts)
+  if (guarded === env) return env
+  return { [COMMAND_GUARD_TOP_WAIT_ENV]: String(COMMAND_GUARD_SESSION_TOP_WAIT_SEC), ...guarded }
 }
 
 /**

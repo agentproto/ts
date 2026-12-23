@@ -120,7 +120,7 @@ import {
 } from "node:fs"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
-import { withCommandGuardEnv } from "../command-guard-shim.js"
+import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "../sessions/event-bus.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
@@ -1268,7 +1268,7 @@ export function createCompletionPolicySupervisor(opts: {
           cwd,
           configDir: adapterConfigDirFor(judgeSessionId),
           ...(spec.model ? { model: spec.model } : {}),
-          env: await withCommandGuardEnv({
+          env: await withSessionCommandGuardEnv({
             ...loadWorktreeSessionEnv(cwd), // the worktree's session env file, same layering as session-spawn.ts's localSpawnEnv
             [SESSION_ID_ENV]: judgeSessionId,
             [WORKSPACE_SLUG_ENV]: "default",

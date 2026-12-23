@@ -10,7 +10,7 @@
 
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
-import { withCommandGuardEnv } from "../command-guard-shim.js"
+import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus } from "./event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
@@ -622,7 +622,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
-      env: await withCommandGuardEnv({
+      env: await withSessionCommandGuardEnv({
         // The worktree's session env file, same layering as
         // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
         // environment, below the identity vars.
