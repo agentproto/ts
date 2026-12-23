@@ -153,6 +153,7 @@ describe("expiry timer", () => {
     engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "gone" })
     engine.dispose()
     vi.setSystemTime(Date.now() + 5000)
+    bus = createSessionEventBus() // a restart: new bus, the old wiring is gone
     const events: string[] = []
     bus.on("approval:expired", ev => void events.push(ev.approvalId))
     engine = build()
