@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import {
   existsSync,
   lstatSync,
@@ -400,5 +400,61 @@ describe("readHermesUsage", () => {
     expect(await readHermesUsage("s1", { configDir: join(base, "s") })).toMatchObject({ tokensIn: 20 })
     expect(await readHermesUsage("s1", { configDir: join(base, "old") })).toMatchObject({ tokensIn: 10 })
     expect(await readHermesUsage("s1")).toMatchObject({ tokensIn: 10 })
+  })
+})
+
+it.each(["", "gateway:\n", "model: x\n"])("writes a plain gateway mapping when the operator has none (%j)", source => {
+  const text = deriveSessionConfig(source)
+  expect(text).not.toContain("!!omap")
+  expect(parse(text)).toMatchObject({ gateway: { unmanaged_idle_exit_seconds: HERMES_GATEWAY_IDLE_EXIT_SECONDS } })
+})
+
+describe.runIf(posix)("a guarded session's terminal commands", () => {
+  const initFiles = (dir: string): unknown =>
+    (parse(readFileSync(join(dir, "config.yaml"), "utf8")) as { terminal?: { shell_init_files?: unknown } }).terminal
+      ?.shell_init_files
+  const guard = async (dir: string, shims: string, env: Record<string, string> = { AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "90" }) => {
+    mkdirSync(dir, { recursive: true })
+    await hermesStateHome.prepare!({ dir, realHome: real, env: { PATH: `${shims}:/usr/bin:/bin`, ...env }, pinnedEnv: new Set() })
+    return join(dir, "agentproto-guard-path.sh")
+  }
+
+  it("sources, after the profiles, a file that puts the shims back first", async () => {
+    put("config.yaml", "terminal:\n  shell_init_files: []\n  auto_source_bashrc: true\n")
+    const dir = join(base, "s")
+    const shims = join(base, "it's shims")
+    const file = await guard(dir, shims)
+    expect(initFiles(dir)).toEqual(["~/.profile", "~/.bash_profile", "~/.bashrc", file])
+    // A login profile that puts another directory first, then our file.
+    const profile = join(base, "profile")
+    writeFileSync(profile, `export PATH="/opt/tools:$PATH"\n`)
+    const path = execFileSync("/bin/sh", ["-c", '. "$1"; . "$2"; printf %s "$PATH"', "sh", profile, file], {
+      env: { PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+    })
+    expect(path).toBe(`${shims}:/opt/tools:/usr/bin:/bin`)
+  })
+
+  it("keeps the operator's own list, and profiles they turned off", async () => {
+    const dir = join(base, "s")
+    put("config.yaml", "terminal:\n  shell_init_files: [~/mine.sh]\n")
+    const file = await guard(dir, "/shims")
+    expect(initFiles(dir)).toEqual(["~/mine.sh", file])
+    put("config.yaml", "terminal:\n  auto_source_bashrc: no\n")
+    await guard(dir, "/shims")
+    expect(initFiles(dir)).toEqual([file])
+    put("config.yaml", "terminal:\n")
+    await guard(dir, "/shims")
+    expect(initFiles(dir)).toEqual(["~/.profile", "~/.bash_profile", "~/.bashrc", file])
+  })
+
+  it("leaves an unguarded session alone, also after a guarded one", async () => {
+    put("config.yaml", "terminal:\n  timeout: 180\n")
+    const dir = join(base, "s")
+    const file = await guard(dir, "/shims")
+    expect(existsSync(file)).toBe(true)
+    await guard(dir, "/shims", {})
+    expect(initFiles(dir)).toBeUndefined()
+    expect(existsSync(file)).toBe(false)
   })
 })
