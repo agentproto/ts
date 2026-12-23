@@ -18,6 +18,7 @@
  *   agent_sessions_list   browse alive + recent agent sessions
  */
 
+import type { SessionEventBus } from "./sessions/event-bus.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
@@ -431,6 +432,8 @@ function missingSessionIdError(tool: string): {
 
 export interface RegisterAgentToolsOptions {
   registry: SessionsRegistry
+  /** Session event bus: lets `inbox_wait` register its detach wait adapter. */
+  sessionEvents?: SessionEventBus
   /** Optional (BOOTSTRAP P7b) — device-mirror sync hook (device-mirror.ts's
    *  `syncDeviceMirror` pre-bound to the daemon's registry + host registry).
    *  `agent_output` calls it before reading so a device-sandboxed session's
@@ -1711,6 +1714,7 @@ export function registerAgentTools(
     ...(noCallerIdentity ? { noCallerIdentity } : {}),
     ...(requestAnonymousMessageApproval ? { requestAnonymousMessageApproval } : {}),
     ...(deliveryApply ? { deliveryApply } : {}),
+    ...(opts.sessionEvents ? { sessionEvents: opts.sessionEvents } : {}),
   })
   // Claude Desktop conversation ask: sends through the SAME path as message_send.
   registerDesktopConversationAskTool(server, {
