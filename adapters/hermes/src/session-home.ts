@@ -162,6 +162,11 @@ export function deriveSessionConfig(source: string, platformPlugins: readonly st
       if ("anchor" in target) delete target.anchor
       return target
     },
+    // This parser reads a lone `.` (hermes' `terminal.cwd`) as a YAML 1.1 float
+    // without digits, and would write it back as `.nan`. Hermes reads a string.
+    Scalar: (_key, node) => {
+      if (Number.isNaN(node.value) && node.source && !/nan/i.test(node.source)) node.value = node.source
+    },
   })
   if (!mapAt(doc, ["gateway"])) doc.delete("gateway")
   // A block outside `platforms` with its own `enabled` would win over ours.

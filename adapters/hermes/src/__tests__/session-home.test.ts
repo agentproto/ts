@@ -297,6 +297,11 @@ describe("deriveSessionConfig", () => {
     expect(parse(out).copy).toEqual({ enabled: true, x: 1 })
   })
 
+  it("keeps a lone dot, hermes' own terminal.cwd, as text", () => {
+    const out = parse(deriveSessionConfig("terminal:\n  cwd: .\n  limit: .nan\n"), { version: "1.2" })
+    expect(out.terminal).toEqual({ cwd: ".", limit: NaN })
+  })
+
   it("accepts an empty file and refuses one that is not a mapping", () => {
     expect(parse(deriveSessionConfig("")).platforms.slack).toEqual({ enabled: false })
     expect(() => deriveSessionConfig("- a\n")).toThrow()
