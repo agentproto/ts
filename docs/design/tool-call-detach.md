@@ -258,7 +258,7 @@ Three tools, one family doc (`tool-docs/tool-jobs.ts`):
 
 | Tool | Effect |
 |---|---|
-| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants. |
+| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants; `tool_job_get` also reads the jobs of a session it succeeds (`continuedTo` chain). |
 | `tool_job_list` | The caller's open and recent jobs. |
 | `tool_job_cancel` | Aborts the job's signal and settles it as `cancelled`. |
 
@@ -369,6 +369,37 @@ boot is reported as `host-restart`, as for any tool. A subscription kept on
 disk (an approval's wake target, a one-shot follow) survives the restart and
 then delivers by its own path.
 
+**Superseded caller.** When the caller's row is replaced by a successor (a restart,
+a migrate, a continue-fresh: the registry's `continued` retirement event, raised
+synchronously when the successor is adopted and before any kill of the old row),
+its open jobs move to the successor: `callerSessionId`, the per-caller open count
+and the durable record change, and the reports still waiting in the batch (open
+window, held for a question, retry, or in flight) are re-keyed to it. What moves is
+what had already detached, plus reports waiting or in flight. A call that had not
+detached yet ends with its request: a real restart closes the old request, and an
+aborted request before the threshold ends the call as for any tool (the job is
+dropped, nothing is left open). The registry still changes the caller of such a job
+whose request survives, so it never reports to a retired row, and the cap and
+`canDetach` then read that current caller. The kill that follows finds nothing to cancel or drop, and a sandbox
+restart (the old row is never killed) is covered by the same event. Rule 7 of the
+wait family: read the caller live (`job.callerSessionId`); a store kept outside the
+process under the caller's id is re-pointed by the adapter's optional
+`retarget(job, fromSessionId)`. An operator "retire with successor" kills first
+(`operator-stopped`, `automation/session-retirement.ts:137`) and only then calls
+`markRetired` with `cause: "killed"` and a `continuedTo` (line 138), so its jobs are
+cancelled before any event and the hand-over, which reacts to `cause: "continued"`
+only, would not fire anyway: not covered, on purpose, the operator asked to stop it.
+Two limits, accepted. The cap of 16 open jobs is not re-checked on a move: a
+successor can hold more until its count drops (new calls then stay synchronous with
+the cap note). The move is made in memory first and the record is rewritten after: a
+daemon stop between the two leaves the record under the old id, and the boot sweep
+reports that job to a row that no longer exists, so that report reaches nobody.
+Settled jobs that were already reported stay under the old id; `tool_job_get`
+(not `cancel`, not `list`) lets a successor read them by following `continuedTo` from
+the job's caller row (bounded, cycle-safe): a resumed transcript may carry a cut
+report that points at `tool_job_get`. A caller row no longer in the registry gives
+`not_found`; labels, cwd and parent are never used for this.
+
 ### 5.1 `inbox_wait`
 
 At the threshold the waiter is released without consuming anything (the
@@ -471,8 +502,9 @@ the target of that job. `engine.wait` takes an abort signal, so the release
 frees its waiter; a released handler that already holds a decided record returns
 it, one that holds a still pending record throws the signal's reason.
 
-A restart ends the job (boot sweep, `host-restart`) but not the persisted target:
-the decision then reaches the session as a plain notice. Calling the wait again
+A daemon restart ends the job (boot sweep, `host-restart`) but not the persisted target:
+the decision then reaches the session as a plain notice. A restart of the SESSION moves the job
+and `retarget` re-points the persisted late target to the successor, so the job report is its one prompt. Calling the wait again
 replaces the target of that session, so there is never more than one.
 
 Result: an agent calls `approval_wait`, gets the detached result after ten
@@ -526,12 +558,11 @@ A restart of a watched session spawns the successor first (`linkContinuedTo`
 stamps `continuedTo` and `retargetSelectedSession` points the follow at it)
 and kills the old row afterwards, so the old row's exit finds the follow
 already retargeted: the monitor goes on with the successor. Only a kill with
-no successor ends the watch. A caller that is superseded keeps the job under
-its old id, and the generic job report goes to that id, which a superseded row
-refuses (outside this design, like the cancel of a killed caller's jobs). The
-follow was moved to the successor, so when the job's caller is superseded and
-no longer alive the claim settles the job and lets the digest go to the
-successor: it gets one prompt. The watcher count of a watched session drops to
+no successor ends the watch. A caller that is superseded hands the job to its
+successor together with the follow (section 5, "Superseded caller"), so the
+claim finds a live caller, settles the job and keeps the digest back: the
+successor gets one prompt, the job report. (The digest branch stays for a caller
+superseded without the hand-over, for example by an operator retire.) The watcher count of a watched session drops to
 zero when the wait detaches (the blocking part is released), so `status.ts`
 no longer shows it as `parked` and `waitingOn` loses its "Watched by" entry;
 both are display only (nothing reaps, archives or notifies from `watchers`).
@@ -653,7 +684,7 @@ gets an advisory cancel); one retry of a failed report delivery after 10 s; job 
 and the jobs directory are owner-only (0600 / 0700) and job arguments are redacted;
 a stored result over 1 000 000 characters is cut and flagged `resultTruncated`;
 `tool_job_list` also reads the settled records on disk, so it survives a restart;
-pending reports of a killed session are dropped.
+pending reports of a killed session are dropped (those of a superseded session move to its successor).
 
 ## 8. Does this need an AIP?
 

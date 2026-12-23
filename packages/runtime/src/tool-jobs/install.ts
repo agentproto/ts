@@ -49,10 +49,27 @@ export function redactJobArgs(tool: string, args: Record<string, unknown>): Reco
   }
 }
 
-type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefined }
+type LineageRegistry = { get(id: string): { parentSessionId?: string; continuedTo?: string } | undefined }
+
+/** `continuedTo` hops followed at most, and never twice through one row. */
+const SUCCESSOR_HOPS_MAX = 32
+
+/** True when `sessionId` is reached from `predecessorId` by following `continuedTo`. A missing row ends the walk. */
+export function isSuccessorOf(sessions: Pick<LineageRegistry, "get">, sessionId: string, predecessorId: string): boolean {
+  const seen = new Set<string>([predecessorId])
+  let cur = sessions.get(predecessorId)?.continuedTo
+  for (let n = 0; cur !== undefined && n < SUCCESSOR_HOPS_MAX && !seen.has(cur); n++) {
+    if (cur === sessionId) return true
+    seen.add(cur)
+    cur = sessions.get(cur)?.continuedTo
+  }
+  return false
+}
 
 /** The sessions registry as the wake predicate and the lineage walk read it. */
 type WakeRegistry = Omit<DeliveryPortRegistry, "get"> & {
+  /** The registry's retirement announcement (`cause: "continued"` carries the successor). */
+  onSessionRetired?(listener: (ev: { sessionId: string; cause: string; continuedTo?: string }) => void): () => void
   get(id: string): { status?: string; awaitingInput?: boolean; awaitingQuestion?: unknown; kind?: string; parentSessionId?: string } | undefined
 }
 
@@ -96,12 +113,21 @@ export function startToolJobs(
   const offDrop = events.on("session:exited", ev => {
     if (ev.status === "killed" && !(ev.reason !== undefined && KEEP_JOBS_REASONS.has(ev.reason))) batcher.drop(ev.sessionId)
   })
+  // A row superseded by a successor (restart, migrate, continue-fresh) hands its open jobs and its
+  // waiting reports over, before any kill of the old row: the kill then finds nothing to cancel or
+  // drop. Announced synchronously by `retireRow`, so a sandbox restart (old row never killed) is
+  // covered too.
+  const offHandOver = sessions.onSessionRetired?.(ev => {
+    if (ev.cause !== "continued" || !ev.continuedTo || ev.continuedTo === ev.sessionId) return
+    toolJobRegistry.moveCaller(ev.sessionId, ev.continuedTo, batcher.move(ev.sessionId, ev.continuedTo))
+  })
   void refreshSettings()
   void toolJobRegistry.sweepAtBoot().catch(() => undefined)
   stopActive = () => {
     offSettle()
     offKill()
     offDrop()
+    offHandOver?.()
     batcher.dispose()
     if (activeSessions === sessions) activeSessions = undefined
   }
@@ -251,6 +277,7 @@ export function registerJobTools(server: McpServer, callerSessionId: string | un
   registerToolJobTools(server, {
     registry: toolJobRegistry,
     ...(callerSessionId ? { callerSessionId } : {}),
+    isSuccessor: (id, predecessor) => isSuccessorOf(sessions, id, predecessor),
     isDescendant: (id, ancestor) => {
       for (let cur = sessions.get(id)?.parentSessionId, n = 0; cur && n < 32; cur = sessions.get(cur)?.parentSessionId, n++) {
         if (cur === ancestor) return true

@@ -408,7 +408,10 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           const signal = jobSignal ?? new AbortController().signal
           const handle: ToolJobHandle = {
             jobId: id,
-            callerSessionId: caller,
+            // The job's current caller: a restart moves the job to the successor row (design 5, Restart).
+            get callerSessionId(): string {
+              return job.callerSessionId
+            },
             signal,
             settle: result => decide(() => gate?.resolve(result)),
             fail: error => decide(() => gate?.reject(error)),
@@ -429,9 +432,20 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             error => decide(() => gate?.reject(error)),
           )
           let unsubscribed = false
+          const offMove = wait.retarget
+            ? opts.registry.onCallerMoved((moved, from) => {
+                if (moved.id !== id || unsubscribed) return
+                try {
+                  void Promise.resolve(wait.retarget?.(handle, from)).catch(() => undefined)
+                } catch {
+                  // The adapter owns its own cleanup; a failed re-point leaves the older notice path.
+                }
+              })
+            : undefined
           const end = (): void => {
             if (unsubscribed) return
             unsubscribed = true
+            offMove?.()
             signal.removeEventListener("abort", end)
             // Not gated on the `subscribe` promise: the adapter armed everything before its first
             // await (rule 2), and a promise that never settles must not hold the cleanup back. Wait
@@ -500,13 +514,14 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         // Only a call that really detaches takes a slot: the check and `markDetached`'s synchronous
         // start (which counts the job as open) have no await in between, so parallel calls cannot
         // all pass the cap.
-        const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
+        // The job's current caller: a handover may have moved it to a successor while it was inside the threshold.
+        const capped = registry.openCount(job.callerSessionId) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
         // An adapter may know that nothing will ever wake the caller (`canDetach`): the call then stays
         // synchronous like a capped one, without the cap note. A throw counts as false.
         let waitable = true
         if (adapter?.canDetach && !capped) {
           try {
-            waitable = adapter.canDetach(args, caller) !== false
+            waitable = adapter.canDetach(args, job.callerSessionId) !== false
           } catch {
             waitable = false
           }

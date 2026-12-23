@@ -33,6 +33,10 @@
  *    it may already have run. A `subscribe` that rejects only fails the job.
  *    A `settle` or `timeOut` called inside `subscribe` leads to `unsubscribe`
  *    after the synchronous part of `subscribe` returned.
+ * 6. The caller can change while a job runs (its row is superseded and the job moves to the
+ *    successor). Read `job.callerSessionId` at the moment of use, in listeners and timers too, never
+ *    a copy taken in `subscribe`. Anything stored OUTSIDE the process-local closure under the caller's
+ *    id (a persisted wake target) is re-pointed by the optional `retarget(job, fromSessionId)`.
  */
 
 /** What an adapter holds on to for one converted wait. */
@@ -62,6 +66,13 @@ export interface WaitDetachAdapter<Args = Record<string, unknown>> {
   canDetach?(args: Args, callerSessionId: string): boolean
   /** Called once when the job ends (settle, cancel, session kill, expiry). Idempotent, never throws. */
   unsubscribe(job: ToolJobHandle): Promise<void>
+  /**
+   * Optional. The caller's row was superseded (restart, migrate, continue-fresh) and the job moved to
+   * its successor: `job.callerSessionId` already reads the new caller; `fromSessionId` is the old one.
+   * Re-point anything stored under the old id (a persisted wake target). Called at most once per move,
+   * only while the job runs; may be async; a throw or rejection is ignored.
+   */
+  retarget?(job: ToolJobHandle, fromSessionId: string): void | Promise<void>
 }
 
 /** The reason of the abort the wrapper sends to a handler it releases. */
@@ -104,6 +115,7 @@ export function waitAdapterOf(tool: string): WaitDetachAdapter | undefined {
   return {
     subscribe: (args, job) => found.subscribe(args as never, job),
     unsubscribe: job => found.unsubscribe(job),
+    ...(found.retarget ? { retarget: (job, from) => found.retarget!(job, from) } : {}),
     ...(found.canDetach ? { canDetach: (args, caller) => found.canDetach!(args as never, caller) } : {}),
   }
 }

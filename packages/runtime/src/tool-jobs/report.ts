@@ -131,6 +131,12 @@ export interface ReportBatcher {
   pending(): string[]
   /** Forget the reports waiting for one session (it was killed). */
   drop(sessionId: string): void
+  /**
+   * The session was superseded: its waiting reports (a window still open, held for a question, a retry,
+   * or a delivery in flight) now belong to the successor. Returns the ids of those jobs, so the registry
+   * can hand their records over too.
+   */
+  move(fromSessionId: string, toSessionId: string): string[]
   /** Cancel timers and unsubscribe. Held reports are dropped. */
   dispose(): void
 }
@@ -148,11 +154,14 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
   const windowMs = opts.windowMs ?? REPORT_BATCH_WINDOW_MS
   const batches = new Map<string, Batch>()
   const recheckMs = opts.holdRecheckMs ?? 5_000
-  /** Bumped by `drop` while a delivery of that session is in flight: a delivery that fails after its
-   *  session was dropped is not retried. Entries exist only while a delivery is in flight. */
-  const generations = new Map<string, number>()
-  const inflight = new Map<string, number>()
-  const generation = (sessionId: string): number => generations.get(sessionId) ?? 0
+  /** The deliveries in flight, by the session that owns them now. `move` hands them to the successor,
+   *  `drop` of their owner marks them dropped: a delivery that fails after that is not retried. */
+  interface Flight {
+    owner: string
+    jobs: readonly ToolJob[]
+    dropped: boolean
+  }
+  const flights = new Map<string, Set<Flight>>()
   let disposed = false
   let recheck: ReturnType<typeof setInterval> | undefined
   const stopRecheck = (): void => {
@@ -189,28 +198,29 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
         merge: mergeReportText,
       })
     const retryMs = opts.retryMs ?? 10_000
-    const gen = generation(sessionId)
-    inflight.set(sessionId, (inflight.get(sessionId) ?? 0) + 1)
+    const flight: Flight = { owner: sessionId, jobs: batch.jobs, dropped: false }
+    const own = flights.get(sessionId) ?? new Set<Flight>()
+    own.add(flight)
+    flights.set(sessionId, own)
     const landed = (): void => {
-      const n = (inflight.get(sessionId) ?? 1) - 1
-      if (n > 0) inflight.set(sessionId, n)
-      else {
-        inflight.delete(sessionId)
-        generations.delete(sessionId)
-      }
+      const set = flights.get(flight.owner)
+      set?.delete(flight)
+      if (set?.size === 0) flights.delete(flight.owner)
     }
     void deliver().then(landed, err => {
-      const dropped = generation(sessionId) !== gen
+      // The session may have been superseded while the delivery was in flight: the owner is then its
+      // successor (`move`), and a retry goes there.
+      const dest = flight.owner
       landed()
-      if (dropped) return
-      if (batch.attempt >= 1 || retryMs <= 0 || disposed) return opts.onError?.(sessionId, err, batch.jobs)
+      if (flight.dropped) return
+      if (batch.attempt >= 1 || retryMs <= 0 || disposed) return opts.onError?.(dest, err, batch.jobs)
       // Back through the normal batch path: the retry waits for a pending question like any report,
       // and `drop(sessionId)` cancels it with the rest of that session's batch.
-      const again = batches.get(sessionId) ?? { jobs: [], held: false, attempt: 1 }
+      const again = batches.get(dest) ?? { jobs: [], held: false, attempt: 1 }
       again.jobs.unshift(...batch.jobs)
       again.attempt = 1
-      batches.set(sessionId, again)
-      if (!again.held && !again.timer) arm(sessionId, again, retryMs)
+      batches.set(dest, again)
+      if (!again.held && !again.timer) arm(dest, again, retryMs)
     })
   }
 
@@ -245,7 +255,41 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
       const b = batches.get(sessionId)
       if (b?.timer) clearTimeout(b.timer)
       batches.delete(sessionId)
-      if (inflight.has(sessionId)) generations.set(sessionId, generation(sessionId) + 1)
+      // Only the deliveries this session still owns: those `move` handed to a successor are not touched.
+      for (const f of flights.get(sessionId) ?? []) f.dropped = true
+      flights.delete(sessionId)
+    },
+    move(fromSessionId, toSessionId) {
+      if (fromSessionId === toSessionId) return []
+      const ids: string[] = []
+      const flying = flights.get(fromSessionId)
+      if (flying && flying.size > 0) {
+        const target = flights.get(toSessionId) ?? new Set<Flight>()
+        for (const f of flying) {
+          for (const j of f.jobs) ids.push(j.id)
+          f.owner = toSessionId
+          target.add(f)
+        }
+        flights.set(toSessionId, target)
+        flights.delete(fromSessionId)
+      }
+      const batch = batches.get(fromSessionId)
+      if (!batch) return ids
+      if (batch.timer) clearTimeout(batch.timer)
+      batch.timer = undefined
+      batches.delete(fromSessionId)
+      for (const j of batch.jobs) ids.push(j.id)
+      const target = batches.get(toSessionId)
+      const merged: Batch = target ?? { jobs: [], held: false, attempt: 0 }
+      // The old reports come first: they settled first.
+      merged.jobs.unshift(...batch.jobs)
+      merged.held = merged.held || batch.held
+      merged.attempt = Math.max(merged.attempt, batch.attempt)
+      batches.set(toSessionId, merged)
+      // A held batch is re-checked by the backstop and the question hook; an open window is re-armed.
+      if (merged.held) startRecheck()
+      else if (!merged.timer) arm(toSessionId, merged, windowMs)
+      return ids
     },
     dispose() {
       disposed = true

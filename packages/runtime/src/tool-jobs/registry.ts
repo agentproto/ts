@@ -44,6 +44,8 @@ interface Entry {
   settledBeforeDetach?: boolean
   /** Resolves `settled` once the outcome is stored and settle listeners ran. */
   resolveSettled: (job: ToolJob) => void
+  /** The settle was announced to the listeners (or deliberately silent): its report is out of the registry's hands. */
+  reported?: boolean
   /** The outcome was copied (and the result cut) once: later reads do no work. */
   final?: boolean
 }
@@ -103,6 +105,7 @@ function pidAlive(pid: number): boolean {
 export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJobRegistryImpl {
   const entries = new Map<string, Entry>()
   const listeners = new Set<ToolJobSettleListener>()
+  const moveListeners = new Set<(job: ToolJob, fromSessionId: string) => void>()
   /** Detached, still running jobs per caller: counted at detach, removed at settle. No scan, no serialisation. */
   const open = new Map<string, Set<string>>()
   const closeOpen = (job: ToolJob): void => {
@@ -189,6 +192,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       entry.settledBeforeDetach = true
       return
     }
+    entry.reported = true
     if (!entry.silent) notify(job)
     entry.resolveSettled(job)
   }
@@ -242,6 +246,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       await bg.surface(id)
       if (bgJob.status !== "running" && entry.settledBeforeDetach) {
         entry.settledBeforeDetach = false
+        entry.reported = true
         sync(entry, bgJob)
         if (!entry.silent) notify(entry.job)
         entry.resolveSettled(entry.job)
@@ -310,6 +315,50 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         }
       }
       return n
+    },
+
+    moveCaller(from, to, alsoIds = []) {
+      if (from === to) return []
+      const also = new Set(alsoIds)
+      const moved: ToolJob[] = []
+      for (const id of [...entries.keys()]) {
+        const entry = live(id)
+        if (!entry || entry.job.callerSessionId !== from) continue
+        const job = entry.job
+        const detached = job.detachedAt !== undefined
+        const isOpen = detached && job.status === "running"
+        // A job still inside the threshold has no record and no open slot yet: it only changes caller,
+        // so `markDetached` counts it for the successor and writes the record under its id.
+        // A job that settled but whose settle was not announced yet (its record is being written) is
+        // still owed a report: it moves too, or the announcement would go to the superseded row.
+        if (detached && !isOpen && !also.has(id) && entry.reported === true) continue
+        if (isOpen) closeOpen(job)
+        job.callerSessionId = to
+        if (isOpen) {
+          const set = open.get(to) ?? new Set<string>()
+          set.add(id)
+          open.set(to, set)
+        }
+        if (detached) void bg.rewrite(id).catch(() => undefined)
+        moved.push(job)
+      }
+      for (const job of moved) {
+        for (const listener of [...moveListeners]) {
+          try {
+            listener(job, from)
+          } catch {
+            // A listener must not break the others or the registry.
+          }
+        }
+      }
+      return moved.map(j => j.id)
+    },
+
+    onCallerMoved(listener) {
+      moveListeners.add(listener)
+      return () => {
+        moveListeners.delete(listener)
+      }
     },
 
     onSettle(listener) {

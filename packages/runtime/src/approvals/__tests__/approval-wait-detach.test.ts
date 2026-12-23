@@ -422,3 +422,67 @@ describe("adapter lifecycle", () => {
     expect(vi.getTimerCount()).toBe(1) // only the expiry timer
   })
 })
+
+describe("retarget (the caller's row was superseded)", () => {
+  const movingJob = (from: string) => {
+    let caller = from
+    const settled: unknown[] = []
+    const job: ToolJobHandle = {
+      jobId: `job_move_${++jobSeq}`,
+      get callerSessionId() {
+        return caller
+      },
+      signal: new AbortController().signal,
+      settle: r => void settled.push(r),
+      fail: () => {},
+      timeOut: () => {},
+    }
+    return { job, settled, moveTo: (to: string) => void (caller = to) }
+  }
+  const supersede = (): void => {
+    sessions.set("sess_a", { id: "sess_a", status: "killed", continuedTo: "sess_b", startedAt: "2026-12-01T10:00:00Z" })
+  }
+
+  it("a pending record: the late target moves to the successor in one write", async () => {
+    const adapter = createApprovalWaitAdapter(engine, asText)
+    const rec = ask({ sessionId: "sess_req" })
+    const m = movingJob("sess_a")
+    await adapter.subscribe({ id: rec.id }, m.job)
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: m.job.jobId }])
+    m.moveTo("sess_b")
+    supersede()
+    await adapter.retarget!(m.job, "sess_a")
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_b", jobId: m.job.jobId }])
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    expect(m.settled).toHaveLength(1)
+    expect(sent.filter(m => m.to === "sess_a" || m.to === "sess_b")).toEqual([])
+  })
+
+  it("a record that is no longer pending: the old target is left alone and the one prompt is the job report", async () => {
+    const adapter = createApprovalWaitAdapter(engine, asText)
+    const rec = ask({ sessionId: "sess_req" })
+    const m = movingJob("sess_a")
+    await adapter.subscribe({ id: rec.id }, m.job)
+    m.moveTo("sess_b")
+    supersede()
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    // The target is refused on a terminal record, and nothing is removed.
+    expect(engine.moveLateWake(rec.id, m.job.jobId, "sess_b")).toBe(false)
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: m.job.jobId }])
+    await adapter.retarget!(m.job, "sess_a")
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: m.job.jobId }])
+    // The wake settled the job once and sent no plain notice next to the report: one prompt, never zero, never two.
+    expect(m.settled).toHaveLength(1)
+    expect(sent.filter(m => m.to === "sess_a" || m.to === "sess_b")).toEqual([])
+  })
+
+  it("moveLateWake replaces a target the successor already has, and refuses an unknown job", () => {
+    const rec = ask()
+    engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "j1" })
+    engine.addLateWake(rec.id, { sessionId: "sess_b", jobId: "j2" })
+    expect(engine.moveLateWake(rec.id, "j1", "sess_b")).toBe(true)
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_b", jobId: "j1" }])
+    expect(engine.moveLateWake(rec.id, "nope", "sess_a")).toBe(false)
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_b", jobId: "j1" }])
+  })
+})
