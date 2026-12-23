@@ -92,12 +92,15 @@ describe("buildInflightView", () => {
     expect(buildInflightView([t], { now: NOW, staleDays: 2 }).toResume.total).toBe(1)
   })
 
-  it("ignores a PR that is not merged, not mention-linked, or a missing `prs`", () => {
+  it("ignores a PR that is not merged, not mention-linked, unmarked, or a missing `prs`", () => {
     const open = rec({ prs: [{ url: "u", state: "open", linkedBy: "mention" }] })
     const other = rec({ prs: [{ url: "u", state: "merged", linkedBy: "branch" }] })
+    const unmarked = rec({ prs: [{ url: "u", state: "merged" }] })
     const none = rec({})
-    const view = buildInflightView([open, other, none], { now: NOW })
+    const view = buildInflightView([open, other, unmarked, none], { now: NOW })
     expect(view.toConfirm.total).toBe(0)
+    const viaDate = rec({ prs: [{ url: "u2", linkedBy: "mention", mergedAt: iso(1000) }] })
+    expect(ids(buildInflightView([viaDate], { now: NOW }).toConfirm.items)).toEqual([viaDate.taskId])
   })
 
   it("caps each section at the 20 oldest and reports the total", () => {

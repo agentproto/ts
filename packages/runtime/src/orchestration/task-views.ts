@@ -36,13 +36,11 @@ export type InflightSessionLookup = (sessionId: string) => InflightSessionSlice 
 /** Minimal local shape of a PR link on a task (`task.prs`, added by the PR
  *  linking work): read defensively, no type dependency on it. */
 interface PrLinkLike {
-  url?: unknown
-  state?: unknown
-  merged?: unknown
-  mergedAt?: unknown
-  linkedBy?: unknown
-  source?: unknown
-  via?: unknown
+  url?: string
+  number?: number
+  linkedBy?: "spawn" | "claim" | "closing-word" | "mention"
+  state?: "open" | "merged" | "closed"
+  mergedAt?: string
 }
 
 export interface InflightItem {
@@ -101,10 +99,8 @@ function mergedMentionPr(task: TaskRecord): string | undefined {
   const prs = (task as { prs?: unknown }).prs
   if (!Array.isArray(prs)) return undefined
   for (const raw of prs as PrLinkLike[]) {
-    if (raw === null || typeof raw !== "object") continue
-    const marker = raw.linkedBy ?? raw.source ?? raw.via
-    if (marker !== undefined && marker !== "mention") continue
-    if (raw.state === "merged" || raw.merged === true || typeof raw.mergedAt === "string") {
+    if (raw === null || typeof raw !== "object" || raw.linkedBy !== "mention") continue
+    if (raw.state === "merged" || typeof raw.mergedAt === "string") {
       return typeof raw.url === "string" ? raw.url : ""
     }
   }
