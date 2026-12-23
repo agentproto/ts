@@ -98,13 +98,15 @@ no checks gives no signal at all after a push.
 2. Read the PR's current state once (rule 3).
 3. Keep going with other work; the event arrives as a notice in the inbox at
    the next turn (`urgency` is `next-turn` by default).
-4. When you no longer care, call `sentinel_unwatch`. A watch that reaches its
-   terminal event ends on its own.
+4. A watch that reaches its terminal event ends on its own. A watch you
+   created that has become useless (its PR is merged or closed, or it was
+   wrong) is yours to remove: call `sentinel_unwatch` without asking, and say
+   you did.
 
-"Tell me only when it merges": narrow to the terminal type and read
-`data.merged` when it arrives, since a close without a merge sends the same
-type. If it was closed without a merge, say so in one line: the watch ends
-there and no merge will follow.
+"Tell me only when it merges": narrow to the terminal type. When the event
+arrives, read `data.merged` (true = merged, false = closed without a merge),
+and only then report; a close without a merge sends the same type, so say so
+in one line: the watch ends there and no merge will follow.
 
 ```json
 {"tool": "sentinel_watch", "args": {"prUrl": "https://github.com/example-org/example-repo/pull/42", "types": ["github.pull_request.closed"]}}
@@ -191,10 +193,12 @@ turn end, which is not an exit: read its output then to tell "done" from
   baseline: a check that is already red, or a PR already closed, is not
   reported.
 - **A target that is gone may not get the event.** A session closed on
-  purpose, archived or replaced is never resumed: the event goes to its
-  successor, else to its live parent (the watch moves there and the first
-  notice is prefixed `[for closed session ...]`), and is parked only when
-  there is neither. A session that crashed is not restarted by a `local-gh`
+  purpose, archived or replaced is never resumed. The event goes to, in
+  order: its successor; else its live parent (the watch moves there and the
+  first notice is prefixed `[for closed session ...]`); else it is parked
+  until that same session is resumed. When someone asks, name all three, or
+  read `target` in the sentinel's record to tell which one applies. A session
+  that crashed is not restarted by a `local-gh`
   event (a push provider does restart it): the event stays parked until that
   same session id is resumed or restarted. Do not assume anyone handled it:
   read the subject's state now and act, or hand it to a live session.
