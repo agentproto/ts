@@ -63,7 +63,7 @@ export type TaskSystemResult =
       reason:
         | "not-found"
         | "rev"
-        | "not-pending"
+        | "not-open"
         | "human-owner"
         | "hold"
         | "link-missing"

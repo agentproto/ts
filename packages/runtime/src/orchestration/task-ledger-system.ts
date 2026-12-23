@@ -40,7 +40,9 @@ export function createSystemWriter(deps: {
       return { ok: false, stale: false, error: "a system cancel requires a closedReason" }
     }
     if (o.rev !== task.rev) return { ok: false, stale: true, reason: "rev" }
-    if (task.status !== "pending") return { ok: false, stale: true, reason: "not-pending" }
+    if (task.status !== "pending" && task.status !== "in_progress") {
+      return { ok: false, stale: true, reason: "not-open" }
+    }
     if (task.owner === "human") return { ok: false, stale: true, reason: "human-owner" }
     if (task.hold) return { ok: false, stale: true, reason: "hold" }
     if (o.expect?.blockedBy && !task.blockedBy?.includes(o.expect.blockedBy)) {

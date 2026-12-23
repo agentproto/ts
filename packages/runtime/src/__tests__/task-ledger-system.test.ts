@@ -94,12 +94,26 @@ describe("applySystem", () => {
     expect(seen.filter(e => e.actor === "system")).toHaveLength(0)
   })
 
-  it("refuses a task that is no longer pending", () => {
+  it("closes an in_progress task to done with evidence, owner untouched like a normal close", () => {
     const { ledger } = harness()
     const t = mk(ledger)
     const claimed = ledger.claim({ taskId: t.taskId, rev: t.rev }, session("s1"))
     if (!claimed.ok) throw new Error("claim")
-    expect(ledger.applySystem(t.taskId, { status: "done" }, { rev: claimed.task.rev, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "not-pending" })
+    const rev = claimed.task.rev
+    expect(ledger.applySystem(t.taskId, { status: "done" }, { rev })).toMatchObject({ ok: false, stale: false })
+    expect(ledger.get(t.taskId, OPERATOR)?.status).toBe("in_progress")
+    expect(ledger.applySystem(t.taskId, { status: "done" }, { rev: rev + 1, evidence: EVIDENCE })).toMatchObject({ ok: false, stale: true, reason: "rev" })
+    expect(ledger.applySystem(t.taskId, { status: "done" }, { rev, evidence: EVIDENCE }).ok).toBe(true)
+    const got = ledger.get(t.taskId, OPERATOR)
+    expect(got).toMatchObject({ status: "done", owner: "s1", verification: { kind: "evidence" } })
+    expect(got?.closedAt).toBeDefined()
+  })
+
+  it("refuses a task that is already closed", () => {
+    const { ledger } = harness()
+    const t = mk(ledger)
+    ledger.update({ taskId: t.taskId, rev: t.rev, status: "cancelled" }, OPERATOR)
+    expect(ledger.applySystem(t.taskId, { status: "done" }, { rev: t.rev + 1, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "not-open" })
   })
 })
 
