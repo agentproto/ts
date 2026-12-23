@@ -190,9 +190,14 @@ turn end, which is not an exit: read its output then to tell "done" from
   created. A watch on a repository nobody was watching starts from a silent
   baseline: a check that is already red, or a PR already closed, is not
   reported.
-- **A stopped target is not restarted by a `local-gh` event.** The event is
-  parked and nothing handles it until someone resumes or restarts that same
-  session. To act now, read the subject yourself or hand it to a live session.
+- **A target that is gone may not get the event.** A session closed on
+  purpose, archived or replaced is never resumed: the event goes to its
+  successor, else to its live parent (the watch moves there and the first
+  notice is prefixed `[for closed session ...]`), and is parked only when
+  there is neither. A session that crashed is not restarted by a `local-gh`
+  event (a push provider does restart it): the event stays parked until that
+  same session id is resumed or restarted. Do not assume anyone handled it:
+  read the subject's state now and act, or hand it to a live session.
 - **Old commits.** With a push provider, a check result for a replaced commit
   arrives marked `[superseded]`, with `data.stale: true` and
   `data.current_head_sha`, at `fyi`. A red check on a replaced commit needs no

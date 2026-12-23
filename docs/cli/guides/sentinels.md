@@ -80,18 +80,19 @@ To add a provider for another system, see
    respond to review comments, merge) in the same session that opened the PR
    - no new session, no lost context.
 
-   If the session already exited (crashed, or was resumable but torn down),
-   the daemon resumes it via the same path `inbound-router.ts` uses for any
-   other inbound message before delivering. A session closed on purpose
-   (`done`/`abandoned`) is never resumed - the notice instead goes to its
-   live parent at `fyi` urgency, or is parked if there's no live parent.
+   If the session crashed or was torn down, a push provider (`webhook`,
+   `agentpush`) restarts it before delivering. Under `local-gh` every event is a
+   catch-up event and never resumes anything: it is parked. A session closed on
+   purpose, archived or replaced is never resumed by either: the notice goes
+   to its successor session if it has one, else to its live parent (the watch
+   moves there; the first notice is prefixed `[for closed session ...]`), at
+   the notice's own urgency. It is parked only when there is neither.
 
-   Parked events are not lost: the daemon retries them once the sentinel's
-   target becomes reachable again - when the sentinel is retargeted to a live
-   session, when that session registers, or on a later poll if an unchanged
-   target starts accepting delivery. Each successfully redelivered event is
-   dropped from `sentinels-parked.jsonl`, so it is not sent twice. Events
-   parked only because their PR/issue had already closed are never replayed.
+   Parked events are kept in `sentinels-parked.jsonl` and retried when that
+   same session id starts again (a resume or restart) or when the sentinel is
+   re-pointed at another session. Each successfully redelivered event is
+   dropped from the journal, so it is not sent twice. Events parked only
+   because their PR/issue had already closed are never replayed.
 
    **Superseded commits.** After a push, GitHub keeps reporting the CI that
    ran on the previous head (a `check_suite` or `workflow_run` completing
@@ -177,9 +178,10 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
   event in the session's inbox at the requested urgency. Whether that
   starts a new turn immediately, queues, or just sits in the inbox as `fyi`
   is ordinary inbox-delivery behaviour, not something sentinels add on top.
-- **A deliberately closed session is never resumed** to receive an event -
-  the notice is rerouted to a live parent (if any) instead, never silently
-  dropped, but also never forces a closed session back open.
+- **A deliberately closed, archived or replaced session is never resumed**
+  to receive an event - the notice goes to its successor or, failing that,
+  its live parent, never silently dropped, but also never forces a closed
+  session back open.
 - **No non-GitHub external source built in.** The built-in providers watch
   GitHub subjects and this daemon's own sessions (`session:<id>`); there's no
   built-in sentinel for, say, a CI system that isn't GitHub Actions reporting
