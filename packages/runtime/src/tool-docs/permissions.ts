@@ -101,11 +101,17 @@ export const permissionsToolDoc = defineToolFamilyDoc({
           args: { action: "auth.profile.use", profile: "team-primary" },
           outcome: "Explains the profile gate for the caller.",
         },
+        {
+          label: "What would the agent x tool rules say?",
+          args: { target: "app:crm/send_mail" },
+          outcome: "Returns `{ ok, target, policy, source }`: the verdict, the rule, the reason, the responders and whether the sealed rules, a stricter unsealed rule or today's path answered. Nothing is enforced from this answer yet.",
+        },
       ],
-      returns: "`decision` and the `action` description.",
+      returns: "`decision` and the `action` description; with `target`, `policy` and `source` instead.",
       pitfalls: [
         "It uses the same `decide()` the daemon enforces with, but a decision marked `authoritative: false` is for an action not yet routed through it.",
         "`asSessionId` must be yourself or a descendant, except for the operator; otherwise `forbidden_as_session`.",
+        "Give `action` or `target`, not both. With `target`, `matchString`, `shell`, `category` and `toolInput` describe the call; `policy.source` is `current-path` when no rule applies and the call keeps the path it follows without rules.",
         "`tool` applies to `session.drive` only and defaults to `agent_prompt`; its values are `agent_prompt`, `agent_interrupt`, `agent_kill`, `session_restart`, `session_continue_fresh`.",
       ],
     },

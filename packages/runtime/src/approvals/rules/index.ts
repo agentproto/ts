@@ -1,0 +1,10 @@
+/** Agent x tool rules: parsing, the sealed copy and the pure resolution (AIP-7 §Rules). */
+export * from "./types.js"
+export { parsePattern, patternMatches, comparePrecision, isUnknownSpace } from "./pattern.js"
+export { parseRulesBlock, layerChain, agentLayerKey, MAX_EXTENDS_DEPTH } from "./parse.js"
+export { splitCompound, type SplitCommand } from "./shell.js"
+export { resolvePolicy, type PolicyInput } from "./resolve.js"
+export { withLegacyModes } from "./legacy.js"
+export { loadRulesInput, type RulesConfigView } from "./source.js"
+export { readRulesSeal, sealRules, hashRulesBlock, SealRefused, RULES_SEAL_FILE, type RulesSeal, type SealRead } from "./seal.js"
+export type { HumanProof } from "./human-proof.js"

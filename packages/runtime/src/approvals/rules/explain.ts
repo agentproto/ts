@@ -1,0 +1,49 @@
+/**
+ * The read side of the rules: who a session is for them, and the explanation
+ * `permissions_explain` shows. Nothing here changes a call or writes a file.
+ */
+
+import { attestedIdentityOf, type IdentityRow } from "../../sessions/attested-identity.js"
+import { resolvePolicy, type PolicyInput } from "./resolve.js"
+import type { AgentIdentity, PolicyCall, PolicyResolution, RulesInput } from "./types.js"
+
+export interface IdentityRowWithParent extends IdentityRow {
+  parentSessionId?: string | undefined
+}
+
+/** The attested agent of a session and its launchers, nearest first. Labels and declared names are never read. */
+export function agentChainOf(
+  sessionId: string | undefined,
+  get: (id: string) => IdentityRowWithParent | undefined,
+): { agent: AgentIdentity; launchers: AgentIdentity[] } {
+  const identityOf = (id: string | undefined, row: IdentityRowWithParent | undefined): AgentIdentity => {
+    const who = attestedIdentityOf(id, row)
+    return who.identified ? { operator: who.operator } : {}
+  }
+  if (sessionId === undefined) return { agent: {}, launchers: [] }
+  const row = get(sessionId)
+  const launchers: AgentIdentity[] = []
+  const seen = new Set<string>([sessionId])
+  let parent = row?.parentSessionId
+  while (parent !== undefined && !seen.has(parent) && launchers.length < 16) {
+    seen.add(parent)
+    const parentRow = get(parent)
+    launchers.push(identityOf(parent, parentRow))
+    parent = parentRow?.parentSessionId
+  }
+  return { agent: identityOf(sessionId, row), launchers }
+}
+
+/** The explanation of one resolution, as `permissions_explain` returns it. */
+export function explainPolicy(input: PolicyInput): { policy: PolicyResolution; source: string } {
+  const policy = resolvePolicy(input)
+  const source =
+    policy.source === "current-path" ? "today's path: no rule applies, the call is decided as it is without rules"
+    : policy.source === "unsealed-stricter" ? "an unsealed rule, stricter than the sealed copy for this call"
+    : policy.source === "sealed" ? "the sealed copy of the rules"
+    : policy.source === "unreadable" ? "rules that cannot be read: the owner is asked"
+    : "a refusal no rule changes"
+  return { policy, source }
+}
+
+export type { PolicyCall, RulesInput }
