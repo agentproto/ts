@@ -81,6 +81,9 @@ export function toolDeniedResult(refusal: ToolDenyRefusal): {
   }
 }
 
+/** The registration proxy that announces the daemon's own read tools as reads: it sits with the deny gate's. */
+export { withReadOnlyHints } from "./read-only-hints.js"
+
 /** `readOnlyHint: true` among the registration arguments, whichever overload carries it:
  *  `registerTool(name, { annotations })` or `tool(name, ..., annotations, cb)`. */
 export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {

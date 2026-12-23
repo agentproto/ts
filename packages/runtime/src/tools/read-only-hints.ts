@@ -1,0 +1,102 @@
+/**
+ * The daemon's own tools that only read, announced as such to MCP clients with
+ * the annotation `readOnlyHint: true`.
+ *
+ * A read-only harness session refuses any MCP tool that is not announced as a
+ * read, so without this it cannot even call `session_list`. The list below is
+ * the ONE place that says which tools carry the hint; the registration proxy
+ * reads it, so a tool is never annotated by hand at its registration.
+ *
+ * A tool is here only when its handler was read and it
+ *   - writes no state and starts or stops nothing,
+ *   - sends nothing outside the machine (no URL, no query to an outside
+ *     service, no model call, no account or cache refresh),
+ *   - acknowledges or consumes nothing,
+ *   - returns no secret and no data reserved to the operator.
+ * When in doubt a tool stays out. Left out although it looks like a read:
+ * `fetch_page`, `web_search`, `inbox_list` and `inbox_ack` (a mailbox),
+ * `summarize_session` (calls a model), `usage_rollup`, `config_get`,
+ * `approval_get`, `permissions_list` (they can carry secrets or request
+ * contents), `device_list`, `pair_list`, `join_token_list`, `tunnel_*`,
+ * `remote_status` (operator-reserved), `app_data_*`, `app_state_*`,
+ * `app_external_*` (app data under its own read grants), `app_catalog`,
+ * `catalog_*`, `adapter_*`, `harness_*` (reach outside or probe), `model_list_list`
+ * (seeds a missing file), `memory_search` (may call a search backend),
+ * `terminal_output`, `agent_output`, `session_bg_task_tail` (raw output, a device
+ * mirror), `tool_calls_list` (probes processes), `worktree_*`, `branch_gc_*`,
+ * `sandbox_*`, `session_gc_status`, `session_evidence` (ask the forge), `host_load`,
+ * `daemon_health`, `llm_endpoint_status`, `mcp_*` (connect upstream or hold env).
+ *
+ * The hint only classifies a call as a read in two places: the harness's own
+ * read-only mode, and the action gate's `read-only-hint` rule. Every name here
+ * is also a declared no-effect action (`READ_ONLY_NATIVE_TOOLS`), which the
+ * action gate reads BEFORE the hint, so the gate's answer does not change and
+ * no `unclassified` refusal is lifted. `read-only-hints.test.ts` keeps both
+ * lists, the action declarations and the tool docs in step.
+ */
+
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+
+export const READ_ONLY_HINT_TOOLS: readonly string[] = [
+  "agent_sessions_list",
+  "command_list",
+  "command_log_tail",
+  "conversation_status",
+  "cron_get",
+  "cron_list",
+  "jury_status",
+  "memory_list",
+  "memory_read",
+  "permissions_explain",
+  "policy_list",
+  "policy_status",
+  "review_status",
+  "role_list",
+  "routine_list",
+  "run_events",
+  "session_artifact_list",
+  "session_commands",
+  "session_context_status",
+  "session_follows",
+  "session_list",
+  "session_queue_list",
+  "session_recap",
+  "session_search",
+  "session_tree",
+  "session_usage",
+  "skill_imported_list",
+  "task_list",
+  "terminal_sessions_list",
+  "tool_help",
+  "transcript_read",
+  "transcript_search",
+  "workflow_artifact_get",
+  "workflow_list",
+  "workflow_status",
+]
+
+const HINTED = new Set(READ_ONLY_HINT_TOOLS)
+
+type Registered = { annotations?: { readOnlyHint?: boolean }; update?: (updates: { annotations: Record<string, unknown> }) => unknown } | undefined
+
+/**
+ * Announce the listed tools as reads when they are registered. A registration
+ * that sets `readOnlyHint` itself is left as it is; nothing else changes.
+ */
+export function withReadOnlyHints(server: McpServer): McpServer {
+  return new Proxy(server, {
+    get(target, prop, receiver) {
+      if (prop === "tool" || prop === "registerTool") {
+        return (name: string, ...rest: unknown[]): unknown => {
+          const registered: Registered = Reflect.apply(Reflect.get(target, prop, target), target, [name, ...rest])
+          if (HINTED.has(name) && registered?.update && registered.annotations?.readOnlyHint === undefined) {
+            registered.update({ annotations: { ...registered.annotations, readOnlyHint: true } })
+          }
+          return registered
+        }
+      }
+      const value = Reflect.get(target, prop, receiver)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+}
