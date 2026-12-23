@@ -445,6 +445,23 @@ describe("final review items", () => {
     expect(r.outboundLinks).toEqual(["https://a.example.test", "https://b.example.test"])
     expect(r.notes).not.toContain("link_cap")
   })
+
+  it("stops collecting distinct links at the memory guard, even when no block keeps them", () => {
+    // The guard is max(8 * maxLinks, 5000) distinct links. Links without text sit in
+    // empty blocks, which are not kept, so they never reach the link budget: only the
+    // guard can report link_cap here. Small paragraphs keep the test fast.
+    const extract = (distinct: number) => {
+      const kept = `<p>${words}<a href="https://a.example.test/">a</a> <a href="https://b.example.test/">b</a></p>`
+      const empty = Array.from({ length: distinct - 2 }, (_, i) => `${i % 50 === 0 ? "<p>" : ""}<a href="r${i}"></a>`).join("")
+      return extractArticle(page("", `<article>${kept}${empty}</article>`), URL1, { maxLinks: 3 })
+    }
+    const atGuard = extract(5000)
+    expect(atGuard.outboundLinks).toEqual(["https://a.example.test", "https://b.example.test"])
+    expect(atGuard.notes).not.toContain("link_cap")
+    const overGuard = extract(5001)
+    expect(overGuard.outboundLinks).toEqual(atGuard.outboundLinks)
+    expect(overGuard.notes).toContain("link_cap")
+  })
 })
 
 describe("url size bounds", () => {
