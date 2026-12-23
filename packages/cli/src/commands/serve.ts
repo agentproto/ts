@@ -147,7 +147,11 @@ import {
 } from "../util/auth-providers-store.js"
 import { registerCatalogOverlay } from "@agentproto/model-catalog/overlay"
 import { loadCachedCatalogVoices } from "../provider-catalog.js"
-import { agentCliSupportsHostContextIsolation, createAgentCliRuntime } from "@agentproto/harness"
+import {
+  agentCliSupportsHostContextIsolation,
+  createAgentCliRuntime,
+  RuntimeConfigError,
+} from "@agentproto/harness"
 import { readHermesUsage } from "@agentproto/adapter-hermes"
 import { readOpenCodeUsage } from "@agentproto/adapter-opencode"
 import { registerBuiltinSubaccountProviders } from "../util/subaccount-providers.js"
@@ -612,12 +616,22 @@ export async function runServe(args: readonly string[]): Promise<number> {
           if (model) optionOverrides.model = model
           if (effort) {
             // Harnesses name the effort axis differently (codex declares
-            // `reasoning_effort`); an undeclared id fails composeSpawn.
-            const mapped = resolveEffortOption(
-              (adapter.handle.options ?? []).map(o => o.id),
-              effort
-            )
-            if (mapped) optionOverrides[mapped.id] = mapped.value
+            // `reasoning_effort`); resolve the declared id and clamp levels
+            // its enum does not know. An explicit effort pinned on a
+            // harness with no effort axis must fail clearly, never vanish.
+            const declaredOptions = adapter.handle.options ?? []
+            const mapped = resolveEffortOption(declaredOptions, effort)
+            if (!mapped) {
+              const known = declaredOptions.map(o => o.id).join(", ") || "(none)"
+              throw new RuntimeConfigError(
+                "unknown_option",
+                "config.effort",
+                `Harness '${adapter.handle.id}' declares no effort option ` +
+                  `(expected 'effort' or 'reasoning_effort'); cannot apply ` +
+                  `effort '${effort}'. Known options: ${known}`
+              )
+            }
+            optionOverrides[mapped.id] = mapped.value
           }
           // composeSpawn validates `mode` against the manifest's declared
           // `modes` and throws RuntimeConfigError on an unknown id — for an
