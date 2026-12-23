@@ -406,6 +406,8 @@ export interface SendMessageResult {
   wake?: ClaudeSocketWakeOutcome
   /** The wake notification result; the actual message remains in the inbox. */
   desktopWake?: CodexDesktopWakeOutcome
+  /** Why the Codex wake was `unavailable`, when known. */
+  desktopWakeReason?: string
 }
 
 export interface WaitForMessagesResult {

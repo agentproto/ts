@@ -673,6 +673,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         urgencyApplied: r.urgencyApplied,
         ...(r.wake ? { wake: r.wake } : {}),
         ...(r.desktopWake ? { desktopWake: r.desktopWake } : {}),
+        ...(r.desktopWakeReason ? { desktopWakeReason: r.desktopWakeReason } : {}),
         ...(anonymous ? { anonymous: true, from: "claude-code" } : {}),
         ...(declared
           ? {
