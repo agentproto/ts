@@ -192,6 +192,19 @@ platform rather than silently running unconfined. `AGENTPROTO_ADAPTER_COMMAND_SA
 is the env-var escape hatch for the adapter-spawn axis (mirroring
 `AGENTPROTO_COMMAND_SANDBOX_MODE` for `command_execute`).
 
+The file is write-protected from inside any confinement (`workspace` or
+`strict`, both axes), with no option to turn that off: a confined process
+cannot modify, create, delete, rename, chmod or hard-link
+`<workspace>/.agentproto/command-sandbox.json`, nor rename or replace
+`.agentproto` or the workspace directory and its parents. The rule is the last
+one in the profile, so no `extraWritePaths` grant re-opens it; the rest of the
+workspace, including other files in `.agentproto`, stays writable. On Linux
+(bubblewrap) the config directory is a mount point and the file is bound
+read-only, with two differences: a workspace with no `.agentproto` yet is not
+protected (bwrap cannot protect a path that does not exist without creating a
+stub on the host), and a `.agentproto` without the file is bound read-only
+whole. Change the file from outside the confinement.
+
 ## Open decision: promoting tier-2 to tier-1
 
 `claude-sdk` and `mastra-agent` both run behind a local ACP host

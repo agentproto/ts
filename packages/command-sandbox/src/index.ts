@@ -392,7 +392,79 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
     parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(canon(u))}"))`)
   }
   if (policy.network === "deny") parts.push("(deny network*)")
+  // The very last rules: nothing granted above can re-open them.
+  parts.push(...seatbeltConfigProtection(policy.workspace))
   return parts.join("")
+}
+
+/** Name of the directory that holds the sandbox config file. */
+const CONFIG_DIR_NAME = ".agentproto"
+
+/**
+ * Seatbelt rules that stop a confined process from rewriting the sandbox
+ * config (`.agentproto/command-sandbox.json`) that decides how the NEXT
+ * session or `command_execute` call is confined. Always on, in every mode.
+ *
+ * The loaders read exactly `<workspace>/.agentproto/command-sandbox.json`
+ * (the cwd only: no parent or sub-directory search), so:
+ * - the file is denied for ANY write (modify, create, delete, rename onto,
+ *   chmod, hard link) at its real path and, by regex, at any depth. Seatbelt
+ *   matches the resolved path, so a symlinked `.agentproto` is covered by the
+ *   real-path rule;
+ * - the `.agentproto` directory cannot be deleted, renamed away or have its
+ *   mode changed (existing dir); when it does not exist yet, creating it at
+ *   the workspace root is denied too (otherwise a renamed-in directory could
+ *   carry a crafted file);
+ * - the workspace directory and each ancestor cannot be deleted, renamed or
+ *   chmod'ed, so the whole subtree cannot be swapped for another one.
+ * Everything else under the workspace (and under `.agentproto`) stays writable.
+ */
+function seatbeltConfigProtection(workspace: string): string[] {
+  const ws = canonicalizePath(workspace)
+  const dir = canonicalizePath(join(ws, CONFIG_DIR_NAME))
+  const file = canonicalizePath(join(dir, "command-sandbox.json"))
+  const dirOps = "file-write-unlink file-write-mode file-write-flags file-write-owner"
+  const rules = [
+    `(deny file-write* (regex #"/\\.agentproto/command-sandbox\\.json$"))`,
+    `(deny ${dirOps} (regex #"/\\.agentproto$"))`,
+    `(deny file-write* (literal "${sbplQuote(file)}"))`,
+    `(deny ${dirOps} (literal "${sbplQuote(dir)}"))`,
+  ]
+  if (!existsSync(dir)) {
+    rules.push(`(deny file-write-create (literal "${sbplQuote(dir)}"))`)
+  }
+  const ancestors = new Set<string>()
+  for (const start of [ws, dir]) {
+    for (let cur = start; ; cur = dirname(cur)) {
+      ancestors.add(cur)
+      if (dirname(cur) === cur) break
+    }
+  }
+  for (const a of ancestors) {
+    if (a === dir) continue
+    rules.push(`(deny ${dirOps} (literal "${sbplQuote(a)}"))`)
+  }
+  return rules
+}
+
+/**
+ * bubblewrap counterpart. A mount point cannot be deleted or renamed
+ * (EBUSY), so the config directory is bound onto itself (still writable for
+ * its other files) and the file is bound read-only on top. Differences from
+ * Seatbelt, written down on purpose: when `.agentproto` does not exist (or
+ * exists without the file) the whole directory is bound read-only / left
+ * alone respectively, because bwrap cannot protect a path that does not exist
+ * without creating a stub on the host; and a `.agentproto` that resolves
+ * outside the workspace is bound read-only as a whole.
+ */
+function bwrapConfigProtection(workspace: string, zoned: boolean): string[] {
+  const ws = canonicalizePath(workspace)
+  const dir = canonicalizePath(join(ws, CONFIG_DIR_NAME))
+  if (!existsSync(dir)) return []
+  const file = join(dir, "command-sandbox.json")
+  const inside = dir === ws || dir.startsWith(ws.endsWith("/") ? ws : `${ws}/`)
+  if (zoned || !inside || !existsSync(file)) return ["--ro-bind", dir, dir]
+  return ["--bind", dir, dir, "--ro-bind", file, file]
 }
 
 /** macOS Seatbelt backend — wraps argv as `sandbox-exec -p <profile> …`. */
@@ -479,6 +551,8 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
     if (isDir) out.push("--tmpfs", p)
     else out.push("--ro-bind", "/dev/null", p)
   }
+  // After every other bind so no earlier one can re-expose the config.
+  out.push(...bwrapConfigProtection(policy.workspace, zones !== undefined))
   if (policy.network === "deny") out.push("--unshare-net")
   out.push("--", ...argv)
   return out
