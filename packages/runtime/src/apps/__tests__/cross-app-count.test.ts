@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { IncomingMessage } from "node:http"
@@ -11,9 +11,9 @@ vi.mock("node:fs/promises", async importActual => {
   return { ...actual, writeFile: (...a: Parameters<typeof actual.writeFile>) => { hooks.onWrite?.(); return actual.writeFile(...a) } }
 })
 
-import { createPageCallCounter, type PageCallCounter } from "../cross-app-count.js"
+import { createPageCallCounter, pageCallsRefused, type PageCallCounter } from "../cross-app-count.js"
 
-const KNOWN = new Set(["@acme/front", "@acme/ledger", "@agentproto/store"])
+const KNOWN = new Set(["@acme/front", "@acme/ledger", "@agentproto/store", "@acme/ui", "@acme"])
 const HOST = "127.0.0.1:18790"
 const enc = encodeURIComponent
 let dir: string
@@ -176,9 +176,11 @@ describe("the file", () => {
       const c = counter()
       c.note(req({ referer: page("@acme/front") }), door("@acme/front"))
       await c.flush()
-      expect(readFileSync(`${file}.corrupt`, "utf8")).toBe(bad)
-      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ totals: { same: 1 }, setAside: `${file}.corrupt` })
-      expect(await c.read()).toMatchObject({ totals: { same: 1 }, setAside: `${file}.corrupt` })
+      const aside = readdirSync(join(dir, "state")).filter(n => n.includes(".corrupt."))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(dir, "state", aside[0]!), "utf8")).toBe(bad)
+      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ totals: { same: 1 }, setAside: join(dir, "state", aside[0]!) })
+      expect(await c.read()).toMatchObject({ totals: { same: 1 }, setAside: join(dir, "state", aside[0]!) })
     }
   })
   it("a file that cannot be read now (not absent, not corrupt) is not overwritten: nothing is written, the counts wait", async () => {
@@ -186,7 +188,7 @@ describe("the file", () => {
     const c = counter()
     c.note(req({ referer: page("@acme/front") }), door("@acme/front"))
     await expect(c.flush()).resolves.toBeUndefined()
-    expect(existsSync(`${file}.corrupt`)).toBe(false)
+    expect(readdirSync(join(dir, "state")).some(n => n.includes(".corrupt."))).toBe(false)
     expect(statSync(file).isDirectory()).toBe(true)
     await expect(c.read()).rejects.toThrow()
     rmSync(file, { recursive: true, force: true })
@@ -212,5 +214,62 @@ describe("the file", () => {
     const c = counter()
     expect(() => c.note({ method: "POST", headers: {} } as never, "/apps/%E0%A4%A/tool-call")).not.toThrow()
     expect(() => c.note(undefined as never, "/apps/x/tool-call")).not.toThrow()
+  })
+})
+
+describe("review of #3888", () => {
+  it("a `setAside` written by a previous process is kept on the next read and write", async () => {
+    mkdirSync(join(dir, "state"), { recursive: true })
+    const aside = join(dir, "state", "app-page-calls.json.corrupt.1")
+    writeFileSync(file, JSON.stringify({ version: 1, since: "2026-12-01T00:00:00.000Z", dropped: 0, rows: [], totals: { same: 0, other: 0, unknown: 0, "non-browser": 0 }, setAside: aside }))
+    const c = counter()
+    expect((await c.read()).setAside).toBe(aside)
+    c.note(req({ referer: page("@acme/front") }), door("@acme/front"))
+    await c.flush()
+    expect(JSON.parse(readFileSync(file, "utf8")).setAside).toBe(aside)
+    expect((await counter().read()).setAside).toBe(aside)
+  })
+  it("behind a public base with a path prefix, the prefix is dropped from the Referer path, on the public host only", async () => {
+    const c = counter()
+    const via = (referer: string) => ({ method: "POST", url: "/", headers: { host: "127.0.0.1:18790", "x-forwarded-host": "pages.example.com", "x-forwarded-proto": "https", referer, origin: "https://pages.example.com" } }) as never
+    process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = "https://pages.example.com/d/abc"
+    try {
+      c.note(via(`https://pages.example.com/d/abc/apps/${enc("@acme/front")}/ui/`), door("@acme/ledger"))
+      c.note(via(`https://pages.example.com/other/apps/${enc("@acme/front")}/ui/`), door("@acme/ledger"))
+      // The same prefix on the daemon's own host is no prefix: the path is read as it is.
+      c.note(req({ referer: `http://${HOST}/d/abc/apps/${enc("@acme/front")}/ui/` }), door("@acme/ledger"))
+    } finally { delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN }
+    const r = await c.read()
+    expect(r.rows).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "other", from: "@acme/front", to: "@acme/ledger", count: 1 }), expect.objectContaining({ kind: "unknown", to: "@acme/ledger", count: 2 })]))
+  })
+  it("an id written with a `ui`, `icons` or `manifest.webmanifest` segment: the longest cut that is a known app wins", async () => {
+    const c = counter()
+    c.note(req({ referer: `http://${HOST}/apps/@acme/ui/ui/` }), door("@acme/ledger"))
+    c.note(req({ referer: `http://${HOST}/apps/@acme/ui/icons/x.png` }), door("@acme/ledger"))
+    c.note(req({ referer: `http://${HOST}/apps/@acme/front/manifest.webmanifest` }), door("@acme/ledger"))
+    c.note(req({ referer: `http://${HOST}/apps/@acme/nope/ui/` }), door("@acme/ledger"))
+    const r = await c.read()
+    expect(r.rows.filter(x => x.from === "@acme/ui")).toEqual([expect.objectContaining({ count: 2 })])
+    expect(r.rows.find(x => x.from === "@acme/front")).toMatchObject({ count: 1 })
+    expect(r.rows.find(x => x.kind === "unknown")).toMatchObject({ count: 1 })
+  })
+  it("the counts are refused to an app call with no session token, whatever session it claims; no app token is the operator's call", () => {
+    expect(pageCallsRefused({ appCallToken: "t" })).toBe(true)
+    expect(pageCallsRefused({ appCallToken: "t", credentialSessionId: "sess-a" })).toBe(false)
+    expect(pageCallsRefused({})).toBe(false)
+    expect(pageCallsRefused({ credentialSessionId: "sess-a" })).toBe(false)
+  })
+  it("a file already put aside is never overwritten: dated names, the five latest kept", async () => {
+    mkdirSync(join(dir, "state"), { recursive: true })
+    for (let i = 0; i < 7; i++) {
+      writeFileSync(file, `{ bad ${i}`)
+      clock += 1000
+      const c = counter()
+      c.note(req({ referer: page("@acme/front") }), door("@acme/front"))
+      await c.flush()
+    }
+    const kept = readdirSync(join(dir, "state")).filter(n => n.includes(".corrupt.")).sort()
+    expect(kept).toHaveLength(5)
+    expect(kept.map(n => readFileSync(join(dir, "state", n), "utf8")).sort()).toEqual(["{ bad 2", "{ bad 3", "{ bad 4", "{ bad 5", "{ bad 6"])
   })
 })

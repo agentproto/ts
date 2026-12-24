@@ -25,7 +25,7 @@ import { z } from "zod"
 export interface RegisterDaemonHealthToolsOptions {
   /** The counts of pages that call an app (`apps/cross-app-count.ts`), read only when asked for. */
   appPageCalls?: () => Promise<PageCallReport>
-  /** The caller is an app (a call token and no session): it is not served the counts. */
+  /** The caller carries the app call token and no session token: it is not served the counts. */
   appPageCallsRefused?: boolean
   workspace: string
   registered: readonly string[]
@@ -149,7 +149,7 @@ export function registerDaemonHealthTools(
       "`instanceId`. `alive` is always true when the tool returns successfully; if " +
       "the daemon is unreachable the failure is observed as a thrown/failed tool " +
       "call at the transport level, not as a false field.",
-    { appPageCalls: z.boolean().optional().describe("Also return which apps' pages call which app, counted so far (ids and numbers only). Refused to an app call that has no session.") },
+    { appPageCalls: z.boolean().optional().describe("Also return which apps' pages call which app, counted so far (ids and numbers only). Refused to an app call that carries no session token.") },
     async input => {
       const pausedJobs = opts.pausedCronJobs?.() ?? []
       const accountHealth = await (opts.accountHealth?.() ?? Promise.resolve([])).catch(() => [])

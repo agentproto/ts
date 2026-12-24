@@ -1329,7 +1329,7 @@ import { getDeviceAccessStore } from "./devices/access.js"
 import { createTelegramLinkSender, registerDeviceAccessTools } from "./devices/access-tools.js"
 import { registerDeviceTools } from "./devices/tools.js"
 import { syncDeviceMirror } from "./devices/mirror.js"
-import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor } from "./apps/cross-app-count.js"
+import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor, pageCallsRefused } from "./apps/cross-app-count.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerAccountTools } from "./accounts/account-tools.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
@@ -4995,7 +4995,7 @@ export async function createGateway(
           .list()
           .filter(j => !j.active && j.pausedReason)
           .map(j => ({ id: j.id, ...(j.label ? { label: j.label } : {}), pausedReason: j.pausedReason! })),
-      sandboxSessions: () => sessions.sandboxSessionStats(), appPageCalls: () => pageCalls.read(), appPageCallsRefused: appCallToken !== undefined && callerSessionId === undefined && credentialSessionId === undefined,
+      sandboxSessions: () => sessions.sandboxSessionStats(), appPageCalls: () => pageCalls.read(), appPageCallsRefused: pageCallsRefused({ appCallToken, credentialSessionId }),
       ...(opts.version ? { version: opts.version } : {}),
       ...(opts.build ? { build: opts.build } : {}),
     })

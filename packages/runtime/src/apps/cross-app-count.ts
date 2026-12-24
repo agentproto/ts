@@ -13,8 +13,9 @@
 
 import type { IncomingMessage } from "node:http"
 import type { ServerResponse } from "node:http"
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { existsSync } from "node:fs"
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 
@@ -76,15 +77,37 @@ const DOORS: ReadonlyArray<{ re: RegExp; method: string }> = [
   { re: /^\/apps\/(.+)\/link-auth$/, method: "POST" },
   { re: /^\/apps\/(.+)\/external-blob$/, method: "GET" },
 ]
-const REFERER_APP = /^\/apps\/(.+?)\/(?:ui|manifest\.webmanifest|icons)(?:\/|$)/
 const emptyTotals = (): Record<PageCallKind, number> => ({ same: 0, other: 0, unknown: 0, "non-browser": 0 })
 const keyOf = (r: { kind: PageCallKind; from?: string; to: string }): string => `${r.kind}|${r.from ?? ""}|${r.to}`
 
-/** The hosts this request may have been addressed at: its `Host`, and the public address the daemon resolves for it (a tunnel or proxy changes `Host`). */
-function hostsOf(req: IncomingMessage): Set<string> {
-  const hosts = new Set<string>([(req.headers.host ?? "").toLowerCase()])
-  try { hosts.add(new URL(resolvePublicBase(req.headers).origin).host.toLowerCase()) } catch { /* `Host` alone */ }
-  return hosts
+/**
+ * The path prefixes a page of this daemon may have, by host: none on the host the request was addressed to, and the public base's own prefix
+ * (`resolvePublicBase(...).pathPrefix`) on the public host (a tunnel or proxy changes `Host` and may mount the daemon under a path).
+ */
+function prefixesOf(req: IncomingMessage, refererHost: string): string[] {
+  const out: string[] = []
+  if ((req.headers.host ?? "").toLowerCase() === refererHost) out.push("")
+  try {
+    const base = resolvePublicBase(req.headers)
+    if (new URL(base.origin).host.toLowerCase() === refererHost && !out.includes(base.pathPrefix)) out.push(base.pathPrefix)
+  } catch { /* `Host` alone */ }
+  return out
+}
+
+/** Whether a request is refused the counts: an app (it carries the app call token) that is not a proved session. Without the token it is the operator's. */
+export function pageCallsRefused(who: { appCallToken?: string | undefined; credentialSessionId?: string | undefined }): boolean {
+  return who.appCallToken !== undefined && who.credentialSessionId === undefined
+}
+
+const PAGE_SEGMENTS = new Set(["ui", "icons", "manifest.webmanifest"])
+
+/** The ids a page path may name, longest first: `/apps/@acme/ui/ui` is the app `@acme/ui` or the app `@acme`, and the longest known one wins. */
+function pageAppCandidates(pathname: string): string[] {
+  if (!pathname.startsWith("/apps/")) return []
+  const segments = pathname.slice("/apps/".length).split("/")
+  const out: string[] = []
+  for (let i = segments.length - 1; i >= 1; i--) if (PAGE_SEGMENTS.has(segments[i]!)) out.push(segments.slice(0, i).join("/"))
+  return out
 }
 
 const KINDS = new Set<string>(["same", "other", "unknown", "non-browser"])
@@ -120,12 +143,15 @@ export function createPageCallCounter(deps: PageCallCounterDeps): PageCallCounte
     try {
       const url = new URL(referer)
       // A page of another site, or of another host, is not a page of this daemon.
-      if (!hostsOf(req).has(url.host.toLowerCase())) return { kind: "unknown" }
-      const m = REFERER_APP.exec(url.pathname)
-      const id = m ? decode(m[1]!) : undefined
-      if (id === undefined) return { kind: "unknown" }
-      const app = canonical(id)
-      return deps.isKnownApp(app) ? { kind: "app", app } : { kind: "unknown" }
+      for (const prefix of prefixesOf(req, url.host.toLowerCase())) {
+        if (prefix !== "" && !url.pathname.startsWith(`${prefix}/`)) continue
+        for (const raw of pageAppCandidates(prefix === "" ? url.pathname : url.pathname.slice(prefix.length))) {
+          const id = decode(raw)
+          const app = id === undefined ? undefined : canonical(id)
+          if (app !== undefined && deps.isKnownApp(app)) return { kind: "app", app }
+        }
+      }
+      return { kind: "unknown" }
     } catch {
       return { kind: "unknown" }
     }
@@ -185,7 +211,7 @@ export function createPageCallCounter(deps: PageCallCounterDeps): PageCallCounte
     }
     try {
       const raw = JSON.parse(text) as Partial<PageCallReport>
-      if (raw.version !== 1 || typeof raw.since !== "string" || !isCount(raw.dropped) || !Array.isArray(raw.rows) || !raw.rows.every(isRow)) return { state: "corrupt" }
+      if (raw.version !== 1 || typeof raw.since !== "string" || !isCount(raw.dropped) || !Array.isArray(raw.rows) || !raw.rows.every(isRow) || (raw.setAside !== undefined && typeof raw.setAside !== "string")) return { state: "corrupt" }
       return { state: "ok", report: raw as PageCallReport }
     } catch {
       return { state: "corrupt" }
@@ -194,9 +220,16 @@ export function createPageCallCounter(deps: PageCallCounterDeps): PageCallCounte
 
   /** A file that is not a counts file is kept aside (never overwritten) and counting begins again. */
   async function setAsideFile(): Promise<void> {
-    const to = `${deps.file}.corrupt`
-    await rename(deps.file!, to)
+    // Never over a file already put aside: a dated name, and the five latest kept.
+    const file = deps.file!
+    let at = now()
+    let to = `${file}.corrupt.${at}`
+    while (existsSync(to)) to = `${file}.corrupt.${++at}`
+    await rename(file, to)
     setAside = to
+    const base = `${basename(file)}.corrupt.`
+    const old = (await readdir(dirname(file))).filter(n => n.startsWith(base)).sort((a, b) => Number(a.slice(base.length)) - Number(b.slice(base.length)))
+    for (const n of old.slice(0, Math.max(0, old.length - 5))) await rm(join(dirname(file), n), { force: true }).catch(() => undefined)
   }
 
   function merged(disk: PageCallReport | undefined, waiting: ReadonlyMap<string, PageCallRow> = pending, waitingDropped: number = pendingDropped): PageCallReport {
@@ -213,7 +246,8 @@ export function createPageCallCounter(deps: PageCallCounterDeps): PageCallCounte
     const totals = emptyTotals()
     for (const r of list) totals[r.kind] += r.count
     const since = disk?.since ?? [...waiting.values()].map(r => r.first).sort()[0] ?? new Date(now()).toISOString()
-    return { version: 1, since, rows: list, dropped, totals, ...(setAside !== undefined ? { setAside } : {}) }
+    const aside = setAside ?? disk?.setAside
+    return { version: 1, since, rows: list, dropped, totals, ...(aside !== undefined ? { setAside: aside } : {}) }
   }
 
   function flush(): Promise<void> {
