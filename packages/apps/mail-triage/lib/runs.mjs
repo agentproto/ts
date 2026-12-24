@@ -127,6 +127,15 @@ function indexEntry(run) {
     families: families.map((f) => f.id),
     truncated: truncatedFlag(families),
     counters: runCounters(run),
+    // Per family: what was filed, left in the inbox and held by the guard. A missing count stays null.
+    by_family: families.map((f) => ({
+      id: f.id,
+      filed: isCount(f.filed) ? f.filed : null,
+      remaining: isCount(f.remaining) ? f.remaining : null,
+      held_by_guard: isCount(f.held_by_guard) ? f.held_by_guard : null,
+      truncated: typeof f.truncated === "boolean" ? f.truncated : null,
+    })),
+    undone_at: run.undone_at ?? null,
   }
 }
 
@@ -273,6 +282,34 @@ export async function recordRun(dir, id, report, { now = Date.now() } = {}) {
       items: done.waiting.map((w) => ({ ...w, run_id: done.id })),
     })
   }
+  return done
+}
+
+/* ------------------------------------------------------------------ undo */
+
+/**
+ * Notes that a pass was undone in the mailbox: the pass file and the index get
+ * `status: "undone"`, `undone_at` and the per family restored counts. Nothing
+ * is erased: the families and their filed mails stay as they were reported.
+ * `families` is `[{ id, restored }]`; every id must be a family of the pass.
+ */
+export async function recordUndo(dir, id, families, { now = Date.now() } = {}) {
+  if (!Array.isArray(families) || families.length === 0) fail("families must be a non-empty list")
+  const run = await readRun(dir, id)
+  if (!run) fail(`no pass '${id}'`)
+  if (run.status === "undone") fail(`pass '${id}' is already undone`)
+  if (run.status !== "succeeded") fail(`pass '${id}' has no successful report to undo`)
+  const known = new Set((run.families ?? []).map((f) => f.id))
+  const restored = families.map((f, i) => {
+    if (!isRecord(f) || !isText(f.id)) fail(`families[${i}].id is required`)
+    if (!known.has(f.id.trim())) fail(`families[${i}] '${f.id}' is not a family of this pass`)
+    if (!isAbsent(f.restored) && !isCount(f.restored)) fail(`families[${i}].restored must be a non-negative integer or null`)
+    return { id: f.id.trim(), restored: f.restored ?? null }
+  })
+  if (new Set(restored.map((f) => f.id)).size !== restored.length) fail("families lists an id twice")
+  const done = { ...run, status: "undone", undone_at: new Date(now).toISOString(), undone_families: restored }
+  await writeJson(runPath(dir, id), done)
+  await upsertIndex(dir, done)
   return done
 }
 

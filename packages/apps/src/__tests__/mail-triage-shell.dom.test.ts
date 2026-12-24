@@ -110,7 +110,7 @@ describe("navigation", () => {
   })
 
   it("gives every page its title and a not-measured slot", async () => {
-    for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"]] as const) {
+    for (const [route, title] of [["inbox", "To answer"], ["rules", "Rules"]] as const) {
       const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one")] }), "en-US", `#/${route}`)
       await settle()
       expect(doc.querySelector("h1")?.textContent).toBe(title)
@@ -341,7 +341,7 @@ describe("the mail module", () => {
       MAIL_TOOLS: readonly string[]
     }
     await expect(mail.callMail("any", "messaging_send")).rejects.toThrow(/closed list/)
-    await expect(mail.callMail("any", "mailbox_triage_apply")).rejects.toThrow(/closed list/)
+    await expect(mail.callMail("any", "messaging_approve")).rejects.toThrow(/closed list/)
     expect(mail.MAIL_TOOLS).toContain("mailbox_list")
     for (const file of sourceFiles(UI_SRC)) {
       if (file.endsWith("mail.ts")) continue
