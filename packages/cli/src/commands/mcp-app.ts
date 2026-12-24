@@ -55,6 +55,7 @@ import { loadConfig } from "@agentproto/runtime/config"
 import { findInstalledAppDir, readDeclaredExposedTools, readDeclaredUITools } from "../app-serve.js"
 import { runMcpAppHttp } from "./mcp-app-http.js"
 import { ensureDaemon } from "./ensure-daemon.js"
+import { sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
 
 const USAGE = `agentproto mcp-app <appId> — stdio MCP server scoped to one installed app
 
@@ -282,7 +283,9 @@ export async function callScopedTool(
   const self = env.AGENTPROTO_SESSION_ID?.trim()
   if (self) headers["x-agentproto-caller-session-id"] = self
   // No operator proof here on purpose: this stdio server runs inside the session that mounted the app and
-  // speaks for that session (it forwards AGENTPROTO_SESSION_ID), never for the operator.
+  // speaks for that session (it forwards AGENTPROTO_SESSION_ID), never for the operator. It proves that
+  // session with its token when it has one.
+  Object.assign(headers, sessionTokenHeaders({ url, headers, env }))
   const post = (): Promise<Response> =>
     fetch(url, { method: "POST", headers, body: JSON.stringify({ tool, args }) })
   let response: Response

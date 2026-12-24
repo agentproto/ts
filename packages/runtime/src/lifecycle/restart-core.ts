@@ -96,7 +96,6 @@ import {
   stampDaemonCallerSessionId,
   stripSessionTokenHeaders,
   uploadBoxLoginCopy,
-  withSessionToken,
 } from "../spawn/session-spawn.js"
 import {
   formatPlacementAttempts,
@@ -109,6 +108,7 @@ import { sessionTokenModeOf } from "../config/identity-defaults.js"
 import { preCompactCommandFor } from "../config/native-hooks-defaults.js"
 import { permissionAllowFor } from "../permissions/permission-grants.js"
 import { revokeSessionTokens } from "../sessions/credentials.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "../orchestration/parent-relay.js"
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "../sandbox/session-holder.js"
@@ -1490,7 +1490,7 @@ async function restartAgentSessionOnce(
     }
     // A session token is never carried forward (nor accepted from an
     // override): the descriptor copy stays token-free, and the adapter copy
-    // gets a FRESH token below (`withSessionToken`).
+    // gets a FRESH token below (`deliverSessionToken`).
     const stripped = stripSessionTokenHeaders(stripOwnCallerStamp(baseMcpServers, prev.id))
     return stampDaemonCallerSessionId(stripped, {
       daemonMcpUrl: opts.daemonMcpUrl,
@@ -1621,16 +1621,12 @@ async function restartAgentSessionOnce(
         }`,
       )
     }
-    // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id,
-    // on the adapter's copy only; `restartMcpServers` (the descriptor copy)
-    // stays token-free. Mode read now: it applies to sessions spawned after
-    // a config change, restarts included.
+    // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id, on the adapter's copy and in the
+    // token file only; `restartMcpServers` (the descriptor copy) stays token-free. Mode read now, so a config change applies.
     const restartDefaults = opts.loadDefaultsConfig ? await opts.loadDefaultsConfig() : (await loadConfig()).defaults
-    const adapterMcpServers = withSessionToken(restartMcpServers, {
-      mode: sessionTokenModeOf(restartDefaults),
-      adapter: adapterSlug,
-      daemonMcpUrl: opts.daemonMcpUrl,
-      sessionId: restartedSessionId,
+    const { mcpServers: adapterMcpServers, env: tokenEnv } = deliverSessionToken(restartMcpServers, {
+      mode: sessionTokenModeOf(restartDefaults), adapter: adapterSlug, daemonMcpUrl: opts.daemonMcpUrl,
+      sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
     })
     const restartPreCompactCommand = preCompactCommandFor(restartDefaults, { adapter: adapterSlug })
     const restartPermissionAllow = permissionAllowFor(restartDefaults, { adapter: adapterSlug, label: prev.label })
@@ -1693,6 +1689,7 @@ async function restartAgentSessionOnce(
         ...(prev.meta?.[APP_DATA_DIR_META_KEY]
           ? { [APP_DATA_DIR_ENV]: prev.meta[APP_DATA_DIR_META_KEY] }
           : {}),
+        ...tokenEnv, // last, with the identity vars
       }),
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)

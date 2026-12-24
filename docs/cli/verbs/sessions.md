@@ -462,6 +462,7 @@ added only for agent-CLI children that resolved a `parentSessionId`:
 |---|---|
 | `AGENTPROTO_SESSION_ID` | The spawned session's own id (`sess_…`) — the same id `session_list`/`agent_sessions_list` show for it. |
 | `AGENTPROTO_WORKSPACE_SLUG` | The workspace slug the session resolved to (`"default"` when none). |
+| `AGENTPROTO_SESSION_TOKEN_FILE` | Path of an owner-only file holding the session's identity token, its id and the daemon port. Present on claude-code and hermes sessions when `defaults.identity.sessionTokens` is not `"off"`. The CLI reads it to prove the session to the daemon; the token itself is never in the environment. |
 | `AGENTPROTO_PARENT_SESSION_ID` | The id of the session that spawned this one. Present only for nested agent-CLI children; lets a child report back via the `message_parent` MCP tool without a registry round-trip (see [Messages between sessions](#messages-between-sessions)). |
 
 A hook, script, or tool a session shells out to can read these to report
