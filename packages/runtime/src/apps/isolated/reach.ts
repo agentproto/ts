@@ -1,0 +1,201 @@
+/**
+ * The other doors of an app served on its own origin: the MCP tools that take an app id and the routes that reach an app outside
+ * `/apps/` (`http/edge.ts` judges the routes under `/apps/`).
+ *
+ * One context, one function. The HTTP server records where a request came from (`runWithReach`, next to the caller proof); the tool
+ * wrapper (`operator-proof/reserved-acts.ts`) and the A2A route call `isolatedAppRefusal` at the point where the target app is named,
+ * before anything is created, detached or started. A job keeps the decision taken when it started.
+ *
+ * Rule, for an app that is served on its own origin:
+ *  1. a browser `Origin` is present: only the app's own origin passes, whatever the proof (a page never speaks for an operator or a
+ *     session);
+ *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not);
+ *  3. no request at all (an internal call): only the app itself, as the owner of the run the call belongs to;
+ *  4. a step of a run never inherits the request that started it.
+ * One refusal, with one stable code.
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks"
+import type { IncomingMessage } from "node:http"
+import { resolve as resolvePath } from "node:path"
+
+import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
+import { appUiToolId } from "../ui-apps.js"
+import { expandAppDataPlanPath } from "../data-plan.js"
+import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
+import { alsoOutsideProof, currentCallerProof } from "../../operator-proof/context.js"
+import { currentRunApp, currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
+
+interface Reach {
+  /** The browser `Origin` of the request, when it carried one. */
+  readonly origin: string | undefined
+  /** The port the request arrived on. */
+  readonly port: number | undefined
+}
+
+const storage = new AsyncLocalStorage<Reach>()
+// What outlives the request that asked for it (`outsideProof`) leaves the request's reach at the same place.
+alsoOutsideProof(fn => storage.exit(fn))
+
+/** Run `fn` as everything one HTTP request goes on to do. */
+export function runWithReach<T>(req: IncomingMessage, fn: () => T): T {
+  const o = req.headers.origin
+  return storage.run({ origin: typeof o === "string" && o !== "" ? o : undefined, port: req.socket?.localPort }, fn)
+}
+
+/** True inside what an HTTP request goes on to do; false for a timer or a boot-time job. */
+export const inRequest = (): boolean => storage.getStore() !== undefined
+
+let installed: IsolationInput | undefined
+/** Whether any app is served on its own origin (or the setting is unreadable, which closes every app). */
+export const anyIsolated = (): boolean => isolatedIdsOf(installed).length > 0 || isolationInvalid(installed)
+/** Whether this app is served on its own origin under the setting the daemon booted with. */
+export const isIsolatedApp = (appId: string): boolean => isolatedTargetOf(installed, appId) !== undefined
+/** The daemon's reading of `apps.isolated`, set once at boot. Returns a function that puts back what was there. */
+export function installIsolation(input: IsolationInput | undefined): () => void {
+  const before = installed
+  installed = input
+  return () => { installed = before }
+}
+
+export const APP_ISOLATED_CODE = "app_isolated"
+export interface DoorRefusal { code: typeof APP_ISOLATED_CODE; message: string }
+const refusal = (): DoorRefusal => ({ code: APP_ISOLATED_CODE, message: "this app is served on its own address; open it there" })
+
+/** Undefined when `appId` may be reached from here, the refusal when it may not. `always` refuses even a proven operator (`app_tunnel`). */
+export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repair?: boolean } = {}): DoorRefusal | undefined {
+  const input = installed
+  const target = isolatedTargetOf(input, appId)
+  if (target === undefined) return undefined
+  if (opts.always === true) return refusal()
+  // A setting that could not be read closes every app to every caller, except the verbs that let the operator put it right.
+  if ("invalid" in target) return opts.repair === true && storage.getStore()?.origin === undefined && currentCallerProof()?.kind === "operator" ? undefined : refusal()
+  // A step of a run answers for the run, never for the request that started it.
+  const inStep = currentRunLaunchers() !== undefined || currentRunApp() !== undefined
+  const run = currentRunApp()
+  if (inStep) return run !== undefined && canonicalOf(input, run) === canonicalOf(input, appId) ? undefined : refusal()
+  const reach = storage.getStore()
+  if (reach === undefined) return refusal()
+  if (reach.origin !== undefined) return reach.port !== undefined && reach.origin === ownOrigin(target.listed, reach.port) ? undefined : refusal()
+  const kind = currentCallerProof()?.kind
+  return kind === "operator" || kind === "session" ? undefined : refusal()
+}
+
+/**
+ * May a package that carries this id be installed (or reinstalled) from here? Judged once the manifest is read and before anything is
+ * written, by `performInstall`, the one function every install goes through.
+ *  - a panel that must be served on its own origin is never taken by an installed app, not even by the operator;
+ *  - an app served on its own origin is replaced by a proven operator with no `Origin` only; with no request at all (a repair at boot),
+ *    only from the folder it is already installed from.
+ */
+export function installRefusal(appId: string, dir: string, installedDir: string | undefined): string | undefined {
+  const input = installed
+  if (isRequiredPanel(input, appId)) return `${APP_ISOLATED_CODE}: this id belongs to a panel served on its own address; an installed app cannot take it`
+  const target = isolatedTargetOf(input, appId)
+  if (target === undefined) return undefined
+  const reach = storage.getStore()
+  const ok = reach === undefined
+    ? installedDir !== undefined && installedDir === dir
+    : reach.origin === undefined && currentCallerProof()?.kind === "operator"
+  return ok ? undefined : `${APP_ISOLATED_CODE}: this app is served on its own address; it is installed or updated by an operator, not from a page`
+}
+
+/** Where a tool takes its app from, or why it needs none. Every tool that takes an app id is here (a test walks the real list). */
+export type Door =
+  | { readonly apps: (args: Record<string, unknown>) => readonly string[]; readonly always?: boolean; readonly unknownFromPage?: boolean; readonly repair?: boolean }
+  | { readonly public: string }
+
+const str = (v: unknown): string[] => (typeof v === "string" && v !== "" ? [v] : [])
+const appId = (a: Record<string, unknown>): string[] => str(a.appId)
+const fromRun = (a: Record<string, unknown>): string[] => { const id = appOfRunIn(installed, String(a.appRunId ?? "")); return id === undefined ? [] : [id] }
+const fromDir = (a: Record<string, unknown>): string[] => (typeof a.dir === "string" ? [...appsOfDirIn(installed, a.dir)] : [])
+const fromPurge = (a: Record<string, unknown>): string[] => {
+  try {
+    const raw = String(a.path ?? "")
+    const target = resolvePath(raw.startsWith("~") ? expandAppDataPlanPath(raw) : raw)
+    const marker = appMarkerFileExists(target) ? readAppDataMarkerAt(target) : undefined
+    return marker === undefined ? [] : [marker.appId]
+  } catch { return [] }
+}
+let runApp: ((runId: string) => string | undefined) | undefined
+/** How a workflow run names the app it belongs to; set once at boot by the daemon, which owns the runner. */
+export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): void { runApp = fn }
+const fromWorkflowRun = (a: Record<string, unknown>): string[] => { const id = runApp?.(String(a.runId ?? "")); return id === undefined ? [] : [id] }
+// A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
+const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
+const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
+const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
+const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
+
+export const APP_DOORS: Readonly<Record<string, Door>> = {
+  app_tool_call: { apps: appId },
+  app_call: { apps: a => [...appId(a), ...str(a.callerAppId)] },
+  app_data_list: { apps: appId }, app_data_read: { apps: appId }, app_data_write: { apps: appId },
+  app_data_migrate: { apps: appId }, app_data_relocate: { apps: appId },
+  // The retired folder belongs to the app its marker names. A folder with none, or one that is not readable, is refused to a page while any app is isolated.
+  app_data_purge: { apps: fromPurge, unknownFromPage: true },
+  app_external_list: { apps: appId }, app_external_read: { apps: appId },
+  app_link_mint: { apps: appId },
+  app_apply: { apps: appId }, app_unapply: { apps: appId, repair: true }, app_uninstall: { apps: appId, repair: true }, app_resync: { apps: appId },
+  app_run: { apps: appId }, app_status: { apps: fromRun }, app_stop: { apps: fromRun, repair: true },
+  app_state_get: { apps: appId }, app_state_list: { apps: appId }, app_state_append: { apps: appId },
+  app_artifact_get: { apps: appId }, app_skill_get: { apps: appId },
+  app_updates: { apps: appId }, approval_request: { apps: appId },
+  device_offer: { apps: a => (Array.isArray(a.apps) ? a.apps.flatMap(str) : []) },
+  app_tunnel: { apps: fromDir, always: true },
+  workflow_start: { apps: fromWorkflowStart }, workflow_run_file: { apps: fromWorkflowFile },
+  workflow_status: { apps: fromWorkflowRun }, workflow_artifact_get: { apps: fromWorkflowRun }, workflow_publish: { apps: fromWorkflowRun },
+  workflow_cancel: { apps: fromWorkflowRun }, workflow_retry: { apps: fromWorkflowRun }, workflow_escalation_resolve: { apps: fromWorkflowRun },
+  workflow_list: { public: "lists runs; those of an app served on its own origin are left out for a caller that may not reach it (hideIsolatedRuns)" },
+  cron_create: { public: SCHEDULE }, cron_update: { public: SCHEDULE }, cron_delete: { public: SCHEDULE }, cron_get: { public: SCHEDULE }, cron_list: { public: SCHEDULE }, cron_run: { public: SCHEDULE }, cron_runs: { public: SCHEDULE },
+  routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { public: SCHEDULE }, routine_trigger: { public: SCHEDULE },
+  app_install: { public: "installs from a source and names no installed app; reserved to the operator" },
+  app_catalog: { public: READ }, app_list: { public: READ }, app_list_applied: { public: READ },
+  app_session_events: { public: "reads a session of the daemon, not an app" },
+  app_session_tree: { public: "reads sessions of the daemon, not an app" },
+  mcp_app_tool_call: { public: "calls a server a session mounted, not an app of this daemon" },
+  mcp_app_ui_index: { public: "lists the screens of a server a session mounted, not an app of this daemon" },
+  mcp_app_ui_read: { public: "reads a screen of a server a session mounted, not an app of this daemon" },
+  mcp_imported_list: { public: "lists imported MCP servers, not apps" }, mcp_imported_remove: { public: "removes an imported MCP server, not an app" },
+  mcp_imported_status: { public: "reads the state of imported MCP servers, not apps" }, mcp_imported_tool_list: { public: "lists the tools of an imported MCP server, not of an app" },
+  mcp_imported_call: { public: "calls an imported MCP server; anything it calls back is a request of its own, judged where it arrives" },
+  created_tool_call: { public: "runs a tool the operator created; anything it calls back is a request of its own, judged where it arrives" },
+  desktop_conversation_ask: { public: "`app` names a desktop chat client, not an installed app" },
+  desktop_conversation_create: { public: "`app` names a desktop chat client, not an installed app" },
+  desktop_conversation_list: { public: "`app` names a desktop chat client, not an installed app" },
+  desktop_conversation_read: { public: "`app` names a desktop chat client, not an installed app" },
+  agent_start: { public: "`appServe` is a spawn option of the session, not an app id to reach" },
+}
+
+/**
+ * The screen of an app (`app_ui_<slug>`, and the `ui://app_ui_<slug>/view` resource): the shell can carry an embed token, and a page
+ * that opens and then fails on every call is worse than a clear refusal. Judged on every isolated app whose tool id this is.
+ */
+export function isolatedPanelRefusal(toolId: string): DoorRefusal | undefined {
+  if (!toolId.startsWith("app_ui_")) return undefined
+  for (const id of isolatedIdsOf(installed)) {
+    if (appUiToolId(id) === toolId) { const r = isolatedAppRefusal(id); if (r) return r }
+  }
+  return isolationInvalid(installed) ? isolatedAppRefusal("") ?? refusal() : undefined
+}
+
+/** The refusal for one tool call, or undefined. Tools not in the table are not doors. */
+export function appDoorRefusal(tool: string, args: unknown): DoorRefusal | undefined {
+  const panel = isolatedPanelRefusal(tool)
+  if (panel) return panel
+  const door = APP_DOORS[tool]
+  if (door === undefined || "public" in door) return undefined
+  const a = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
+  const ids = door.apps(a)
+  if (ids.length === 0 && door.unknownFromPage === true && storage.getStore()?.origin !== undefined && (isolatedIdsOf(installed).length > 0 || isolationInvalid(installed))) return refusal()
+  for (const id of ids) {
+    const r = isolatedAppRefusal(id, { ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
+    if (r) return r
+  }
+  return undefined
+}
+
+/** The runs a caller may see: those of an app served on its own origin are left out for a caller that may not reach it. */
+export function hideIsolatedRuns<T extends { appId?: string }>(runs: readonly T[]): T[] {
+  return runs.filter(r => r.appId === undefined || isolatedAppRefusal(r.appId) === undefined)
+}

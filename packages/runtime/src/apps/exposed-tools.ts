@@ -14,6 +14,7 @@
  * URI stays unknown, and `resources/list` only shows the allowlisted ones.
  */
 
+import { isolatedAppRefusal } from "./isolated/reach.js"
 import { appTarget } from "../permissions/target-id.js"
 import { rememberExposedTarget } from "../tool-jobs/exposed-targets.js"
 import { z, type ZodRawShape } from "zod"
@@ -93,6 +94,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
 }
 
+/** An app served on its own origin is reached from its own address only: the owner is judged where the tool is registered, before the call is made. */
+function isolatedToolResult(appId: string): { isError: true; content: { type: "text"; text: string }[] } | undefined {
+  const door = isolatedAppRefusal(appId)
+  return door ? { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] } : undefined
+}
+
 /** Returns the names it tried to register (a surrounding allow/deny wrapper may still drop one). */
 export async function registerExposedAppTools(
   server: McpServer,
@@ -131,7 +138,7 @@ export async function registerExposedAppTools(
           ...(meta ? { _meta: meta } : {}),
         },
         async (input: Record<string, unknown>, extra) =>
-          performExposedToolCall(
+          isolatedToolResult(appId) ?? performExposedToolCall(
             opts.appRegistry,
             {
               appId,
@@ -182,6 +189,8 @@ function registerExposedAppResources(
     for (const uri of uris) {
       try {
         server.registerResource(uri, uri, { description: `${app.appId} view, relayed from its imported MCP server.` }, async () => {
+          const door = isolatedAppRefusal(String(app.appId))
+          if (door) throw new Error(`${door.code}: ${door.message}`)
           let lastError: unknown
           for (const alias of aliases) {
             try {

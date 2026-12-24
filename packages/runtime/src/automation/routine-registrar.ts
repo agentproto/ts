@@ -235,6 +235,15 @@ export interface RoutineRegistrar {
   list(): RoutineListEntry[]
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
+  /** False until the first pass has finished: until then `appOfJob` may not know a job the disk still holds. */
+  settled(): boolean
+  /** The app whose routine this job was made for, by job id (it outlives a rename or an edit of the job): what its history may show is the app's. */
+  appOfJob(jobId: string): string | undefined
+  /**
+   * The installed app a job may act for: only the very job this registrar made for an app's routine (its id, not its label), and only while
+   * its action is, field for field, what the routine's definition builds now. Anything else (an edited action, a renamed job) has no identity.
+   */
+  actingApp(job: { id: string; label?: string; schedule: string; timezone?: string; action: CronAction }): string | undefined
 }
 
 function scanRoutineFiles(routinesDir: string): Array<{ id: string; file: string }> {
@@ -290,6 +299,10 @@ export function createRoutineRegistrar(opts: {
 
   const warnedEventApp = new Set<string>()
   let lastParsed: ParsedRoutine[] = []
+  /** routine id → the id of the job this registrar made or confirmed for it on its last pass. */
+  const jobOfRoutine = new Map<string, string>()
+  const appOfJobId = new Map<string, string>()
+  let passed = false
   let lastEventBindings: ResolvedEventBinding[] = []
   // Ids that had a job at the previous pass, and who owns each — durable when a statePath is set.
   const loaded = opts.statePath ? loadReconcilerState(opts.statePath) : { registered: new Set<string>(), owners: new Map<string, string>() }
@@ -508,9 +521,12 @@ export function createRoutineRegistrar(opts: {
           if (existingSignature === signature) {
             // Unchanged — leave it alone.
             registered.push(id)
+            jobOfRoutine.set(id, existing.id)
+            if (entry.app) appOfJobId.set(existing.id, entry.app.appId)
             continue
           }
           cronScheduler.delete(existing.id)
+          jobOfRoutine.delete(id)
           removed.push(existing.id)
         } else if (knownRegistered.has(id)) {
           // Declared last pass, no live job now: it vanished (lost file, manual
@@ -520,7 +536,7 @@ export function createRoutineRegistrar(opts: {
         }
 
         try {
-          await cronScheduler.create({
+          const made = await cronScheduler.create({
             label: `${JOB_LABEL_PREFIX}${id}`,
             schedule: schedule.cron,
             ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
@@ -528,6 +544,8 @@ export function createRoutineRegistrar(opts: {
             action,
             createdBy: { kind: "system" },
           })
+          jobOfRoutine.set(id, made.id)
+          if (entry.app) appOfJobId.set(made.id, entry.app.appId)
         } catch (err) {
           errors.push({
             file,
@@ -598,6 +616,7 @@ export function createRoutineRegistrar(opts: {
           )
         }
       }
+      passed = true
       return result
     }),
 
@@ -644,6 +663,28 @@ export function createRoutineRegistrar(opts: {
 
     eventBindings() {
       return lastEventBindings.slice()
+    },
+
+    settled() {
+      return passed
+    },
+
+    appOfJob(jobId) {
+      return appOfJobId.get(jobId)
+    },
+
+    actingApp(job) {
+      if (!job.label?.startsWith(JOB_LABEL_PREFIX)) return undefined
+      const id = job.label.slice(JOB_LABEL_PREFIX.length)
+      if (jobOfRoutine.get(id) !== job.id) return undefined
+      const found = lastParsed.find(p => p.frontmatter.id === id)
+      if (!found?.app) return undefined
+      try {
+        const call = routineTargetToToolCall(found.frontmatter.target, id, targetOptions(found))
+        const schedule: ScheduleCronShape = { kind: "cron", cron: job.schedule, ...(job.timezone ? { timezone: job.timezone } : {}) }
+        const built: CronAction = { kind: "tool", tool: call.tool, inputs: call.inputs }
+        return actionSignature(schedule, job.action) === actionSignature(schedule, built) ? found.app.appId : undefined
+      } catch { return undefined }
     },
   }
 }

@@ -2,7 +2,7 @@
  * The operator's setting `apps.isolated`: the apps served on an origin of their own. Hand-edited, applied on restart.
  * Read strictly: a setting that is present and wrong never reads as "no app isolated". The daemon starts anyway, and the pages and tool routes
  * of every app answer 503 naming the setting until it is fixed (`http/edge.ts`).
- * The setting covers the HTTP routes under `/apps/`; the MCP tools that reach an app are not changed by it.
+ * The setting covers the HTTP routes under `/apps/` (`http/edge.ts`), the MCP tools that take an app id and the A2A task route (`reach.ts`).
  */
 
 import { createHash } from "node:crypto"

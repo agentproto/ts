@@ -12,12 +12,16 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { labelOfApp, readIsolationSetting } from "../apps/isolated/settings.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { mintSessionToken, clearSessionCredentials } from "../sessions/credentials.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
+import { installIsolation, installRunApps } from "../apps/isolated/reach.js"
+import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from "../http/edge.js"
 const isolatedInput = (reg: { getApp(id: string): unknown }, i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
 import type { ConversationStore } from "../conversations/conversations.js"
@@ -49,6 +53,9 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+let approvals: ApprovalsEngine | undefined
+let fakeRunner: Record<string, unknown> | undefined
+let dispatchOverride: ((tool: string, args: Record<string, unknown>) => Promise<unknown>) | undefined
 interface Answer { status: number; headers: Record<string, string | string[] | undefined>; body: string }
 interface Rig { port: number; usual: string; label: (id: string) => string; own: (id: string) => string; call: (path: string, init?: Init) => Promise<Answer>; upgrade: (host: string, path: string) => Promise<string>; upgradeBody: (host: string, path: string) => Promise<string> }
 interface Init { method?: string; host?: string; headers?: Record<string, string>; body?: string }
@@ -56,7 +63,7 @@ interface Init { method?: string; host?: string; headers?: Record<string, string
 async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Rig) => Promise<T>, installed: string[] = [RULES, OTHER]): Promise<T> {
   await writeFile(join(dir, "ui.html"), "<!doctype html><html><head></head><body>page</body></html>")
   const appRegistry = createAppRegistry()
-  for (const appId of installed) appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: [] } })
+  for (const appId of installed) appRegistry.upsertApp({ appId, dir, agents: [], workflows: appId === RULES ? [{ id: "wf-rules" }] as never : [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_tool_call", "app_call", "app_data_read", "bureau_screenshot", "workflow_start"] } })
   const registry = createSessionsRegistry({ persist: false, spawnPty: () => ({ pid: 1, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }) })
   const port = await freePort()
   const http = await startHttpServer({
@@ -65,10 +72,15 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
     conversations, events: createRuntimeEvents(), heartbeat, meta: { workspace: process.cwd(), registered: [] }, sessions: registry,
     resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
     appRegistry, appLinkKeyPath: join(dir, "key"),
-    appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async () => ({ content: [] }), dispatchTool: async (tool, args) => ({ tool, args }) },
+    appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async () => ({ content: [] }), dispatchTool: async (tool, args) => (dispatchOverride ? dispatchOverride(tool, args) : { tool, args }) },
     ...(isolation ? { appIsolation: isolatedInput(appRegistry, isolation) } : {}),
+    ...(approvals ? { approvals } : {}),
+    ...(fakeRunner ? { workflowRunner: fakeRunner as never } : {}),
   } satisfies RuntimeHttpServerOptions)
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
+  const uninstallIso = installIsolation(isolation ? isolatedInput(appRegistry, isolation) : undefined)
+  installRunApps(fakeRunner ? (runId: string) => (fakeRunner!.status as (r: string) => { appId?: string } | undefined)(runId)?.appId : undefined)
+  const uninstall = () => { uninstallIso(); installRunApps(undefined) }
   try {
     return await fn({
       port, usual: `127.0.0.1:${port}`, label, own: id => `http://${label(id)}`,
@@ -100,6 +112,7 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
       }),
     })
   } finally {
+    uninstall()
     await http.stop()
     registry.shutdown()
   }
@@ -424,5 +437,203 @@ describe("review 3890: a WebSocket to the host of an app has its own refusal", (
       expect(await rig.upgradeBody(rig.label(RULES), "/sessions/x/pty")).toMatch(/forbidden_isolated_route/)
       expect(await rig.upgradeBody("abc123.sandbox.localhost:" + rig.port, "/sessions/x/pty")).toMatch(/forbidden_sandbox_origin/)
     })
+  })
+})
+
+describe("other doors: an app served on its own origin is not reached through /d/ or A2A", () => {
+  it("`/d/<fingerprint>/apps/<isolated app>/…` is never served: page, tool route and external blob", async () => {
+    await withServer(isolated, async rig => {
+      for (const path of [`/d/abc${ui(RULES)}`, `/d/abc${tool(RULES)}`, `/d/abc/apps/${enc(RULES)}/external-blob`, `/d/abc/x${ui(RULES)}`]) {
+        for (const init of [{} as Init, post as Init, { ...post, headers: { origin: "http://evil.example" } } as Init]) {
+          const a = await rig.call(path, init)
+          expect([200, 302], `${path} ${JSON.stringify(init.headers ?? {})}`).not.toContain(a.status)
+        }
+      }
+      expect((await rig.call(`/d/abc${ui(OTHER)}`)).status).not.toBe(403)
+    })
+  })
+  it("an A2A task for it is refused from a page, and from nowhere without a proof; its card stays readable", async () => {
+    await withServer(isolated, async rig => {
+      const rpc = { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }) }
+      for (const headers of [{ origin: "http://evil.example" }, { origin: rig.own(OTHER) }, {}] as Array<Record<string, string>>) {
+        const a = await rig.call(`/a2a/apps/${enc(RULES)}`, { ...rpc, headers })
+        expect(a.status, JSON.stringify(headers)).toBe(403)
+      }
+      const card = await rig.call(`/a2a/apps/${enc(RULES)}/.well-known/agent-card.json`)
+      expect(card.status).not.toBe(403)
+    })
+  })
+})
+
+describe("other doors: the remaining routes under /apps/ of an app served on its own origin", () => {
+  it("apply, operator-session, and an unknown route are refused on the usual host for every method, and on its own host", async () => {
+    await withServer(isolated, async rig => {
+      for (const route of ["apply", "operator-session", "state", "whatever/else"]) {
+        for (const method of ["GET", "POST", "DELETE"]) {
+          for (const host of [undefined, rig.label(RULES)]) {
+            const a = await rig.call(`/apps/${enc(RULES)}/${route}`, { method, ...(host ? { host } : {}), headers: method === "GET" ? {} : { "content-type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) })
+            expect(a.status, `${method} ${route} ${host ?? "usual"}`).toBe(403)
+            expect(a.body).toMatch(/forbidden_isolated_route/)
+          }
+        }
+      }
+    })
+  })
+  it("a signed link of the app on the usual host, even one that came through a proxy, serves nothing", async () => {
+    await withServer(isolated, async rig => {
+      for (const headers of [{ "x-forwarded-for": "203.0.113.5" }, { forwarded: "for=203.0.113.5" }] as Array<Record<string, string>>) {
+        const a = await rig.call(`${ui(RULES)}?link=abc`, { headers })
+        expect(a.status, JSON.stringify(headers)).toBe(403)
+        const b = await rig.call(`/apps/${enc(RULES)}/link-auth`, { ...post, headers })
+        expect(b.status).toBe(403)
+      }
+    })
+  })
+})
+
+describe("other doors: a tool named through the route of another app reaches the same wrapper, and is refused before it has any effect", () => {
+  it("app_tool_call, app_call, app_data_read, an exposed tool of the isolated app and workflow_start", async () => {
+    const effects: string[] = []
+    const handlers = new Map<string, (a: unknown, extra: unknown) => unknown>()
+    const wrapped = withReservedActCounting({ tool: (name: string, _d: string, h: (a: unknown, e: unknown) => unknown) => { handlers.set(name, h) } } as never) as unknown as { tool: (n: string, d: string, h: (a: unknown, e: unknown) => unknown) => void }
+    for (const name of ["app_tool_call", "app_call", "app_data_read", "bureau_screenshot", "workflow_start"]) wrapped.tool(name, "d", async () => { effects.push(name); return { content: [{ type: "text", text: "done" }] } })
+    dispatchOverride = async (tool, args) => handlers.get(tool)!(args, {})
+    try {
+      await withServer(isolated, async rig => {
+        const args: Record<string, Record<string, unknown>> = {
+          app_tool_call: { appId: RULES, tool: "x" }, app_call: { appId: RULES, tool: "x" }, app_data_read: { appId: RULES, path: "x" },
+          workflow_start: { appId: RULES, workflowId: "w", stages: [{ steps: [{ id: "s" }] }] },
+        }
+        for (const tool of Object.keys(args)) {
+          const a = await rig.call(tool_(OTHER), { method: "POST", body: JSON.stringify({ tool, args: args[tool] }), headers: { origin: `http://127.0.0.1:${rig.port}` } })
+          // The meta-call of one app's route that names another app is turned down by the route itself, before the wrapper.
+          if (tool === "app_tool_call") expect([400, 403], tool).toContain(a.status)
+          else expect(a.body, `${tool}: ${a.status}`).toMatch(/app_isolated|may only address its own|not in the app|allowlist|isError|error/i)
+          expect(a.body, tool).not.toMatch(/\bdone\b/)
+        }
+        for (const inner of ["app_data_read", "app_call", "workflow_start"]) {
+          const a = await rig.call(tool_(OTHER), { method: "POST", body: JSON.stringify({ tool: "app_tool_call", args: { appId: OTHER, tool: inner, args: args[inner] ?? {} } }), headers: { origin: `http://127.0.0.1:${rig.port}` } })
+          expect(a.body, `grouped ${inner}: ${a.status}`).not.toMatch(/\bdone\b/)
+        }
+        expect(effects).toEqual([])
+        // Not isolated: the same calls on another app reach the tool.
+        const ok = await rig.call(tool_(OTHER), { method: "POST", body: JSON.stringify({ tool: "app_data_read", args: { appId: OTHER, path: "x" } }), headers: { origin: `http://127.0.0.1:${rig.port}` } })
+        expect(ok.body).not.toMatch(/app_isolated/)
+      })
+    } finally { dispatchOverride = undefined }
+  })
+})
+const tool_ = (id: string) => `/apps/${encodeURIComponent(id)}/tool-call`
+
+describe("the /workflows routes judge the app a run belongs to, like the tools of the same name", () => {
+  const runs: Record<string, { runId: string; appId?: string; workflowId: string; status: string }> = {
+    r1: { runId: "r1", appId: RULES, workflowId: "w", status: "running" },
+    r2: { runId: "r2", appId: OTHER, workflowId: "w", status: "running" },
+    r3: { runId: "r3", workflowId: "w", status: "running" },
+  }
+  const effects: string[] = []
+  const withRunner = async (fn: (rig: Rig) => Promise<void>): Promise<void> => {
+    effects.length = 0
+    fakeRunner = {
+      list: () => Object.values(runs), status: (id: string) => runs[id],
+      cancel: (id: string) => { effects.push(`cancel ${id}`) }, resolve: (id: string) => { effects.push(`resolve ${id}`) },
+      start: async (i: { workflowId: string }) => { effects.push(`start ${i.workflowId}`); return { runId: "new", ...i, status: "running" } },
+    }
+    try { await withServer(isolated, fn) } finally { fakeRunner = undefined }
+  }
+  const resolveBody = JSON.stringify({ stageIndex: 0, stepIndex: 0, response: "x" })
+  const startBody = JSON.stringify({ workflowId: "w", appId: RULES, stages: [{ steps: [{ id: "s" }] }] })
+  it("a page, a session, and an unproven call do not read, cancel, resolve or start for an isolated app; nothing happens", async () => {
+    await withRunner(async rig => {
+      const token = mintSessionToken("sess-a")
+      for (const headers of [{ origin: `http://127.0.0.1:${rig.port}` }, { origin: rig.own(OTHER) }, {}, { [SESSION_TOKEN_HEADER]: token, origin: `http://127.0.0.1:${rig.port}` }] as Array<Record<string, string>>) {
+        const label = JSON.stringify(headers)
+        const get = await rig.call("/workflows/r1", { headers })
+        const cancel = await rig.call("/workflows/r1/cancel", { method: "POST", body: "{}", headers })
+        const resolve = await rig.call("/workflows/r1/escalation/resolve", { method: "POST", body: resolveBody, headers })
+        if (headers.origin !== undefined) {
+          for (const a of [cancel, resolve]) { expect(a.status, label).toBe(403) }
+          // Either the browser-origin guard in front of the route, or the door: a page reads nothing.
+          expect(get.status, label).toBe(403)
+          expect(get.body, label).toMatch(/app_isolated|forbidden_origin/)
+        }
+        expect(get.body, label).not.toMatch(/"runId":"r1"/)
+      }
+      expect(effects).toEqual([])
+    })
+  })
+  it("with no request proof at all, the routes of an isolated app's run are refused (nothing read, nothing changed)", async () => {
+    await withRunner(async rig => {
+      const a = await rig.call("/workflows/r1")
+      const b = await rig.call("/workflows/r1/cancel", { method: "POST", body: "{}" })
+      for (const x of [a, b]) {
+        // Either an upstream guard turned it down, or the door did: in neither case is the run read or cancelled.
+        expect([401, 403]).toContain(x.status)
+      }
+      expect(effects).toEqual([])
+    })
+  })
+  it("a proven operator without an Origin reaches the run", async () => {
+    await withRunner(async rig => {
+      const url = `http://127.0.0.1:${rig.port}/workflows/r1/cancel`
+      const proof = operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} })
+      const a = await rig.call("/workflows/r1/cancel", { method: "POST", body: "{}", headers: proof })
+      expect(a.status, a.body).toBe(200)
+      expect(effects).toEqual(["cancel r1"])
+    })
+  })
+  it("POST /workflows judges the app that owns the workflow id, and ignores `appId` in the body", async () => {
+    await withRunner(async rig => {
+      const own = JSON.stringify({ workflowId: "wf-rules", stages: [{ steps: [{ id: "s" }] }] })
+      for (const headers of [{ origin: "http://evil.example" }, {}, { origin: `http://127.0.0.1:${rig.port}` }, { origin: rig.own(OTHER) }] as Array<Record<string, string>>) {
+        const a = await rig.call("/workflows", { method: "POST", body: own, headers })
+        expect(a.status, JSON.stringify(headers)).toBe(403)
+      }
+      // A body that names the app but whose workflow id belongs to no isolated app is not judged on `appId`: it is not forwarded either.
+      const plain = await rig.call("/workflows", { method: "POST", body: JSON.stringify({ workflowId: "plain", appId: RULES, stages: [{ steps: [{ id: "s" }] }] }) })
+      expect(plain.status).toBe(201)
+      expect(plain.body).not.toMatch(/appId/)
+      expect(effects).toEqual(["start plain"])
+    })
+  })
+  it("a run of a non-isolated app, and a run of no app, are unchanged", async () => {
+    await withRunner(async rig => {
+      const origin = { origin: "http://127.0.0.1:" + rig.port }
+      for (const id of ["r2", "r3"]) {
+        const get = await rig.call(`/workflows/${id}`, { headers: origin })
+        expect(get.body, id).not.toMatch(/app_isolated/)
+      }
+    })
+  })
+  it("GET /workflows leaves out the runs of an isolated app for a caller that may not reach it, and keeps them for an operator", async () => {
+    await withRunner(async rig => {
+      const a = await rig.call("/workflows", { headers: { origin: "http://127.0.0.1:" + rig.port } })
+      expect(a.status, a.body).toBe(200)
+      const ids = (JSON.parse(a.body).runs as Array<{ runId: string }>).map(r => r.runId)
+      expect(ids).not.toContain("r1")
+      expect(ids).toEqual(expect.arrayContaining(["r2", "r3"]))
+      const url = `http://127.0.0.1:${rig.port}/workflows`
+      const proof = operatorCredentialHeaders({ url, method: "GET", env: {} })
+      const b = await rig.call("/workflows", { headers: proof })
+      expect(b.status).toBe(200)
+      expect((JSON.parse(b.body).runs as Array<{ runId: string }>).map(r => r.runId)).toContain("r1")
+    })
+  })
+})
+
+describe("POST /approvals that names an app is judged like approval_request", () => {
+  it("a page cannot open a request in the name of an isolated app; an unnamed or non-isolated one is unchanged", async () => {
+    approvals = createApprovalsEngine({ homeDir: join(dir, "home"), sessionEvents: createSessionEventBus() })
+    try {
+      await withServer(isolated, async rig => {
+        const open = (extra: Record<string, unknown>, headers: Record<string, string>) => rig.call("/approvals", { method: "POST", body: JSON.stringify({ kind: "k", title: "t", payload: { n: 1 }, ...extra }), headers })
+        const page = { origin: `http://127.0.0.1:${rig.port}` }
+        expect((await open({ appId: RULES }, page)).status).toBe(403)
+        expect((await open({ appId: RULES }, {})).status).toBe(403)
+        expect(approvals!.list().length).toBe(0)
+        const ok = await open({ appId: OTHER }, page)
+        expect(ok.body).not.toMatch(/app_isolated/)
+      })
+    } finally { approvals!.dispose(); approvals = undefined }
   })
 })

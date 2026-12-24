@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { appDoorRefusal } from "../apps/isolated/reach.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
 import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
@@ -493,6 +494,12 @@ async function handleApprovalsRoutes(
     const forbidden = daemonOnlyFieldSupplied(body)
     if (forbidden !== undefined) {
       json(res, 400, { error: "field_not_allowed", message: `${forbidden} is written by the daemon; remove it from the request` })
+      return true
+    }
+    // A request that names an app is judged like `approval_request` (the body is read, so the caller's proof is bound to it).
+    const doorRefused = appDoorRefusal("approval_request", { appId: body.appId })
+    if (doorRefused) {
+      json(res, 403, { error: doorRefused.code, message: doorRefused.message })
       return true
     }
     const wakeIgnored = body.wake !== undefined && body.wake !== false

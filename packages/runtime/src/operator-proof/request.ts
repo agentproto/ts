@@ -21,6 +21,7 @@ import { countCallerProof, resolveRequestClaim } from "./counts.js"
 import { httpReservedActOf } from "./http-routes.js"
 import { isLoopbackDirect } from "./loopback.js"
 import { plausibleProof } from "./proof.js"
+import { runWithReach } from "../apps/isolated/reach.js"
 import { observeReservedAct } from "./reserved-acts.js"
 import { admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
 import { refuseIf } from "./decision.js"
@@ -149,7 +150,7 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     const ownChannel = route?.proven === true
     const gated = route !== undefined && !ownChannel && maybeClosed(route.act)
     const handle = proofHandle(req, gated)
-    const run = (): void => runWithProof(handle, () => handler(req, res))
+    const run = (): void => runWithProof(handle, () => runWithReach(req, () => handler(req, res)))
     if (isMcp) {
       res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
       return run()

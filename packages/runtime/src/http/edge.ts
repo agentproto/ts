@@ -17,7 +17,9 @@
  * sign a decision, and a host that is not in the table is still refused by `validateHost`.
  */
 
+import { realpathSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { basename, dirname, resolve as resolvePath, sep } from "node:path"
 
 import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 
@@ -38,12 +40,40 @@ export interface IsolationInput {
   canonical?: (id: string) => string
   /** Is this id an app of the daemon (installed or built-in)? Default: none is. */
   known?: (id: string) => boolean
+  /** The app a run belongs to (`app_status`, `app_stop`), when the registry knows the run. */
+  appOfRun?: (runId: string) => string | undefined
+  /** The installed apps that own a workflow with this id (`workflow_start`). */
+  appsOfWorkflow?: (workflowId: string) => readonly string[]
+  /** The installed apps whose folder is this one, is inside it or contains it, by real path (`app_tunnel`). */
+  appsOfDir?: (dir: string) => readonly string[]
+}
+
+/** The real path of a folder, or its resolved path when it cannot be read: a trailing `/`, a link or a relative path name the same folder. */
+function realOf(p: string): string {
+  const abs = resolvePath(p)
+  // A path that does not exist (yet) is the real path of its closest existing parent plus what follows: `/var` and `/private/var` name one folder.
+  for (let cur = abs, rest = ""; ; ) {
+    try { return realpathSync(cur) + rest } catch { /* go up */ }
+    const up = dirname(cur)
+    if (up === cur) return abs
+    rest = `${sep}${basename(cur)}${rest}`
+    cur = up
+  }
+}
+/** Two folders are related when one is the other or holds the other: a parent that is served exposes what is in it. */
+function related(a: string, b: string): boolean {
+  const x = realOf(a), y = realOf(b)
+  const within = (outer: string, inner: string): boolean => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep)
+  return within(x, y) || within(y, x)
 }
 
 /** The input with the daemon's own reading of app ids (`resolveInstalledAppId`, as the routes use) and of which ids are apps. */
-export function isolationInputOf(registry: { getApp(id: string): unknown }, input: IsolationInput): IsolationInput {
+export function isolationInputOf(registry: { getApp(id: string): unknown; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string }[] }, input: IsolationInput): IsolationInput {
   return {
     ...input,
+    appOfRun: id => registry.getRun?.(id)?.appId,
+    appsOfWorkflow: id => (registry.listApps?.() ?? []).filter(a => (a as { workflows?: readonly { id: string }[] }).workflows?.some(w => w.id === id)).map(a => a.appId),
+    appsOfDir: dir => (registry.listApps?.() ?? []).filter(a => related(dir, a.dir)).map(a => a.appId),
     canonical: id => resolveInstalledAppId(registry, id) ?? canonicalAppId(id),
     known: id => registry.getApp(id) !== undefined || resolveBuiltinPanelUi(id, "http://daemon.invalid") !== undefined,
   }
@@ -88,7 +118,27 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
 /** The apps served on an origin of their own, the required ones included: the one list the edge acts on. */
 export const isolatedIdsOf = (input: IsolationInput | undefined): readonly string[] => isolationOf(input).ids
 
-const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
+/**
+ * The doors' view of the setting: is this app one served on its own origin? `listed` is the id as the setting lists it, `invalid` the
+ * reason when the setting could not be read (no app can then be told from another).
+ */
+export function isolatedTargetOf(input: IsolationInput | undefined, id: string): { listed: string } | { invalid: string } | undefined {
+  const iso = isolationOf(input)
+  if (iso.invalid !== undefined) return { invalid: iso.invalid }
+  const listed = iso.ids.find(l => iso.canonical(l) === iso.canonical(id))
+  return listed === undefined ? undefined : { listed }
+}
+/** Is this id one of the panels that must be served on their own origin (`OWN_ORIGIN_PANEL_APPS`, or the input's `required`)? */
+export const isRequiredPanel = (input: IsolationInput | undefined, id: string): boolean => {
+  const iso = isolationOf(input)
+  return (input?.required ?? OWN_ORIGIN_PANEL_APPS).some(r => iso.canonical(r) === iso.canonical(id))
+}
+export const isolationInvalid = (input: IsolationInput | undefined): boolean => isolationOf(input).invalid !== undefined
+export const canonicalOf = (input: IsolationInput | undefined, id: string): string => isolationOf(input).canonical(id)
+export const appOfRunIn = (input: IsolationInput | undefined, runId: string): string | undefined => input?.appOfRun?.(runId)
+export const appsOfWorkflowIn = (input: IsolationInput | undefined, id: string): readonly string[] => input?.appsOfWorkflow?.(id) ?? []
+export const appsOfDirIn = (input: IsolationInput | undefined, dir: string): readonly string[] => input?.appsOfDir?.(dir) ?? []
+export const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}): true => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
   res.end(JSON.stringify({ error, message, ...extra }))

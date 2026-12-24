@@ -20,6 +20,7 @@ import { registerWorkflowEscalationResolveTool, type AnswerToolsContext } from "
 import { legacyListEnvelope } from "../orchestration/legacy-list-envelope.js"
 import type { WorkflowRun, WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { MAX_READ_ARTIFACT_BYTES } from "../orchestration/workflow-runner.js"
+import { hideIsolatedRuns } from "../apps/isolated/reach.js"
 
 /** COMPACT `workflow_list` row — the run summary; per-stage detail stays behind `full: true`. */
 export const compactWorkflowRun = (r: WorkflowRun) => ({
@@ -624,7 +625,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       "workflowId/status/startedAt/endedAt/error/awaitingApproval) — the " +
       "full per-stage step detail is behind `full: true` / `compact: false`.",
     inputSchema: workflowListSchema,
-    handler: async () => workflowRunner.list(),
+    handler: async () => hideIsolatedRuns(workflowRunner.list()),
     transformers: [
       catchErrors(),
       legacyListEnvelope(rows => rows),

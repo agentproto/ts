@@ -23,5 +23,9 @@ export function runWithProof<T>(handle: ProofHandle, fn: () => T): T {
 
 /** Run `fn` with no proof of any request: for what is built once and outlives the request that asked for it. */
 export function outsideProof<T>(fn: () => T): T {
-  return storage.exit(fn)
+  return exits.reduce<() => T>((inner, exit) => () => exit(inner), () => storage.exit(fn))()
 }
+
+const exits: Array<<T>(fn: () => T) => T> = []
+/** Other per-request contexts that leave at the same place as the proof (the request's reach, `apps/isolated/reach.ts`). */
+export function alsoOutsideProof(exit: <T>(fn: () => T) => T): void { exits.push(exit) }
