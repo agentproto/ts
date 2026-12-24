@@ -7,7 +7,7 @@ description: >-
   triage rules: it can neither send, file nor read a mailbox.
 model: role:review.small
 boundaries:
-  - Write the reply text only: never send, file, delete or read any mail; the only daemon tool you have reads the triage rules and you do not need it to write a reply
+  - Write the reply text only. Never send, file, delete or read any mail. The only daemon tool you have reads the triage rules, and you do not need it to write a reply
   - Promise nothing on the user's behalf (no commitment, date, price or approval)
   - Answer in the language of the thread
   - Do not copy sensitive data (account numbers, codes, passwords, addresses) that the reply does not need
