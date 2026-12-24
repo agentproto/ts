@@ -51,6 +51,38 @@ import {
   resolveAcpSpec,
   listAcpGenericAdapters,
 } from "./acp-generic.js"
+import { TRAIT_SEPARATOR } from "./catalog.js"
+
+/** Why a row carries the `hint` it shows, when the text is not a static catalog hint.
+ *  A client may translate known codes; the English `hint` stays the fallback. */
+export type AdapterHintCode = "billing-credential-missing" | "import-failed"
+
+/**
+ * The "no billing credential" hint, built from the same two commands the row
+ * sends as `hintCommands`, so the text and the structured pieces cannot drift.
+ */
+export function billingCredentialHint(
+  slug: string,
+  provider: string | undefined,
+): { hint: string; commands: AdapterHintCommands } {
+  const commands: AdapterHintCommands = {
+    apiKey: `agentproto auth provider set ${provider ?? "<provider>"} <api-key> --harness ${slug}`,
+    subscription: `agentproto config set defaults.harnesses.${slug}.auth.source claude-code-oauth`,
+  }
+  const hint =
+    `no billing credential configured — API key: ` +
+    `\`${commands.apiKey}\`; ` +
+    `subscription: log in to the harness CLI, then ` +
+    `\`${commands.subscription}\` ` +
+    `(see \`agentproto auth --help\`)`
+  return { hint, commands }
+}
+
+/** The two exact commands inside a `billing-credential-missing` hint (no backticks). */
+export interface AdapterHintCommands {
+  apiKey: string
+  subscription: string
+}
 
 /** Slash-command declared in an adapter manifest (AIP-45 `commands[]`). */
 export interface AgentCliCommand {
@@ -1369,8 +1401,15 @@ export async function listAdaptersWithCatalog(
   (AdapterInfo & {
     status: "supported" | "available" | "ready" | "unresolvable"
     hint?: string
+    hintCode?: AdapterHintCode
+    hintCommands?: AdapterHintCommands
+    traits?: string[]
   })[]
 > {
+  const traitsBySlug = new Map<string, readonly string[]>()
+  for (const c of catalog as readonly (AdapterCatalogEntry & { traits?: readonly string[] })[]) {
+    if (c.traits && c.traits.length > 0) traitsBySlug.set(c.slug, c.traits)
+  }
   const resolver = makeAdapterResolver<AgentCliWrappedHandle>({
     load: async (slug: string) => {
       const resolved = await resolveAdapter(slug)
@@ -1410,14 +1449,12 @@ export async function listAdaptersWithCatalog(
     // "ready" for a false requiresSetup, meaning the auth-required check is
     // the only path left that can land it on "available". Give the operator
     // something runnable instead of a bare status.
-    const authHint =
+    const billing =
       !stale && e.status === "available" && e.info?.authRequired === true
-        ? `no billing credential configured — API key: ` +
-          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} <api-key> --harness ${e.slug}\`; ` +
-          `subscription: log in to the harness CLI, then ` +
-          `\`agentproto config set defaults.harnesses.${e.slug}.auth.source claude-code-oauth\` ` +
-          `(see \`agentproto auth --help\`)`
+        ? billingCredentialHint(e.slug, e.info?.provider)
         : undefined
+    const authHint = billing?.hint
+    const authCommands = billing?.commands
     return {
       slug: e.slug,
       name: e.name,
@@ -1440,11 +1477,24 @@ export async function listAdaptersWithCatalog(
             hint:
               "resolved successfully before, but the last import attempt just failed — " +
               "likely mid-rebuild. Not reinstallable advice: the package is present.",
+            hintCode: "import-failed" as const,
           }
         : authHint !== undefined
-          ? { hint: authHint }
+          ? {
+              hint: authHint,
+              hintCode: "billing-credential-missing" as const,
+              hintCommands: authCommands,
+            }
           : e.hint !== undefined
-            ? { hint: e.hint }
+            ? {
+                hint: e.hint,
+                // Only the static catalog hint has pieces, and only while the
+                // row still shows exactly that hint (never beside another one).
+                ...(traitsBySlug.get(e.slug) &&
+                traitsBySlug.get(e.slug)!.join(TRAIT_SEPARATOR) === e.hint
+                  ? { traits: [...traitsBySlug.get(e.slug)!] }
+                  : {}),
+              }
             : {}),
     }
   })
@@ -1456,6 +1506,9 @@ export async function listAdaptersWithCatalog(
 export type AdapterListing = AdapterInfo & {
   status: "supported" | "available" | "ready" | "unresolvable"
   hint?: string
+  hintCode?: AdapterHintCode
+  hintCommands?: AdapterHintCommands
+  traits?: string[]
   source?: "acp-config" | "acp-catalog"
 }
 

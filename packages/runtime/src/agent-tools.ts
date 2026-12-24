@@ -38,6 +38,7 @@ import type {
   AdapterListEntry,
   AdapterModelRow,
 } from "./http/http-adapter-types.js"
+import { adapterHintFields } from "./http/http-adapter-types.js"
 import { agentStartInputShape, mcpBool } from "./spawn/agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
 import { removedHarnessMessage } from "./harness-slug-hint.js"
@@ -2427,10 +2428,8 @@ export function registerAgentTools(
     // receives `available` AND `installed: true` would collapse both to
     // "ready" — surface `status` precisely instead).
     ...(a.status !== undefined ? { status: a.status } : {}),
-    // Short picker hint (setup/auth remediation, rebuild notice). It can be
-    // several SHORT sentences — still tiny next to the model array, and it
-    // is what installable rows display as their description.
-    ...(a.hint !== undefined ? { hint: a.hint } : {}),
+    // Short picker hint (setup/auth remediation, rebuild notice) + structured twins.
+    ...adapterHintFields(a),
     ...(a.deprecated ? { deprecated: a.deprecated } : {}),
     // Modes with their honest support status (id + status only; the
     // per-mode `description`/`spawn internals` stay `full: true` material).
@@ -2526,7 +2525,7 @@ export function registerAgentTools(
       "`agent_start` when the model doesn't already know what's available. " +
       "COMPACT BY DEFAULT (and sized to fit the MCP result budget): each " +
       "entry carries only `slug`, `name`, `version`, `protocol`, `installed`, " +
-      "`status`, `hint`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
+      "`status`, `hint`, `hintCode`, `hintCommands`, `traits`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
       "(or `compact: false`) for the full " +
       "manifest projection (model ids/details, commands/modes — hundreds of " +
       "KB; page through it with `limit`/`cursor`). Pass `adapter` to scope " +
@@ -2545,7 +2544,7 @@ export function registerAgentTools(
       "`agent_start` when the model doesn't already know what's available. " +
       "COMPACT BY DEFAULT (and sized to fit the MCP result budget): each " +
       "entry carries only `slug`, `name`, `version`, `protocol`, `installed`, " +
-      "`status`, `hint`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
+      "`status`, `hint`, `hintCode`, `hintCommands`, `traits`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
       "(or `compact: false`) for the full " +
       "manifest projection (model ids/details, commands/modes — hundreds of " +
       "KB; page through it with `limit`/`cursor`). Rows come under " +

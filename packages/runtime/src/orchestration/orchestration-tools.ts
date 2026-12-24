@@ -69,6 +69,7 @@ import {
   ACTIVITY_KINDS,
   ACTIVITY_SOURCES,
   ACTIVITY_STATES,
+  activityTailFields,
   type ActivityListFilter,
 } from "./activity-projection.js"
 
@@ -128,8 +129,7 @@ const compactActivityRecord = (a: ActivityRecord) => ({
   ...(a.waitingOn !== undefined ? { waitingOn: a.waitingOn } : {}),
   startedAt: a.startedAt,
   ...(a.endedAt !== undefined ? { endedAt: a.endedAt } : {}),
-  ...(a.staleSince !== undefined ? { staleSince: a.staleSince } : {}),
-  ...(a.taskId !== undefined ? { taskId: a.taskId } : {}),
+  ...activityTailFields(a),
 })
 
 /**
@@ -1329,7 +1329,7 @@ export function registerOrchestrationTools(
         "`activity:changed` via `session_events_poll` for live transitions. " +
         "COMPACT BY DEFAULT: each record is a slim projection (id/kind/" +
         "sessionId/sourceRef/source/title/state/waitingOn/startedAt/endedAt/" +
-        "staleSince/taskId) — the `error` detail is behind `full: true` / " +
+        "staleSince/taskId/turn) — the `error` detail is behind `full: true` / " +
         "`compact: false`.",
       inputSchema: activitiesListSchema,
       handler: async (input) => {

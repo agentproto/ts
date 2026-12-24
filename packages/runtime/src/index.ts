@@ -671,7 +671,7 @@ export type {
   ActivityState,
   ActivityKind,
   ActivitySource,
-  ActivityWaitingOn,
+  ActivityWaitingOn, ActivityTurnInfo, ActivityTurnPhase,
   ActivityListFilter,
   PrResolvedState,
 } from "./orchestration/activity-projection.js"

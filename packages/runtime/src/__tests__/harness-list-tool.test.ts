@@ -108,6 +108,35 @@ describe("harness_list", () => {
     await h.close()
   })
 
+  it("forwards hintCode, hintCommands and traits on compact rows of both tools", async () => {
+    const billing: AdapterListEntry = {
+      ...FULL_ADAPTER,
+      slug: "claude-code",
+      status: "available",
+      hint: "no billing credential configured — API key: `a`; subscription: log in, then `b`",
+      hintCode: "billing-credential-missing",
+      hintCommands: { apiKey: "a", subscription: "b" },
+    }
+    const catalogRow: AdapterListEntry = {
+      ...FULL_ADAPTER,
+      slug: "opencode",
+      hint: "multi-provider · ACP",
+      traits: ["multi-provider", "ACP"],
+    }
+    const h = await harness(async () => [billing, catalogRow, FULL_ADAPTER])
+    for (const name of ["harness_list", "adapter_list"]) {
+      const [b, c, plain] = rows(await h.client.callTool({ name, arguments: {} })) as Record<string, unknown>[]
+      expect(b).toMatchObject({ hint: billing.hint, hintCode: "billing-credential-missing", hintCommands: billing.hintCommands })
+      expect(b).not.toHaveProperty("traits")
+      expect(c).toMatchObject({ hint: "multi-provider · ACP", traits: ["multi-provider", "ACP"] })
+      expect(c).not.toHaveProperty("hintCode")
+      expect(c).not.toHaveProperty("hintCommands")
+      expect(plain).not.toHaveProperty("hint")
+      expect(plain).not.toHaveProperty("hintCode")
+    }
+    await h.close()
+  })
+
   it("is equivalent on the full / compact:false escape hatches", async () => {
     const h = await harness(async () => THREE)
     expect(listing(await h.client.callTool({ name: "harness_list", arguments: { full: true } })))

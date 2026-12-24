@@ -8,6 +8,7 @@ import {
   isBrowserServiceAdapter,
   listInstalledAdapters,
   listAdaptersWithCatalog,
+  billingCredentialHint,
   toAuthDescriptor,
   _importPackageManuallyForTests,
   _looksLikeStaleNegativePackageJsonCacheForTests,
@@ -16,7 +17,7 @@ import {
   _setLastKnownGoodTtlMsForTests,
   _setWorkspaceRootForTests,
 } from "../registry/resolve.js"
-import { CATALOG } from "../registry/catalog.js"
+import { CATALOG, traitsHint } from "../registry/catalog.js"
 
 // Regression test for a real bug: `createProprietaryProtocolArm` (inside
 // @agentproto/driver-agent-cli, a package that deliberately does NOT
@@ -290,6 +291,105 @@ describe("resolveAdapter — last-known-good fallback for a mid-rebuild adapter"
       expect(entry?.status).toBe("unresolvable")
       expect(entry?.hint ?? "").not.toMatch(/agentproto install/i)
     })
+  })
+})
+
+describe("listAdaptersWithCatalog — structured hint fields", () => {
+  it("a catalog hint carries its traits and no hintCode", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        ...traitsHint("multi-provider", "ACP", "resumable"),
+      },
+    ]
+    const entry = (await listAdaptersWithCatalog(catalog)).find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(entry?.hint).toBe("multi-provider · ACP · resumable")
+    expect(entry?.traits).toEqual(["multi-provider", "ACP", "resumable"])
+    expect(entry?.hintCode).toBeUndefined()
+  })
+
+  it("a hint that no longer matches its traits is sent without them", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        hint: "something else",
+        traits: ["a", "b"],
+      },
+    ]
+    const entry = (await listAdaptersWithCatalog(catalog)).find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(entry?.hint).toBe("something else")
+    expect(entry?.traits).toBeUndefined()
+  })
+
+  it("the billing hint keeps its exact English text and contains both commands", () => {
+    const { hint, commands } = billingCredentialHint("claude-code", "anthropic")
+    expect(commands).toEqual({
+      apiKey: "agentproto auth provider set anthropic <api-key> --harness claude-code",
+      subscription: "agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth",
+    })
+    expect(hint).toBe(
+      "no billing credential configured — API key: " +
+        "`agentproto auth provider set anthropic <api-key> --harness claude-code`; " +
+        "subscription: log in to the harness CLI, then " +
+        "`agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth` " +
+        "(see `agentproto auth --help`)",
+    )
+    expect(hint).toContain(commands.apiKey)
+    expect(hint).toContain(commands.subscription)
+    expect(billingCredentialHint("x", undefined).commands.apiKey).toContain("<provider>")
+  })
+
+  it("a catalog-hint row carries hint and traits, but no hintCode and no hintCommands; every listed row keeps the billing invariant", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        ...traitsHint("a", "b"),
+      },
+    ]
+    const listed = await listAdaptersWithCatalog(catalog)
+    const fake = listed.find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(fake?.hint).toBe("a · b")
+    expect(fake?.traits).toEqual(["a", "b"])
+    expect(fake?.hintCode).toBeUndefined()
+    expect(fake?.hintCommands).toBeUndefined()
+    // Holds for whichever installed adapters this machine lists, whatever
+    // credentials they have: commands exist exactly with the billing code,
+    // and such a row never carries traits.
+    for (const row of listed) {
+      expect(row.hintCommands !== undefined, row.slug).toBe(row.hintCode === "billing-credential-missing")
+      if (row.hintCode === "billing-credential-missing") expect(row.traits, row.slug).toBeUndefined()
+    }
+  })
+
+  it("an unresolvable row has hintCode import-failed and no traits", { timeout: 15_000 }, async () => {
+    _resetLastKnownGoodForTests()
+    await resolveAdapter("opencode")
+    await withMutatedDist("@agentproto/adapter-opencode", "delete", async () => {
+      const entry = (await listAdaptersWithCatalog(CATALOG)).find((a) => a.slug === "opencode")
+      expect(entry?.status).toBe("unresolvable")
+      expect(entry?.hintCode).toBe("import-failed")
+      expect(entry?.hintCommands).toBeUndefined()
+      expect(entry?.traits).toBeUndefined()
+    })
+  })
+})
+
+describe("catalog traits", () => {
+  it("every catalog hint is exactly its traits joined", () => {
+    for (const e of CATALOG) {
+      if (e.hint === undefined) continue
+      expect(e.traits, e.slug).toBeDefined()
+      expect(e.traits!.join(" · "), e.slug).toBe(e.hint)
+    }
   })
 })
 
