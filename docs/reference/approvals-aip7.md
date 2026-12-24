@@ -113,6 +113,36 @@ at launch. The answer is given once per call:
   `app_call_expired`, `app_call_malformed`, `app_call_token_required`,
   `app_call_not_local`.
 
+### Opening a request with the call token
+
+`POST /approvals` with the token in the same header (local requests only) opens
+a request the daemon can vouch for. Without the header, `POST /approvals` is
+unchanged. With it:
+
+- The app, and the session of the call, come from the token, never from the
+  body. A body whose `appId`, `originSessionId` or `target` contradicts the
+  token is refused (`403 app_call_mismatch`, `target_app_mismatch`); so is a
+  requestable target of the daemon (`app_call_out_of_scope`). When the app's
+  manifest has an `approvals` block, the target or kind must be declared in it
+  (`app_call_undeclared`); without a block, the scope `app:<appId>/…` is enough.
+- The request carries a verified app source, and its category and `controls`
+  are read from the manifest.
+- `requestedBy` is the session **only** when the daemon proved that session at
+  launch; `wake` is then accepted for that session alone. A session that was
+  only declared does not become the requester: the request opens as the
+  operator's, `wake` is not applied, and the response says so in
+  `attestation.session` (`proved: false`) and `wakeIgnored`.
+- The rules are read when the request opens. A `deny` refuses the request
+  (`rule_denied`), unless a person lifted it for this very call: an approval
+  the daemon consumed to start the call keeps the request open, because asking
+  a person gives no right by itself.
+- A call opens at most 5 requests that are really created; a repeat of an open
+  request takes no place, and a place is given back when opening fails. Beyond
+  that, `429 app_call_request_limit`.
+- Under an `ask` rule the daemon already opens a card for the call. An app that
+  holds the receipt (`AGENTPROTO_APP_APPROVAL_ID`) must use it, not open a
+  second request for the same decision.
+
 An app that gets no proof must not act as if it were authorised. Limit: the
 token reaches the driver through its environment, which a process of the same
 user can read while the call runs.

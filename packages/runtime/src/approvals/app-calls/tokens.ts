@@ -12,6 +12,7 @@
 
 import { createHash, randomBytes } from "node:crypto"
 
+import type { AppManifestCategories } from "../classification.js"
 import type { GateCall } from "../call-gate/types.js"
 
 /** The environment variable a driver lists in `sandbox.env.pass` to receive the token. */
@@ -19,6 +20,9 @@ export const APP_CALL_TOKEN_ENV = "AGENTPROTO_APP_CALL_TOKEN"
 
 /** The header an app sends the token in. */
 export const APP_CALL_TOKEN_HEADER = "x-agentproto-app-call"
+
+/** The most requests one call may open. Only requests really created count: a repeat that finds an open one is free. */
+export const APP_CALL_MAX_REQUESTS = 5
 
 /** The longest a token lives, whatever the tool's own timeout says. */
 export const APP_CALL_TOKEN_MAX_MS = 30 * 60_000
@@ -40,6 +44,10 @@ export interface AppCallGrant {
   sessionProved: boolean
   /** The call exactly as the gate judged it at launch, so a later check judges the same call. */
   gateCall?: GateCall
+  /** The approval the daemon consumed to let this call start (an exception, a yes). A `deny` that a person lifted for this call does not block its requests. */
+  approvalId?: string
+  /** What the app's manifest declared about its approval requests when the call started. Absent: the manifest has no `approvals` block. */
+  declared?: AppManifestCategories
   expiresAt: number
 }
 
@@ -48,6 +56,8 @@ export type CallTokenCheck =
   | { ok: false; code: "app_call_malformed" | "app_call_unknown" | "app_call_expired"; message: string }
 
 interface Entry extends AppCallGrant {
+  /** Requests opened or being opened under this token. */
+  opened: number
   /** The proof under a written `allow` rule is single use. */
   proof: "none" | "pending" | "served"
 }
@@ -69,6 +79,8 @@ export function mintCallToken(input: {
   sessionId?: string
   sessionProved: boolean
   gateCall?: GateCall
+  approvalId?: string
+  declared?: AppManifestCategories
   /** The tool's own timeout; the token never outlives {@link APP_CALL_TOKEN_MAX_MS}. */
   timeoutMs?: number
   now?: number
@@ -79,9 +91,11 @@ export function mintCallToken(input: {
   const hash = hashOf(token)
   const ttl = Math.min(input.timeoutMs !== undefined && input.timeoutMs > 0 ? input.timeoutMs : APP_CALL_TOKEN_MAX_MS, APP_CALL_TOKEN_MAX_MS)
   live.set(hash, {
-    appId: input.appId, toolId: input.toolId, sessionProved: input.sessionProved, expiresAt: now + ttl, proof: "none",
+    appId: input.appId, toolId: input.toolId, sessionProved: input.sessionProved, expiresAt: now + ttl, proof: "none", opened: 0,
     ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
     ...(input.gateCall !== undefined ? { gateCall: input.gateCall } : {}),
+    ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
+    ...(input.declared !== undefined ? { declared: input.declared } : {}),
   })
   return { token, end: () => void live.delete(hash) }
 }
@@ -100,7 +114,7 @@ export function verifyCallToken(raw: string | undefined, now: number = Date.now(
     live.delete(hash)
     return { ok: false, code: "app_call_expired", message: "the app call token has expired" }
   }
-  const { proof: _proof, ...grant } = found
+  const { proof: _proof, opened: _opened, ...grant } = found
   return { ok: true, grant }
 }
 
@@ -135,6 +149,20 @@ export function revocationMark(): number {
  */
 export function revokedSince(sessionId: string, mark: number): boolean {
   return forgottenUpTo > mark || (revokedAt.get(sessionId) ?? 0) > mark
+}
+
+/** Takes one of the token's request places before a request is opened. `false`: all {@link APP_CALL_MAX_REQUESTS} are taken. */
+export function reserveRequestSlot(raw: string): boolean {
+  const found = live.get(hashOf(raw))
+  if (found === undefined || found.opened >= APP_CALL_MAX_REQUESTS) return false
+  found.opened++
+  return true
+}
+
+/** Gives a place back: the request failed or turned out to be a repeat of an open one. */
+export function releaseRequestSlot(raw: string): void {
+  const found = live.get(hashOf(raw))
+  if (found !== undefined && found.opened > 0) found.opened--
 }
 
 /** Kills every token of a session (it retired). Returns how many died. */

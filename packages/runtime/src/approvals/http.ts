@@ -43,6 +43,9 @@
  */
 
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
+import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
+import { handleAttestedOpen } from "./app-calls/open.js"
+import { parseReach } from "./reach-option.js"
 export { APP_CALL_PROOF_PATH } from "./app-calls/proof.js"
 import { createReadStream } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
@@ -426,20 +429,6 @@ const WAKE_IGNORED = {
     "wake was not applied: this route proves no conversation. A session opens its own waking request through the approval_request tool.",
 } as const
 
-/** `reach` on `POST /approvals`: absent, `false`, or `{ urgency }`. This is
- *  producer code, so `urgency: "now"` is accepted here (and only here). */
-function parseReach(value: unknown): { ok: true; reach?: ApprovalReachOption } | { ok: false } {
-  if (value === undefined) return { ok: true }
-  if (value === false) return { ok: true, reach: false }
-  if (
-    isJsonRecord(value) &&
-    Object.keys(value).every(k => k === "urgency") &&
-    (value.urgency === "now" || value.urgency === "normal" || value.urgency === "digest")
-  ) {
-    return { ok: true, reach: { urgency: value.urgency } }
-  }
-  return { ok: false }
-}
 
 /** A session id as the registry holds one: a daemon id (`sess_…`,
  *  `mintSessionId`) or an external caller's row (`cc:<id>`, a Codex thread
@@ -508,6 +497,8 @@ export async function handleApprovals(
 
   if (path === "/approvals" && req.method === "POST") {
     const body = await readJsonBody(req)
+    // An app tool the daemon launched opens its request with its call token: the daemon speaks for what it proved.
+    if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return handleAttestedOpen(req, res, body, engine)
     if (!isJsonRecord(body) || !("payload" in body)) {
       json(res, 400, { error: "invalid_body", message: "body must include payload (and kind and title unless target names a requestable target)" })
       return true

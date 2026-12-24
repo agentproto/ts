@@ -23,6 +23,7 @@ import { runBundledAppTool } from "../bundled-tool.js"
 import { revokeSessionTokens } from "../../sessions/credentials.js"
 import { driversPassEnv } from "../../approvals/app-calls/launch.js"
 import type { AppToolApprovals } from "../tool-approval.js"
+import type { InstalledApp } from "../registry.js"
 
 const APP = "@example/notes"
 let dir: string
@@ -186,6 +187,29 @@ describe("a session that retires while the approval is awaited", () => {
     await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
     const pending = runWith(approvals(() => { revokeSessionTokens("sess_b") }))
     expect(await seenToken()).toMatch(/^apct_/)
+    release()
+    await pending
+  })
+})
+
+describe("what the token keeps of the launch", () => {
+  it("the approval consumed to start the call and the manifest's declarations", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const approvals = { request: () => ({ id: "apr_1", status: "pending" }), wait: async () => ({ id: "apr_1", status: "approved" }), consume: () => undefined } as unknown as AppToolApprovals
+    const installed = { appId: APP, approvals: { categories: { "send-draft": "outbound" }, controls: ["send-draft"] } } as unknown as InstalledApp
+    const pending = runBundledAppTool(dir, "send", {}, undefined, undefined, "sess_a", { appId: APP, approvals, installed })
+    const token = await seenToken()
+    expect(verifyCallToken(token)).toMatchObject({ ok: true, grant: { approvalId: "apr_1", declared: { categories: { "send-draft": "outbound" }, controls: ["send-draft"] } } })
+    release()
+    await pending
+  })
+
+  it("no approval and no block: neither is recorded", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV] })
+    const pending = run()
+    const grant = (verifyCallToken(await seenToken()) as { grant: Record<string, unknown> }).grant
+    expect(grant.approvalId).toBeUndefined()
+    expect(grant.declared).toBeUndefined()
     release()
     await pending
   })

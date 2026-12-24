@@ -1,0 +1,7 @@
+---
+"@agentproto/runtime": minor
+---
+
+An app tool the daemon launched can open its approval requests with its call token (`x-agentproto-app-call` on `POST /approvals`), and the daemon speaks for what it proved.
+
+The app and the session come from the token; a body that contradicts it is refused. The request carries a verified app source, its category and `controls` read from the manifest, and a target limited to the app's own (and declared in its `approvals` block when it has one). `requestedBy` is the session only when the daemon proved that session at launch, and `wake` is accepted for that session alone; a session that was only declared leaves the request the operator's, `wake` unapplied, and the response says so. A `deny` rule refuses the request unless a person lifted it for that call. A call opens at most 5 requests that are really created. Without the header nothing changes.
