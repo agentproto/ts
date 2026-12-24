@@ -279,6 +279,19 @@ describe("a sub-workflow step", () => {
 })
 
 describe("requests built before the engine exists", () => {
+  it("an engine that answers undefined first caches nothing: the step parks, and the requests work once the engine arrives", async () => {
+    const { runner, path, requested, engine } = setup(single)
+    let ready = false
+    const lazy = createLazyWorkflowRequests(() => (ready ? engine : undefined))
+    expect(lazy.open({ runId: "r", approvalId: "wfappr_1", workflowId: "w", stepId: "s", prompt: "p", approvers: [], requester: { operator: true }, decide: () => true })).toBeUndefined()
+    await expect(lazy.sweepLeftovers()).resolves.toBe(0)
+    ready = true
+    const id = lazy.open({ runId: "r", approvalId: "wfappr_2", workflowId: "w", stepId: "s", prompt: "p", approvers: [], requester: { operator: true }, decide: () => true })
+    expect(id).toBeDefined()
+    expect(engine.get(id!)).toMatchObject({ status: "pending", target: "workflow:w/s" })
+    void runner; void path; void requested
+  })
+
   it("wait for the engine, then close what a stopped daemon left", async () => {
     const { runner, path, engine } = setup(single, true)
     await runner.startFromFile({ path })

@@ -188,14 +188,27 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
  * read through a getter that may not answer yet: the start-up sweep waits for it (a few ticks), and the first request opened
  * sweeps first.
  */
-export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngine, log?: (line: string) => void, gate?: () => CallGate | undefined): WorkflowRequests {
+export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngine | undefined, log?: (line: string) => void, gate?: () => CallGate | undefined): WorkflowRequests {
   let real: WorkflowRequests | undefined
   let swept: Promise<number> | undefined
   const get = (): WorkflowRequests => {
-    if (real === undefined) real = createWorkflowRequests({ engine: getEngine(), ...(log ? { log } : {}), ...(gate ? { gate } : {}) })
+    if (real === undefined) {
+      // No engine yet: nothing is built and nothing is remembered, so the next try can still succeed.
+      const engine = getEngine()
+      if (engine === undefined) throw new ReferenceError("the approvals engine does not exist yet")
+      real = createWorkflowRequests({ engine, ...(log ? { log } : {}), ...(gate ? { gate } : {}) })
+    }
     return real
   }
-  const sweep = (): Promise<number> => (swept ??= get().sweepLeftovers())
+  const sweep = (): Promise<number> => {
+    if (swept === undefined) {
+      const started = get().sweepLeftovers()
+      swept = started
+      // A sweep that failed is not kept as the answer: the next call tries again.
+      started.catch(() => { if (swept === started) swept = undefined })
+    }
+    return swept
+  }
   // The engine may be composed late (the composition root awaits other things first): try again, a little later each time, until it exists.
   const boot = (delayMs: number): void => {
     try { void sweep().catch(() => undefined) } catch {
