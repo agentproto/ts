@@ -1,5 +1,11 @@
 # @agentproto/app-shell
 
+## 0.3.0
+
+### Minor Changes
+
+- 9c0cc4e: Add `renderTabbar` and the phone bottom tab bar, the list/detail pair (`.as-detail-nav`, `.as-workbench`), greyed loading rows and the action banner to the shell stylesheet.
+
 ## 0.2.2
 
 ### Patch Changes

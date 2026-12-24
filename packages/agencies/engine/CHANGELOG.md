@@ -1,5 +1,11 @@
 # @agentproto/agencies-engine
 
+## 0.1.26
+
+### Patch Changes
+
+- @agentproto/governance-engine@1.0.11
+
 ## 0.1.25
 
 ### Patch Changes

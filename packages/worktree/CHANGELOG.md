@@ -1,5 +1,27 @@
 # @agentproto/worktree
 
+## 0.30.0
+
+### Minor Changes
+
+- e0814b7: Worktree gc rules are now layered and composable: built-in defaults → host `~/.agentproto/gc-rules.json` → the repo's `worktree.gc` in `agentproto.json` (`ignoredArtifacts` additive, `replaceIgnoredArtifacts`, `minIdleHours`, `activeMinutes`). `minIdleHours` is measured on the last commit and tracked/untracked file mtimes, never the git index or fetch writes. Artifact patterns accept relative path globs (`envs/**/.env.local`), `.pnpm-vstores` and `.husky/_` join the defaults, and the ignored-mtime walk no longer descends into nested `.git`. `worktree_gc`, `POST /worktrees/gc` and `agentproto worktree gc` all apply the layers; explicit inputs still win.
+- cf3a2a8: `maintain --resolve-leftovers` no longer waits a flat 48 h before it settles a worktree. The wait now follows how the last agent session in it ended: 1 h when it was marked completed, 6 h when it was stopped and its parent is closed or it had none, 24 h when it may resume (parent still open, turn cut short, daemon restart, idle reap, crash, usage cap), and 48 h when no agent session is known. It counts from the last change or the session's end, whichever is later. A repo's `gc.minIdleHours` still wins when set. A worktree left alone says which wait applies and why. `@agentproto/worktree` exports `leftoverIdleRule` and `LEFTOVER_IDLE_HOURS` in place of `DEFAULT_LEFTOVER_IDLE_HOURS`.
+- b5782a3: `maintain` can now settle the work stopped sessions leave behind, not only report it. With `applyMerged` and the new `resolveLeftovers` (CLI: `--apply-merged --resolve-leftovers`), a worktree idle for 48 h with uncommitted changes or a detached HEAD is committed on a branch, locally, so the next run can review it; a tip the reviewer called `salvage` is pushed, opened as a draft PR (`maxDraftPrs`, default 5 per run) and its worktree removed, branch kept.
+
+  Nothing is pushed or committed when it may hold a secret, unpushed work never goes to a public repository, and a PR somebody closed is not reopened. The report gains a "Leftovers" section with what was settled, what waits, and one short "Needs your answer" list. `worktree_gc` exposes the same pass as `leftovers` and `maxNewPrs`; `@agentproto/worktree` exports `resolveLeftovers`. Off by default.
+
+### Patch Changes
+
+- bf257ba: Worktree gc with an idle window (`minIdleHours`) reads file ages on a worker thread instead of the caller's event loop, which the scan kept about 90% busy. The scan also stops when a worktree's classification deadline fires. A worktree whose file list or files cannot be read is now held instead of being judged on its last commit alone.
+- d1a7d07: Decode child process output as a stream instead of chunk by chunk. A file name with a multi-byte character cut between two chunks came out garbled, so worktree gc could look up a name that does not exist and miss a recent write to that file.
+- Updated dependencies [b3dc64e]
+- Updated dependencies [19245c8]
+- Updated dependencies [957b861]
+- Updated dependencies [933276c]
+- Updated dependencies [0de520a]
+  - @agentproto/driver@0.6.0
+  - @agentproto/workflow-runtime@0.24.0
+
 ## 0.29.0
 
 ### Minor Changes

@@ -1,5 +1,38 @@
 # @agentproto/adapter-pi
 
+## 0.9.0
+
+### Minor Changes
+
+- 7fb711e: Pi no longer needs every daemon tool schema on every turn. When a server lists `tool_search`, the bridge adds `mcp__<server>__tool_call`, which calls any tool found there by name, and the adapter declares `deferredToolDiscovery`. An executor session, or one started with `deferredTools: true`, now sends about 13k input tokens for a one-word turn instead of 213k. A supervisor keeps the full list unless `defaults.mcp.deferredTools` is on.
+
+### Patch Changes
+
+- c3568c0: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [237326c]
+- Updated dependencies [47e0dfa]
+- Updated dependencies [63da4cd]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [d49e43b]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/harness@4.6.0
+  - @agentproto/model-catalog@0.22.0
+
 ## 0.8.18
 
 ### Patch Changes

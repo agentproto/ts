@@ -1,5 +1,194 @@
 # @agentproto/cli
 
+## 2.0.0
+
+### Major Changes
+
+- a5387e7: Remove the Gemini CLI harness (`gemini`, and the generic `gemini-cli` ACP entry), deprecated in favour of `antigravity`. Starting, restarting, resuming, scheduling or installing either slug now fails with a message that names `antigravity`; nothing is switched silently, and sessions recorded on `gemini` still list and read. Also gone: importing, discovering and re-logging in to a Gemini CLI login, and `corpus distill --engine gemini`. Gemini models, the `google` provider key and the Gemini voice and batch clients are unchanged. `antigravity` signs in with a Google account and takes no API key, so no first-party harness bills the `google` key by default any more.
+
+  `@agentproto/corpus-cli` takes a minor: it is still 0.x, where a minor carries breaking changes.
+
+### Minor Changes
+
+- 6c28caa: Add `defaults.identity.anonymousOperator`: by default nothing changes; the operator can list reserved acts that a local call without operator proof may no longer perform. A refused call gets a stable `operator_proof_required` answer (403 over HTTP, an error result for a tool, a refused upgrade for the terminal socket) before anything runs. Only a call that carries the operator proof can change the setting. `GET /identity` shows the active setting and the real refusals per act next to the calls each act would refuse. `daemonFetch` now also signs byte bodies.
+- 560d9fe: `agentproto approvals panel` opens the approvals panel in the browser with its "Rules" tab able to read the rules. It asks the daemon for a one-time code (valid 60 seconds, used once) with this machine's operator proof and puts it in the address's fragment, so a browser never sends it to a server; the page exchanges it for a token that reads the rules for 15 minutes, kept in the page's memory only. The address is shown only when the browser could not be opened, or with `--print`. The command is the operator's: it is refused inside an agent session.
+- a86d48d: A Claude Code session now starts with the `ask` lines its written rules call for, and the daemon judges the questions those lines raise.
+
+  At each start of a Claude Code session (launch, restart, resume, reattach at boot) the daemon reads the written rules and the identities of the session, turns them into native `ask` lines and sends them in `_meta.claudeCode.options.settings` of `session/new` / `session/load` (new `nativeSettings` option of the harness, new `NativeSettings` export). A rule that speaks about a tool, a command or a path makes Claude Code ask about the calls it recognises as matching; rules that cannot be read, or whose seal is missing, make it ask about everything (the start says so in one log line). A rule no line can spell (a category, for instance) writes no line and does not make the harness ask about everything: the session still sends the question to the daemon when the harness asks it, and the start says so in one log line. When no written rule touches the agent, nothing is sent and the session starts exactly as before.
+
+  The question a line raises reaches the daemon through a new `rulesLook` option of the ACP client and the harness: it tells which permission requests the rules speak about (those are held and judged by the rules read at that moment, like a `permissionHold` session) and which they do not (those keep the answer they always had). A request whose tool name was not established is held, and a look that fails holds the request. A rule never makes a session more permissive than it is: when a rule speaks about a request, the permission handler is consulted once, and its refusal (in plan mode: writes, commands, plan exit, an MCP tool nobody granted) is the answer; the handler is called at most once per request. The identity the lines are computed under is the one the launch gives (operator, proof, launcher), since the session has no descriptor yet when its adapter starts. An operator's `permissionHold` keeps priority: the lines are added, the look is not.
+
+  The lines are computed once per start: a rule written afterwards reaches the session at its next start. The runtime change is one wrapper around the adapter resolver, so every path that starts a Claude Code session gets the same lines. The translator now also keeps a rule's own precise line when a launcher of the chain has no operator (reason `launcher_not_identified`), instead of widening it.
+
+  Limit: a session whose adapter runs in a sandbox or on a remote machine does not go through the daemon's adapter resolver on this host, so it gets no lines here.
+
+- 5f37c87: Command guard: cover app UI builds, `command_execute` and Claude Desktop sessions.
+
+  - An app's `ui.build` runs behind the installed guard shims (caller `ui-build`), waits at most 60 s and has 180 s in total instead of 120. A build refused as busy (exit 75) is no longer a build failure: the previous bundle is served and the next request tries again; `app pack --release` refuses to ship that stale bundle. A build that times out is stopped with everything it started.
+  - `command_execute` and cron `command` jobs run behind the guard (caller `command-execute`) and wait at most half their timeout.
+  - New `agentproto hook command-guard`, a Claude Code SessionStart hook that puts the shims on the PATH of a Claude Desktop session, in observe mode by default. Opt-in: `agentproto hook install --host claude-desktop --command-guard observe|configured|off`.
+  - A daemon started from a Claude Desktop shell drops the guard variables it inherited from it.
+  - The journal keeps the reason of `AGENTPROTO_COMMAND_GUARD_ALLOW` for every accepted command, also when the decision is `allow`.
+  - New lean subpath `@agentproto/runtime/command-guard-env`.
+
+- 34d2694: Command guard: a type check scoped to a heavy package (`pnpm --filter=@agentproto/runtime check-types`, `... exec tsc`) now takes a heavy slot, as it already did when run from the package directory. The list is the `heavy-packages` setting.
+
+  `agentproto host health` has a `daemon mem` check (WARN from 3 GB, `--warn-daemon-mem`), and `host guard` alerts its supervisor when the daemon goes over that limit, whatever the host level.
+
+- e0814b7: Worktree gc rules are now layered and composable: built-in defaults → host `~/.agentproto/gc-rules.json` → the repo's `worktree.gc` in `agentproto.json` (`ignoredArtifacts` additive, `replaceIgnoredArtifacts`, `minIdleHours`, `activeMinutes`). `minIdleHours` is measured on the last commit and tracked/untracked file mtimes, never the git index or fetch writes. Artifact patterns accept relative path globs (`envs/**/.env.local`), `.pnpm-vstores` and `.husky/_` join the defaults, and the ignored-mtime walk no longer descends into nested `.git`. `worktree_gc`, `POST /worktrees/gc` and `agentproto worktree gc` all apply the layers; explicit inputs still win.
+- b5782a3: `maintain` can now settle the work stopped sessions leave behind, not only report it. With `applyMerged` and the new `resolveLeftovers` (CLI: `--apply-merged --resolve-leftovers`), a worktree idle for 48 h with uncommitted changes or a detached HEAD is committed on a branch, locally, so the next run can review it; a tip the reviewer called `salvage` is pushed, opened as a draft PR (`maxDraftPrs`, default 5 per run) and its worktree removed, branch kept.
+
+  Nothing is pushed or committed when it may hold a secret, unpushed work never goes to a public repository, and a PR somebody closed is not reopened. The report gains a "Leftovers" section with what was settled, what waits, and one short "Needs your answer" list. `worktree_gc` exposes the same pass as `leftovers` and `maxNewPrs`; `@agentproto/worktree` exports `resolveLeftovers`. Off by default.
+
+- 3bf9f1e: Add an operator credential and count reserved acts by caller proof. The daemon creates a secret file under the agentproto home when it starts with persistence (mode 0600, written atomically), keeps only its hash, and recognises a per-request proof in a dedicated header on `/mcp` and on HTTP routes (direct loopback only). The CLI and `mcp-bridge` send that proof, bound to the request, read from the file at call time and never from inside a daemon-launched session; the secret itself is never sent. `agentproto operator-credential status|rotate` manages the file without ever printing the value. `GET /identity` now reports, per reserved act (MCP tools and HTTP routes), how many calls would have been refused by caller proof, with claims counted by class. No call is refused or changed.
+- 1ede049: Traffic of an ordinary paired device now reaches the daemon with a per-request proof (HTTP and terminal WebSocket) labelled with its origin, and the daemon classes it as `paired`: a distinct kind that stays served when the operator closes reserved acts to unproven calls, that is never `operator`, and that cannot change `defaults.identity.anonymousOperator`. A `host` pairing and the `serve --connect` tunnel stay without proof. The tunnel server drops a proof header sent by the far end and accepts per-request header computation. `GET /identity` reports paired calls by origin.
+- dd084be: A held permission request and its `session:permission-request` event now carry `resolvedToolName`, the tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), next to `toolName`, which stays the title the harness displays (`Write new.txt`, the command itself). The runtime `permission.requested` event and the compact `permissions_list` rows carry it too, and `GET /permissions` returns it. It is absent when the harness could not establish the name.
+
+  `agentproto permissions watch` now approves only on the tool's own name: an `--allow-tool` pattern or an `approve` rule never matches a title, so a request whose name is unknown is left parked. A `--deny-tool` pattern or a `deny` rule still matches the name or the title, since refusing on a title is the safe side. Before, an auto-approval matched the displayed title.
+
+  Consequence, intended: a harness that does not give the tool's name, or a daemon older than this field that does not send `resolvedToolName`, no longer gets an automatic approval by name from `permissions watch`; the request stays parked until it is approved by hand. Refusals are unchanged. The notification filters of the Telegram bridge and of the reach router still choose the tools to announce from the title; they approve nothing.
+
+- 6d15549: Daemon texts now come with optional structured fields, so a client can word them in its own language. Every existing text and field is unchanged.
+
+  A `turn` activity (`activities_list`, `GET /activities`) carries `turn: { number, phase, sessionName }`, where `phase` is `running`, `completed`, `interrupted`, `permission` or `input`. A harness row (`adapter_list`, `harness_list`, `GET /adapters`, `GET /harnesses`) carries `hintCode` (`billing-credential-missing` or `import-failed`) beside the two computed hints, `hintCommands` (`{ apiKey, subscription }`, the two exact commands inside the billing hint, without backticks; only with `billing-credential-missing`), and `traits` (the pieces of a static catalog hint such as `multi-provider · ACP · resumable`) when the row shows that catalog hint. The catalog now builds each hint from its traits, so the two cannot drift apart.
+
+- 444847a: `agentproto workspace remote apply <slug>` makes git in the local checkout use the workspace's registered URL and stored token, for that repository only (`--block-ssh` also disables ssh there, `--revert` undoes it). `agentproto workspace remote verify <slug>` checks, without pushing, that the token writes to that repository, to no other one, and does not expire soon.
+
+### Patch Changes
+
+- a265bef: `agentproto-home` also exports `agentprotoHomeFor(env, home)`, the same decision as `agentprotoHome()` for an environment and a home that are given. The CLI uses it to name the daemon's own entry in its help, so a blank `AGENTPROTO_HOME` counts as not set there too, as it does everywhere else.
+- 120985d: An app's screen can call chosen tools of another installed app. The app declares them in `ui.crossApp` (`[{ app, tools }]`, distinct from `requires.apps`), and the screen calls `callAppTool(appId, tool, args)` on `window.McpApp` (or `callAppTool` on an `@agentproto/app-client` connection). The daemon decides on every call: the calling app must declare the tool, the target must expose it in `exposes.tools`, a `write` tool must also be in the target's own `ui.tools`, an `approve` tool is refused, and a link-session or device token is always refused. The call then meets every gate a direct `POST /apps/<target>/tool-call` meets, evaluated for the target, so it never reaches more than a local page already can. The calling app is the route's app: declared by the page, not proven. The declaration gives the app's agent nothing, and each call, accepted or refused, is journaled without its arguments. In an MCP host panel and in `app serve`, `callAppTool` rejects instead of sending an unchecked call. Without a declaration nothing changes. The field is validated by `defineApp`, kept at install and resync, and documented in `docs/reference/screen-reads-another-app.md`.
+- e50d8d9: The user presets file is now replaced atomically, so a reader never sees it empty or half written while a spawn stamps `lastUsedAt` or a save runs. Saves, deletes and `lastUsedAt` stamps run one after another inside the process. A presets file that exists but cannot be read or parsed is no longer overwritten: `saveUserPreset` and `deleteUserPreset` throw the new `UserPresetsFileError` (naming the file and what to do), `touchUserPreset` does nothing, and plain reads still return an empty list. `DELETE /user-presets/:id` and `agentproto preset delete` now report that error instead of failing silently.
+- 816023e: Build the CLI bundle without tsup's extra Rollup tree-shaking pass. esbuild already tree-shakes the bundle; the second pass more than tripled the build's memory use for a size gain under 1%.
+- a1c8932: Share code between the CLI's entry points instead of inlining a copy of the runtime into each of them. The published package is about half its previous size (tarball 43.6 MB to 20.9 MB, unpacked 173 MB to 84 MB); commands and public subpaths are unchanged.
+- 032f25c: The clients that need the daemon's bearer token now look first at the daemon's own entry in its home (`$AGENTPROTO_HOME/daemons/<port>.json`, else `~/.agentproto/daemons/<port>.json`) and use a workspace `runtime.json` only as a fallback. A `runtime.json` that carries no token no longer gives an endpoint without one when the entry for that port has a token.
+
+  A token is only used for the daemon it belongs to: the entry must name the port being dialled, its pid must be alive, and the address must be one the daemon can be reached at: loopback for a daemon bound to loopback, the bind itself for a daemon bound to one address, and, for a daemon that listens on every interface, loopback, the wildcard address it was discovered at, an address of this machine or its name. The workspace fallback checks the address before it asks the server anything. With `AGENTPROTO_DAEMON_URL` and no token, the token of the entry for that port is used for a local address, and none for any other. The relay, the VS Code extension, the mastra agent adapter, the CLI (for the home `runtime.json` too) and the repository's daemon scripts follow `$AGENTPROTO_HOME` instead of assuming `~/.agentproto`. With `AGENTPROTO_DAEMON_URL` set to a remote address, no workspace file is read for a token. The action and the conformance runner only take a token from an entry written by the daemon process they started. The 401 help messages point at the daemon's entry. The daemon itself is unchanged.
+
+- 956923a: `agent_start` takes `commandSandboxUnreadable`, a list of absolute (or `~/`) paths a confined session may neither read nor write.
+
+  By default a confined session can read `~/Library/Keychains` and `~/.config/gh` (the built-in toolchain reads that let a push use the machine's git and GitHub credentials). The new field closes any paths, those two included, as the last rule of the profile, so no default grant, `extraReadPaths` or `extraWritePaths` re-opens them. A path and its symlink target are both closed; a path that does not exist at launch is denied by path on macOS (a file created there later is denied too), while on Linux a missing path is simply not mounted over. Off by default.
+
+  It follows the same rules as `commandSandboxWrites`: a launch request only (no config-file twin the session could rewrite), refused rather than ignored with `commandSandbox: "off"`, with no effective mode, with `sandbox` or `cloud`, or for an adapter that cannot apply it, carried by `session_restart`, `session_continue_fresh` and lazy resume, and echoed as `commandSandboxUnreadable` on the session descriptor only when it was applied. `@agentproto/command-sandbox` also gains `SandboxPolicy.unreadable`, the same mechanism as `zones.unreadable` without zones.
+
+- 956923a: A confined process can no longer rewrite the sandbox config, and a launch can now limit its writes to the workspace.
+
+  Config protection, always on in `workspace` and `strict`: the Seatbelt profile ends with rules that deny modifying, creating, deleting, renaming, chmod-ing or hard-linking `<workspace>/.agentproto/command-sandbox.json`, and deleting or renaming `.agentproto`, the workspace directory and its parents. No `extraWritePaths` grant re-opens them, and the rest of the workspace (including other files in `.agentproto`) stays writable. A workspace whose `.agentproto` or `command-sandbox.json` is a symbolic link that leads nowhere is refused at launch (`SandboxConfigError`) rather than half-protected; with bubblewrap any such link is refused, since a mount cannot protect the link itself. This holds for `command_execute` and for the adapter-spawn confinement, since both read that file. On Linux (bubblewrap) the config directory is bound onto itself with the file read-only on top; for a workspace with no `.agentproto` yet, the launch first creates the empty directory and binds it read-only, so the config file cannot be created there either (the session cannot write other files in that `.agentproto`).
+
+  Write scope, off by default: `agent_start` takes `commandSandboxWrites: "workspace"`. On macOS, `commandSandbox: "workspace"` only closed `$HOME`, so a confined process could still write to another volume or a checkout elsewhere; with the scope, writes are limited to the workspace, the paths the daemon grants the adapter (toolchain caches, its isolated config dir) and the OS temp dirs. Reads are unchanged. Real paths are resolved for the workspace and every grant, so a cache that is a symlink to another volume still works, and a symlink the session creates afterwards does not open anything. The field is a launch request only, with no config-file twin the session could rewrite. It is refused (never ignored) with `commandSandbox: "off"`, with no effective mode, or with `sandbox` / `cloud`, and an unknown value is rejected. The daemon refuses an adapter that cannot apply it. It is echoed as `commandSandboxWrites` on the session descriptor, so a caller can tell it was applied (an older daemon leaves it absent), and it is carried across `session_restart`, `session_continue_fresh` and lazy resume.
+
+- 8334f29: A session started with an `effort` (a cron job, `agentproto run --effort`) now applies it through the option the harness declares: `effort`, or `reasoning_effort` for codex. Before, codex spawns failed with `unknown_option at config.options.effort`. Levels the declared option's enum does not know (e.g. `max`/`ultracode` on pi) now fold onto the closest declared level, and an explicit effort on a harness with no effort axis fails with a clear error instead of being silently ignored.
+- e8b362e: The daemon log no longer writes a line for every routine call. A `[tool-mode]` line for a tool running on its own `auto` default is written once per tool per process; a mode a user pinned, or one that asks for an approval or a bypass, is still written on every call. A `[tunnel-http]` line is no longer written for a GET answered below 400, in full, in under one second (the pair page's polls of `/sessions`, `/permissions`, `/approvals`); failures, slow or cut-short requests and every non-GET still are. `AGENTPROTO_TUNNEL_HTTP_LOG=all` brings the quiet GETs back for debugging.
+- 1fac398: Apply `daemon.env` to the macOS launchd service on `daemon install`, `start` and `restart`. The key was accepted in `config.json` but never reached the daemon.
+- 80acbf9: Support Hermes Agent 1.x (0.13+ still works). Since 1.x one background gateway per `HERMES_HOME` runs every session with the env of the first client, so two sessions on `~/.hermes` could share a system prompt and an API key. Each hermes session now gets its own private `HERMES_HOME` (its adapter config dir), and its gateway stops with it, or 60 to 90 s later if agentproto died.
+
+  Logins, `SOUL.md`, memories, skills and installed plugins stay shared with `~/.hermes`. What changes: settings, cron jobs and plugins made from inside a session stay in that session, a session no longer connects to your messaging platforms, and `hermes sessions list` does not show it unless `HERMES_HOME` points at its home. The `lean` mode no longer passes `--ignore-user-config`, a measured no-op that 1.x refuses over ACP.
+
+  `session_restart` and a prompt after a daemon restart now bring back a hermes session's real conversation, not a summary. A session started before this version is not loaded natively any more: prompting or restarting it starts a fresh one with its transcript handed over, and `agent_start` with its id fails with a clear message. A restart that changes the system prompt now takes effect on 1.x, which otherwise keeps the first one.
+
+  `AgentCliStateHome` gains `isolate: "always"`, `shareReadOnly`, `disposable`, and the code-only hooks `prepare` and `release`.
+
+- 5ed8833: The CLI reads the home's `runtime.json` through the same function that decides where the daemon keeps its state, so the file it reads follows `AGENTPROTO_HOME` exactly as the daemon does.
+- cf3a2a8: `maintain --resolve-leftovers` no longer waits a flat 48 h before it settles a worktree. The wait now follows how the last agent session in it ended: 1 h when it was marked completed, 6 h when it was stopped and its parent is closed or it had none, 24 h when it may resume (parent still open, turn cut short, daemon restart, idle reap, crash, usage cap), and 48 h when no agent session is known. It counts from the last change or the session's end, whichever is later. A repo's `gc.minIdleHours` still wins when set. A worktree left alone says which wait applies and why. `@agentproto/worktree` exports `leftoverIdleRule` and `LEFTOVER_IDLE_HOURS` in place of `DEFAULT_LEFTOVER_IDLE_HOURS`.
+- 0f21d81: `agentproto mcp-bridge` serves the last known tool list when the daemon takes more than 3 s to answer `tools/list`, then refreshes it in the background and sends `notifications/tools/list_changed` if it differs. A host such as Claude Desktop no longer drops the connector when the daemon is slow after a restart. Tool calls are never cached.
+- 35fed47: An OpenCode session now gets the daemon's ask lines, so a rule that asks or refuses a tool makes OpenCode ask about it and the daemon judge the question. The runtime's native lines are no longer only Claude Code's: the same wrapper computes them for OpenCode, spelled by OpenCode's own names (`shell`, `write`, `edit`, `webfetch`, `read`, `glob`, `grep`, `websearch`, each verified on 2.6.7). A rule on a command, a path or an address asks its whole tool, because an OpenCode pattern does not see a command behind a wrapper such as `timeout`; any other tool name, or a server's tools, asks every tool. A session that holds only what a rule speaks about now reads the rules with the name the request declares: a rule on `git push` holds `git push` and lets `ls` go alone, and a tool no rule names keeps the answer of its mode (plan mode still refuses a write by its own handler).
+
+  The config files are folded in OpenCode's own order (measured on 2.6.7: the global config, then the project files from the farthest directory down to the working directory, the nearest winning), and a `deny` seen in any layer holds its key even when another layer covers it with an `allow`: the entries of the family and of `*` are folded in order into one list of patterns (a simple value, or a pattern `*`, starts it again; another pattern is put back last), inside a layer and across layers (`bash: allow` then `*: deny` denies), and a key is refused when one layer alone or the layers together leave a `deny`. A permission key is read as a glob (measured: `sh*` and `?hell` deny `shell`; `ba*` does not, `bash` being only an alias), and after a `*` line a denied glob is followed, in OpenCode's order, by the later entries that may overlap it, so what it allowed stays allowed. The inline value decides alone when its own entries start the list again. The places are ordered as measured: the global files, `OPENCODE_CONFIG_DIR/opencode.json(c)`, `OPENCODE_CONFIG`, the project files from the farthest directory to the working directory, then the `.opencode/` files in the same order; two global files that both speak about a tool we write (by name or alias, by glob, in an agent's block, or by any shared key under a `*` line; one matching function decides whether two keys meet: the same family, a glob that matches the other's name, or two globs) leave an order that could not be established, so no line is written and the limit says so. A key a layer denies and another covers keeps the value OpenCode applies to its whole family after a `*` line, never the raw last value. A line may then be missing where the `deny` is only in one layer and a stronger one does not apply it: the tool is not refused, OpenCode's own question is not asked, and the session's capabilities say so (`adapter.notAskedLayerDeny`) (a `*` line keeps the effective value of such a key, never a `deny` the harness would not apply). A line written only in an agent's own block shows as such (`adapter.onlyInAgentBlocks`), and the `adapter` block is kept under the operator's `permissionHold` too.
+
+  The harness writes the lines into the session's own `OPENCODE_CONFIG_CONTENT`, last, and leaves that value byte for byte when there is no line. It reads the effective config first (the config files as strict JSON, the inline value, and each `agent.<name>.permission` block): a key the operator's own OpenCode config denies is never softened, and a deny holds the whole family OpenCode answers as one permission (`shell` and `bash`; `write`, `edit` and `apply_patch`), in a pattern or by `*` too, and an agent whose block would answer after ours gets the same line. When a config file cannot be read as strict JSON (a comment or a trailing comma), no line is written and the session's capabilities say so, naming the file: its rules then apply only when OpenCode asks. Agents defined as markdown files, and permissions added by a tool or plugin, are not read; the capabilities say that too, and that `execute`, `worktree_*` and `automation.*` go through no rule. An `allow` rule still does not apply to OpenCode (its tool names are not proved).
+
+  A fetch made inside OpenCode's `execute` arrives named `execute` with the program as input: it is judged as a `webfetch`, its card says the address is not known, and a refusal of it reminds the model of nothing. A session that holds only what a rule speaks about holds an `execute` only when a rule, read at that moment, speaks about `webfetch` (by its name, a prefix that reaches it, or every tool of the harness), whatever the address; otherwise it goes alone. Limit: in a session started with `permissionHold`, every call of a tool a line was written for waits for a person, even when no rule speaks about it (the lines are asked about before the daemon looks at the rules; a follow-up lets the daemon release a question that only our line raised). A person who writes to a session through the HTTP route (`/prompt` and `/chat`), the CLI or a panel now starts the count of refusal reminders again: `session:turn-start` says whether the turn has a prompt source (`unattributed`, or `promptSource`), `session:prompt` is unchanged. Only a known human source starts the count again (no source, `user`, `http:chat`, and the inbound providers classified as a person next to the list of providers; a provider added without being classified fails a test; a channel added by configuration alone routes its messages with no source, which already counts): any other source, a daemon-written one or one nobody listed, never does; `isAutomatedPromptSource` itself is unchanged. An internal resend that records no source looks the same, so it starts the count again too; the policy gate's nudge is bounded by its own retry cap (2 by default).
+
+  A `hooks.json` rule that holds or refuses is now read on the name the request declares as well as on its title, and an `execute` fetch also on `webfetch`, the name it is judged under (a rule on an address cannot match it, the address being unknown: it neither refuses nor approves it); a rule that approves keeps today's reading (title, or the proved name), so a name that is not proved gets no approval. The declared name is also shown on the held request (`declaredToolName` on `permissions_list`, the pending permission and the permission events), described as declared, not proved: an approval never matches it.
+
+  `agentproto permissions` knows the new `declaredToolName` field of a held request (shown in `ls --json`; approvals and `--allow-tool` still match `resolvedToolName` only).
+
+  OpenCode's own agents refuse some tools before any config is read (the explore sub-agent refuses everything but a few tools, plan refuses `edit` outside its plan folder, summary and title refuse everything, general refuses `question`), and a general line of ours came after that and softened it: with `edit: ask`, an explore sub-agent's `edit` reached the handler and the file changed. After the general lines, the harness now writes the refusal back in `agent.<name>.permission`, with the value the agent had (an exception such as the plan folder stays a pattern, its allow asked like every other write, so a rule on `edit` or `write` plays there too; an `allow` of a key our lines ask is written nowhere), read with the same effective-value function as an operator's block, and only when nothing the operator wrote allowed it first (an allowance of the operator keeps its allowance, asked like any other). The list of those agents is a table measured on OpenCode 2.6.7 (running `opencode debug agents` at session start was measured and left: it starts a background service that keeps the first launch's config, and what it prints already holds the operator's layers); the plan folder follows the session's own HOME. With another version, none pinned, a HOME that is not an absolute path or on Windows, no line is written and `adapter.limit` says so. A block is never written for an agent that does not exist, for one the operator disabled (a block would bring it back), or for one a markdown file defines (`adapter.agentsNotWritten`); when such a file carries the name of a built-in agent that has a refusal to put back, no line is written at all and `adapter.limit` (`builtin-agent-overridden`) names the files; `adapter.restoredInAgents` lists what was put back.
+
+- d49e43b: Map variable OpenRouter pricing to an explicit `variablePricing` flag: expose cache/reasoning metadata when supplied, treat 0/0 placeholders on variable-priced routes as unpriced (not free) in pricing, diffing, snapshots, usage and billing fallback paths, and label them as "variable pricing" in CLI and UI renderers.
+- dbffe38: Stabilize the daemon restart handoff test by driving polling with a deterministic clock and mock sleep instead of wall-clock delays.
+- 0b09bf8: The PR provenance footer no longer writes the machine's hostname, on any of its three paths (the daemon stamp, the `gh` shim and the `hook pr-stamp` hook). The host label is `local` by default and can be set with the `AGENTPROTO_PR_FOOTER_HOST` environment variable, which the daemon also forwards to the sessions it spawns.
+- 7c0e18f: Include the full queued prompt `text` (next to the existing `preview`) in `session_queue_list` and `GET /sessions/:id/queue`, so clients can reopen a queued message for editing.
+- aacd032: Values inserted into a setup persist command and into an adapter's spawn arguments and environment are kept as they are, whatever characters they hold.
+- 97d1644: Rotate the redirected daemon log in place at 20 MB, keeping three archived generations
+- 1210407: `sentinel_list`, `GET /sentinels` and `agentproto sentinel list` take filters `sessionId`, `status` and `subject` (AND), leave expired records out unless asked for (`status` naming them, or `includeEnded`), return the newest 50 by default (`limit`, `0` = no cut) and say what they left out (`total`, `endedOmitted`, `truncated`). `feeds` is returned by `sentinel_list` only when no filter is given, or with `includeFeeds`. `agentproto sentinel list --json` still prints the bare array and writes what was left out to stderr.
+
+  `sentinel_watch` (create and join, MCP and `POST /sentinels`) drops empty or blank names from `types` before anything is stored or checked, so `types: [""]` behaves like no types given instead of storing a watch that never matches.
+
+- 12fb4a3: `sentinel_watch` (MCP and `POST /sentinels`) now refuses a `types` name no provider of the subject can send (`unknown_types`, nothing created, the message lists the real names), refuses a request where none of the types can arrive through the chosen provider (`types_never_sent`), and returns `emits` and `neverSent` on success. Providers declare what they send through the new optional `emittedTypes(subject)`. `agentproto sentinel watch` prints the `neverSent` list as a warning. local-gh's shared poller now also reports failed workflow runs outside a PR, so a repo watch can ask for `github.workflow_run.completed` (one extra `gh run list` per snapshot, only while a live repo-wide watch can receive it; a PR-only feed still costs one `gh` call per snapshot). A `github:` name without an event and action (`github.pull_request`, `github.foo`) is refused.
+- 5c0bc97: Link tasks to the work that closes them. `agent_start` takes a `taskId`: the spawned session is recorded on the task and claims it through the same CAS as `task_claim` (refused for a human-owned, held or `awaiting_approval` task, and when the claim loses a race: the session is then only linked, `taskClaim: "linked-only"`). Pull requests a session opens are recorded on its tasks as `prs` (`linkedBy`: `spawn`, `claim`, `closing-word` for `Closes task_…`, `mention`), and survive the session leaving the registry. The PR sweep now follows the PRs linked on open tasks with a rotating cursor, emits `pr:settled`, and writes the final `state`/`mergedAt` on the tasks. The CLI adds `makePrTextReader` (a PR's title, branch and body) behind a new `readPrText` gateway option; the periodic sweep still asks only `state,mergedAt`.
+- Updated dependencies [42217df]
+- Updated dependencies [19d11ce]
+- Updated dependencies [237326c]
+- Updated dependencies [f120a34]
+- Updated dependencies [718f0ee]
+- Updated dependencies [120985d]
+- Updated dependencies [e9afe63]
+- Updated dependencies [560d9fe]
+- Updated dependencies [48ada03]
+- Updated dependencies [1cdc7e5]
+- Updated dependencies [318b02f]
+- Updated dependencies [47e0dfa]
+- Updated dependencies [63da4cd]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [d22d127]
+- Updated dependencies [e0814b7]
+- Updated dependencies [bf257ba]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [cf3a2a8]
+- Updated dependencies [bcb98fb]
+- Updated dependencies [ae62eb8]
+- Updated dependencies [2d3b3f1]
+- Updated dependencies [b5782a3]
+- Updated dependencies [608dd86]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [d49e43b]
+- Updated dependencies [8146de5]
+- Updated dependencies [1ede049]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [b3dc64e]
+- Updated dependencies [e26a575]
+- Updated dependencies [d2568d6]
+- Updated dependencies [9de063f]
+- Updated dependencies [1210407]
+- Updated dependencies [20979f1]
+- Updated dependencies [712f404]
+- Updated dependencies [f12f786]
+- Updated dependencies [446972e]
+- Updated dependencies [12fb4a3]
+- Updated dependencies [cc43294]
+- Updated dependencies [d1a7d07]
+  - @agentproto/acp@0.18.0
+  - @agentproto/harness@4.6.0
+  - @agentproto/app-client@0.8.0
+  - @agentproto/apps@0.31.0
+  - @agentproto/app@2.12.0
+  - @agentproto/model-catalog@0.22.0
+  - @agentproto/worktree@0.30.0
+  - @agentproto/auth@2.2.2
+  - @agentproto/driver@0.6.0
+  - @agentproto/sentinel@0.10.0
+  - @agentproto/pairing-host@0.6.8
+  - @agentproto/inference-endpoint@1.0.21
+  - @agentproto/secrets@2.6.2
+  - @agentproto/sandbox-box@0.2.59
+  - @agentproto/sandbox-computer@0.9.9
+  - @agentproto/sandbox-e2b@0.12.10
+  - @agentproto/sandbox-instabox@0.2.26
+  - @agentproto/runtime-profile-standard@0.1.6
+
 ## 1.49.0
 
 ### Minor Changes

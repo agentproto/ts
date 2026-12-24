@@ -1,5 +1,12 @@
 # @agentproto/mcp-server
 
+## 0.9.7
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.9.6
 
 ### Patch Changes

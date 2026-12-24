@@ -1,5 +1,24 @@
 # @agentproto/workflow-runtime
 
+## 0.24.0
+
+### Minor Changes
+
+- 957b861: A workflow can declare the card of an approval step in `metadata.agentproto.approvalCards.<step>` (the shape of a tool's `agentproto.approvalCard`, plus `args` for the values, written like `prompt`). `workflow-runtime` renders the values with the run's bindings and hands them to the host as `ApprovalStep.card` and `ApprovalRequest.card` (with `omitted` counting the values it did not hand over), and `CompileWorkflowOptions.onWarn` receives one line when a declaration names a step that is not an approval step. The daemon adds the declared lines to the request's card without replacing its own: every declared line carries the prefix "From the workflow: ", a value is printed as text and never interpreted, token-shaped text is hidden, nothing is cut or left out without saying so, a reference that does not resolve shows "value not available", and one keyed fingerprint of the whole card (values taken whole) is pinned in the request's payload. The fingerprint is an opaque, process-local value that ties the request to its card; nothing verifies it, and it cannot be checked again after a daemon restart. A workflow with no declaration opens the same request as before.
+- 933276c: A workflow `approval` step opens a request in the approvals engine next to the parked run: the same answer can come from the request or from `workflow_escalation_resolve`, the first one wins, and a restart closes the request (`host-restart`). Two approval steps parked at once keep separate entries (answered by `approvalId`), and `ApprovalRequest` now names the workflow that contains the step, so a sub-workflow step is no longer attributed to its parent.
+
+  Breaking type change: `workflowId` is now a required field of `ApprovalRequest` (`@agentproto/workflow-runtime`): code that builds an `ApprovalRequest` by hand must set it. Code that only receives one is unaffected.
+
+### Patch Changes
+
+- 19245c8: Workflow templates are rendered in a single pass: a value inserted into a prompt is no longer re-expanded as template text.
+
+  Sections of the same name now nest by balancing their open and close tags. As a side effect, a false outer section drops its whole block, where it used to leave the text after the inner close and a stray `{{/name}}`.
+
+- 0de520a: Workflow input and JSON Schema validation now compiles each distinct schema once. The shared Ajv instance was keyed on the schema object, and Ajv keeps every schema it compiles. Each `validateWorkflowInput` call (which normalizes `inputs` into a new object) and each re-read WORKFLOW.md compiled again and grew the instance for good: about 3 500 compiled schemas an hour in a long-running daemon. Validators are now keyed on the schema's JSON text, and past `MAX_COMPILED_SCHEMAS` (512) distinct schemas the Ajv instance is replaced.
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.23.2
 
 ### Patch Changes

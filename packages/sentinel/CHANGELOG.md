@@ -1,5 +1,24 @@
 # @agentproto/sentinel
 
+## 0.10.0
+
+### Minor Changes
+
+- 1210407: `sentinel_list`, `GET /sentinels` and `agentproto sentinel list` take filters `sessionId`, `status` and `subject` (AND), leave expired records out unless asked for (`status` naming them, or `includeEnded`), return the newest 50 by default (`limit`, `0` = no cut) and say what they left out (`total`, `endedOmitted`, `truncated`). `feeds` is returned by `sentinel_list` only when no filter is given, or with `includeFeeds`. `agentproto sentinel list --json` still prints the bare array and writes what was left out to stderr.
+
+  `sentinel_watch` (create and join, MCP and `POST /sentinels`) drops empty or blank names from `types` before anything is stored or checked, so `types: [""]` behaves like no types given instead of storing a watch that never matches.
+
+- 12fb4a3: `sentinel_watch` (MCP and `POST /sentinels`) now refuses a `types` name no provider of the subject can send (`unknown_types`, nothing created, the message lists the real names), refuses a request where none of the types can arrive through the chosen provider (`types_never_sent`), and returns `emits` and `neverSent` on success. Providers declare what they send through the new optional `emittedTypes(subject)`. `agentproto sentinel watch` prints the `neverSent` list as a warning. local-gh's shared poller now also reports failed workflow runs outside a PR, so a repo watch can ask for `github.workflow_run.completed` (one extra `gh run list` per snapshot, only while a live repo-wide watch can receive it; a PR-only feed still costs one `gh` call per snapshot). A `github:` name without an event and action (`github.pull_request`, `github.foo`) is refused.
+
+### Patch Changes
+
+- d2568d6: Sentinel: treat a `cancelled` check as neutral instead of a CI failure. A workflow with `cancel-in-progress` can cancel a superseded check while sibling checks succeed, or leave a whole suite cancelled; both local-gh scopes now roll such a suite up to `neutral` rather than a false CI failure, and a cancelled check is not over-reported as green. A cancelled check rerun as a failure on the same head still emits its CI failure event.
+- 9de063f: The repo-scope GitHub sentinel no longer reports `CI success` while a workflow of the head commit is still running. Right after a push, only skipped checks may be registered; they were rolled up as a pass, and the real verdict was then deduplicated away.
+- 20979f1: One watcher that cannot be delivered to no longer freezes every other watch on the same repository. The shared GitHub snapshot now moves on after it is handed out; the events of a watcher whose delivery failed are parked in the journal (retried by the replay each tick, delivered once when the target is reachable again) instead of holding the repository's cursor forever, and the failure shows in the watcher's `lastError` until they are delivered. A `sendMessage` to a session id the registry does not hold now throws a typed `SessionUnknownError`, which the sentinel treats as a dead target (parked, watch marked orphaned) rather than a transient failure.
+- 712f404: One sentinel per PR and session: the PR auto-link and an explicit `sentinel_watch` fired together (for example a hook that watches the PR right after `gh pr create`) now share one lock and join a single sentinel, instead of creating two that delivered every event twice. When the explicit watch comes first, the auto-link merges into it (types unioned, the more eager urgency wins). Run watches armed by `gh workflow run` take the same lock.
+- f12f786: A parked event is now booked as handled only when the journal write succeeded, on every parking path (dead target, retired or superseded session, vanished row, closed subject), not only on a feed delivery failure: a failed write leaves the event unseen so it is offered again, and on a shared feed it reaches the bounded cursor hold. The "parked for replay" error on a watch also clears when the watch is removed, expired or retargeted away, the journal is read once per pass, and `SessionUnknownError` is exported from the runtime package root.
+- 446972e: Sentinel: no more false "CI failure" when a check run was cancelled by a newer run of the same check on the same head (a workflow with `cancel-in-progress` that runs on `opened` then on `edited`). Both local-gh scopes (repo GraphQL and per-PR REST) now judge each check by its newest run, like GitHub's merge box. Replayed feed events now claim the (session, event) pair like live ones, so two watches of the same PR for the same session no longer deliver the same replayed event twice. `fetchPrStatus` keeps each check run's `id`.
+
 ## 0.9.4
 
 ### Patch Changes

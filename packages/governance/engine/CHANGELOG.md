@@ -1,5 +1,12 @@
 # @agentproto/governance-engine
 
+## 1.0.11
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 1.0.10
 
 ### Patch Changes

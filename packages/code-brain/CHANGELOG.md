@@ -1,5 +1,15 @@
 # @agentproto/code-brain
 
+## 0.3.21
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+  - @agentproto/driver-cli@0.3.11
+  - @agentproto/driver-http@0.3.7
+  - @agentproto/driver-mcp@0.2.11
+
 ## 0.3.20
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @agentproto/adapter-ai-sdk
 
+## 0.1.28
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.1.27
 
 ### Patch Changes
