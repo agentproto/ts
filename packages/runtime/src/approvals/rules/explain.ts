@@ -55,7 +55,13 @@ export function explainPolicy(input: PolicyInput): { policy: PolicyResolution; s
   const ignored = policy.ignoredOwnAllow === undefined
     ? ""
     : `; the \`allow\` written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`
-  return { policy, source: source + ignored }
+  // A rule that played on another reading of the command: the explanation names the command that was read.
+  const read = policy.reading === undefined
+    ? ""
+    : `; the rule played on the command read as \`${policy.reading.text}\`` +
+      (policy.reading.via !== "" ? ` (through ${policy.reading.via})` : "") +
+      (policy.reading.doubtful ? ", which could not be split with certainty, so it is a question for a person and not a refusal" : "")
+  return { policy, source: source + ignored + read }
 }
 
 export type { PolicyCall, RulesInput }

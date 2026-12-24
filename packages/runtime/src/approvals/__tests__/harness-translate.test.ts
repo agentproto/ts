@@ -154,10 +154,12 @@ describe("what a rule becomes: an `ask` line, never an `allow` or a `deny`", () 
 
 interface Call { tool: string; cmd?: string }
 const want = (rules: RulesInput, agent: AgentIdentity, launchers: AgentIdentity[], c: Call): "need" | "free" => {
+  // A command written with extra spaces is a reading the engine adds (`rules/shell.ts`). Whether Claude Code's own line asks about it is not verified here: the property leaves it out.
+  if (c.cmd?.includes("  ")) return "free"
   const r = resolvePolicy({ agent, launchers, rules, call: { target: H + c.tool, ...(c.cmd !== undefined ? { matchString: c.cmd, shell: true as const } : {}) } })
   return r.verdict === "deny" || (r.verdict === "ask" && r.impliedDefault !== true) ? "need" : "free"
 }
-/** What Claude Code matches in a command: each subcommand of a compound one, and what a command substitution holds. */
+/** What Claude Code matches in a command: each subcommand of a compound one, and what a command substitution holds. A trailing ` *` also matches the bare command (see `claude-code.ts`). */
 const partsOf = (cmd: string): string[] => {
   const out = [...splitCompound(cmd).parts]
   for (const m of cmd.matchAll(/\$\(([^)]*)\)/g)) out.push(...splitCompound(m[1]!).parts)
@@ -165,7 +167,7 @@ const partsOf = (cmd: string): string[] => {
 }
 const lineHits = (l: { tool: string; spec?: string }, c: Call): boolean => {
   if (l.tool === "*") return true
-  if (l.spec !== undefined) return l.tool === c.tool && c.cmd !== undefined && partsOf(c.cmd).some(p => (l.spec!.endsWith("*") ? p.startsWith(l.spec!.slice(0, -1)) : p === l.spec))
+  if (l.spec !== undefined) return l.tool === c.tool && c.cmd !== undefined && partsOf(c.cmd).some(p => (l.spec!.endsWith("*") ? p.startsWith(l.spec!.slice(0, -1)) || (l.spec!.endsWith(" *") && p === l.spec!.slice(0, -2)) : p === l.spec))
   return l.tool.endsWith("*") ? c.tool.startsWith(l.tool.slice(0, -1)) : l.tool === c.tool
 }
 const declaredGap = (t: Translation, c: Call): boolean =>

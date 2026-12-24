@@ -237,4 +237,6 @@ export interface PolicyResolution {
   reports: RuleReport[]
   /** `allow` rules of an agent whose operator was not proved, read as if they were not written. The explanation says which and why. */
   ignoredOwnAllow?: string[]
+  /** The rule played on this other reading of the command (what a launcher or a way of writing the program set aside), and on no other. `doubtful`: the command could not be split with certainty, so a `deny` was turned into a question. */
+  reading?: { text: string; doubtful: boolean; via: string }
 }

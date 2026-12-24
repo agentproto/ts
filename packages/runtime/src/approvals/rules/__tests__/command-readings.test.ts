@@ -1,0 +1,215 @@
+/**
+ * The other readings of a command line (`commandReadings`) and what the resolution does with them: a written `deny` or `ask` also plays on the
+ * command a part really runs, an `allow` never recognises more than the text as written, a reading that is not certain asks a person and
+ * never refuses, and everyday commands that only mention a name keep the answer they had.
+ */
+import { describe, expect, it } from "vitest"
+
+import { explainPolicy } from "../explain.js"
+import { parseRulesBlock } from "../parse.js"
+import { resolvePolicy } from "../resolve.js"
+import { commandReadings, READING_LIMITS, shellWords, splitCompound } from "../shell.js"
+import type { PolicyCall, RulesInput } from "../types.js"
+
+const SH = "agentproto/shell"
+const drafter = { operator: "operator:drafter" }
+const sealed = (rules: Record<string, unknown>, star: "allow" | "ask" = "ask"): RulesInput => ({ sealed: parseRulesBlock({ defaults: { "*": star, rules } }), unsealed: { state: "absent" } })
+const shell = (matchString: string): PolicyCall => ({ target: SH, shell: true, matchString })
+const run = (rules: RulesInput, command: string) => resolvePolicy({ agent: drafter, rules, call: shell(command) })
+const DENY = { decision: "deny", exception: "none" }
+const denyRm = sealed({ [`${SH}(rm *)`]: DENY })
+// No `"*"` written: what no rule names is the implied `ask` of the spec, so a written answer is told apart from it.
+const denyRmOnly: RulesInput = { sealed: parseRulesBlock({ defaults: { rules: { [`${SH}(rm *)`]: DENY } } }), unsealed: { state: "absent" } }
+
+describe("a written deny also plays on the command a part really runs", () => {
+  it.each([
+    "rm x",
+    "rm",
+    "rm  -rf   x",
+    "sudo rm x",
+    "sudo -u root -n rm x",
+    "env rm x",
+    "env -u FOO FOO=1 rm x",
+    "FOO=1 BAR=2 rm x",
+    "time rm x",
+    "timeout 5 rm x",
+    "timeout -s KILL 5 rm x",
+    "nice -n 5 rm x",
+    "nohup rm x",
+    "command rm x",
+    "exec rm x",
+    "xargs -n 1 rm",
+    "/bin/rm x",
+    "./rm x",
+    "'rm' x",
+    '"rm" x',
+    "\\rm x",
+    "r''m x",
+    "sudo env nohup timeout 3 /bin/rm x",
+    "bash -c 'rm x'",
+    'sh -lc "ls; rm x"',
+    "sudo bash -c 'rm x'",
+    "eval 'rm x'",
+    "find . -exec rm {} \\;",
+    "find . -name a -execdir rm {} +",
+    "ls | xargs rm",
+    "ls && sudo rm x",
+  ])("%s", command => {
+    const r = run(denyRm, command)
+    expect(r.verdict, command).toBe("deny")
+    expect(r.rule).toBe("defaults:agentproto/shell(rm *)")
+  })
+
+  it("the explanation names the command that was read, and what was set aside to get there", () => {
+    const explained = explainPolicy({ agent: drafter, rules: denyRm, call: shell("sudo -u root rm x") })
+    expect(explained.policy.reading).toEqual({ text: "rm x", doubtful: false, via: "sudo" })
+    expect(explained.source).toContain("the rule played on the command read as `rm x` (through sudo)")
+    expect(explainPolicy({ agent: drafter, rules: denyRm, call: shell("rm x") }).policy.reading).toBeUndefined()
+  })
+})
+
+describe("a reading that is not certain asks a person and never refuses", () => {
+  it.each([
+    "ls; rm x > out",
+    "ls && rm x 2>/dev/null",
+    "echo $(rm x)",
+    "(rm x)",
+    "echo `rm x`",
+    "$HOME/bin/rm x",
+    "$TOOL rm x",
+    "sudo --unknown-option rm x",
+    "sudo -Z rm x",
+  ])("%s", command => {
+    const r = run(denyRmOnly, command)
+    expect(r.verdict, command).toBe("ask")
+    expect(r.reading?.doubtful, command).toBe(true)
+    expect(r.exception).toBeUndefined()
+  })
+
+  it("a doubt with no rule that concerns it changes nothing", () => {
+    const unwritten = denyRmOnly
+    for (const command of ["echo $(date)", "ls > out", "echo `date`", "(cd x; ls)", "echo 'unclosed", "$HOME/bin/tool a"]) {
+      const r = run(unwritten, command)
+      expect(r.verdict, command).toBe("ask")
+      expect(r.reading, command).toBeUndefined()
+      expect(r.impliedDefault, command).toBe(true)
+    }
+    expect(run(sealed({ [`${SH}(rm *)`]: DENY }, "allow"), "echo $(date)").verdict).toBe("allow")
+  })
+})
+
+describe("an ask is read the same way, and an allow recognises nothing more", () => {
+  const askRm = sealed({ [`${SH}(rm *)`]: "ask" }, "allow")
+  it("an ask plays on a launched command, over a broad allow", () => {
+    expect(run(askRm, "sudo rm x").verdict).toBe("ask")
+    expect(run(askRm, "env X=1 /bin/rm x").verdict).toBe("ask")
+    expect(run(askRm, "ls").verdict).toBe("allow")
+  })
+  it.each([
+    "sudo git status",
+    "env git status",
+    "FOO=1 git status",
+    "/usr/bin/git status",
+    "timeout 5 git status",
+    "bash -c 'git status'",
+    "git status > out",
+  ])("an allow written for the command does not cover %s", command => {
+    const rules = sealed({ [`${SH}(git status*)`]: "allow" })
+    expect(run(rules, command).verdict, command).toBe("ask")
+    expect(run(rules, "git status").verdict).toBe("allow")
+    expect(run(rules, "git status -s").verdict).toBe("allow")
+  })
+  it("an allow for a launcher does not allow what it launches under a deny", () => {
+    const rules = sealed({ [`${SH}(sudo *)`]: "allow", [`${SH}(rm *)`]: DENY })
+    expect(run(rules, "sudo rm x").verdict).toBe("deny")
+    expect(run(rules, "sudo ls").verdict).toBe("allow")
+  })
+  it("a more precise allow still wins over a broader deny on the command that was read", () => {
+    const rules = sealed({ [`${SH}(rm *)`]: DENY, [`${SH}(rm -rf /tmp/work/*)`]: "allow" })
+    expect(run(rules, "rm -rf /tmp/work/a").verdict).toBe("allow")
+    expect(run(rules, "sudo rm -rf /tmp/work/a").verdict).toBe("ask")
+  })
+})
+
+describe("everyday commands that only mention a name keep their answer", () => {
+  const rules = sealed({ [`${SH}(rm *)`]: DENY, [`${SH}(sudo *)`]: "ask", [`${SH}(curl *)`]: "ask" }, "allow")
+  it.each([
+    'git commit -m "rm -rf is dangerous"',
+    "git commit -m 'fix: sudo rm -rf handling'",
+    'git commit -m "remove the rm step; add curl docs"',
+    'echo "sudo rm x"',
+    "echo rm",
+    "echo sudo",
+    "grep rm file.txt",
+    "grep -rn 'sudo rm' src",
+    'git log --grep="rm x"',
+    "git log --oneline -5",
+    "ls -la",
+    "man rm",
+    "which rm",
+    "type sudo",
+    "printf 'rm x\\n'",
+    "cat notes.md",
+    "npm run build",
+    "pnpm --filter @scope/pkg test",
+    "make clean",
+    'python3 -c "import os; os.remove(\'x\')"',
+    "node -e \"console.log('rm x')\"",
+    'echo "timeout 5 rm x"',
+    "echo 'bash -c \"rm x\"'",
+    "cd dir && ls",
+    "cat a | head -5",
+    "git status # rm x",
+    "ssh host ls",
+    "ls -l 2>&1",
+    "sed -i 's/rm/RM/' file",
+    "docker run --rm image",
+    "terraform plan -out=plan",
+    "bash script.sh",
+    "bash -c 'echo hello'",
+    "env",
+    "env FOO=1 ls",
+    "xargs echo",
+  ])("%s", command => {
+    const r = run(rules, command)
+    expect(r.verdict, command).toBe("allow")
+    expect(r.reading, command).toBeUndefined()
+  })
+})
+
+describe("the readings themselves", () => {
+  const readings = (command: string) => commandReadings(command, splitCompound(command))
+  it("a plain command has none besides the bare form", () => {
+    expect(readings("git status -s")).toEqual([])
+    expect(readings("ls").map(r => r.text)).toEqual(["ls "])
+  })
+  it("words are read as a POSIX shell reads them, or not at all", () => {
+    expect(shellWords("a 'b c' \"d e\" f\\ g h''i")).toEqual(["a", "b c", "d e", "f g", "hi"])
+    expect(shellWords("a 'b")).toBeUndefined()
+    expect(shellWords("a \\")).toBeUndefined()
+  })
+  it("a quoted argument cannot forge the words that follow a program", () => {
+    expect(readings('env git "rm -rf x"').map(r => r.text)).toContain("git 'rm -rf x'")
+    expect(readings('env git "rm -rf x"').map(r => r.text)).not.toContain("git rm -rf x")
+  })
+  it("the bounds: a long line, a deep nesting and a long chain of launchers are read as doubtful, not skipped", () => {
+    const long = `${"echo a; ".repeat(Math.ceil(READING_LIMITS.chars / 8) + 10)}sudo rm x`
+    expect(long.length).toBeGreaterThan(READING_LIMITS.chars)
+    expect(run(denyRmOnly, long).verdict).toBe("ask")
+    expect(run(denyRmOnly, long).reading?.doubtful).toBe(true)
+    let nested = "rm x"
+    for (let i = 0; i < READING_LIMITS.depth + 3; i += 1) nested = `bash -c ${JSON.stringify(nested)}`
+    expect(run(denyRmOnly, nested).verdict).toBe("ask")
+    const chain = `${"sudo ".repeat(READING_LIMITS.launchers + 5)}rm x`
+    expect(run(denyRmOnly, chain).verdict).toBe("ask")
+    expect(run(denyRmOnly, chain).reading?.doubtful).toBe(true)
+  })
+  it("is linear: a hostile line is read in a short time", () => {
+    const hostile = `${"sudo -u a ".repeat(2000)}rm x ${"'".repeat(5000)}`
+    const many = Array.from({ length: 5000 }, (_, i) => `env c${i}`).join("; ")
+    const t = Date.now()
+    commandReadings(hostile, splitCompound(hostile))
+    commandReadings(many, splitCompound(many))
+    expect(Date.now() - t).toBeLessThan(2000)
+  })
+})
