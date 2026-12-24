@@ -101,6 +101,9 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
 export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   const gate = createDaemonCallGate(opts)
   installCallGate(gate)
+  // The server the daemon mounted for a session, read from the descriptor its launch, resume or restart wrote. Without the daemon's own URL nothing is recognised.
+  const daemonMcpUrl = opts.daemonMcpUrl
+  installDaemonMounts(daemonMcpUrl === undefined ? undefined : sessionId => daemonMountNamesOf(opts.registry.get(sessionId)?.mcpServers, daemonMcpUrl, sessionId))
   // A held `ask` opens its request when the engine can take it (a minimal engine, as in a test, keeps the wait it had).
   const requests = opts.engine !== undefined && isRequestsEngine(opts.engine) ? createHarnessRequests({ engine: opts.engine, log: opts.log ?? (line => console.warn(line)) }) : undefined
   installHarnessRequests(requests)
