@@ -37,6 +37,7 @@ import {
   resolveCheckpointIntervalMs,
   resolveSandboxCheckpointConfig,
   sandboxCheckpointOpts,
+  trackedSandboxDeliveryOpts,
   formatDeliveryNotice,
   formatUncommittedRescueNotice,
   parseProbe,
@@ -111,8 +112,8 @@ describe("delivery commands", () => {
   it("skip client-side hooks on every push, so a repo's pre-push gate cannot block a checkpoint", () => {
     const pushes = [
       buildPushCommand(target),
-      buildCheckpointPushCommand(target),
-      buildCheckpointPushCommand(target, "custom/"),
+      buildCheckpointPushCommand(target, undefined, "always"),
+      buildCheckpointPushCommand(target, "custom/", "always"),
       buildCheckpointDeleteCommand(target),
     ]
     for (const command of pushes) {
@@ -339,7 +340,7 @@ describe("uncommitted-work snapshot", () => {
     expect(probe).toContain("git update-ref refs/agentproto/checkpoint")
     expect(probe).not.toMatch(/git (stash|reset|checkout|commit )/)
     expect(probe.match(/git add/g)).toHaveLength(1)
-    expect(buildCheckpointPushCommand(target)).toBe(
+    expect(buildCheckpointPushCommand(target, undefined, "always")).toBe(
       "git -C '/home/user/agentproto' push --no-verify origin '+refs/agentproto/checkpoint:refs/heads/agentproto-checkpoint/wt/x'",
     )
   })
@@ -576,7 +577,7 @@ describe("uncommitted-work snapshot", () => {
   it("checkpointBranchOf/buildCheckpointPushCommand take a custom refPrefix, defaulting to the legacy one", () => {
     expect(checkpointBranchOf("wt/x")).toBe("agentproto-checkpoint/wt/x")
     expect(checkpointBranchOf("wt/x", "custom/")).toBe("custom/wt/x")
-    expect(buildCheckpointPushCommand(target, "custom/")).toBe(
+    expect(buildCheckpointPushCommand(target, "custom/", "always")).toBe(
       "git -C '/home/user/agentproto' push --no-verify origin '+refs/agentproto/checkpoint:refs/heads/custom/wt/x'",
     )
   })
@@ -1278,7 +1279,8 @@ describe("checkpoint push visibility gate", () => {
     expect(gated).toContain("api.github.com/repos/")
     expect(gated).toContain(CHECKPOINT_PUSH_WITHHELD_MARKER)
     expect(resolveSandboxCheckpointConfig(undefined, undefined).push).toBe("private-only")
-    expect(buildCheckpointPushCommand(target)).not.toContain("api.github.com")
+    expect(buildCheckpointPushCommand(target)).toContain("api.github.com")
+    expect(buildCheckpointPushCommand(target, undefined, "always")).not.toContain("api.github.com")
   })
 
   it("keeps the snapshot as a host bundle, and records it skipped, when the push is withheld", async () => {
@@ -1369,6 +1371,24 @@ describe("provenance stamp adds no commit to a published branch", () => {
     expect(git(repo, "rev-list", "--count", `${baseSha}..wt/pr`)).toBe("2")
   })
 
+  it("fails, adds nothing, and does not claim \"published\" when the remote cannot be asked", () => {
+    const repo = join(dir, "repo2")
+    spawnSync("git", ["init", "-q", "-b", "main", repo])
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "remote", "add", "origin", join(dir, "missing.git"))
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    const baseSha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "wt/x")
+    const tgt: SandboxDeliveryTarget = { checkoutDir: repo, branch: "wt/x", baseSha }
+    const run = spawnSync("sh", ["-c", buildProvenanceStampCommand(tgt, "sess_a")], { encoding: "utf8" })
+    expect(run.status).not.toBe(0)
+    expect(run.stdout).not.toContain(PROVENANCE_STAMP_SKIPPED_MARKER)
+    expect(run.stderr).toContain("could not ask the remote")
+    expect(git(repo, "rev-list", "--count", `${baseSha}..wt/x`)).toBe("0")
+  })
+
   it("records the stamp as skipped when the command reports it added nothing", async () => {
     const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
       if (o.command.includes("rev-list")) return result(0, `ahead=1\nuncommitted=0\nhead=${"a".repeat(40)}\n`)
@@ -1379,5 +1399,45 @@ describe("provenance stamp adds no commit to a published branch", () => {
     const record = await runSandboxDelivery({ exec, target, outDir: dir, sessionId: "sess_a" })
     expect(record.provenanceStamp?.status).toBe("skipped")
     expect(record.push.status).toBe("pushed")
+  })
+})
+
+describe("teardown delivery honours the configured push policy", () => {
+  const HEAD = "a".repeat(40)
+  const SNAP = "c".repeat(40)
+  const TREE = "d".repeat(40)
+
+  async function teardownWith(push: "never" | "always") {
+    const outDir = await mkdtemp(join(tmpdir(), "agentproto-teardown-policy-"))
+    const commands: string[] = []
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      commands.push(o.command)
+      if (o.command.includes("rev-list")) {
+        return result(0, `ahead=0\nuncommitted=1\nhead=${HEAD}\nsnapshot=${SNAP}\ntree=${TREE}\n`)
+      }
+      if (o.command.includes("bundle create")) return result(0, "4\n")
+      return result(0)
+    }
+    const opts = trackedSandboxDeliveryOpts({
+      exec,
+      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      target,
+      outDir,
+      config: resolveSandboxCheckpointConfig({ push, on: ["teardown"] }, undefined),
+      baseRef: "origin/main",
+    })
+    await opts.onBeforeTeardown()
+    await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    return commands.filter(c => c.includes("refs/agentproto/checkpoint:"))
+  }
+
+  it("never: the teardown snapshot is not pushed", async () => {
+    expect(await teardownWith("never")).toHaveLength(0)
+  })
+
+  it("always: the teardown push is not visibility-gated", async () => {
+    const pushes = await teardownWith("always")
+    expect(pushes).toHaveLength(1)
+    expect(pushes[0]).not.toContain("api.github.com")
   })
 })

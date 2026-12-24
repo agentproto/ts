@@ -405,11 +405,11 @@ export function buildPushCommand(target: SandboxDeliveryTarget): string {
 export function buildCheckpointPushCommand(
   target: SandboxDeliveryTarget,
   refPrefix?: string,
-  policy: CheckpointPushPolicy = "always",
+  policy: CheckpointPushPolicy = "private-only",
 ): string {
   const refspec = shellQuote(`+${SNAPSHOT_REF}:refs/heads/${checkpointBranchOf(target.branch, refPrefix)}`)
   const push = `git -C ${shellQuote(target.checkoutDir)} ${PUSH} origin ${refspec}`
-  if (policy !== "private-only") return push
+  if (policy === "always") return push
   // Visibility is read from the host's public API with NO credentials: an
   // anonymous 200 means public, an anonymous 404 means the repository is not
   // world-readable. Anything else (another host, no network, a rate limit,
@@ -468,7 +468,7 @@ export function buildBundleCommand(
 }
 
 /** Printed by the provenance stamp when it added no commit because the
- *  branch is already published (or the remote could not be asked). */
+ *  branch is already published. */
 export const PROVENANCE_STAMP_SKIPPED_MARKER = "provenance-stamp-skipped"
 
 /** The empty provenance commit's subject (see {@link buildProvenanceStampCommand}). */
@@ -496,11 +496,13 @@ export function buildProvenanceStampCommand(target: SandboxDeliveryTarget, sessi
     `cd ${shellQuote(target.checkoutDir)} && ref=${ref} && ` +
     // A branch the remote already has (a PR branch, an earlier delivery) gets
     // no extra commit: it would only re-trigger CI. When the remote cannot be
-    // asked, nothing is added either; a checkout with no origin is stamped.
+    // asked, the command fails (and is retried) instead of guessing; a
+    // checkout with no origin is stamped.
     `{ if git remote get-url origin >/dev/null 2>&1; then ` +
     `git ls-remote --exit-code --heads origin ${remoteRef} >/dev/null 2>&1; rc=$?; ` +
     `else rc=2; fi; ` +
-    `if [ "$rc" -ne 2 ]; then echo ${PROVENANCE_STAMP_SKIPPED_MARKER}; else ` +
+    `if [ "$rc" -eq 0 ]; then echo ${PROVENANCE_STAMP_SKIPPED_MARKER}; ` +
+    `elif [ "$rc" -ne 2 ]; then echo "could not ask the remote whether the branch is published (git exit $rc)" >&2; exit 1; else ` +
     `{ git log -1 --format=%B "$ref" | grep -qxF ${trailer} || ` +
     `{ old=$(git rev-parse "$ref") && new=$(git commit-tree "$ref^{tree}" -p "$old" -m ${message}) && ` +
     `git update-ref "$ref" "$new" "$old"; }; }; fi; }`
@@ -1344,6 +1346,8 @@ export function trackedSandboxDeliveryOpts(input: {
       ...base,
       target,
       snapshotUncommitted: input.config.onTeardown,
+      refPrefix: input.config.refPrefix,
+      checkpointPush: input.config.push,
       ...(input.onDelivery ? { onDelivery: input.onDelivery } : {}),
     })()
   if (!checkpoint) return { onBeforeTeardown }
