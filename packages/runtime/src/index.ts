@@ -3804,7 +3804,7 @@ export async function createGateway(
     },
     onMissing: ids => alertRoutineReconcileMissing(events.emit.bind(events), opts.defaultBootAgent, ids),
   })
-  routineRegistrarBox.registrar = routineRegistrar; const restoreRoutines = installRoutines({ appOfRoutine: ref => routineRegistrar.list().find(r => r.id === ref)?.owner?.replace(/^app:/, ""), appOfJob: id => routineRegistrar.appOfJob(id), settled: () => routineRegistrar.settled() })
+  routineRegistrarBox.registrar = routineRegistrar; const restoreRoutines = installRoutines({ appOfRoutine: ref => routineRegistrar.appOfRoutine(ref), appOfJob: id => routineRegistrar.appOfJob(id), settled: () => routineRegistrar.settled() })
 
   // AIP-68 clerk hook - a daemon subscriber that runs ONE clerk pass
   // (steward/secretary) after a session's turn ends, debounced on the

@@ -8,6 +8,7 @@
 import { isolatedAppRefusal } from "../apps/isolated/reach.js"
 import type { ApprovalRecord } from "./types.js"
 import type { ApprovalListFilter } from "./filter.js"
+import { deriveApprovalState } from "./classification.js"
 
 /** The marker a withheld request carries. */
 export const APPROVAL_WITHHELD = "app_isolated"
@@ -57,5 +58,8 @@ export function listSeenBy(list: (f?: ApprovalListFilter) => ApprovalRecord[], f
   const wide = list(safeFilter(filter))
   if (!wide.some(r => isWithheldFor(r, may))) return full
   const ids = new Set(full.map(r => r.id))
-  return wide.filter(r => isWithheldFor(r, may) || ids.has(r.id)).map(r => seenBy(r, may))
+  // A withheld request answers a `state` filter on the state its kept fields give, never on the fields that are left out.
+  const keptState = (r: ApprovalRecord) => deriveApprovalState({ status: r.status, ...(r.consumedAt !== undefined ? { consumedAt: r.consumedAt } : {}) })
+  const matches = (r: ApprovalRecord): boolean => (isWithheldFor(r, may) ? filter?.state === undefined || keptState(r) === filter.state : ids.has(r.id))
+  return wide.filter(matches).map(r => seenBy(r, may))
 }

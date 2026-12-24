@@ -140,6 +140,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     if (woken) return { wakeSet: true }
     return { wakeSet: false, wakeReason: reused ? "reused_request_not_waking_this_session" : callerSessionId === undefined ? "unidentified" : "shared_identity" }
   }
+  // A change to a request of an app this caller cannot reach is refused before the engine is asked.
+  const refusedForApp = (id: string): boolean => { const r = engine?.get(id); return r !== undefined && isWithheldFor(r, mayReadByReach) }
   const notAvailable = jsonContent({ error: "approvals engine not available" })
   /** What `approval_wait` returns for a record: also what a detached wait settles its job with. */
   const waitResult = (record: ApprovalRecord | undefined): McpTextResult =>
@@ -388,6 +390,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     async input => {
       if (!engine) return notAvailable
       try {
+        if (refusedForApp(input.id)) return jsonContent({ error: "app_isolated", message: "this app is served on its own address; open it there" })
         const record = engine.consume(input.id, requester(), input.payload)
         return jsonContent(seenBy(record, mayReadByReach))
       } catch (err) {
@@ -410,6 +413,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     async input => {
       if (!engine) return notAvailable
       try {
+        if (refusedForApp(input.id)) return jsonContent({ error: "app_isolated", message: "this app is served on its own address; open it there" })
         const record = await engine.cancel(input.id, requester(), {
           ...(input.supersedeBy !== undefined ? { supersedeBy: input.supersedeBy } : {}),
         })

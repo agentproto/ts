@@ -17,6 +17,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { IncomingMessage } from "node:http"
+import matter from "gray-matter"
 import { readFile } from "node:fs/promises"
 import { join as joinPath, resolve as resolvePath } from "node:path"
 
@@ -102,18 +103,20 @@ export function installRefusal(appId: string, dir: string, installedDir: string 
   return ok ? undefined : `${APP_ISOLATED_CODE}: this app is served on its own address; it is installed or updated by an operator, not from a page`
 }
 
-/** The `id` the manifest of `dir` declares, read from its frontmatter without loading anything (nothing is built or written to do it). */
+/** The `id` the manifest of `dir` declares, read from its frontmatter with the parser the loader uses and without loading anything (nothing is built or written to do it). */
 async function manifestIdOf(dir: string): Promise<string | undefined> {
   try {
-    const text = await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")
-    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
-    return front === undefined ? undefined : /^id:[ \t]*["']?([^"'#\r\n]+?)["']?[ \t]*(?:#.*)?$/m.exec(front)?.[1]
+    const id = (matter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
+    return typeof id === "string" && id !== "" ? id : undefined
   } catch { return undefined }
 }
 /** The install refusal judged on the id the manifest declares, before the package's UI is built or anything else is done for it. */
 export async function earlyInstallRefusal(dir: string, installedDirOf: (id: string) => string | undefined): Promise<string | undefined> {
   const id = await manifestIdOf(dir)
-  return id === undefined ? undefined : installRefusal(id, dir, installedDirOf(id))
+  if (id !== undefined) return installRefusal(id, dir, installedDirOf(id))
+  // A manifest that cannot be read, or names no id, is not judged on a name: while an app is isolated only a proven operator with no `Origin` goes on to build it.
+  if (!anyIsolated()) return undefined
+  return storage.getStore()?.origin === undefined && storage.getStore() !== undefined && currentCallerProof()?.kind === "operator" ? undefined : `${APP_ISOLATED_CODE}: this package's manifest cannot be read, and an app is served on its own address; it is installed by an operator, not from a page`
 }
 
 /** Where a tool takes its app from, or why it needs none. Every tool that takes an app id is here (a test walks the real list). */
@@ -136,7 +139,7 @@ const fromPurge = (a: Record<string, unknown>): string[] => {
 let runApp: ((runId: string) => string | undefined) | undefined
 /** How a workflow run names the app it belongs to; set once at boot by the daemon, which owns the runner. */
 export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): () => void { const before = runApp; runApp = fn; return () => { if (runApp === fn) runApp = before } }
-const fromWorkflowRun = (a: Record<string, unknown>): string[] => { const id = runApp?.(String(a.runId ?? "")); return id === undefined ? [] : [id] }
+const fromWorkflowRun = (a: Record<string, unknown>): string[] => { if (runApp === undefined) return everyIsolated(); const id = runApp(String(a.runId ?? "")); return id === undefined ? [] : [id] }
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
 const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
@@ -145,7 +148,8 @@ let routines: RoutineLookup | undefined
 /** How the daemon names the app a routine or a job was made for (the registrar's, never read from a name); returns a function that puts back what was there. */
 export function installRoutines(r: RoutineLookup | undefined): () => void { const before = routines; routines = r; return () => { if (routines === r) routines = before } }
 // Until the registrar's first pass has finished a job's app may not be known: every isolated app is then judged.
-const orEvery = (known: string | undefined): string[] => (routines?.settled() === false ? [...isolatedIdsOf(installed)] : known === undefined ? [] : [known])
+// Not installed, or not settled: the owners are not known, and the doubt closes for every isolated app.
+const orEvery = (known: string | undefined): string[] => (routines === undefined || !routines.settled() ? everyIsolated() : known === undefined ? [] : [known])
 const fromRoutineRef = (a: Record<string, unknown>): string[] => orEvery(routines?.appOfRoutine(String(a.ref ?? "")))
 const fromJobId = (a: Record<string, unknown>): string[] => orEvery(routines?.appOfJob(String(a.jobId ?? "")))
 // "Every app": each isolated one, or the closed setting itself when it cannot be read.

@@ -20,6 +20,9 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "../approvals/card-tool.js"
+import { isolationInputOf } from "../http/edge.js"
+import { readIsolationSetting } from "../apps/isolated/settings.js"
+import { installIsolation, runWithReach } from "../apps/isolated/reach.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
 
 let home: string
@@ -364,5 +367,25 @@ describe("Approvals MCP: approval_cancel", () => {
     expect(consumed.error).toBe("approval_not_approved")
     const again = parse(await client.callTool({ name: "approval_cancel", arguments: { id } }))
     expect(again.error).toBe("approval_not_pending")
+  })
+})
+
+describe("Approvals MCP: a request of an app served on its own address", () => {
+  it("is neither cancelled nor consumed by a call from a page, and stays as it was", async () => {
+    const APP = "@acme/rules-desk"
+    const restore = installIsolation(isolationInputOf(
+      { getApp: () => ({}), getRun: () => undefined, listApps: () => [{ appId: APP, dir: "/apps/rules" }] },
+      { setting: readIsolationSetting({ isolated: [APP] }) },
+    ))
+    try {
+      client = await connectClient()
+      const rec = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, appId: APP } as never, { kind: "agent", sessionId: "s1" } as never)
+      const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as never
+      for (const name of ["approval_cancel", "approval_consume"]) {
+        const out = parse(await runWithReach(page, () => client.callTool({ name, arguments: { id: rec.id, payload: { x: 1 } } })))
+        expect(out.error, name).toBe("app_isolated")
+      }
+      expect(engine.get(rec.id)?.status).toBe("pending")
+    } finally { restore() }
   })
 })

@@ -490,6 +490,13 @@ async function handleApprovalsRoutes(
   // A request of an app served on its own origin leaves with its content withheld for a reader that may not reach the app (`isolated-view.ts`).
   const may: MayRead = appId => isolatedAppRefusal(appId) === undefined || webClickGate(req, auth) === undefined
   const shown = <R extends ApprovalRecord>(r: R) => seenBy(r, may)
+  // A change to a request of an app this reader cannot reach is refused, whatever it would have answered.
+  const refusedForApp = (id: string): boolean => {
+    const record = engine.get(id)
+    if (record === undefined || !isWithheldFor(record, may)) return false
+    json(res, 403, { error: "app_isolated", message: "this app is served on its own address; open it there" })
+    return true
+  }
   const readable: ApprovalsEngine = { ...engine, list: f => listSeenBy(g => engine.list(g), f, may) as ApprovalRecord[] }
   if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, readable, auth.inbox)
 
@@ -685,6 +692,7 @@ async function handleApprovalsRoutes(
     }
     // The app that opened it with its call token consumes it with a call token: the same app, the same session.
     if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return handleAttestedConsume(req, res, id, body.payload, engine)
+    if (refusedForApp(id)) return true
     try {
       const record = engine.consume(id, requester, body.payload)
       json(res, 200, shown(record))
@@ -707,6 +715,7 @@ async function handleApprovalsRoutes(
     }
     const id = decodeURIComponent(cancelMatch[1] ?? "")
     const body = await readJsonBody(req)
+    if (refusedForApp(id)) return true
     const supersedeBy = isJsonRecord(body) && typeof body.supersedeBy === "string" ? body.supersedeBy : undefined
     const reason = isJsonRecord(body) ? body.reason : undefined
     // Measured trimmed, the way the engine stores it.

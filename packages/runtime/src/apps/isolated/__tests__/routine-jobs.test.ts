@@ -107,6 +107,24 @@ describe("a routine an app declares fires with no request, and acts for that app
       expect(scheduler.get(job.id)?.active).toBe(false)
     } finally { scheduler.shutdown() }
   })
+  it("after a pass that could not read the apps, the owners are not known: the registrar is not settled, so the job is judged on every isolated app and its output is held back", async () => {
+    const { scheduler, inner, job, dir, src, file } = await rig()
+    try {
+      let readable = true
+      const registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: async () => ({}), appRoutines: () => { if (!readable) throw new Error("apps not readable"); return [src(RULES)] }, appRoutineEnabled: () => true })
+      expect(file).toBeDefined()
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(true)
+      expect(registrar.appOfJob(job.id)).toBe(RULES)
+      readable = false
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(false)
+      await inner.run(job.id)
+      readable = true
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(true)
+    } finally { scheduler.shutdown() }
+  })
   it("a routine of an app that is not isolated is left as it was (no run identity is added)", async () => {
     const { scheduler, job, seen } = await rig([OTHER])
     try {

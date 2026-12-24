@@ -24,6 +24,7 @@ function makeMockRegistrar(definitions: unknown[] = [], overrides: Partial<Routi
     eventBindings: () => [],
     setAppRoutineEnabled: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     settled: () => true,
+    appOfRoutine: () => undefined,
     appOfJob: () => undefined,
     actingApp: () => undefined,
     ...overrides,

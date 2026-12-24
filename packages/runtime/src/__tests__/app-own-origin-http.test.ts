@@ -697,6 +697,15 @@ describe("a request of an isolated app keeps its place in /approvals and loses i
       expect(guess.map(r => r.id)).not.toContain(ids.other)
     })
   })
+  it("a state filter returns a withheld request only when the state its kept fields give is the one asked for", async () => {
+    await withApprovals(isolated, async (rig, ids) => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      const idsOf = async (q: string) => (JSON.parse((await rig.call(`/approvals${q}`, { headers: page })).body).approvals as Array<{ id: string }>).map(r => r.id)
+      expect(await idsOf("?state=pending")).toContain(ids.mine)
+      expect(await idsOf("?state=granted")).not.toContain(ids.mine)
+      expect(await idsOf("?state=cancelled")).not.toContain(ids.mine)
+    })
+  })
   it("the ETag follows the answer as it is rendered, not the stored records", async () => {
     await withApprovals(isolated, async rig => {
       const page = { origin: `http://127.0.0.1:${rig.port}` }
@@ -726,8 +735,14 @@ describe("a request of an isolated app keeps its place in /approvals and loses i
       const page = { origin: `http://127.0.0.1:${rig.port}` }
       for (const [path, body] of [[`/approvals/${ids.mine}/cancel`, "{}"], [`/approvals/${ids.mine}/consume`, JSON.stringify({ payload: { n: "SECRET-PAYLOAD" } })]] as const) {
         const a = await rig.call(path, { method: "POST", body, headers: page })
+        expect(a.status, path).toBe(403)
+        expect(a.body, path).toMatch(/app_isolated/)
         expect(a.body, path).not.toMatch(/SECRET/)
       }
+      // Nothing was changed, and the requests of the other apps are still served.
+      expect(approvals!.get(ids.mine)?.status).toBe("pending")
+      expect((await rig.call(`/approvals/${ids.other}/cancel`, { method: "POST", body: "{}", headers: page })).status).toBe(200)
+      expect(approvals!.get(ids.other)?.status).toBe("cancelled")
     })
   })
   it("with no app isolated every answer is what it was", async () => {
@@ -760,7 +775,7 @@ describe("the routine and cron routes follow the app a routine or a job was made
     fakeRegistrar = {
       list: () => [], reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }), trigger: async () => ({ ok: true, summary: "x" }),
       setAppRoutineEnabled: async (ref: string) => { effects.push(`enable ${ref}`); return { registered: [], skipped: [], removed: [], errors: [] } },
-      eventBindings: () => [], settled: () => true, appOfJob: () => undefined, actingApp: () => undefined,
+      eventBindings: () => [], settled: () => true, appOfRoutine: () => undefined, appOfJob: () => undefined, actingApp: () => undefined,
     }
     try { await withServer(isolated, fn) } finally { fakeCron = undefined; fakeRegistrar = undefined }
   }

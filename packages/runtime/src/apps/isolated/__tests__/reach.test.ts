@@ -190,6 +190,13 @@ describe("the routines and jobs of an app are judged on the app they were made f
       expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("routine_set_enabled", { ref: `${OTHER}/x` }))).toBeUndefined()
     } finally { undo() }
   })
+  it("while the owners are not known and the setting cannot be read, every job is closed, an operator included", () => {
+    restore = installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated: "nope" }) }))
+    const undo = installRoutines(lookup(false))
+    try {
+      expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("cron_delete", { jobId: "any" }))?.code).toBe("app_isolated")
+    } finally { undo() }
+  })
   it("until the registrar's first pass is done, a page is refused for any job or routine while an app is isolated", () => {
     isolate()
     const undo = installRoutines(lookup(false))
@@ -228,7 +235,16 @@ describe("the other doors named by the review", () => {
       writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${RULES}"\nui:\n  path: ui.html\n  build:\n    command: touch built\n---\n`)
       expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toMatch(/app_isolated/)
       expect(await asRequest(undefined, proofs.operator, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
-      writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: ${OTHER}\n---\n`)
+      // The id as the loader reads it, not as it is spelled: an escape or an anchor names the same app.
+      for (const spelled of [`"@acme/rules\\u002ddesk"`, `&x "${RULES}"`, `'${RULES}'`]) {
+        writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: ${spelled}\n---\n`)
+        expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined)), spelled).toMatch(/app_isolated/)
+      }
+      // A manifest that cannot be read names no app: while one is isolated, only an operator installs it.
+      writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nid: [unclosed\n---\n`)
+      expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toMatch(/cannot be read/)
+      expect(await asRequest(undefined, proofs.operator, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
+      writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${OTHER}"\n---\n`)
       expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })

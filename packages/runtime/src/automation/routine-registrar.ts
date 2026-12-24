@@ -237,6 +237,8 @@ export interface RoutineRegistrar {
   eventBindings(): ResolvedEventBinding[]
   /** False until the first pass has finished: until then `appOfJob` may not know a job the disk still holds. */
   settled(): boolean
+  /** The app that declares this routine (`<appId>/<id>`): what the last pass read, else the owner the registrar kept from before. */
+  appOfRoutine(ref: string): string | undefined
   /** The app whose routine this job was made for, by job id (it outlives a rename or an edit of the job): what its history may show is the app's. */
   appOfJob(jobId: string): string | undefined
   /**
@@ -258,6 +260,8 @@ function scanRoutineFiles(routinesDir: string): Array<{ id: string; file: string
 }
 
 /** Stable content signature — used to decide whether an already-registered job needs delete+recreate. */
+const appOfOwner = (owner: string | undefined): string | undefined => (owner?.startsWith("app:") ? owner.slice("app:".length) : undefined)
+
 function actionSignature(schedule: ScheduleCronShape, action: CronAction): string {
   return JSON.stringify({ schedule, action })
 }
@@ -302,6 +306,7 @@ export function createRoutineRegistrar(opts: {
   /** routine id → the id of the job this registrar made or confirmed for it on its last pass. */
   const jobOfRoutine = new Map<string, string>()
   const appOfJobId = new Map<string, string>()
+  let reading = false
   let passed = false
   let lastEventBindings: ResolvedEventBinding[] = []
   // Ids that had a job at the previous pass, and who owns each — durable when a statePath is set.
@@ -616,7 +621,8 @@ export function createRoutineRegistrar(opts: {
           )
         }
       }
-      passed = true
+      // Known owners need a pass that could read the apps: after one that could not, the lookups stay closed.
+      passed = !(appsUnreadable || appAgentsUnreadable)
       return result
     }),
 
@@ -669,8 +675,18 @@ export function createRoutineRegistrar(opts: {
       return passed
     },
 
+    appOfRoutine(ref) {
+      return appOfOwner(lastParsed.find(p => p.frontmatter.id === ref)?.owner ?? knownOwners.get(ref))
+    },
+
     appOfJob(jobId) {
-      return appOfJobId.get(jobId)
+      const made = appOfJobId.get(jobId)
+      if (made !== undefined || reading) return made
+      // The scheduler handed to the registrar may itself ask whose a job is (to hide its output): the label is read once, not again from there.
+      reading = true
+      let label: string | undefined
+      try { label = cronScheduler.get(jobId)?.label } finally { reading = false }
+      return label?.startsWith(JOB_LABEL_PREFIX) ? appOfOwner(lastParsed.find(p => p.frontmatter.id === label.slice(JOB_LABEL_PREFIX.length))?.owner ?? knownOwners.get(label.slice(JOB_LABEL_PREFIX.length))) : undefined
     },
 
     actingApp(job) {
