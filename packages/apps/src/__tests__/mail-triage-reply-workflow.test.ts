@@ -30,6 +30,14 @@ describe("mail-triage reply writer", () => {
     }
   })
 
+  it("renders the thread as JSON and the instruction only when given", async () => {
+    const app = await loadAppHandle(APP_DIR)
+    const wf = app.workflows.find(w => w.id === "draft-reply")!
+    const prompt = (wf.steps[0] as unknown as { prompt: string }).prompt
+    expect(prompt).toContain("{{input.thread}}")
+    expect(prompt).toMatch(/\{\{#instruction\}\}[\s\S]*\{\{instruction\}\}[\s\S]*\{\{\/instruction\}\}/)
+  })
+
   it("requires subject and body in the output", async () => {
     const app = await loadAppHandle(APP_DIR)
     const wf = app.workflows.find(w => w.id === "draft-reply")!
