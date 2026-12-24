@@ -142,9 +142,9 @@ const NEWLINES = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 const RESERVED = new Set(["type", "tool", "why", "on", "effect", "read as", "requested by", "control", "state", "not shown", "cut"])
 
 /** Format characters (zero width, bidi marks and overrides) never reach the card from a caller. */
-const stripFormat = (t: string): string => t.replace(/\p{Cf}/gu, "")
+export const stripFormat = (t: string): string => t.replace(/\p{Cf}/gu, "")
 const normTitle = (t: string): string => stripFormat(t).normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase()
-const oneLine = (t: string, max = MAX_NAME_CHARS): string => {
+export const oneLine = (t: string, max = MAX_NAME_CHARS): string => {
   const flat = stripFormat(t).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()
   return flat.length > max ? `${flat.slice(0, max)}...` : flat
 }

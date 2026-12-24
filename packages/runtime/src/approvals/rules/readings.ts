@@ -23,6 +23,9 @@ export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve:
 
 // ── A shell line read into its simple commands ──────────────────────────────────────────────────
 
+/** What the searches for the end of an arithmetic expansion may still look at, for the line being read (reset by `commandReadings`). */
+let arithLeft = 0
+
 interface ScanCommand {
   words: string[]
   /** The text of the here-documents given to this command as its input. */
@@ -37,14 +40,30 @@ interface Scan {
 }
 
 /** Words that only introduce a command: the command is the next word. */
-const PREFIX_WORDS: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{"])
+const PREFIX_WORDS: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{", "coproc"])
 /** Words that only close a construct, with nothing to run. */
 const CLOSING_WORDS: ReadonlySet<string> = new Set(["fi", "done", "esac", "}"])
 /** What a substitution leaves in a word: its value is not known, and it expands. */
 const SUBSTITUTED = "$_"
 
+const ANSI_ESCAPES: Readonly<Record<string, string>> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" }
+
+/** The text of a `$'…'` word with its escapes resolved (`\n`, `\xHH`, `\NNN`, `\uHHHH`, `\UHHHHHHHH`); an unknown escape stays as written. */
+function ansiC(body: string): string {
+  let out = ""
+  for (let k = 0; k < body.length; k += 1) {
+    const ch = body[k]!
+    if (ch !== "\\" || k + 1 >= body.length) { out += ch; continue }
+    const n = body[k + 1]!
+    const hex = n === "x" ? /^[0-9a-fA-F]{1,2}/.exec(body.slice(k + 2)) : n === "u" ? /^[0-9a-fA-F]{1,4}/.exec(body.slice(k + 2)) : n === "U" ? /^[0-9a-fA-F]{1,8}/.exec(body.slice(k + 2)) : null
+    const oct = /^[0-7]{1,3}$/.test(n) ? /^[0-7]{1,3}/.exec(body.slice(k + 1)) : null
+    if (hex) { out += String.fromCodePoint(Math.min(parseInt(hex[0], 16), 0x10ffff)); k += 1 + hex[0].length } else if (oct) { out += String.fromCharCode(parseInt(oct[0], 8) & 255); k += oct[0].length } else if (n in ANSI_ESCAPES) { out += ANSI_ESCAPES[n]; k += 1 } else out += ch
+  }
+  return out
+}
+
 /** The simple commands of a line, with the ones inside substitutions and subshells. Linear in the length of the line: each character is read by one frame. */
-function scanShell(text: string, start: number, closer: ")" | "`" | undefined, depth: number): Scan {
+function scanShell(text: string, start: number, closer: ")" | undefined, depth: number): Scan {
   const commands: ScanCommand[] = []
   let uncertain = false
   if (depth > READING_LIMITS.depth) return { commands, uncertain: true, end: text.length }
@@ -60,6 +79,8 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
   let inTest = false
   let cases = 0
   let inPattern = false
+  /** Whether the word that comes is the name of a `coproc`. */
+  let coprocNamed = false
 
   const absorb = (r: Scan): number => {
     commands.push(...r.commands)
@@ -83,17 +104,29 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       if (w === "esac" && !wasQuoted) { inPattern = false; cases -= 1 }
       return
     }
+    // The words of `[[ … ]]` are operands, never a command; the substitutions in them were read where they stood.
     if (inTest) {
       if (w === "]]" && !wasQuoted) inTest = false
-      else cmd.words.push(w)
       return
     }
     if (cmd.words.length === 0 && !wasQuoted) {
       if (PREFIX_WORDS.has(w) || CLOSING_WORDS.has(w)) {
         if (w === "esac" && cases > 0) cases -= 1
+        coprocNamed = w === "coproc"
         return
       }
       if (w === "[[") { inTest = true; return }
+    }
+    // `function NAME`: the name is not a command; what follows (`{ … }`) is read as the body.
+    if (w === "!" && !wasQuoted && cmd.words[0] === "time" && cmd.words.slice(1).every((x) => x.startsWith("-"))) return
+    // `coproc NAME { … }`: the name is not a command either.
+    if (coprocNamed && cmd.words.length === 0) {
+      coprocNamed = false
+      if (!wasQuoted && /^\s*\{/.test(text.slice(i, i + 20))) return
+    }
+    if (cmd.words.length === 1 && cmd.words[0] === "function" && !wasQuoted) {
+      cmd = { words: [], bodies: [] }
+      return
     }
     if (cmd.words[0] === "case" && !wasQuoted && w === "in" && cmd.words.length >= 2) {
       cases += 1
@@ -139,6 +172,9 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
   const arithmeticEnd = (str: string, from: number): number => {
     let level = 0
     for (let k = from; k < str.length; k += 1) {
+      // A search that does not end where it began is bounded for the whole line, so a line of open parentheses is not searched again from each one.
+      arithLeft -= 1
+      if (arithLeft < 0) return -1
       const ch = str[k]!
       if (ch === "\\") k += 1
       else if (ch === "'" || ch === "`") { const close = str.indexOf(ch, k + 1); if (close < 0) return -1; k = close }
@@ -160,6 +196,25 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
     }
     return absorb(scanShell(str, open + 2, ")", d))
   }
+  /**
+   * The command in backticks that opens at `open` of `str`: inside, a backslash before a backtick, a `$` or another backslash only protects it from
+   * the outer reading, so the body is read with those backslashes taken off (this is how a command in backticks holds another one). Returns the index after the closing backtick.
+   */
+  function backtick(str: string, open: number, d: number): number {
+    let k = open + 1
+    let body = ""
+    while (k < str.length && str[k] !== "`") {
+      const ch = str[k]!
+      if (ch === "\\" && k + 1 < str.length) {
+        const n = str[k + 1]!
+        body += n === "`" || n === "$" || n === "\\" ? n : ch + n
+        k += 2
+      } else { body += ch; k += 1 }
+    }
+    if (k >= str.length) uncertain = true
+    absorb(scanShell(body, 0, undefined, d))
+    return Math.min(k + 1, str.length)
+  }
   /** The `${ … }` at `open` of `str` (the `$` is at `open`): the commands in it are collected, and the index after its `}` is returned. */
   const readBraced = (str: string, open: number, d: number): number => {
     let level = 1
@@ -169,7 +224,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       if (ch === "\\") k += 2
       else if (ch === "'") { const close = str.indexOf("'", k + 1); if (close < 0) break; k = close + 1 }
       else if (ch === '"') k = skipDouble(str, k + 1, d + 1)
-      else if (ch === "`") k = absorb(scanShell(str, k + 1, "`", d + 1))
+      else if (ch === "`") k = backtick(str, k, d + 1)
       else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d + 1)
       else if (ch === "$" && str[k + 1] === "{") { level += 1; k += 2 }
       else if (ch === "}") { level -= 1; k += 1; if (level === 0) return k }
@@ -187,7 +242,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       if (ch === "\\") k += 2
       else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
       else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
-      else if (ch === "`") k = absorb(scanShell(str, k + 1, "`", d))
+      else if (ch === "`") k = backtick(str, k, d)
       else k += 1
     }
     uncertain = true
@@ -199,7 +254,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       if (str[k] === "\\") k += 2
       else if (str[k] === "$" && str[k + 1] === "(") k = readSub(str, k, d)
       else if (str[k] === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
-      else if (str[k] === "`") k = absorb(scanShell(str, k + 1, "`", d))
+      else if (str[k] === "`") k = backtick(str, k, d)
       else k += 1
     }
   }
@@ -257,7 +312,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
           i += 2
         } else if (d === "$" && text[i + 1] === "(") i = substitution(i)
         else if (d === "$" && text[i + 1] === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED }
-        else if (d === "`") { i = absorb(scanShell(text, i + 1, "`", depth + 1)); cur += SUBSTITUTED }
+        else if (d === "`") { i = backtick(text, i, depth + 1); cur += SUBSTITUTED }
         else { cur += d; i += 1 }
       }
       if (!closed) uncertain = true
@@ -268,11 +323,11 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       if (n === "(") { i = substitution(i); continue }
       if (n === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED; inWord = true; continue }
       if (n === "'") {
-        // `$'…'`: escapes are resolved by the shell, so the value is not known (kept raw, and it expands).
+        // `$'…'`: the escapes are resolved the way the shell does, so the word is what it will be.
         let k = i + 2
         while (k < text.length && text[k] !== "'") k += text[k] === "\\" ? 2 : 1
         if (k >= text.length) uncertain = true
-        cur += text.slice(i, k + 1)
+        cur += ansiC(text.slice(i + 2, k))
         inWord = true
         quoted = true
         i = k + 1
@@ -284,8 +339,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       continue
     }
     if (c === "`") {
-      if (closer === "`") { endCommand(); return { commands, uncertain, end: i + 1 } }
-      i = absorb(scanShell(text, i + 1, "`", depth + 1))
+      i = backtick(text, i, depth + 1)
       cur += SUBSTITUTED
       inWord = true
       continue
@@ -339,9 +393,10 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       endWord()
       if (inPattern) { i += 1; continue }
       // `(( … ))` at the start of a command is arithmetic: nothing runs, but the substitutions in it do.
-      if (text[i + 1] === "(" && cmd.words.length === 0) {
+      const forLoop = cmd.words.length === 1 && cmd.words[0] === "for"
+      if (text[i + 1] === "(" && (cmd.words.length === 0 || forLoop)) {
         const end = arithmeticEnd(text, i + 2)
-        if (end >= 0) { expansions(text.slice(i + 2, end), depth + 1); i = end + 2; continue }
+        if (end >= 0) { expansions(text.slice(i + 2, end), depth + 1); if (forLoop) cmd = { words: [], bodies: [] }; i = end + 2; continue }
       }
       // `name() {`: a function being defined runs nothing.
       const defined = cmd.words.length === 1 && /^\s*\)/.exec(text.slice(i + 1, i + 40))
@@ -383,6 +438,10 @@ interface LauncherSpec {
   positional?: number
   /** A short option whose value is itself a command line. */
   splitValue?: string
+  /** The long option that does the same (`env --split-string`). */
+  splitLong?: string
+  /** Short options whose value, if any, is only the rest of the same word (`xargs -i`, `-I{}`): the next word is never its value. */
+  optional?: string
   /** Short options that make the rest a command line given to a shell. */
   shellFlag?: string
   /** Short options that only look something up (`command -v rm`, `sudo -l`): no command is run. */
@@ -392,9 +451,9 @@ interface LauncherSpec {
 }
 
 const LAUNCHERS: ReadonlyMap<string, LauncherSpec> = new Map<string, LauncherSpec>([
-  ["sudo", { value: "ughpCTrtUDR", flag: "AbEeHiKklnPSsVvB", shellFlag: "si", lookup: "lvVK", longValue: ["user", "group", "host", "prompt", "chdir", "role", "type", "close-from", "other-user", "command-timeout"], longFlag: ["askpass", "background", "preserve-env", "login", "non-interactive", "shell", "stdin", "reset-timestamp", "remove-timestamp", "set-home", "preserve-groups", "bell"], longLookup: ["list", "validate", "version", "help"] }],
+  ["sudo", { value: "ughpCTrtUDR", flag: "AbEeHiKklnPSsVvB", shellFlag: "si", lookup: "lvVKe", longValue: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "close-from", "other-user", "command-timeout"], longFlag: ["askpass", "background", "preserve-env", "login", "non-interactive", "shell", "stdin", "reset-timestamp", "remove-timestamp", "set-home", "preserve-groups", "bell"], longLookup: ["list", "validate", "version", "help", "edit"] }],
   ["doas", { value: "uC", flag: "nsL" }],
-  ["env", { value: "uCPS", flag: "i0v", splitValue: "S", longValue: ["unset", "chdir", "split-string"], longFlag: ["ignore-environment", "null", "debug"] }],
+  ["env", { value: "uCPS", flag: "i0v", splitValue: "S", splitLong: "split-string", longValue: ["unset", "chdir", "split-string"], longFlag: ["ignore-environment", "null", "debug", "block-signal", "default-signal", "ignore-signal", "list-signal-handling"] }],
   ["time", { value: "fo", flag: "pvalV", longValue: ["format", "output"], longFlag: ["portability", "verbose", "append"] }],
   ["nohup", { value: "", flag: "" }],
   ["command", { value: "", flag: "p", lookup: "vV" }],
@@ -403,9 +462,9 @@ const LAUNCHERS: ReadonlyMap<string, LauncherSpec> = new Map<string, LauncherSpe
   ["setsid", { value: "", flag: "cfw", longFlag: ["ctty", "fork", "wait"] }],
   ["nice", { value: "n", flag: "", longValue: ["adjustment"] }],
   ["ionice", { value: "cnpPu", flag: "t", longValue: ["class", "classdata", "pid", "pgid", "uid"], longFlag: ["ignore"] }],
-  ["timeout", { value: "sk", flag: "v", positional: 1, longValue: ["signal", "kill-after"], longFlag: ["foreground", "preserve-status", "verbose"] }],
+  ["timeout", { value: "sk", flag: "vfp", positional: 1, longValue: ["signal", "kill-after"], longFlag: ["foreground", "preserve-status", "verbose"] }],
   ["stdbuf", { value: "ioe", flag: "", longValue: ["input", "output", "error"] }],
-  ["xargs", { value: "IniPLsdEaJRS", flag: "0rtpxo", longValue: ["replace", "max-args", "max-procs", "max-lines", "max-chars", "delimiter", "eof", "arg-file"], longFlag: ["null", "no-run-if-empty", "verbose", "interactive", "exit", "open-tty"] }],
+  ["xargs", { value: "InPLsdEaJRS", flag: "0rtpxo", optional: "ile", longValue: ["max-args", "max-procs", "max-chars", "delimiter", "arg-file", "process-slot-var"], longFlag: ["replace", "max-lines", "eof", "null", "no-run-if-empty", "verbose", "interactive", "exit", "open-tty", "show-limits", "version", "help"] }],
   ["caffeinate", { value: "tw", flag: "dimsu" }],
 ])
 
@@ -442,11 +501,22 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
   let positional = spec.positional ?? 0
   while (i < words.length) {
     const w = words[i]!
-    if (w === "--") { i += 1; break }
+    if (w === "--") {
+      i += 1
+      // The words that belong to the launcher come after `--` as well (`timeout -- 5 cmd`).
+      while (positional > 0 && i < words.length) { positional -= 1; i += 1 }
+      break
+    }
     if (w.startsWith("--")) {
       const eq = w.indexOf("=")
       const name = w.slice(2, eq < 0 ? undefined : eq)
-      if (spec.longValue?.includes(name)) { i += eq < 0 ? 2 : 1; continue }
+      if (spec.longValue?.includes(name)) {
+        const value = eq >= 0 ? w.slice(eq + 1) : words[i + 1]
+        if (value === undefined) return "unknown"
+        if (name === spec.splitLong) split = value
+        i += eq < 0 ? 2 : 1
+        continue
+      }
       if (spec.longFlag?.includes(name)) { i += 1; continue }
       if (spec.longLookup?.includes(name)) { lookup = true; i += 1; continue }
       return "unknown"
@@ -457,6 +527,7 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
         const ch = w[k]!
         if (spec.lookup?.includes(ch)) { lookup = true; continue }
         if (spec.flag.includes(ch)) { if (spec.shellFlag?.includes(ch)) shell = true; continue }
+        if (spec.optional?.includes(ch)) break
         if (spec.value.includes(ch)) {
           const attached = w.slice(k + 1)
           const value = attached !== "" ? attached : words[i + 1]
@@ -477,11 +548,26 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
   return { rest, ...(shell ? { shell: rest.join(" ") } : {}), ...(split !== undefined ? { split } : {}), ...(lookup ? { lookup: true as const } : {}) }
 }
 
+/** Whether the arguments make a shell only check the syntax (`-n`, `-o noexec`): nothing it is given runs. */
+function shellReadsNothing(args: string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const w = args[i]!
+    if (w === "--") return false
+    if (w.startsWith("--")) continue
+    if (w[0] !== "-" && w[0] !== "+") return false
+    for (const ch of w.slice(1)) {
+      if (ch === "o" || ch === "O") { if (ch === "o" && w[0] === "-" && args[i + 1] === "noexec") return true; i += 1 } else if (ch === "n" && w[0] === "-") return true
+    }
+  }
+  return false
+}
+
 /**
  * The command string a shell is given with `-c` (`-c`, `-lc`, `-euo pipefail -c`...), or `undefined` when it runs a script or reads stdin.
  * Options that take a value (`-o name`, `-O name`, `--rcfile file`) are stepped over.
  */
 function shellCommandString(args: string[]): string | undefined {
+  if (shellReadsNothing(args)) return undefined
   let sawC = false
   for (let i = 0; i < args.length; i += 1) {
     const w = args[i]!
@@ -501,6 +587,7 @@ function shellCommandString(args: string[]): string | undefined {
 
 /** Whether a shell given these arguments reads its commands from its input: no `-c` string, no script file (`-s` and `-` say so even with arguments after). */
 function shellReadsInput(args: string[]): boolean {
+  if (shellReadsNothing(args)) return false
   let sawC = false
   let sawS = false
   for (let i = 0; i < args.length; i += 1) {
@@ -523,32 +610,88 @@ function shellReadsInput(args: string[]): boolean {
   return !sawC
 }
 
-/**
- * Whether the command a line really runs (after assignments and launchers) is a shell that reads its commands from its input, which is
- * what a here-document or a here-string given to it is. `maybe`: a launcher or a program name that could not be followed.
- */
-function runsShellOnInput(given: string[]): "yes" | "no" | "maybe" {
+/** One word list read through the launchers in front of it: the one place the program that really runs is found. */
+interface Chain {
+  /** The words at each level: the command as given (assignments set aside), then what is left after each launcher. Each is a reading of its own. */
+  levels: { words: string[]; via: string[] }[]
+  /** How the chain ended. */
+  end:
+    | { kind: "program"; words: string[]; via: string[] }
+    /** A launcher gave a command line to a shell (`sudo -s rest`): `text` is that line, empty for a shell with no command. */
+    | { kind: "line"; text: string; via: string[] }
+    /** The name of the program is only known at run time. */
+    | { kind: "expands"; words: string[]; via: string[] }
+    /** A launcher option that is not in the tables: what follows may or may not be the command. */
+    | { kind: "unknown"; words: string[]; via: string[] }
+    | { kind: "deep"; words: string[]; via: string[] }
+    /** Nothing runs (a lookup, no word left). */
+    | { kind: "none" }
+  /** Whether what is given to the chain as input reaches the program it ends in (`xargs` keeps it for itself). */
+  inputReaches: boolean
+  /** Command lines a launcher carried that could not be spliced in front of the command (`env -S` with several commands): read as lines of their own. */
+  lines: string[]
+}
+
+function resolveChain(given: string[]): Chain {
+  const levels: Chain["levels"] = []
+  const lines: string[] = []
+  const via: string[] = []
+  let inputReaches = true
   let words = given
   for (let step = 0; step < READING_LIMITS.launchers; step += 1) {
     let i = 0
     while (i < words.length && ASSIGNMENT.test(words[i]!)) i += 1
     words = words.slice(i)
-    if (words.length === 0) return "no"
-    if (expands(baseName(words[0]!))) return "maybe"
+    if (words.length === 0) return { levels, end: { kind: "none" }, inputReaches, lines }
+    // A program that expands is not a name: its value is unknown.
+    if (expands(baseName(words[0]!))) return { levels, end: { kind: "expands", words, via: [...via] }, inputReaches, lines }
+    levels.push({ words, via: [...via] })
     const name = baseName(words[0]!)
     const spec = LAUNCHERS.get(name)
-    if (spec !== undefined) {
-      const taken = consumeLauncher(words.slice(1), spec)
-      if (taken === "unknown") return "maybe"
-      if (taken.lookup === true) return "no"
-      // `sudo -s` alone is a shell reading its input; with a command it runs that command through a shell.
-      if (taken.shell !== undefined) return taken.rest.length === 0 ? "yes" : "no"
-      words = taken.rest
-      continue
+    if (spec === undefined) return { levels, end: { kind: "program", words, via: [...via] }, inputReaches, lines }
+    const taken = consumeLauncher(words.slice(1), spec)
+    via.push(name)
+    if (taken === "unknown") return { levels, end: { kind: "unknown", words: words.slice(1), via: [...via] }, inputReaches, lines }
+    if (taken.lookup === true) return { levels, end: { kind: "none" }, inputReaches, lines }
+    if (name === "xargs") inputReaches = false
+    if (taken.shell !== undefined) return { levels, end: { kind: "line", text: taken.shell, via: [...via] }, inputReaches, lines }
+    if (taken.split !== undefined) {
+      // `env -S 'cmd args'`: the words of the value stand in front of the others, as the command.
+      const scan = scanShell(taken.split, 0, undefined, 0)
+      if (scan.commands.length === 1 && !scan.uncertain) { words = [...scan.commands[0]!.words, ...taken.rest]; continue }
+      lines.push(taken.split)
     }
-    return SHELLS.has(name) && shellReadsInput(words.slice(1)) ? "yes" : "no"
+    words = taken.rest
   }
-  return "maybe"
+  // Launchers all the way down: past the bound, whatever follows may be the command.
+  return { levels, end: { kind: "deep", words, via: [...via] }, inputReaches, lines }
+}
+
+/**
+ * Whether what is given as input to the command (a here-document, a here-string) is read as a script: the program the chain ends in is a shell
+ * that reads its commands from its input, and the input reaches it. `maybe`: a part of the chain could not be followed.
+ */
+function inputIsScript(given: string[], depth = 0): "yes" | "no" | "maybe" {
+  if (depth > READING_LIMITS.depth) return "maybe"
+  const chain = resolveChain(given)
+  const worst = (list: ("yes" | "no" | "maybe")[]): "yes" | "no" | "maybe" => (list.includes("yes") ? "yes" : list.includes("maybe") ? "maybe" : "no")
+  const ofLine = (text: string): "yes" | "no" | "maybe" => {
+    const scan = scanShell(text, 0, undefined, 0)
+    const inner = worst(scan.commands.map(c => inputIsScript(c.words, depth + 1)))
+    return scan.uncertain && inner === "no" ? "maybe" : inner
+  }
+  const lines = chain.lines.map(ofLine)
+  const end = chain.end
+  let here: "yes" | "no" | "maybe"
+  switch (end.kind) {
+    case "none": here = "no"; break
+    case "expands": case "unknown": case "deep": here = "maybe"; break
+    // A shell asked for with no command reads its input; with one, the line it runs is judged like any command line.
+    case "line": here = end.text === "" ? "yes" : ofLine(end.text); break
+    case "program": here = SHELLS.has(baseName(end.words[0]!)) && shellReadsInput(end.words.slice(1)) ? "yes" : "no"; break
+  }
+  if (!chain.inputReaches && here !== "maybe") here = "no"
+  return worst([here, ...lines])
 }
 
 /** The words after a program's own global options, or `undefined` when there are none, or `"unknown"` when one of them is not known. */
@@ -580,7 +723,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   let work = 0
   /** The programs of the readings that were not kept (`add`). */
   const heads = new Set<string>()
-  const spend = (n: number): boolean => { work += n; return work > READING_LIMITS.work }
+  const workLimit = READING_LIMITS.work + 4 * Math.min(command.length, READING_LIMITS.hard)
+  const spend = (n: number): boolean => { work += n; return work > workLimit }
   const add = (text: string, doubtful: boolean, via: string[]): void => {
     if (seen.has(text)) return
     if (spend(text.length) || out.length >= limit) {
@@ -614,78 +758,65 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     }
   }
   const sub = (text: string, doubtful: boolean, via: string[], depth: number): void => {
-    if (spend(text.length)) { overflow = true; return }
-    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.chars) return lenient(text, via, READING_LIMITS.depth)
+    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.hard) return lenient(text, via, READING_LIMITS.depth)
     commands(text, doubtful, via, depth)
   }
   function commands(text: string, doubtful: boolean, via: string[], depth: number): void {
-    if (spend(text.length)) { overflow = true; return }
     const scan = scanShell(text, 0, undefined, 0)
     const uncertain = doubtful || scan.uncertain
     for (const c of scan.commands) {
       peel(c.words, uncertain, via, depth)
       // What is given as input to a shell that reads its commands from it is a script; to any other command it is text.
       if (c.bodies.length > 0) {
-        const reads = runsShellOnInput(c.words)
+        const reads = inputIsScript(c.words)
         if (reads !== "no") for (const b of c.bodies) sub(b, uncertain || reads === "maybe", [...via, "here-document"], depth + 1)
       }
     }
     if (scan.uncertain) lenient(text, via, depth)
   }
   function peel(given: string[], doubtful: boolean, via: string[], depth: number): void {
-    let words = given
-    const here = [...via]
-    if (depth > READING_LIMITS.depth) return anywhere(words, here)
-    for (let step = 0; step < READING_LIMITS.launchers; step += 1) {
-      let i = 0
-      while (i < words.length && ASSIGNMENT.test(words[i]!)) i += 1
-      words = words.slice(i)
-      if (words.length === 0) return
-      // A program that expands is not a name: its value is unknown.
-      if (expands(baseName(words[0]!))) { anywhere(words, here); return }
-      emit(words, doubtful, here)
-      const name = baseName(words[0]!)
-      const program = PROGRAMS.get(name)
-      if (program !== undefined) {
-        const stripped = afterGlobals(words, program)
-        if (stripped === "unknown") for (let k = 1; k < Math.min(words.length, 8); k += 1) { if (!words[k]!.startsWith("-")) emit([words[0]!, ...words.slice(k)], true, here) }
-        else if (stripped !== undefined) emit(stripped, doubtful, here)
-      }
-      const spec = LAUNCHERS.get(name)
-      if (spec !== undefined) {
-        const taken = consumeLauncher(words.slice(1), spec)
-        here.push(name)
-        if (taken === "unknown") { anywhere(words.slice(1), here); return }
-        if (taken.lookup === true) return
-        if (taken.shell !== undefined) { sub(taken.shell, doubtful, here, depth + 1); return }
-        if (taken.split !== undefined) sub(taken.split, doubtful, here, depth + 1)
-        words = taken.rest
-        continue
-      }
-      if (SHELLS.has(name)) {
-        const text = shellCommandString(words.slice(1))
-        if (text !== undefined) sub(text, doubtful, [...here, `${name} -c`], depth + 1)
-        return
-      }
-      // A trap's command runs later, but it is a command line given as text.
-      if (name === "trap" && words[1] !== undefined && !words[1].startsWith("-")) { sub(words[1], doubtful, [...here, "trap"], depth + 1); return }
-      if (name === "eval") { sub(words.slice(1).join(" "), doubtful, [...here, "eval"], depth + 1); return }
-      if (name === "find") {
-        for (let k = 1; k < words.length; k += 1) {
-          if (!["-exec", "-execdir", "-ok", "-okdir"].includes(words[k]!)) continue
-          let end = k + 1
-          while (end < words.length && words[end] !== ";" && words[end] !== "+") end += 1
-          peel(words.slice(k + 1, end), doubtful, [...here, "find -exec"], depth + 1)
-          k = end
-        }
-      }
+    if (depth > READING_LIMITS.depth) return anywhere(given, via)
+    const chain = resolveChain(given)
+    for (const level of chain.levels) emit(level.words, doubtful, [...via, ...level.via])
+    for (const line of chain.lines) sub(line, doubtful, via, depth + 1)
+    const end = chain.end
+    switch (end.kind) {
+      case "none": return
+      case "expands": return anywhere(end.words, [...via, ...end.via])
+      case "unknown": case "deep": return anywhere(end.words, [...via, ...end.via])
+      case "line": return end.text === "" ? undefined : sub(end.text, doubtful, [...via, ...end.via], depth + 1)
+      case "program": break
+    }
+    const words = end.words
+    const here = [...via, ...end.via]
+    const name = baseName(words[0]!)
+    const program = PROGRAMS.get(name)
+    if (program !== undefined) {
+      const stripped = afterGlobals(words, program)
+      if (stripped === "unknown") { for (let k = 1; k < Math.min(words.length, 8); k += 1) if (!words[k]!.startsWith("-")) emit([words[0]!, ...words.slice(k)], true, here) }
+      else if (stripped !== undefined) emit(stripped, doubtful, here)
+    }
+    if (SHELLS.has(name)) {
+      const text = shellCommandString(words.slice(1))
+      if (text !== undefined) sub(text, doubtful, [...here, `${name} -c`], depth + 1)
       return
     }
-    // Launchers all the way down: past the bound, whatever follows may be the command.
-    anywhere(words, here)
+    // A trap's command runs later, but it is a command line given as text.
+    if (name === "trap" && words[1] !== undefined && !words[1].startsWith("-")) return sub(words[1], doubtful, [...here, "trap"], depth + 1)
+    if (name === "eval") return sub(words.slice(1).join(" "), doubtful, [...here, "eval"], depth + 1)
+    if (name === "find") {
+      for (let k = 1; k < words.length; k += 1) {
+        if (!["-exec", "-execdir", "-ok", "-okdir"].includes(words[k]!)) continue
+        let stop = k + 1
+        while (stop < words.length && words[stop] !== ";" && words[stop] !== "+") stop += 1
+        peel(words.slice(k + 1, stop), doubtful, [...here, "find -exec"], depth + 1)
+        k = stop
+      }
+    }
   }
   try {
-    if (command.length > READING_LIMITS.chars) lenient(command, [], READING_LIMITS.depth)
+    arithLeft = 4 * Math.min(command.length, READING_LIMITS.hard) + 4096
+    if (command.length > READING_LIMITS.hard) lenient(command, [], READING_LIMITS.depth)
     else commands(command, false, [], 0)
     if (overflow) {
       // One last flat pass over the line itself, not charged to the budget: what was skipped is read as doubtful, never left out.

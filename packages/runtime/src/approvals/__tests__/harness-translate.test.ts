@@ -154,7 +154,7 @@ describe("what a rule becomes: an `ask` line, never an `allow` or a `deny`", () 
 
 interface Call { tool: string; cmd?: string }
 const want = (rules: RulesInput, agent: AgentIdentity, launchers: AgentIdentity[], c: Call): "need" | "free" => {
-  // A command written with extra spaces is a reading the engine adds (`rules/shell.ts`). Whether Claude Code's own line asks about it is not verified here: the property leaves it out.
+  // A command written with extra spaces is judged by the engine on its reading (`rules/readings.ts`), where the words are joined by one space; the lines handed to Claude Code compare the text as written, so for such a command they are not the same question and the property does not apply. Only commands with a double space are left out.
   if (c.cmd?.includes("  ")) return "free"
   const r = resolvePolicy({ agent, launchers, rules, call: { target: H + c.tool, ...(c.cmd !== undefined ? { matchString: c.cmd, shell: true as const } : {}) } })
   return r.verdict === "deny" || (r.verdict === "ask" && r.impliedDefault !== true) ? "need" : "free"

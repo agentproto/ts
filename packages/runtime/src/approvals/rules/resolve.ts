@@ -235,7 +235,8 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   }
   const candidates: Answer[] = []
   if (all.length > 0) {
-    const strictest = Math.max(...all.map(c => RANK[c.rule.decision]))
+    let strictest = 0
+    for (const c of all) strictest = Math.max(strictest, RANK[c.rule.decision])
     const winner = best(all.filter(c => RANK[c.rule.decision] === strictest))
     const anyNone = all.some(c => c.rule.decision === "deny" && c.rule.exception === "none")
     // The responders are the owner's whatever the copy; only an unsealed copy is reported as unsealed.
@@ -311,7 +312,8 @@ function answerForSubject(
 
 /** The strictest answer of several, ties merged as AIP-7 §Several subjects asks. */
 function combine(answers: Answer[]): Answer {
-  const top = Math.max(...answers.map(rankOf))
+  let top = 0
+  for (const a of answers) top = Math.max(top, rankOf(a))
   const tied = answers.filter(a => rankOf(a) === top)
   // A written answer speaks for the tie before an implied one.
   const first = tied.find(a => a.implied !== true) ?? tied[0]!

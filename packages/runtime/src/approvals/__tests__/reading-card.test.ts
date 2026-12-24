@@ -45,6 +45,26 @@ describe("the request opened by a rule on a read command", () => {
     expect(buildReadableCard({ title: "Approve", category: "tool", categoryVerified: true, requester: { sessionId: "sess_x" } }).sections.some(s => s.title === "Read as")).toBe(false)
   })
 
+  describe("the command is shown on one line, without control, format or direction characters", () => {
+    const dirty = "deploy\nprod\u202Eevil\u200B\u0007 now"
+    it("in the text", () => {
+      const t = readingText({ text: dirty, doubtful: false, via: "" })
+      expect(t).toBe("`deploy prodevil now`")
+      expect(t).not.toMatch(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/)
+    })
+    it("cleaned first, then masked, then cut: a secret cut in two by a hidden character is still hidden", () => {
+      const token = "tok_abcdef1234567890SECRETVALUE"
+      const t = readingText({ text: `deploy -H "Authorization: Bearer ${token.slice(0, 10)}\u200B${token.slice(10)}"`, doubtful: false, via: "" })
+      expect(t).not.toContain(token.slice(0, 10))
+    })
+    it("on the card and in the explanation of a policy", () => {
+      const card = buildReadableCard({ title: "Approve", category: "tool", categoryVerified: true, requester: { sessionId: "sess_x" }, readAs: readingText({ text: dirty, doubtful: false, via: "" }) })
+      expect(card.sections.find(s => s.title === "Read as")?.text).toBe("`deploy prodevil now`")
+      const e = explainPolicy({ agent: { operator: "operator:writer" }, rules, call: { target: SH, shell: true, matchString: `sudo ${dirty}` } })
+      expect(JSON.stringify(e)).not.toMatch(/\\u202e|\\u200b|\\u0007/i)
+    })
+  })
+
   describe("a secret in the command is hidden before anything is shown or cut", () => {
     const token = "tok_abcdef1234567890SECRETVALUE"
     const line = `deploy prod -H "Authorization: Bearer ${token}"`

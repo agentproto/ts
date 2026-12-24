@@ -83,6 +83,14 @@ describe("a written deny also plays on the command a part really runs", () => {
     'bash <<< "rm x"',
     "sudo sh <<< 'ls; rm x'",
     "sudo bash <<EOF\nrm x\nEOF",
+    "sudo -s bash <<EOF\nrm x\nEOF",
+    "sudo -i bash <<< 'rm x'",
+    "sudo -s -u root sh <<< 'rm x'",
+    "sudo -s <<< 'rm x'",
+    "env -S bash <<< 'rm x'",
+    "env --split-string=bash <<< 'rm x'",
+    "env --split-string 'sh -s' <<< 'rm x'",
+    "env -S 'bash -s' <<EOF\nrm x\nEOF",
     "env A=1 sh -s <<EOF\nrm x\nEOF",
     "bash -eu <<EOF\nrm x\nEOF",
     "bash -s <<< 'rm x'",
@@ -103,6 +111,32 @@ describe("a written deny also plays on the command a part really runs", () => {
     "cat <<EOF\n`rm x`\nEOF",
     'cat <<EOF\n${x:-$(rm y)}\nEOF',
     "trap 'rm x' EXIT",
+    "timeout -- 5 rm x",
+    "timeout -s KILL -- 5 rm x",
+    "env --split-string='rm x'",
+    "env --split-string 'rm x'",
+    "env -S'rm x'",
+    "sudo -- rm x",
+    "sudo --user=root rm x",
+    "sudo --chroot /r rm x",
+    "xargs -i rm {}",
+    "xargs --replace rm {}",
+    "xargs -I{} rm {}",
+    "xargs --max-lines rm",
+    "function f { rm x; }; f",
+    "function f() { rm x; }; f",
+    "f() { rm x; }; f",
+    "coproc rm x",
+    "coproc C { rm x; }",
+    "time ! rm x",
+    "time -p ! rm x",
+    "echo `echo \\`rm x\\``",
+    "$'rm' x",
+    "$'\\x72m' x",
+    "$'\\162m' x",
+    "bash -c $'rm x'",
+    "[[ -n $(rm x) ]]",
+    "(( n = `rm x` ))",
   ])("%s", command => {
     const r = run(denyRm, command)
     expect(r.verdict, command).toBe("deny")
@@ -232,10 +266,15 @@ describe("the readings themselves", () => {
     expect(readings('env git "rm -rf x"').map(r => r.text)).not.toContain("git rm -rf x")
   })
   it("the bounds: a long line, a deep nesting and a long chain of launchers are read as doubtful, not skipped", () => {
+    // A long line is read strictly to the end: what it runs is certain, so a deny refuses.
     const long = `${"echo a; ".repeat(Math.ceil(READING_LIMITS.chars / 8) + 10)}sudo rm x`
     expect(long.length).toBeGreaterThan(READING_LIMITS.chars)
-    expect(run(denyRmOnly, long).verdict).toBe("ask")
-    expect(run(denyRmOnly, long).reading?.doubtful).toBe(true)
+    expect(run(denyRmOnly, long).verdict).toBe("deny")
+    expect(run(denyRmOnly, long).reading?.doubtful).toBe(false)
+    // Past the hard end it is read leniently, and doubtful.
+    const huge = `sudo rm x; ${"echo a; ".repeat(Math.ceil(READING_LIMITS.hard / 8) + 10)}`
+    expect(run(denyRmOnly, huge).verdict).toBe("ask")
+    expect(run(denyRmOnly, huge).reading?.doubtful).toBe(true)
     let nested = "rm x"
     for (let i = 0; i < READING_LIMITS.depth + 3; i += 1) nested = `bash -c ${JSON.stringify(nested)}`
     expect(run(denyRmOnly, nested).verdict).toBe("ask")
@@ -289,6 +328,20 @@ describe("the line is read as a shell reads it, so a name inside quotes or text 
     expect(r.reading, command).toBeUndefined()
   })
   it.each([
+    "[[ rm == foo ]]",
+    "for ((rm=0;rm<1;rm++)); do echo a; done",
+    "bash -n -c 'rm x'",
+    "bash -o noexec -c 'rm x'",
+    "[[ $x == rm ]]",
+    "[[ rm = foo || sudo = bar ]] && echo yes",
+    "(( rm ))",
+    "(( rm = 1, sudo += 2 ))",
+    "[ rm = foo ]",
+    "test rm = foo",
+    "let rm=1",
+    "let 'rm = 2'",
+    "sudo -e /etc/hosts",
+    "sudo --edit /etc/hosts",
     "echo bash <<< 'rm x'",
     "grep -q bash <<< 'rm x'",
     "bash script.sh <<'EOF'\nrm x\nEOF",
@@ -296,6 +349,12 @@ describe("the line is read as a shell reads it, so a name inside quotes or text 
     "bash -c 'cat' <<< 'rm x'",
     "sudo bash -c 'cat' <<EOF\nrm x\nEOF",
     "sudo -s cat <<< 'rm x'",
+    "sudo -i cat <<EOF\nrm x\nEOF",
+    "env -S cat <<< 'rm x'",
+    "env --split-string='bash script.sh' <<< 'rm x'",
+    "xargs sh <<< 'rm x'",
+    "xargs bash -c 'cat' <<< 'rm x'",
+    "sudo xargs sh <<< 'rm x'",
     "env A=1 cat <<EOF\nrm x\nEOF",
     "cat <<< 'rm x' | wc",
     "echo $(( 1 + (2 * 3) ))",
@@ -362,18 +421,47 @@ describe("what the tables cannot be made to fail on", () => {
   })
   it("a line past every bound is still read to its end", () => {
     const filler = "echo a; ".repeat(40_000)
-    for (const line of [`${filler}sudo rm x`, `${"echo $(echo a) ".repeat(20_000)}sudo rm x`]) {
+    // Past the budget of work but within the hard end: still read to its end, strictly.
+    for (const line of [`${filler}sudo rm x`, `${"echo $(echo a); ".repeat(20_000)}sudo rm x`]) {
       expect(line.length).toBeGreaterThan(READING_LIMITS.work)
+      expect(run(denyRmOnly, line).verdict).toBe("deny")
+    }
+    // Past the hard end: lenient and doubtful.
+    for (const line of [`sudo rm x; ${"echo a; ".repeat(140_000)}`]) {
       const r = run(denyRmOnly, line)
       expect(r.verdict).toBe("ask")
       expect(r.reading?.doubtful).toBe(true)
     }
+  })
+  it("a long text given to a command stays text: no question for a file or a message that only mentions a name", () => {
+    const prose = `${"Some notes about the work, one line of text.\n".repeat(500)}rm old things\n${"More text after it.\n".repeat(300)}`
+    expect(prose.length).toBeGreaterThan(READING_LIMITS.chars)
+    for (const line of [`cat > f.md <<'EOF'\n${prose}EOF`, `git commit -m "$(cat <<'EOF'\n${prose}EOF\n)"`, `cat > f.md <<EOF\n${prose}EOF`, `echo ${JSON.stringify(prose)} > f.md`]) {
+      const r = run(denyRmAllow, line)
+      expect(r.verdict, line.slice(0, 40)).toBe("allow")
+      expect(r.reading).toBeUndefined()
+    }
+    // What a long line really runs is still read, strictly, to the end.
+    const r = run(denyRmOnly, `${"echo a; ".repeat(3000)}sudo rm x`)
+    expect(r.verdict).toBe("deny")
   })
   it("past the readings kept, a program is still read as the bare command", () => {
     const many = `${Array.from({ length: 600 }, (_, i) => `sudo echo ${i}`).join("; ")}; sudo rm x`
     const r = run(denyRmOnly, many)
     expect(r.verdict).toBe("ask")
     expect(r.reading?.doubtful).toBe(true)
+  })
+  it("openers repeated to the size of a line are read in a short time, at 16 000 characters and at 1 MiB", () => {
+    const units = ["(", "((", "$((", "${x:-", "{ ", "$(", "`", '"', "'", "trap ", "trap 'a' "]
+    for (const size of [16_000, 1_000_000]) {
+      for (const unit of units) {
+        const line = `${unit.repeat(Math.ceil(size / unit.length)).slice(0, size)} sudo rm x`
+        const t = Date.now()
+        commandReadings(line, splitCompound(line).parts)
+        // A wide ceiling: this checks the growth, not the speed of the machine.
+        expect(Date.now() - t, `${JSON.stringify(unit)} x ${size}`).toBeLessThan(size > 100_000 ? 2500 : 400)
+      }
+    }
   })
   it("an unclosed substitution or heredoc is read leniently and is doubtful", () => {
     for (const command of ["echo $(rm x", "echo `rm x", "cat <<EOF\nrm x"]) {

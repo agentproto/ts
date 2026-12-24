@@ -3,6 +3,7 @@
  * Used wherever a person reads it (the request's card, the daemon line of the session, the explanation of a policy).
  */
 import { maskSecrets } from "./mask-secrets.js"
+import { oneLine } from "./readable-card.js"
 
 export interface ReadingFact {
   text: string
@@ -12,14 +13,14 @@ export interface ReadingFact {
 
 /** The longest command shown. */
 export const READING_SHOWN_CHARS = 200
-/** How much of a longer command is scanned for secrets before it is cut: what is cut away is never shown. */
+/** How much of a longer command is cleaned and scanned for secrets before it is cut: what is cut away is never shown. */
 const SCAN_CHARS = 2_000
 
-/** The command as shown: secret-shaped spans hidden first, then cut with its true length. */
+/** The command as shown, on one line: control, format and direction characters are removed first, then secret-shaped spans are hidden, then it is cut with its true length. */
 export function shownCommand(text: string): string {
-  // Masked before it is cut, so a span the cut would split is not left half shown; the part of a very long line that is scanned is bounded.
-  const masked = maskSecrets(text.slice(0, SCAN_CHARS))
-  if (text.length <= READING_SHOWN_CHARS) return masked
+  const flat = oneLine(text.slice(0, SCAN_CHARS), Number.POSITIVE_INFINITY)
+  const masked = maskSecrets(flat)
+  if (text.length <= SCAN_CHARS && masked.length <= READING_SHOWN_CHARS) return masked
   return `${masked.slice(0, READING_SHOWN_CHARS)}... (${text.length} chars)`
 }
 
