@@ -877,6 +877,19 @@ describe("the reads a required panel declares are the only thing served on its h
       }
     })
   })
+  it("the decided view keeps the row of an isolated app's request and still withholds its content", async () => {
+    await withApprovals(withPanel([RULES]), async (rig, ids) => {
+      await approvals!.cancel(ids.mine, { operator: true })
+      await approvals!.cancel(ids.other, { operator: true })
+      const a = await onPanel(rig, `${INBOX}?decided=true`)
+      expect(a.status, a.body).toBe(200)
+      const items = JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>
+      expect(items.map(i => i.id).sort()).toEqual([ids.mine, ids.other].sort())
+      expect(items.find(i => i.id === ids.mine)!.approval.withheld).toBe("app_isolated")
+      expect(items.find(i => i.id === ids.mine)!.approval.title).toBeUndefined()
+      expect(items.find(i => i.id === ids.other)!.approval.title).toBe("SECRET-TITLE")
+    })
+  })
   it("the list is for the app of the host: another isolated app's host, a required panel without a declaration, and an unlisted host read nothing", async () => {
     await withApprovals(withPanel([RULES]), async rig => {
       expect(refusedAt(await rig.call(INBOX, { host: rig.label(RULES), headers: same }))).toBe(true)

@@ -20,6 +20,8 @@ export interface InboxSources {
 
 export interface InboxQuery {
   filter: ApprovalListFilter
+  /** The decided requests only (every status but `pending`), newest opened first. Never with `status` or `state`; no held prompt or question is in it. */
+  decided?: boolean
   limit: number
   cursor?: string
 }
@@ -198,14 +200,17 @@ export interface InboxPage {
 }
 
 export function buildInbox(sources: InboxSources, list: (filter?: ApprovalListFilter) => ApprovalRecord[], query: InboxQuery): InboxPage {
-  const defaultView = query.filter.status === undefined && query.filter.state === undefined
+  const decided = query.decided === true
+  const defaultView = !decided && query.filter.status === undefined && query.filter.state === undefined
   const filter: ApprovalListFilter = defaultView ? { ...query.filter, status: "pending" } : query.filter
-  const pending = wantsPending(query.filter)
+  const pending = !decided && wantsPending(query.filter)
   const withPrompts = pending && filtersOnlyWhatPromptsHave(query.filter)
   // The held prompts first, then the approvals: a request answered between the two reads stays in what was read.
   const session = query.filter.sessionId
   const prompts = withPrompts ? sources.permissions(session !== undefined ? { sessionId: session } : undefined).filter(p => session === undefined || p.sessionId === session) : []
-  const records = list(Object.keys(filter).length > 0 ? filter : undefined)
+  const listed = list(Object.keys(filter).length > 0 ? filter : undefined)
+  // Ordered by when a request was OPENED, not when it was decided: the page says so.
+  const records = decided ? listed.filter(r => r.status !== "pending") : listed
   const openIds = new Set(records.filter(r => r.status === "pending").map(r => r.id))
 
   const answers = new Map<string, string>()

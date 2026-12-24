@@ -27,12 +27,16 @@ export async function handleInbox(req: IncomingMessage, res: ServerResponse, eng
   const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
   const bad = invalidApprovalFilter(qs)
   if (bad) return refuse(res, 400, "invalid_filter", bad)
+  const rawDecided = qs.get("decided")?.trim() ?? ""
+  if (rawDecided !== "" && rawDecided !== "true") return refuse(res, 400, "invalid_filter", 'decided admits "true" only')
+  const decided = rawDecided === "true"
+  if (decided && (qs.get("status")?.trim() || qs.get("state")?.trim())) return refuse(res, 400, "invalid_filter", "decided cannot be combined with status or state")
   const rawLimit = qs.get("limit")
   const limit = rawLimit === null || rawLimit === "" ? INBOX_DEFAULT_LIMIT : Number(rawLimit)
   if (!Number.isInteger(limit) || limit < 1 || limit > INBOX_MAX_LIMIT) return refuse(res, 400, "invalid_filter", `limit must be a whole number from 1 to ${INBOX_MAX_LIMIT}`)
   const cursor = qs.get("cursor") || undefined
   if (cursor !== undefined && decodeInboxCursor(cursor) === undefined) return refuse(res, 400, "invalid_filter", "cursor is not one this list gave")
-  const page = buildInbox({ ...sources, isOwner: sources.isOwner ?? ((c, a) => engine.isOwnerDecision(c, a)) }, f => engine.list(f), { filter: parseApprovalFilter(qs), limit, ...(cursor ? { cursor } : {}) })
+  const page = buildInbox({ ...sources, isOwner: sources.isOwner ?? ((c, a) => engine.isOwnerDecision(c, a)) }, f => engine.list(f), { filter: parseApprovalFilter(qs), ...(decided ? { decided: true } : {}), limit, ...(cursor ? { cursor } : {}) })
   await sendJsonWithEtag(req, res, page)
   return true
 }
