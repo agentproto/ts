@@ -12,6 +12,8 @@ import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"
 import { daemonMountNamesOf, daemonToolOf, installDaemonMounts, type MountEntry } from "../approvals/call-gate/daemon-served.js"
+import { installHarnessRequests } from "../approvals/harness-requests/installed.js"
+import type { HarnessRequests } from "../approvals/harness-requests/requests.js"
 import { forgetRuledPermission } from "../approvals/call-gate/ruled-permissions.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import type { RulesInput } from "../approvals/rules/types.js"
@@ -19,6 +21,7 @@ import { withToolDenyGate } from "../tools/tool-deny-gate.js"
 
 const DAEMON = "http://127.0.0.1:4100/mcp"
 const SESSION = "sess_a"
+const ONCE_AND_NO = [{ optionId: "always", kind: "allow_always" }, { optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }]
 const mount = (over: Partial<MountEntry> = {}): MountEntry => ({ name: "agentproto", transport: "http", ref: `${DAEMON}?callerSessionId=${SESSION}`, ...over })
 
 const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block), unsealed: { state: "absent" } })
@@ -35,6 +38,7 @@ const gate = () => createCallGate({
 afterEach(() => {
   installDaemonMounts(undefined)
   installCallGate(undefined)
+  installHarnessRequests(undefined)
   rules = none
   forgetRuledPermission("tc1")
 })
@@ -79,11 +83,11 @@ describe("which tool a harness name is", () => {
 
 describe("the prompt of a tool the daemon serves", () => {
   const io = (parked = true) => {
-    const state = { parked, answers: [] as string[], said: [] as string[] }
-    return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny") => { state.answers.push(d) }, say: (l: string) => { state.said.push(l) } } }
+    const state = { parked, answers: [] as string[], options: [] as Array<string | undefined>, said: [] as string[] }
+    return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny", _f?: string, optionId?: string) => { state.answers.push(d); state.options.push(optionId) }, say: (l: string) => { state.said.push(l) } } }
   }
   const prompt = (over: Record<string, unknown> = {}) => ({
-    sessionId: SESSION, harness: "claude-code", toolName: "mcp__agentproto__config_set", toolCallId: "tc1", command: undefined, rawInput: { key: "k" } as unknown,
+    sessionId: SESSION, harness: "claude-code", toolName: "mcp__agentproto__config_set", toolCallId: "tc1", options: ONCE_AND_NO, command: undefined, rawInput: { key: "k" } as unknown,
     held: true, hookDeny: undefined as string | undefined, ...over,
   })
   const mounted = (servers: MountEntry[] = [mount()]) => installDaemonMounts(id => daemonMountNamesOf(servers, DAEMON, id))
@@ -177,5 +181,79 @@ describe("the prompt of a tool the daemon serves", () => {
     await Promise.all([raw.connect(x), client.connect(y)])
     await client.callTool({ name: "config_set", arguments: { key: "k" } })
     expect(ran).not.toHaveBeenCalled()
+  })
+
+  it("the yes is `allow once` by its id, never an `always` option", async () => {
+    mounted()
+    rules = sealed({ defaults: { rules: { "agentproto/config_set": "deny" } } })
+    const a = io()
+    await gateHarnessPrompt(gate(), prompt(), a.io)
+    expect(a.state.options).toEqual(["once"])
+  })
+
+  it.each([
+    ["only an always option", [{ optionId: "always", kind: "allow_always" }, { optionId: "no", kind: "reject_once" }]],
+    ["an option of unclear meaning", [{ optionId: "go", kind: "proceed" }, { optionId: "no", kind: "reject_once" }]],
+    ["no option at all", undefined],
+  ])("%s: the harness keeps its question", async (_n, options) => {
+    mounted()
+    rules = sealed({ defaults: { rules: { "agentproto/config_set": "deny" } } })
+    expect((await run({ options })).answers).toEqual([])
+  })
+
+  it("a rule `allow` of the harness target answers by the plain `allow once` too, and stays held without one", async () => {
+    rules = sealed({ defaults: { rules: { "harness:claude-code/Read": "allow" } } })
+    const a = io()
+    await gateHarnessPrompt(gate(), prompt({ toolName: "Read" }), a.io)
+    expect([a.state.answers, a.state.options]).toEqual([["approve"], ["once"]])
+    const b = io()
+    await gateHarnessPrompt(gate(), prompt({ toolName: "Read", options: [{ optionId: "always", kind: "allow_always" }] }), b.io)
+    expect(b.state.answers).toEqual([])
+  })
+})
+
+describe("`*: ask` and a rule written for the daemon's tool: the cards", () => {
+  const H = "harness:claude-code/mcp__agentproto__config_set"
+  const D = "agentproto/config_set"
+  const harnessRule = { ask: { decision: "ask", approver: ["owner"] }, deny: { decision: "deny", exception: ["owner"] } } as const
+  const daemonRule = { allow: "allow", ask: { decision: "ask", approver: ["owner"] }, deny: "deny" } as const
+  type D = keyof typeof daemonRule | "none"
+  type H = keyof typeof harnessRule | "none"
+  // [daemon rule, harness rule, harness answers, cards in all (the harness's request + the daemon's own question at the call)]
+  const table: Array<[D, H, string[], number]> = [
+    ["none", "none", [], 1], ["allow", "none", ["approve"], 0], ["ask", "none", ["approve"], 1], ["deny", "none", ["approve"], 0],
+    ["none", "ask", [], 1], ["allow", "ask", [], 1], ["ask", "ask", [], 2], ["deny", "ask", [], 1],
+    ["none", "deny", ["deny"], 0], ["allow", "deny", ["deny"], 0], ["ask", "deny", ["deny"], 0], ["deny", "deny", ["deny"], 0],
+  ]
+  it.each(table)("star ask, daemon rule %s, harness rule %s -> answers %j, %i card(s)", async (dRule, hRule, answers, cards) => {
+    installDaemonMounts(id => daemonMountNamesOf([mount()], DAEMON, id))
+    const written: Record<string, unknown> = {}
+    if (dRule !== "none") written[D] = daemonRule[dRule]
+    if (hRule !== "none") written[H] = harnessRule[hRule]
+    rules = sealed({ defaults: { "*": "ask", rules: written } })
+    let harnessCards = 0
+    installHarnessRequests({ open: () => { harnessCards += 1; return true }, has: () => false, waiting: () => false, whenQueueLeft: async () => {} } as unknown as HarnessRequests)
+    const state = { parked: true, answers: [] as string[] }
+    const g = gate()
+    await gateHarnessPrompt(g, {
+      sessionId: SESSION, harness: "claude-code", toolName: "mcp__agentproto__config_set", toolCallId: "tc1", options: ONCE_AND_NO, command: undefined,
+      rawInput: { key: "k" }, held: true, hookDeny: undefined,
+    }, { parked: () => state.parked, park: () => {}, answer: d => { state.answers.push(d); state.parked = false }, say: () => {} })
+    expect(state.answers).toEqual(answers)
+    // The call that follows, at the daemon's own door, asks once when its rule says `ask` and the harness did not refuse.
+    const at = await g.check({ site: "daemon", target: D, payload: { tool: "config_set", args: { key: "k" } }, declaredDefault: "auto", sessionId: SESSION, input: { key: "k" } })
+    const reaches = answers[0] === "approve" || (answers.length === 0 && hRule !== "none")
+    const daemonCards = reaches && at.kind === "ask" ? 1 : 0
+    expect(harnessCards + daemonCards).toBe(cards)
+  })
+
+  it("an unsealed `*: ask` keeps the harness's question", async () => {
+    installDaemonMounts(id => daemonMountNamesOf([mount()], DAEMON, id))
+    rules = { sealed: { state: "absent" }, unsealed: parseRulesBlock({ defaults: { "*": "ask", rules: { [D]: "deny" } } }) as never } as RulesInput
+    let harnessCards = 0
+    installHarnessRequests({ open: () => { harnessCards += 1; return true }, has: () => false, waiting: () => false, whenQueueLeft: async () => {} } as unknown as HarnessRequests)
+    const state = { parked: true, answers: [] as string[] }
+    await gateHarnessPrompt(gate(), { sessionId: SESSION, harness: "claude-code", toolName: "mcp__agentproto__config_set", toolCallId: "tc1", options: ONCE_AND_NO, command: undefined, rawInput: {}, held: true, hookDeny: undefined }, { parked: () => state.parked, park: () => {}, answer: d => { state.answers.push(d) }, say: () => {} })
+    expect(state.answers).toEqual([])
   })
 })

@@ -269,7 +269,7 @@ describe("the harness's own permission", () => {
     const state = { parked, answers: [] as Array<[string, string | undefined]> }
     return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]) }, say: () => {} } }
   }
-  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Bash", toolCallId: "tc1", command: "git push", rawInput: { command: "git push" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
+  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Bash", toolCallId: "tc1", options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }], command: "git push", rawInput: { command: "git push" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
 
   it("a deny of hooks.json refuses the prompt, with or without a gate", async () => {
     const a = io(true)
@@ -727,7 +727,7 @@ describe("the harness prompt is always registered on a held session", () => {
     const state = { parked, answers: [] as Array<[string, string | undefined]> }
     return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]); state.parked = false }, say: () => {} } }
   }
-  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: "tcH", command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
+  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: "tcH", options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }], command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
   const WRITE_ASK = { defaults: { rules: { "harness:claude/Write": { decision: "ask", approver: ["owner"] } } } }
   const WRITE_DENY = { defaults: { rules: { "harness:claude/Write": { decision: "deny", exception: ["owner"] } } } }
 

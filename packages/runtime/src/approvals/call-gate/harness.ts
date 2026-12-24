@@ -17,6 +17,7 @@ import { awaitHookGate } from "./hook-gate.js"
 import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
 import { isAnswerTool } from "./exempt.js"
+import { onlyAllowOnce } from "./option-effect.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -103,6 +104,12 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       io.say(`[permission] ${why}; the request stays held`)
     }
     const apply = async (d: GateDecision, sameException?: { id: string | undefined }): Promise<void> => {
+      // A tool the daemon serves, with its own rule written, is asked once by the daemon: the harness's question is answered here when
+      // it is only the fallback of `"*"` (or no rule) that asks about the harness target. A rule that names that target keeps its effect.
+      if ((d.kind === "path" || (d.kind === "ask" && d.fromDefaults === true)) && io.parked() && p.hookRule === undefined && await answerForDaemon()) {
+        forgetRuledPermission(p.toolCallId!)
+        return
+      }
       if (d.kind === "ask" && io.parked()) {
         // An `ask` that names nobody is for the owner alone.
         markRuledPermission(p.toolCallId!, d.open.facts.responders !== undefined
@@ -134,25 +141,31 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         if (io.parked()) await io.answer("approve")
         return
       }
-      if (d.kind === "pass" && io.parked()) await io.answer("approve")
-      if (d.kind === "path" && io.parked() && p.hookRule === undefined) await answerForDaemon()
+      if (d.kind === "pass" && io.parked()) await approveOnce()
+    }
+    // Yes for this call and nothing more: the plain "allow once" option, sent by its id. Without one, nothing is answered and the harness keeps asking.
+    const approveOnce = async (): Promise<boolean> => {
+      const once = onlyAllowOnce(p.options ?? [])
+      if (once === undefined || !io.parked()) return false
+      await io.answer("approve", undefined, once.optionId)
+      return true
     }
     // A tool the daemon serves for this session and controls by a written rule is asked once, by the daemon, when it is called: the harness's own
     // question is answered yes for this call, and the call then goes through the daemon's door like any other. Anything less certain keeps both questions.
-    const answerForDaemon = async (): Promise<void> => {
+    const answerForDaemon = async (): Promise<boolean> => {
       const servers = installedDaemonMounts()?.(p.sessionId) ?? []
       const tool = daemonToolOf(p.harness, p.toolName!, servers)
-      if (tool === undefined || isAnswerTool(tool) || gate === undefined) return
+      if (tool === undefined || isAnswerTool(tool) || gate === undefined) return false
       const seen = await gate.check({
         site: "daemon", target: nativeTarget(tool), payload: { tool, args: input ?? null }, declaredDefault: "auto", sessionId: p.sessionId, peek: true,
         ...(input !== undefined ? { input } : {}),
         ...(tool === "created_tool_call" ? { hardenOnly: true as const } : {}),
       })
-      // A written rule names the daemon tool (`ask`, `deny`, or an `allow`): the daemon decides at the call. Nothing written: the harness's question stays.
-      const controlled = seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0)
-      if (!controlled || !io.parked()) return
+      // A rule written and sealed names the daemon tool (`ask`, `deny`, or an `allow`): the daemon decides at the call. Nothing written: the harness's question stays.
+      const controlled = seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0))
+      if (!controlled || !io.parked() || onlyAllowOnce(p.options ?? []) === undefined) return false
       io.say(`[permission] ${p.toolName} is served by the daemon: its own rules decide at the call, so the harness's question is answered`)
-      await io.answer("approve")
+      return await approveOnce()
     }
     const first = await gate.check(callOf(false))
     if (p.hookGate !== true || !io.parked()) return await apply(first)

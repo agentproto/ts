@@ -161,7 +161,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     for (const r of reports) {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
     }
-    const base = { operationId, reports }
+    const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}) }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
     const demandeur: Demandeur = demandeurOfRequester(call.sessionId === undefined ? { operator: true } : { sessionId: call.sessionId }, deps.attestedOperatorOf)
     const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> =>
@@ -227,7 +227,11 @@ export function createCallGate(deps: CallGateDeps): CallGate {
         ...(resolution.ruleIds.length > 0 ? { policyRuleIds: resolution.ruleIds } : {}),
       },
     }
-    return { ...base, kind: "ask", open }
+    // Where the question comes from is what the rules engine says about every origin, never a comparison of text.
+    // An agent the engine cannot name has its answer folded into one origin (`unidentified`): `reason` then says whether a rule or only the fallback spoke.
+    const fromDefaults = resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
+      && resolution.origins.every(o => (o.kind === "star" || o.kind === "declared-default" || o.kind === "unidentified") && o.copy === "sealed")
+    return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}) }
   }
 
   function exception(refusalId: string, sessionId: string | undefined): ExceptionOpening {

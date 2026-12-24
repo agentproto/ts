@@ -7,7 +7,7 @@
 
 import type { ApprovalHostFacts } from "../classification.js"
 import type { RequestIntake } from "../request-intake/admit.js"
-import type { PolicyCall, RuleReport, Verdict } from "../rules/types.js"
+import type { PolicyCall, PolicySource, RuleReport, Verdict } from "../rules/types.js"
 
 export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool"
 
@@ -53,7 +53,7 @@ export interface GateOpen {
   intake: RequestIntake
 }
 
-export type GateDecision = { operationId: string; reports: RuleReport[] } & (
+export type GateDecision = { operationId: string; reports: RuleReport[]; /** Which copy of the rules the answer rests on (`PolicySource`): only `sealed` is the rules a proven human sealed. */ source?: PolicySource } & (
   /** No written rule applies, or no block exists: the site keeps the path it follows today. */
   | { kind: "path" }
   /** A rule allows the call. The site still asks if its own control asked. */
@@ -61,6 +61,6 @@ export type GateDecision = { operationId: string; reports: RuleReport[] } & (
   /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
   | { kind: "approved"; id: string }
   /** Open this request, wait for it. */
-  | { kind: "ask"; open: GateOpen }
+  | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true }
   | { kind: "refuse"; refusal: GateRefusal }
 )
