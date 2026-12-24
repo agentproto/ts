@@ -6,7 +6,7 @@
 
 import { opencodePermissionFamily } from "@agentproto/harness"
 import { hookCallOf } from "../call-gate/hook-input.js"
-import { hookRuleSpeaks, loadHooksForRelease } from "../../config/hooks-config.js"
+import { hookRuleMayApply, loadHooksForRelease } from "../../config/hooks-config.js"
 import { promptName } from "../call-gate/harness.js"
 import { harnessTarget } from "../../permissions/target-id.js"
 import { extractCommandArgs } from "../../tools/tool-call-record.js"
@@ -114,7 +114,7 @@ export function releaseFor(
     // The family OpenCode answers as one permission: the table the written lines are read with (`apply_patch` belongs to `write`/`edit`).
     const family = opencodePermissionFamily(named.toolName)
     if (!keys.some(k => family.includes(k))) return false
-    // A rule of the session's hooks.json that speaks about the call, whatever its action, keeps the question: the held path applies it (a `deny`, a `gate`,
+    // A rule of the session's hooks.json that may apply to the call (one only a sure mismatch leaves out), whatever its action, keeps the question: the held path applies it (a `deny`, a `gate`,
     // a `hold`, an `approve`, a `log`...). The file is read now, in the session's own folder, with the same call the agent-prompt seam reads. A folder not
     // known, or a file that is there and cannot be read, holds.
     const cwd = sessionCwd()
@@ -123,7 +123,7 @@ export function releaseFor(
     if (hooks.state === "unreadable") return false
     if (hooks.state === "rules") {
       const call = hookCallOf({ resolvedToolName: req.toolName, declaredToolName: req.declaredToolName, rawInput: req.rawInput })
-      if (hookRuleSpeaks(hooks.rules, call.input, call.declared)) return false
+      if (hookRuleMayApply(hooks.rules, call.input, call.declared, opencodePermissionFamily)) return false
     }
     return !(await look(req))
   }

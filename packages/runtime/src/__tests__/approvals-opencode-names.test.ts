@@ -119,7 +119,7 @@ async function replay(name: string, over: { announce?: "same" | "absent" | "othe
       : {
           permissionHold: true,
           // `release`: a held session whose question only our own line raised is released, unless a rule of hooks.json speaks about the call.
-          ...(over.release ? { holdRelease: (req: Parameters<ReturnType<typeof rulesLookFor>>[0]) => releaseFor(installedCallGate()!, sessionIdForLook, "opencode", { ...daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} }), loadRules: async () => ({ input: rules, sealMissing: false }) }, () => ["shell"], () => tmp)(req) } : {}),
+          ...(over.release ? { holdRelease: (req: Parameters<ReturnType<typeof rulesLookFor>>[0]) => releaseFor(installedCallGate()!, sessionIdForLook, "opencode", { ...daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} }), loadRules: async () => ({ input: rules, sealMissing: false }) }, () => ["shell", "write"], () => tmp)(req) } : {}),
         }),
   })
   await arm.connect({ cwd: tmp, env: {}, abortSignal: new AbortController().signal, mcpServers: (over.servers ?? []).map(name => ({ name, transport: "stdio", ref: "x" })) } as never)
@@ -408,6 +408,12 @@ describe("a held session that releases its own question still obeys hooks.json (
   it("a `deny` on the command refuses it, as it did before the release existed", async () => {
     writeHooks([{ id: "no-shell", plane: "semantic", match: { tool: "shell" }, action: "deny" }])
     await expect((await replay("shell", { release: true })).answered).resolves.toEqual({ optionId: "reject" })
+  })
+  it("a path-glob rule on `write`, which the release cannot read for this call, keeps the question for a person", async () => {
+    writeHooks([{ id: "no-env", plane: "semantic", match: { tool: "write", pathGlob: "**/.env" }, action: "deny" }])
+    const r = await replay("write", { release: true })
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
   })
   it("a `hold` keeps the question for a person", async () => {
     writeHooks([{ id: "hold-shell", plane: "semantic", match: { tool: "shell" }, action: "hold" }])

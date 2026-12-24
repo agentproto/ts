@@ -272,6 +272,39 @@ describe("an OpenCode session the operator holds entirely (permissionHold)", () 
     expect(await release(frame("shell", { command: "ls" }))).toBe(false)
   })
 
+  it("a rule the release cannot read for this call keeps the question: path glob, argv, another spelling of the name", async () => {
+    const release = await start(["shell", "write", "edit"])
+    const write = frame("write", { filePath: "/tmp/a" })
+    const patch = frame("apply_patch", { patchText: "*** Begin Patch" })
+    const ls = frame("shell", { command: "ls -la" })
+    const held = async (r: Record<string, unknown>, f: Parameters<Release>[0]) => { hooks([r]); return release(f) }
+    expect(await held(rule("w-glob", { tool: "write", pathGlob: "**/.env" }, "deny"), write)).toBe(false)
+    expect(await held(rule("s-argv", { tool: "shell", argv: ["^rm$"] }, "deny"), ls)).toBe(false)
+    expect(await held(rule("s-glob", { tool: "shell", pathGlob: "**/.env" }, "deny"), ls)).toBe(false)
+    expect(await held(rule("Bash", { tool: "Bash" }, "deny"), ls)).toBe(false)
+    expect(await held(rule("bash", { tool: "bash" }, "deny"), ls)).toBe(false)
+    expect(await held(rule("e-write", { tool: "edit" }, "deny"), write)).toBe(false)
+    expect(await held(rule("e-patch", { tool: "edit" }, "deny"), patch)).toBe(false)
+    expect(await held(rule("bad-re", { tool: "shell", command: "(" }, "deny"), ls)).toBe(false)
+    expect(await held(rule("empty", {}, "deny"), ls)).toBe(false)
+  })
+
+  it("a rule surely beside the point leaves the call released: another tool, a command that is read and does not match", async () => {
+    const release = await start(["shell", "write", "edit"])
+    hooks([rule("fetch", { tool: "WebFetch" }, "deny"), rule("rm", { tool: "Bash", command: "^rm " }, "deny"), rule("sed", { tool: "shell", command: "^sed" }, "deny")])
+    expect(await release(frame("shell", { command: "ls -la" }))).toBe(true)
+    expect(await release(frame("write", { filePath: "/tmp/a" }))).toBe(true)
+  })
+
+  it("a hooks.json that is a folder (EISDIR), or sits under a file (ENOTDIR), cannot be read: the question is kept", async () => {
+    const release = await start(["shell", "webfetch"])
+    mkdirSync(join(tmp, ".agentproto", "hooks.json"), { recursive: true })
+    expect(await release(frame("shell", { command: "ls" }))).toBe(false)
+    rmSync(join(tmp, ".agentproto"), { recursive: true, force: true })
+    writeFileSync(join(tmp, ".agentproto"), "x")
+    expect(await release(frame("shell", { command: "ls" }))).toBe(false)
+  })
+
   it("a session folder that is not known holds", async () => {
     await start(["shell", "webfetch"])
     const reader = daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} })
