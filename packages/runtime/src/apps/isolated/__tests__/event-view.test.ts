@@ -12,7 +12,7 @@ import { isolationInputOf } from "../../../http/edge.js"
 import { runWithProof } from "../../../operator-proof/context.js"
 import type { CallerProof } from "../../../operator-proof/caller.js"
 import { registerOrchestrationTools } from "../../../orchestration/orchestration-tools.js"
-import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../../../sessions/event-bus.js"
+import { createSessionEventBus, type SessionEvent, type SessionEventBus, type SessionEventType } from "../../../sessions/event-bus.js"
 import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import { installIsolation, installRunApps, runWithReach } from "../reach.js"
 import { labelOfApp, readIsolationSetting } from "../settings.js"
@@ -84,10 +84,10 @@ describe("session_events_poll while an app is served on its own origin", () => {
   it("with no app isolated, the page is the ring's, byte for byte, for any caller and any limit", async () => {
     restores.push(installRunApps(id => runOwner[id]))
     const { client, ring } = await rig()
-    const cases: Array<{ since: number; limit?: number; types?: string[] }> = [{ since: 0 }, { since: 0, limit: 3 }, { since: 4, limit: 200 }, { since: 0, types: ["turn-end"] }]
+    const cases: Array<{ since: number; limit?: number; types?: SessionEventType[] }> = [{ since: 0 }, { since: 0, limit: 3 }, { since: 4, limit: 200 }, { since: 0, types: ["session:turn-end"] }]
     for (const args of cases) {
-      const want = ring.since(args.since, { ...(args.limit !== undefined ? { limit: args.limit } : {}), ...(args.types !== undefined ? { types: args.types as never } : {}) })
-      for (const [origin, proof] of [[undefined, operator], ["http://evil.example", undefined], [undefined, undefined]] as const) {
+      const want = ring.since(args.since, { ...(args.limit !== undefined ? { limit: args.limit } : {}), ...(args.types !== undefined ? { types: args.types } : {}) })
+      for (const [origin, proof] of [[undefined, operator], ["http://other.example", undefined], [undefined, undefined]] as const) {
         expect((await pollAs(client, origin, proof, args)).raw, JSON.stringify(args)).toBe(JSON.stringify({ events: want.events, nextCursor: want.nextCursor }))
       }
     }
@@ -96,7 +96,7 @@ describe("session_events_poll while an app is served on its own origin", () => {
   it("a page of another origin sees no event of the app, whatever it carries, and no event of a run whose owner is not known", async () => {
     isolate()
     const { client } = await rig()
-    const { raw, page } = await pollAs(client, "http://evil.example", undefined)
+    const { raw, page } = await pollAs(client, "http://other.example", undefined)
     expect(raw).not.toContain(MARK)
     expect(raw).not.toContain("plain-prompt")
     expect(raw).not.toContain("gone-prompt")
@@ -125,7 +125,7 @@ describe("session_events_poll while an app is served on its own origin", () => {
   it("a setting that could not be read leaves out every event of an app or of an unknown run, for a page", async () => {
     restores.push(installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated: "nope" }) })), installRunApps(id => runOwner[id]))
     const { client } = await rig()
-    const { page } = await pollAs(client, "http://evil.example", undefined)
+    const { page } = await pollAs(client, "http://other.example", undefined)
     expect(types(page)).toEqual(["session:turn-end"])
   })
 
@@ -135,12 +135,12 @@ describe("session_events_poll while an app is served on its own origin", () => {
     const shown: SessionEvent[] = [0, 1, 2].map(i => ({ type: "session:turn-end", sessionId: `s${i}`, awaitingInput: false, ts: TS }))
     const { client, ring } = await rig([...hidden, ...hidden, ...hidden, ...shown])
     const total = ring.since(0).nextCursor
-    const page = (await pollAs(client, "http://evil.example", undefined, { since: 0, limit: 2 })).page
+    const page = (await pollAs(client, "http://other.example", undefined, { since: 0, limit: 2 })).page
     expect(page.events).toHaveLength(2)
     expect(page.nextCursor).toBe(total)
     // Only hidden events in the window: an empty page, and the cursor still reaches the tail.
     const onlyHidden = await rig([...hidden, ...hidden])
-    const empty = (await pollAs(onlyHidden.client, "http://evil.example", undefined, { since: 0, limit: 1 })).page
+    const empty = (await pollAs(onlyHidden.client, "http://other.example", undefined, { since: 0, limit: 1 })).page
     expect(empty.events).toEqual([])
     expect(empty.nextCursor).toBe(2)
     const operatorPage = (await pollAs(onlyHidden.client, undefined, operator, { since: 0, limit: 1 })).page

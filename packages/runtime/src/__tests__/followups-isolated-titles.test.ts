@@ -44,7 +44,7 @@ const boot = (): void => {
   projection = wireApprovalProjection({ ledger, approvals: engine, sessionEvents: bus, agentIdOfSession: id => (id === "sess_1" ? "Ops" : undefined) })
   projection.reconcile()
 }
-const ask = (extra: Record<string, unknown> = {}) => engine.request({ kind: "send", title: TITLE, preview: {}, payload: { n: 1 }, ...extra }, { sessionId: "sess_1" })
+const ask = (extra: { appId?: string } = {}) => engine.request({ kind: "send", title: TITLE, preview: {}, payload: { n: 1 }, ...extra }, { sessionId: "sess_1" })
 const titles = (): string[] => ledger.list({ includeClosed: true }).map(f => f.title)
 const everything = (): string => JSON.stringify(ledger.list({ includeClosed: true }))
 
@@ -108,7 +108,7 @@ describe("the follow-up ledger", () => {
 })
 
 describe("a session's waiting list", () => {
-  const labelsOf = (): string[] => {
+  const labelsOf = (): Array<string | undefined> => {
     const index = buildWaitingOnIndex({ listHeldApprovals: heldApprovalSources(() => engine.list({ status: "pending" })) }, {})
     return [...index.get("sess_1") ?? []].map(ref => ref.label)
   }
