@@ -20,7 +20,8 @@ import { clearCallTokens, APP_CALL_TOKEN_ENV, APP_CALL_TOKEN_HEADER } from "../a
 import { createCallGate } from "../approvals/call-gate/gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
-import { createApprovalsEngine } from "../approvals/engine.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { registerAppTools } from "../apps/tools.js"
@@ -103,12 +104,12 @@ afterEach(() => {
 })
 
 /** Runs `fn` against a real server whose `/mcp` serves the app tools to the session the request names. */
-async function withDaemon(fn: (base: string) => Promise<void>): Promise<void> {
+async function withDaemon(fn: (base: string, engine: ApprovalsEngine) => Promise<void>): Promise<void> {
   await buildApp()
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({ appId: APP, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["send"] } })
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
-  const engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [] })
+  const engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -133,7 +134,7 @@ async function withDaemon(fn: (base: string) => Promise<void>): Promise<void> {
     meta: { workspace: process.cwd(), registered: [] },
   })
   try {
-    await fn(`http://127.0.0.1:${port}`)
+    await fn(`http://127.0.0.1:${port}`, engine)
   } finally {
     await http.stop()
     engine.dispose()
@@ -142,13 +143,15 @@ async function withDaemon(fn: (base: string) => Promise<void>): Promise<void> {
 }
 
 /** One `app_tool_call` over `/mcp`; resolves with the proof answer asked for while the driver is still running. */
-async function callAndAskProof(base: string, claim: string, headers: Record<string, string>): Promise<{ status: number; body: Record<string, unknown> }> {
+async function callAndAskProof(base: string, claim: string, headers: Record<string, string>, ask: "proof" | "request" = "proof"): Promise<{ status: number; body: Record<string, unknown> }> {
   const client = new Client({ name: "c", version: "0" })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?callerSessionId=${claim}`), { requestInit: { headers } }))
   const pending = client.callTool({ name: "app_tool_call", arguments: { appId: APP, tool: "send", args: {} } })
   const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") : undefined))
   expect(token).toMatch(/^apct_/)
-  const res = await fetch(`${base}/apps/call-proof`, { method: "POST", headers: { "content-type": "application/json", [APP_CALL_TOKEN_HEADER]: token }, body: "{}" })
+  const res = ask === "proof"
+    ? await fetch(`${base}/apps/call-proof`, { method: "POST", headers: { "content-type": "application/json", [APP_CALL_TOKEN_HEADER]: token }, body: "{}" })
+    : await fetch(`${base}/approvals`, { method: "POST", headers: { "content-type": "application/json", [APP_CALL_TOKEN_HEADER]: token }, body: JSON.stringify({ kind: "send-draft", title: "Send the draft", payload: { id: 1 }, wake: { sessionId: claim } }) })
   const answer = { status: res.status, body: (await res.json()) as Record<string, unknown> }
   writeFileSync(join(dir, "go"), "")
   const done = await pending
@@ -179,6 +182,89 @@ describe("the proof of a written rule, asked for during a real app_tool_call", (
       const answer = await callAndAskProof(base, "sess_claimed", { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_other") })
       expect(answer.body.session).toMatchObject({ proved: false })
       expect(JSON.stringify(answer.body)).not.toContain("sess_other")
+    })
+  })
+})
+
+describe("a request opened with the token, during a real app_tool_call", () => {
+  it("is the real session's own request when its credential proved the session at launch", async () => {
+    await withDaemon(async (base, engine) => {
+      const answer = await callAndAskProof(base, "sess_real", { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_real") }, "request")
+      expect(answer).toMatchObject({ status: 201, body: { requestedBy: { sessionId: "sess_real" }, source: { type: "app", id: APP, verified: true }, attestation: { session: { proved: true, id: "sess_real" } } } })
+      expect(engine.list().length).toBe(1)
+    })
+  })
+
+  it("is the operator's, with no session named as proved, when the session was only declared", async () => {
+    await withDaemon(async (base, engine) => {
+      const answer = await callAndAskProof(base, "sess_claimed", {}, "request")
+      expect(answer).toMatchObject({ status: 201, body: { requestedBy: { operator: true }, attestation: { app: "verified", session: { proved: false } }, wakeIgnored: { reason: "unproven_session" } } })
+      expect(JSON.stringify(answer.body.attestation)).not.toContain("sess_claimed")
+      expect(engine.list().length).toBe(1)
+    })
+  })
+})
+
+/** One real `app_tool_call` on `/mcp`; `fn` runs with the token while the driver is still running. */
+async function inCall<T>(base: string, claim: string, headers: Record<string, string>, fn: (token: string) => Promise<T>): Promise<T> {
+  rmSync(join(dir, "token.txt"), { force: true })
+  rmSync(join(dir, "go"), { force: true })
+  const client = new Client({ name: "c", version: "0" })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?callerSessionId=${claim}`), { requestInit: { headers } }))
+  const pending = client.callTool({ name: "app_tool_call", arguments: { appId: APP, tool: "send", args: {} } })
+  const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") : undefined))
+  try {
+    return await fn(token)
+  } finally {
+    writeFileSync(join(dir, "go"), "")
+    await pending
+    await client.close()
+  }
+}
+
+describe("open, decide, consume: the whole way, by the real server", () => {
+  const send = (base: string, path: string, token: string, payload: Record<string, unknown>) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", [APP_CALL_TOKEN_HEADER]: token }, body: JSON.stringify(payload) }).then(async r => ({ status: r.status, json: (await r.json()) as Record<string, unknown> }))
+  const openIn = (base: string, token: string, n: number) => send(base, "/approvals", token, { kind: "send-draft", title: `Send draft ${n}`, payload: { n } })
+  const consumeIn = (base: string, token: string, id: string, payload: unknown) => send(base, `/approvals/${id}/consume`, token, { payload })
+  const yes = (engine: ApprovalsEngine, id: string) => engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
+
+  it("in one call: consumed once, never twice, never with another content", async () => {
+    await withDaemon(async (base, engine) => {
+      const creds = { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_real") }
+      await inCall(base, "sess_real", creds, async token => {
+        const a = await openIn(base, token, 1)
+        const b = await openIn(base, token, 2)
+        expect(a.json.requestedBy).toEqual({ sessionId: "sess_real" })
+        await yes(engine, a.json.id as string)
+        await yes(engine, b.json.id as string)
+        expect(await consumeIn(base, token, b.json.id as string, { n: 3 })).toMatchObject({ status: 400, json: { error: "payload_mismatch" } })
+        expect(await consumeIn(base, token, a.json.id as string, { n: 1 })).toMatchObject({ status: 200, json: { status: "consumed" } })
+        expect(await consumeIn(base, token, a.json.id as string, { n: 1 })).toMatchObject({ status: 409, json: { error: "approval_already_consumed" } })
+        expect(await consumeIn(base, token, b.json.id as string, { n: 2 })).toMatchObject({ status: 200 })
+      })
+    })
+  })
+
+  it("in two successive calls of the same session: opened in the first, consumed in the second", async () => {
+    await withDaemon(async (base, engine) => {
+      const creds = { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_real") }
+      const id = await inCall(base, "sess_real", creds, async token => (await openIn(base, token, 1)).json.id as string)
+      await yes(engine, id)
+      await inCall(base, "sess_real", creds, async token => {
+        expect(await consumeIn(base, token, id, { n: 1 })).toMatchObject({ status: 200, json: { consumedBy: { sessionId: "sess_real" } } })
+      })
+    })
+  })
+
+  it("another session's call does not consume it", async () => {
+    await withDaemon(async (base, engine) => {
+      const id = await inCall(base, "sess_real", { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_real") }, async token => (await openIn(base, token, 1)).json.id as string)
+      await yes(engine, id)
+      await inCall(base, "sess_two", { [SESSION_TOKEN_HEADER]: mintSessionToken("sess_two") }, async token => {
+        expect(await consumeIn(base, token, id, { n: 1 })).toMatchObject({ status: 403, json: { error: "not_requester" } })
+      })
+      expect(engine.get(id)?.status).toBe("approved")
     })
   })
 })

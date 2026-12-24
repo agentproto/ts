@@ -59,7 +59,7 @@ export type GateDecision = { operationId: string; reports: RuleReport[]; /** Whi
   /** A rule allows the call. The site still asks if its own control asked. */
   | { kind: "pass"; ruleIds: string[] }
   /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
-  | { kind: "approved"; id: string }
+  | { kind: "approved"; id: string; /** The approval is an exception that lifted a `deny`, not an ordinary yes. */ exception?: true }
   /** Open this request, wait for it. */
   | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true }
   | { kind: "refuse"; refusal: GateRefusal }
