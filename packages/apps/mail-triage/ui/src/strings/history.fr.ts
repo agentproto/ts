@@ -33,5 +33,6 @@ export const historyFr: Record<keyof typeof historyEn, string> = {
   "history.row.open": "Détail",
   "history.truncated": "Tronqué",
   "history.truncated.left": "{n} restants",
+  "history.loadError.title": "L'historique ne peut pas être lu",
   "history.loadError.body": "L'historique ne peut pas être lu pour le moment.",
 }

@@ -482,7 +482,8 @@ export async function findSession(run: Pick<RunDetail, "started_at" | "run_ref">
     if (!runId) return undefined
     return nonEmpty(rec(await callApp("workflow_status", { runId })).sessionId) ?? undefined
   } catch {
-    return undefined
+    // A `run_ref` may name a session rather than a workflow run: show it as it is.
+    return run.run_ref ?? undefined
   }
 }
 

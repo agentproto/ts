@@ -31,5 +31,6 @@ export const historyEn = {
   "history.row.open": "Details",
   "history.truncated": "Truncated",
   "history.truncated.left": "{n} left",
+  "history.loadError.title": "The history cannot be read",
   "history.loadError.body": "The history cannot be read right now.",
 } as const

@@ -92,7 +92,7 @@ committed) on top of `@agentproto/app-shell`.
   `stale_after_min` reads as failed. Not-measured values are `null`, never 0.
 
 An agent names these tools by their exposed MCP name: `mailtriage_run_open`,
-`mailtriage_run_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
+`mailtriage_run_record`, `mailtriage_run_undo_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
 
 `mailtriage.settings.set` patches `settings.json` field by field (connection,
 mailbox, connections link, default cap, stale-pass delay) and refuses unknown

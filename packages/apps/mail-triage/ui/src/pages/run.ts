@@ -69,7 +69,7 @@ export function renderRun(state: RunState): string {
   if (state.kind === "loading") return renderSkeleton()
   if (state.kind === "error") {
     const retry = `<button type="button" class="btn" data-action="retry">${escapeHtml(t("state.retry"))}</button>`
-    return `${back()}${note("warn", "state.notMeasured", "history.loadError.body", retry)}`
+    return `${back()}${note("warn", "history.loadError.title", "run.loadError.body", retry)}`
   }
   if (state.kind === "missing") return `${back()}${note("calm", "run.notFound.title", "run.notFound.body")}`
   const { run, session } = state

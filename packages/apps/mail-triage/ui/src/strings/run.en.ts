@@ -8,6 +8,7 @@ export const runEn = {
   "run.errors.title": "Errors",
   "run.session.label": "Session",
   "run.undone.on": "Undone on {date}",
+  "run.loadError.body": "This pass cannot be read right now.",
   "run.notFound.title": "This pass does not exist",
   "run.notFound.body": "It may have been removed. Go back to the history.",
   "run.undo.button": "Undo this pass",

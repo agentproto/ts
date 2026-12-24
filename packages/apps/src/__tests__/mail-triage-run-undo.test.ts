@@ -84,6 +84,7 @@ describe("mailtriage.run.undo.record", () => {
     expect(listed.runs.map((r: { id: string }) => r.id).sort()).toEqual([kept, undone].sort())
     expect(listed.totals.month.filed).toBe(1)
     expect(listed.totals.day.filed).toBe(1)
+    expect(listed.totals.day.drafts_created).toBeNull()
   })
 
   it("flags a history whose last report is over a day old", () => {

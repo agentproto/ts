@@ -169,6 +169,13 @@ describe("history page", () => {
     expect(r.querySelector("[data-status=succeeded]")!.textContent).toBe("Succeeded")
   })
 
+  it("shows Not measured for what is left when one family did not measure it", async () => {
+    const runs = [row("run-a", { by_family: [line("promotions", { remaining: null }), line("social", { remaining: 0 })] })]
+    const { doc } = mount(handlers({ runs: list({ runs }) }), "#/history")
+    await settle()
+    expect(doc.querySelector("[data-run=run-a] [data-slot=left]")!.textContent).toContain("Not measured")
+  })
+
   it("shows a Truncated badge with the number left", async () => {
     const runs = [row("run-a", { truncated: true, by_family: [line("promotions", { remaining: 40, truncated: true })] })]
     const { doc } = mount(handlers({ runs: list({ runs }) }), "#/history")
@@ -256,6 +263,14 @@ describe("pass detail and undo", () => {
     const none = mount(handlers({ workflows: [{ runId: "wf-far", startedAt: "2026-12-22T08:00:00.000Z" }] }), "#/run/run-a")
     await settle()
     expect(none.doc.querySelector("[data-slot=session]")!.textContent).toBe("Not measured")
+  })
+
+  it("shows a run_ref that names a session as the session id when it is not a workflow run", async () => {
+    const h = handlers({ runFile: { ...RUN_FILE, run_ref: "sess-9" } })
+    h.workflow_status = () => ({ content: [{ type: "text", text: "run not found" }], isError: true })
+    const { doc } = mount(h, "#/run/run-a")
+    await settle()
+    expect(doc.querySelector("[data-slot=session]")!.textContent).toBe("Session: sess-9")
   })
 
   it("sends no apply before the confirmation, then exactly the pass's mail identifiers", async () => {

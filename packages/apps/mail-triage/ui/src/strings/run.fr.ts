@@ -10,6 +10,7 @@ export const runFr: Record<keyof typeof runEn, string> = {
   "run.errors.title": "Erreurs",
   "run.session.label": "Session",
   "run.undone.on": "Annulé le {date}",
+  "run.loadError.body": "Ce passage ne peut pas être lu pour le moment.",
   "run.notFound.title": "Ce passage n'existe pas",
   "run.notFound.body": "Il a peut-être été retiré. Retournez à l'historique.",
   "run.undo.button": "Annuler ce passage",

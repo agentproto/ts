@@ -53,8 +53,8 @@ function healthBlock(list: RunList): string {
 }
 
 function sum(values: Array<number | null>): number | null {
-  const known = values.filter((v): v is number => v !== null)
-  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0)
+  // One unmeasured family makes the whole figure unmeasured: a partial sum would read as a count.
+  return values.some(v => v === null) || values.length === 0 ? null : (values as number[]).reduce((a, b) => a + b, 0)
 }
 
 function familyCells(run: RunRow): string {
@@ -82,7 +82,7 @@ export function renderHistory(state: HistoryState): string {
   if (state.kind === "loading") return renderSkeleton()
   if (state.kind === "error") {
     const retry = `<button type="button" class="btn" data-action="retry">${escapeHtml(t("state.retry"))}</button>`
-    return banner("warn", "state.notMeasured", "history.loadError.body", retry)
+    return banner("warn", "history.loadError.title", "history.loadError.body", retry)
   }
   const { list } = state
   const parts: string[] = []
