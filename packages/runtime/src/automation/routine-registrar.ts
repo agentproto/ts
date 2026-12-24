@@ -491,15 +491,18 @@ export function createRoutineRegistrar(opts: {
       // (vanished, disabled, or a non-cron schedule now) gets removed, owner by
       // owner: a job whose owner's source could not be read this pass is kept.
       // An owner comes from the declaring source, else from the state; a job
-      // with neither is deleted, unless some source was unreadable: it may be
-      // that source's, so it is kept (the safe side) and settled on a later pass.
+      // with neither is deleted, unless it could be the job of an id we could not
+      // see: the workspace scan failed or a workspace file was unreadable (its id
+      // is unknown), or the app list threw. Then it is kept (the safe side) and
+      // settled on a later pass. One unreadable app routine file does not
+      // qualify: its host id is already declared, so the job is not this one's.
       const sourceUnreadable = (owner: string): boolean =>
         unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:"))
       const keptJobs = new Map<string, string>()
       for (const [id, job] of existingByRoutineId) {
         if (desiredIds.has(id)) continue
         const owner = declared.get(id) ?? knownOwners.get(id)
-        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.size > 0 || appsUnreadable
+        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable
         if (keep) {
           if (owner !== undefined) keptJobs.set(id, owner)
           continue

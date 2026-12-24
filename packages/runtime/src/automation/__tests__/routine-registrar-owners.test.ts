@@ -251,6 +251,35 @@ describe("routine registrar: cleanup per owner", () => {
     expect(labels(scheduler)).toEqual(["routine:coach/daily/digest"])
   })
 
+  it("deletes an old-format orphan when only one app routine file is unreadable", async () => {
+    const ws = tmp()
+    const apps = tmp()
+    const statePath = join(tmp(), "routine-jobs.json")
+    writeFileSync(statePath, JSON.stringify({ registered: ["coach/digest", "ghost"] }))
+    const scheduler = fakeScheduler()
+    for (const id of ["coach/digest", "ghost"]) {
+      await scheduler.create({
+        label: `routine:${id}`,
+        schedule: "0 4 * * *",
+        recurring: true,
+        action: { kind: "tool", tool: "worktree_gc", inputs: {} },
+        createdBy: { kind: "system" },
+      })
+    }
+    const source = appSource(apps, "coach", "digest")
+    unlinkSync(source.file)
+    const registrar = createRoutineRegistrar({
+      workspace: ws,
+      cronScheduler: scheduler,
+      dispatchTool: async () => ({}),
+      appRoutines: () => [source],
+      appRoutineEnabled: () => true,
+      statePath,
+    })
+    await registrar.reconcile()
+    expect(labels(scheduler)).toEqual(["routine:coach/digest"])
+  })
+
   it("two reconciles launched at the same time create one cron per routine", async () => {
     const ws = tmp()
     const scheduler = fakeScheduler()

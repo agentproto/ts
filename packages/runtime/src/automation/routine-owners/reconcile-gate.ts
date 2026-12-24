@@ -3,6 +3,10 @@
  * run alongside it: it is replayed once, after it, and every request that
  * arrived meanwhile shares that single replay (and its result). The replay runs
  * the `onReconciled` side effects if any of the coalesced requests wanted them.
+ *
+ * Known limit: a pass that never settles (for example a hung `onReconciled`)
+ * blocks every later reconcile, the periodic one included. There is no timeout
+ * in this gate.
  */
 
 export interface ReconcileRequest {
