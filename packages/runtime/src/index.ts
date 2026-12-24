@@ -2885,7 +2885,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); installApprovalPageApp(daemonConfig.approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds

@@ -69,7 +69,7 @@ describe("app_link_mint: optional sessionId and generic claims", () => {
   let mint: Awaited<ReturnType<typeof setup>>["mint"]
   let restorePageApp: (() => void) | undefined
   beforeEach(async () => {
-    restorePageApp = installApprovalPageApp(`https://host.example/apps/${APP_ID}/ui`)
+    restorePageApp = installApprovalPageApp(async () => `https://host.example/apps/${APP_ID}/ui`)
     ;({ mint } = await setup())
   })
   afterEach(() => restorePageApp?.())
@@ -161,7 +161,7 @@ describe("app_link_mint: optional sessionId and generic claims", () => {
 describe("app_link_mint: the one share-link rule", () => {
   it("returns the permanent device url when a device route and a public base are known", async () => {
     const { mint } = await setup({ sharePublicBase: "https://abc.agentproto.cloud", shareRouteId: "abc" })
-    const body = JSON.parse(text(await mint({ claims: { approvalId: "a1" }, path: "i/default/pad?x=y" }))) as {
+    const body = JSON.parse(text(await mint({ claims: { dossier: "d1" }, path: "i/default/pad?x=y" }))) as {
       linkKind: string
       url?: string
     }
@@ -173,7 +173,7 @@ describe("app_link_mint: the one share-link rule", () => {
 
   it("falls back to the token when no device is paired", async () => {
     const { mint } = await setup()
-    const body = JSON.parse(text(await mint({ claims: { approvalId: "a1" } }))) as {
+    const body = JSON.parse(text(await mint({ claims: { dossier: "d1" } }))) as {
       linkKind: string
       url?: string
       fallbackReason?: string
@@ -186,7 +186,7 @@ describe("app_link_mint: the one share-link rule", () => {
   it("a per-call deviceId + publicBase overrides the host defaults", async () => {
     const { mint } = await setup()
     const body = JSON.parse(
-      text(await mint({ claims: { approvalId: "a1" }, deviceId: "xyz", publicBase: "https://xyz.agentproto.cloud" })),
+      text(await mint({ claims: { dossier: "d1" }, deviceId: "xyz", publicBase: "https://xyz.agentproto.cloud" })),
     ) as { linkKind: string; url?: string }
     expect(body.linkKind).toBe("device")
     expect(body.url).toContain("https://xyz.agentproto.cloud/d/xyz/apps/")
@@ -194,46 +194,52 @@ describe("app_link_mint: the one share-link rule", () => {
 })
 
 describe("app_link_mint: an approval link token is only valid for the approval page app", () => {
-  it("refuses an approval claim for any other app, and takes it for the page app", async () => {
-    const restore = installApprovalPageApp("https://host.example/apps/@other/page/ui")
+  const withPageApp = async (read: () => Promise<string | undefined>, installedAs: string, fn: (mint: Awaited<ReturnType<typeof setup>>["mint"]) => Promise<void>) => {
+    const restore = installApprovalPageApp(read)
     try {
-      const { mint } = await setup()
+      await fn((await setup({}, installedAs)).mint)
+    } finally {
+      restore()
+    }
+  }
+  it("refuses an approval claim for any other app, with or without a session id", async () => {
+    await withPageApp(async () => "https://host.example/apps/@other/page/ui", APP_ID, async mint => {
       const refused = await mint({ claims: { approvalId: "a1" } })
       expect(isError(refused)).toBe(true)
       expect(text(refused)).toContain("an approval link token is only valid for the approval page app")
-      const refusedWithSession = await mint({ sessionId: "sess_1", claims: { approvalId: "a1" } })
-      expect(isError(refusedWithSession)).toBe(true)
-    } finally {
-      restore()
-    }
+      expect(isError(await mint({ sessionId: "sess_1", claims: { approvalId: "a1" } }))).toBe(true)
+    })
   })
-  it("with no page app configured only the built-in app takes an approval claim, under its former id too", async () => {
-    const restore = installApprovalPageApp(undefined)
-    try {
-      const { mint } = await setup()
-      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(true)
-    } finally {
-      restore()
-    }
+  it("takes it for a configured page app", async () => {
+    await withPageApp(async () => `https://host.example/d/route1/apps/${APP_ID}/ui/`, APP_ID, async mint => {
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(false)
+    })
   })
-  it("takes the built-in app's former id as the same app", async () => {
-    const restore = installApprovalPageApp(undefined)
-    try {
-      const { mint } = await setup({}, "@agentproto/session-chat")
-      expect(isError(await mint({ appId: "@agentik/session-chat", claims: { approvalId: "a1" } }))).toBe(false)
+  it("with no page app configured, the built-in app and its former id take it and another app does not", async () => {
+    await withPageApp(async () => undefined, "@agentproto/session-chat", async mint => {
       expect(isError(await mint({ appId: "@agentproto/session-chat", claims: { approvalId: "a1" } }))).toBe(false)
-    } finally {
-      restore()
-    }
+      expect(isError(await mint({ appId: "@agentik/session-chat", claims: { approvalId: "a1" } }))).toBe(false)
+    })
+    await withPageApp(async () => undefined, APP_ID, async mint => {
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(true)
+    })
+  })
+  it("reads the setting at each call, in both directions, and a reader that fails leaves the built-in app alone", async () => {
+    let current: string | undefined = `https://host.example/apps/${APP_ID}/ui`
+    let failing = false
+    await withPageApp(async () => { if (failing) throw new Error("unreadable"); return current }, APP_ID, async mint => {
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(false)
+      current = undefined
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(true)
+      current = `https://host.example/apps/${APP_ID}/ui`
+      failing = true
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(true)
+    })
   })
   it("a link about a session or about another claim is minted for any app, as before", async () => {
-    const restore = installApprovalPageApp(undefined)
-    try {
-      const { mint } = await setup()
+    await withPageApp(async () => undefined, APP_ID, async mint => {
       expect(isError(await mint({ sessionId: "sess_1" }))).toBe(false)
       expect(isError(await mint({ claims: { dossier: "d1" } }))).toBe(false)
-    } finally {
-      restore()
-    }
+    })
   })
 })

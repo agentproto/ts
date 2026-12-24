@@ -235,15 +235,20 @@ export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
   return BUILTIN_APPROVAL_PAGE_APP
 }
 
-let approvalPageApp = BUILTIN_APPROVAL_PAGE_APP
-/** The app an approval link token must come from. */
-export const currentApprovalPageApp = (): string => approvalPageApp
-/** Set once at boot from `approvals.uiBaseUrl`. Returns a function that puts back what was there. */
-export function installApprovalPageApp(uiBaseUrl: string | undefined): () => void {
-  const before = approvalPageApp
-  const mine = approvalPageAppOf(uiBaseUrl)
-  approvalPageApp = mine
-  return () => { if (approvalPageApp === mine) approvalPageApp = before }
+let readUiBaseUrl: (() => Promise<string | undefined>) | undefined
+/** The app an approval link token must come from, read from the setting at each use (`approvals.uiBaseUrl` can change while the daemon runs). No reader, or a reader that fails: the built-in app alone. */
+export async function currentApprovalPageApp(): Promise<string> {
+  try {
+    return approvalPageAppOf(await readUiBaseUrl?.())
+  } catch {
+    return BUILTIN_APPROVAL_PAGE_APP
+  }
+}
+/** Sets how `approvals.uiBaseUrl` is read. Returns a function that puts back what was there. */
+export function installApprovalPageApp(read: () => Promise<string | undefined>): () => void {
+  const before = readUiBaseUrl
+  readUiBaseUrl = read
+  return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
 }
 
 export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
@@ -255,7 +260,7 @@ export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegr
 export function appLinkApprovalRefusal(
   request: AppLinkApprovalRequest,
   humanTelegramIds: readonly string[],
-  pageApp: string = approvalPageApp,
+  pageApp: string,
 ): AppLinkApprovalRefusal | undefined {
   if (!isSameApp(request.auth.appId, pageApp)) return "wrong_app"
   if (request.auth.claims.approvalId === undefined || request.auth.claims.approvalId !== request.approvalId) {

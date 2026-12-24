@@ -515,13 +515,21 @@ describe("approval link: the token must come from the approval page app", () => 
     expect(approvalPageAppOf("https://host.example/x/y/apps/@acme/browser/ui/")).toBe(PAGE_APP)
   })
 
-  it("follows the configured page app, and only that one", async () => {
-    const restore = installApprovalPageApp("https://host.example/apps/@acme/browser/ui")
+  it("reads the setting at each use: a change between two calls is followed, both ways, with no restart; a reader that fails leaves the built-in app alone", async () => {
+    let current: string | undefined = "https://host.example/apps/@acme/browser/ui"
+    let failing = false
+    const restore = installApprovalPageApp(async () => { if (failing) throw new Error("unreadable"); return current })
     try {
       await withServer([OWNER_TG], async base => {
         const a = requestApproval()
-        expect((await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, APP_ID))).status).toBe(200)
-        expect((await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, PAGE_APP))).status).toBe(403)
+        const status = async (appId: string) => (await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, appId))).status
+        expect([await status(APP_ID), await status(PAGE_APP)]).toEqual([200, 403])
+        current = undefined
+        expect([await status(APP_ID), await status(PAGE_APP)]).toEqual([403, 200])
+        current = "https://host.example/d/route1/apps/@acme/browser/ui/"
+        expect([await status(APP_ID), await status(PAGE_APP)]).toEqual([200, 403])
+        failing = true
+        expect([await status(APP_ID), await status(OLD_PAGE_APP)]).toEqual([403, 200])
       })
     } finally {
       restore()
