@@ -49,6 +49,10 @@ export const CHECKS = [
   { id: 'private-names', group: 'pr', step: 'Check private names', cmd: ['node', 'scripts/check-private-names.mjs'] },
   // A public package may not depend on a private one: npm could not install it.
   { id: 'public-deps', group: 'pr', step: 'Check public packages depend only on public ones', cmd: ['node', 'scripts/check-public-deps.mjs'] },
+  // No source builds the default home by hand: `agentprotoHome()` decides where the daemon keeps its state. Reads the sources of
+  // several packages, so it runs on every PR rather than with the tests of the packages a PR touches.
+  { id: 'home-paths-test', group: 'pr', step: 'Check home paths', cmd: ['node', '--test', 'scripts/check-home-paths.test.mjs'] },
+  { id: 'home-paths', group: 'pr', step: 'Check home paths', cmd: ['node', 'scripts/check-home-paths.mjs'] },
   // Value-import cycle ratchet of packages/runtime/src against
   // scripts/runtime-cycles-baseline.json.
   { id: 'runtime-cycles', group: 'pr', step: 'Check runtime import cycles', cmd: ['node', 'scripts/check-runtime-cycles.mjs'] },

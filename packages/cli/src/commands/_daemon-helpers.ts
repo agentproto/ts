@@ -15,7 +15,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
-import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 /** config.json's documented default daemon port. Mirrors the
@@ -38,8 +38,7 @@ export function daemonEntryPathFor(url: string, env: NodeJS.ProcessEnv = process
   } catch {
     port = String(DEFAULT_DAEMON_PORT)
   }
-  const dir = env["AGENTPROTO_HOME"] ? env["AGENTPROTO_HOME"] : resolve(home, ".agentproto")
-  const path = resolve(dir, "daemons", `${port}.json`)
+  const path = resolve(agentprotoHomeFor(env, home), "daemons", `${port}.json`)
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`
 }
 
