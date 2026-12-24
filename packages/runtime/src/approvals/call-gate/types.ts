@@ -9,7 +9,7 @@ import type { ApprovalHostFacts } from "../classification.js"
 import type { RequestIntake } from "../request-intake/admit.js"
 import type { PolicyCall, PolicySource, RuleReport, Verdict } from "../rules/types.js"
 
-export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool"
+export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool" | "workflow"
 
 export interface GateCall extends PolicyCall {
   site: GateSite

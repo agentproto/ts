@@ -73,13 +73,16 @@ export const DELEGATED_WHO_PREFIX = "delegated:"
  *  always `delegated:<sessionId>` (whatever `who` it passed), the operator's
  *  keeps its own `who`, defaulting to `human`. */
 export function answerWho(authority: AnswerAuthority, requested: string | undefined): string {
-  return authority.kind === "delegate" ? `${DELEGATED_WHO_PREFIX}${authority.sessionId}` : (requested ?? "human")
+  if (authority.kind === "delegate") return `${DELEGATED_WHO_PREFIX}${authority.sessionId}`
+  // Words the daemon writes for itself or for a delegate are never an operator's to claim: they would be ledgered as the system or a delegate.
+  const reserved = requested === "rule" || requested === "timeout" || requested === "cancelled" || requested?.startsWith(DELEGATED_WHO_PREFIX)
+  return requested === undefined || reserved ? "human" : requested
 }
 
 /** App-ledger `by` for a workflow approval decision: daemon verdicts are
  *  `system`, a delegated answer is `delegated`, anything else is `human`. */
 export function ledgerActorOf(who: string): "system" | "delegated" | "human" {
-  if (who === "timeout" || who === "cancelled") return "system"
+  if (who === "timeout" || who === "cancelled" || who === "rule") return "system"
   return who.startsWith(DELEGATED_WHO_PREFIX) ? "delegated" : "human"
 }
 

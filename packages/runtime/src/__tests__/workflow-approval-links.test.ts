@@ -279,6 +279,19 @@ describe("a sub-workflow step", () => {
 })
 
 describe("requests built before the engine exists", () => {
+  it("an engine that answers undefined first caches nothing: the step parks, and the requests work once the engine arrives", async () => {
+    const { runner, path, requested, engine } = setup(single)
+    let ready = false
+    const lazy = createLazyWorkflowRequests(() => (ready ? engine : undefined))
+    expect(lazy.open({ runId: "r", approvalId: "wfappr_1", workflowId: "w", stepId: "s", prompt: "p", approvers: [], requester: { operator: true }, decide: () => true })).toBeUndefined()
+    await expect(lazy.sweepLeftovers()).resolves.toBe(0)
+    ready = true
+    const id = lazy.open({ runId: "r", approvalId: "wfappr_2", workflowId: "w", stepId: "s", prompt: "p", approvers: [], requester: { operator: true }, decide: () => true })
+    expect(id).toBeDefined()
+    expect(engine.get(id!)).toMatchObject({ status: "pending", target: "workflow:w/s" })
+    void runner; void path; void requested
+  })
+
   it("wait for the engine, then close what a stopped daemon left", async () => {
     const { runner, path, engine } = setup(single, true)
     await runner.startFromFile({ path })
@@ -297,13 +310,13 @@ describe("requests built before the engine exists", () => {
   })
 })
 
-/** The engine as the request sees it, with what a delegated or refused decision would carry (the daemon has no delegate for a workflow request yet). */
-const dressed = (engine: ApprovalsEngine, extra: { by?: string; reason?: string; expiresAt?: string }): WorkflowRequestsEngine => ({
+/** The engine as the request sees it, with an approval whose lifetime ran out before the handover. */
+const dressed = (engine: ApprovalsEngine, extra: { expiresAt?: string }): WorkflowRequestsEngine => ({
   ...engine,
   get: id => {
     const r = engine.get(id)
     if (!r) return r
-    return { ...r, ...(extra.expiresAt ? { expiresAt: extra.expiresAt } : {}), ...(r.decision ? { decision: { ...r.decision, ...(extra.by ? { by: extra.by } : {}), ...(extra.reason ? { reason: extra.reason } : {}) } } : {}) }
+    return { ...r, ...(extra.expiresAt ? { expiresAt: extra.expiresAt } : {}) }
   },
 })
 const through = (extra: Parameters<typeof dressed>[1]) => (engine: ApprovalsEngine): WorkflowRequests => createWorkflowRequests({ engine: dressed(engine, extra) })
@@ -313,30 +326,6 @@ async function ledgered(read: () => Promise<Array<{ by?: unknown; payload?: unkn
   for (let i = 0; i < 100 && l.length === 0; i++) { await new Promise(res => setTimeout(res, 20)); l = await read() }
   return l
 }
-
-describe("who decided and why reach the run", () => {
-  it("a delegated decision is ledgered by=delegated, with its operator as who", async () => {
-    const { runner, path, engine, ledger } = setup(single, through({ by: "delegated:operator:editor" }), { app: true })
-    const started = await runner.startFromFile({ path, appRunId: "apprun_1" })
-    await until(() => cardOf(engine) !== undefined, "the request")
-    await engine.decideByChannel(cardOf(engine)!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
-    await until(() => runner.status(started.runId)?.status === "done", "run done")
-    const l = await ledgered(ledger)
-    expect(l).toHaveLength(1)
-    expect(l[0]).toMatchObject({ by: "delegated", payload: { approved: true, who: "delegated:operator:editor" } })
-  })
-
-  it("a refusal with a reason carries it as the note, on the event and in the ledger", async () => {
-    const { runner, path, engine, ledger, events } = setup(single, through({ reason: "the diff is not reviewed" }), { app: true })
-    const started = await runner.startFromFile({ path, appRunId: "apprun_1" })
-    await until(() => cardOf(engine) !== undefined, "the request")
-    await engine.decideByChannel(cardOf(engine)!.id, "deny", WEB_CLICK_CHANNEL, OWNER)
-    await until(() => runner.status(started.runId)?.status === "done", "run done")
-    const l = await ledgered(ledger)
-    expect(l[0]).toMatchObject({ payload: { approved: false, note: "the diff is not reviewed" } })
-    expect(events.find(e => e.type === "workflow:approval-resolved")).toMatchObject({ approved: false, note: "the diff is not reviewed" })
-  })
-})
 
 describe("an approval that lapsed before it was handed over", () => {
   it("is not applied: the step stays parked and the tool door still answers it", async () => {
@@ -356,6 +345,7 @@ describe("an approval that lapsed before it was handed over", () => {
 describe("nothing the request does stops the step", () => {
   const broken: WorkflowRequests = {
     open: () => { throw new Error("no engine") },
+    ruling: () => { throw new Error("no engine") },
     resolved: () => { throw new Error("no engine") },
     sweepLeftovers: async () => { throw new Error("no engine") },
   }

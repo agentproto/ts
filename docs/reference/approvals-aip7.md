@@ -391,10 +391,53 @@ reaches the run as the `note` (event and ledger).
 After a restart only the oldest of several parallel steps is still shown
 (`awaitingApproval` is a single durable record); the run cannot resume anyway.
 
-This step reads no rule yet and enforces no responder: the `approvers` the step
-declares are shown on the request, labelled "not enforced". The request is
-opened for the session that launched the run when there is one, and for the
-operator otherwise (a run started by a schedule or a CLI call).
+The request is opened for the session that launched the run when there is one, and for
+the operator otherwise (a run started by a schedule or a CLI call).
+
+### Rules for a workflow step
+
+The step is parked first; the rules are read right after (a delegate that answers in
+between is told to retry), against the target `workflow:<workflow>/<step>`, for the
+session that launched the run (a run started by a schedule or a CLI call has none, and
+is read as an agent the daemon cannot name). The answer is applied like this:
+
+- `allow` approves the step only when the rule **names this step's workflow target**: the rule
+  must end with exactly `workflow:<id>/<step>` or `workflow:<id>/*` for the workflow the step
+  belongs to. A broad `allow` (the `"*"` fallback, a default, `workflow:*`, `workflow:*/<step>`,
+  a whole category) never approves a step: it is parked and asked as without rules. A rule that
+  approves opens no request; the ledger and the event say `who: "rule"` (`by: "system"`).
+- `deny` rejects the step, broad or not: its reject branch runs and the note says which rule
+  refused. No exception is offered for a step. One exception: a run with **no launching session**
+  (a schedule, the command line) is read by the daemon against the rules of every layer, so a
+  `deny` written for a single agent would otherwise reject the steps of every scheduled
+  workflow. For such a run only a `deny` that names the exact step or `workflow:<id>/*`
+  rejects; any other `deny` leaves the step parked and the request opens for the owner alone.
+  An `ask` is read the same way for such a run: the daemon resolves it as an agent it cannot name, so the request
+  opens for the owner alone and the responders the rule names are not applied.
+- `ask` opens the request with the responders and the rule it names, and both doors enforce
+  them. On the request, the engine's own checks apply. Through `workflow_escalation_resolve`,
+  a delegate (an orchestrator inside its scope) must be one of the named responders, with the
+  checks a held harness prompt gets (an attested operator other than the launcher's, a delegation
+  over the target, `supervisor` meaning the direct parent's operator); a no is always allowed
+  and the operator's own call is never held to the responders.
+- When a rule applies to the step (an `ask` that names responders, or a request that is owner-only
+  because the rules could not be read), the session that launched the run never approves its own step
+  through the tool (`self_approval`), and another session of the same operator is refused as its own
+  identity. A step no rule applies to keeps today's behaviour: that check does not exist for it.
+- No rule, or only the implied default: nothing changes (the request names the declared
+  `approvers`, labelled "not enforced"; with an `ask`, the card also names the responders that are
+  enforced, and the declared `approvers` stay labelled "not enforced"). Rules that cannot be read: the step is never
+  approved, the request is for the owner alone.
+
+The rules are read by the call gate, which needs no approvals engine: a `deny`, or an `allow`
+that names the step, applies even when no request can be opened. An `ask` then parks the step
+and keeps its responders for the tool door. A rule that cannot be read is never taken for "no
+rule". `workflow_escalation_resolve` records the answer of the operator as the `who` they pass
+(default `human`), except the words the daemon writes itself (`rule`, `timeout`, `cancelled`,
+`delegated:…`), which become `human`.
+
+An approval made by delegation is ledgered `by: "delegated"`, and the reason a delegate gives
+is the note.
 
 ## Deciding by delegation
 

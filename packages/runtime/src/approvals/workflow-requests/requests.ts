@@ -14,6 +14,10 @@ import { workflowTarget } from "../../permissions/target-id.js"
 import { maskedPreview } from "../masked-preview.js"
 import type { ApprovalCancelOptions } from "../engine.js"
 import { requestHumanApproval, type HumanApprovalEngine, type HumanApprovalRequest } from "../human-approval.js"
+import type { GateOpen } from "../call-gate/types.js"
+import { installedCallGate } from "../call-gate/installed.js"
+import type { CallGate } from "../call-gate/gate.js"
+import { rulingOf, type StepRuling } from "./ruling.js"
 import type { ApprovalRecord, ApprovalRequester } from "../types.js"
 
 /** What the requests need of the approvals engine. */
@@ -35,6 +39,8 @@ export interface WorkflowRequestInput {
   approvers: readonly string[]
   artifacts?: readonly string[]
   requester: ApprovalRequester
+  /** What a rule said about this step (`ask`): its facts (responders, rule) and intake go into the request. */
+  open?: GateOpen
   /** The request was answered: the run takes the decision (once). Returns whether the parked step was still there. */
   decide(decision: { approved: boolean; who: string; note?: string }): boolean
 }
@@ -45,6 +51,8 @@ export type WorkflowRequestEnd = "answered_elsewhere" | "run_ended" | "timeout" 
 export interface WorkflowRequests {
   /** Opens the request for a parked step. Never throws: the step stays parked for the other door when nothing could be opened. Returns the request id. */
   open(input: WorkflowRequestInput): string | undefined
+  /** What the written rules say about a step, read now. Never throws. */
+  ruling(step: { workflowId: string; stepId: string; runId: string; sessionId?: string }): Promise<StepRuling>
   /** The step was resolved by another door (the tool, the clock, the end of the run): the request closes without effect. */
   resolved(approvalId: string, how: Exclude<WorkflowRequestEnd, "host-restart">): void
   /** At start: requests left by a daemon that stopped are closed. Returns how many. */
@@ -59,7 +67,7 @@ interface Link {
   state: "open" | "deciding" | "done"
 }
 
-export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; log?: (line: string) => void }): WorkflowRequests {
+export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; log?: (line: string) => void; /** The gate that reads the rules; defaults to the daemon's installed one. */ gate?: () => CallGate | undefined }): WorkflowRequests {
   const { engine } = deps
   const log = deps.log ?? ((line: string) => console.warn(line))
   const byApproval = new Map<string, Link>()
@@ -69,17 +77,24 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
   const inputOf = (i: WorkflowRequestInput): HumanApprovalRequest => {
     const target = workflowTarget(i.workflowId, i.stepId)
     const declared = i.approvers.length > 0 ? i.approvers.join(", ") : "none declared"
+    // A written `ask` rule names responders the engine and the tool door enforce; the step's own `approvers` stay declared only.
+    const responders = i.open?.facts.responders
+    const enforced = responders !== undefined && responders.length > 0
+      ? responders.map(r => ("who" in r ? r.who : `all of ${r.all.join(" + ")}`)).join(" → ")
+      : undefined
+    const rule = i.open?.facts.policyRuleId
     return {
       kind: WORKFLOW_REQUEST_KIND, target, title: `Approve step ${i.stepId} of ${i.workflowId}`,
-      facts: { attested: true, source: { type: "workflow", id: i.workflowId, verified: true }, control: "workflow" },
+      facts: { attested: true, source: { type: "workflow", id: i.workflowId, verified: true }, control: "workflow", ...i.open?.facts },
+      ...(i.open !== undefined ? { intake: i.open.intake } : {}),
       card: {
         tool: {
           name: `Step ${i.stepId}`,
           description: "The run waits for this answer. If the daemon restarts first, this request is closed and the run will not resume.",
         },
-        args: { prompt: i.prompt, "declared approvers (not enforced)": declared, ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
+        args: { prompt: i.prompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared, ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
       },
-      preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], note: "Declared approvers are not enforced; the run will not resume after a daemon restart." },
+      preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], ...(enforced !== undefined ? { responders: enforced } : {}), note: `${enforced !== undefined ? "The responders of the rule are enforced; the declared approvers are not" : "Declared approvers are not enforced"}; the run will not resume after a daemon restart.` },
       payload: payloadOf(i),
     }
   }
@@ -130,6 +145,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
   }
 
   return {
+    ruling: step => rulingOf((deps.gate ?? installedCallGate)(), step),
     open(i) {
       if (byApproval.has(i.approvalId)) return byApproval.get(i.approvalId)!.requestId
       let record: ApprovalRecord
@@ -178,14 +194,27 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
  * read through a getter that may not answer yet: the start-up sweep waits for it (a few ticks), and the first request opened
  * sweeps first.
  */
-export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngine, log?: (line: string) => void): WorkflowRequests {
+export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngine | undefined, log?: (line: string) => void, gate?: () => CallGate | undefined): WorkflowRequests {
   let real: WorkflowRequests | undefined
   let swept: Promise<number> | undefined
   const get = (): WorkflowRequests => {
-    if (real === undefined) real = createWorkflowRequests({ engine: getEngine(), ...(log ? { log } : {}) })
+    if (real === undefined) {
+      // No engine yet: nothing is built and nothing is remembered, so the next try can still succeed.
+      const engine = getEngine()
+      if (engine === undefined) throw new ReferenceError("the approvals engine does not exist yet")
+      real = createWorkflowRequests({ engine, ...(log ? { log } : {}), ...(gate ? { gate } : {}) })
+    }
     return real
   }
-  const sweep = (): Promise<number> => (swept ??= get().sweepLeftovers())
+  const sweep = (): Promise<number> => {
+    if (swept === undefined) {
+      const started = get().sweepLeftovers()
+      swept = started
+      // A sweep that failed is not kept as the answer: the next call tries again.
+      started.catch(() => { if (swept === started) swept = undefined })
+    }
+    return swept
+  }
   // The engine may be composed late (the composition root awaits other things first): try again, a little later each time, until it exists.
   const boot = (delayMs: number): void => {
     try { void sweep().catch(() => undefined) } catch {
@@ -200,6 +229,8 @@ export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngi
     open: i => {
       try { void sweep().catch(() => undefined); return get().open(i) } catch (err) { hurt(`no request could be opened for step ${i.stepId}; the step stays parked`, err); return undefined }
     },
+    // The rules are read by the gate, which needs no engine: a deny still rejects, and a rule that cannot be read is never taken for no rule.
+    ruling: step => rulingOf((gate ?? installedCallGate)(), step),
     resolved: (id, how) => {
       try { get().resolved(id, how) } catch (err) { hurt(`the request of ${id} could not be closed`, err) }
     },
