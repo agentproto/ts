@@ -18,6 +18,7 @@ import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
 import { isAnswerTool } from "./exempt.js"
 import { onlyAllowOnce } from "./option-effect.js"
+import { readingText } from "../reading-text.js"
 import { installedRefusalReminder } from "../refusal-reminder/installed.js"
 
 export interface HarnessPrompt {
@@ -142,6 +143,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         forgetRuledPermission(p.toolCallId!)
         return
       }
+      if (d.kind === "ask" && io.parked() && d.open.facts.reading !== undefined) io.say(`[permission] a rule asked about the command read as ${readingText(d.open.facts.reading)}`)
       if (d.kind === "ask" && io.parked()) {
         // An `ask` that names nobody is for the owner alone.
         markRuledPermission(p.toolCallId!, d.open.facts.responders !== undefined

@@ -88,6 +88,8 @@ export interface ApprovalHostFacts {
   voluntary?: boolean
   /** The ordered responders the resolved rule names. Absent: the request opens as it always did. */
   responders?: ResponderStepRecord[]
+  /** The rule played on another command than the one written: the one a part really runs. Shown on the card; never part of what an approval binds. */
+  reading?: { text: string; doubtful: boolean; via: string }
 }
 
 /** What an installed app's manifest says about its own requests. */

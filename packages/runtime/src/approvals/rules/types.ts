@@ -98,6 +98,8 @@ export interface PolicySubjectInput {
   categoryVerified?: boolean
   /** The text a `(glob)` is matched against (for a shell tool, the command line). */
   matchString?: string
+  /** Set on the subject of an uncertain reading (`CommandReading.uncertain`): a rule that names a program plays on it when the name appears anywhere in these texts. */
+  uncertain?: { raw: string; words: string; nameHidden: boolean }
   /** The match string is a shell command line: compound commands are split. */
   shell?: boolean
   /** The action the tool declares, when it does. */
@@ -237,4 +239,6 @@ export interface PolicyResolution {
   reports: RuleReport[]
   /** `allow` rules of an agent whose operator was not proved, read as if they were not written. The explanation says which and why. */
   ignoredOwnAllow?: string[]
+  /** The rule played on this other reading of the command (what a launcher or a way of writing the program set aside), and on no other. `doubtful`: the command could not be split with certainty, so a `deny` was turned into a question. */
+  reading?: { text: string; doubtful: boolean; via: string }
 }

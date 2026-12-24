@@ -220,7 +220,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id, ...(approved.class === "exception" ? { exception: true as const } : {}) }
     const steps = stepsOf(resolution)
     const open: GateOpen = {
-      facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}) },
+      facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}), ...(resolution.reading !== undefined ? { reading: resolution.reading } : {}) },
       intake: {
         operationId, reuse: true, enforceRefusal: true,
         ...(subjects.length > 0 ? { subjects } : {}),

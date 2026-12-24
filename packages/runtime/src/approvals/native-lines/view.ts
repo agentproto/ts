@@ -15,7 +15,7 @@ export interface NativeLinesView {
   lines: string[]
   /** Who holds the questions the harness asks: the rules (the look), the operator's `permissionHold`, or nobody (no look at that start). */
   heldBy: AppliedLines["heldBy"]
-  /** Rules the harness cannot be made to ask about: they apply only when it asks the question (a `deny` among them is not applied when it does not). */
+  /** The rules the harness could not be made to ask about AT THE LAST START: they apply only when it asks the question (a `deny` among them is not applied when it does not). Start-time state, not recomputed: a rule written or removed since is not shown here, `linesStale` and the retention flags say that something changed. */
   onlyIfAsked: Array<{ rule: string; reason: string }>
   /** What the session knew of its rules at its start: `read`, or why not (`unreadable`, `seal-missing`, `not-computed`: it started without its lines and without the daemon judging through them). */
   rulesAtStart: AppliedLines["rules"]
@@ -25,7 +25,7 @@ export interface NativeLinesView {
   notYetApplied?: string[]
   /** Lines the harness still has that the rules no longer call for: a loosening, harmless (the daemon judges every question). */
   noLongerNeeded?: string[]
-  /** A rule only the daemon can judge was written since, and the session has no look: it is not applied before its next start. */
+  /** The session started with no look (no line, nothing the rules keep for the daemon) and the rules now call for one, by a line or by a rule only the daemon can judge: the harness does not apply it before its next start. */
   retentionNotYetApplied?: true
   /** The session has a look that no rule needs any more: harmless. */
   retentionNoLongerNeeded?: true
@@ -83,6 +83,9 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
     }
   } else if (was.rules !== "read") {
     notes.push("nothing is said about whether its lines are current")
+  } else {
+    // Its rules were read at the start but nothing can read them now: the same note as when they cannot be read.
+    notes.push("the rules cannot be read now: nothing is said about whether its lines are current")
   }
   const onlyIfAsked = was.unspelled.filter(u => u.onlyIfAsked && u.coveredBy === undefined).map(u => ({ rule: u.ruleId, reason: u.reason }))
   const linesStale = notYet.length > 0 || noMore.length > 0 || retention !== undefined
