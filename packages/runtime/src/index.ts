@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { withNativeLines } from "./approvals/native-lines/index.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
@@ -2486,8 +2486,8 @@ export interface GatewayHandle {
  * implicitly when those close.
  */
 export async function createGateway(
-  opts: CreateGatewayOptions,
-): Promise<GatewayHandle> {
+  rawOpts: CreateGatewayOptions,
+): Promise<GatewayHandle> { const opts = rawOpts.resolveAgentAdapter ? { ...rawOpts, resolveAgentAdapter: withNativeLines(rawOpts.resolveAgentAdapter) } : rawOpts
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before

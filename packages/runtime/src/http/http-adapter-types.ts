@@ -100,6 +100,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  surfaced + parked in the daemon's inbox instead of auto-answered.
      *  Adapters/arms with no permission surface ignore it. Default false. */
     permissionHold?: boolean
+    /** Native permission lines for the session (Claude Code's `permissions` block), computed by the daemon from its rules and sent in `_meta.claudeCode.options.settings`. Absent: nothing is sent. */
+    nativeSettings?: { permissions: { ask?: string[]; deny?: string[]; allow?: string[] } }
+    /** Hold by rules, for a session that does not hold its permission requests: `true` holds the request (a written rule speaks about it), `false` leaves the answer it always had. Never a verdict. */
+    rulesLook?: (request: { toolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }) => Promise<boolean>
     /** FULLY-RESOLVED billing-auth spec forwarded from `agent_start` to the
      *  driver's `runtime.start({ auth })`, computed by the runtime's
      *  `resolveAuthSpec` (provider, ordered mode, setEnv/scrub, credential

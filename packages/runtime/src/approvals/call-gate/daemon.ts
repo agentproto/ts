@@ -20,6 +20,7 @@ import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-re
 import { installHarnessRequests } from "../harness-requests/installed.js"
 import { watchResolutions } from "../harness-requests/wire.js"
 import { journalHasRuleChange } from "./journal.js"
+import { installNativeLines } from "../native-lines/installed.js"
 
 export interface DaemonCallGateOptions {
   registry: { get(id: string): (IdentityRowWithParent & { mcpServers?: readonly MountEntry[] }) | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
@@ -62,15 +63,13 @@ const stamp = (path: string): string => {
   }
 }
 
-export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
+/** The rules and the chain of identities as the daemon reads them: shared by the gate and by what computes a session's native lines. */
+export function daemonRulesReader(opts: DaemonCallGateOptions): Pick<CallGateDeps, "loadRules" | "chainOf"> {
   // Every gated call reads the rules: the answer is kept while none of the three files it comes from changed.
   let cached: { key: string; value: LoadedRules } | undefined
   const stateDir = (): string => opts.stateDir ?? defaultApprovalsHomeDir()
   const log = opts.log ?? ((line: string) => console.warn(line))
-  // The rules never let a session whose operator was named without proof through (`allow`), and it answers as nobody's delegate. One line, the count only: `permissions_explain` has each session.
-  const unproved = (opts.registry.list?.() ?? []).filter(r => r.kind !== "external" && r.operator !== undefined && r.operatorProved !== true).length
-  if (unproved > 0) log(`[call-gate] ${unproved} session(s) carry an operator that was not proved at launch: the rules written for that operator hold them back but never let them through, and they answer as nobody's delegate. permissions_explain shows each one.`)
-  return createCallGate({
+  return {
     loadRules: async (): Promise<LoadedRules | "unreadable"> => {
       const path = opts.configPath ?? CONFIG_FILE_PATH()
       const dir = stateDir()
@@ -88,6 +87,16 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
       return value
     },
     chainOf: id => agentChainOf(id, key => opts.registry.get(key)),
+  }
+}
+
+export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
+  const log = opts.log ?? ((line: string) => console.warn(line))
+  // The rules never let a session whose operator was named without proof through (`allow`), and it answers as nobody's delegate. One line, the count only: `permissions_explain` has each session.
+  const unproved = (opts.registry.list?.() ?? []).filter(r => r.kind !== "external" && r.operator !== undefined && r.operatorProved !== true).length
+  if (unproved > 0) log(`[call-gate] ${unproved} session(s) carry an operator that was not proved at launch: the rules written for that operator hold them back but never let them through, and they answer as nobody's delegate. permissions_explain shows each one.`)
+  return createCallGate({
+    ...daemonRulesReader(opts),
     attestedOperatorOf: id => recognisedOperatorOf(id, opts.registry.get(id)),
     findApprovalForCall: opts.findApprovalForCall,
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),
@@ -101,6 +110,8 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
 export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   const gate = createDaemonCallGate(opts)
   installCallGate(gate)
+  // What computes the native lines of a session reads the same rules and chains.
+  installNativeLines(daemonRulesReader(opts))
   // The server the daemon mounted for a session, read from the descriptor its launch, resume or restart wrote. Without the daemon's own URL nothing is recognised.
   const daemonMcpUrl = opts.daemonMcpUrl
   installDaemonMounts(daemonMcpUrl === undefined ? undefined : sessionId => daemonMountNamesOf(opts.registry.get(sessionId)?.mcpServers, daemonMcpUrl, sessionId))

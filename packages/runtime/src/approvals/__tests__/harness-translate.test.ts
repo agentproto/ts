@@ -69,6 +69,19 @@ describe("what a rule becomes: an `ask` line, never an `allow` or a `deny`", () 
     expect(lines(translateRules({ harness: "claude-code", agent: proved, launchers: [nobody], rules: sealed(starred) }))).toEqual(["*"])
   })
 
+  it("a launcher with no operator widens the layers read, not the lines: a precise rule keeps its precise line, and a distinct reason names the launcher", () => {
+    const block = { agents: { other: { rules: { [`${H}Bash(rm *)`]: NO_EXC, [`${H}Write[path=a]`]: "ask" } }, drafter: { rules: { [`${H}Read`]: "ask" } } } }
+    const t = translateRules({ harness: "claude-code", agent: proved, launchers: [nobody], rules: sealed(block) })
+    expect(lines(t)).toEqual(["Bash(rm *)", "Read", "Write"])
+    // The rule of the layer found only through the launcher says so; the agent's own layer does not.
+    expect(t.untranslatable.filter(u => u.reason === "launcher_not_identified").map(u => u.ruleId)).toEqual([`other:${H}Bash(rm *)`])
+    expect(why(t)).not.toContain("agent_not_identified:Bash(rm *)")
+    // The agent itself with no operator is the other case: the wide path, as before.
+    expect(lines(translateRules({ harness: "claude-code", agent: nobody, rules: sealed(block) }))).toEqual(["Bash", "Read", "Write"])
+    const starred = translateRules({ harness: "claude-code", agent: proved, launchers: [nobody], rules: sealed({ agents: { other: { "*": "ask" } } }) })
+    expect([lines(starred), starred.untranslatable.map(u => u.reason)]).toEqual([["*"], ["launcher_not_identified"]])
+  })
+
   it("a chain that is entirely named: a rule of an agent that is not in it gives no line", () => {
     const block = { defaults: { rules: { [`${H}Read`]: "allow" } }, agents: { other: { "*": "deny", rules: { [`${H}Bash`]: NO_EXC, [`${H}Write`]: "ask" } }, stranger: { rules: { [`${H}Edit`]: "ask" } } } }
     for (const [agent, launchers] of [[proved, []], [unproved, []], [proved, [BOSS]], [unproved, [BOSS, { operator: "operator:ghost" }]]] as const) {
@@ -226,6 +239,7 @@ const CORPUS: Array<[string, unknown]> = [
   ["Read denied alone", { defaults: { rules: { [`${H}Read`]: NO_EXC } } }],
   ["review 3: a rule of a layer that belongs to nobody of the chain, with a launcher that has no operator", { agents: { other: { rules: { [`${H}Bash`]: NO_EXC, [`${H}Write`]: "ask" } } } }],
 ]
+/** [name, agent, launchers]: a chain with launchers is a launched one. */
 const AGENTS: Array<[string, AgentIdentity, AgentIdentity[]]> = [
   ["proved", proved, []], ["unproved", unproved, []], ["unnamed", nobody, []],
   ["proved, launched", proved, [BOSS]], ["unproved, launched", unproved, [BOSS]],
@@ -237,7 +251,7 @@ const withBoss = (block: unknown, strict: boolean): unknown => ({
 })
 
 describe("every call the engine asks or refuses is asked by a line, or declared", () => {
-  const cases = CORPUS.flatMap(([name, block]) => AGENTS.map(([who, agent, launchers], i) => [`${name} / ${who}`, i === 3 || i === 4 ? withBoss(block, true) : block, agent, launchers] as const))
+  const cases = CORPUS.flatMap(([name, block]) => AGENTS.map(([who, agent, launchers]) => [`${name} / ${who}`, launchers.length > 0 ? withBoss(block, true) : block, agent, launchers] as const))
   it.each(cases)("%s", (_n, block, agent, launchers) => {
     expect(lost(sealed(block), agent, [...launchers])).toEqual([])
   })
