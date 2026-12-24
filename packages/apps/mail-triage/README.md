@@ -24,8 +24,9 @@ will be removed in a later change.
   tool serves it, so a screen and an agent see the same queries.
 - **The guard always applies.** Starred and important mail, and anything on
   the never-file list, is excluded from every family query, including
-  senders added to a family. A family may set `guard: false` to run its query
-  as written; use it only for automatic senders.
+  senders added to a family. A family may set `guard: false` to drop the
+  guard terms; the never-file list still applies. Use it only for automatic
+  senders.
 - **File, never read.** The default action is a label plus leaving the
   inbox. Nothing is marked read and nothing is deleted by default.
 - **A family can be switched off** without losing its query.

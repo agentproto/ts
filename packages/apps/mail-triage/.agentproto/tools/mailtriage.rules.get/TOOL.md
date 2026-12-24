@@ -4,8 +4,8 @@ id: mailtriage.rules.get
 name: Get triage rules
 description: >-
   Returns the triage rules as the exact queries to run, in order. Each query
-  is the family query plus the guard (unless the family opts out, which
-  `guard_applied` says); each family carries its cap and
+  is the family query plus the guard (a family that opts out keeps only the
+  never-file exclusions, and `guard_applied` says which); each family carries its cap and
   whether it is switched off.
 version: 0.3.0
 approval: auto

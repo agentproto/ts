@@ -64,30 +64,46 @@ describe("composeRules", () => {
     )
   })
 
-  it("composes the base query alone for a family with guard:false", () => {
+  it("drops only the guard terms for a family with guard:false, never the never-file list", () => {
     const r = rules()
     ;(r.families[0] as Record<string, unknown>).guard = false
     ;(r.families[0] as Record<string, unknown>).added_senders = ["bot@example.com"]
     const out = compose(r)
     const a = out.families.find(f => f.id === "a")!
-    expect(a.query).toBe("(category:promotions) OR from:(bot@example.com)")
+    expect(a.query).toBe("((category:promotions) OR from:(bot@example.com)) -is:important -(label:keep me)")
     expect(a.query).not.toContain("in:inbox")
-    expect(a.query).not.toContain("is:important")
+    expect(a.query).not.toContain("-is:starred")
     expect(a.guard_applied).toBe(false)
+  })
+
+  it("runs the base query alone with guard:false when the never-file list is empty", () => {
+    const r = rules()
+    r.never_file = []
+    ;(r.families[0] as Record<string, unknown>).guard = false
+    expect(compose(r).families.find(f => f.id === "a")!.query).toBe("category:promotions")
+  })
+
+  it("reports guard_applied false for a switched-off family", () => {
+    const c = compose(rules()).families.find(f => f.id === "c")!
+    expect(c).toMatchObject({ enabled: false, query: null, guard_applied: false })
   })
 
   it("applies the guard by default and says so", () => {
     const out = compose(rules())
-    expect(out.families.every(f => f.guard_applied)).toBe(true)
+    expect(out.families.filter(f => f.enabled).every(f => f.guard_applied)).toBe(true)
     expect(out.families.find(f => f.id === "b")!.query).toContain("in:inbox")
   })
 
-  it("keeps label_id as given and refuses a bad guard or label_id", () => {
+  it("trims label_id, reads null as unset, and refuses a bad guard or label_id", () => {
     const r = rules()
     ;(r.families[0] as Record<string, unknown>).label_id = "Label_123"
     const out = compose(r)
     expect(out.families.find(f => f.id === "a")!.label_id).toBe("Label_123")
     expect(out.families.find(f => f.id === "b")!.label_id).toBeNull()
+    ;(r.families[0] as Record<string, unknown>).label_id = "  Label_123  "
+    expect(compose(r).families.find(f => f.id === "a")!.label_id).toBe("Label_123")
+    ;(r.families[0] as Record<string, unknown>).label_id = null
+    expect(compose(r).families.find(f => f.id === "a")!.label_id).toBeNull()
     ;(r.families[0] as Record<string, unknown>).guard = "no"
     expect(() => composeRules(r, {})).toThrow(/guard/)
     ;(r.families[0] as Record<string, unknown>).guard = true

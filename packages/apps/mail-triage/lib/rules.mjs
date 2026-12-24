@@ -46,6 +46,7 @@ export function composeRules(rules, settings = {}) {
   if (!isRecord(rules)) fail("rules must be an object")
   const guardTerms = textList(rules.guard?.terms, "guard.terms")
   const neverFile = textList(rules.never_file, "never_file")
+  const neverFileTerms = neverFile.map(negate).join(" ")
   const guard = [...guardTerms, ...neverFile.map(negate)].join(" ")
   if (guard === "") fail("refusing to compose queries without a guard")
 
@@ -71,14 +72,19 @@ export function composeRules(rules, settings = {}) {
       const f = byId.get(id)
       const enabled = f.enabled !== false
       if (f.guard !== undefined && typeof f.guard !== "boolean") fail(`guard of '${id}' must be true or false`)
-      if (f.label_id !== undefined && !isText(f.label_id)) fail(`label_id of '${id}' must be a non-empty string`)
+      if (f.label_id !== undefined && f.label_id !== null && !isText(f.label_id)) {
+        fail(`label_id of '${id}' must be a non-empty string or null`)
+      }
       const guarded = f.guard !== false
       let query = null
       if (enabled) {
         if (!isText(f.query)) fail(`family '${id}' has no query`)
         const senders = textList(f.added_senders, `added_senders of '${id}'`)
         const base = senders.length > 0 ? `(${f.query.trim()}) OR from:(${senders.join(" OR ")})` : f.query.trim()
-        query = guarded ? `(${base}) ${guard}` : base
+        // `guard: false` drops only the guard terms: the never-file exclusions
+        // always apply, so mail on that list is never filed.
+        const suffix = guarded ? guard : neverFileTerms
+        query = suffix === "" ? base : `(${base}) ${suffix}`
       }
       return {
         id,
@@ -88,7 +94,7 @@ export function composeRules(rules, settings = {}) {
         action: isText(f.action) ? f.action : "label",
         label_name: isText(f.label_name) ? f.label_name : null,
         label_id: isText(f.label_id) ? f.label_id.trim() : null,
-        guard_applied: guarded,
+        guard_applied: enabled && guarded,
         query,
         cap: capFor(settings, id),
       }
