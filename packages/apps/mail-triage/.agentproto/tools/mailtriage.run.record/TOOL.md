@@ -22,7 +22,7 @@ inputs:
         status: { type: string, enum: [succeeded, failed] }
         reached_mailbox:
           type: boolean
-          description: False when the mailbox could not be reached; every count is then not measured, not zero.
+          description: False when the mailbox could not be reached; every count, the drafts and replies included, is then not measured, not zero.
         finished_at: { type: string }
         run_ref: { type: string }
         drafts_created: { type: [integer, "null"] }
@@ -82,7 +82,7 @@ outputs:
 Writes the app's own data (`runs/<id>.json`, `runs/index.json`,
 `waiting.json`) and nothing else. Proposed agreement level: `auto`.
 
-The report is refused above 512 KB (it travels as one command-line argument), with a message asking for fewer filed mails.
+The report is refused above 112 KiB (it travels as one command-line argument), with a message asking for fewer filed mails.
 
 It checks only the minimal shape of the report; the workflow's output schema
 is what validates the content in depth. A report always replaces a failure

@@ -24,8 +24,9 @@ export const SOURCES = ["pass", "imported"]
 export const DEFAULT_STALE_AFTER_MIN = 90
 export const DEFAULT_PAGE = 20
 export const MAX_PAGE = 100
-/** Largest report accepted, in bytes: it travels as one command-line argument. */
-export const MAX_REPORT_BYTES = 512 * 1024
+/** Largest report accepted, in bytes: it travels as one command-line argument, and a single argument
+ * is capped at 128 KiB on Linux, so the limit stays below that. */
+export const MAX_REPORT_BYTES = 112 * 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 
 function fail(message) {
@@ -106,6 +107,11 @@ export function runCounters(run) {
   }
 }
 
+function truncatedFlag(families) {
+  const flags = families.map((f) => f.truncated).filter((v) => typeof v === "boolean")
+  return flags.length === 0 ? null : flags.includes(true)
+}
+
 function indexEntry(run) {
   const families = Array.isArray(run.families) ? run.families : []
   return {
@@ -117,7 +123,7 @@ function indexEntry(run) {
     reached_mailbox: run.reached_mailbox ?? null,
     run_ref: run.run_ref ?? null,
     families: families.map((f) => f.id),
-    truncated: families.length === 0 ? null : families.some((f) => f.truncated === true),
+    truncated: truncatedFlag(families),
     counters: runCounters(run),
   }
 }
@@ -191,7 +197,7 @@ export function normalizeReport(report) {
   const families = report.families ?? []
   if (!Array.isArray(families)) fail("families must be a list")
   families.forEach(checkFamily)
-  if (new Set(families.map((f) => f.id)).size !== families.length) fail("families lists an id twice")
+  if (new Set(families.map((f) => f.id.trim())).size !== families.length) fail("families lists an id twice")
   const waiting = report.waiting ?? []
   if (!Array.isArray(waiting)) fail("waiting must be a list")
   waiting.forEach((w, i) => {
@@ -217,8 +223,8 @@ export function normalizeReport(report) {
     reached_mailbox: reached,
     run_ref: report.run_ref ?? null,
     finished_at: report.finished_at ?? null,
-    drafts_created: report.drafts_created ?? null,
-    replies_sent: report.replies_sent ?? null,
+    drafts_created: reached ? report.drafts_created ?? null : null,
+    replies_sent: reached ? report.replies_sent ?? null : null,
     families: families.map((f) => ({
       id: f.id.trim(),
       action: f.action.trim(),
@@ -229,7 +235,7 @@ export function normalizeReport(report) {
       truncated: reached ? f.truncated ?? null : null,
       filed_mails: reached ? (f.filed_mails ?? []).map((m) => ({ id: m.id, from: m.from, subject: m.subject })) : [],
     })),
-    waiting: waiting.map((w) => ({ id: isText(w.id) ? w.id : null, from: w.from, subject: w.subject, reason: w.reason.trim() })),
+    waiting: (reached ? waiting : []).map((w) => ({ id: isText(w.id) ? w.id : null, from: w.from, subject: w.subject, reason: w.reason.trim() })),
     errors: errors.map((e) => ({
       message: e.message.trim(),
       family: isText(e.family) ? e.family.trim() : null,
@@ -328,7 +334,7 @@ export function health(entries, now, staleAfterMin) {
   const lastReport = reported.reduce((max, e) => Math.max(max, Date.parse(e.finished_at)), -Infinity)
   const truncated = view.filter((e) => e.truncated === true)
   return {
-    last_success: succeeded.length === 0 ? null : succeeded[0].finished_at,
+    last_success: succeeded.length === 0 ? null : succeeded.map((e) => e.finished_at).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)),
     without_report: view.filter((e) => e.status === "failed" && e.finished_at === null).map((e) => e.id),
     last_truncated: truncated.length === 0 ? null : truncated[0].id,
     last_report_at: reported.length === 0 ? null : new Date(lastReport).toISOString(),

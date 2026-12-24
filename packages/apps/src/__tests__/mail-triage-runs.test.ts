@@ -70,6 +70,7 @@ describe("recording a pass", () => {
     ["a mail without a subject", { families: [family("a", { filed_mails: [{ id: "x", from: "a@example.com" }] })] }],
     ["a waiting entry without a reason", { waiting: [{ from: "a@example.com", subject: "s" }] }],
     ["the same family twice", { families: [family("a"), family("a")] }],
+    ["the same family twice once trimmed", { families: [family("a"), family(" a ")] }],
   ])("refuses %s", async (_name, over) => {
     const run = await R.openRun(dir, { now: NOW })
     await expect(R.recordRun(dir, run.id, report(over))).rejects.toThrow(/runs:/)
@@ -79,7 +80,7 @@ describe("recording a pass", () => {
   it("refuses a report over the size limit with a clear message", async () => {
     const run = await R.openRun(dir, { now: NOW })
     const mails = Array.from({ length: 6000 }, (_, i) => ({ id: `m${i}`, from: "news@example.com", subject: "x".repeat(100) }))
-    await expect(R.recordRun(dir, run.id, report({ families: [family("a", { filed_mails: mails })] }))).rejects.toThrow(/over the 524288 byte limit.*fewer filed mails/)
+    await expect(R.recordRun(dir, run.id, report({ families: [family("a", { filed_mails: mails })] }))).rejects.toThrow(/over the 114688 byte limit.*fewer filed mails/)
   })
 
   it("refuses an unknown pass, an unsafe id and a second report", async () => {
@@ -149,6 +150,27 @@ describe("totals and health", () => {
     expect(totals.day.filed).toBeNull()
     const zero = await pass(NOW, report({ families: [family("a", { filed: 0, candidates: 0, remaining: 0, filed_mails: [] })] }))
     expect((await R.listRuns(dir, { limit: 1 }, { now: NOW + MIN })).runs[0]).toMatchObject({ id: zero, counters: { filed: 0 } })
+  })
+
+  it("keeps drafts and replies null when the mailbox was not reached", async () => {
+    const id = await pass(NOW - MIN, report({ status: "failed", reached_mailbox: false, drafts_created: 4, replies_sent: 2, waiting: [{ from: "a@example.com", subject: "s", reason: "r" }] }))
+    const saved = JSON.parse(readFileSync(join(dir, "runs", `${id}.json`), "utf8"))
+    expect(saved).toMatchObject({ drafts_created: null, replies_sent: null, waiting: [] })
+    expect((await R.listRuns(dir, {}, { now: NOW })).totals.day).toMatchObject({ drafts_created: null, replies_sent: null })
+  })
+
+  it("does not call an unmeasured pass not truncated", async () => {
+    await pass(NOW - MIN, report({ status: "failed", reached_mailbox: false }))
+    expect((await R.listRuns(dir, {}, { now: NOW })).runs[0]!.truncated).toBeNull()
+  })
+
+  it("dates the last success by the latest finish", async () => {
+    const a = await R.openRun(dir, { now: NOW - 30 * MIN })
+    const b = await R.openRun(dir, { now: NOW - 20 * MIN })
+    await R.recordRun(dir, b.id, report(), { now: NOW - 15 * MIN })
+    await R.recordRun(dir, a.id, report(), { now: NOW - 5 * MIN })
+    const { health } = await R.listRuns(dir, {}, { now: NOW })
+    expect(health.last_success).toBe(new Date(NOW - 5 * MIN).toISOString())
   })
 
   it("flags a truncated pass", async () => {

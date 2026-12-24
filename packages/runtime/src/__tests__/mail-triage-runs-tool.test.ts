@@ -82,4 +82,28 @@ describe("mailtriage.run.* through runBundledAppTool", () => {
     ).rejects.toThrow()
     expect((await call("mailtriage.run.list", {}, dir)).runs[0].status).toBe("started")
   })
+
+  const sizedReport = (count: number) => {
+    const mails = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, from: "news@example.com", subject: "x".repeat(100) }))
+    return { status: "succeeded", reached_mailbox: true, families: [{ id: "a", action: "label", filed: count, filed_mails: mails }] }
+  }
+
+  it("accepts a report just under the size limit", async () => {
+    const dir = seededDataDir()
+    const opened = await call("mailtriage.run.open", {}, dir)
+    const report = sizedReport(700)
+    const bytes = Buffer.byteLength(JSON.stringify(report))
+    expect(bytes).toBeGreaterThan(100 * 1024)
+    expect(bytes).toBeLessThan(112 * 1024)
+    expect(await call("mailtriage.run.record", { run_id: opened.id, report }, dir)).toMatchObject({ status: "succeeded" })
+  })
+
+  it("refuses a report over the size limit with a clear message", async () => {
+    const dir = seededDataDir()
+    const opened = await call("mailtriage.run.open", {}, dir)
+    await expect(
+      runBundledAppTool(APP_DIR, "mailtriage.run.record", { run_id: opened.id, report: sizedReport(1200) }, dir, undefined, undefined, ctx),
+    ).rejects.toThrow(/114688 byte limit.*fewer filed mails/)
+    expect((await call("mailtriage.run.list", {}, dir)).runs[0].status).toBe("started")
+  })
 })
