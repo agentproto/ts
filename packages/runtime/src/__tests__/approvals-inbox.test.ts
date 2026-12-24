@@ -223,6 +223,34 @@ describe("a question and a deep input", () => {
     expect(JSON.stringify(q)).not.toContain(longId)
   })
 
+  it("never shows an identifier of a held prompt cut: an option with a too long id is left out and counted, a too long approve or reject id is left out alone", async () => {
+    const longId = "x".repeat(INBOX_ID_MAX + 1)
+    const okId = "y".repeat(INBOX_ID_MAX)
+    held = [
+      prompt("perm_o", { options: [{ optionId: longId, name: "A", kind: "allow_once" }, { optionId: okId, name: "B", kind: "reject_once" }] }),
+      prompt("perm_p", { request: "plan-approval", planApproval: { plan: "Go", approveOptionId: longId, rejectOptionId: okId } as never }),
+    ]
+    const items = (await get("/approvals/inbox")).json.items as any[]
+    const o = items.find(i => i.id === "perm_o").permission
+    expect(o.options).toEqual([{ optionId: okId, name: "B", kind: "reject_once" }])
+    expect(o.moreOptions).toBe(1)
+    expect(items.find(i => i.id === "perm_p").permission.planApproval).toEqual({ plan: "Go", rejectOptionId: okId })
+    expect(JSON.stringify(items)).not.toContain(longId)
+  })
+
+  it("masks the tool name and the kind of an option as texts, and leaves the usual ones as they are", async () => {
+    held = [
+      prompt("perm_t", { resolvedToolName: `tool-${TOKEN}`, options: [{ optionId: "a", kind: `kind-${TOKEN}` as never }, { optionId: "b", kind: "allow_always" }] }),
+      prompt("perm_u", { resolvedToolName: "mcp__files__read" }),
+    ]
+    const items = (await get("/approvals/inbox")).json.items as any[]
+    const t = items.find(i => i.id === "perm_t").permission
+    expect(t.toolName).not.toContain(TOKEN)
+    expect(t.options[0].kind).not.toContain(TOKEN)
+    expect(t.options[1].kind).toBe("allow_always")
+    expect(items.find(i => i.id === "perm_u").permission.toolName).toBe("mcp__files__read")
+  })
+
   it("keeps a long question readable: a text of a few thousand characters is whole, a longer one is cut and says how long it was", async () => {
     const long = (n: number) => "word ".repeat(n / 5)
     held = [prompt("perm_q", { request: "question", question: { prompt: long(3000), choices: [{ optionId: "a", label: long(2000) }], allowFreeText: false } as never }), prompt("perm_r", { request: "question", question: { prompt: long(10_000), choices: [], allowFreeText: false } as never })]

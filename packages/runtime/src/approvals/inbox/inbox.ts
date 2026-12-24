@@ -59,6 +59,9 @@ export const INBOX_WIDTH_MAX = 50
 export const INBOX_ID_MAX = 200
 const NESTED = "[nested]"
 
+/** An identifier the answer is made with: given back as it is, never masked, and never cut: one longer than INBOX_ID_MAX is not shown. */
+const idOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= INBOX_ID_MAX ? v : undefined)
+
 /** A text as a person reads it: secret-shaped spans hidden, then cut when it is very long.
  *  The length announced after a cut is the length of the masked text, not of the original. */
 const shownText = (value: string): string => {
@@ -84,8 +87,7 @@ const maskedInput = (raw: unknown): unknown => maskedDeep(maskedPreview(raw))
 /** Only the parts of a question the protocol names are shown, each as a masked text; anything else a harness added is left out. */
 function questionView(q: unknown): Record<string, unknown> {
   const text = (v: unknown): string | undefined => (typeof v === "string" ? shownText(v) : undefined)
-  /** An identifier the answer is made with: given back as it is, never masked, and never cut: one longer than INBOX_ID_MAX is not shown. */
-  const id = (v: unknown): string | undefined => (typeof v === "string" && v.length <= INBOX_ID_MAX ? v : undefined)
+  const id = idOf
   /** The kept entries of a list (those with a usable identifier under `key`, at most INBOX_WIDTH_MAX) and how many were left out. */
   const kept = (v: unknown, key: string): { items: Record<string, unknown>[]; more: Record<string, unknown> } => {
     const all = Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []
@@ -132,7 +134,10 @@ function planApprovalView(plan: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const key of ["plan", "planRef", "targetModeId", "approveOptionId", "rejectOptionId"]) {
     const v = raw[key]
-    if (typeof v === "string") out[key] = key.endsWith("OptionId") ? v : shownText(v)
+    if (typeof v === "string") {
+      const shown = key.endsWith("OptionId") ? idOf(v) : shownText(v)
+      if (shown !== undefined) out[key] = shown
+    }
   }
   return out
 }
@@ -140,6 +145,8 @@ function planApprovalView(plan: unknown): Record<string, unknown> {
 function permissionItem(p: PendingPermission): InboxItem {
   const isQuestion = p.request === "question" || p.question !== undefined
   const isPlan = !isQuestion && (p.request === "plan-approval" || p.planApproval !== undefined)
+  // An option whose id is too long to be shown whole is left out and counted, never shown cut.
+  const shownOptions = p.options.filter(o => idOf(o.optionId) !== undefined).slice(0, INBOX_WIDTH_MAX)
   return {
     source: isQuestion ? "question" : "harness-permission",
     id: p.id,
@@ -149,11 +156,11 @@ function permissionItem(p: PendingPermission): InboxItem {
     openedAt: p.requestedAt,
     answer: { method: "POST", path: `/permissions/${encodeURIComponent(p.id)}` },
     permission: {
-      toolName: p.resolvedToolName ?? "unknown",
+      toolName: shownText(p.resolvedToolName ?? "unknown"),
       ...(p.toolName !== undefined ? { title: shownText(p.toolName) } : {}),
       text: shownText(p.text),
-      options: p.options.slice(0, INBOX_WIDTH_MAX).map(o => ({ optionId: o.optionId, ...(o.name !== undefined ? { name: shownText(o.name) } : {}), ...(o.kind !== undefined ? { kind: o.kind } : {}) })),
-      ...(p.options.length > INBOX_WIDTH_MAX ? { moreOptions: p.options.length - INBOX_WIDTH_MAX } : {}),
+      options: shownOptions.map(o => ({ optionId: o.optionId, ...(o.name !== undefined ? { name: shownText(o.name) } : {}), ...(o.kind !== undefined ? { kind: shownText(o.kind) } : {}) })),
+      ...(p.options.length > shownOptions.length ? { moreOptions: p.options.length - shownOptions.length } : {}),
       ...(p.rawInput !== undefined ? { input: maskedInput(p.rawInput) } : {}),
       ...(p.question !== undefined ? { question: questionView(p.question) } : {}),
       ...(p.planApproval !== undefined ? { planApproval: planApprovalView(p.planApproval) } : {}),
