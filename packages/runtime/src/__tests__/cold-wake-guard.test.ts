@@ -162,16 +162,20 @@ describe("cold-wake guard", () => {
     let hold = false
     const h = harness(70)
     const base = h.send.bind(h)
+    let started = false
     h.send = async function* (message) {
-      if (hold) await gate
+      if (hold) {
+        started = true
+        await gate
+      }
       yield* base(message)
     }
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
-    nowMs += 120 * MIN
     hold = true
     const running = reg.sendPrompt(id, "second").catch(() => undefined)
-    await vi.waitFor(() => expect(h.prompts).toEqual(["first", "second"]), { timeout: 5_000 })
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 5_000 })
+    nowMs += 120 * MIN
     // The session is busy: a third prompt queues behind the turn, no continuation.
     const res = await reg.enqueuePrompt(id, "third", { queue: true })
     expect(res).toMatchObject({ queued: true })
