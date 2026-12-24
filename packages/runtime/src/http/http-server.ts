@@ -5393,7 +5393,7 @@ export async function startHttpServer(
                   : {}),
                 toolLists,
               },
-              linkAuth?.claims, anonymousOperator,
+              linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok",
             )
             return
           }

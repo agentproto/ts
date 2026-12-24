@@ -382,7 +382,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       ],
       returns: "The called tool's own result.",
       pitfalls: [
-        "`tool` must be in the app's `ui.tools` allowlist; `app_link_mint` cannot be called this way even if listed.",
+        "`tool` must be in the app's `ui.tools` allowlist; `app_link_mint` cannot be called this way even if listed. A paired device reaches only that list (plus the discovery listings), never the app's `exposes.tools`, whatever `defaults.apps.exposedTools` says.",
         "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
         "Approval previews are size-limited and redact fields by name; never place a secret in a field that does not identify it as a secret. The default approval wait is 45 seconds; hosts can set `appToolApprovalTimeoutMs`.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments, and the token never reaches another app. `window.McpApp.callTool` cannot target another app either; only a page's own same-origin `fetch` to `POST /apps/<appId>/tool-call` reaches that app's `exposes.tools` (see docs/reference/screen-reads-another-app.md).",
