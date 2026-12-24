@@ -76,6 +76,12 @@ describe("recording a pass", () => {
     expect((await R.listRuns(dir, {}, { now: NOW })).runs[0]!.status).toBe("started")
   })
 
+  it("refuses a report over the size limit with a clear message", async () => {
+    const run = await R.openRun(dir, { now: NOW })
+    const mails = Array.from({ length: 6000 }, (_, i) => ({ id: `m${i}`, from: "news@example.com", subject: "x".repeat(100) }))
+    await expect(R.recordRun(dir, run.id, report({ families: [family("a", { filed_mails: mails })] }))).rejects.toThrow(/over the 524288 byte limit.*fewer filed mails/)
+  })
+
   it("refuses an unknown pass, an unsafe id and a second report", async () => {
     await expect(R.recordRun(dir, "run-nope", report())).rejects.toThrow(/no pass/)
     await expect(R.recordRun(dir, "../x", report())).rejects.toThrow(/valid pass id/)

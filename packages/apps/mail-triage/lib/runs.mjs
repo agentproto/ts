@@ -20,11 +20,12 @@ import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 
-export const STATUSES = ["started", "succeeded", "failed", "undone"]
 export const SOURCES = ["pass", "imported"]
 export const DEFAULT_STALE_AFTER_MIN = 90
 export const DEFAULT_PAGE = 20
 export const MAX_PAGE = 100
+/** Largest report accepted, in bytes: it travels as one command-line argument. */
+export const MAX_REPORT_BYTES = 512 * 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 
 function fail(message) {
@@ -35,6 +36,8 @@ const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 const isText = (v) => typeof v === "string" && v.trim() !== ""
 const isCount = (v) => Number.isInteger(v) && v >= 0
 const isIso = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v))
+const isAbsent = (v) => v === undefined || v === null
+const byNewest = (a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/
 
 /* ------------------------------------------------------------------ files */
@@ -129,7 +132,7 @@ export function newRunId(now = Date.now()) {
 /** Creates the pass in the `started` state and returns it. */
 export async function openRun(dir, { source = "pass", run_ref = null, now = Date.now() } = {}) {
   if (!SOURCES.includes(source)) fail(`source must be one of ${SOURCES.join(", ")}`)
-  if (run_ref !== null && !isText(run_ref)) fail("run_ref must be a non-empty string when given")
+  if (!isAbsent(run_ref) && !isText(run_ref)) fail("run_ref must be a non-empty string when given")
   const run = {
     id: newRunId(now),
     started_at: new Date(now).toISOString(),
@@ -160,10 +163,9 @@ function checkFamily(f, i) {
   if (!isText(f.id)) fail(`${where}.id is required`)
   if (!isText(f.action)) fail(`${where}.action is required`)
   for (const key of FAMILY_COUNTS) {
-    const v = f[key]
-    if (v !== undefined && v !== null && !isCount(v)) fail(`${where}.${key} must be a non-negative integer or null`)
+    if (!isAbsent(f[key]) && !isCount(f[key])) fail(`${where}.${key} must be a non-negative integer or null`)
   }
-  if (f.truncated !== undefined && f.truncated !== null && typeof f.truncated !== "boolean") fail(`${where}.truncated must be a boolean or null`)
+  if (!isAbsent(f.truncated) && typeof f.truncated !== "boolean") fail(`${where}.truncated must be a boolean or null`)
   const mails = f.filed_mails ?? []
   if (!Array.isArray(mails)) fail(`${where}.filed_mails must be a list`)
   mails.forEach((m, j) => {
@@ -177,8 +179,13 @@ function checkFamily(f, i) {
  * Minimal shape check only: the workflow's `outputSchema` is what validates
  * the agent's output in depth. Returns the normalized report.
  */
+export function assertReportSize(bytes) {
+  if (bytes > MAX_REPORT_BYTES) fail(`the report is ${bytes} bytes, over the ${MAX_REPORT_BYTES} byte limit: record fewer filed mails`)
+}
+
 export function normalizeReport(report) {
   if (!isRecord(report)) fail("the report must be an object")
+  assertReportSize(Buffer.byteLength(JSON.stringify(report)))
   if (report.status !== "succeeded" && report.status !== "failed") fail("status must be 'succeeded' or 'failed'")
   if (typeof report.reached_mailbox !== "boolean") fail("reached_mailbox must be a boolean")
   const families = report.families ?? []
@@ -198,10 +205,9 @@ export function normalizeReport(report) {
     if (!isRecord(e) || !isText(e.message)) fail(`errors[${i}] needs a message`)
   })
   for (const key of ["drafts_created", "replies_sent"]) {
-    const v = report[key]
-    if (v !== undefined && v !== null && !isCount(v)) fail(`${key} must be a non-negative integer or null`)
+    if (!isAbsent(report[key]) && !isCount(report[key])) fail(`${key} must be a non-negative integer or null`)
   }
-  if (report.run_ref !== undefined && report.run_ref !== null && !isText(report.run_ref)) fail("run_ref must be a non-empty string")
+  if (!isAbsent(report.run_ref) && !isText(report.run_ref)) fail("run_ref must be a non-empty string")
   if (report.finished_at !== undefined && !isIso(report.finished_at)) fail("finished_at must be an ISO date")
 
   // A mailbox that was not reached measured nothing: every count is null.
@@ -266,8 +272,7 @@ async function upsertIndex(dir, run) {
   const index = (await readIndex(dir)) ?? { version: 1, runs: [] }
   const entry = indexEntry(run)
   const runs = [entry, ...index.runs.filter((r) => r.id !== run.id)]
-  runs.sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
-  await writeJson(indexPath(dir), { version: 1, runs })
+  await writeJson(indexPath(dir), { version: 1, runs: runs.sort(byNewest) })
 }
 
 /** The index, rebuilt from the pass files when it is missing. */
@@ -287,8 +292,7 @@ export async function readIndex(dir) {
     const run = await readJson(join(runsDir(dir), name))
     if (isRecord(run) && SAFE_ID.test(String(run.id))) runs.push(indexEntry(run))
   }
-  runs.sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
-  return runs.length === 0 ? undefined : { version: 1, runs }
+  return runs.length === 0 ? undefined : { version: 1, runs: runs.sort(byNewest) }
 }
 
 /* ---------------------------------------------------------------- totals */
@@ -305,20 +309,14 @@ export function periodStarts(now) {
 
 const COUNTER_KEYS = ["filed", "marked_read", "trashed", "drafts_created", "replies_sent"]
 
-export function sumCounters(entries) {
-  const out = {}
-  for (const key of COUNTER_KEYS) out[key] = sumOrNull(entries.map((e) => e.counters?.[key] ?? null))
-  return out
-}
-
-/** Totals per period, from the passes started in it. Failed passes add null. */
+/** Totals per period, from the passes started in it. Not measured adds nothing; all unmeasured stays null. */
 export function totals(entries, now) {
-  const starts = periodStarts(now)
-  const result = {}
-  for (const [name, from] of Object.entries(starts)) {
-    result[name] = sumCounters(entries.filter((e) => Date.parse(e.started_at) >= from && Date.parse(e.started_at) <= now))
-  }
-  return result
+  return Object.fromEntries(
+    Object.entries(periodStarts(now)).map(([name, from]) => {
+      const inPeriod = entries.filter((e) => Date.parse(e.started_at) >= from && Date.parse(e.started_at) <= now)
+      return [name, Object.fromEntries(COUNTER_KEYS.map((key) => [key, sumOrNull(inPeriod.map((e) => e.counters?.[key]))]))]
+    }),
+  )
 }
 
 /* ---------------------------------------------------------------- health */

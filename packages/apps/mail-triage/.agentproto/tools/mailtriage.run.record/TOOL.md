@@ -82,6 +82,8 @@ outputs:
 Writes the app's own data (`runs/<id>.json`, `runs/index.json`,
 `waiting.json`) and nothing else. Proposed agreement level: `auto`.
 
+The report is refused above 512 KB (it travels as one command-line argument), with a message asking for fewer filed mails.
+
 It checks only the minimal shape of the report; the workflow's output schema
 is what validates the content in depth. A report always replaces a failure
 (including one derived from a pass that stayed started too long); a pass
