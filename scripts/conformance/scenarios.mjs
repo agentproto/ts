@@ -16,7 +16,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
-import { firstErrorLine } from "./contract.mjs"
+import { firstErrorLine, isQuota } from "./contract.mjs"
 
 const execFileAsync = promisify(execFile)
 
@@ -721,17 +721,36 @@ export async function c20Memory(ctx) {
   return pass(evidence)
 }
 
-const LONG_PROMPT = "Count from 1 to 300 in digits, one number per line. Output only the numbers."
+const LONG_PROMPT = "Count from 1 to 1000 in digits, one number per line. Output only the numbers."
 
 export async function c21Interrupt(ctx) {
-  // Its own session: an interrupt that wedges the harness must fail C21,
-  // not every T2 cell that runs after it on the shared session.
-  const s = await startSession(ctx, { label: "interrupt" })
-  try {
-    return await interruptOn(ctx, s)
-  } finally {
-    await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+  // Each attempt has its own session: an interrupt that wedges the harness
+  // must fail C21, not every T2 cell that runs after it on the shared session.
+  // One retry on a fresh session, only for a verdict that can be a lost race
+  // (see `interruptRetryable`): a durable defect fails both attempts.
+  let outcome
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const s = await startSession(ctx, { label: "interrupt" })
+    try {
+      outcome = await interruptOn(ctx, s)
+    } finally {
+      await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+    }
+    if (outcome.status !== "fail" || !outcome.retryable) break
+    outcome.evidence = { ...outcome.evidence, attempts: attempt }
   }
+  const { retryable: _retryable, ...rest } = outcome
+  return rest
+}
+
+/**
+ * Whether an interrupted turn's end reason may be a lost race rather than a
+ * real defect: the model finished before the interrupt landed ("completed"),
+ * or the harness reported a transient upstream error ("error").
+ */
+export function interruptRetryable(reason, errors) {
+  if (reason === "completed") return true
+  return reason === "error" && !isQuota(errors)
 }
 
 async function interruptOn(ctx, s) {
@@ -744,14 +763,19 @@ async function interruptOn(ctx, s) {
     },
   })
   const evidence = { turnEnds: turn.turnEnds, interruptedAfterFirstDelta: interruptedAt !== null }
+  // An exhausted free quota is not an interrupt defect: skip, as every other cell does.
+  if (isQuota(turn.errors)) return { status: "skipped", reason: `free quota: ${firstErrorLine(turn.errors)}`, evidence }
   if (interruptedAt === null) return fail(turnFailure(turn) ?? "the turn streamed no text to interrupt", evidence)
   if (turn.callbackError) return fail(`agent_interrupt failed, the turn was not cancelled: ${turn.callbackError}`, evidence)
   if (turn.timedOut) return fail("no turn-end after agent_interrupt", evidence)
   const reason = turn.turnEnds.at(-1)
   evidence.stoppedInMs = turn.records.find((r) => r.kind === "turn-end") ? Date.parse(turn.records.find((r) => r.kind === "turn-end").ts) - interruptedAt : null
-  if (!["cancelled", "interrupted"].includes(reason)) return fail(`interrupted turn ended "${reason}", not cancelled`, evidence)
+  if (!["cancelled", "interrupted"].includes(reason)) {
+    return { ...fail(`interrupted turn ended "${reason}", not cancelled`, evidence), retryable: interruptRetryable(reason, turn.errors) }
+  }
   const next = await promptTurn(ctx, s.id, "Reply with only the word READY.")
   evidence.nextReply = next.text.trim().slice(0, 60)
+  if (isQuota(next.errors)) return { status: "skipped", reason: `free quota: ${firstErrorLine(next.errors)}`, evidence }
   if (turnFailure(next)) return fail(`the prompt after the interrupt failed: ${turnFailure(next)}`, evidence)
   if (!/READY/.test(next.text)) return fail(`the prompt after the interrupt answered "${next.text.trim().slice(0, 60)}"`, evidence)
   return pass(evidence)
