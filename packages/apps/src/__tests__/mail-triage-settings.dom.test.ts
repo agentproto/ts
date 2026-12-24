@@ -135,7 +135,7 @@ describe("settings page", () => {
     const { doc, text } = mount(base({ app_data_read: () => ok(settingsFile({ mailbox: "box-one" })) }))
     await settle()
     expect(all(doc, "[data-right]").map(li => li.textContent)).toEqual(["Can read mail", "Can sort mail", "Can write drafts", "Can send mail"])
-    expect(doc.querySelector("[data-needs=triage]")?.hasAttribute("disabled")).toBe(false)
+    expect(doc.querySelector("[data-needs=triage]")?.getAttribute("disabled") !== null).toBe(false)
     expect(text()).not.toContain("undefined")
   })
 
@@ -143,7 +143,7 @@ describe("settings page", () => {
     const { doc, text } = mount(base({ app_data_read: () => ok(settingsFile({ mailbox: "box-two" })) }))
     await settle()
     expect(all(doc, "[data-right]").map(li => li.textContent)).toEqual(["Can read mail", "Cannot sort mail", "Cannot write drafts", "Cannot send mail"])
-    expect(doc.querySelector("[data-needs=triage]")?.hasAttribute("disabled")).toBe(true)
+    expect(doc.querySelector("[data-needs=triage]")?.getAttribute("disabled") !== null).toBe(true)
     expect(text()).toContain("this mailbox cannot sort mail")
   })
 
