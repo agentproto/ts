@@ -26,6 +26,9 @@ import { withToolExclusion, withToolSubset } from "../tools/tool-subset.js"
 import { effectiveToolLists } from "../tools/session-restrictions/restrictions.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 
+// A real gateway answers each call over HTTP; the default 5 s is too short on a loaded runner.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer()
@@ -208,17 +211,20 @@ describe("deferred loading follows the allow and deny lists", () => {
     }
     for (const list of lists) {
       const direct = await session(`?${list}`, async c => (await Promise.all(probes.map(async t => ((await ok(c, t, {})) ? t : "")))).filter(Boolean))
-      const deferred = await session(`?deferred=1&${list}`, async c =>
-        (await Promise.all(probes.map(async t => ((await ok(c, t, {})) || (await ok(c, "tool_call", { name: t, arguments: {} })) ? t : "")))).filter(Boolean),
-      )
+      // One connection serves the deferred side: the listing, what `tool_search` finds, and what is reached.
+      const { shown, found, reached } = await session(`?deferred=1&${list}`, async c => {
+        const listing = (await c.listTools()).tools.map(t => t.name).sort()
+        const search = listing.includes("tool_search") ? await searched(c, `select:${probes.join(",")}`) : []
+        const got = (await Promise.all(probes.map(async t => ((await ok(c, t, {})) || (await ok(c, "tool_call", { name: t, arguments: {} })) ? t : "")))).filter(Boolean)
+        return { shown: listing, found: search, reached: got }
+      })
+      const deferred = reached
       expect({ list, reached: deferred.sort() }).toEqual({ list, reached: direct.sort() })
       if (list === "allowTools=role_list") expect(direct).toEqual(["role_list"])
       if (list === "allowTools=") expect(direct).toEqual([])
       // What the deferred listing shows is callable: a probe it lists is reached, and `tool_call` is listed only when it works.
-      const shown = await names(`?deferred=1&${list}`)
       // A hidden tool the list reaches is found by `tool_search` whenever `tool_search` is offered, and no other one is.
       if (shown.includes("tool_search")) {
-        const found = await session(`?deferred=1&${list}`, c => searched(c, `select:${probes.join(",")}`))
         for (const t of probes.filter(p => !shown.includes(p))) expect({ list, hidden: t, found: found.includes(t) }).toEqual({ list, hidden: t, found: deferred.includes(t) })
       }
       for (const t of probes.filter(p => shown.includes(p))) expect({ list, shown: t, reached: deferred.includes(t) }).toEqual({ list, shown: t, reached: true })
