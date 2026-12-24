@@ -1255,6 +1255,19 @@ describe("what a shell runs that is hidden by how a blank, a comment or a substi
     ])("%j", line => {
       expect(found(line)).toBe(true)
     })
+    // The `#` that follows the `(` of the array after one or several line continuations is a comment: the rest of the line is not read.
+    it.each([
+      "a=(\\\n#) zzcible x\n)",
+      "a=(\\\n\\\n\\\n#) zzcible x\n)",
+      "a+=(\\\n#) zzcible x\n)",
+      "declare -a a=(\\\n#) zzcible x\n)",
+      "declare -a a=(\\\n\\\n#) zzcible x\n)",
+    ])("a # after the opening ( and line continuations is a comment: %j", line => {
+      expect(found(line)).toBe(false)
+    })
+    it("with another ( before the #, it is no comment: %j", () => {
+      expect(found("a=(\\\n(#) zzcible x\n)")).toBe(true)
+    })
     it("a # inside a word, or after an escaped blank, is no comment", () => {
       expect(found("a=(b#)); zzcible x")).toBe(true)
       expect(found(": a\\ #; zzcible x")).toBe(true)

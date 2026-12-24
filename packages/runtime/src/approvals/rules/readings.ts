@@ -140,7 +140,7 @@ function commentStartsAt(str: string, k: number, arrayFrom?: number): boolean {
   const p = prevAt(str, k)
   if (p < 0) return true
   // In the elements of an array only a blank or a newline separates words (a metacharacter there is a syntax error): the first element follows the `(`.
-  if (arrayFrom !== undefined && !" \t\n".includes(str[p]!)) return k === arrayFrom
+  if (arrayFrom !== undefined && !" \t\n".includes(str[p]!)) return p < arrayFrom
   if (!BEFORE_COMMENT.includes(str[p]!)) return false
   let n = 0
   while (p - 1 - n >= 0 && str[p - 1 - n] === "\\") n += 1
