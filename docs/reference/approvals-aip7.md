@@ -340,7 +340,7 @@ link-session token whose `approvalId` claim names it (see
 routes `GET /approvals/:id/attachments` and
 `GET /approvals/:id/attachments/:name` (action `files`, read only) for that id
 and no other, and decides through the `telegram` channel in place of the bot
-secret. It is
+secret. The token must come from the approval page app: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, also behind `/d/<route>`), else `@agentproto/session-chat`; a former id of that app counts as the same app. The setting is read at each use. It is
 honoured only when the token's verified `telegramUserId` is listed in
 `approvals.humanTelegramIds`, an owner-only config key (`writable: false`,
 digits only, applied on restart). The list is empty by default, which keeps

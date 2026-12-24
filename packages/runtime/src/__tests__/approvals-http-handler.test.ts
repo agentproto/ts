@@ -471,7 +471,7 @@ describe("link mode", () => {
     return {
       action,
       approvalId: "a1",
-      auth: { appId: "app", telegramUserId: "42", claims: { approvalId: "a1" } },
+      auth: { appId: "@agentproto/session-chat", telegramUserId: "42", claims: { approvalId: "a1" } },
       actorId: "42",
       ...over,
     } as unknown as AppLinkApprovalRequest
