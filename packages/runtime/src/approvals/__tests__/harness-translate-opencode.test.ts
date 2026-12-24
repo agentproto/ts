@@ -35,3 +35,14 @@ describe("a rule becomes an ask line OpenCode can spell: its own tool name, neve
     expect(lines(run({ "harness:claude-code/Bash": NO }))).toEqual([])
   })
 })
+
+describe("the tool doc lists the names the translator writes", () => {
+  it("every verified name appears in the OpenCode coverage pitfall of session_capabilities", async () => {
+    const { sessionObserveToolDoc } = await import("../../tool-docs/session-observe.js")
+    const text = JSON.stringify(sessionObserveToolDoc)
+    const { OPENCODE_VERIFIED_KEYS } = await import("../harness-translate/opencode.js")
+    expect(OPENCODE_VERIFIED_KEYS).toHaveLength(8)
+    expect(text).toContain("Lines are written by name for ")
+    for (const name of OPENCODE_VERIFIED_KEYS) expect(text).toContain(`\`${name}\``)
+  })
+})

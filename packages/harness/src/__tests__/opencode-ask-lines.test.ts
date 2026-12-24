@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { readOpencodeConfigs, withOpencodeAskLines } from "../opencode-permission.js"
+import { userConfigFiles } from "../small-model.js"
 
 const parse = (s: string | undefined) => JSON.parse(s ?? "{}")
 
@@ -21,7 +22,7 @@ describe("ask lines in the inline config of an OpenCode session", () => {
   })
 
   it("an operator's deny is never softened, in the inline value or in a file", () => {
-    const files = [{ file: "g", value: { permission: { write: "deny", webfetch: { "http://x*": "deny", "*": "allow" } } } }]
+    const files = [{ file: "g", value: { permission: { write: "deny", webfetch: { "*": "allow", "http://x*": "deny" } } } }]
     const { env, report } = withOpencodeAskLines('{"permission":{"shell":"deny"}}', ["shell", "write", "webfetch", "edit"], files)
     // `edit` answers as `write` (one family): the file's `write: deny` holds it too.
     expect(parse(env).permission).toEqual({ shell: "deny" })
@@ -47,6 +48,15 @@ describe("ask lines in the inline config of an OpenCode session", () => {
     const { env, report } = withOpencodeAskLines(undefined, ["shell", "write"], files)
     expect(parse(env).agent).toEqual({ build: { permission: { shell: "ask" } } })
     expect(report.agents).toEqual(["build"])
+    expect(report.agentLines).toEqual({ build: ["shell"] })
+  })
+
+  it("an agent block that allows what the config level denies: no line, the key is covered, not refused", () => {
+    const files = [{ file: "p", value: { permission: { shell: "deny" }, agent: { build: { permission: { shell: "allow" } } } } }]
+    const { env, report } = withOpencodeAskLines(undefined, ["shell"], files)
+    expect(env).toBeUndefined()
+    expect(report.agentLines).toEqual({})
+    expect(report.keptDeny).toEqual(["shell"])
   })
 
   it("an unknown key is not written and is reported", () => {
@@ -103,7 +113,8 @@ describe("a deny is kept for the whole family of the permission (OpenCode answer
   it("the same family rule holds inside an agent's own block", () => {
     const files = [{ file: "p", value: { agent: { build: { permission: { bash: "allow", edit: "deny", write: "allow" } } } } }]
     const { env, report } = withOpencodeAskLines(undefined, ["shell", "write"], files)
-    expect(parse(env).agent).toEqual({ build: { permission: { shell: "ask" } } })
+    // The last key that matches wins inside the block: `edit: deny` then `write: allow` allows, so `write` may ask.
+    expect(parse(env).agent).toEqual({ build: { permission: { shell: "ask", write: "ask" } } })
     expect(report.agents).toEqual(["build"])
   })
 
@@ -124,5 +135,256 @@ describe("reading the config files as strict JSON", () => {
     const read = readOpencodeConfigs({ globalFiles: ["opencode/config.json", "opencode/opencode.json", "opencode/opencode.jsonc"] }, dir, { XDG_CONFIG_HOME: dir, HOME: dir })
     expect(read.map(r => ("unreadable" in r ? "unreadable" : "ok"))).toEqual(["ok", "unreadable"])
     expect(read[0]).toMatchObject({ value: { permission: { shell: "deny" } } })
+  })
+})
+
+describe("the order of the config files, and a deny seen in any layer", () => {
+  const f = (file: string, permission: unknown) => ({ file, value: { permission } })
+  const inline = (permission: unknown) => JSON.stringify({ permission })
+
+  it("a deny in one layer holds the key even when another layer covers it, in either order; the report says it is covered, not refused", () => {
+    const far = f("far", { shell: "deny" })
+    const near = f("near", { shell: "allow" })
+    for (const files of [[far, near], [near, far]]) {
+      const { env, report } = withOpencodeAskLines(undefined, ["shell"], files)
+      expect(env).toBeUndefined()
+      expect(report.written).toEqual([])
+      expect(report.keptDeny.concat(report.coveredDeny)).toEqual(["shell"])
+    }
+    expect(withOpencodeAskLines(undefined, ["shell"], [far, near]).report.coveredDeny).toEqual(["shell"])
+    expect(withOpencodeAskLines(undefined, ["shell"], [near, far]).report.keptDeny).toEqual(["shell"])
+  })
+
+  it("inside a layer the last key that matches wins, a star included: `bash: allow` then `*: deny` denies, `*: deny` then `bash: allow` does not", () => {
+    expect(withOpencodeAskLines(inline({ bash: "allow", "*": "deny" }), ["shell"], []).report).toMatchObject({ written: [], keptDeny: ["shell"] })
+    const open = withOpencodeAskLines(inline({ "*": "deny", bash: "allow" }), ["shell"], [])
+    expect(open.report.written).toEqual(["shell"])
+    expect(parse(open.env).permission).toEqual({ "*": "deny", bash: "allow", shell: "ask" })
+  })
+
+  it("between a file and the inline value the layers read as one list: a named allow of the file, then `*: deny` inline, denies", () => {
+    const file = f("file", { bash: "allow" })
+    expect(withOpencodeAskLines(inline({ "*": "deny" }), ["shell"], [file]).report).toMatchObject({ written: [], keptDeny: ["shell"] })
+  })
+
+  it("a deny by `*` in one file and a named allow in a stronger file: no line, and the report says covered, not refused", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["shell"], [f("file", { "*": "deny" }), f("file2", { bash: "allow" })])
+    expect(report.written).toEqual([])
+    expect(report.keptDeny).toEqual([])
+    expect(report.coveredDeny).toEqual(["shell"])
+    expect(env).toBeUndefined()
+  })
+
+  it("the inline value decides alone when its own entries start the list again: a posture that allows everything wins over a file's deny", () => {
+    const { env, report } = withOpencodeAskLines(inline({ "*": "allow", bash: "allow" }), ["shell"], [f("file", { bash: "deny" })])
+    expect(report.written).toEqual(["shell"])
+    expect(report.coveredDeny).toEqual([])
+    expect(parse(env).permission.shell).toBe("ask")
+  })
+
+  it("an agent's key against the config level, in the same order", () => {
+    const files = [f("g", { "*": "deny" })]
+    const withAgent = JSON.stringify({ agent: { build: { permission: { bash: "allow" } } } })
+    const { report } = withOpencodeAskLines(withAgent, ["shell"], files)
+    expect(report.keptDeny).toEqual(["shell"])
+    expect(report.agentLines).toEqual({})
+    expect(report.coveredDeny).toEqual(["shell"])
+  })
+
+  it("a star keeps the effective value of a key one layer denies and another covers: never a deny the harness would not apply", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("far", { shell: "deny", read: "deny" }), f("near", { shell: "allow" })])
+    const perm = parse(env).permission
+    expect(perm.shell).toBe("allow")
+    expect(perm.read).toBe("deny")
+    expect(Object.keys(perm).indexOf("*")).toBeLessThan(Object.keys(perm).indexOf("shell"))
+    expect(report.keptDeny).toEqual(["read"])
+    expect(report.coveredDeny).toEqual(["shell"])
+  })
+
+  it("the files are folded from the global config up to the working directory: the nearest one is read last", () => {
+    const root = mkdtempSync(join(tmpdir(), "oc-order-"))
+    const cwd = join(root, "proj", "sub")
+    mkdirSync(cwd, { recursive: true })
+    mkdirSync(join(root, "xdg", "opencode"), { recursive: true })
+    writeFileSync(join(root, "xdg", "opencode", "opencode.json"), '{"permission":{"shell":"global"}}')
+    writeFileSync(join(root, "proj", "opencode.json"), '{"permission":{"shell":"parent"}}')
+    writeFileSync(join(cwd, "opencode.json"), '{"permission":{"shell":"cwd"}}')
+    const read = readOpencodeConfigs({ globalFiles: ["opencode/opencode.json"], projectFiles: ["opencode.json"] }, cwd, { XDG_CONFIG_HOME: join(root, "xdg"), HOME: join(root, "home") })
+    const order = read.flatMap(r => ("value" in r ? [(r.value.permission as { shell: string }).shell] : []))
+    expect(order).toEqual(["global", "parent", "cwd"])
+  })
+})
+
+describe("an effective value is written for a key a layer denies: never the raw last value", () => {
+  const f = (file: string, permission: unknown) => ({ file, value: { permission } })
+
+  it("A: a file denies bash, a nearer file allows by `*`, a rule on every tool: bash is written as allowed, not denied", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("far", { bash: "deny" }), f("near", { "*": "allow" })])
+    expect(parse(env).permission).toEqual({ "*": "ask", bash: "allow" })
+    expect(report.coveredDeny).toEqual(["bash"])
+    expect(report.keptDeny).toEqual([])
+  })
+
+  it("B: the family takes one value: `shell: allow, bash: deny` then `shell: allow` is allowed for both names", () => {
+    const { env } = withOpencodeAskLines(undefined, ["*"], [f("a", { shell: "allow", bash: "deny" }), f("b", { shell: "allow" })])
+    expect(parse(env).permission).toEqual({ "*": "ask", shell: "allow", bash: "allow" })
+  })
+
+  it("C: a deny in a pattern under bash is not softened by a shell line: the key is kept, the report says so", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["shell"], [f("a", { bash: { "zzcible *": "deny" }, shell: { "ls *": "allow" } })])
+    expect(env).toBeUndefined()
+    expect(report.written).toEqual([])
+    expect(report.keptDeny).toEqual(["shell"])
+  })
+
+  it("D: patterns of two layers are one list: the deny of the first stays after a star line, with the allow of the second", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("a", { bash: { "zzcible *": "deny" } }), f("b", { bash: { "ls *": "allow" } })])
+    expect(parse(env).permission).toEqual({ "*": "ask", bash: { "zzcible *": "deny", "ls *": "allow" } })
+    expect(report.keptDeny).toEqual(["bash"])
+  })
+
+  it("E: a bypass posture inline (`*` and bash allowed) decides alone over a file's bash deny: the line is written", () => {
+    const { env, report } = withOpencodeAskLines('{"permission":{"*":"allow","bash":"allow"}}', ["shell"], [f("file", { bash: "deny" })])
+    expect(report.written).toEqual(["shell"])
+    expect(parse(env).permission.shell).toBe("ask")
+  })
+})
+
+describe("crossing layers: a deny that holds is never softened, a tool that is not refused never becomes refused", () => {
+  // An independent reading of OpenCode's rule list: entries that speak about the tool (its name, or a glob that matches it), in order, layer after layer, a
+  // key a later layer sets again going last; a simple value or a pattern `*` starts again, another pattern is put back last. Refused when a deny is left.
+  const canon = (tool: string): string[] => (tool === "shell" || tool === "bash" ? ["shell", "bash"] : [tool])
+  const matches = (key: string, tool: string): boolean => {
+    if (key === "*") return true
+    if (canon(tool).includes(key)) return true
+    if (!/[*?]/.test(key)) return false
+    const re = new RegExp("^" + key.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$")
+    return re.test(tool === "bash" ? "shell" : tool)
+  }
+  function refused(blocks: Array<Record<string, unknown>>, tool: string): boolean {
+    let list: Array<[string, unknown]> = []
+    for (const b of blocks) {
+      for (const [k, v] of Object.entries(b)) {
+        if (!matches(k, tool)) continue
+        if (typeof v === "string") { list = [["*", v]]; continue }
+        for (const [pat, act] of Object.entries(v as Record<string, unknown>)) {
+          if (pat === "*") { list = [["*", act]]; continue }
+          list = list.filter(([p]) => p !== pat)
+          list.push([pat, act])
+        }
+      }
+    }
+    return list.some(([, a]) => a === "deny")
+  }
+  const values: unknown[] = [undefined, "deny", "allow", "ask", { "zzcible *": "deny" }, { "ls *": "allow" }, { "*": "allow", "zzcible *": "deny" }]
+  const keys = ["shell", "*", "sh*", "srv_*", "srv_x"]
+  const all: Array<Record<string, unknown>> = []
+  const walk = (i: number, blk: Record<string, unknown>): void => {
+    if (i === keys.length) { all.push(blk); return }
+    // A glob key only takes simple values here: OpenCode merges the pattern values of one key across layers, and how a pattern value of a glob key
+    // interleaves with another key's entry was not measured (the reading kept is the cautious one: the deny stays).
+    for (const v of values) if (!(/[*?]/.test(keys[i]!) && keys[i] !== "*" && typeof v === "object" && v !== null)) walk(i + 1, v === undefined ? blk : { ...blk, [keys[i]!]: v })
+  }
+  walk(0, {})
+  // A deterministic sample that still crosses every value of every key.
+  const sample = all.filter((_, i) => i % 211 === 0 || i % 337 === 0)
+
+  it.each([[["shell"]], [["*"]], [["shell", "write"]]])("lines %j over a file and the inline value", lines => {
+    let checked = 0
+    for (const file of sample) for (const inl of sample) {
+      const files = [{ file: "f", value: { permission: file } }]
+      const { env } = withOpencodeAskLines(JSON.stringify({ permission: inl }), lines, files)
+      const after = [file, (parse(env).permission ?? {}) as Record<string, unknown>]
+      for (const tool of ["shell", "bash", "write", "srv_x", "srv_y"]) {
+        const was = refused([file, inl], tool)
+        const now = refused(after, tool)
+        if (was !== now) throw new Error(`${JSON.stringify({ file, inl, lines, tool, was, now, out: parse(env).permission })}`)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(5000)
+  })
+})
+
+describe("a permission key is read as a glob (measured: sh*, ?hell and *ell deny shell, ba* does not)", () => {
+  const f = (file: string, permission: unknown) => ({ file, value: { permission } })
+
+  it("a glob key that denies the tool holds its line, in a file or inline", () => {
+    expect(withOpencodeAskLines(undefined, ["shell"], [f("a", { "sh*": "deny" })]).report).toMatchObject({ written: [], keptDeny: ["shell"] })
+    expect(withOpencodeAskLines(JSON.stringify({ permission: { "?hell": "deny" } }), ["shell"], []).report.keptDeny).toEqual(["shell"])
+    // `ba*` matched the alias only: it does not speak about shell
+    expect(withOpencodeAskLines(undefined, ["shell"], [f("a", { "ba*": "deny" })]).report.written).toEqual(["shell"])
+  })
+
+  it("a denied glob followed by an allow of a simple key it covers: after a star line the allow is put back after it", () => {
+    const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("a", { "srv_*": "deny", srv_x: "allow" })])
+    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["srv_x", "allow"]])
+    expect(report.keptDeny).toEqual(["srv_*"])
+    expect(report.coveredDeny).toEqual(["srv_x"])
+  })
+
+  it("two globs are taken to overlap: the later one keeps its value after the first", () => {
+    const { env } = withOpencodeAskLines(undefined, ["*"], [f("a", { "s*": "allow", "srv_*": "deny", "sx*": "allow" })])
+    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["sx*", "allow"]])
+  })
+})
+
+describe("two global files whose order is not known", () => {
+  const g = (file: string, permission: unknown, agent?: unknown) => ({ file, value: { permission, ...(agent ? { agent } : {}) }, global: true as const })
+  const limited = (keys: string[], files: ReturnType<typeof g>[]) => withOpencodeAskLines(undefined, keys, files).report.limit
+
+  it("with a star line, a key both files speak about is enough: no line, and the limit says so", () => {
+    expect(limited(["*"], [g("a", { bash: "deny" }), g("b", { bash: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+    expect(limited(["*"], [g("a", { bash: "deny" }), g("b", { read: "allow" })])).toBeUndefined()
+  })
+
+  it("an agent block of each file counts", () => {
+    const agent = (p: unknown) => ({ build: { permission: p } })
+    expect(limited(["shell"], [g("a", {}, agent({ bash: "deny" })), g("b", {}, agent({ shell: "allow" }))])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+  })
+
+  it("a glob key counts as speaking about the tool", () => {
+    expect(limited(["shell"], [g("a", { "sh*": "deny" }), g("b", { shell: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+    expect(limited(["*"], [g("a", { "srv_*": "deny" }), g("b", { srv_x: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+  })
+})
+
+describe("the places of the config files, in the order measured on OpenCode 2.6.7", () => {
+  const decl = { globalFiles: ["opencode/config.json", "opencode/opencode.json", "opencode/opencode.jsonc"], fileEnv: ["OPENCODE_CONFIG"], dirEnv: ["OPENCODE_CONFIG_DIR"], projectFiles: ["opencode.json", "opencode.jsonc"], dirFiles: [".opencode/opencode.json", ".opencode/opencode.jsonc"] }
+  const rel = (list: string[], root: string): string[] => list.map(f => f.replace(root, ""))
+
+  it("global, then the config dir, then OPENCODE_CONFIG, then every project file far to near, then every .opencode far to near", () => {
+    const list = userConfigFiles(decl, "/r/proj/sub", { HOME: "/h", XDG_CONFIG_HOME: "/x", OPENCODE_CONFIG: "/e/file.json", OPENCODE_CONFIG_DIR: "/d" })
+    const at = (f: string): number => list.indexOf(f)
+    const order = ["/x/opencode/opencode.json", "/d/opencode.json", "/d/opencode.jsonc", "/e/file.json", "/r/opencode.json", "/r/proj/opencode.json", "/r/proj/sub/opencode.json", "/r/proj/sub/opencode.jsonc", "/r/.opencode/opencode.json", "/r/proj/.opencode/opencode.json", "/r/proj/sub/.opencode/opencode.json", "/r/proj/sub/.opencode/opencode.jsonc"]
+    expect(order.map(at).every(i => i >= 0)).toBe(true)
+    expect(order.map(at)).toEqual([...order.map(at)].sort((a, b) => a - b))
+    // json before jsonc in one place, and the config dir under its own name (not only under .opencode)
+    expect(at("/r/proj/sub/opencode.json")).toBeLessThan(at("/r/proj/sub/opencode.jsonc"))
+  })
+
+  it("a HOME that is an ancestor of the working directory keeps its place as an ancestor, not the lowest one", () => {
+    const list = userConfigFiles(decl, "/h/p/work", { HOME: "/h", XDG_CONFIG_HOME: "/x" })
+    expect(list.indexOf("/h/opencode.json")).toBeLessThan(list.indexOf("/h/p/opencode.json"))
+    expect(list.indexOf("/h/p/opencode.json")).toBeLessThan(list.indexOf("/h/p/work/opencode.json"))
+    // once in the list, at the place of an ancestor (after the global files, before the nearer directories)
+    expect(rel(list, "").filter(f => f === "/h/opencode.json")).toHaveLength(1)
+    expect(list.indexOf("/h/opencode.json")).toBeGreaterThan(list.indexOf("/x/opencode/opencode.json"))
+  })
+
+  it("a HOME that is not an ancestor is read first of the project files", () => {
+    const list = userConfigFiles(decl, "/r/p", { HOME: "/h", XDG_CONFIG_HOME: "/x" })
+    expect(list.indexOf("/h/opencode.json")).toBeLessThan(list.indexOf("/r/opencode.json"))
+  })
+
+  it("two global files that carry a permission for the family: no line is written, and the limit names them", () => {
+    const g = (file: string, permission: unknown) => ({ file, value: { permission }, global: true as const })
+    const { env, report } = withOpencodeAskLines(undefined, ["shell"], [g("a", { bash: "deny" }), g("b", { shell: "allow" })])
+    expect(env).toBeUndefined()
+    expect(report.written).toEqual([])
+    expect(report.limit).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+    // one global file, or two that do not carry the family: the line is written
+    expect(withOpencodeAskLines(undefined, ["shell"], [g("a", { bash: "allow" })]).report.written).toEqual(["shell"])
+    expect(withOpencodeAskLines(undefined, ["shell"], [g("a", { bash: "allow" }), g("b", { read: "deny" })]).report.written).toEqual(["shell"])
   })
 })

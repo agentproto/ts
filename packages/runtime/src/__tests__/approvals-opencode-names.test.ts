@@ -368,6 +368,42 @@ describe("a session that holds only what a rule speaks about, on the real frames
   })
 })
 
+describe("a hooks.json rule reads an `execute` fetch as `webfetch`, to hold or refuse only", () => {
+  const writeHooks = (rules: unknown[]): void => {
+    mkdirSync(join(tmp, ".agentproto"), { recursive: true })
+    writeFileSync(join(tmp, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules }))
+  }
+  it("a `deny` on `webfetch` refuses an execute fetch, as the same rule of approvals.rules does", async () => {
+    writeHooks([{ id: "no-fetch", plane: "semantic", match: { tool: "webfetch" }, action: "deny" }])
+    await expect((await replay("execute")).answered).resolves.toEqual({ optionId: "reject" })
+  })
+  it("a `deny` on `execute` itself still refuses it", async () => {
+    writeHooks([{ id: "no-execute", plane: "semantic", match: { tool: "execute" }, action: "deny" }])
+    await expect((await replay("execute")).answered).resolves.toEqual({ optionId: "reject" })
+  })
+  it("a `hold` on `webfetch` keeps an execute fetch for a person", async () => {
+    writeHooks([{ id: "hold-fetch", plane: "semantic", match: { tool: "webfetch" }, action: "hold" }])
+    const r = await replay("execute")
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
+  })
+  it("an approval on `webfetch` approves nothing for an execute fetch: the name is not proved", async () => {
+    writeHooks([{ id: "ok-fetch", plane: "semantic", match: { tool: "webfetch" }, action: "approve" }])
+    const r = await replay("execute")
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
+  })
+  it("a rule on an address (an argument pattern) cannot match an execute fetch, whose address is unknown: it neither refuses nor approves it", async () => {
+    writeHooks([
+      { id: "ok-addr", plane: "semantic", match: { tool: "webfetch", argv: ["^http://x\\.test/"] }, action: "approve" },
+      { id: "no-addr", plane: "semantic", match: { tool: "webfetch", argv: ["^http://x\\.test/"] }, action: "deny" },
+    ])
+    const r = await replay("execute")
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
+  })
+})
+
 describe("a fetch made inside `execute` is judged as a webfetch, whose address is not known", () => {
   it("`deny webfetch` refuses it, and the model is not reminded (it asked for a program, not for an address)", async () => {
     rules = rulesOf({ "harness:opencode/webfetch": "deny" })

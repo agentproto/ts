@@ -9,7 +9,9 @@
 
 import type { Rendered } from "./claude-code.js"
 
-const VERIFIED_KEYS = new Set(["shell", "write", "edit", "webfetch", "read", "glob", "grep", "websearch"])
+/** The permission keys verified to ask on OpenCode 2.6.7; the tool docs list them from here. */
+export const OPENCODE_VERIFIED_KEYS: readonly string[] = ["shell", "write", "edit", "webfetch", "read", "glob", "grep", "websearch"]
+const VERIFIED_KEYS = new Set(OPENCODE_VERIFIED_KEYS)
 
 /** Every tool, as an `ask`. */
 export const OPENCODE_ASK_EVERY_TOOL: Rendered = { tool: "*", text: "*" }

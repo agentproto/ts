@@ -55,3 +55,62 @@ describe("the HTTP prompt route resets the reminders in a row", () => {
     } finally { await http.stop(); registry.shutdown() }
   })
 })
+
+describe("the chat route and every source the daemon knows", () => {
+  const setup = () => {
+    const bus = createSessionEventBus()
+    const registry = createSessionsRegistry({ persist: false, sessionEvents: bus })
+    const child = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: idle(), adapterSlug: "fake" })
+    const sent: string[] = []
+    const reminder = createRefusalReminder({
+      registry: { get: (id: string) => registry.get(id), sendMessage: async (m: { text: string; id: string }) => (sent.push(m.text), { messageId: m.id, delivered: null, queued: false, urgencyApplied: "next-turn" }), listQueuedPrompts: () => [], promoteQueuedPrompt: async () => ({}) } as never,
+      log: () => {},
+    })
+    watchForReminders(bus, reminder)
+    const round = async (promptSource?: string): Promise<void> => {
+      bus.emit({ type: "session:turn-start", sessionId: child.id, ts: new Date().toISOString(), ...(promptSource ? { promptSource } : {}) })
+      reminder.note({ sessionId: child.id, harness: "opencode", toolCallId: `c${Math.random()}`, tool: "shell", reason: "refused", cause: "refused-by-rule" } as never)
+      bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, ts: new Date().toISOString(), reason: "cancelled" })
+      await new Promise(r => setTimeout(r, 5))
+    }
+    return { bus, registry, child, sent, round }
+  }
+
+  it("a person writing through POST /sessions/:id/chat (source http:chat) starts the count again", async () => {
+    const { registry, child, sent, round } = setup()
+    await round(); await round(); await round()
+    expect(sent).toHaveLength(2)
+    const port = await freePort()
+    const http = await startHttpServer({
+      port, auth: { mode: "none" },
+      mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
+      conversations: { async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id },
+      events: createRuntimeEvents(), heartbeat: { start() {}, stop() {}, async fireNow() {} },
+      sessions: registry, meta: { workspace: process.cwd(), registered: [] },
+    })
+    const abort = new AbortController()
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/${child.id}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "carry on" }), signal: abort.signal })
+      expect(res.ok).toBe(true)
+      await new Promise(r => setTimeout(r, 30))
+      abort.abort()
+      await round()
+      expect(sent).toHaveLength(3)
+    } finally { abort.abort(); await http.stop(); registry.shutdown() }
+  })
+
+  it.each([
+    ["http:chat", true], ["user", true], ["telegram", true], ["whatsapp", true], ["an unknown surface", true],
+    ["approval-refusal", false], ["background-task", false], ["autonomous", false], ["runtime:auto-compact", false], ["runtime:context-rescue", false],
+    ["daemon:turn-retry", false], ["cron", false], ["session-follow", false], ["workflow:agent-step", false], ["tool-job:tj_1", false], ["child:legacy", false],
+  ] as const)("a turn whose source is %s %s the count", async (source, resets) => {
+    const { registry, sent, round } = setup()
+    try {
+      await round(); await round(); await round()
+      expect(sent).toHaveLength(2)
+      await round(source)
+      // After a reset the next refusal is reminded again; without one the cap of two holds.
+      expect(sent).toHaveLength(resets ? 3 : 2)
+    } finally { registry.shutdown() }
+  })
+})

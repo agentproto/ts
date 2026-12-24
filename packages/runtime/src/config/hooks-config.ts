@@ -423,7 +423,7 @@ export function decideRule(
 }
 
 /**
- * `decideRule()` for a prompt that also carries a name the request DECLARES (OpenCode's `toolCall.name`), which is not proved. The rules are read as
+ * `decideRule()` for a prompt that also carries names the request DECLARES (OpenCode's `toolCall.name`, and the name it is judged under: an `execute` fetch is judged as `webfetch`), which are not proved. The rules are read as
  * today, on `input.tool` (the proved name, else the title): every decision stays exactly what it was. The declared name is read in addition, and only
  * to hold or refuse: a rule that says `hold` or `deny` for it wins when it is stricter than what the first reading said (`deny` over `hold` over
  * anything else). A rule that approves (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
@@ -431,14 +431,18 @@ export function decideRule(
 export function decideRuleNamed(
   rules: readonly HookRule[],
   input: HookDecideInput,
-  declaredTool: string | undefined,
+  declaredTools: string | readonly (string | undefined)[] | undefined,
   fallback: "allow" | "hold",
 ): { decision: HookDecision; rule?: HookRule } {
-  const base = decideRule(rules, input, fallback)
-  if (declaredTool === undefined || declaredTool === "" || declaredTool === input.tool) return base
-  const alt = decideRule(rules, { ...input, tool: declaredTool }, fallback)
+  let best = decideRule(rules, input, fallback)
   const strict = (d: { decision: HookDecision; rule?: HookRule }): number => (d.rule === undefined ? 0 : d.decision === "deny" ? 2 : d.decision === "hold" ? 1 : 0)
-  return strict(alt) > strict(base) ? alt : base
+  const names = typeof declaredTools === "string" ? [declaredTools] : declaredTools ?? []
+  for (const name of new Set(names)) {
+    if (name === undefined || name === "" || name === input.tool) continue
+    const alt = decideRule(rules, { ...input, tool: name }, fallback)
+    if (strict(alt) > strict(best)) best = alt
+  }
+  return best
 }
 
 /** Thin wrapper over `decideRule()` for callers that only need the decision

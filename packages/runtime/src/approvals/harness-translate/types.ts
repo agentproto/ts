@@ -35,6 +35,8 @@ export type UntranslatableReason =
   | "inline_config_not_json"
   | "key_not_verified"
   | "kept_by_operator_deny"
+  | "layer_deny_covered"
+  | "config_order_unknown"
   | "ask_not_applied"
   | "deny_not_applied"
 

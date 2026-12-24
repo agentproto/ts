@@ -31,7 +31,7 @@
  * (`edit`/`write`/`apply_patch`, `bash`) but not an MCP server's tools.
  */
 import { existsSync, readFileSync } from "node:fs"
-import { userConfigFiles } from "./small-model.js"
+import { globalConfigFiles, userConfigFiles } from "./small-model.js"
 import type { AgentCliSmallModel } from "./types.js"
 
 /** opencode's well-known permission keys (1.18.x `PermissionConfig`). */
@@ -151,6 +151,10 @@ const familyOf = (key: string): readonly string[] => FAMILIES.find(f => f.includ
 export interface OpencodeAskReport {
   /** Keys written as `ask` in the session's inline config. */
   written: string[]
+  /** The keys written in each agent's own `permission` block (an agent whose block would answer after ours): a line may be written there and nowhere else. */
+  agentLines: Record<string, string[]>
+  /** Keys whose line is not written because a layer of the config denies them, though the layers read together do not (a nearer layer allows them): the tool is NOT refused, and our question is not asked. */
+  coveredDeny: string[]
   /** Keys the operator's own `deny` keeps: the line is not written, the `deny` stays. */
   keptDeny: string[]
   /** Keys that are not verified names: not written. */
@@ -158,7 +162,7 @@ export interface OpencodeAskReport {
   /** Agents whose own `permission` block got our lines (they are merged after the config-level block). */
   agents: string[]
   /** Why nothing was written, when that is so: a config file that is not strict JSON (comments?) hides a possible `deny`; the inline value is not a JSON object. */
-  limit?: { kind: "config-unreadable"; files: string[] } | { kind: "inline-not-json" }
+  limit?: { kind: "config-unreadable"; files: string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: string[] }
 }
 
 type Block = Record<string, unknown>
@@ -167,27 +171,111 @@ const asBlock = (v: unknown): Block => (typeof v === "string" ? { "*": v } : isO
 const isDeny = (v: unknown): boolean => v === "deny" || (isObject(v) && Object.values(v).includes("deny"))
 
 /** What each of the config files holds, read as strict JSON. A file that exists and is not a JSON object is `unreadable` (JSONC with comments, for one). */
-export type OpencodeConfigRead = { file: string; value: Block } | { file: string; unreadable: true }
+export type OpencodeConfigRead = { file: string; value: Block; global?: true } | { file: string; unreadable: true }
 
-/** The operator's own `deny` holds this key: on a member of its family, in a pattern, or by `*` when no member of the family is named. */
-function denied(existing: Block, key: string): boolean {
-  const named = familyOf(key).filter(m => existing[m] !== undefined)
-  return named.length > 0 ? named.some(m => isDeny(existing[m])) : isDeny(existing["*"])
+/**
+ * A permission key is read as a glob (measured on 2.6.7: `sh*`, `?hell` and `*ell` deny `shell`, `ba*` does not: the match is on the tool's own
+ * permission name, `shell`, and `bash` is only its alias; `[s]hell` is no pattern). `*` and `?` are the only wildcards.
+ */
+const isGlob = (k: string): boolean => /[*?]/.test(k)
+const globRe = (k: string): RegExp => new RegExp(`^${k.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`)
+/** The names a glob key is tried against for this tool: the canonical name of the permission (every member for the write family, whose canonical name was not measured). */
+const globTargets = (tool: string): readonly string[] => (tool === "shell" || tool === "bash" ? ["shell"] : familyOf(tool))
+
+/** The entry `entryKey` speaks about `tool`: it names a member of the family, or it is a glob (`*` included) that matches one of its names. */
+function concerns(entryKey: string, tool: string): boolean {
+  if (entryKey === "*" || familyOf(tool).includes(entryKey)) return true
+  return isGlob(entryKey) && globTargets(tool).some(n => globRe(entryKey).test(n))
+}
+
+/** Two keys may speak about the same tool: equal, or one is a glob that matches the other, or both are globs. */
+const overlaps = (a: string, b: string): boolean => a === b || (isGlob(a) && isGlob(b)) || (isGlob(a) && globRe(a).test(b)) || (isGlob(b) && globRe(b).test(a))
+
+/** One entry of a permission block read as OpenCode reads it: a simple value, or patterns (a pattern `*` is a simple value). */
+type Fold = { patterns: Array<[string, unknown]>; reset: boolean }
+
+/**
+ * What OpenCode answers for `key` over these blocks (measured on 2.6.7): the entries of the blocks that speak about the key's family (by name, or as a
+ * glob), `*` included, are folded in order, layer after layer and each layer as it is written, into one list of patterns. A simple value, or a pattern
+ * `*`, starts the list again; any other pattern is taken out and put back last. A deny anywhere in the list refuses. `reset` says some entry started the
+ * list again, so the blocks decide on their own (what came before no longer counts).
+ */
+function fold(blocks: readonly Block[], key: string): Fold {
+  let patterns: Array<[string, unknown]> = []
+  let reset = false
+  for (const b of blocks) {
+    for (const [k, v] of Object.entries(b)) {
+      if (!concerns(k, key)) continue
+      if (isObject(v)) {
+        for (const [pat, action] of Object.entries(v)) {
+          if (pat === "*") { patterns = [["*", action]]; reset = true; continue }
+          patterns = patterns.filter(([p]) => p !== pat)
+          patterns.push([pat, action])
+        }
+      } else { patterns = [["*", v]]; reset = true }
+    }
+  }
+  return { patterns, reset }
+}
+
+const foldDenies = (f: Fold): boolean => f.patterns.some(([, a]) => a === "deny")
+
+/** The value OpenCode applies: a simple value when only `*` is left, else the patterns. `undefined` when no entry speaks. */
+function effective(blocks: readonly Block[], key: string): unknown {
+  const { patterns } = fold(blocks, key)
+  if (patterns.length === 0) return undefined
+  if (patterns.length === 1 && patterns[0]![0] === "*") return patterns[0]![1]
+  return Object.fromEntries(patterns)
 }
 
 /**
- * The entries to write so that `keys` ask, over the `existing` permission block: a key the operator denies stays denied (the `deny` is kept, never
- * softened), a `*` is followed by every `deny` already there (the later key wins, so they are put back after it).
+ * The operator's own `deny` holds this key: in ONE layer alone (the order of the layers can be misjudged) or in the layers read as OpenCode reads them.
+ * `strongest` (the inline value, at the general level): when its own entries start the list again it decides alone, whatever the files say.
  */
-function overlay(existing: Block, keys: readonly string[], keptDeny: Set<string>): Block {
+function denied(layers: readonly Block[], key: string, strongest = false): boolean {
+  if (strongest && layers.length > 0) {
+    const last = fold([layers[layers.length - 1]!], key)
+    if (last.reset) return foldDenies(last)
+  }
+  return layers.some(l => foldDenies(fold([l], key))) || foldDenies(fold(layers, key))
+}
+
+/** A deny some layer holds for the key that the layers read together do not apply: the key is not refused, yet our line is not written. */
+function covered(layers: readonly Block[], key: string, strongest = false): boolean {
+  return denied(layers, key, strongest) && !foldDenies(fold(layers, key))
+}
+
+/**
+ * The entries to write so that `keys` ask, over the permission `layers` (in OpenCode's order, the strongest last): a key denied (see `denied`) is not
+ * written and its deny stays, never softened; a `*` is followed by every key a layer denies, with the value OpenCode applies to its whole family
+ * (`effective`, the same for each member: never the raw last value, never a deny the harness would not apply). `coveredKeys` receives the keys whose
+ * line is missing though the tool is not refused.
+ */
+function overlay(layers: readonly Block[], keys: readonly string[], keptDeny: Set<string>, coveredKeys: Set<string> = new Set(), strongest = false): Block {
   const out: Block = {}
   for (const key of keys) {
-    if (key === "*") {
-      if (isDeny(existing["*"])) { keptDeny.add("*"); continue }
-      out["*"] = "ask"
-      for (const [k, v] of Object.entries(existing)) if (k !== "*" && isDeny(v)) { out[k] = v; keptDeny.add(k) }
-    } else if (denied(existing, key)) keptDeny.add(key)
-    else out[key] = "ask"
+    if (denied(layers, key, strongest)) {
+      if (covered(layers, key, strongest)) coveredKeys.add(key)
+      else keptDeny.add(key)
+      continue
+    }
+    out[key] = "ask"
+    if (key !== "*") continue
+    // After a `*` line, in OpenCode's order (a key a later layer sets again goes last): every key a layer denies, and every entry placed after a
+    // denied glob that may speak about the same tools (a glob that is denied would otherwise refuse what a later entry allowed).
+    const order: string[] = []
+    for (const l of layers) for (const k of Object.keys(l)) { const i = order.indexOf(k); if (i >= 0) order.splice(i, 1); order.push(k) }
+    const globs: string[] = []
+    for (const k of order) {
+      if (k === "*") continue
+      const refused = denied(layers, k, strongest)
+      const after = globs.some(g => overlaps(g, k))
+      if (!refused && !after) continue
+      out[k] = effective(layers, k)
+      if (refused && !covered(layers, k, strongest)) keptDeny.add(k)
+      else coveredKeys.add(k)
+      if (refused && isGlob(k)) globs.push(k)
+    }
   }
   return out
 }
@@ -203,13 +291,28 @@ export function withOpencodeAskLines(
   keys: readonly string[],
   files: readonly OpencodeConfigRead[],
 ): { env: string | undefined; report: OpencodeAskReport } {
-  const report: OpencodeAskReport = { written: [], keptDeny: [], unknownKeys: [], agents: [] }
+  const report: OpencodeAskReport = { written: [], agentLines: {}, coveredDeny: [], keptDeny: [], unknownKeys: [], agents: [] }
   if (keys.length === 0) return { env: prior, report }
   const known = keys.filter(k => ASK_KEYS.has(k))
   report.unknownKeys = keys.filter(k => !ASK_KEYS.has(k))
   if (known.length === 0) return { env: prior, report }
   const unreadable = files.flatMap(f => ("unreadable" in f ? [f.file] : []))
   if (unreadable.length > 0) return { env: prior, report: { ...report, limit: { kind: "config-unreadable", files: unreadable } } }
+  // The global config files are layered by OpenCode in an order that could not be established (two of them disagreed with themselves when measured, each
+  // way round): when two of them speak about a key we write (their permission block or an agent's, a glob key included; with a `*` line, any key
+  // that two of them both speak about), no line is written and the limit says so.
+  const globalKeys = (f: OpencodeConfigRead): string[] => {
+    if (!("value" in f) || f.global !== true) return []
+    const out: string[] = isObject(f.value.permission) ? Object.keys(f.value.permission) : []
+    if (isObject(f.value.agent)) for (const def of Object.values(f.value.agent)) if (isObject(def) && isObject(def.permission)) out.push(...Object.keys(def.permission))
+    return out
+  }
+  const globalFiles = files.filter(f => globalKeys(f).length > 0)
+  const speaks = (keys: readonly string[]): boolean => keys.some(e => known.some(k => (k === "*" ? false : concerns(e, k))))
+  const carriers = known.every(k => k === "*")
+    ? globalFiles.filter((f, i) => globalFiles.some((g, j) => j !== i && globalKeys(f).some(a => globalKeys(g).some(b => overlaps(a, b)))))
+    : globalFiles.filter(f => speaks(globalKeys(f)) || (known.includes("*") && globalFiles.some(g => g !== f && globalKeys(f).some(a => globalKeys(g).some(b => overlaps(a, b))))))
+  if (carriers.length >= 2) return { env: prior, report: { ...report, limit: { kind: "config-order-unknown", files: carriers.map(f => f.file) } } }
   let inline: Block = {}
   if (prior !== undefined && prior !== "") {
     let parsed: unknown
@@ -217,29 +320,36 @@ export function withOpencodeAskLines(
     if (!isObject(parsed)) return { env: prior, report: { ...report, limit: { kind: "inline-not-json" } } }
     inline = parsed
   }
-  // The effective view: the files in order, the inline value on top (a deeper key of a later layer replaces the earlier one).
+  // The layers, the weakest first: the files in OpenCode's order, the inline value on top.
   const layers = [...files.flatMap(f => ("value" in f ? [f.value] : [])), inline]
-  const effective: Block = {}
   const effectiveAgents = new Map<string, Block>()
+  const permLayers: Block[] = []
+  const agentLayers = new Map<string, Block[]>()
   for (const layer of layers) {
-    if (layer.permission !== undefined) Object.assign(effective, asBlock(layer.permission))
+    if (layer.permission !== undefined) { const b = asBlock(layer.permission); permLayers.push(b) }
     if (isObject(layer.agent)) {
       for (const [name, def] of Object.entries(layer.agent)) {
-        if (isObject(def) && def.permission !== undefined) effectiveAgents.set(name, { ...(effectiveAgents.get(name) ?? {}), ...asBlock(def.permission) })
+        if (isObject(def) && def.permission !== undefined) {
+          const b = asBlock(def.permission)
+          effectiveAgents.set(name, { ...(effectiveAgents.get(name) ?? {}), ...b })
+          agentLayers.set(name, [...(agentLayers.get(name) ?? []), b])
+        }
       }
     }
   }
   const kept = new Set<string>()
-  const ours = overlay(effective, known, kept)
+  const coveredKeys = new Set<string>()
+  const ours = overlay(permLayers, known, kept, coveredKeys, inline.permission !== undefined)
   // Nothing to write (every key is held by an operator's deny): the value stays as it is, byte for byte.
-  const keptAll = (): { env: string | undefined; report: OpencodeAskReport } => ({ env: prior, report: { ...report, keptDeny: [...kept].sort() } })
+  const keptAll = (): { env: string | undefined; report: OpencodeAskReport } => ({ env: prior, report: { ...report, keptDeny: [...kept].sort(), coveredDeny: [...coveredKeys].sort() } })
   const block = asBlock(inline.permission)
   for (const [k, v] of Object.entries(ours)) { delete block[k]; block[k] = v }
   const next: Block = { ...inline, permission: block }
   for (const [name, perm] of effectiveAgents) {
-    const reached = known.filter(k => k === "*" || familyOf(k).some(m => perm[m] !== undefined) || perm["*"] !== undefined)
+    const reached = known.filter(k => k === "*" || Object.keys(perm).some(e => concerns(e, k)))
     if (reached.length === 0) continue
-    const mine = overlay(perm, reached, new Set())
+    // The agent's own block is read over the config-level one, as OpenCode merges them.
+    const mine = overlay([...permLayers, ...(agentLayers.get(name) ?? [])], reached, new Set(), coveredKeys)
     if (Object.keys(mine).length === 0) continue
     const agents: Block = isObject(next.agent) ? { ...next.agent } : {}
     const def: Block = isObject(agents[name]) ? { ...(agents[name] as Block) } : {}
@@ -248,10 +358,12 @@ export function withOpencodeAskLines(
     agents[name] = { ...def, permission: agentBlock }
     next.agent = agents
     report.agents.push(name)
+    report.agentLines[name] = Object.keys(mine).filter(k => mine[k] === "ask")
   }
   if (Object.keys(ours).length === 0 && report.agents.length === 0) return keptAll()
   report.written = Object.keys(ours).filter(k => ours[k] === "ask")
   report.keptDeny = [...kept].sort()
+  report.coveredDeny = [...coveredKeys].sort()
   return { env: JSON.stringify(next), report }
 }
 
@@ -266,6 +378,7 @@ export function readOpencodeConfigs(
 ): OpencodeConfigRead[] {
   if (decl === undefined) return []
   const out: OpencodeConfigRead[] = []
+  const globals = new Set(globalConfigFiles(decl, env))
   for (const file of new Set(userConfigFiles(decl, cwd, env))) {
     let text: string
     try {
@@ -278,7 +391,7 @@ export function readOpencodeConfigs(
     if (text.trim() === "") continue
     try {
       const parsed: unknown = JSON.parse(text)
-      out.push(isObject(parsed) ? { file, value: parsed } : { file, unreadable: true })
+      out.push(isObject(parsed) ? { file, value: parsed, ...(globals.has(file) ? { global: true as const } : {}) } : { file, unreadable: true })
     } catch {
       out.push({ file, unreadable: true })
     }

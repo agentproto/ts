@@ -115,6 +115,36 @@ describe("an OpenCode launch with ask lines", () => {
     expect(view.adapter?.keptByOperatorDeny).toEqual(["shell"])
   })
 
+  it("a line written only in an agent's own block is a line of the fiche, said to be there alone", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: [], agentLines: { build: ["shell"] }, keptDeny: ["shell"], unknownKeys: [], agents: ["build"] }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.lines).toEqual(["shell"])
+    expect(view.onlyIfAsked).toEqual([])
+    expect(view.adapter).toMatchObject({ agentsTouched: ["build"], onlyInAgentBlocks: ["shell"], keptByOperatorDeny: ["shell"] })
+  })
+
+  it("under the operator's permissionHold the adapter block is kept, with no line written and nothing else to say", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: [], keptDeny: ["shell"], unknownKeys: [], agents: [] }
+    const out = await launch({ operator: "operator:drafter", permissionHold: true })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.heldBy).toBe("operator")
+    expect(view.lines).toEqual([])
+    expect(view.adapter?.keptByOperatorDeny).toEqual(["shell"])
+  })
+
+  it("a key with no line because a layer denies it and a stronger one does not: said to be not asked, never as a deny that refuses", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: [], keptDeny: [], coveredDeny: ["shell"], unknownKeys: [], agents: [] }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.adapter?.notAskedLayerDeny).toEqual(["shell"])
+    expect(view.adapter?.keptByOperatorDeny).toEqual([])
+    expect(view.onlyIfAsked.map(r => r.reason)).toEqual(["layer_deny_covered"])
+  })
+
   it("a rule of another agent sends nothing, and the input is what it was", async () => {
     rules = sealed({ agents: { other: { rules: { [`${H}shell`]: RM } } } })
     await launch({ operator: "operator:drafter" })

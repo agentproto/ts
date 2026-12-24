@@ -30,19 +30,25 @@ export interface AppliedLines {
 export interface AdapterLinesReport {
   written: readonly string[]
   keptDeny: readonly string[]
+  /** Keys with no line because one layer of the config denies them while the layers read together do not: not refused, and our question is not asked. */
+  coveredDeny?: readonly string[]
   unknownKeys: readonly string[]
   agents: readonly string[]
-  limit?: { kind: "config-unreadable"; files: readonly string[] } | { kind: "inline-not-json" }
+  /** The keys written in each agent's own block; a line may be written there only. */
+  agentLines?: Readonly<Record<string, readonly string[]>>
+  limit?: { kind: "config-unreadable"; files: readonly string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: readonly string[] }
 }
 
 /** The lines the adapter wrote, and for each other line why not: a rule whose line was not written applies only if the harness asks (unless an operator's `deny` already refuses it there). */
 export function appliedFromAdapter(harness: string, lines: NativeLines, heldBy: AppliedLines["heldBy"], report: AdapterLinesReport): AppliedLines {
   const base = appliedFrom(lines, heldBy)
-  const written = new Set(report.written)
+  const written = new Set([...report.written, ...Object.values(report.agentLines ?? {}).flat()])
   const why = (text: string): { reason: UntranslatableReason; onlyIfAsked: boolean } =>
     report.limit?.kind === "config-unreadable" ? { reason: "config_unreadable", onlyIfAsked: true }
     : report.limit?.kind === "inline-not-json" ? { reason: "inline_config_not_json", onlyIfAsked: true }
+    : report.limit?.kind === "config-order-unknown" ? { reason: "config_order_unknown", onlyIfAsked: true }
     : report.keptDeny.includes(text) ? { reason: "kept_by_operator_deny", onlyIfAsked: false }
+    : (report.coveredDeny ?? []).includes(text) ? { reason: "layer_deny_covered", onlyIfAsked: true }
     : { reason: "key_not_verified", onlyIfAsked: true }
   const missing = lines.translation.entries.filter(e => !written.has(e.text))
   return {
