@@ -498,242 +498,244 @@ export function createRoutineRegistrar(opts: {
   }
 
   return {
-    reconcile: createReconcileGate(reconcileOpts => exclusive(async () => {
+    reconcile: createReconcileGate(reconcileOpts => {
+      // Counted before it is queued, so `settled()` is false from the moment a pass is asked for.
       inFlight++
       passed = false
-      try {      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners } = await parseAll()
-      lastParsed = parsed
+      return exclusive(async () => {
+        const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners } = await parseAll()
+        lastParsed = parsed
 
-      const registered: string[] = []
-      const reRegistered: string[] = []
-      const skipped: ReconcileResult["skipped"] = []
-      const removed: string[] = []
-      const eventBindings: ResolvedEventBinding[] = []
+        const registered: string[] = []
+        const reRegistered: string[] = []
+        const skipped: ReconcileResult["skipped"] = []
+        const removed: string[] = []
+        const eventBindings: ResolvedEventBinding[] = []
 
-      // routineId → existing job, from cron jobs this registrar owns (label prefix).
-      const existingByRoutineId = new Map<string, ReturnType<CronScheduler["list"]>[number]>()
-      for (const job of cronScheduler.list()) {
-        if (job.label?.startsWith(JOB_LABEL_PREFIX)) {
-          existingByRoutineId.set(job.label.slice(JOB_LABEL_PREFIX.length), job)
-        }
-      }
-
-      const desiredIds = new Set<string>()
-      // Jobs kept because their target no longer resolves: not re-registered, but still live and still owned.
-      const heldIds = new Set<string>()
-      let consentChanged = false
-
-      for (const entry of parsed) {
-        const { file, frontmatter } = entry
-        const id = frontmatter.id
-        if (entry.app && (frontmatter.schedule as { kind?: unknown } | undefined)?.kind === "event") {
-          if (!warnedEventApp.has(id)) {
-            warnedEventApp.add(id)
-            console.warn(`[routine-registrar] app routine '${id}' has an event schedule; app routines only register cron schedules for now, so it stays inactive.`)
+        // routineId → existing job, from cron jobs this registrar owns (label prefix).
+        const existingByRoutineId = new Map<string, ReturnType<CronScheduler["list"]>[number]>()
+        for (const job of cronScheduler.list()) {
+          if (job.label?.startsWith(JOB_LABEL_PREFIX)) {
+            existingByRoutineId.set(job.label.slice(JOB_LABEL_PREFIX.length), job)
           }
-          skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
-          continue
         }
-        // An agent routine is on only with a person's consent for this very schedule, target and workflow file, whatever
-        // its card says. A card that changed any of them goes back off. Its target is resolved either way,
-        // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
-        if (entry.agent) {
-          const given = consents.consent.get(id)
-          if (given && entry.fingerprint !== undefined && compareFingerprint(given.fingerprint, entry.fingerprint) === "changed") {
-            const reason = "its schedule, its target or the file its target points to changed since it was switched on"
-            consents.consent.delete(id)
-            consents.revoked.set(id, { at: new Date().toISOString(), reason })
-            consentChanged = true
-            errors.push({ file, error: `agent routine '${id}' switched off: ${reason}; switch it on again to run the new version` })
-            // Deleted here, not left to the cleanup below: an unreadable entry elsewhere in the card keeps the owner's jobs.
-            const live = existingByRoutineId.get(id)
-            if (live) {
-              cronScheduler.delete(live.id)
-              removed.push(live.id)
-              existingByRoutineId.delete(id)
+
+        const desiredIds = new Set<string>()
+        // Jobs kept because their target no longer resolves: not re-registered, but still live and still owned.
+        const heldIds = new Set<string>()
+        let consentChanged = false
+
+        for (const entry of parsed) {
+          const { file, frontmatter } = entry
+          const id = frontmatter.id
+          if (entry.app && (frontmatter.schedule as { kind?: unknown } | undefined)?.kind === "event") {
+            if (!warnedEventApp.has(id)) {
+              warnedEventApp.add(id)
+              console.warn(`[routine-registrar] app routine '${id}' has an event schedule; app routines only register cron schedules for now, so it stays inactive.`)
+            }
+            skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
+            continue
+          }
+          // An agent routine is on only with a person's consent for this very schedule, target and workflow file, whatever
+          // its card says. A card that changed any of them goes back off. Its target is resolved either way,
+          // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
+          if (entry.agent) {
+            const given = consents.consent.get(id)
+            if (given && entry.fingerprint !== undefined && compareFingerprint(given.fingerprint, entry.fingerprint) === "changed") {
+              const reason = "its schedule, its target or the file its target points to changed since it was switched on"
+              consents.consent.delete(id)
+              consents.revoked.set(id, { at: new Date().toISOString(), reason })
+              consentChanged = true
+              errors.push({ file, error: `agent routine '${id}' switched off: ${reason}; switch it on again to run the new version` })
+              // Deleted here, not left to the cleanup below: an unreadable entry elsewhere in the card keeps the owner's jobs.
+              const live = existingByRoutineId.get(id)
+              if (live) {
+                cronScheduler.delete(live.id)
+                removed.push(live.id)
+                existingByRoutineId.delete(id)
+              }
+            }
+            // Resolved for a routine that has consent or a live cron; an unconsented one adds no error to every pass.
+            if (consents.consent.has(id) || existingByRoutineId.has(id)) {
+              try {
+                routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+              } catch (err) {
+                errors.push({ file, error: `agent routine '${id}': target does not resolve${existingByRoutineId.has(id) ? " (the existing cron job is kept)" : ""}: ${err instanceof Error ? err.message : String(err)}` })
+              }
             }
           }
-          // Resolved for a routine that has consent or a live cron; an unconsented one adds no error to every pass.
-          if (consents.consent.has(id) || existingByRoutineId.has(id)) {
+          // An app routine registers disabled whatever its file says: a person turns it on.
+          const enabled = entry.agent ? consented(entry) : entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
+          if (!enabled) {
+            skipped.push({ id, reason: entry.agent ? "agent routine, registered disabled" : entry.app ? "app routine, registered disabled" : "enabled: false" })
+            continue
+          }
+          if (
+            frontmatter.schedule &&
+            typeof frontmatter.schedule === "object" &&
+            (frontmatter.schedule as { kind?: unknown }).kind === "event"
+          ) {
+            let binding: ResolvedEventBinding
             try {
-              routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+              const resolved = resolveRoutineEventBinding(frontmatter, opts.hostEvents?.())
+              if (!resolved) {
+                skipped.push({ id, reason: "schedule.kind 'event' did not resolve to a binding" })
+                continue
+              }
+              binding = resolved
             } catch (err) {
-              errors.push({ file, error: `agent routine '${id}': target does not resolve${existingByRoutineId.has(id) ? " (the existing cron job is kept)" : ""}: ${err instanceof Error ? err.message : String(err)}` })
-            }
-          }
-        }
-        // An app routine registers disabled whatever its file says: a person turns it on.
-        const enabled = entry.agent ? consented(entry) : entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
-        if (!enabled) {
-          skipped.push({ id, reason: entry.agent ? "agent routine, registered disabled" : entry.app ? "app routine, registered disabled" : "enabled: false" })
-          continue
-        }
-        if (
-          frontmatter.schedule &&
-          typeof frontmatter.schedule === "object" &&
-          (frontmatter.schedule as { kind?: unknown }).kind === "event"
-        ) {
-          let binding: ResolvedEventBinding
-          try {
-            const resolved = resolveRoutineEventBinding(frontmatter, opts.hostEvents?.())
-            if (!resolved) {
-              skipped.push({ id, reason: "schedule.kind 'event' did not resolve to a binding" })
+              errors.push({
+                file,
+                error: `routine '${id}': event binding not resolved: ${err instanceof Error ? err.message : String(err)}`,
+              })
               continue
             }
-            binding = resolved
+            eventBindings.push(binding)
+            skipped.push({ id, reason: "schedule.kind 'event' resolved to a reaction binding; fired by the reaction runner" })
+            continue
+          }
+          if (!isScheduleCron(frontmatter.schedule)) {
+            const kind =
+              frontmatter.schedule && typeof frontmatter.schedule === "object"
+                ? String((frontmatter.schedule as { kind?: unknown }).kind ?? "unknown")
+                : "unknown"
+            skipped.push({ id, reason: `schedule.kind '${kind}' not yet supported by the runtime registrar; only 'cron' schedules a job and 'event' resolves a reaction` })
+            continue
+          }
+          desiredIds.add(id)
+
+          let call: RoutineDispatchTool
+          try {
+            call = routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+          } catch (err) {
+            if (existingByRoutineId.has(id)) heldIds.add(id)
+            skipped.push({ id, reason: err instanceof Error ? err.message : String(err) })
+            continue
+          }
+
+          const schedule: ScheduleCronShape = {
+            kind: "cron",
+            cron: frontmatter.schedule.cron,
+            ...(frontmatter.schedule.timezone ? { timezone: frontmatter.schedule.timezone } : {}),
+          }
+          const action: CronAction = { kind: "tool", tool: call.tool, inputs: call.inputs }
+          const signature = actionSignature(schedule, action)
+
+          const existing = existingByRoutineId.get(id)
+          if (existing) {
+            const existingSignature = actionSignature(
+              { kind: "cron", cron: existing.schedule, ...(existing.timezone ? { timezone: existing.timezone } : {}) },
+              existing.action,
+            )
+            if (existingSignature === signature) {
+              // Unchanged — leave it alone.
+              registered.push(id)
+              jobOfRoutine.set(id, existing.id)
+              if (entry.app) appOfJobId.set(existing.id, entry.app.appId)
+              continue
+            }
+            cronScheduler.delete(existing.id)
+            jobOfRoutine.delete(id)
+            removed.push(existing.id)
+          } else if (knownRegistered.has(id)) {
+            // Declared last pass, no live job now: it vanished (lost file, manual
+            // delete, a restart that dropped it). Record the heal so the daemon
+            // can alert instead of silently pretending nothing happened.
+            reRegistered.push(id)
+          }
+
+          try {
+            const made = await cronScheduler.create({
+              label: `${JOB_LABEL_PREFIX}${id}`,
+              schedule: schedule.cron,
+              ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
+              recurring: true,
+              action,
+              createdBy: entry.agent ? { kind: "agent", cardKey: entry.agent.cardKey, agentId: entry.agent.agentId } : { kind: "system" },
+            })
+            jobOfRoutine.set(id, made.id)
+            if (entry.app) appOfJobId.set(made.id, entry.app.appId)
           } catch (err) {
             errors.push({
               file,
-              error: `routine '${id}': event binding not resolved: ${err instanceof Error ? err.message : String(err)}`,
+              error: `routine '${id}': cron job not registered: ${err instanceof Error ? err.message : String(err)}`,
             })
             continue
           }
-          eventBindings.push(binding)
-          skipped.push({ id, reason: "schedule.kind 'event' resolved to a reaction binding; fired by the reaction runner" })
-          continue
-        }
-        if (!isScheduleCron(frontmatter.schedule)) {
-          const kind =
-            frontmatter.schedule && typeof frontmatter.schedule === "object"
-              ? String((frontmatter.schedule as { kind?: unknown }).kind ?? "unknown")
-              : "unknown"
-          skipped.push({ id, reason: `schedule.kind '${kind}' not yet supported by the runtime registrar; only 'cron' schedules a job and 'event' resolves a reaction` })
-          continue
-        }
-        desiredIds.add(id)
-
-        let call: RoutineDispatchTool
-        try {
-          call = routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
-        } catch (err) {
-          if (existingByRoutineId.has(id)) heldIds.add(id)
-          skipped.push({ id, reason: err instanceof Error ? err.message : String(err) })
-          continue
+          registered.push(id)
         }
 
-        const schedule: ScheduleCronShape = {
-          kind: "cron",
-          cron: frontmatter.schedule.cron,
-          ...(frontmatter.schedule.timezone ? { timezone: frontmatter.schedule.timezone } : {}),
-        }
-        const action: CronAction = { kind: "tool", tool: call.tool, inputs: call.inputs }
-        const signature = actionSignature(schedule, action)
-
-        const existing = existingByRoutineId.get(id)
-        if (existing) {
-          const existingSignature = actionSignature(
-            { kind: "cron", cron: existing.schedule, ...(existing.timezone ? { timezone: existing.timezone } : {}) },
-            existing.action,
-          )
-          if (existingSignature === signature) {
-            // Unchanged — leave it alone.
-            registered.push(id)
-            jobOfRoutine.set(id, existing.id)
-            if (entry.app) appOfJobId.set(existing.id, entry.app.appId)
+        // A registrar-owned job whose routine no longer wants a schedule
+        // (vanished, disabled, or a non-cron schedule now) gets removed, owner by
+        // owner: a job whose owner's source could not be read this pass is kept.
+        // An owner comes from the declaring source, else from the state; a job
+        // with neither is deleted, unless it could be the job of an id we could not
+        // see: the workspace scan failed or a workspace file was unreadable (its id
+        // is unknown), or the app list threw. Then it is kept (the safe side) and
+        // settled on a later pass. One unreadable app routine file does not
+        // qualify: its host id is already declared, so the job is not this one's.
+        const sourceUnreadable = (owner: string): boolean =>
+          unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:")) || (agentsUnreadable && owner.startsWith("agent:")) || (appAgentsUnreadable && owner.startsWith("agent:app/"))
+        const keptJobs = new Map<string, string>()
+        for (const [id, job] of existingByRoutineId) {
+          if (desiredIds.has(id)) continue
+          const owner = declared.get(id) ?? knownOwners.get(id)
+          const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable || agentsUnreadable || appAgentsUnreadable
+          if (keep) {
+            if (owner !== undefined) keptJobs.set(id, owner)
             continue
           }
-          cronScheduler.delete(existing.id)
-          jobOfRoutine.delete(id)
-          removed.push(existing.id)
-        } else if (knownRegistered.has(id)) {
-          // Declared last pass, no live job now: it vanished (lost file, manual
-          // delete, a restart that dropped it). Record the heal so the daemon
-          // can alert instead of silently pretending nothing happened.
-          reRegistered.push(id)
+          cronScheduler.delete(job.id)
+          removed.push(job.id)
         }
 
-        try {
-          const made = await cronScheduler.create({
-            label: `${JOB_LABEL_PREFIX}${id}`,
-            schedule: schedule.cron,
-            ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
-            recurring: true,
-            action,
-            createdBy: entry.agent ? { kind: "agent", cardKey: entry.agent.cardKey, agentId: entry.agent.agentId } : { kind: "system" },
-          })
-          jobOfRoutine.set(id, made.id)
-          if (entry.app) appOfJobId.set(made.id, entry.app.appId)
-        } catch (err) {
-          errors.push({
-            file,
-            error: `routine '${id}': cron job not registered: ${err instanceof Error ? err.message : String(err)}`,
-          })
-          continue
+        lastEventBindings = eventBindings.slice()
+        const nextOwners = new Map<string, string>(keptJobs)
+        for (const id of registered) {
+          const owner = declared.get(id)
+          if (owner !== undefined) nextOwners.set(id, owner)
         }
-        registered.push(id)
-      }
-
-      // A registrar-owned job whose routine no longer wants a schedule
-      // (vanished, disabled, or a non-cron schedule now) gets removed, owner by
-      // owner: a job whose owner's source could not be read this pass is kept.
-      // An owner comes from the declaring source, else from the state; a job
-      // with neither is deleted, unless it could be the job of an id we could not
-      // see: the workspace scan failed or a workspace file was unreadable (its id
-      // is unknown), or the app list threw. Then it is kept (the safe side) and
-      // settled on a later pass. One unreadable app routine file does not
-      // qualify: its host id is already declared, so the job is not this one's.
-      const sourceUnreadable = (owner: string): boolean =>
-        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:")) || (agentsUnreadable && owner.startsWith("agent:")) || (appAgentsUnreadable && owner.startsWith("agent:app/"))
-      const keptJobs = new Map<string, string>()
-      for (const [id, job] of existingByRoutineId) {
-        if (desiredIds.has(id)) continue
-        const owner = declared.get(id) ?? knownOwners.get(id)
-        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable || agentsUnreadable || appAgentsUnreadable
-        if (keep) {
-          if (owner !== undefined) keptJobs.set(id, owner)
-          continue
+        for (const id of heldIds) {
+          const owner = declared.get(id)
+          if (owner !== undefined) nextOwners.set(id, owner)
         }
-        cronScheduler.delete(job.id)
-        removed.push(job.id)
-      }
-
-      lastEventBindings = eventBindings.slice()
-      const nextOwners = new Map<string, string>(keptJobs)
-      for (const id of registered) {
-        const owner = declared.get(id)
-        if (owner !== undefined) nextOwners.set(id, owner)
-      }
-      for (const id of heldIds) {
-        const owner = declared.get(id)
-        if (owner !== undefined) nextOwners.set(id, owner)
-      }
-      knownRegistered = new Set([...registered, ...heldIds, ...keptJobs.keys()])
-      knownOwners = nextOwners
-      knownCardOwners = cardOwners
-      if (consentChanged) saveAgentRoutineConsent(opts.agentConsentPath, consents)
-      if (opts.statePath) saveReconcilerState(opts.statePath, { registered: knownRegistered, owners: nextOwners, cardOwners: new Map(cardOwners) })
-      if (reRegistered.length > 0 && opts.onReRegistered) {
-        try {
-          opts.onReRegistered(reRegistered)
-        } catch (err) {
-          console.warn(
-            `[routine-registrar] onReRegistered failed: ${err instanceof Error ? err.message : String(err)}`,
-          )
+        knownRegistered = new Set([...registered, ...heldIds, ...keptJobs.keys()])
+        knownOwners = nextOwners
+        knownCardOwners = cardOwners
+        if (consentChanged) saveAgentRoutineConsent(opts.agentConsentPath, consents)
+        if (opts.statePath) saveReconcilerState(opts.statePath, { registered: knownRegistered, owners: nextOwners, cardOwners: new Map(cardOwners) })
+        if (reRegistered.length > 0 && opts.onReRegistered) {
+          try {
+            opts.onReRegistered(reRegistered)
+          } catch (err) {
+            console.warn(
+              `[routine-registrar] onReRegistered failed: ${err instanceof Error ? err.message : String(err)}`,
+            )
+          }
         }
-      }
-      const result: ReconcileResult = {
-        registered,
-        ...(reRegistered.length > 0 ? { reRegistered } : {}),
-        skipped,
-        removed,
-        errors,
-        eventBindings,
-      }
-      if (opts.onReconciled && reconcileOpts?.skipOnReconciled !== true) {
-        try {
-          const reactions = await opts.onReconciled(result)
-          if (reactions !== undefined) result.reactions = reactions
-        } catch (err) {
-          console.warn(
-            `[routine-registrar] onReconciled failed: ${err instanceof Error ? err.message : String(err)}`,
-          )
+        const result: ReconcileResult = {
+          registered,
+          ...(reRegistered.length > 0 ? { reRegistered } : {}),
+          skipped,
+          removed,
+          errors,
+          eventBindings,
         }
-      }
-      // Known owners need a pass that could read the apps: after one that could not, the lookups stay closed.
-      passed = !(appsUnreadable || appAgentsUnreadable)
-      return result
-      } finally { inFlight-- }
-    })),
+        if (opts.onReconciled && reconcileOpts?.skipOnReconciled !== true) {
+          try {
+            const reactions = await opts.onReconciled(result)
+            if (reactions !== undefined) result.reactions = reactions
+          } catch (err) {
+            console.warn(
+              `[routine-registrar] onReconciled failed: ${err instanceof Error ? err.message : String(err)}`,
+            )
+          }
+        }
+        // Known owners need a pass that could read the apps: after one that could not, the lookups stay closed.
+        passed = !(appsUnreadable || appAgentsUnreadable)
+        return result
+      }).finally(() => { inFlight-- })
+    }),
     async setAppRoutineEnabled(ref, enabled, setOpts) {
       if (ref.startsWith("agent:")) {
         // Looked up by the full name, never split: the routine id may contain `/`.
