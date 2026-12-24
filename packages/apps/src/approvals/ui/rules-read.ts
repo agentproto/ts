@@ -6,6 +6,13 @@
 import { cleanText } from "@agentproto/approval-ui/read"
 
 export type Verdict = "allow" | "ask" | "deny"
+/**
+ * The longest identifiers shown whole. A rule id is `<layer>:<pattern>` (a layer name of 120, a pattern of 300), an agent is `operator:` and its key.
+ * An identifier longer than that is cut with an ellipsis, so the cut is seen; room is left for what the daemon itself writes.
+ */
+const ID_MAX = 440
+const AGENT_MAX = 140
+const TARGET_MAX = 400
 const VERDICTS: readonly string[] = ["allow", "ask", "deny"]
 
 export interface Responder { text: string; timeoutMs?: number }
@@ -77,7 +84,7 @@ function ruleOf(v: unknown): RuleLine | undefined {
   const o = obj(v)
   const layer = obj(o?.layer)
   if (!o || !layer) return undefined
-  const id = text(o.id), target = text(o.target), name = text(layer.name, 120), kind = text(layer.kind, 40), verdict = verdictOf(o.verdict)
+  const id = text(o.id, ID_MAX), target = text(o.target), name = text(layer.name, 120), kind = text(layer.kind, 40), verdict = verdictOf(o.verdict)
   if (id === undefined || target === undefined || name === undefined || kind === undefined || verdict === undefined || typeof o.understood !== "boolean") return undefined
   const responders = stepsOf(o.responders)
   const exception = exceptionOf(o.exception)
@@ -105,7 +112,7 @@ function handOf(v: unknown): HandLine | undefined {
   const o = obj(v)
   const layer = obj(o?.layer)
   if (!o || !layer) return undefined
-  const id = text(o.id), target = text(o.target), name = text(layer.name, 120), verdict = verdictOf(o.verdict), effect = text(o.effect, 400)
+  const id = text(o.id, ID_MAX), target = text(o.target), name = text(layer.name, 120), verdict = verdictOf(o.verdict), effect = text(o.effect, 400)
   if (id === undefined || target === undefined || name === undefined || verdict === undefined || effect === undefined || typeof o.understood !== "boolean") return undefined
   return { id, layer: name, target, understood: o.understood, verdict, legacy: o.legacy === true, effect }
 }
@@ -183,19 +190,19 @@ function decisionOf(v: unknown): PreviewDecision | undefined {
   if (!o) return undefined
   if (o.kind === "path") return { kind: "path" }
   if (o.kind === "pass") {
-    const ids = strings(o.ruleIds, 200)
+    const ids = strings(o.ruleIds, ID_MAX)
     return ids ? { kind: "pass", ruleIds: ids } : undefined
   }
   if (o.kind === "refuse") {
     const code = text(o.code, 80)
     const exception = o.exception === "none" ? "none" : strings(o.exception, 120)
     if (code === undefined || exception === undefined || typeof o.final !== "boolean") return undefined
-    return { kind: "refuse", code, final: o.final, exception, ...(text(o.rule, 200) !== undefined ? { rule: text(o.rule, 200)! } : {}) }
+    return { kind: "refuse", code, final: o.final, exception, ...(text(o.rule, ID_MAX) !== undefined ? { rule: text(o.rule, ID_MAX)! } : {}) }
   }
   if (o.kind === "ask") {
     const responders = strings(o.responders, 120)
     if (!responders || typeof o.fromDefaults !== "boolean") return undefined
-    return { kind: "ask", responders, fromDefaults: o.fromDefaults, reason: text(o.reason, 400) ?? "", ...(text(o.rule, 200) !== undefined ? { rule: text(o.rule, 200)! } : {}) }
+    return { kind: "ask", responders, fromDefaults: o.fromDefaults, reason: text(o.reason, 400) ?? "", ...(text(o.rule, ID_MAX) !== undefined ? { rule: text(o.rule, ID_MAX)! } : {}) }
   }
   return undefined
 }
@@ -205,7 +212,7 @@ export function readPreview(body: unknown): PreviewPage | undefined {
   const p = obj(o?.preview)
   if (!o || !p) return undefined
   const decision = decisionOf(p.decision), assumed = strings(p.assumed, 600), notForeseen = strings(p.notForeseen, 600), reports = reportsOf(p.reports)
-  const agent = text(p.agent, 120), target = text(o.target, 200)
+  const agent = text(p.agent, AGENT_MAX), target = text(o.target, TARGET_MAX)
   if (!decision || !assumed || !notForeseen || !reports || agent === undefined || target === undefined || assumed.length === 0 || notForeseen.length === 0) return undefined
   const noOwnRule = p.noOwnRule === "unknown" ? "unknown" : typeof p.noOwnRule === "boolean" ? p.noOwnRule : undefined
   if (noOwnRule === undefined) return undefined

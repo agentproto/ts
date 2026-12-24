@@ -83,22 +83,25 @@ function boot(): void {
   }, 15_000)
 
   function paint(): void {
-    for (const t of TABS) getEl(`tab-${t}`).setAttribute("aria-selected", String(t === tab))
-    rulesEl.hidden = tab !== "rules"
-    listEl.hidden = tab === "rules"
-    noteEl.hidden = tab === "rules"
-    if (tab === "rules") {
+    const current = tab
+    for (const t of TABS) getEl(`tab-${t}`).setAttribute("aria-selected", String(t === current))
+    rulesEl.hidden = current !== "rules"
+    listEl.hidden = current === "rules"
+    noteEl.hidden = current === "rules"
+    if (current === "rules") {
       moreEl.hidden = true
       statusEl.textContent = ""
       paintRules()
       return
     }
-    const v = store.view(tab)
-    noteEl.textContent = tab === "history" ? HISTORY_NOTE : ""
+    // `tab` is reassigned by the clicks, so it does not narrow inside the callbacks below: `shown` is the one tab this paint is about.
+    const shown: Tab = current
+    const v = store.view(shown)
+    noteEl.textContent = shown === "history" ? HISTORY_NOTE : ""
     const parts: string[] = []
     if (v.problem !== undefined) parts.push(`<div class="problem" data-problem></div>`)
-    if (v.rows.length > 0) parts.push(v.rows.map(e => renderEntry(e, tab)).join(""))
-    else if (v.empty) parts.push(`<div class="empty">${emptyText(tab)}</div>`)
+    if (v.rows.length > 0) parts.push(v.rows.map(e => renderEntry(e, shown)).join(""))
+    else if (v.empty) parts.push(`<div class="empty">${emptyText(shown)}</div>`)
     else if (v.more) parts.push(`<div class="empty">${MORE_NOTE}</div>`)
     if (v.unreadable > 0) parts.push(`<div class="empty">${unreadableText(v.unreadable)}</div>`)
     listEl.innerHTML = parts.join("")

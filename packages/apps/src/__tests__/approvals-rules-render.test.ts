@@ -130,3 +130,26 @@ describe("the preview", () => {
     noInjection(html)
   })
 })
+
+describe("long identifiers", () => {
+  it("an agent of `operator:` and a key of 120 characters, and a rule id of a 120-character layer and a 300-character pattern, are shown whole", () => {
+    const agent = `operator:${"k".repeat(120)}`
+    const preview = readPreview(previewBody({ preview: { agent, decision: { kind: "refuse", code: "rule_deny", rule: `${"l".repeat(120)}:${"p".repeat(300)}`, ruleIds: [], final: false, exception: "none" } } }))!
+    expect(preview.agent).toBe(agent)
+    expect(decisionText(preview)).toContain(`${"l".repeat(120)}:${"p".repeat(300)}`)
+    const layer = { name: "l".repeat(120), kind: "agent" }
+    const rule = { id: `${"l".repeat(120)}:${"p".repeat(300)}`, layer, target: "p".repeat(300), understood: true, verdict: "deny" }
+    const page = readRules(rulesBody({ rules: [rule] }))!
+    expect(page.rules[0]!.id).toBe(rule.id)
+    expect(page.rules[0]!.target).toBe(rule.target)
+  })
+
+  it("a longer one is cut where it can be seen, with an ellipsis", () => {
+    const preview = readPreview(previewBody({ top: { target: "t".repeat(500) } }))!
+    expect(preview.target.endsWith("…")).toBe(true)
+    expect(preview.target.length).toBeLessThan(500)
+    const page = readRules(rulesBody({ rules: [{ id: "i".repeat(600), layer: { name: "l", kind: "agent" }, target: "p".repeat(400), understood: true, verdict: "ask" }] }))!
+    expect(page.rules[0]!.id.endsWith("…")).toBe(true)
+    expect(page.rules[0]!.target.endsWith("…")).toBe(true)
+  })
+})

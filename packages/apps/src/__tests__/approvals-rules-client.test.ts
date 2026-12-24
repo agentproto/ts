@@ -154,6 +154,32 @@ describe("the client", () => {
     expect(c.granted()).toBe(false)
   })
 
+  it("a failed read that carried the code ends the grant with its own answer: the next read never says that no code was given", async () => {
+    const table: Array<[string, Reply, string]> = [
+      ["a daemon that does not know the route", { status: 404, body: {} }, "old"],
+      ["a bad request", { status: 400, body: { message: "no" } }, "error"],
+      ["a server error", { status: 500, body: {} }, "error"],
+      ["a network error", { throws: true }, "error"],
+      ["an answer with no token", { body: rulesBody() }, "error"],
+      ["a refusal that names nothing", { status: 403, body: {} }, "invalid"],
+    ]
+    for (const [name, reply, after] of table) {
+      const { seen, fetchImpl } = rig([reply, first])
+      const c = createRulesClient(fetchImpl, CODE)
+      expect((await c.rules()).ok, name).toBe(false)
+      expect(await c.rules(), name).toEqual({ ok: false, problem: after })
+      expect(await c.preview({ agent: "a", target: "b" }), name).toEqual({ ok: false, problem: after })
+      expect(seen, name).toHaveLength(1)
+      expect(c.granted(), name).toBe(false)
+    }
+    // An answer that carried the token but could not be read: the read is held, and the next one is made with the token.
+    const { seen, fetchImpl } = rig([{ ...first, body: { ok: true } }, { body: previewBody() }])
+    const c = createRulesClient(fetchImpl, CODE)
+    expect(await c.rules()).toEqual({ ok: false, problem: "unreadable" })
+    expect((await c.preview({ agent: "a", target: "b" })).ok).toBe(true)
+    expect(seen[1]!.headers[GRANT_HEADER]).toBe(TOKEN)
+  })
+
   it("tells an old daemon, a refused preview, a server error and an unreadable body apart, and none of them reads as an empty list", async () => {
     const old = createRulesClient(rig([{ status: 404, body: {} }]).fetchImpl, CODE)
     expect(await old.rules()).toEqual({ ok: false, problem: "old" })

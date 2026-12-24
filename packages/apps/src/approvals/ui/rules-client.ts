@@ -96,8 +96,13 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
       end(problem)
       return { ok: false, problem }
     }
-    if (res.status === 404) return { ok: false, problem: "old" }
+    if (res.status === 404) {
+      end("old")
+      return { ok: false, problem: "old" }
+    }
     if (res.status === 400) {
+      // What carried the code is spent: the next read says the read failed, never that no code was given.
+      if (presentedCode) end("error")
       const m = (body as { message?: unknown } | undefined)?.message
       return { ok: false, problem: "bad-input", ...(typeof m === "string" ? { message: m.slice(0, 300) } : {}) }
     }
