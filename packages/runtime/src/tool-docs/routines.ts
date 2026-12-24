@@ -93,7 +93,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
       returns: "`ok` and a `summary` of what the target did.",
       pitfalls: [
         "It bypasses the schedule and the `enabled` flag of a workspace or app routine, and works even before it was reconciled; the target really runs.",
-        "An agent card's routine is refused while it is off (always, for now): a person must switch it on first.",
+        "An agent card's routine is refused: agent routines are off and cannot be switched on yet.",
         "`routineId` is the directory name under `.routines/`, `<appId>/<id>` for an app routine, or the full `agent:<cardKey>/<id>` name for an agent card's routine.",
       ],
       aip: [41],

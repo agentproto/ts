@@ -623,7 +623,7 @@ export function createRoutineRegistrar(opts: {
       }
       // Every agent routine is off for now, and a trigger must not run what is off.
       if (found.agent) {
-        throw new Error(`routine '${routineId}' is an agent routine and is off: a person must switch it on first`)
+        throw new Error(`routine '${routineId}' is an agent routine; agent routines are off and cannot be switched on yet`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)

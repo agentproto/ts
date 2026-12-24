@@ -17,7 +17,10 @@
  *
  * Only the walk's winning cards are read. An app card shadowed by a workspace
  * card with the same bare agent id is not: the workspace card overrides that
- * agent, and reading both would fire the override and the original.
+ * agent, and reading both would fire the override and the original. (The `on`
+ * scanner still reads shadowed app cards, only to keep its earlier behaviour:
+ * the card walk change allowed none. Agent routines are new, so they follow the
+ * override rule.)
  */
 
 import { readFile, realpath, stat } from "node:fs/promises"

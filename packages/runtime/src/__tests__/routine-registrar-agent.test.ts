@@ -176,7 +176,7 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
     write(join(f.workspace, ".routines/ws/ROUTINE.md"), cronFm("ws"))
     const calls: string[] = []
     const registrar = f.make({ dispatchTool: async tool => (calls.push(tool), { content: [{ text: "ok" }] }) })
-    await expect(registrar.trigger(`agent:${f.cardKey}/daily`)).rejects.toThrow(/agent routine and is off/)
+    await expect(registrar.trigger(`agent:${f.cardKey}/daily`)).rejects.toThrow(/agent routines are off and cannot be switched on yet/)
     expect(calls).toEqual([])
     expect((await registrar.trigger("ws")).ok).toBe(true)
     expect(calls).toEqual(["ping"])
@@ -310,14 +310,6 @@ describe("agent routines: names and owners", () => {
     expect(f.cron.list().map(j => j.label)).toEqual(["routine:ws"])
     expect(r.skipped).toEqual([{ id: "agent:coach/daily", reason: "agent routine, registered disabled" }])
     expect(f.registrar.list().find(x => x.id === "ws")).toMatchObject({ owner: "workspace", source: "workspace", enabled: true })
-  })
-
-  it("can trigger an agent routine by its full name", async () => {
-    const f = setup("workspace", [{ inline: cronFm("daily", { target: { tool: "ping", inputs: { a: 1 } } }) }])
-    const calls: unknown[] = []
-    const registrar = f.make({ dispatchTool: async (tool, inputs) => (calls.push([tool, inputs]), { content: [{ text: "ok" }] }) })
-    expect((await registrar.trigger("agent:coach/daily")).ok).toBe(true)
-    expect(calls).toEqual([["ping", { a: 1 }]])
   })
 })
 

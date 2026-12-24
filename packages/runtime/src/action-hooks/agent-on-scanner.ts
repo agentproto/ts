@@ -111,6 +111,8 @@ export function createAgentOnScanner(opts: {
         // Workspace agents: binding source `<agentId>/on/<event>/<index>`.
         // Agents bundled in installed apps: `app/<appId>/<agentId>/<index>`.
         // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
+        // `readable` includes shadowed app cards, kept only to preserve this scanner's earlier behaviour;
+        // agent routines (routines/agent-routine-source.ts) read the winning cards only.
         for (const card of walk.readable) {
           const { agentId, handle, origin } = card
           if (!hasEntries(handle.on)) continue
