@@ -18,6 +18,7 @@ export interface NativeToolDeclaration {
  * To declare a tool: add it here, then delete its name from that list.
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
+  { name: "approval_rules_propose", access: "write" },
   { name: "cron_create", access: "write" },
   { name: "cron_delete", access: "write" },
   { name: "cron_get", access: "read" },

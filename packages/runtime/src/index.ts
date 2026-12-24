@@ -415,7 +415,7 @@ import {
   type ReachTeller,
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
-import { registerApprovalTools } from "./approvals/tools.js"
+import { registerApprovalTools, rulesChangeApplier } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
 import { configDelegationHolders, configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
@@ -4169,7 +4169,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
@@ -5063,7 +5063,7 @@ export async function createGateway(
       engine: approvalsEngine,
       workspace,
       ...(activeProfiles?.includes("delegate") ? { delegate: (id: string) => delegateCallerOfSession(id, sessions.get(id)), ...(credentialSessionId ? { credentialSessionId } : {}) } : {}),
-      ...(callerSessionId ? { callerSessionId } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}), operatorOf: id => attestedOperatorOf(id, sessions.get(id)), ...(approvalsHomeDir ? { rulesStateDir: approvalsHomeDir } : {}),
     })
     // Follow-ups: an agent may open, read, close with evidence and re-date
     // within the bound; it has no path to answer a wait for its human.

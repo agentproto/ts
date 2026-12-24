@@ -12,6 +12,7 @@ import { readRulesSeal, RULES_SEAL_FILE } from "../rules/seal.js"
 import { loadRulesInput } from "../rules/source.js"
 import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } from "./gate.js"
 import type { SessionEventBus } from "../../sessions/event-bus.js"
+import { recoverRulesApply } from "../rules-change/apply.js"
 import { installCallGate } from "./installed.js"
 import { forgetRuledPermission } from "./ruled-permissions.js"
 import { journalHasRuleChange } from "./journal.js"
@@ -64,6 +65,8 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
     loadRules: async (): Promise<LoadedRules | "unreadable"> => {
       const path = opts.configPath ?? CONFIG_FILE_PATH()
       const dir = stateDir()
+      // A rules write a stop left half done is finished before anything is read: the copy in the configuration must say what the seal says.
+      await recoverRulesApply({ stateDir: dir, configPath: path, report: log }).catch(err => log(`[call-gate] a rules write could not be finished: ${err instanceof Error ? err.message : String(err)}`))
       const key = [path, stamp(path), dir, stamp(join(dir, RULES_SEAL_FILE)), stamp(join(dir, "audit", "audit-log.jsonl"))].join("|")
       if (cached?.key === key) return cached.value
       const config = await readConfigStrict(path)

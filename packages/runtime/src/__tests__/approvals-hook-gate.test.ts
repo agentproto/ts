@@ -45,7 +45,8 @@ const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block)
 function writeControlledGate(exitCode: number): { release: string; done: string } {
   const release = join(tmp, "release")
   const done = join(tmp, "done")
-  writeGate(exitCode, 0, `const f=require("fs");const t=setInterval(()=>{if(f.existsSync(${JSON.stringify(release)})){clearInterval(t);f.writeFileSync(${JSON.stringify(done)},"");process.exit(${exitCode})}},10)`)
+  // It ends on its own: when the test releases it, when the folder is gone (the test is over), or after 30 s at the latest, so a test that fails early leaves no process behind.
+  writeGate(exitCode, 0, `const f=require("fs");const dir=${JSON.stringify(tmp)};setTimeout(()=>process.exit(3),30000).unref();const t=setInterval(()=>{if(!f.existsSync(dir))process.exit(3);if(f.existsSync(${JSON.stringify(release)})){clearInterval(t);f.writeFileSync(${JSON.stringify(done)},"");process.exit(${exitCode})}},10)`)
   return { release, done }
 }
 
@@ -121,6 +122,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   installCallGate(undefined)
+  // Let a command still waiting for its signal end now: it would otherwise wait for the folder to go.
+  try { writeFileSync(join(tmp, "release"), "") } catch { /* the folder is already gone */ }
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 

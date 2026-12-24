@@ -169,6 +169,24 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       ],
       aip: [7],
     },
+    approval_rules_propose: {
+      effect: "write",
+      examples: [
+        {
+          label: "Propose a block that denies pushes to main for every agent",
+          args: { rules: { defaults: { rules: { "harness:claude/Bash(git push *)": "deny" } } }, reason: "pushes go through the review gate" },
+          outcome: "Returns `{ id, status: \"pending\", changes }`: what loosens, tightens or changes who answers. Nothing is written until the owner approves on the approval page.",
+        },
+      ],
+      returns:
+        "`{ id, status, changes }`, or `{ error, message }` with `error` `identity_required`, `rules_unreadable`, `seal_corrupt`, `config_unreadable` or `proposal_open` (with `approvalId`); the engine's own refusal code is returned the same way, and `approvals engine not available` when there is no engine.",
+      pitfalls: [
+        "Send the whole block: there is no partial change. The request is bound to that exact block and to the sealed rules it starts from; if the seal moved before the owner answered, the yes writes nothing and the record says `seal_changed` (or `copy_changed` when the unsealed rules in the configuration changed).",
+        "The owner answers in person, on the approval page that shows the whole change; a short card cannot approve it. A delegate, a rule or an `allow` never answers it.",
+        "Only a session whose operator the daemon attested can propose, and one identity has one proposal open: cancel it with `approval_cancel` to replace it.",
+      ],
+      aip: [7],
+    },
     approval_routing_explain: {
       effect: "read",
       examples: [

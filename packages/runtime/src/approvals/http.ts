@@ -324,6 +324,7 @@ export function errorStatus(code: ApprovalError["code"]): number {
     case "personal_only":
     case "owner_unknown":
     case "not_owner":
+    case "full_view_required":
     case "target_mismatch":
     case "subject_not_covered":
       return 403
@@ -372,6 +373,18 @@ async function handleApprovalLink(
 
   const body = await readJsonBody(req)
   const decision = isJsonRecord(body) ? body.decision : undefined
+  if (decision === "reopen") {
+    // The owner changes a refusal from the page: the link's verified actor is the only proof, and the engine checks it is the owner.
+    if (!auth.linkChannel) return deny("channel_disabled")
+    try {
+      const record = await engine.reopen(link.approvalId, auth.linkChannel, { ipAddress: ip ?? "unknown", userAgent: String(req.headers["user-agent"] ?? "unknown"), ...(actorId ? { actorId } : {}) })
+      logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
+      json(res, 200, record)
+    } catch (err) {
+      deny(err instanceof ApprovalError ? err.code : "reopen_failed")
+    }
+    return
+  }
   if (decision !== "approve" && decision !== "deny") {
     logAppLinkApprovalAccess({ request: link, allowed: false, reason: "invalid_decision", ...(ip ? { ip } : {}) })
     json(res, 400, { error: "invalid_decision", message: 'body.decision must be "approve" or "deny"' })
@@ -387,10 +400,17 @@ async function handleApprovalLink(
       ipAddress: ip ?? "unknown",
       userAgent: typeof userAgentHeader === "string" ? userAgentHeader : "unknown",
       ...(actorId ? { actorId } : {}),
+      // The page says what it showed: the hash of the content it displayed, equal to the request's own. A page that sends none, or another, has not shown it all.
+      ...(isJsonRecord(body) && typeof body.viewedPayloadHash === "string" && body.viewedPayloadHash === current.payloadHash ? { fullView: true as const } : {}),
     })
     logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
     json(res, 200, record)
-  } catch {
+  } catch (err) {
+    if (err instanceof ApprovalError && err.code === "full_view_required") {
+      logAppLinkApprovalAccess({ request: link, allowed: false, reason: "full_view_required", ...(ip ? { ip } : {}) })
+      json(res, 403, { error: "full_view_required", message: err.message })
+      return
+    }
     // A decide that lost a race with another channel, or any engine refusal.
     deny("decide_failed")
   }
