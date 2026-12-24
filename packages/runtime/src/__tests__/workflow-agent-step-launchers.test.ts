@@ -24,10 +24,12 @@ function fakeSession(): AgentSessionLike {
 async function runStep(launchers: RunLauncher[] | undefined, setup?: (registry: ReturnType<typeof createSessionsRegistry>) => RunLauncher[]) {
   const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
   launchers = setup?.(registry) ?? launchers
+  const started = vi.fn()
   const resolveAgentAdapter: AgentAdapterResolver = vi.fn(async () => ({ startSession: vi.fn(async () => fakeSession()), commandPreview: "fake" }))
   const host = new SessionsRegistryAgentHost(registry, createSessionEventBus(), resolveAgentAdapter, {
     daemonMcpUrl: "http://127.0.0.1:1/mcp",
     run: { runId: "wfrun_1", workflowId: "wf", launchers },
+    onSpawnStarted: started,
   })
   const spawned = vi.spyOn(registry, "spawnAgent")
   host.sendPromptAndWait = vi.fn(async () => {})
@@ -35,9 +37,9 @@ async function runStep(launchers: RunLauncher[] | undefined, setup?: (registry: 
   const compiled = compileWorkflow(workflow, { tools: {}, candidates: [], agentRefs: { "@app/reviewer": { adapter: "claude-code", tools: ["file_read"] } } })
   try {
     await runWorkflow({ workflow: compiled, agents: host, input: {} })
-    return { spawned: spawned.mock.results[0]?.value as { toolDenyGrants?: unknown[]; toolRestrictions?: unknown } | undefined, error: undefined as string | undefined }
+    return { started, spawned: spawned.mock.results[0]?.value as { toolDenyGrants?: unknown[]; toolRestrictions?: unknown } | undefined, error: undefined as string | undefined }
   } catch (err) {
-    return { spawned: undefined, error: err instanceof Error ? err.message : String(err) }
+    return { started, spawned: undefined, error: err instanceof Error ? err.message : String(err) }
   } finally {
     registry.shutdown()
   }
@@ -69,6 +71,12 @@ describe("an agent step of a run a session started", () => {
   it("a run no session started changes nothing", async () => {
     const { spawned } = await runStep(undefined)
     expect(spawned && "toolDenyGrants" in spawned).toBe(false)
+  })
+  it("a refused step is not noted as started", async () => {
+    const { started, error } = await runStep([{ sessionId: "sess_a", proved: true, denyGrants: [deny("agent_start")] }])
+    expect(error).toMatch(/agent_start/)
+    expect(started).not.toHaveBeenCalled()
+    expect((await runStep(undefined)).started).toHaveBeenCalledTimes(1)
   })
   it("a session behind the run that is refused agent_start makes the step fail, naming the tool", async () => {
     const { error } = await runStep([{ sessionId: "sess_a", proved: true, denyGrants: [deny("agent_start")] }])

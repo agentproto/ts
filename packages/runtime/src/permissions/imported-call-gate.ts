@@ -74,6 +74,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
 import { importedTarget } from "./target-id.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
@@ -177,7 +178,7 @@ async function requireApproval(
 }
 
 /** What the guard is asked: a call, and, for a step of a run, the session behind the run it is being judged for. */
-type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string }
+type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string; unidentified?: string }
 
 /**
  * A call that comes from a step of a workflow run has no caller of its own. It is judged for each session behind the run as that
@@ -192,7 +193,7 @@ function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>
     const tool = `${call.alias}/${call.toolName}`
     for (const l of launchers) {
       const own = registry.get(l.sessionId)?.toolDenyGrants
-      const refusal = toolDenyRefusal([...((l.denyGrants ?? []) as readonly Grant[]), ...(own ?? [])], tool, l.sessionId)
+      const refusal = toolDenyRefusal([...snapshotGrantsOf(l), ...(own ?? [])], tool, l.sessionId)
       if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
     }
     const live = launchers.filter(l => registry.get(l.sessionId) !== undefined)
@@ -202,7 +203,7 @@ function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>
     }
     // Sessions that are gone are judged once, as an unidentified caller, which is also how the call is made; when none is gone and
     // every session was asked, the call is not asked again in the name of nobody.
-    return live.length === launchers.length ? { allow: true } : inner(call)
+    return live.length === launchers.length ? { allow: true } : inner({ ...call, unidentified: launchers.find(l => registry.get(l.sessionId) === undefined)!.sessionId })
   }
 }
 
@@ -211,7 +212,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
 }
 
 function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
-  return async ({ alias, toolName, args, context, forLauncher }) => {
+  return async ({ alias, toolName, args, context, forLauncher, unidentified }) => {
     // The scope, and so the headers, are those of the call as it is made: a session it is only judged for adds no identity.
     const callerScope = (opts.scopes ?? callerScopes).resolve(context?.callerSessionId, opts.registry)
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
@@ -230,7 +231,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     // rules, and a line on the imported target wins over them, exactly as it
     // does for an app tool.
     const settings = opts.toolModes ?? (await configuredToolModes())
-    const resolved = resolveMode(settings, target, callerSessionId ?? "owner")
+    const resolved = resolveMode(settings, target, callerSessionId ?? (unidentified !== undefined ? "unidentified" : "owner"))
     // The hooks rules only speak when the table has not already answered `auto`, `bypass` or `approve`.
     const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
     const hooks = [toolName, `imported:${alias}/${toolName}`]
@@ -278,7 +279,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     const proceed = { allow: true as const, ...(headers ? { headers } : {}) }
     // Who the approval request is for: the calling session, or the operator
     // for a host call.
-    const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
+    const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : unidentified !== undefined ? { sessionId: unidentified } : { operator: true }
     const noEngine = (why: string): { allow: false; reason: string } => ({
       allow: false,
       reason: `${toolName} on ${alias} ${why} but this daemon has no approvals engine; nothing was sent.`,

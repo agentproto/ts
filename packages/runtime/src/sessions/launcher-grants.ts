@@ -7,12 +7,17 @@ import type { RunLauncher } from "@agentproto/run"
 import type { Grant } from "@agentproto/policy"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 
+/** The refusals a launcher carried at launch. The run record types them loosely (`@agentproto/run` does not depend on the policy package); this is the one place that reads them back as grants. */
+export function snapshotGrantsOf(l: RunLauncher): Grant[] {
+  return (l.denyGrants ?? []) as Grant[]
+}
+
 /** Every refusal the launchers carried, once each. */
 export function inheritedDenyGrants(launchers: readonly RunLauncher[] | undefined): Grant[] {
   const seen = new Set<string>()
   const out: Grant[] = []
   for (const l of launchers ?? []) {
-    for (const g of (l.denyGrants ?? []) as Grant[]) {
+    for (const g of snapshotGrantsOf(l)) {
       const key = JSON.stringify(g)
       if (!seen.has(key)) { seen.add(key); out.push(g) }
     }
@@ -29,7 +34,7 @@ export function mergeDenyGrants(own: readonly Grant[] | undefined, inherited: re
 /** The first launcher that is explicitly refused `tool`, with the reason. */
 export function launcherRefusedTool(launchers: readonly RunLauncher[] | undefined, tool: string): { sessionId: string; reason: string } | undefined {
   for (const l of launchers ?? []) {
-    const r = toolDenyRefusal(l.denyGrants as readonly Grant[] | undefined, tool, l.sessionId)
+    const r = toolDenyRefusal(snapshotGrantsOf(l), tool, l.sessionId)
     if (r !== undefined) return { sessionId: l.sessionId, reason: r.reason }
   }
   return undefined
@@ -37,5 +42,5 @@ export function launcherRefusedTool(launchers: readonly RunLauncher[] | undefine
 
 /** What a launcher is refused now: the copy taken at launch and, while the session still exists, what it is refused today. */
 export function refusalsOf(l: RunLauncher, sessions: { get(id: string): { toolDenyGrants?: readonly Grant[] } | undefined }): Grant[] {
-  return mergeDenyGrants((l.denyGrants ?? []) as Grant[], sessions.get(l.sessionId)?.toolDenyGrants ?? [])
+  return mergeDenyGrants(snapshotGrantsOf(l), sessions.get(l.sessionId)?.toolDenyGrants ?? [])
 }

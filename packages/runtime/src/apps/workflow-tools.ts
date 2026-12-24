@@ -13,7 +13,7 @@ import { surfaceNote } from "../tools/launcher-gate.js"
 import { outsideRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { reachableNames } from "./reachable-names.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { refusalsOf } from "../sessions/launcher-grants.js"
+import { refusalsOf, snapshotGrantsOf } from "../sessions/launcher-grants.js"
 import type { Grant } from "@agentproto/policy"
 import type { AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { appManifestOf } from "./approval-manifest.js"
@@ -93,12 +93,12 @@ export async function resolveAppToolsForWorkflow(
         // Never more rights than the sessions behind the run: what any of them is explicitly refused stays refused here.
         const names = reachableNames(installed, tool.id, appId)
         for (const l of launchers) {
-          const grants = approvalDeps.sessions !== undefined ? refusalsOf(l, approvalDeps.sessions) : ((l.denyGrants ?? []) as Grant[])
+          const grants = approvalDeps.sessions !== undefined ? refusalsOf(l, approvalDeps.sessions) : snapshotGrantsOf(l)
           const refused = names.map(n => toolDenyRefusal(grants, n, l.sessionId)).find(r => r !== undefined)
           if (refused) throw new Error(`tool "${tool.id}" is refused to the session that started this run (${l.sessionId}): ${refused.reason}`)
         }
         if (approvalDeps.sessions !== undefined) {
-          const note = surfaceNote({ tool: tool.id, launchers, sessions: approvalDeps.sessions })
+          const note = surfaceNote({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions })
           if (note !== undefined) approvalDeps.note?.(note)
         }
         // The call is made for the latest of them (the one that is told of the run); the others are asked the same questions.
@@ -114,6 +114,7 @@ export async function resolveAppToolsForWorkflow(
         const liveIds = [...new Set(launchers.map(sessionOf).filter((x): x is string => x !== undefined))]
         const anyGone = launchers.length === 0 || launchers.some(l => sessionOf(l) === undefined)
         const callSid = sessionOf(callFor)
+        const goneLauncher = launchers.find(l => sessionOf(l) === undefined)
         const units: Array<string | undefined> = callSid !== undefined ? [...liveIds.filter(x => x !== callSid), ...(anyGone ? [undefined] : []), callSid] : [...liveIds, ...(anyGone ? [undefined] : [])]
         for (const [i, sid] of units.entries()) {
           const last = i === units.length - 1
@@ -121,6 +122,7 @@ export async function resolveAppToolsForWorkflow(
             approvals: approvalDeps.approvals,
             policy: approvalDeps.toolApprovalPolicy,
             callerSessionId: sid,
+            ...(sid === undefined && goneLauncher !== undefined ? { unidentified: goneLauncher.sessionId } : {}),
             signal: args.signal,
             timeoutMs: approvalDeps.approvalTimeoutMs,
             ...(last ? { onApproved: (aid: string, exception?: true) => { approvalId = aid; lifted = exception }, onGateCall: (c: GateCall) => { gateCall = c } } : {}),
@@ -133,7 +135,8 @@ export async function resolveAppToolsForWorkflow(
           const granted = installed && await resolveToolBindings(installed, tool.id)
           // A call token goes only to a tool whose driver asks for it by name, and only for a run a session started; it dies with the call.
           const sid = sessionOf(callFor)
-          const call = launchers.length > 0 && declaresToken && !(sid !== undefined && revokedSince(sid, mark))
+          // No token for a launcher that is gone or that retired while the approval was awaited: a token without a live session would read as the operator's.
+          const call = launchers.length > 0 && declaresToken && callFor !== undefined && sid !== undefined && !revokedSince(callFor.sessionId, mark)
             ? mintCallToken({ appId, toolId: tool.id, sessionProved: callFor?.proved === true, timeoutMs: tool.timeoutMs, ...(sid !== undefined ? { sessionId: sid } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(appManifestOf(installed) ? { declared: appManifestOf(installed)! } : {}) })
             : undefined
           if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")

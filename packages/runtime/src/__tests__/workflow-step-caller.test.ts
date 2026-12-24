@@ -473,6 +473,24 @@ describe("what a step's tool does next is judged for the same sessions", () => {
     expect(exposed).not.toContain("app_tool_call")
   })
 
+  it("a session behind the run that is gone is never the owner; a call with no session behind it is unchanged", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const principals: Array<string | undefined> = []
+    const mode = (input: { principal?: string }) => { principals.push(input.principal); return undefined }
+    const run = async (launchers: Array<{ sessionId: string; proved: boolean; gone?: boolean }>) => {
+      principals.length = 0
+      await withRunLaunchers(launchers, () => authorizeAppTool(tool, "@test/crm", {}, { mode: mode as never }))
+      return [...principals]
+    }
+    expect(await run([])).toEqual(["owner"])
+    expect(await run([{ sessionId: "sess_live", proved: false }])).toEqual(["sess_live"])
+    expect(await run([{ sessionId: "sess_gone", proved: false, gone: true }])).toEqual(["unidentified"])
+  })
+
   it("a deny the session carried at launch still refuses what a step reaches, once the session is gone", async () => {
     const { authorizeAppTool } = await import("../apps/tool-approval.js")
     const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
@@ -483,5 +501,56 @@ describe("what a step's tool does next is judged for the same sessions", () => {
     // the exposed name is the real one (a prefix that is not the id's): only that name counts
     await expect(withRunLaunchers(gone("inv_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).rejects.toThrow(/refuse/i)
     await expect(withRunLaunchers(gone("crm_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).resolves.toBeUndefined()
+  })
+})
+
+describe("the call token of a step when a launcher goes away", () => {
+  const probe = (file: string) => `const fs=require("fs");const t=process.env.AGENTPROTO_APP_CALL_TOKEN||"";fs.writeFileSync(${JSON.stringify(file)},JSON.stringify({token:t,session:process.env.AGENTPROTO_CALLER_SESSION_ID||""}));console.log(JSON.stringify({listed:true}))`
+  const stepWith = async (sessions: { get(id: string): unknown }, onNote?: () => void) => {
+    const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm", passEnv: ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID"], script: probe(out) })
+    const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
+    const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
+      launchers: [{ sessionId: "sess_l", proved: true }],
+      sessions: sessions as never,
+      ...(onNote ? { note: onNote } : {}),
+    })
+    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    await execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never)
+    return JSON.parse(await readFile(out, "utf8")) as { token: string; session: string }
+  }
+
+  it("a launcher still there: the control gets a token and its session", async () => {
+    const seen = await stepWith({ get: () => ({}) })
+    expect(seen.token).not.toBe("")
+    expect(seen.session).toBe("sess_l")
+  })
+  it("a launcher gone before the step: no token and no stale session", async () => {
+    expect(await stepWith({ get: () => undefined })).toEqual({ token: "", session: "" })
+  })
+  it("a launcher revoked while the step waited: no token", async () => {
+    const { revokeCallTokensOf } = await import("../approvals/app-calls/tokens.js")
+    // the session is still listed, but a revocation lands after the step began (the mark is taken first of all)
+    let revoked = false
+    const sessions = { get: () => { if (!revoked) { revoked = true; revokeCallTokensOf("sess_l") } return {} } }
+    const seen = await stepWith(sessions)
+    expect(revoked).toBe(true)
+    expect(seen.token).toBe("")
+  })
+  it("a launcher that goes away while the manifest and bindings are read gets no token either", async () => {
+    let calls = 0
+    await stepWith({ get: () => { calls++; return {} } })
+    const total = calls
+    calls = 0
+    // the last look at the session, after everything was awaited, finds it gone
+    const seen = await stepWith({ get: () => (++calls >= total ? undefined : {}) })
+    expect(calls).toBeGreaterThanOrEqual(total)
+    expect(seen).toEqual({ token: "", session: "" })
+  })
+  it("a token never says the session is proved without naming it", async () => {
+    const { mintCallToken, verifyCallToken } = await import("../approvals/app-calls/tokens.js")
+    const t = mintCallToken({ appId: "@test/crm", toolId: "crm.list", sessionProved: true })
+    const v = verifyCallToken(t.token)
+    expect(v.ok && v.grant.sessionProved).toBe(false)
   })
 })

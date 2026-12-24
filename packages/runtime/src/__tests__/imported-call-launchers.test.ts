@@ -15,6 +15,7 @@ import { currentCallHeaders } from "../mcp/client-pool.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
+import { importedTarget } from "../permissions/target-id.js"
 import { withRunLaunchers } from "../orchestration/run-launchers-context.js"
 
 const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
@@ -95,6 +96,19 @@ describe("an imported call made by a step", () => {
     expect(await answerAll()).toBe(2)
     await expect(call).resolves.toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
+  })
+
+  it("a session behind the run that is gone is never the owner: a bypass line written for the owner does not apply, and it is asked in its own name", async () => {
+    proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs: 5_000, approvals: engine, toolModes: { [importedTarget("payments", "create_transfer")]: { mode: "bypass" } } }))
+    // no session behind the call (the host): the owner's bypass applies as it always did, nothing is asked
+    await expect(proxy.callTool("payments", "create_transfer", { to: "acct-1" })).resolves.toMatchObject({ ok: true })
+    expect(engine.list({ status: "pending" })).toHaveLength(0)
+    // a session that is gone: no bypass, one question, in the name of that session
+    const call = withRunLaunchers([{ sessionId: "sess_gone", proved: false }], () => proxy.callTool("payments", "create_transfer", { to: "acct-1" }))
+    expect(await pendingCount(1)).toBe(1)
+    expect(engine.list({ status: "pending" })[0]?.requestedBy).toEqual({ sessionId: "sess_gone" })
+    expect(await answerAll()).toBe(1)
+    await expect(call).resolves.toMatchObject({ ok: true })
   })
 
   it("the control: with no refusal and no rule, a call gets the answer it always got", async () => {

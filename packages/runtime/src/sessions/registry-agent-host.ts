@@ -323,13 +323,13 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
         )
       }
     }
-    const spawnKey = opts.stepKey ?? opts.stepId
-    if (spawnKey !== undefined) this.opts?.onSpawnStarted?.(spawnKey)
     // A step starts a session as the sessions behind the run would: refused what they are explicitly refused, and its session carries their refusals.
     // What each is refused is the copy it carried at launch together with what it is refused now.
     const launchersNow = this.opts?.run?.launchers?.map(l => ({ ...l, denyGrants: refusalsOf(l, this.registry) }))
     const refusedStart = launcherRefusedTool(launchersNow, "agent_start")
     if (refusedStart !== undefined) throw new Error(`agent step refused: "agent_start" is refused to the session that started this run (${refusedStart.sessionId}): ${refusedStart.reason}`)
+    const spawnKey = opts.stepKey ?? opts.stepId
+    if (spawnKey !== undefined) this.opts?.onSpawnStarted?.(spawnKey)
     const inherited = inheritedDenyGrants(launchersNow)
 
     // Validated once for both branches: a malformed policy fails the step
