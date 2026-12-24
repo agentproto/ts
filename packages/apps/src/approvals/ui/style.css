@@ -5,6 +5,8 @@
   --ap-muted: #5c6470;
   --ap-border: #dde0da;
   --ap-accent: #0f62fe;
+  --ap-deny: #b3261e;
+  --ap-allow: #1e7d32;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -14,6 +16,8 @@
     --ap-muted: #99a2ad;
     --ap-border: #272c33;
     --ap-accent: #4589ff;
+    --ap-deny: #ff8a80;
+    --ap-allow: #81c995;
   }
 }
 * { box-sizing: border-box; }
@@ -34,3 +38,17 @@ body { margin: 0; background: var(--ap-bg); color: var(--ap-ink); font: 14px/1.4
 .empty, .problem { color: var(--ap-muted); padding: 16px 4px; }
 .problem { color: var(--ap-ink); border: 1px solid var(--ap-border); border-radius: 8px; background: var(--ap-surface); padding: 12px; }
 #statusbar { color: var(--ap-muted); font-size: 12px; margin-top: 8px; }
+#rules[hidden] { display: none; }
+#rules h2 { font-size: 15px; margin: 16px 0 6px; }
+#rules h4 { font-size: 13px; margin: 12px 0 2px; }
+#rules ul { margin: 2px 0; padding-left: 20px; font-size: 12px; color: var(--ap-muted); }
+.prov, .warn { font-size: 12px; padding: 6px 4px; }
+.warn { color: var(--ap-ink); border-left: 3px solid var(--ap-accent); padding-left: 8px; margin: 4px 0; }
+.prov { color: var(--ap-muted); }
+.verdict-deny { color: var(--ap-deny); }
+.verdict-allow { color: var(--ap-allow); }
+#preview-form { display: grid; gap: 6px; margin-top: 16px; }
+#preview-form label { display: grid; gap: 2px; font-size: 12px; color: var(--ap-muted); }
+#preview-form input { font: inherit; padding: 4px 8px; border: 1px solid var(--ap-border); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
+#preview-form button { justify-self: start; }
+.decision { font-weight: 600; margin: 4px 0; }

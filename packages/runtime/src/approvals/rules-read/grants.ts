@@ -94,7 +94,10 @@ export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number
 }
 
 let shared: RulesGrants | undefined
-/** The daemon's store: one per process, empty at every start. */
+/**
+ * The daemon's store: one per process, empty at every start. A daemon runs once per process and the operator's proof is the same for every server in it,
+ * so they share it; a test can hand its own store through `auth.rulesGrants`.
+ */
 export const rulesGrants = (): RulesGrants => (shared ??= createRulesGrants())
 
 /** Empties the daemon's store, for a test that mints more than the cap across its cases. */

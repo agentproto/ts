@@ -1,0 +1,132 @@
+/**
+ * What the Rules tab reads and shows, without a DOM. Hostile text in every field, every empty case said in words, and the preview's limits always on screen.
+ * Every value is invented.
+ */
+import { describe, expect, it } from "vitest"
+
+import { readPreview, readRules } from "../approvals/ui/rules-read.js"
+import { decisionText, noRulesText, renderPreview, renderRules } from "../approvals/ui/rules-render.js"
+import { previewBody, rulesBody } from "./approvals-rules-fixtures.js"
+
+const EVIL = `<img src=x onerror="alert(1)"><script>alert(2)</script>"'&`
+const EVIL_JSON = JSON.stringify(EVIL).slice(1, -1)
+const hostile = <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll("app:crm/send_mail", EVIL_JSON).replaceAll("owner", EVIL_JSON).replaceAll("drafter", EVIL_JSON).replaceAll("asks the owner", EVIL_JSON).replaceAll("web_click", EVIL_JSON)) as T
+/** The daemon's text adds no tag of its own to the page: no `img`, no `script`, and what it wrote shows as text. */
+const noInjection = (html: string): void => {
+  expect(html).not.toMatch(/<img|<script/i)
+  expect(html).toContain("&lt;img")
+}
+
+describe("reading the rules", () => {
+  it("reads one row per rule with its layer, verdict, responders, exception and timeout", () => {
+    const page = readRules(rulesBody())!
+    expect(page.rules).toHaveLength(2)
+    expect(page.rules[1]).toMatchObject({ target: "app:crm/send_mail", verdict: "deny", layer: "drafter", responders: [{ text: "all of (owner, delegate)" }], exception: { kind: "responders" }, timeoutMs: 30000 })
+    expect(page.layers[1]).toMatchObject({ exception: { kind: "none" }, extends: "defaults" })
+    expect(page.unreadableRules).toBe(0)
+  })
+
+  it("counts a row it cannot read, and refuses a body that is not the rules", () => {
+    const page = readRules(rulesBody({ rules: [{ id: "x" }, ...(rulesBody().rules as unknown[])], layers: [3, ...(rulesBody().layers as unknown[])] }))!
+    expect(page.rules).toHaveLength(2)
+    expect(page.unreadableRules).toBe(1)
+    expect(page.unreadableLayers).toBe(1)
+    for (const bad of [undefined, null, "x", [], {}, rulesBody({ rules: "no" }), rulesBody({ provenance: { state: "odd" } }), rulesBody({ state: { configuration: "maybe", words: [] } }), rulesBody({ reports: "no" })]) {
+      expect(readRules(bad)).toBeUndefined()
+    }
+  })
+})
+
+describe("showing the rules", () => {
+  it("shows the provenance once, at the top, and says the author and date of a rule are not recorded", () => {
+    const html = renderRules(readRules(rulesBody())!)
+    expect(html.indexOf('class="prov"')).toBeLessThan(html.indexOf("<article"))
+    expect(html.match(/class="prov"/g)).toHaveLength(1)
+    expect(html).toMatch(/Sealed by owner through web_click on 2026-12-20/)
+    expect(html).toMatch(/who wrote each rule, and when, is not recorded/)
+  })
+
+  it("shows what each rule asks, its exception, its timeout, and the hand-written rule with the effect it really has", () => {
+    const html = renderRules(readRules(rulesBody())!)
+    expect(html).toContain("all of (owner, delegate)")
+    expect(html).toContain("may be admitted by owner")
+    expect(html).toContain("30 s")
+    expect(html).toContain("no responder of its own")
+    expect(html).toContain("Written by hand in the configuration")
+    expect(html).toContain("asks the owner for a call it names")
+    expect(html).toContain("the configuration differs from the sealed copy")
+  })
+
+  it("flags a legacy rule and a rule it does not understand", () => {
+    const rules = [{ ...(rulesBody().rules as Array<Record<string, unknown>>)[0], legacy: true, understood: false }]
+    const html = renderRules(readRules(rulesBody({ rules }))!)
+    expect(html).toMatch(/older setting/)
+    expect(html).toMatch(/not understood: kept as written, never applied/)
+  })
+
+  it("never shows a mute empty list: every empty case says why", () => {
+    const empty = (over: Record<string, unknown>) => renderRules(readRules(rulesBody({ rules: [], layers: [], handWritten: { state: "none" }, reports: [], ...over }))!)
+    expect(empty({})).toContain("The sealed set holds no rule.")
+    expect(empty({ provenance: { state: "absent" } })).toContain("No rule is sealed")
+    expect(empty({ provenance: { state: "corrupt", reason: "bad hash" } })).toContain("the seal cannot be read")
+    expect(empty({ state: { configuration: "unreadable", sealMissing: false, words: ["the configuration cannot be read"] } })).toContain("the configuration cannot be read")
+    expect(noRulesText(readRules(rulesBody({ state: { configuration: "unreadable", sealMissing: false, words: [] } }))!)).toMatch(/configuration cannot be read/)
+    expect(empty({ handWritten: { state: "unreadable", reason: "not JSON" } })).toContain("cannot be read: not JSON")
+    expect(empty({ handWritten: { state: "none" } })).toContain("None.")
+    const html = renderRules(readRules(rulesBody({ rules: [{ id: "x" }, { id: "y" }], handWritten: { state: "rules", rules: [{ id: "z" }] } }))!)
+    expect(html).toContain("2 rules could not be read and are not shown.")
+    expect(html).toContain("1 rule could not be read and is not shown.")
+    expect(html).not.toContain("The sealed set holds no rule.")
+  })
+
+  it("inserts nothing it received without escaping it", () => {
+    noInjection(renderRules(readRules(hostile(rulesBody({ state: { configuration: "readable", sealMissing: false, words: ["x <img src=x onerror=1>"] } })))!))
+    noInjection(renderRules(readRules(hostile(rulesBody({ provenance: { state: "corrupt", reason: EVIL }, handWritten: { state: "unreadable", reason: EVIL } })))!))
+  })
+})
+
+describe("the preview", () => {
+  const kinds: Array<[string, Record<string, unknown>, RegExp]> = [
+    ["pass", { kind: "pass", ruleIds: ["defaults:*"] }, /Would pass, by defaults:\*/],
+    ["a final refusal", { kind: "refuse", code: "rule_deny", rule: "drafter:app:crm/send_mail", ruleIds: [], final: true, exception: "none" }, /Would be refused \(rule_deny\).*final: no exception can lift it/],
+    ["a refusal with an exception", { kind: "refuse", code: "rule_deny", ruleIds: [], final: false, exception: ["owner"] }, /exception may be admitted by owner/],
+    ["ask", { kind: "ask", responders: ["owner", "delegate"], fromDefaults: true, reason: "a rule asks" }, /Would ask owner, delegate \(the default responders\)\. a rule asks/],
+    ["ask by a rule", { kind: "ask", responders: ["owner"], fromDefaults: false, reason: "a rule asks", rule: "drafter:app:crm/send_mail" }, /Would ask owner, by drafter:app:crm\/send_mail\. a rule asks/],
+    ["the existing path", { kind: "path" }, /keeps its existing path/],
+  ]
+  it("says what would happen for every kind of decision, and ALWAYS what it takes for granted and cannot judge", () => {
+    for (const [name, decision, re] of kinds) {
+      const page = readPreview(previewBody({ decision }))!
+      expect(decisionText(page), name).toMatch(re)
+      const html = renderPreview(page)
+      expect(html, name).toContain("This preview takes for granted")
+      expect(html, name).toContain("This preview cannot judge")
+      expect(html, name).toContain("the launchers of a real session")
+      expect(html, name).toContain("the agent is read as launched by nobody")
+    }
+  })
+
+  it("says whether a rule is written for the agent, including when that could not be established", () => {
+    expect(renderPreview(readPreview(previewBody({ preview: { noOwnRule: "unknown" } }))!)).toMatch(/could not be established/)
+    expect(renderPreview(readPreview(previewBody({ preview: { noOwnRule: true, note: "no rule of its own for this agent: the answer is the common one" } }))!)).toMatch(/the common one/)
+    expect(renderPreview(readPreview(previewBody({ preview: { noOwnRule: false } }))!)).toMatch(/A rule is written for this agent/)
+  })
+
+  it("shows the daemon's notes on the target and its reports", () => {
+    const html = renderPreview(readPreview(previewBody({ top: { categoryNote: "category was given by the caller", createdToolNote: "a created tool is always asked" }, preview: { reports: [{ code: "unsealed_change", message: "unsealed copy differs" }] } }))!)
+    expect(html).toContain("category was given by the caller")
+    expect(html).toContain("a created tool is always asked")
+    expect(html).toContain("unsealed copy differs")
+  })
+
+  it("does not read a body that lacks its limits, or a decision it does not know", () => {
+    for (const bad of [previewBody({ preview: { assumed: [] } }), previewBody({ preview: { notForeseen: undefined } }), previewBody({ preview: { noOwnRule: "maybe" } }), previewBody({ decision: { kind: "teleport" } }), { ok: true }, null]) {
+      expect(readPreview(bad)).toBeUndefined()
+    }
+  })
+
+  it("inserts nothing it received without escaping it", () => {
+    const html = renderPreview(readPreview(hostile(previewBody({ decision: { kind: "ask", responders: ["owner"], fromDefaults: false, reason: "asks the owner" }, preview: { reports: [{ message: "app:crm/send_mail" }] }, top: { categoryNote: "drafter" } })))!)
+    noInjection(html)
+  })
+})
