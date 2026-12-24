@@ -191,6 +191,8 @@ const ASK_KEYS = new Set(["*", "shell", "write", "edit", "webfetch", "read", "gl
  */
 const FAMILIES: ReadonlyArray<readonly string[]> = [["shell", "bash"], ["write", "edit", "apply_patch"]]
 const familyOf = (key: string): readonly string[] => FAMILIES.find(f => f.includes(key)) ?? [key]
+/** The tools OpenCode answers as one permission (`shell`/`bash`, `write`/`edit`/`apply_patch`): the same table the written lines are read with. */
+export const opencodePermissionFamily = familyOf
 
 /** What `withOpencodeAskLines` did, for the session's fiche: which lines went in, which a `deny` of the operator kept out, and what it could not do. */
 export interface OpencodeAskReport {

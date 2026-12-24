@@ -67,7 +67,7 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         let started: { nativeLinesReport?: { releasable?: string[] } } | undefined
         const session = await adapter.startSession({
           ...opts,
-          ...(held && slug === "opencode" ? { holdRelease: releaseFor(gate, sessionId, slug, reader, () => started?.nativeLinesReport?.releasable) } : {}),
+          ...(held && slug === "opencode" ? { holdRelease: releaseFor(gate, sessionId, slug, reader, () => started?.nativeLinesReport?.releasable, () => opts.cwd) } : {}),
           ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
           ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId, slug, reader) }),
         })

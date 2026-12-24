@@ -4,7 +4,7 @@
  * and the real reader of its rows, real `spawnAgentSession` / `restartAgentSession`; only the rules are given as sealed input.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -21,6 +21,8 @@ import { restartAgentSession } from "../../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import { cdContractLine } from "../../agents-md.js"
 import { nativeLinesView } from "../native-lines/view.js"
+import { releaseFor } from "../native-lines/calc.js"
+import { installedCallGate } from "../call-gate/installed.js"
 
 const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block), unsealed: { state: "absent" } })
 const RM = { decision: "deny", exception: "none" }
@@ -230,6 +232,63 @@ describe("an OpenCode session the operator holds entirely (permissionHold)", () 
     expect(await release({ toolCallId: "tc", rawInput: {} } as never)).toBe(false)
     expect(await release({ toolName: "execute", declaredToolName: "execute", toolCallId: "tc", rawInput: { code: "fetch('http://x.test/')" } })).toBe(false)
     expect(await release(frame("write", { filePath: "/tmp/a" }))).toBe(false)
+  })
+
+  const hooks = (rulesList: unknown[]): void => {
+    mkdirSync(join(tmp, ".agentproto"), { recursive: true })
+    writeFileSync(join(tmp, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: rulesList }))
+  }
+  const rule = (id: string, match: Record<string, unknown>, action: string, extra: Record<string, unknown> = {}) => ({ id, plane: "semantic", match, action, ...extra })
+
+  it("a hooks.json rule that speaks about the call keeps the question, whatever its action", async () => {
+    const release = await start(["shell", "webfetch"])
+    for (const [action, extra] of [["deny", {}], ["gate", { gate: { command: "true" } }], ["hold", {}], ["approve", {}], ["allow", {}], ["log", {}]] as const) {
+      hooks([rule(`r-${action}`, { tool: "shell", command: "ls*" }, action, extra)])
+      expect(await release(frame("shell", { command: "ls -la" })), action).toBe(false)
+    }
+  })
+
+  it("a general `*` rule keeps the question too", async () => {
+    const release = await start(["shell", "webfetch"])
+    hooks([rule("all", { tool: "*" }, "log")])
+    expect(await release(frame("shell", { command: "ls" }))).toBe(false)
+  })
+
+  it("a rule on another command, or on another tool, releases", async () => {
+    const release = await start(["shell", "webfetch"])
+    hooks([rule("other", { tool: "shell", command: "rm*" }, "deny"), rule("fetch", { tool: "webfetch" }, "deny")])
+    expect(await release(frame("shell", { command: "ls -la" }))).toBe(true)
+  })
+
+  it("no hooks.json releases; one that cannot be read holds; the file is read at each request", async () => {
+    const release = await start(["shell", "webfetch"])
+    expect(await release(frame("shell", { command: "ls" }))).toBe(true)
+    mkdirSync(join(tmp, ".agentproto"), { recursive: true })
+    writeFileSync(join(tmp, ".agentproto", "hooks.json"), "{ not json")
+    expect(await release(frame("shell", { command: "ls" }))).toBe(false)
+    hooks([rule("other", { tool: "shell", command: "rm*" }, "deny")])
+    expect(await release(frame("shell", { command: "ls" }))).toBe(true)
+    hooks([rule("now", { tool: "shell", command: "ls*" }, "deny")])
+    expect(await release(frame("shell", { command: "ls" }))).toBe(false)
+  })
+
+  it("a session folder that is not known holds", async () => {
+    await start(["shell", "webfetch"])
+    const reader = daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} })
+    const noFolder = releaseFor(installedCallGate()!, "acp_nl_x", "opencode", reader, () => ["shell"], () => undefined)
+    expect(await noFolder(frame("shell", { command: "ls" }))).toBe(false)
+    const empty = releaseFor(installedCallGate()!, "acp_nl_x", "opencode", reader, () => ["shell"], () => "")
+    expect(await empty(frame("shell", { command: "ls" }))).toBe(false)
+  })
+
+  it("`apply_patch` is the family of the `write` and `edit` lines, read from the same table", async () => {
+    const edit = await start(["edit"])
+    expect(await edit(frame("apply_patch", { patchText: "*** Begin Patch" }))).toBe(true)
+    calls.length = 0
+    const shellOnly = await start(["shell"])
+    expect(await shellOnly(frame("apply_patch", { patchText: "*** Begin Patch" }))).toBe(false)
+    hooks([rule("no-patch", { tool: "apply_patch" }, "deny")])
+    expect(await edit(frame("apply_patch", { patchText: "*** Begin Patch" }))).toBe(false)
   })
 
   it("a session not held gets no release", async () => {

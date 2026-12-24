@@ -343,6 +343,23 @@ export function loadHooksConfig(workspace: string): HookRule[] {
   }
 }
 
+/**
+ * `hooks.json` read for a decision that must NOT go around it (the release of a held question): `absent` when there is no file, `unreadable` when
+ * the file is there but cannot be read or is refused at load (the caller holds: it cannot tell what a rule would have said). Read at the call, never
+ * cached. `loadHooksConfig` itself is unchanged: it still reads an unreadable file as no rules.
+ */
+export type HooksForRelease = { state: "absent" } | { state: "unreadable" } | { state: "rules"; rules: HookRule[] }
+
+export function loadHooksForRelease(workspace: string): HooksForRelease {
+  const path = resolve(workspace, HOOKS_CONFIG_REL)
+  if (!existsSync(path)) return { state: "absent" }
+  try {
+    return { state: "rules", rules: parseHooksConfig(readFileSync(path, "utf8")) }
+  } catch {
+    return { state: "unreadable" }
+  }
+}
+
 export interface HookDecideInput {
   tool: string
   command?: string
@@ -443,6 +460,23 @@ export function decideRuleNamed(
     if (strict(alt) > strict(best)) best = alt
   }
   return best
+}
+
+/**
+ * Whether some explicit rule speaks about the call, whatever its action (`log` and `allow` included; a general `*` rule counts): read on the name
+ * the call is judged under and on the names it declares, like `decideRuleNamed`. Only `plane:"semantic"` rules are consulted, as everywhere at this seam.
+ */
+export function hookRuleSpeaks(
+  rules: readonly HookRule[],
+  input: HookDecideInput,
+  declaredTools: string | readonly (string | undefined)[] | undefined,
+): boolean {
+  const names = [input.tool, ...(typeof declaredTools === "string" ? [declaredTools] : declaredTools ?? [])]
+  for (const name of new Set(names)) {
+    if (name === undefined) continue
+    if (rules.some(rule => rule.plane === "semantic" && matchesRule(rule.match, { ...input, tool: name }))) return true
+  }
+  return false
 }
 
 /** Thin wrapper over `decideRule()` for callers that only need the decision
