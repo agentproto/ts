@@ -120,7 +120,15 @@ function prevAt(str: string, k: number): number {
  * no JavaScript `\s`, `trim` or `split(/\s/)` decides where a shell's word ends.
  */
 const BLANKS = /[ \t\n]+/
-const shellTrim = (s: string): string => s.replace(/^[ \t\n]+|[ \t\n]+$/g, "")
+const isBlank = (ch: string | undefined): boolean => ch === " " || ch === "\t" || ch === "\n"
+/** The text without the blanks at both ends, by two walks over the ends (a pattern on `[ \t\n]+$` would try each run of blanks again from each of its characters). */
+function shellTrim(s: string): string {
+  let a = 0
+  let b = s.length
+  while (a < b && isBlank(s[a])) a += 1
+  while (b > a && isBlank(s[b - 1])) b -= 1
+  return s.slice(a, b)
+}
 /** What may stand right before the `#` that starts a comment: a blank, a newline or a metacharacter (`( ) ; & | < >`). */
 const BEFORE_COMMENT = " \t\n();&|<>"
 /**

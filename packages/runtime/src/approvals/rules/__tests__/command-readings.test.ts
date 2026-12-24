@@ -1288,3 +1288,27 @@ describe("what a shell runs that is hidden by how a blank, a comment or a substi
     })
   })
 })
+
+describe("a line of 1 MiB is read in a time that grows with its length", () => {
+  const forms: Array<[string, (n: number) => string]> = [
+    ["spaces", n => `echo a${" ".repeat(n)}b`],
+    ["tabs", n => "a\t".repeat(n / 2)],
+    ["line continuations", n => `echo${"\\\n".repeat(n / 2)}#`],
+    ["backslashes", n => `echo ${"\\".repeat(n)}`],
+    ["nested ${ ", n => `: ${"${ ".repeat(n / 3)}`],
+    ["nested ${x ", n => `: ${"${x ".repeat(n / 4)}`],
+    ["case patterns", n => `case a in ${"(a) x;; ".repeat(n / 8)}esac`],
+    ["# after blanks", n => `echo${" ".repeat(n)}#x`],
+    ["many # after blanks", n => `echo ${" #".repeat(n / 2)}`],
+    ["a long a=(", n => `a=(${" b".repeat(n / 2)})`],
+    ["comments in a long a=(", n => `a=(${" #\n".repeat(n / 2)})`],
+    ["newlines", n => "echo\n".repeat(n / 5)],
+  ]
+  it.each(forms)("%s", { timeout: 60_000 }, (_name, make) => {
+    const line = make(1_000_000)
+    const t = Date.now()
+    commandReadings(line, [])
+    // A wide ceiling: this checks the growth (a quadratic read of 1 MiB takes minutes), not the speed of the machine.
+    expect(Date.now() - t).toBeLessThan(30_000)
+  })
+})
