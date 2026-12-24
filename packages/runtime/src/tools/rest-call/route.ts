@@ -15,13 +15,16 @@ import { READ_ONLY_NATIVE_TOOLS } from "../../permissions/default-action-declara
 import type { AppRegistry } from "../../apps/registry.js"
 import { NATIVE_TOOL_DECLARATIONS } from "../native-exposure/declarations.js"
 import { planExposedTools } from "../exposed-tools-policy.js"
+import { SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { decideToolsCaller, type ToolsCaller, type ToolsCallerInput } from "./caller.js"
 import { answerOf, type McpToolResult, type ToolsAnswer } from "./outcome.js"
 import { unknownFields } from "./strict-input.js"
 
 export const TOOLS_PATH = "/tools"
 
-export interface ToolsRouteDeps extends ToolsCallerInput {
+export interface ToolsRouteDeps extends Omit<ToolsCallerInput, "tokenPresented"> {
+  /** Counts a refusal this route issues on the caller's identity (`GET /identity`), as the `/mcp` gate counts its own. */
+  identityRefused?: (kind: Extract<ToolsCaller, { ok: false }>["kind"]) => void
   /** A device, widget or link credential rides the request: none of them may call a tool. */
   foreignCredential: string | undefined
   /** The `/mcp` factory, with the resolved caller and deferred loading off. */
@@ -129,8 +132,10 @@ export async function serveTools(req: IncomingMessage, res: ServerResponse, path
     send(res, 403, { error: "tools_forbidden_credential", message: `a ${deps.foreignCredential} credential cannot use /tools` })
     return
   }
-  const caller = decideToolsCaller(deps)
+  const rawToken = req.headers[SESSION_TOKEN_HEADER]
+  const caller = decideToolsCaller({ ...deps, tokenPresented: Boolean((Array.isArray(rawToken) ? rawToken[0] : rawToken)?.trim()) })
   if (!caller.ok) {
+    deps.identityRefused?.(caller.kind)
     send(res, 403, { error: caller.code, message: caller.message })
     return
   }

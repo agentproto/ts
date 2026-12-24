@@ -1470,14 +1470,13 @@ export async function startHttpServer(
   // console.error on purpose: stderr is the daemon.log file (see above).
   const attestationLog = createAttestationLogGate(line => console.error(line))
 
-  /** `GET /tools`, `POST /tools/<name>`: the `/mcp` tools over REST (tools/rest-call/route.ts). The origin rule is `/mcp`'s. */
+  /** `GET /tools`, `POST /tools/<name>`: the `/mcp` tools over REST (tools/rest-call/route.ts). The origin and identity gates are `/mcp`'s. */
   async function handleTools(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
-    if (!authorizeMcp(req, res)) return
-    const raw = req.headers[SESSION_TOKEN_HEADER]
+    if (!authorizeMcp(req, res) || (await enforceCallerIdentity(req, res, TOOLS_PATH))) return
     await serveTools(req, res, path, {
       claim: resolveCallerSessionId(req),
-      tokenPresented: Boolean((Array.isArray(raw) ? raw[0] : raw)?.trim()),
       credentialSession: credentialSessionOf(req),
+      identityRefused: kind => { identityRefused[kind]++; identityDirty = true },
       claimClass: claimOnlyClassOf,
       foreignCredential: extractDeviceToken(req) ? "device" : requestEmbedToken(req) ? "widget" : presentsAppLinkSession(req, opts.appLinkKeyPath) ? "link" : undefined,
       buildServer: c => opts.mcpServerFactory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, requestHttpBaseUrl(req), appCallTokenOf(req), c.bareClaim),

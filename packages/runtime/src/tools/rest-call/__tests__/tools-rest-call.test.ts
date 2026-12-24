@@ -20,6 +20,7 @@ import type { GatewayHandle } from "../../../index.js"
 import type { AgentSessionLike } from "../../../sessions/sessions.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../../../sessions/credentials.js"
 import { answerOf, valueOf } from "../outcome.js"
+import { unknownFields } from "../strict-input.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -263,6 +264,33 @@ describe("who may call, row by row", () => {
     expect((await withMcp(async c => (await c.listTools()).tools.map(t => t.name), `?deferred=0&callerSessionId=${id}`))).toContain("crm_leads_upsert")
   })
 
+  it("a claimed session whose harness receives no token gets no grant from its manifest: create_tool is refused as for no caller", async () => {
+    const agentDir = join(workspace, ".agents", "builder")
+    await mkdir(agentDir, { recursive: true })
+    await writeFile(join(agentDir, "AGENT.md"), "---\nschema: agent/v1\nid: builder\ndescription: test agent\nmodel: claude-sonnet-5\nactions:\n  granted:\n    - create_tool\n---\n\nBody.\n", "utf8")
+    const id = spawnCaller({ meta: { agentId: "builder" } })
+    const args = (tool: string) => ({ id: tool, description: "A tool.", driver: { kind: "cli", bin: process.execPath, argv: ["-e", "1"] } })
+    const bare = await rest("POST", "/tools/create_tool", { body: args("bare.claim"), query: `?callerSessionId=${id}` })
+    expect(bare.status, JSON.stringify(bare.json)).toBe(500)
+    expect(bare.json.message).toMatch(/no authenticated caller identity/)
+    // The same claim over /mcp keeps the manifest's grant: only /tools withholds it.
+    const viaMcp = await mcpCall("create_tool", args("mcp.claim"), `?deferred=0&callerSessionId=${id}`)
+    expect(viaMcp.isError, JSON.stringify(viaMcp.content)).not.toBe(true)
+  })
+
+  it("counts /tools in GET /identity, its own refusals included", async () => {
+    const delivered = spawnCaller({ adapterSlug: "claude-code" })
+    mintSessionToken(delivered)
+    expect((await rest("GET", "/tools", { query: `?callerSessionId=${delivered}` })).status).toBe(403)
+    expect((await rest("GET", "/tools")).status).toBe(200)
+    await vi.waitFor(async () => {
+      const id = (await (await fetch(`${gateway.url}/identity`)).json()) as Record<string, any>
+      expect(id.byRoute?.["/tools"]).toMatchObject({ claim_only: 1, anonymous: 1 })
+      expect(id.refused?.claim_only).toBe(1)
+      expect(id.claimOnlyByClass?.delivered).toBe(1)
+    }, { timeout: 3_000 })
+  })
+
   it("a local call without identity does as /mcp does: daemon tools and app reads, no app write", async () => {
     await installCrm()
     await setMode("read")
@@ -294,6 +322,18 @@ describe("who may call, row by row", () => {
     expect(out.body).toMatchObject({ error: "approval_required", request: { kind: "created_tool_call" } })
   })
 
+  it("reads an isolated app and a structured errorCode as a refusal, and a prose error as a message, not a code", () => {
+    const isolated = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_isolated", message: "open it there" }) }] })
+    expect(isolated).toEqual({ status: 403, body: { error: "app_isolated", message: "open it there" } })
+    const structured = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the app is isolated", errorCode: "app_isolated" }) }] })
+    expect(structured.status).toBe(403)
+    expect(structured.body).toMatchObject({ error: "app_isolated", message: "the app is isolated" })
+    const prose = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_call is not enabled: no resolver" }) }] })
+    expect(prose).toEqual({ status: 500, body: { error: "tool_failed", message: "app_call is not enabled: no resolver" } })
+    const coded = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the workflow is not declared", errorCode: "not-declared" }) }] })
+    expect(coded).toEqual({ status: 500, body: { error: "not-declared", message: "the workflow is not declared" } })
+  })
+
   it("answers 400 for a tool name that is not valid percent-encoding", async () => {
     const out = await rest("POST", "/tools/%E0%A4%A", { body: {} })
     expect(out.status).toBe(400)
@@ -318,5 +358,19 @@ describe("who may call, row by row", () => {
     expect(post.status).toBe(403)
     const mcp = await fetch(`${gateway.url}/mcp`, { method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json" }, body: "{}" })
     expect(mcp.status).toBe(403)
+  })
+})
+
+describe("unknown fields", () => {
+  const schema = { type: "object", properties: { a: { type: "string" }, nested: { type: "object", properties: { b: { type: "string" } } }, closed: { type: "object", properties: {}, additionalProperties: false } } }
+  it("reports an unknown top-level key, and a nested one only where the object is closed", () => {
+    expect(unknownFields(schema, { a: "x", z: 1 })).toEqual(["z"])
+    expect(unknownFields({ ...schema, additionalProperties: false }, { z: 1 })).toEqual(["z"])
+    expect(unknownFields(schema, { nested: { c: 1 }, closed: { d: 1 } })).toEqual(["closed.d"])
+  })
+  it("takes any key in an object its schema opens, at the top level too", () => {
+    expect(unknownFields({ ...schema, additionalProperties: true }, { a: "x", z: 1 })).toEqual([])
+    expect(unknownFields({ ...schema, additionalProperties: { type: "number" } }, { z: 1 })).toEqual([])
+    expect(unknownFields({ ...schema, additionalProperties: true }, { closed: { d: 1 } })).toEqual(["closed.d"])
   })
 })
