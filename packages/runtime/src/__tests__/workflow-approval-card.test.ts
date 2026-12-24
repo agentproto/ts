@@ -517,3 +517,41 @@ describe("what the author names cannot reach the daemon-written lines", () => {
     expect(sections(r).find(s => s.title === "From the workflow: Note")?.text).toContain("[redacted]")
   })
 })
+
+describe("a template around a long value is cut once, with the value's true length", () => {
+  const templated = async (template: string, note: string) => {
+    const b = boot(wf("card-wf", `      signoff:\n        args:\n          note: "{{input.note}}"\n        fields:\n          note: { label: "Note", template: ${JSON.stringify(template)} }\n`, `${STEP("review")}${STEP("signoff")}`))
+    await atSignoff(b, { ...INPUT, note })
+    const r = b.requestOf("signoff")!
+    b.engine.dispose()
+    return { text: sections(r).find(s => s.title === "From the workflow: Note")?.text ?? "", all: textOf(r) }
+  }
+  it("a 100-character template and a 5000-character value: one cut, naming 5000", async () => {
+    const tpl = `${"t".repeat(96)}{value}`
+    const { text } = await templated(tpl, "v".repeat(5000))
+    expect(text).toMatch(/\.\.\. \(5000 chars\)$/)
+    expect(text.length).toBeLessThanOrEqual(500)
+    expect(text.startsWith("t".repeat(96))).toBe(true)
+  })
+  it("a template with two {value} shares the room: both name 5000 and the whole stays within the limit", async () => {
+    const { text } = await templated("A {value} and B {value}", "v".repeat(5000))
+    expect(text.match(/\(5000 chars\)/g)).toHaveLength(2)
+    expect(text.length).toBeLessThanOrEqual(500)
+  })
+  it("a template longer than the limit is cut and says so, and the value still names its length", async () => {
+    const { text } = await templated(`${"t".repeat(300)} {value}`, "v".repeat(5000))
+    expect(text).toContain("(template cut, 308 characters)")
+    expect(text).toMatch(/\(5000 chars\)$/)
+    expect(text.length).toBeLessThanOrEqual(500)
+  })
+  it("a token shape split between the template and a long value is hidden in the final text", async () => {
+    const token = "abcdef0123456789abcdef"
+    const { text, all } = await templated("Bearer {value}", token + "z".repeat(4000))
+    expect(all).not.toContain(token)
+    expect(text).toContain("[redacted]")
+    expect(text.length).toBeLessThanOrEqual(500)
+  })
+  it("a short value in a short template is shown whole, as before", async () => {
+    expect((await templated("Note: {value}", "all good")).text).toBe("Note: all good")
+  })
+})

@@ -472,7 +472,7 @@ metadata:
   `sk-...`, a JWT, `token=...`, a private key block) is hidden wherever it sits in a value, a label, the title or the
   effect, in the card and in the preview. (The step's own `prompt` is shown as written: this is stricter than it.)
 - Nothing is cut or left out in silence. A value longer than the card holds is cut and says its true length
-  (`... (250001 chars)`); a title or effect that is cut says `(cut, N characters)`; a reference that does not resolve (in a `$` reference, a `{{x}}` tag or a `{{#x}}` section; an inverted `{{^x}}` section is how an author handles an absent value on purpose) is
+  (`... (250001 chars)`), also inside a field's `template` (the template is bounded, the value gets the room left and the filled text is cut once; a template that is itself too long says `(template cut, N characters)`); a title or effect that is cut says `(cut, N characters)`; a reference that does not resolve (in a `$` reference, a `{{x}}` tag or a `{{#x}}` section; an inverted `{{^x}}` section is how an author handles an absent value on purpose) is
   shown as "value not available"; values the runtime does not hand over (it keeps the first twenty) are counted on a
   "Values not shown" line, and the card's own "Cut" line counts the lines it has no room for.
 - Only the workflow's own declaration counts, by own key: a sub-workflow's steps use the child's declaration, and

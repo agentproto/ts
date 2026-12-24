@@ -17,7 +17,7 @@
 
 import { createHmac, randomBytes } from "node:crypto"
 import type { ApprovalCardInput } from "@agentproto/workflow-runtime"
-import { REDACTED } from "../masked-preview.js"
+import { PREVIEW_MAX_STRING, REDACTED } from "../masked-preview.js"
 import { argumentTitle, humanizeKey, readToolCardDecl, TOOL_CARD_METADATA_KEY, type ToolCardField } from "../readable-card.js"
 
 /** Said next to a declared field whose reference did not resolve: the person must know what they are not seeing. */
@@ -67,11 +67,34 @@ function canon(v: unknown): string {
   return `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`
 }
 
-/** What is shown of a value: secret-shaped spans hidden, a long one cut with its TRUE length. */
-function shown(value: string): string {
+/** What is shown of a value: secret-shaped spans hidden, a long one cut to `room` characters with its TRUE length. */
+function shown(value: string, room = SHOWN_CHARS): string {
   const masked = maskSecrets(value.slice(0, SCAN_CHARS))
-  if (value.length <= SHOWN_CHARS) return value.length <= SCAN_CHARS ? masked : maskSecrets(value)
-  return `${masked.slice(0, SHOWN_CHARS - 20)}... (${value.length} chars)`
+  if (value.length <= room) return value.length <= SCAN_CHARS ? masked : maskSecrets(value)
+  const mark = `... (${value.length} chars)`
+  return `${masked.slice(0, Math.max(0, room - mark.length))}${mark}`
+}
+
+const PLACE = /\{(count|items|value)\}/g
+/** The longest template text shown; a longer one is cut and says so. */
+const TEMPLATE_MAX = 120
+
+/**
+ * The text of a templated value, cut ONCE, so the card's own limit never cuts it again and the length it names is the value's:
+ * the template is bounded, the room for the value is what is left after its fixed text (shared by every `{value}` / `{items}`),
+ * the value is cut to that room with its true length, then the filled text is masked as a whole.
+ */
+function filled(template: string, value: string): string {
+  const cut = template.length > TEMPLATE_MAX ? `${template.slice(0, TEMPLATE_MAX)}... (template cut, ${template.length} characters): {value}` : template
+  let places = 0
+  const fixed = cut.replace(PLACE, (_m, k: string) => { if (k !== "count") places += 1; return k === "count" ? "1" : "" }).length
+  const room = places === 0 ? 0 : Math.floor((PREVIEW_MAX_STRING - fixed) / places)
+  const text = places === 0 ? "" : shown(value, Math.min(SHOWN_CHARS, room))
+  const out = cut.replace(PLACE, (_m, k: string) => (k === "count" ? "1" : text))
+  // A template that leaves no room for the value (or says nothing of it) is dropped: the value alone, and the card says so.
+  if (places === 0) return maskSecrets(out)
+  if (room < 24 || out.length > PREVIEW_MAX_STRING) return `${shown(value, PREVIEW_MAX_STRING - 40)} (template not used)`
+  return maskSecrets(out)
 }
 
 /** The author's own sentence: hidden spans, and a cut says it was cut and how long it was. */
@@ -120,8 +143,7 @@ export function declaredCard(card: ApprovalCardInput | undefined): DeclaredCard 
       field.absent = VALUE_NOT_AVAILABLE // never omitted in silence: the field is there and says it has no value
     } else {
       // The template is filled here, and the final text is what gets masked: a token shape split between the template and the value is caught too.
-      const text = shown(a.value)
-      args[key(n)] = written.template !== undefined && text !== "" ? maskSecrets(written.template.replace(/\{(count|items|value)\}/g, (_m, k: string) => (k === "count" ? "1" : text))) : text
+      args[key(n)] = written.template !== undefined && a.value !== "" ? filled(written.template, a.value) : shown(a.value)
     }
     fields[key(n)] = field
   }
