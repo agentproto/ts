@@ -395,3 +395,48 @@ describe("the token header on /mcp", () => {
     expect(await withHeader({ [APP_CALL_TOKEN_HEADER]: token })).toEqual(await withHeader({}))
   })
 })
+
+describe("a token with sessions behind its run but no session of its own", () => {
+  const args = { appId: PROVIDER, workflow: "do-it" }
+  const noSession = (launchers: Array<Record<string, unknown>>) => mintCallToken({ appId: CONSUMER, toolId: "send", sessionProved: false, launchers: launchers as never }).token
+  it("judges them for app_call and carries them with the run, as it does with a session", async () => {
+    setConfig({ inheritDeny: "on" })
+    const copy = deny("app_call")
+    const refused = await callApp("mcp tool", noSession([{ sessionId: "sess_gone", proved: true, denyGrants: [copy] }]), args)
+    expect(refused.isError).toBe(true)
+    expect(JSON.parse(refused.text).errorCode).toBe("session-refused")
+    const inherited = await callApp("mcp tool", noSession([{ sessionId: "sess_gone", proved: true, inheritedDenyGrants: [copy] }]), args)
+    expect(inherited.isError).toBe(true)
+    expect(seen).toHaveLength(0)
+    const live = sessionFor("own")
+    expect((await callApp("mcp tool", noSession([{ sessionId: live, proved: true }]), args)).isError).toBe(true)
+    const ok = await callApp("mcp tool", noSession([{ sessionId: "sess_gone", proved: true, denyGrants: [deny("something_else")] }, { sessionId: "sess_two", proved: false }]), args)
+    expect(ok.isError, ok.text).toBe(false)
+    expect((seen[0]!.launchers as Array<{ sessionId: string; denyGrants?: unknown[] }>).map(l => l.sessionId)).toEqual(["sess_gone", "sess_two"])
+    expect((seen[0]!.launchers as Array<{ denyGrants?: unknown[] }>)[0]!.denyGrants).toHaveLength(1)
+  })
+  it("a token with nobody behind it and no run around the call runs it with no sessions behind it", async () => {
+    const res = await callApp("mcp tool", noSession([]), args)
+    expect(res.isError, res.text).toBe(false)
+    expect(seen[0]!.launchers).toBeUndefined()
+  })
+})
+
+describe("a call made from a step of a run, with no token", () => {
+  const args = { appId: PROVIDER, workflow: "do-it" }
+  const ctx = [{ sessionId: "sess_ctx", proved: true, denyGrants: [deny("something_else")] }]
+  it("by the app that owns the workflow: the sessions of the run follow it into the run it starts", async () => {
+    const res = await withRunLaunchers(ctx, () => withRunApp(CONSUMER, () => callApp("mcp tool", undefined, args)))
+    expect(res.isError, res.text).toBe(false)
+    expect((seen[0]!.launchers as Array<{ sessionId: string }>).map(l => l.sessionId)).toEqual(["sess_ctx"])
+    expect(seen[0]!.args.callerApp).toEqual({ appId: CONSUMER, proved: true })
+  })
+  it("by a declaration: the same", async () => {
+    setConfig({ appCallDeclared: "report" })
+    const res = await withRunLaunchers(ctx, () => callApp("mcp tool", undefined, { ...args, callerAppId: CONSUMER }))
+    expect(res.isError, res.text).toBe(false)
+    expect((seen[0]!.launchers as Array<{ sessionId: string }>).map(l => l.sessionId)).toEqual(["sess_ctx"])
+    expect(seen[0]!.args.callerApp).toEqual({ appId: CONSUMER, proved: false })
+  })
+})
+

@@ -132,12 +132,14 @@ export async function resolveAppToolsForWorkflow(
         let started = false
         try {
           if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
+          // What each session is refused now, a gone one's copy included: the token keeps it. Read before the last look at the sessions below.
+          const behindNow = declaresToken ? (await launchersNow(launchers, approvalDeps.sessions)).launchers : []
           const granted = installed && await resolveToolBindings(installed, tool.id)
           // A call token goes only to a tool whose driver asks for it by name, and only for a run a session started; it dies with the call.
           const sid = sessionOf(callFor)
           // No token for a launcher that is gone or that retired while the approval was awaited: a token without a live session would read as the operator's.
           const call = launchers.length > 0 && declaresToken && callFor !== undefined && sid !== undefined && !revokedSince(callFor.sessionId, mark)
-            ? mintCallToken({ appId, toolId: tool.id, sessionProved: callFor?.proved === true, timeoutMs: tool.timeoutMs, ...(sid !== undefined ? { sessionId: sid } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(appManifestOf(installed) ? { declared: appManifestOf(installed)! } : {}), launchers })
+            ? mintCallToken({ appId, toolId: tool.id, sessionProved: callFor?.proved === true, timeoutMs: tool.timeoutMs, ...(sid !== undefined ? { sessionId: sid } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(appManifestOf(installed) ? { declared: appManifestOf(installed)! } : {}), launchers: behindNow })
             : undefined
           if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")
           const hostEnv = {
