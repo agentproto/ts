@@ -90,6 +90,8 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     try {
       const now = engine.get(link.requestId)
       if (now?.status === "pending") await engine.cancel(link.requestId, { operator: true }, { operatorOverride: true, reason })
+      // A yes the run never took is not an approval anyone used: it is marked, so nothing can consume it later.
+      else if (now?.status === "approved") engine.recordApplied(link.requestId, "not_applied", reason)
     } catch (err) {
       log(`[workflow-request] ${link.requestId} could not be closed (${err instanceof Error ? err.message : String(err)})`)
     }
@@ -184,12 +186,13 @@ export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngi
     return real
   }
   const sweep = (): Promise<number> => (swept ??= get().sweepLeftovers())
-  const boot = (tries: number): void => {
+  // The engine may be composed late (the composition root awaits other things first): try again, a little later each time, until it exists.
+  const boot = (delayMs: number): void => {
     try { void sweep().catch(() => undefined) } catch {
-      if (tries > 0) setTimeout(() => boot(tries - 1), 25).unref()
+      setTimeout(() => boot(Math.min(delayMs * 2, 5_000)), delayMs).unref()
     }
   }
-  boot(200)
+  boot(25)
   const say = log ?? ((line: string) => console.warn(line))
   const hurt = (what: string, err: unknown): void => say(`[workflow-request] ${what} (${err instanceof Error ? err.message : String(err)})`)
   // Never throws: without an engine the step stays parked and is answered through the tool.

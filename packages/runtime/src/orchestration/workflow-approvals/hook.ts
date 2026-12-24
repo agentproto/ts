@@ -59,7 +59,7 @@ export function syncAwaiting(state: { run: WorkflowRun; pendingApprovals?: Map<s
 
 export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest) => Promise<boolean | ApprovalDecision> {
   const { state, signal, sessionEvents, persist, ledgerAppend, requests, requester } = deps
-  return req =>
+  return (req: ApprovalRequest) =>
     new Promise<boolean | ApprovalDecision>(resolve => {
       const approvalId = `wfappr_${randomUUID()}`
       const requestedAt = new Date().toISOString()
@@ -102,7 +102,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         })
         resolve(decision)
       }
-      pending.set(approvalId, { approvalId, stepId: req.stepId, prompt: req.prompt, since: requestedAt, resolve: d => finish(d) })
+      pending.set(approvalId, { approvalId, stepId: req.stepId, prompt: req.prompt, since: requestedAt, resolve: (d: ApprovalDecision) => finish(d) })
       syncAwaiting(state)
       persist?.()
       sessionEvents.emit({

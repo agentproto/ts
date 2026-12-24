@@ -86,8 +86,8 @@ const APP_ID = "@test/approval-app"
 let tmpDir: string
 afterEach(() => { if (tmpDir) rmSync(tmpDir, { recursive: true, force: true }) })
 
-const approvalStep = (id: string) => ({
-  kind: "approval" as const, id, prompt: () => `Approve ${id}?`, approvers: [] as string[],
+const approvalStep = (id: string, timeoutMs?: number) => ({
+  kind: "approval" as const, id, prompt: () => `Approve ${id}?`, approvers: [] as string[], ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   onApprove: [], onReject: [],
 })
 
@@ -379,5 +379,38 @@ describe("a daemon restart", () => {
     const l = await ledgered(first.ledger)
     expect(l).toHaveLength(1)
     engine2.dispose()
+  })
+})
+
+describe("how a request ends", () => {
+  it("an approval given but not yet handed to the run is marked not_applied when the step is answered elsewhere", async () => {
+    // The request's wait never returns, so the run has not taken the yes when the tool answers.
+    const { runner, path, requested, engine } = setup(single, e => createWorkflowRequests({ engine: { ...e, wait: () => new Promise(() => undefined) } }))
+    const started = await runner.startFromFile({ path })
+    await until(() => cardOf(engine) !== undefined, "the request")
+    const card = cardOf(engine)!
+    await engine.decideByChannel(card.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    expect(runner.resolveApproval(started.runId, { approvalId: requested()[0]!.approvalId, approved: false, who: "ann" })).toEqual({ ok: true })
+    await until(() => engine.get(card.id)?.applied === "not_applied", "marked not applied")
+    expect(engine.get(card.id)).toMatchObject({ status: "approved", appliedReason: "answered_elsewhere" })
+  })
+
+  it("the step's own timeout closes its request with the reason timeout", async () => {
+    const { runner, path, engine } = setup(handle => ({ id: handle.id, steps: [approvalStep("signoff", 60)] }), true)
+    const started = await runner.startFromFile({ path })
+    await until(() => cardOf(engine) !== undefined, "the request")
+    const card = cardOf(engine)!
+    await until(() => engine.get(card.id)?.status === "cancelled", "the request closed")
+    expect(engine.get(card.id)).toMatchObject({ cancelReason: "timeout" })
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+  })
+
+  it("a run cancelled with two parallel steps parked closes both requests", async () => {
+    const { runner, path, engine } = setup(compileParallel, true)
+    const started = await runner.startFromFile({ path })
+    await until(() => engine.list().filter(r => r.kind === "workflow-step").length === 2, "two requests")
+    await runner.cancel(started.runId)
+    await until(() => engine.list().filter(r => r.kind === "workflow-step").every(r => r.status === "cancelled"), "both closed")
+    expect(engine.list().filter(r => r.kind === "workflow-step").map(r => r.cancelReason)).toEqual(["run_ended", "run_ended"])
   })
 })

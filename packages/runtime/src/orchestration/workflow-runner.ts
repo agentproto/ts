@@ -2675,7 +2675,7 @@ export function createWorkflowRunner(opts: {
         stepId: aa.stepId,
         prompt: aa.prompt,
         since: aa.since,
-        resolve: decision => settle(decision, false),
+        resolve: (decision: ApprovalDecision) => settle(decision, false),
         expire: () => settle({ approved: false, who: "timeout", note: "approval expired" }, true),
       }]])
     }
