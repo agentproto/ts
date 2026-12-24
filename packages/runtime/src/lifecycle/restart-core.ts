@@ -1639,7 +1639,7 @@ async function restartAgentSessionOnce(
     const unstageSpawningCaller = stageSpawningCaller(restartedSessionId, {
       meta: restartMeta,
       ...(prev.exposedToolOptIn ? { exposedToolOptIn: prev.exposedToolOptIn } : {}),
-      ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}),
+      ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}), ...(prev.inheritedToolDenyGrants ? { inheritedToolDenyGrants: prev.inheritedToolDenyGrants } : {}), ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
     })
     const agentSession = await resolved.startSession({
       cwd,
@@ -1805,7 +1805,7 @@ async function restartAgentSessionOnce(
       // them (session-continue-fresh.ts). Dropping them here is what left a
       // restarted session a bare top-level root with no source trace.
       ...(prev.origin ? { origin: prev.origin } : {}),
-      ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}),
+      ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
       ...(prev.depth !== undefined ? { depth: prev.depth } : {}),
       // A detached predecessor stays detached across the restart — otherwise the
       // respawn would re-run the attach policy and attach a session the caller
@@ -2666,7 +2666,7 @@ async function restartAgentSessionOnce(
       ...(accessSlot ? { accessSlot } : {}),
       ...(effMode ? { mode: effMode } : {}),
       ...(prev.origin ? { origin: prev.origin } : {}),
-      ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}),
+      ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
       ...(prev.depth !== undefined ? { depth: prev.depth } : {}),
       ...(prev.detached ? { detached: true } : {}),
       ...(prev.keepAlive ? { keepAlive: true } : {}),

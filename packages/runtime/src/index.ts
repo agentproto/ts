@@ -111,7 +111,7 @@ import { registerCredentialDiscoveryTools } from "./accounts/credential-discover
 import { registerWebSearchTools } from "./tools/web-search-tools.js"
 import { registerMcpApps } from "./mcp/apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
-import { makeBuiltinPanelApps } from "./apps/builtin-apps.js"
+import { makeBuiltinPanelApps } from "./apps/builtin-apps.js"; import { importedExposedNames } from "./apps/reachable-names.js"
 import { SESSION_CHAT_APP_ID, resolveInstalledAppId } from "@agentproto/apps"
 export { RENAMED_APPS, canonicalAppId, appIdAliases, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { deriveWsBaseUrl, resolvePublicAppOrigins } from "./public-origins.js"
@@ -382,7 +382,7 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"
+import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -3731,13 +3731,12 @@ export async function createGateway(
   // the `model_roles` tool serves (active workspace + daemon config + defaults).
   const resolveModelRoleId = async (role: string): Promise<string | undefined> =>
     (await modelRoles({ roles: [role] })).roles[0]?.model
-  const dispatchToolBox: { fn?: (name: string, inputs: Record<string, unknown>) => Promise<unknown> } = {}
+  const dispatchToolBox: { fn?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>; hint?: (name: string) => Promise<boolean | undefined> } = {}
   const dispatchTool = async (name: string, inputs: Record<string, unknown>): Promise<unknown> => {
-    if (!dispatchToolBox.fn) {
-      throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
-    }
+    if (!dispatchToolBox.fn) throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
     return dispatchToolBox.fn(name, inputs)
   }
+  const dispatchToolHint = (name: string): Promise<boolean | undefined> => dispatchToolBox.hint?.(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
 
   // AIP-41 event routines: the registrar resolves them, the wiring converts
   // each one to a reaction binding and swaps the runner's live set on every
@@ -4351,7 +4350,7 @@ export async function createGateway(
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
@@ -4847,7 +4846,7 @@ export async function createGateway(
     // lists these tools once, during that start.
     const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer), callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
+    const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate, inheritedFor(sessions, callerSessionId)) : rawServer), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,
@@ -5393,9 +5392,9 @@ export async function createGateway(
         // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
         void routineRegistrar.reconcile().catch(() => {})
       },
-      dispatchTool,
+      dispatchTool, dispatchToolHint,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
-      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}), ...(callerSessionId ? { callerDenyGrantsNow: () => callerRefusalsNow(sessions.get(callerSessionId)?.toolDenyGrants ?? callerDenyGrants, sessions, callerSessionId) } : {}), // read at each call
       daemonWorkspace: workspace,
       appReadGrants,
       daemonMcpUrl,
@@ -5780,22 +5779,21 @@ export async function createGateway(
   invalidateInternalToolServerBox.fn = () => {
     internalToolServerPromise = undefined
   }
-  dispatchToolBox.fn = async (name, inputs) => {
+  // `_registeredTools` is undeclared on `McpServer`'s public type: reached into here to CALL a handler in-process (no transport) and to read the `readOnlyHint` a tool was registered with.
+  const registeredTools = async (): Promise<Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> | undefined> => {
     if (!internalToolServerPromise) internalToolServerPromise = import("./orchestration/run-launchers-context.js").then(m => m.outsideRunLaunchers(() => mcpServerFactory())) // built out of any run's context: it lives longer than the first step that asks
     const internalServer = await internalToolServerPromise
-    // `_registeredTools` is undeclared on `McpServer`'s public type — same
-    // reach-in `tools/__tests__/tool-subset.test.ts` already uses to read tool
-    // names back out; here it's used to CALL a handler in-process,
-    // bypassing the wire entirely (no transport, no client).
-    const internal = internalServer as unknown as {
-      _registeredTools?: Record<string, { handler: (args: unknown, extra: unknown) => unknown }>
-    }
-    const tool = internal._registeredTools?.[name]
+    return (internalServer as unknown as { _registeredTools?: Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> })._registeredTools
+  }
+  dispatchToolBox.fn = async (name, inputs) => {
+    const tool = (await registeredTools())?.[name]
     if (!tool) {
       throw new Error(`routine/cron tool dispatch: unknown daemon tool "${name}"`)
     }
     return tool.handler(inputs, {})
   }
+  // The `readOnlyHint` a daemon tool was registered with: what `withToolDenyGate` reads at registration, for a call that does not go through `/mcp`.
+  dispatchToolBox.hint = async name => (await registeredTools())?.[name]?.annotations?.readOnlyHint
   listToolIdsBox.fn = async () => {
     if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
     const internalServer = await internalToolServerPromise
@@ -6152,7 +6150,7 @@ export async function createGateway(
         if (await resolveSkillsExtension()) {
           const caller = callerSessionId ? sessions.get(callerSessionId) : undefined
           registerServedSkills(server, {
-            caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn, denyGrants: caller?.toolDenyGrants },
+            caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn, denyGrants: await denyGrantsWithInherited(caller?.toolDenyGrants, sessions, callerSessionId) },
           })
         }
         // Modern era only: `events/list` names `push` while `events/stream` is served (the legacy era never lists it).
@@ -6231,7 +6229,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
+    appToolCallDeps: { dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
     sessionScreencast, browserTabHistory: browserTabs.history,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

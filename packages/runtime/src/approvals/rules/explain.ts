@@ -9,9 +9,45 @@ import type { AgentIdentity, PolicyCall, PolicyResolution, RulesInput } from "./
 
 export interface IdentityRowWithParent extends IdentityRow {
   parentSessionId?: string | undefined
+  /** The session the daemon attested started this one, kept apart from the lineage hint. */
+  launchedBySessionId?: string | undefined
 }
 
 export const MAX_LAUNCHER_DEPTH = 16
+
+/**
+ * The ids of a session's launchers, nearest first, with whether the chain was cut short (too deep, or a cycle).
+ * A session has up to two: its `parentSessionId` (lineage, which a detached or re-attached spawn can lose) and the
+ * `launchedBySessionId` the daemon attested at spawn. The walk takes both, parent first, each id once, breadth first, so the
+ * order is stable. The one walk both the rules and the inherited tool refusals use, so they cannot disagree on who a
+ * session's launchers are. A link can only be added to the chain, and the rules take the strictest link, so it only tightens.
+ */
+export function launcherIdsOf(
+  sessionId: string,
+  get: (id: string) => { parentSessionId?: string | undefined; launchedBySessionId?: string | undefined } | undefined,
+  maxDepth: number = MAX_LAUNCHER_DEPTH,
+): { ids: string[]; cut: boolean } {
+  const ids: string[] = []
+  // Each launcher knows the path that led to it: a link back to anything on that path is a cycle, an id met by a second route (a diamond) is not.
+  const paths = new Map<string, Set<string>>([[sessionId, new Set([sessionId])]])
+  const queue: string[] = [sessionId]
+  let cut = false
+  for (let at = 0; at < queue.length; at++) {
+    const here = queue[at]!
+    const path = paths.get(here)!
+    const row = get(here)
+    for (const next of [row?.parentSessionId, row?.launchedBySessionId]) {
+      if (next === undefined) continue
+      if (path.has(next)) { cut = true; continue }
+      if (paths.has(next)) continue
+      if (ids.length >= maxDepth) return { ids, cut: true }
+      paths.set(next, new Set([...path, next]))
+      ids.push(next)
+      queue.push(next)
+    }
+  }
+  return { ids, cut }
+}
 
 /** The attested agent of a session and its launchers, nearest first. Labels and declared names are never read. */
 export function agentChainOf(
@@ -24,22 +60,11 @@ export function agentChainOf(
     return who.identified ? { operator: who.operator, ...(who.proved ? {} : { unproved: true as const }) } : {}
   }
   if (sessionId === undefined) return { agent: {}, launchers: [] }
-  const row = get(sessionId)
-  const launchers: AgentIdentity[] = []
-  const seen = new Set<string>([sessionId])
-  let parent = row?.parentSessionId
-  while (parent !== undefined) {
-    // A chain cut short (too deep, or a cycle) may hide a stricter launcher: count it as an unidentified one.
-    if (seen.has(parent) || launchers.length >= maxDepth) {
-      launchers.push({})
-      break
-    }
-    seen.add(parent)
-    const parentRow = get(parent)
-    launchers.push(identityOf(parent, parentRow))
-    parent = parentRow?.parentSessionId
-  }
-  return { agent: identityOf(sessionId, row), launchers }
+  // A chain cut short may hide a stricter launcher: count it as an unidentified one.
+  const chain = launcherIdsOf(sessionId, get, maxDepth)
+  const launchers = chain.ids.map(id => identityOf(id, get(id)))
+  if (chain.cut) launchers.push({})
+  return { agent: identityOf(sessionId, get(sessionId)), launchers }
 }
 
 /** The explanation of one resolution, as `permissions_explain` returns it. */

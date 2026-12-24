@@ -9,17 +9,21 @@
 
 import type { Grant } from "@agentproto/policy"
 import { installedActionGate } from "../permissions/action-gate.js"
-import { gateDaemonCall, toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { exposedNamesOf } from "./reachable-names.js"
+import { gateDaemonCall } from "../tools/tool-deny-gate.js"
+import { grantsOfCaller, type InheritedNow } from "../tools/inherit-deny.js"
+
+/** The `readOnlyHint` a daemon tool was registered with, read from the same place `/mcp` reads it. Handed beside `dispatchTool` wherever that is (the MCP verb and the HTTP route alike); without it the hint is unknown, as for a tool registered with none. */
+export type DaemonToolHint = (tool: string) => Promise<boolean | undefined>
 
 /** The refusal to hand back as the call's answer, or undefined when the call may go on. */
 export async function daemonToolRefusalFor(
-  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
+  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined; inherited?: InheritedNow | undefined } | undefined,
   tool: string,
   args: Record<string, unknown>,
+  readOnlyHint?: boolean | undefined,
 ): Promise<string | undefined> {
   if (caller?.sessionId === undefined) return undefined
-  const answer = await gateDaemonCall({ name: tool, input: args, grants: caller.denyGrants, sessionId: caller.sessionId, actionGate: installedActionGate() })
+  const answer = await gateDaemonCall({ name: tool, input: args, grants: grantsOfCaller(caller, tool, caller.sessionId), sessionId: caller.sessionId, actionGate: installedActionGate(), readOnlyHint })
   return answer === undefined ? undefined : String(answer.content[0]?.text ?? "tool_denied")
 }
 
@@ -28,30 +32,15 @@ export async function daemonToolRefusalFor(
  * dispatched with the same payload. A refusal is thrown with the answer the session would have got.
  */
 export async function dispatchDaemonToolFor(
-  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
+  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined; inherited?: InheritedNow | undefined } | undefined,
   dispatch: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
   tool: string,
   args: Record<string, unknown>,
+  hintOf?: DaemonToolHint,
 ): Promise<unknown> {
-  const refusal = await daemonToolRefusalFor(caller, tool, args)
+  // the hint is only read for a session's call
+  const hint = caller?.sessionId === undefined ? undefined : await hintOf?.(tool)
+  const refusal = await daemonToolRefusalFor(caller, tool, args, hint)
   if (refusal !== undefined) throw new Error(refusal)
   return dispatch(tool, args)
-}
-
-/**
- * An imported tool an app exposes by name (`<prefix>_<name>`) and also lists in `ui.tools`: a session refused that name is refused
- * here too, before the import guard, which only judges `<alias>/<tool>`. A tool the app exposes under no name, a call with no
- * session and a session with no refusal are not judged here.
- */
-export function exposedImportRefusalFor(
-  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
-  installed: Parameters<typeof exposedNamesOf>[0],
-  tool: string,
-): string | undefined {
-  if (caller?.sessionId === undefined || !tool.startsWith("imported:") || !caller.denyGrants?.length) return undefined
-  for (const name of exposedNamesOf(installed, tool)) {
-    const refusal = toolDenyRefusal(caller.denyGrants, name, caller.sessionId)
-    if (refusal) return `${refusal.reason}; tool was not executed`
-  }
-  return undefined
 }

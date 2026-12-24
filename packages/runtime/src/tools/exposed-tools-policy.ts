@@ -14,6 +14,7 @@
  * provider is installed at a satisfying version ({@link exposedToolGrantsFor}).
  */
 
+import type { InheritedNow } from "./inherit-deny.js"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
@@ -214,6 +215,8 @@ export interface ExposedToolCaller {
    *  gateway applies them through its wrapped server; a surface that runs an
    *  exposed tool without registering it applies them itself. */
   readonly denyGrants?: readonly Grant[] | undefined
+  /** What the session inherits, read for the call being judged (see `callerRefusalsNow`): applied when the setting is `on`, reported when it is `report`. */
+  readonly inherited?: InheritedNow | undefined
 }
 
 /**

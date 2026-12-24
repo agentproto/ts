@@ -6,6 +6,6 @@ export function carryRestartedFields(registry: SessionsRegistry, prev: SessionDe
   if (prev.operatorLabel) registry.setOperatorLabel(id, prev.operatorLabel)
   if (prev.labelAddressing) registry.setLabelAddressing(id, prev.labelAddressing)
   if (prev.operator) registry.setOperator(id, prev.operator, prev.operatorDigest, prev.operatorProved)
-  if (prev.toolDenyGrants) registry.setToolDenyGrants(id, prev.toolDenyGrants)
+  if (prev.toolDenyGrants || prev.inheritedToolDenyGrants) registry.setToolDenyGrants(id, prev.toolDenyGrants, prev.inheritedToolDenyGrants)
   if (prev.exposedToolOptIn) registry.setExposedToolOptIn(id, prev.exposedToolOptIn)
 }

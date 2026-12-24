@@ -22,6 +22,10 @@ export interface SpawningCallerContext {
   readonly exposedToolOptIn?: readonly string[] | undefined
   readonly toolDenyGrants?: readonly Grant[] | undefined
   readonly toolRestrictions?: SessionToolRestrictions | undefined
+  /** What the session inherits from the sessions that launched it (the copy taken at spawn, and who they are), read while its row does not exist yet. */
+  readonly inheritedToolDenyGrants?: readonly Grant[] | undefined
+  readonly parentSessionId?: string | undefined
+  readonly launchedBySessionId?: string | undefined
 }
 
 const staged = new Map<string, SpawningCallerContext>()

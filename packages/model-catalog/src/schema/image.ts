@@ -10,7 +10,13 @@ export type ImageCapabilities = z.infer<typeof ImageCapabilitiesSchema>
 
 export const ImageReferenceImagesSchema = z.object({
   supported: z.boolean(),
-  fieldName: z.enum(["image_input", "input_images", "input_image", "none"]),
+  fieldName: z.enum([
+    "image_input",
+    "input_images",
+    "input_image",
+    "input_references",
+    "none",
+  ]),
   maxCount: z.number().int().nonnegative(),
   singular: z.boolean(),
 })

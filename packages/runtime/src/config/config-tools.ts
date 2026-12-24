@@ -271,6 +271,8 @@ const OPERATOR_ONLY_KEYS = [
   "defaults.tasks.steward",
   "defaults.permissionGrants",
   "approvals.grants",
+  // Whether a launcher's explicit tool refusals bind the sessions it starts: a session must not be able to lower it.
+  "tools.inheritDeny",
   // Listing is NOT the proof: a rule is only trusted once a proven human sealed
   // it (approvals/rules/seal.ts); anything written here or by hand is read as
   // unsealed and can only tighten.

@@ -143,7 +143,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
-import { stampOperator } from "./operator-stamp.js"
+import { stampOperator } from "./operator-stamp.js"; import { inheritedAtSpawn, unionGrants } from "./inherited-refusals.js"
 import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
 import {
   runSessionRetentionPass,
@@ -7715,9 +7715,7 @@ export function createSessionsRegistry(opts?: {
         // Parent attribution + depth (orchestrator WP4). Depth is always
         // recorded (defaults to 0) so subtree/depth logic never has to
         // distinguish "absent" from "root".
-        ...(input.parentSessionId
-          ? { parentSessionId: input.parentSessionId }
-          : {}),
+        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}), ...(input.launchedBySessionId ? { launchedBySessionId: input.launchedBySessionId } : {}),
         ...(input.detached ? { detached: true } : {}),
         // The relay TOKEN stays in memory (see `remoteParentFields`) - the
         // descriptor (and therefore the persisted row) carries only the
@@ -7787,7 +7785,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
         ...(input.operator ? { operator: input.operator } : {}),
         ...(input.operator ? { ...(input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}), ...(input.operatorProved !== undefined ? { operatorProved: input.operatorProved === true } : {}) } : {}),
-        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
+        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}), ...inheritedAtSpawn([input.parentSessionId, input.launchedBySessionId], id => sessions.get(id)?.desc, input.inheritedToolDenyGrants),
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
@@ -7974,9 +7972,7 @@ export function createSessionsRegistry(opts?: {
           ? { appendSystemPrompt: input.appendSystemPrompt }
           : {}),
         ...(input.adapterConfigDir ? { adapterConfigDir: input.adapterConfigDir } : {}),
-        ...(input.parentSessionId
-          ? { parentSessionId: input.parentSessionId }
-          : {}),
+        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}), ...(input.launchedBySessionId ? { launchedBySessionId: input.launchedBySessionId } : {}),
         ...(input.detached ? { detached: true } : {}),
         // The relay TOKEN stays in memory (see `remoteParentFields`) - the
         // descriptor (and therefore the persisted row) carries only the
@@ -8037,7 +8033,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
         ...(input.operator ? { operator: input.operator } : {}),
         ...(input.operator ? { ...(input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}), ...(input.operatorProved !== undefined ? { operatorProved: input.operatorProved === true } : {}) } : {}),
-        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
+        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}), ...inheritedAtSpawn([input.parentSessionId, input.launchedBySessionId], id => sessions.get(id)?.desc, input.inheritedToolDenyGrants),
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
@@ -8379,9 +8375,7 @@ export function createSessionsRegistry(opts?: {
         // Parent attribution + depth (orchestrator WP4) — same recording
         // rule as spawnAgent above: depth always set so subtree/depth
         // logic never distinguishes "absent" from "root".
-        ...(input.parentSessionId
-          ? { parentSessionId: input.parentSessionId }
-          : {}),
+        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}), ...inheritedAtSpawn([input.parentSessionId], id => sessions.get(id)?.desc), // a terminal's process is handed its session id: it inherits like an agent
         ...(input.origin ? { origin: input.origin } : {}),
         depth: input.depth ?? 0,
         // Restart lineage — same gating rule as spawnAgent above (`resumeVia`
@@ -11078,11 +11072,11 @@ export function createSessionsRegistry(opts?: {
       stampReadLiveness(rt.desc)
       return rt.desc
     },
-    setToolDenyGrants(id, grants) {
+    setToolDenyGrants(id, grants, inherited) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`setToolDenyGrants: no session "${id}"`)
-      if (!grants || grants.length === 0) delete rt.desc.toolDenyGrants
-      else rt.desc.toolDenyGrants = [...grants]
+      if (!grants || grants.length === 0) delete rt.desc.toolDenyGrants; else rt.desc.toolDenyGrants = [...grants]
+      if (inherited?.length) rt.desc.inheritedToolDenyGrants = unionGrants(rt.desc.inheritedToolDenyGrants, inherited) // added to, never replaced: an older source row may have no copy
       schedulePersist()
       stampReadLiveness(rt.desc)
       return rt.desc

@@ -13,7 +13,7 @@ import { surfaceNote } from "../tools/launcher-gate.js"
 import { outsideRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { reachableNames } from "./reachable-names.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { refusalsOf, snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import type { AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { appManifestOf } from "./approval-manifest.js"
 import { resolveToolBindings, withToolBindings } from "./data-bindings.js"
@@ -91,9 +91,9 @@ export async function resolveAppToolsForWorkflow(
         const input = (args.input ?? {}) as Record<string, unknown>
         // Never more rights than the sessions behind the run: what any of them is explicitly refused stays refused here.
         const names = reachableNames(installed, tool.id, appId)
-        for (const l of launchers) {
-          const grants = approvalDeps.sessions !== undefined ? refusalsOf(l, approvalDeps.sessions) : snapshotGrantsOf(l)
-          const refused = names.map(n => toolDenyRefusal(grants, n, l.sessionId)).find(r => r !== undefined)
+        const now = await launchersNow(launchers, approvalDeps.sessions)
+        for (const l of now.launchers) {
+          const refused = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
           if (refused) throw new Error(`tool "${tool.id}" is refused to the session that started this run (${l.sessionId}): ${refused.reason}`)
         }
         if (approvalDeps.sessions !== undefined) {

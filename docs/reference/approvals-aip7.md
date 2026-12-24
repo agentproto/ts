@@ -522,6 +522,30 @@ it is never read from the workflow's inputs or from an environment.
 - An agent step starts its session with the explicit tool refusals of those sessions added to its own, and fails when one of them is
   refused `agent_start`. Their surface lists are not copied.
 
+### Refusals a session inherits from the session that started it
+
+A session's explicit tool refusals (`toolDenyGrants` of its AGENT manifest) also bind the sessions it starts. What a session is
+refused is its own refusals plus those of its launchers, read at each call. Its launchers are the session it is attached under
+(`parentSessionId`) and the session the daemon attested started it, which stays recorded when the spawn is detached or attached
+elsewhere; the walk takes both, each once, with the same depth limit as the written rules (a chain that is cut short or cyclic keeps
+what is known and refuses nothing more, and the written rules keep their own treatment of it: a launcher added to the chain can only
+make them stricter). A copy of the launchers' refusals is taken when the session starts and carried over a restart and a
+continue-fresh (added to, never replaced), so it keeps applying once a launcher is gone. A terminal started by an agent takes the
+copy as well. Surface lists (`allowTools`, `denyTools`, a profile) are not inherited.
+
+`tools.inheritDeny` sets whether this is enforced, and only the operator can change it:
+
+- `report` (default): nothing is blocked. The first time a session would be refused a tool because of a launcher, one line (session
+  and tool, never the arguments) is written to the daemon log.
+- `on`: the inherited refusals apply to built-in tools, app tools reached by their exposed name, imported tools, the tool and skill
+  lists a session is shown, and the detach of long calls. A config file that cannot be read keeps the last value read (`report` if it
+  never was) and says so once in the log.
+
+A session that inherits nothing is judged as before and reads no setting. A workflow run keeps, for each session that started it,
+what that session is refused itself apart from what it inherited. The first applies to the run's steps as soon as they run; the
+second follows `tools.inheritDeny` like the session's own calls. A session started by a schedule, a routine or an app service has no
+launcher to inherit from.
+
 ## Deciding by delegation
 
 An agent may decide an approval whose request names `approver: "agent"` or

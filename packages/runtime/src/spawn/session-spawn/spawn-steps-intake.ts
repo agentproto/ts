@@ -1,6 +1,8 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
+import { spawnGateCallerId } from "../../permissions/proof-gate.js"
 import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
-import { inheritedDenyGrants, mergeDenyGrants } from "../../sessions/launcher-grants.js"
+import { inheritedCopyOf, mergeDenyGrants, ownDenyGrants } from "../../sessions/launcher-grants.js"
+import { inheritedAtSpawn } from "../../sessions/inherited-refusals.js"
 import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
@@ -974,7 +976,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const parentHint = attachDecision.parent
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
-  ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId })
+  ctx.launchedBySessionId = spawnGateCallerId(callerScope, ctx.input)
+  ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId, launchedBySessionId: ctx.launchedBySessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
   // depth (`callerScope.depth + 1`, computed above). For a hint-attributed
   // root spawn — which carries no scope and therefore no gating depth — derive
@@ -1386,9 +1389,14 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   ctx.callerAgentManifestPath = callerAgentManifestPath
   ctx.callerAgentRoleHash = callerAgentRoleHash
   ctx.callerAgentToolsHash = callerAgentToolsHash
-  // Called from a step of a workflow run: the child also carries the explicit refusals of the sessions behind the run.
-  const inherited = inheritedDenyGrants(currentRunLaunchers())
-  ctx.callerToolDenyGrants = inherited.length > 0 ? mergeDenyGrants(callerToolDenyGrants, inherited) : callerToolDenyGrants
+  // Called from a step of a workflow run: the child also carries, as its own, the explicit refusals the sessions behind the run have of their own.
+  const behindRun = currentRunLaunchers()
+  const launcherOwn = ownDenyGrants(behindRun)
+  ctx.callerToolDenyGrants = launcherOwn.length > 0 ? mergeDenyGrants(callerToolDenyGrants, launcherOwn) : callerToolDenyGrants
+  // What it inherits is worked out once, here: the copy of the sessions behind the run and of its launchers as they are now. Every
+  // descriptor the spawn writes (pending or started) and the caller staged for the starting session get this same copy, so a launcher
+  // that disappears while the session starts cannot lose it.
+  ctx.inheritedToolDenyGrants = inheritedAtSpawn([ctx.parentSessionId, ctx.launchedBySessionId], id => ctx.registry.get(id), inheritedCopyOf(behindRun)).inheritedToolDenyGrants
   ctx.callerExposedToolOptIn = callerExposedToolOptIn
   ctx.worktreeAutoProvisioned = worktreeAutoProvisioned
 }

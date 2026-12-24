@@ -92,6 +92,8 @@ export interface SpawnContext {
   bundleSkillsUnion: Set<string>
   explicitDaemonMount: boolean | undefined
   parentSessionId: string | undefined
+  /** The trusted caller (scope owner, auto-parent or transport caller), kept apart from the parent. */
+  launchedBySessionId: string | undefined
   /** Who the session is for the rules, once: read by the native lines before the descriptor exists and written on it by `spawnAgent`. */
   launchIdentity: LaunchIdentity
   presetBrowser: SpawnBrowserMode | undefined
@@ -139,6 +141,8 @@ export interface SpawnContext {
   recordedOperatorDigest: string | undefined
   recordedOperatorProved: boolean | undefined
   callerToolDenyGrants: Grant[] | undefined
+  /** The refusals this session inherits, copied once when the spawn is prepared (see `inheritedAtSpawn`). */
+  inheritedToolDenyGrants: Grant[] | undefined
   callerExposedToolOptIn: string[] | undefined
   worktreeAutoProvisioned: boolean
   descriptorRoute: RouteSpec | undefined

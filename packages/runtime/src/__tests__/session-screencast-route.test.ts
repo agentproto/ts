@@ -108,6 +108,10 @@ function targetGone() {
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+const until = async (cond: () => boolean): Promise<void> => {
+  for (let i = 0; i < 2000 && !cond(); i += 1) await sleep(5)
+  expect(cond()).toBe(true)
+}
 const PAST_CACHE_WINDOW_MS = 900
 const NO_FRAME_MESSAGE = "No open browser tab for this session."
 
@@ -372,6 +376,11 @@ describe("GET /sessions/:id/screencast.jpg from Bureau", () => {
   it("keeps at most 2 screenshot captures in flight daemon-wide", async () => {
     let inFlight = 0
     let peak = 0
+    // A capture ends when the test says so, not after a delay: the captures that overlap are the ones the test holds open.
+    let release!: () => void
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
     await withServer(
       async call => {
         if (call.tool === "browser_list_owned_tabs") {
@@ -379,13 +388,21 @@ describe("GET /sessions/:id/screencast.jpg from Bureau", () => {
         }
         inFlight += 1
         peak = Math.max(peak, inFlight)
-        await sleep(120)
+        await released
         inFlight -= 1
         return frameResult(Buffer.from(`frame-of-${call.caller}`))
       },
       async ({ base, calls }) => {
         const ids = ["sess_1", "sess_2", "sess_3", "sess_4", "sess_5"]
-        const responses = await Promise.all(ids.map(id => get(base, id)))
+        const answers = Promise.all(ids.map(id => get(base, id)))
+        // Two captures are held open; the limiter keeps the other three waiting before they list any tab.
+        await until(() => inFlight === 2)
+        for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve))
+        expect(inFlight).toBe(2)
+        expect(shots(calls)).toHaveLength(2)
+        expect(calls.filter(c => c.tool === "browser_list_owned_tabs")).toHaveLength(2)
+        release()
+        const responses = await answers
         for (const [i, res] of responses.entries()) {
           expect(res.status).toBe(200)
           expect(await res.text()).toBe(`frame-of-${ids[i]}`)

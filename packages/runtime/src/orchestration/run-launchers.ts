@@ -11,14 +11,17 @@ import { currentRunLaunchers } from "./run-launchers-context.js"
 import type { RunLauncher } from "@agentproto/run"
 import { sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import type { SessionsRegistry } from "../sessions/types.js"
+import { inheritedRefusalsOf } from "../sessions/inherited-refusals.js"
 
 /** One session as the daemon knows it now. */
 export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: string): RunLauncher {
   const grants = registry.get(sessionId)?.toolDenyGrants
+  const inherited = inheritedRefusalsOf(sessionId, id => registry.get(id))
   return {
     sessionId,
     proved: sessionProvedForLaunch(sessionId),
     ...(grants !== undefined && grants.length > 0 ? { denyGrants: grants } : {}),
+    ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}),
   }
 }
 
@@ -35,7 +38,7 @@ export function callerFields(
 ): { callerSessionId?: string; launchers?: RunLauncher[] } {
   const list = [...(prior ?? (priorCaller !== undefined ? [launcherOf(registry, priorCaller)] : []))]
   // A run opened from inside a step of another run acts for every session behind that run too.
-  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}) })
+  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}), ...(l.inheritedDenyGrants !== undefined ? { inheritedDenyGrants: l.inheritedDenyGrants } : {}) })
   if (newCaller !== undefined && !list.some(l => l.sessionId === newCaller)) list.push(launcherOf(registry, newCaller))
   const caller = newCaller ?? priorCaller
   return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}) }

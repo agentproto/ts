@@ -54,8 +54,9 @@
  *
  * Deny grants (T3b): a caller whose descriptor carries `toolDenyGrants` (from
  * its AGENT manifest's `tools` deny items) is refused a `<alias>/<tool>` they
- * name, with a reason naming the tool and the grant, before hooks, rules or the
- * human hold. Deny-only: no grants, no evaluation.
+ * name, or a name an installed app exposes that tool under (`<prefix>_<name>`,
+ * read at each call), with a reason naming the tool and the grant, before hooks,
+ * rules or the human hold. Deny-only: no grants, no evaluation.
  */
 
 import type { ActionGate } from "./action-gate.js"
@@ -73,7 +74,8 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
+import { grantsForCall, inheritedFor, readInheritedNow } from "../tools/inherit-deny.js"
 import { importedTarget } from "./target-id.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
@@ -104,6 +106,8 @@ export interface ImportedCallGuardOptions {
   callGate?: CallGate
   /** Where the one line of a call a rule let through goes. Default: the console. */
   log?: (line: string) => void
+  /** The MCP names the installed apps expose an imported tool under (`<prefix>_<name>`), read at each call: a refusal written on one is read as one written on `<alias>/<tool>`. */
+  exposedNames?: (alias: string, toolName: string) => readonly string[]
 }
 
 /** The config-backed `tools.modes` record, the same one `tool_modes_set` writes. */
@@ -179,20 +183,28 @@ async function requireApproval(
 /** What the guard is asked: a call, and, for a step of a run, the session behind the run it is being judged for. */
 type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string; unidentified?: string }
 
+/** The names a refusal may be written on for an imported tool: `<alias>/<tool>` first, then the names installed apps expose it under. */
+function namesOf(exposed: ImportedCallGuardOptions["exposedNames"], alias: string, toolName: string): string[] {
+  return [`${alias}/${toolName}`, ...(exposed?.(alias, toolName) ?? [])]
+}
+
 /**
  * A call that comes from a step of a workflow run has no caller of its own. It is judged for each session behind the run as that
  * session calling it: the explicit refusals of all of them first (the copy taken at launch and what they are refused now), then
  * the rules and approvals once per session still there, and once for the sessions that are gone (an unidentified caller). The
  * call itself goes out as it always did, with no session identity: only the judging is done for them.
  */
-function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>, registry: Pick<SessionsRegistry, "get">): ProxyCallGuard {
+function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>, registry: Pick<SessionsRegistry, "get">, exposedNames?: ImportedCallGuardOptions["exposedNames"]): ProxyCallGuard {
   return async call => {
     const launchers = call.context?.callerSessionId === undefined ? currentRunLaunchers() : undefined
     if (launchers === undefined || launchers.length === 0) return inner(call)
-    const tool = `${call.alias}/${call.toolName}`
-    for (const l of launchers) {
-      const own = registry.get(l.sessionId)?.toolDenyGrants
-      const refusal = toolDenyRefusal([...snapshotGrantsOf(l), ...(own ?? [])], tool, l.sessionId)
+    // The launchers as they are now and the setting (what a launcher inherited applies only when it is `on`), each read once for the call.
+    const now = await launchersNow(launchers, registry)
+    // The names an app exposes the tool under only matter to a launcher that is refused something (its own or inherited).
+    const refused = now.launchers.some(l => (l.denyGrants?.length ?? 0) > 0 || (l.inheritedDenyGrants?.length ?? 0) > 0)
+    const names = namesOf(refused ? exposedNames : undefined, call.alias, call.toolName)
+    for (const l of now.launchers) {
+      const refusal = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
       if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
     }
     const live = launchers.filter(l => registry.get(l.sessionId) !== undefined)
@@ -207,7 +219,7 @@ function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>
 }
 
 export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCallGuard {
-  return forRunLaunchers(importedCallGuard(opts), opts.registry)
+  return forRunLaunchers(importedCallGuard(opts), opts.registry, opts.exposedNames)
 }
 
 function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
@@ -217,7 +229,13 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
     const callerSessionId = context?.callerSessionId ?? forLauncher
     const caller = callerSessionId ? opts.registry.get(callerSessionId) : undefined
-    const refusal = toolDenyRefusal(caller?.toolDenyGrants, `${alias}/${toolName}`, callerSessionId)
+    // `<alias>/<tool>` and every exposed name an installed app gives the tool: a refusal written on either is read.
+    // What the caller inherits and the setting are read once for the call, not once per name.
+    const inherited = await readInheritedNow(callerSessionId !== undefined ? inheritedFor(opts.registry, callerSessionId) : undefined)
+    // The exposed names are read only when the caller is refused something, its own or inherited.
+    const own = caller?.toolDenyGrants ?? []
+    const carries = own.length > 0 || inherited !== undefined
+    const refusal = namesOf(carries ? opts.exposedNames : undefined, alias, toolName).map(n => toolDenyRefusal(grantsForCall({ own, inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId)).find(r => r !== undefined)
     const action = opts.actionGate?.decide({
       site: "imported",
       tool: `${alias}/${toolName}`,

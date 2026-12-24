@@ -29,7 +29,7 @@ import { SandboxSpecSchema } from "@agentproto/sandbox"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { RunLauncher } from "@agentproto/run"
-import { inheritedDenyGrants, launcherRefusedTool, mergeDenyGrants, refusalsOf } from "./launcher-grants.js"
+import { inheritedCopyOf, launcherRefusedTool, launchersNow, mergeDenyGrants, ownDenyGrants } from "./launcher-grants.js"
 import { resolveAccessProfileAuth, shouldInjectDaemonSelfMount, spawnAgentSession, type SandboxSpecInput } from "../spawn/session-spawn.js"
 import { exportAgentSession } from "../transcripts/transcript-export.js"
 import type { PlacementInput } from "../placement-ladder.js"
@@ -325,12 +325,14 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     }
     // A step starts a session as the sessions behind the run would: refused what they are explicitly refused, and its session carries their refusals.
     // What each is refused is the copy it carried at launch together with what it is refused now.
-    const launchersNow = this.opts?.run?.launchers?.map(l => ({ ...l, denyGrants: refusalsOf(l, this.registry) }))
-    const refusedStart = launcherRefusedTool(launchersNow, "agent_start")
+    const behindRun = await launchersNow(this.opts?.run?.launchers, this.registry)
+    const refusedStart = launcherRefusedTool(behindRun, "agent_start")
     if (refusedStart !== undefined) throw new Error(`agent step refused: "agent_start" is refused to the session that started this run (${refusedStart.sessionId}): ${refusedStart.reason}`)
     const spawnKey = opts.stepKey ?? opts.stepId
     if (spawnKey !== undefined) this.opts?.onSpawnStarted?.(spawnKey)
-    const inherited = inheritedDenyGrants(launchersNow)
+    // The session takes the launchers' own refusals as its own; what they inherited is kept apart, so `report` releases it.
+    const inherited = ownDenyGrants(behindRun.launchers)
+    const inheritedCopy = inheritedCopyOf(behindRun.launchers)
 
     // Validated once for both branches: a malformed policy fails the step
     // loudly before any boot or process start. `null` is the explicit opt-out.
@@ -413,7 +415,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       }
       this.unreleased.add(result.descriptor.id)
       this.recordStepSession(opts, result.descriptor.id)
-      if (inherited.length > 0) this.registry.setToolDenyGrants(result.descriptor.id, mergeDenyGrants(this.registry.get(result.descriptor.id)?.toolDenyGrants, inherited))
+      if (inherited.length > 0 || inheritedCopy.length > 0) this.registry.setToolDenyGrants(result.descriptor.id, mergeDenyGrants(this.registry.get(result.descriptor.id)?.toolDenyGrants, inherited), inheritedCopy)
       await this.killIfCancelledDuringSpawn(result.descriptor.id)
       // `harness.tools` has no generic per-spawn allowlist mechanism this
       // runtime can drive — `run-workflow.ts` already records
@@ -689,7 +691,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(mcpServers ? { mcpServers } : {}),
       // The step's declared tools follow the session, not only its mount URL.
       ...(toolRestrictions ? { toolRestrictions } : {}),
-      ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}),
+      ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}), ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
       ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
       ...(turnRetryInput !== undefined
         ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import type { RunLauncher } from "@agentproto/run"
 import { createImportedCallGuard } from "../../permissions/imported-call-gate.js"
 import { runWithProof, currentCallerProof } from "../../operator-proof/context.js"
-import { inheritedDenyGrants } from "../../sessions/launcher-grants.js"
+import { ownDenyGrants } from "../../sessions/launcher-grants.js"
 import { callerFields } from "../run-launchers.js"
 import { currentRunLaunchers, withRunLaunchers } from "../run-launchers-context.js"
 
@@ -25,9 +25,9 @@ describe("the sessions behind a run follow a step's call", () => {
   it("a function is read each time, so a refusal added while the step waits is seen by the call after it", () => {
     let grants: object[] = []
     withRunLaunchers(() => [{ sessionId: "sess_x", proved: false, denyGrants: grants }], () => {
-      expect(inheritedDenyGrants(currentRunLaunchers())).toEqual([])
+      expect(ownDenyGrants(currentRunLaunchers())).toEqual([])
       grants = [deny("crm/send")]
-      expect(inheritedDenyGrants(currentRunLaunchers())).toEqual([deny("crm/send")])
+      expect(ownDenyGrants(currentRunLaunchers())).toEqual([deny("crm/send")])
     })
   })
 
@@ -61,8 +61,8 @@ describe("the sessions behind a run follow a step's call", () => {
     expect(free.allow).toBe(true)
   })
 
-  it("a session started inside a step inherits the explicit refusals of the sessions behind the run", () => {
-    expect(withRunLaunchers([gone], () => inheritedDenyGrants(currentRunLaunchers()))).toEqual([deny("crm/send")])
-    expect(inheritedDenyGrants(currentRunLaunchers())).toEqual([])
+  it("a session started inside a step takes the explicit refusals of the sessions behind the run", () => {
+    expect(withRunLaunchers([gone], () => ownDenyGrants(currentRunLaunchers()))).toEqual([deny("crm/send")])
+    expect(ownDenyGrants(currentRunLaunchers())).toEqual([])
   })
 })
