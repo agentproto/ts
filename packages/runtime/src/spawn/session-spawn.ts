@@ -83,7 +83,7 @@ import { commandGuardHookEnv, withSessionCommandGuardEnv } from "../command-guar
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
-import { deliverSessionToken } from "../sessions/token-file/deliver.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"; import { SESSION_TOKEN_FILE_ENV } from "../sessions/token-file/shape.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { boxBlindEnv, openBlindBoxSecrets, type BlindBoxSecrets } from "../secrets/sandbox-relay/session.js"
 import { delegatedProfileRefsFor } from "./session-spawn/delegated-profiles.js"
@@ -1249,11 +1249,8 @@ async function spawnAgentSessionOnce(
         onActivity,
       }
     }
-    // Start the local driver with `localStartOptions`, shared by both branches
-    // for the same reason. `resumed` is true only when the adapter accepted the
-    // resume id. When it rejected it, or its transport died mid-load, retry once
-    // without it, with a warning (as `session_restart` does, restart-core.ts).
-    // Never retried without a resume id: that would loop the original error.
+    // Start the local driver with `localStartOptions`, shared by both branches. `resumed` only when the adapter took the resume id; when it
+    // rejected it or its transport died mid-load, retry once without it, with a warning (as restart-core.ts). Never retried without one.
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
@@ -1268,9 +1265,12 @@ async function spawnAgentSessionOnce(
           throw err
         }
         spawnWarnings.push(`agent_start: conversation "${startArgs.resumeSessionId}" could not be loaded (${msg.split("\n")[0]}): started blank, without its context`)
-        const { resumeSessionId: _dropped, ...freshStartArgs } = startArgs
+        const { resumeSessionId: _dropped, env: { [SESSION_TOKEN_FILE_ENV]: _oldFile, ...envNoFile }, ...freshStartArgs } = startArgs
+        const resumeDir = sessionConfigDir
         sessionConfigDir = adapterConfigDirFor(mintedSessionId)
-        const agentSession = await resolved!.startSession({ ...freshStartArgs, configDir: sessionConfigDir })
+        // The session now records a new dir: its token file goes there (a new mint; the failed start held the old token).
+        const again = sessionConfigDir === resumeDir ? undefined : adapterMcpServersForStart(sessionConfigDir, startArgs.cwd)
+        const agentSession = await resolved!.startSession({ ...freshStartArgs, env: again ? { ...envNoFile, ...again.env } : startArgs.env, ...(again?.mcpServers ? { mcpServers: again.mcpServers } : {}), configDir: sessionConfigDir })
         return { agentSession, resumed: false }
       }
     }

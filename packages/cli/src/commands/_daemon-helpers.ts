@@ -435,7 +435,7 @@ export function httpPostJson<T>(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload, headers))
     const req = lib.request(u, { method: "POST", headers, ...(opts?.signal ? { signal: opts.signal } : {}) }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -517,7 +517,7 @@ export function httpPatchRaw(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload))
+    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload, headers))
     const req = lib.request(u, { method: "PATCH", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -544,7 +544,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     const lib = u.protocol === "https:" ? https : http
     const headers: Record<string, string> = {}
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE"))
+    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE", undefined, headers))
     const req = lib.request(u, { method: "DELETE", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -591,7 +591,8 @@ export function daemonFetch(url: string, init: RequestInit = {}): Promise<Respon
   // (stream, form data, blob) cannot be hashed here, so it goes out with no proof.
   const hashable = body === undefined || body === null || typeof body === "string" || ArrayBuffer.isView(body) || body instanceof ArrayBuffer
   const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : undefined
-  const extra = hashable ? loopbackOperatorHeaders(url, init.method ?? "GET", typeof body === "string" ? body : bytes, init.headers) : {}
+  // The session token does not depend on the body: it goes out with any body shape.
+  const extra = hashable ? loopbackOperatorHeaders(url, init.method ?? "GET", typeof body === "string" ? body : bytes, init.headers) : sessionTokenHeaders({ url, headers: init.headers })
   if (Object.keys(extra).length === 0) return fetch(url, init)
   const headers = new Headers(init.headers)
   for (const [k, v] of Object.entries(extra)) headers.set(k, v)

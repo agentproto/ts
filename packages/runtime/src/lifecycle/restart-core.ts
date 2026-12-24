@@ -1624,10 +1624,6 @@ async function restartAgentSessionOnce(
     // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id, on the adapter's copy and in the
     // token file only; `restartMcpServers` (the descriptor copy) stays token-free. Mode read now, so a config change applies.
     const restartDefaults = opts.loadDefaultsConfig ? await opts.loadDefaultsConfig() : (await loadConfig()).defaults
-    const { mcpServers: adapterMcpServers, env: tokenEnv } = deliverSessionToken(restartMcpServers, {
-      mode: sessionTokenModeOf(restartDefaults), adapter: adapterSlug, daemonMcpUrl: opts.daemonMcpUrl,
-      sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
-    })
     const restartPreCompactCommand = preCompactCommandFor(restartDefaults, { adapter: adapterSlug })
     const restartPermissionAllow = permissionAllowFor(restartDefaults, { adapter: adapterSlug, label: prev.label })
     // The adapter lists the gateway's tools while it starts, before the
@@ -1637,7 +1633,12 @@ async function restartAgentSessionOnce(
       ...(prev.exposedToolOptIn ? { exposedToolOptIn: prev.exposedToolOptIn } : {}),
       ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}), ...(prev.inheritedToolDenyGrants ? { inheritedToolDenyGrants: prev.inheritedToolDenyGrants } : {}), ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
     })
-    const agentSession = await resolved.startSession({
+    const { mcpServers: adapterMcpServers, env: tokenEnv } = deliverSessionToken(restartMcpServers, {
+      mode: sessionTokenModeOf(restartDefaults), adapter: adapterSlug, daemonMcpUrl: opts.daemonMcpUrl,
+      sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
+    })
+    // Any throw from here to the adapter start (its arguments included) revokes the token just delivered.
+    const agentSession = await (async () => resolved.startSession({
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -1694,9 +1695,8 @@ async function restartAgentSessionOnce(
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)
       },
-    }).catch((err: unknown) => {
-      // The adapter never started (a rejected resume id is retried with a
-      // NEW id): drop the credential minted for this attempt's id.
+    }))().catch((err: unknown) => {
+      // The adapter never started (a rejected resume id is retried with a NEW id): drop this attempt's credential.
       revokeSessionTokens(restartedSessionId)
       unstageSpawningCaller()
       throw err

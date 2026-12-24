@@ -1178,7 +1178,7 @@ function defaultPost(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload, headers))
     const lib = u.protocol === "https:" ? https : http
     const req = lib.request(u, { method: "POST", headers }, res => {
       let raw = ""

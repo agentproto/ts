@@ -306,6 +306,14 @@ describe("writing the file", () => {
     expect(readFileSync(victim, "utf8")).toBe("keep")
   })
 
+  it("a start of the same id in another directory removes the earlier file", () => {
+    const first = writeSessionTokenFile({ configDir: join(tmp, "resume-dir"), content: content("sess_moved") })!
+    const second = writeSessionTokenFile({ configDir: join(tmp, "fresh-dir"), content: content("sess_moved") })!
+    expect(second).not.toBe(first)
+    expect(existsSync(first)).toBe(false)
+    expect(existsSync(second)).toBe(true)
+  })
+
   it("tightens a directory left wider than 0700", () => {
     const dir = join(tmp, "cfg2")
     mkdirSync(dir, { mode: 0o755 })

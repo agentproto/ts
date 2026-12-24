@@ -66,6 +66,15 @@ export function writeSessionTokenFile(opts: {
     }
     return undefined
   }
+  // A start of the same id in another dir (a resume that fell back to a fresh dir) leaves no older file behind.
+  const previous = written.get(opts.content.sessionId)
+  if (previous !== undefined && previous !== target) {
+    try {
+      unlinkSync(previous)
+    } catch {
+      /* already gone */
+    }
+  }
   written.set(opts.content.sessionId, target)
   return target
 }
