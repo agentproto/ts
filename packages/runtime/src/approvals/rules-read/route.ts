@@ -63,13 +63,16 @@ export async function handleRulesRead(req: IncomingMessage, res: ServerResponse,
   }
   const matchString = qs.get("matchString")
   const category = qs.get("category")
+  const shell = qs.get("shell")
+  if (shell !== null && shell !== "true" && shell !== "false") return refuse(res, 400, "invalid_input", "`shell` is `true` or `false`")
+  if (category === "") return refuse(res, 400, "invalid_input", "`category` is not empty when given")
   const preview = await previewForAgent({
     operator,
     loaded: snapshot.loaded,
     call: {
       target,
       ...(matchString !== null ? { matchString } : {}),
-      ...(qs.get("shell") === "true" ? { shell: true } : {}),
+      ...(shell !== null ? { shell: shell === "true" } : {}),
       ...(category ? { category, categoryVerified: false } : {}),
       ...(toolInput !== undefined ? { input: toolInput } : {}),
     },

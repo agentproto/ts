@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:http"
+import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import type { AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -45,13 +47,22 @@ const freePort = (): Promise<number> =>
 const conversations = (): ConversationStore => ({ async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id })
 const heartbeat = (): HeartbeatRunner => ({ start() {}, stop() {}, async fireNow() {} })
 
-async function withServer(fn: (base: string, registry: SessionsRegistry) => Promise<void>): Promise<void> {
+const BEARER = "test-operator-bearer"
+/** The operator's own proof for one request: the credential file of the temporary home, signed for this very URL. */
+const proofFor = (url: string): Record<string, string> => {
+  ensureOperatorCredentialFile()
+  return operatorCredentialHeaders({ url, env: {} })
+}
+const PREVIEW = "/approvals/rules/preview?agent=drafter&target=app%3Acrm%2Fsend_mail"
+
+async function withServer(fn: (base: string, registry: SessionsRegistry) => Promise<void>, over: { bearer?: boolean; appLinkKeyPath?: string } = {}): Promise<void> {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   engine = createApprovalsEngine({ homeDir: join(home, "approvals"), sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const port = await freePort()
   const http = await startHttpServer({
     port,
-    auth: { mode: "none" },
+    auth: over.bearer ? { mode: "bearer", token: BEARER } : { mode: "none" },
+    ...(over.appLinkKeyPath ? { appLinkKeyPath: over.appLinkKeyPath } : {}),
     token: "test-daemon-token",
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations: conversations(),
@@ -91,5 +102,52 @@ describe("the rules routes through the daemon server", () => {
       const res = await fetch(`${base}/approvals/rules`)
       expect(((await res.json()) as { error?: string }).error).not.toBe("approval_not_found")
     })
+  })
+
+  it("serves both routes with the operator's proof, and a preview that names a parameter badly is refused, never read as if it had no such parameter", async () => {
+    await withServer(async base => {
+      const rules = await fetch(`${base}/approvals/rules`, { headers: { ...proofFor(`${base}/approvals/rules`), authorization: `Bearer ${BEARER}` } })
+      expect(rules.status).toBe(200)
+      expect(((await rules.json()) as { ok?: boolean }).ok).toBe(true)
+      const get = (path: string) => fetch(`${base}${path}`, { headers: { ...proofFor(`${base}${path}`), authorization: `Bearer ${BEARER}` } })
+      const preview = await get(`${PREVIEW}&toolInput=${encodeURIComponent('{"to":"a@b.invalid"}')}`)
+      expect(preview.status).toBe(200)
+      expect(((await preview.json()) as { target?: string }).target).toBe("app:crm/send_mail")
+      for (const bad of ["shell=yes", "shell=", "category="]) {
+        const res = await get(`${PREVIEW}&${bad}`)
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as { error?: string }).error).toBe("invalid_input")
+      }
+      expect((await get(`${PREVIEW}&shell=false&matchString=&category=send`)).status).toBe(200)
+    }, { bearer: true })
+  })
+
+  it("takes a toolInput of 4000 characters and refuses one of 4001", async () => {
+    await withServer(async base => {
+      const get = (path: string) => fetch(`${base}${path}`, { headers: { ...proofFor(`${base}${path}`), authorization: `Bearer ${BEARER}` } })
+      const input = (n: number) => encodeURIComponent(JSON.stringify({ t: "x".repeat(n - '{"t":""}'.length) }))
+      expect(JSON.stringify({ t: "x".repeat(4000 - '{"t":""}'.length) })).toHaveLength(4000)
+      expect((await get(`${PREVIEW}&toolInput=${input(4000)}`)).status).toBe(200)
+      const over = await get(`${PREVIEW}&toolInput=${input(4001)}`)
+      expect(over.status).toBe(400)
+      expect(((await over.json()) as { error?: string }).error).toBe("invalid_input")
+    }, { bearer: true })
+  })
+
+  it("refuses a link-session token on both routes by the proof, even from the tunnel", async () => {
+    const keyPath = join(home, "app_link_hmac")
+    try {
+      await withServer(async base => {
+        const token = mintAppLinkSessionToken({ appId: "@acme/browser", claims: { approvalId: "apr_missing", telegramUserId: "4242" }, ttlMs: 60_000, keyPath }).token
+        for (const url of ["/approvals/rules", PREVIEW]) {
+          const res = await fetch(`${base}${url}`, { headers: { authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.7" } })
+          expect(res.status).toBeGreaterThanOrEqual(401)
+          expect(res.status).toBeLessThan(500)
+          expect(JSON.stringify(await res.json())).not.toContain("app:crm/send_mail")
+        }
+      }, { bearer: true, appLinkKeyPath: keyPath })
+    } finally {
+      resetAppLinkSigningKeyCacheForTests()
+    }
   })
 })
