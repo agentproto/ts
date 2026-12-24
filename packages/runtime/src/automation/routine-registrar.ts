@@ -19,13 +19,15 @@
  * runtime yet.
  */
 
-import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync, renameSync } from "node:fs"
+import { readdirSync, readFileSync, existsSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action-hooks/event-bindings.js"
+import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
+import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -169,6 +171,8 @@ export interface AppRoutineSource {
 interface ParsedRoutine {
   file: string
   frontmatter: RoutineFrontmatter
+  /** The source that declares it: the workspace folder, or `app:<appId>`. Kept as is, never derived from the id. */
+  owner: string
   /** Set for an app-owned routine; `frontmatter.id` is then the host id `<appId>/<id>`. */
   app?: AppRoutineSource
 }
@@ -238,35 +242,6 @@ function actionSignature(schedule: ScheduleCronShape, action: CronAction): strin
   return JSON.stringify({ schedule, action })
 }
 
-/**
- * The durable record of which routine ids had a live cron job at the last
- * reconcile. Persisted only when `statePath` is supplied. It exists so a
- * declaration whose job vanished while the daemon was down is *detected*
- * (reported as `reRegistered`) instead of silently recreated as if it were a
- * first-ever install.
- */
-function loadRegisteredState(path: string): Set<string> {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
-    const ids = (parsed as { registered?: unknown } | null)?.registered
-    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [])
-  } catch {
-    return new Set()
-  }
-}
-
-function saveRegisteredState(path: string, ids: readonly string[]): void {
-  try {
-    mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify({ registered: [...ids].sort(), updatedAt: new Date().toISOString() }, null, 2) + "\n", "utf8")
-    renameSync(tmp, path)
-  } catch {
-    // Best-effort, like the scheduler's own persistence: a disk failure must
-    // not abort a reconcile that already (re)registered the live jobs.
-  }
-}
-
 export function createRoutineRegistrar(opts: {
   workspace: string
   /** Event registrations beyond the static host list (the events of installed apps). */
@@ -282,8 +257,8 @@ export function createRoutineRegistrar(opts: {
   /** Persist a person's choice for an app routine (host id `<appId>/<id>`); false when the host
    *  does not know that routine. Backs `setAppRoutineEnabled`. */
   persistAppRoutineEnabled?: (hostId: string, enabled: boolean) => boolean
-  /** Durable file recording the ids that had a live job at the last pass
-   *  (see {@link loadRegisteredState}). Omit to keep the state in memory only. */
+  /** Durable file recording the ids that had a live job at the last pass, and the owner
+   *  (source) of each. Omit to keep the state in memory only. */
   statePath?: string
   /** Called when one or more declared jobs were missing and got re-registered.
    *  Backs the "alert" half of missing-job detection; a no-op when unused. */
@@ -302,34 +277,82 @@ export function createRoutineRegistrar(opts: {
   const warnedEventApp = new Set<string>()
   let lastParsed: ParsedRoutine[] = []
   let lastEventBindings: ResolvedEventBinding[] = []
-  // Ids that had a job at the previous pass — durable when a statePath is set.
-  let knownRegistered = opts.statePath ? loadRegisteredState(opts.statePath) : new Set<string>()
+  // Ids that had a job at the previous pass, and who owns each — durable when a statePath is set.
+  const loaded = opts.statePath ? loadReconcilerState(opts.statePath) : { registered: new Set<string>(), owners: new Map<string, string>() }
+  let knownRegistered = loaded.registered
+  let knownOwners = loaded.owners
 
-  const parseAll = (): { parsed: ParsedRoutine[]; errors: ReconcileResult["errors"] } => {
+  const parseAll = (): {
+    parsed: ParsedRoutine[]
+    errors: ReconcileResult["errors"]
+    /** routine id -> owner, for every entry a source declares, valid or not. */
+    declared: Map<string, string>
+    /** Owners whose source could not be read this pass: their jobs are kept. */
+    unreadable: Set<string>
+    /** The app list itself could not be read: no app owner is known. */
+    appsUnreadable: boolean
+  } => {
     const parsed: ParsedRoutine[] = []
     const errors: ReconcileResult["errors"] = []
-    for (const { file } of scanRoutineFiles(routinesDir)) {
+    const declared = new Map<string, string>()
+    const unreadable = new Set<string>()
+    let appsUnreadable = false
+    let scanned: Array<{ id: string; file: string }> = []
+    try {
+      scanned = scanRoutineFiles(routinesDir)
+    } catch (err) {
+      unreadable.add(WORKSPACE_OWNER)
+      errors.push({ file: routinesDir, error: `routines folder not readable: ${err instanceof Error ? err.message : String(err)}` })
+    }
+    for (const { id, file } of scanned) {
+      declared.set(id, WORKSPACE_OWNER)
+      let source: string
       try {
-        const source = readFileSync(file, "utf8")
+        source = readFileSync(file, "utf8")
+      } catch (err) {
+        unreadable.add(WORKSPACE_OWNER)
+        errors.push({ file, error: err instanceof Error ? err.message : String(err) })
+        continue
+      }
+      try {
         const manifest = parseRoutineManifest(source)
-        parsed.push({ file, frontmatter: manifest.frontmatter })
+        // The cron label uses the file's own id, which may differ from the folder name (and contain `/`).
+        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER)
+        parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER })
       } catch (err) {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
       }
     }
-    for (const app of opts.appRoutines?.() ?? []) {
+    let apps: readonly AppRoutineSource[] = []
+    try {
+      apps = opts.appRoutines?.() ?? []
+    } catch (err) {
+      appsUnreadable = true
+      errors.push({ file: "apps", error: `app routines not readable: ${err instanceof Error ? err.message : String(err)}` })
+    }
+    for (const app of apps) {
       const hostId = `${app.appId}/${app.id}`
+      const owner = appOwner(app.appId)
+      declared.set(hostId, owner)
+      let source: string
       try {
-        const manifest = parseRoutineManifest(readFileSync(app.file, "utf8"))
+        source = readFileSync(app.file, "utf8")
+      } catch (err) {
+        unreadable.add(owner)
+        errors.push({ file: app.file, error: `app routine '${hostId}': ${err instanceof Error ? err.message : String(err)}` })
+        continue
+      }
+      try {
+        const manifest = parseRoutineManifest(source)
         if (manifest.frontmatter.id !== app.id) {
           throw new Error(`routine file id '${manifest.frontmatter.id}' must equal the APP.md entry id '${app.id}'`)
         }
-        parsed.push({ file: app.file, frontmatter: { ...manifest.frontmatter, id: hostId }, app })
+        parsed.push({ file: app.file, frontmatter: { ...manifest.frontmatter, id: hostId }, owner, app })
       } catch (err) {
         errors.push({ file: app.file, error: `app routine '${hostId}': ${err instanceof Error ? err.message : String(err)}` })
       }
     }
-    return { parsed, errors }
+    return { parsed, errors, declared, unreadable, appsUnreadable }
   }
 
   const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
@@ -338,8 +361,8 @@ export function createRoutineRegistrar(opts: {
       : { workspaceRoot: workspace, routineDir: dirname(p.file) }
 
   return {
-    async reconcile(reconcileOpts) {
-      const { parsed, errors } = parseAll()
+    reconcile: createReconcileGate(async reconcileOpts => {
+      const { parsed, errors, declared, unreadable, appsUnreadable } = parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
@@ -464,18 +487,39 @@ export function createRoutineRegistrar(opts: {
         registered.push(id)
       }
 
-      // Any registrar-owned job whose routine no longer wants a schedule
-      // (vanished, disabled, or a non-cron schedule now) gets removed.
+      // A registrar-owned job whose routine no longer wants a schedule
+      // (vanished, disabled, or a non-cron schedule now) gets removed, owner by
+      // owner: a job whose owner's source could not be read this pass is kept.
+      // An owner comes from the declaring source, else from the state; a job
+      // with neither is deleted, unless it could be the job of an id we could not
+      // see: the workspace scan failed or a workspace file was unreadable (its id
+      // is unknown), or the app list threw. Then it is kept (the safe side) and
+      // settled on a later pass. One unreadable app routine file does not
+      // qualify: its host id is already declared, so the job is not this one's.
+      const sourceUnreadable = (owner: string): boolean =>
+        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:"))
+      const keptJobs = new Map<string, string>()
       for (const [id, job] of existingByRoutineId) {
-        if (!desiredIds.has(id)) {
-          cronScheduler.delete(job.id)
-          removed.push(job.id)
+        if (desiredIds.has(id)) continue
+        const owner = declared.get(id) ?? knownOwners.get(id)
+        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable
+        if (keep) {
+          if (owner !== undefined) keptJobs.set(id, owner)
+          continue
         }
+        cronScheduler.delete(job.id)
+        removed.push(job.id)
       }
 
       lastEventBindings = eventBindings.slice()
-      knownRegistered = new Set(registered)
-      if (opts.statePath) saveRegisteredState(opts.statePath, registered)
+      const nextOwners = new Map<string, string>(keptJobs)
+      for (const id of registered) {
+        const owner = declared.get(id)
+        if (owner !== undefined) nextOwners.set(id, owner)
+      }
+      knownRegistered = new Set([...registered, ...keptJobs.keys()])
+      knownOwners = nextOwners
+      if (opts.statePath) saveReconcilerState(opts.statePath, { registered: knownRegistered, owners: nextOwners })
       if (reRegistered.length > 0 && opts.onReRegistered) {
         try {
           opts.onReRegistered(reRegistered)
@@ -504,7 +548,7 @@ export function createRoutineRegistrar(opts: {
         }
       }
       return result
-    },
+    }),
 
     async setAppRoutineEnabled(ref, enabled) {
       const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
