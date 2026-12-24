@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { APP_CALL_TOKEN_HEADER, clearCallTokens, mintCallToken } from "../approvals/app-calls/tokens.js"
-import { declaredCallCounts, DECLARED_PAIRS_MAX, resetAppCallDeclaredMode, resetDeclaredCallCounts, resolveAppCaller } from "../apps/app-call-caller.js"
+import { configuredAppCallDeclared, declaredCallCounts, DECLARED_PAIRS_MAX, resetAppCallDeclaredMode, resetDeclaredCallCounts, resolveAppCaller } from "../apps/app-call-caller.js"
 import { initDataRoot } from "../apps/data-markers.js"
 import { createAppRegistry, type InstalledApp } from "../apps/registry.js"
 import { registerAppTools } from "../apps/tools.js"
@@ -352,6 +352,21 @@ describe("every session behind the run the calling tool is a step of", () => {
     expect((seen[0]!.launchers as Array<{ inheritedDenyGrants?: unknown[] }>)[0]!.inheritedDenyGrants).toHaveLength(1)
   })
 
+  it("the session of the token is judged on the copy its launchers keep when its own line is gone: its own refusal, and an inherited one under on and not under report", async () => {
+    const withCopy = (extra: Record<string, unknown>) => tokenWith("sess_gone", [launcher("sess_gone", extra)])
+    setConfig({ inheritDeny: "on" })
+    const own1 = await callApp("mcp tool", withCopy({ denyGrants: [own("app_call")] }), args)
+    expect(own1.isError).toBe(true)
+    expect(own1.text).toMatch(/sess_gone.*app_call|app_call.*sess_gone/s)
+    expect((await callApp("mcp tool", withCopy({ inheritedDenyGrants: [own("app_call")] }), args)).isError).toBe(true)
+    resetInheritDenyMode()
+    setConfig({ inheritDeny: "report" })
+    seen.length = 0
+    const report = await callApp("mcp tool", withCopy({ inheritedDenyGrants: [own("app_call")] }), args)
+    expect(report.isError, report.text).toBe(false)
+    expect(runner.startFromFile).toHaveBeenCalledTimes(1)
+  })
+
   it("the ones of the run's own context are kept too, and none is listed twice", async () => {
     setConfig({})
     const s2 = sessionFor("none")
@@ -440,3 +455,21 @@ describe("a call made from a step of a run, with no token", () => {
   })
 })
 
+
+describe("a config file that cannot be read", () => {
+  it("keeps the last value of tools.appCallDeclared and says so once, until it can be read again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    setConfig({ appCallDeclared: "on" })
+    expect(await configuredAppCallDeclared()).toBe("on")
+    writeFileSync(join(home, "config.json"), "{ not json")
+    expect(await configuredAppCallDeclared()).toBe("on")
+    expect(await configuredAppCallDeclared()).toBe("on")
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]![0])).toContain("tools.appCallDeclared stays on")
+    setConfig({ appCallDeclared: "on" })
+    expect(await configuredAppCallDeclared()).toBe("on")
+    writeFileSync(join(home, "config.json"), "{ not json")
+    await configuredAppCallDeclared()
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+})

@@ -18,7 +18,8 @@ import { currentRunApp, currentRunLaunchers, withRunLaunchers, type ContextLaunc
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { RunLauncher } from "@agentproto/run"
 import { launcherRefusal } from "../tools/launcher-gate.js"
-import { refreshedLauncher } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow, refreshedLauncher } from "../sessions/launcher-grants.js"
+import { toolDenyRefusal } from "../tools/tool-deny-refusal.js"
 import { callerRefusalsNow } from "../tools/inherit-deny.js"
 import { daemonToolRefusalFor } from "./daemon-tool-door.js"
 import { findAppRootFromFile } from "./path-helpers.js"
@@ -27,15 +28,27 @@ import type { AppRegistry } from "./registry.js"
 export type AppCallDeclaredMode = "report" | "on"
 
 let lastMode: AppCallDeclaredMode | undefined
+let warnedUnreadable = false
 /** For tests: forget the last value read. */
 export function resetAppCallDeclaredMode(): void {
   lastMode = undefined
+  warnedUnreadable = false
 }
 
-/** `on` only when the operator wrote it; a file that cannot be read keeps the last value read (`report` if never read). */
+/**
+ * `on` only when the operator wrote it. A file that cannot be read keeps the last value read (`report` if never read); one line
+ * says so, once until the file can be read again. An absent file is `report`.
+ */
 export async function configuredAppCallDeclared(path: string = CONFIG_FILE_PATH()): Promise<AppCallDeclaredMode> {
   const cfg = await readConfigStrict(path)
-  if (cfg === "unreadable") return lastMode ?? "report"
+  if (cfg === "unreadable") {
+    if (!warnedUnreadable) {
+      warnedUnreadable = true
+      console.warn(`[app-call] the config file cannot be read: tools.appCallDeclared stays ${lastMode ?? "report"} until it can`)
+    }
+    return lastMode ?? "report"
+  }
+  warnedUnreadable = false
   lastMode = (cfg as { tools?: { appCallDeclared?: unknown } }).tools?.appCallDeclared === "on" ? "on" : "report"
   return lastMode
 }
@@ -162,11 +175,23 @@ export async function appCallVia(input: {
   const context = currentRunLaunchers() ?? []
   // Nobody behind the call (no session of the token, no sessions the token kept, no run around it): nothing to judge or carry.
   if (origin === undefined && (caller.launchers ?? []).length === 0 && context.length === 0) return { ok: true, caller, within: fn => fn() }
+  // The session the token was made for is judged as if it called the tool itself: the copy its launchers keep and its line as it is now, together.
+  let originNow: RunLauncher | undefined
   if (origin !== undefined) {
-    // The session the token was made for is judged as if it called the tool itself.
-    const refusals = await callerRefusalsNow(input.sessions.get(origin.sessionId)?.toolDenyGrants, input.sessions, origin.sessionId)
-    const refused = await daemonToolRefusalFor({ sessionId: origin.sessionId, denyGrants: refusals.denyGrants, inherited: refusals.inherited }, "app_call", input.args)
-    if (refused !== undefined) return { ok: false, error: refused, errorCode: "session-refused" }
+    const copy = [...(caller.launchers ?? []), ...context].find(l => l.sessionId === origin.sessionId)
+    originNow = refreshedLauncher(copy ?? { ...launcherOf(input.sessions, origin.sessionId), proved: origin.proved }, input.sessions)
+    const now = await launchersNow([originNow])
+    const explicit = toolDenyRefusal(grantsJudgedFor(originNow, "app_call", now.mode), "app_call", origin.sessionId)
+    if (explicit !== undefined) return { ok: false, error: `tool "app_call" is refused to the session that started this run (${origin.sessionId}): ${explicit.reason}`, errorCode: "session-refused" }
+    // The written rules, the requests and the action gate: asked once, for the session as it is now when it is there, and as an unidentified caller when it is gone.
+    if (input.sessions.get(origin.sessionId) === undefined) {
+      const gone = await launcherRefusal({ tool: "app_call", args: input.args, launchers: [originNow], sessions: input.sessions })
+      if (gone !== undefined) return { ok: false, error: gone, errorCode: "session-refused" }
+    } else {
+      const refusals = await callerRefusalsNow(input.sessions.get(origin.sessionId)?.toolDenyGrants, input.sessions, origin.sessionId)
+      const refused = await daemonToolRefusalFor({ sessionId: origin.sessionId, denyGrants: refusals.denyGrants, inherited: refusals.inherited }, "app_call", input.args)
+      if (refused !== undefined) return { ok: false, error: refused, errorCode: "session-refused" }
+    }
   }
   // Every session behind the run the calling tool is a step of stays behind the run this call starts: the ones of the run's context, the ones the token kept, and the token's own session (if it has one).
   const behind: ContextLauncher[] = []
