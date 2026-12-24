@@ -220,6 +220,7 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     desc.inbox?.some(m => m.id === entry.messageId) === true || desc.promptQueue?.some(p => p.message === text) === true
 
   const attempt = async (approvalId: string): Promise<void> => {
+    if (disposed) return
     const entry = readDelivery(homeDir, approvalId)
     if (!entry || entry.state !== "queued") return
     const record = engine.get(approvalId)
@@ -227,11 +228,18 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     const decided = record.status === "approved" || record.status === "denied"
     // A person carries over only an answer that was decided (a yes or a no). An expired or cancelled request
     // leaves nothing to pick up by hand: that case ends as skipped, with the reason in the log.
-    const unreachable = (why: string): void => (decided ? markManual(entry, why) : markSkipped(entry, `${record.status}; ${why}`))
+    // The entry is read again first: after an await it may have moved on (the answer was read back) or the
+    // delivery may have been stopped, and neither may be overwritten.
+    const unreachable = (why: string): void => {
+      const cur = stillQueued(approvalId)
+      if (!cur) return
+      if (decided) markManual(cur, why)
+      else markSkipped(cur, `${record.status}; ${why}`)
+    }
     const found = opts.resolveTarget(entry.origin)
     if (!found) return unreachable(`the conversation that asked (${entry.origin}) is gone, closed or cannot be resumed`)
     if (found.revive && !decided) {
-      return markSkipped(entry, `${record.status}; ${found.session.id} is stopped and is not restarted for it`)
+      return unreachable(`${found.session.id} is stopped and is not restarted for it`)
     }
     let to = found.session.id
     if (found.revive) {

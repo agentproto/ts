@@ -19,7 +19,7 @@ import { createSessionEventBus, type SessionEventBus } from "../../sessions/even
 import { readDelivery, writeDelivery } from "../resumption/delivery-store.js"
 import { installedResumption } from "../resumption/installed.js"
 import { createApprovalWaitAdapter } from "../wait-adapter.js"
-import { stableMessageId } from "../resumption/delivery.js"
+import { createResumptionDelivery, stableMessageId } from "../resumption/delivery.js"
 import { ContinuityLostError } from "../resumption/continuity-error.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
 import type { SessionMessage } from "../../messaging/session-message.js"
@@ -838,5 +838,49 @@ describe("stopping the delivery", () => {
     w.off()
     await tick(0)
     expect(ended).toBe(true)
+  })
+})
+
+describe("an attempt whose conversation is lost never overwrites a later state", () => {
+  it("the answer is read during the restart, then the restart loses the conversation: it stays resumed", async () => {
+    w.sessions.set("sess_a", row("sess_a", { status: "exited", endedReason: "daemon-restart" }))
+    let lose!: () => void
+    restartImpl = async id => {
+      w.restarts.push(id)
+      return new Promise<string>((_, reject) => { lose = () => reject(new ContinuityLostError("lost after launch", true)) })
+    }
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await tick(10)
+    installedResumption()?.waitReturned(rec.id, "sess_a")
+    expect(readDelivery(w.home, rec.id)?.state).toBe("resumed")
+    lose()
+    await tick(60_000)
+    expect(readDelivery(w.home, rec.id)?.state).toBe("resumed")
+    expect(get(rec.id).resumption?.manual).toBeUndefined()
+    expect(w.sent).toEqual([])
+  })
+
+  it("stopped during the continuity check: nothing is written", async () => {
+    w.off()
+    w.sessions.set("sess_a", row("sess_a", { status: "exited", endedReason: "daemon-restart" }))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    let refuse!: (why: string) => void
+    const d = createResumptionDelivery({
+      engine: w.engine,
+      registry: { get: id => w.sessions.get(id) as SessionDescriptor | undefined, sendMessage: async () => ({}) },
+      sessionEvents: w.bus,
+      resolveTarget: id => ({ session: w.sessions.get(id) as SessionDescriptor, revive: true }),
+      continuityRefusal: () => new Promise<string>(resolve => { refuse = resolve }),
+      log: line => w.logs.push(line),
+    })
+    d.deliver(get(rec.id))
+    await tick(10)
+    d.dispose()
+    refuse("the adapter cannot load this conversation again")
+    await tick(10)
+    expect(readDelivery(w.home, rec.id)?.state).toBe("queued")
+    expect(get(rec.id).resumption?.manual).toBeUndefined()
   })
 })
