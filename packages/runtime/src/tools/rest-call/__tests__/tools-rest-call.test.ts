@@ -19,8 +19,10 @@ import { defineWorkflow } from "@agentproto/workflow"
 import type { GatewayHandle } from "../../../index.js"
 import type { AgentSessionLike } from "../../../sessions/sessions.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../../../sessions/credentials.js"
-import { answerOf, valueOf } from "../outcome.js"
 import { unknownFields } from "../strict-input.js"
+import { BUILTIN_DETACH_NATIVE_TOOLS, BUILTIN_DETACH_RUN_TOOLS, BUILTIN_DETACH_WAIT_TOOLS } from "../../../tool-jobs/detach-config.js"
+import { resultOfMcp } from "../result/result.js"
+import { restAnswerOf } from "../result/rest.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -91,7 +93,7 @@ async function rest(method: "GET" | "POST", path: string, opts: { body?: unknown
     headers: { ...(opts.body !== undefined ? { "content-type": "application/json" } : {}), ...opts.headers },
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   })
-  return { status: res.status, json: (await res.json()) as Record<string, any> }
+  return { status: res.status, location: res.headers.get("location"), json: (await res.json()) as Record<string, any> }
 }
 const listed = async (query?: string, headers?: Record<string, string>) => {
   const out = await rest("GET", "/tools", { ...(query ? { query } : {}), ...(headers ? { headers } : {}) })
@@ -206,12 +208,14 @@ describe("POST /tools/<name>", () => {
     expect(out.json.error).toBe("tool_denied")
   })
 
-  it("gives the same result by MCP and POST /tools/<name> for ten read tools (the CLI leg is in the cli package)", async () => {
+  it("gives the same result by MCP and POST /tools/<name> for ten read tools, in its REST form (the CLI leg is in the cli package)", async () => {
+    const tools = (await listed()).json.tools as Array<{ name: string; inputSchema: unknown }>
     const bad: string[] = []
     for (const name of PARITY_TOOLS) {
       const viaMcp = await mcpCall(name)
       const viaRest = await rest("POST", `/tools/${name}`, { body: {} })
-      if (viaMcp.isError === true || viaRest.status !== 200 || JSON.stringify(viaRest.json.result) !== JSON.stringify(valueOf(viaMcp))) bad.push(name)
+      const expected = restAnswerOf(resultOfMcp(viaMcp, tools.find(t => t.name === name)!))
+      if (viaMcp.isError === true || viaRest.status !== 200 || expected.status !== 200 || JSON.stringify(viaRest.json) !== JSON.stringify(expected.body)) bad.push(name)
     }
     expect(bad).toEqual([])
   }, 120_000)
@@ -317,20 +321,20 @@ describe("who may call, row by row", () => {
   })
 
   it("reads an approval not yet given as a 403 refusal, not a failure", () => {
-    const out = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "approval_required", message: "ask first", request: { kind: "created_tool_call" } }) }] })
+    const out = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "approval_required", message: "ask first", request: { kind: "created_tool_call" } }) }] }, { name: "created_tool_call" }))
     expect(out.status).toBe(403)
     expect(out.body).toMatchObject({ error: "approval_required", request: { kind: "created_tool_call" } })
   })
 
   it("reads an isolated app and a structured errorCode as a refusal, and a prose error as a message, not a code", () => {
-    const isolated = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_isolated", message: "open it there" }) }] })
+    const isolated = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_isolated", message: "open it there" }) }] }, { name: "t" }))
     expect(isolated).toEqual({ status: 403, body: { error: "app_isolated", message: "open it there" } })
-    const structured = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the app is isolated", errorCode: "app_isolated" }) }] })
+    const structured = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the app is isolated", errorCode: "app_isolated" }) }] }, { name: "t" }))
     expect(structured.status).toBe(403)
     expect(structured.body).toMatchObject({ error: "app_isolated", message: "the app is isolated" })
-    const prose = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_call is not enabled: no resolver" }) }] })
+    const prose = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_call is not enabled: no resolver" }) }] }, { name: "t" }))
     expect(prose).toEqual({ status: 500, body: { error: "tool_failed", message: "app_call is not enabled: no resolver" } })
-    const coded = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the workflow is not declared", errorCode: "not-declared" }) }] })
+    const coded = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the workflow is not declared", errorCode: "not-declared" }) }] }, { name: "t" }))
     expect(coded).toEqual({ status: 500, body: { error: "not-declared", message: "the workflow is not declared" } })
   })
 
@@ -372,5 +376,101 @@ describe("unknown fields", () => {
     expect(unknownFields({ ...schema, additionalProperties: true }, { a: "x", z: 1 })).toEqual([])
     expect(unknownFields({ ...schema, additionalProperties: { type: "number" } }, { z: 1 })).toEqual([])
     expect(unknownFields({ ...schema, additionalProperties: true }, { closed: { d: 1 } })).toEqual(["closed.d"])
+  })
+})
+
+describe("one result shape: value, page, job, and an error per row", () => {
+  /** A session the daemon can wake (so a call may detach), and its token. */
+  function wakeableCaller(): { id: string; headers: Record<string, string> } {
+    const id = spawnCaller({ adapterSlug: "claude-code" })
+    return { id, headers: { [SESSION_TOKEN_HEADER]: mintSessionToken(id) } }
+  }
+
+  it("a paged tool answers { items, nextCursor } and the cursor reads the next page", async () => {
+    const first = await rest("POST", "/tools/role_list", { body: { limit: 1 } })
+    expect(first.status).toBe(200)
+    expect(first.json.result).toBeUndefined()
+    expect(first.json.items).toHaveLength(1)
+    expect(typeof first.json.nextCursor).toBe("string")
+    const next = await rest("POST", "/tools/role_list", { body: { limit: 1, cursor: first.json.nextCursor } })
+    expect(next.status).toBe(200)
+    expect(next.json.items).toHaveLength(1)
+    expect(next.json.items).not.toEqual(first.json.items)
+  })
+
+  it("a tool with no page shape is a value", async () => {
+    const out = await rest("POST", "/tools/tool_modes_get", { body: {} })
+    expect(out.status).toBe(200)
+    expect(Object.keys(out.json)).toEqual(["result"])
+  })
+
+  it("a detached call answers 202 with the job's Location, which reads it through tool_job_get until it settles", async () => {
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    await writeFile(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
+    const { headers } = wakeableCaller()
+    const out = await rest("POST", "/tools/command_execute", { body: { command: "node", args: ["-e", "setTimeout(() => console.log('settled'), 300)"], detach: "always" }, headers })
+    expect(out.status, JSON.stringify(out.json)).toBe(202)
+    expect(out.json).toMatchObject({ tool: "command_execute", status: "running" })
+    expect(out.json.jobId).toMatch(/^tj_[0-9a-f]{8}$/)
+    expect(out.location).toBe(`/tools/jobs/${out.json.jobId}`)
+    const deadline = Date.now() + 20_000
+    let read = await rest("GET", out.location!, { headers })
+    while (read.status === 202 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 100))
+      read = await rest("GET", out.location!, { headers })
+    }
+    expect(read.status, JSON.stringify(read.json)).toBe(200)
+    expect(JSON.stringify(read.json.result)).toContain("settled")
+  }, 30_000)
+
+  it("invalid input: 400 with the tool's own invalid_* code", async () => {
+    const out = await rest("POST", "/tools/config_set", { body: { key: "defaults.apps.exposedTools", value: 42 } })
+    expect(out.status, JSON.stringify(out.json)).toBe(400)
+    expect(out.json.error).toBe("invalid_value")
+  })
+
+  it("refused: 403 with the code, for a refusal the tool itself answers", async () => {
+    const out = await rest("POST", "/tools/tool_job_get", { body: { jobId: "tj_00000000" } })
+    expect(out.status, JSON.stringify(out.json)).toBe(403)
+    expect(out.json.error).toBe("caller_required")
+  })
+
+  it("not found: 404 with the code, from a tool and from a job read", async () => {
+    const { headers } = wakeableCaller()
+    const out = await rest("POST", "/tools/tool_job_get", { body: { jobId: "tj_00000000" }, headers })
+    expect(out.status, JSON.stringify(out.json)).toBe(404)
+    expect(out.json.error).toBe("not_found")
+    const job = await rest("GET", "/tools/jobs/tj_00000000", { headers })
+    expect(job.status).toBe(404)
+    expect(job.json.error).toBe("not_found")
+  })
+
+  it("conflict: 409 with the code", async () => {
+    const out = await rest("POST", "/tools/config_set", { body: { key: "defaults.apps.exposedTools", value: "read", revision: "not-the-revision" } })
+    expect(out.status, JSON.stringify(out.json)).toBe(409)
+    expect(out.json.error).toBe("stale_revision")
+  })
+
+  it("failure: 500 with tool_failed", async () => {
+    const out = await rest("POST", "/tools/file_read", { body: { path: join(workspace, "absent.txt") } })
+    expect(out.status).toBe(500)
+    expect(out.json.error).toBe("tool_failed")
+  })
+})
+
+describe("detach on MCP", () => {
+  it("every tool detachable today still carries its detach argument on /mcp, and /tools lists the same", async () => {
+    const id = spawnCaller({ adapterSlug: "claude-code" })
+    const headers = { [SESSION_TOKEN_HEADER]: mintSessionToken(id) }
+    const detachable = [...BUILTIN_DETACH_NATIVE_TOOLS, ...Object.keys(BUILTIN_DETACH_WAIT_TOOLS), ...Object.keys(BUILTIN_DETACH_RUN_TOOLS)]
+    const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp?deferred=0`), { requestInit: { headers } }))
+    type Listed = Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>
+    const viaMcp = await client.listTools().then(r => r.tools as Listed).finally(() => client.close())
+    const present = viaMcp.filter(t => detachable.includes(t.name))
+    expect(present.map(t => t.name)).toEqual(expect.arrayContaining(["command_execute", "app_tool_call", "inbox_wait", "approval_wait", "agent_start"]))
+    expect(present.filter(t => t.inputSchema.properties?.detach === undefined).map(t => t.name)).toEqual([])
+    const viaRest = (await listed(undefined, headers)).json.tools as Array<{ name: string; inputSchema: unknown }>
+    for (const t of present) expect(viaRest.find(r => r.name === t.name)?.inputSchema).toEqual(t.inputSchema)
   })
 })

@@ -1,5 +1,5 @@
 /** `agentproto tools` / `agentproto call` against an in-process daemon: same answer as MCP and REST, and the exit codes. */
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createGateway, type AgentSessionLike, type GatewayHandle } from "@agentproto/runtime"
 
 import { headersOf, runCall, runTools } from "../commands/tools.js"
+import { cliResultOf } from "../lib/tool-result.js"
 import { argumentsFromValues, describeInputs, optionsFromSchema } from "../lib/tool-schema-options.js"
 
 const freePort = (): Promise<number> =>
@@ -84,15 +85,16 @@ async function viaMcp(name: string): Promise<unknown> {
 }
 
 describe("agentproto call", () => {
-  it("prints the same result as MCP and POST /tools/<name> for ten read tools", async () => {
+  it("prints the same answer as POST /tools/<name> for ten read tools, and a value is the same as MCP's", async () => {
     const bad: string[] = []
     for (const name of PARITY_TOOLS) {
       const cli = await run(runCall, [name, "--json"])
-      const rest = (await (await fetch(`${gw.url}/tools/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()) as { result: unknown }
-      const mcp = await viaMcp(name)
-      if (cli.code !== 0 || JSON.stringify(JSON.parse(cli.out)) !== JSON.stringify({ result: mcp }) || JSON.stringify(rest.result) !== JSON.stringify(mcp)) bad.push(name)
+      const rest = (await (await fetch(`${gw.url}/tools/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()) as Record<string, unknown>
+      if (cli.code !== 0 || JSON.stringify(JSON.parse(cli.out)) !== JSON.stringify(rest)) bad.push(name)
     }
     expect(bad).toEqual([])
+    const mcp = await viaMcp("tool_modes_get")
+    expect(JSON.parse((await run(runCall, ["tool_modes_get", "--json"])).out)).toEqual({ result: mcp })
   }, 120_000)
 
   it("exits 2 on an unknown field or option and on a value of the wrong kind, and runs nothing", async () => {
@@ -186,5 +188,78 @@ describe("schema options", () => {
     expect(argumentsFromValues(opts, { "no-all": true })).toEqual({ all: false })
     expect(() => argumentsFromValues(opts, { all: true, "no-all": true })).toThrow(/both/)
     expect(describeInputs(opts).join("\n")).toContain("--all | --no-all")
+  })
+})
+
+describe("agentproto call: one result shape", () => {
+  /** A daemon-spawned session the daemon can wake, named by AGENTPROTO_SESSION_ID as inside that session. */
+  function asSession(): string {
+    const agentSession = { sessionId: "acp", async *send() {}, async cancel() {}, async close() {} } as unknown as AgentSessionLike
+    const id = gw.sessions.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession, adapterSlug: "mock" }).id
+    process.env.AGENTPROTO_SESSION_ID = id
+    return id
+  }
+  async function allowNode(): Promise<void> {
+    await mkdir(join(dir, ".agentproto"), { recursive: true })
+    await writeFile(join(dir, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
+  }
+  const command = (script: string) => JSON.stringify({ command: "node", args: ["-e", script], detach: "always" })
+
+  it("a paged tool prints its items and the --cursor of the next page", async () => {
+    const first = await run(runCall, ["role_list", "--limit", "1", "--json"])
+    expect(first.code).toBe(0)
+    const page = JSON.parse(first.out) as { items: unknown[]; nextCursor: string }
+    expect(page.items).toHaveLength(1)
+    expect(typeof page.nextCursor).toBe("string")
+    const readable = await run(runCall, ["role_list", "--limit", "1"])
+    expect(readable.err).toContain(`agentproto call role_list --cursor ${page.nextCursor}`)
+    const next = await run(runCall, ["role_list", "--limit", "1", "--cursor", page.nextCursor, "--json"])
+    expect(next.code).toBe(0)
+    expect(JSON.parse(next.out).items).not.toEqual(page.items)
+  })
+
+  it("a detached call prints its job id, and --wait prints its result", async () => {
+    await allowNode()
+    asSession()
+    const detached = await run(runCall, ["command_execute", "--input", command("setTimeout(() => console.log('settled'), 300)")])
+    expect(detached.code, detached.err).toBe(0)
+    expect(detached.out.trim()).toMatch(/^tj_[0-9a-f]{8}$/)
+    expect(detached.err).toContain("--wait")
+    const waited = await run(runCall, ["command_execute", "--input", command("setTimeout(() => console.log('settled'), 300)"), "--wait", "--json"])
+    expect(waited.code, waited.err).toBe(0)
+    expect(JSON.stringify(JSON.parse(waited.out).result)).toContain("settled")
+  }, 30_000)
+
+  it("--wait is bounded: past --wait-timeout it exits 1 with wait_timed_out and the job id", async () => {
+    await allowNode()
+    asSession()
+    const out = await run(runCall, ["command_execute", "--input", command("setTimeout(() => {}, 3000)"), "--wait", "--wait-timeout", "0.3", "--json"])
+    expect(out.code).toBe(1)
+    const body = JSON.parse(out.out) as { error: string; jobId: string }
+    expect(body.error).toBe("wait_timed_out")
+    expect(body.jobId).toMatch(/^tj_/)
+  }, 15_000)
+
+  it("each error row: the exit code, and the code with --json", async () => {
+    const invalid = await run(runCall, ["config_set", "--key", "defaults.apps.exposedTools", "--input", JSON.stringify({ value: 42 }), "--json"])
+    expect([invalid.code, JSON.parse(invalid.out).error]).toEqual([2, "invalid_value"])
+    const refused = await run(runCall, ["tool_job_get", "--jobId", "tj_00000000", "--json"])
+    expect([refused.code, JSON.parse(refused.out).error]).toEqual([1, "caller_required"])
+    const conflict = await run(runCall, ["config_set", "--key", "defaults.apps.exposedTools", "--revision", "not-the-revision", "--input", JSON.stringify({ value: "read" }), "--json"])
+    expect([conflict.code, JSON.parse(conflict.out).error]).toEqual([1, "stale_revision"])
+    const failed = await run(runCall, ["file_read", "--path", join(dir, "absent.txt"), "--json"])
+    expect([failed.code, JSON.parse(failed.out).error]).toEqual([1, "tool_failed"])
+    asSession()
+    const missing = await run(runCall, ["tool_job_get", "--jobId", "tj_00000000"])
+    expect(missing.code).toBe(1)
+    expect(missing.err).toMatch(/^not_found: /)
+  })
+
+  it("reads each REST answer back into its kind", () => {
+    expect(cliResultOf(200, { result: 1 })).toMatchObject({ kind: "value", value: 1 })
+    expect(cliResultOf(200, { items: [1], nextCursor: "c" })).toMatchObject({ kind: "page", items: [1], nextCursor: "c" })
+    expect(cliResultOf(202, { jobId: "tj_00000000" }, "/tools/jobs/tj_00000000")).toMatchObject({ kind: "job", location: "/tools/jobs/tj_00000000" })
+    expect(cliResultOf(400, { error: "invalid_input" })).toMatchObject({ kind: "error", exit: 2 })
+    for (const status of [403, 404, 409, 500]) expect(cliResultOf(status, { error: "x" })).toMatchObject({ kind: "error", code: "x", exit: 1 })
   })
 })

@@ -1,10 +1,11 @@
 /**
  * `agentproto tools [--json]`
- * `agentproto call <name> [--<field> value ...] [--input @file.json] [--json]`
+ * `agentproto call <name> [--<field> value ...] [--input @file.json] [--json] [--wait [--wait-timeout <s>]]`
  *
  * The daemon's tools by their MCP name, over the generic REST path
- * (`GET /tools`, `POST /tools/<name>`): the same tools, identity, rights and
- * validation as `/mcp`.
+ * (`GET /tools`, `POST /tools/<name>`, `GET /tools/jobs/<id>`): the same tools,
+ * identity, rights and validation as `/mcp`. What is printed for each kind of
+ * result is in `lib/tool-result.ts`.
  *
  * Exit codes: 0 ok, 2 invalid input, 1 a refusal or a failure (its code is printed).
  */
@@ -13,6 +14,7 @@ import { readFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { daemonFetch, discoverDaemon, printNoDaemonError } from "./_daemon-helpers.js"
 import { argumentsFromValues, describeInputs, optionsFromSchema, type FieldOption } from "../lib/tool-schema-options.js"
+import { cliResultOf, exitOf, printCliResult, type CliResult } from "../lib/tool-result.js"
 
 interface ListedTool {
   name: string
@@ -29,6 +31,9 @@ Usage:
 Each tool is called by its MCP name with \`agentproto call <name>\`.
 `
 
+/** How long `--wait` waits by default, in seconds. */
+const DEFAULT_WAIT_S = 600
+
 const CALL_USAGE = `agentproto call — call a daemon tool by its MCP name
 
 Usage:
@@ -41,9 +46,14 @@ a --<field> option overrides the same field of --input.
 
   --input <@file.json|json>  The arguments as a JSON object, from a file (@path) or inline.
   --json                     Print the full answer as JSON (the full error on a failure).
+  --wait                     A call that went on as a tool job: wait for its result.
+  --wait-timeout <seconds>   How long --wait waits (default ${DEFAULT_WAIT_S}); then the job id and exit 1.
   --help                     Show this help (with the tool's options when a name is given).
 
-Exit codes: 0 ok, 2 invalid input, 1 a refusal or a failure (the code is printed).
+A paged tool prints its items and, when there are more, the --cursor that reads the next page.
+A tool field named json, input, help, wait or wait-timeout is passed through --input.
+
+Exit codes: 0 ok, 2 invalid input, 1 a refusal, a conflict, a failure or a wait that ran out (the code is printed).
 `
 
 const out = (text: string): void => void process.stdout.write(text.endsWith("\n") ? text : `${text}\n`)
@@ -84,7 +94,32 @@ async function fetchTools(ep: { url: string; token?: string }): Promise<{ ok: tr
 function fail(status: number, body: Record<string, unknown>, json: boolean): number {
   if (json) out(JSON.stringify(body, null, 2))
   else err(`${String(body.error ?? "error")}: ${String(body.message ?? `the daemon answered ${status}`)}`)
-  return status === 400 ? 2 : 1
+  return exitOf(status)
+}
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+/**
+ * `--wait`: read the job at its `Location` (`GET /tools/jobs/<id>`, which reads it through `tool_job_get`)
+ * until it is no longer running, at most `timeoutMs`. Undefined when the time ran out.
+ */
+export async function waitForJob(
+  ep: { url: string; token?: string },
+  job: Extract<CliResult, { kind: "job" }>,
+  timeoutMs: number,
+  pause: (ms: number) => Promise<void> = sleep,
+): Promise<CliResult | undefined> {
+  const url = new URL(job.location ?? `/tools/jobs/${encodeURIComponent(job.jobId)}`, ep.url).toString()
+  const deadline = Date.now() + timeoutMs
+  let delay = 250
+  for (;;) {
+    const res = await daemonFetch(url, { headers: headersOf(ep, false) })
+    const read = cliResultOf(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>, res.headers.get("location"))
+    if (read.kind !== "job") return read
+    if (Date.now() + delay > deadline) return undefined
+    await pause(delay)
+    delay = Math.min(delay * 2, 5_000)
+  }
 }
 
 export async function runTools(argv: string[]): Promise<number> {
@@ -144,7 +179,12 @@ export async function runCall(argv: string[]): Promise<number> {
     return 0
   }
 
-  const parseOptions: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = { json: { type: "boolean" }, input: { type: "string" } }
+  const parseOptions: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = {
+    json: { type: "boolean" },
+    input: { type: "string" },
+    wait: { type: "boolean" },
+    "wait-timeout": { type: "string" },
+  }
   for (const f of schemaOptions.options as readonly FieldOption[]) {
     parseOptions[f.name] = f.kind === "boolean" ? { type: "boolean" } : { type: "string", multiple: f.kind.endsWith("[]") }
   }
@@ -152,10 +192,18 @@ export async function runCall(argv: string[]): Promise<number> {
     if (f.kind === "boolean" && !(`no-${f.name}` in parseOptions)) parseOptions[`no-${f.name}`] = { type: "boolean" }
   }
   let body: Record<string, unknown>
+  let wait: number | undefined
   try {
     const parsed = parseArgs({ args: rest, options: parseOptions, allowPositionals: false })
-    const fromInput = typeof parsed.values.input === "string" ? readInput(parsed.values.input) : {}
-    body = { ...fromInput, ...argumentsFromValues(schemaOptions, parsed.values as Record<string, string | boolean | string[]>) }
+    const { wait: wants, "wait-timeout": waitTimeout, ...values } = parsed.values as Record<string, string | boolean | string[]>
+    if (waitTimeout !== undefined && wants !== true) throw new Error("--wait-timeout needs --wait")
+    if (wants === true) {
+      const seconds = waitTimeout === undefined ? DEFAULT_WAIT_S : Number(waitTimeout)
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("--wait-timeout must be a positive number of seconds")
+      wait = seconds * 1000
+    }
+    const fromInput = typeof values.input === "string" ? readInput(values.input) : {}
+    body = { ...fromInput, ...argumentsFromValues(schemaOptions, values) }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
     const hint = schemaOptions.inputOnly.length > 0 ? `\nFields reachable through --input only:\n${schemaOptions.inputOnly.map(f => `  ${f.name} (${f.why})`).join("\n")}` : ""
@@ -165,9 +213,14 @@ export async function runCall(argv: string[]): Promise<number> {
   }
 
   const res = await daemonFetch(`${ep.url}/tools/${encodeURIComponent(name)}`, { method: "POST", headers: headersOf(ep, true), body: JSON.stringify(body) })
-  const answer = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  if (!res.ok) return fail(res.status, answer, json)
-  if (json) out(JSON.stringify(answer, null, 2))
-  else out(typeof answer.result === "string" ? answer.result : JSON.stringify(answer.result, null, 2))
-  return 0
+  let result = cliResultOf(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>, res.headers.get("location"))
+  if (result.kind === "job" && wait !== undefined) {
+    const settled = await waitForJob(ep, result, wait)
+    if (!settled) {
+      const message = `tool job ${result.jobId} is still running after ${wait / 1000} s; read it later with \`agentproto call tool_job_get --jobId ${result.jobId}\``
+      return printCliResult(name, { kind: "error", code: "wait_timed_out", message, exit: 1, body: { error: "wait_timed_out", message, jobId: result.jobId } }, json, { out, err })
+    }
+    result = settled
+  }
+  return printCliResult(name, result, json, { out, err })
 }
