@@ -73,11 +73,11 @@ function ansiC(body: string): string {
 }
 
 /**
- * The index of the next character at or after `k`: a backslash before a newline is a line continuation, and the shell removes it before it recognises anything (a sign, a word, a keyword),
+ * The index of the next character at or after `k`: a backslash before a newline is a line continuation (before a CR LF it is not: it protects the CR, and the newline ends the command), and the shell removes it before it recognises anything (a sign, a word, a keyword),
  * so it is no character. The one way the scanner moves on. Not applied inside single quotes or a comment, which are read to their own end.
  */
 function nextAt(str: string, k: number): number {
-  while (str[k] === "\\" && (str[k + 1] === "\n" || (str[k + 1] === "\r" && str[k + 2] === "\n"))) k += str[k + 1] === "\n" ? 2 : 3
+  while (str[k] === "\\" && str[k + 1] === "\n") k += 2
   return k
 }
 /** The index after `token` when it is written at `k` with continuations allowed between its characters (`$\<newline>(`), or -1. */
@@ -88,6 +88,13 @@ function tokenAt(str: string, k: number, token: string): number {
     at = nextAt(str, at + 1)
   }
   return at
+}
+
+/** Whether a line ends with an odd number of backslashes: the last one escapes the newline that follows. */
+function oddBackslashes(line: string): boolean {
+  let n = 0
+  while (n < line.length && line[line.length - 1 - n] === "\\") n += 1
+  return n % 2 === 1
 }
 
 /** The simple commands of a line, with the ones inside substitutions and subshells. Linear in the length of the line: each character is read by one frame. */
@@ -192,10 +199,18 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       let after = text.length
       while (at < text.length) {
         const nl = text.indexOf("\n", at)
-        const lineEnd = nl < 0 ? text.length : nl
-        const line = text.slice(at, lineEnd)
-        if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) { bodyEnd = at; after = nl < 0 ? text.length : nl + 1; break }
-        at = nl < 0 ? text.length : nl + 1
+        let line = text.slice(at, nl < 0 ? text.length : nl)
+        let next = nl < 0 ? text.length : nl + 1
+        // Unquoted, the lines are joined at a continuation before the line is compared with the delimiter; quoted, nothing is joined.
+        if (!h.quoted) {
+          while (next < text.length && oddBackslashes(line)) {
+            const more = text.indexOf("\n", next)
+            line = line.slice(0, -1) + text.slice(next, more < 0 ? text.length : more)
+            next = more < 0 ? text.length : more + 1
+          }
+        }
+        if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) { bodyEnd = at; after = next; break }
+        at = next
       }
       at = after
       const body = text.slice(bodyStart, bodyEnd)
@@ -1138,7 +1153,13 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     uncertainParts += 1
     const joined = words.join(" ")
     // What a rule searches in: the words, and the line as written with its continuations (backslash, newline) and then its quotes and backslashes removed, as a shell would join the name.
-    if (raw !== plainOf.raw) { const joinedLines = raw.replace(/\\\r?\n/g, ""); plainOf = { raw, text: joinedLines.replace(/['"\\]/g, ""), hidden: ANSI_C_OPENING.test(joinedLines) } }
+    if (raw !== plainOf.raw) {
+      // With the lines joined as a shell joins them, and also with a backslash before CR LF joined (it is not, but being wide costs nothing here).
+      const lf = raw.replace(/\\\n/g, "")
+      const crlf = raw.replace(/\\\r?\n/g, "")
+      const strip = (t: string): string => t.replace(/['"\\]/g, "")
+      plainOf = { raw, text: lf === crlf ? strip(lf) : `${strip(lf)}\n${strip(crlf)}`, hidden: ANSI_C_OPENING.test(lf) || ANSI_C_OPENING.test(crlf) }
+    }
     // A name written as `$'...'` is not decoded when a bound stopped the careful reading: it cannot be ruled out, whatever the words say. Said once, here.
     out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: `${joined}\n${plainOf.text}`, nameHidden: plainOf.hidden } })
   }

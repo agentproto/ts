@@ -982,6 +982,40 @@ describe("a line that could not be read with certainty: the rule asks when the l
       })
     })
 
+    describe("a backslash before CR LF is not a continuation; the end of an unquoted here-document is found through continuations", () => {
+      // [form with `zzcible x`, the same with `zzcible` alone]: the command runs in bash and zsh, at depth 0 and inside bash -c, with a pattern and an exact deny.
+      const runs: Array<[string, string, string]> = [
+        ["a backslash before CR LF protects the CR, the newline ends the command", "echo a \\\r\nzzcible x", "echo a \\\r\nzzcible"],
+        ["the delimiter line cut by a continuation", "cat <<E\na\nE\\\n\nzzcible x\nE\n", "cat <<E\na\nE\\\n\nzzcible\nE\n"],
+        ["a continuation, then the delimiter", "cat <<E\na\n\\\nE\nzzcible x\nE\n", "cat <<E\na\n\\\nE\nzzcible\nE\n"],
+        ["<<- with a tab, the delimiter line cut", "cat <<-E\n\ta\n\tE\\\n\nzzcible x\nE\n", "cat <<-E\n\ta\n\tE\\\n\nzzcible\nE\n"],
+        ["<<- with a tab, not cut", "cat <<-E\n\ta\n\tE\nzzcible x\nE\n", "cat <<-E\n\ta\n\tE\nzzcible\nE\n"],
+      ]
+      describe.each(runs)("%s", (_name, withArg, alone) => {
+        it("depth 0", () => {
+          expect(run(star, withArg).verdict, withArg).toBe("deny")
+          expect(run(exact, alone).verdict, alone).toBe("deny")
+        })
+        it("inside bash -c", () => {
+          expect(run(star, nest(withArg, 1)).verdict).toBe("deny")
+          expect(run(exact, nest(alone, 1)).verdict).toBe("deny")
+        })
+      })
+      it("a quoted delimiter joins nothing: the text stays text (witness)", () => {
+        for (const form of ["cat <<'E'\na\nE\\\n\nzzcible x\nE\n", "cat <<\\E\na\nE\\\n\nzzcible x\nE\n"]) {
+          expect(run(star, form).verdict, form).toBe("allow")
+          expect(run(star, nest(form, 1)).verdict).toBe("allow")
+        }
+      })
+      it("a here-document that is really text keeps its text (witness)", () => {
+        expect(run(star, "cat <<E\nzzcible x\nE\n").verdict).toBe("allow")
+      })
+      it("an uncertain part is searched with and without the CR LF joined", () => {
+        asks(star, `${filler}; zz\\\r\ncible x`)
+        asks(star, `${filler}; zz\\\ncible x`)
+      })
+    })
+
     describe("what is not a continuation is left as it is", () => {
       it("in a comment, the next line is a command of its own", () => {
         refuses(star, `# a note \\${"\n"}zzcible x`)
