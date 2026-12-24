@@ -130,7 +130,9 @@ export type SubmitOutcome =
   | { ok: false; reason: "bad_token" | "invalid_value" | "unsupported_slot" | "no_such_field" }
 
 /**
- * Spend the token, check the value, write the slot. The token is spent first
+ * Spend the token, check the value, write the slot. Surrounding whitespace is
+ * dropped first (a pasted token often carries a newline); an empty or
+ * oversized value is then refused. The token is spent first
  * so a wrong value never lets the same page be retried without a new one; the
  * caller mints a fresh token for the retry. Nothing here returns, logs or
  * throws the value.
@@ -146,9 +148,8 @@ export async function submitProtectedField(args: {
 }): Promise<SubmitOutcome> {
   if (!args.tokens.consume(args.token, args.scope)) return { ok: false, reason: "bad_token" }
   if (args.slug === undefined) return { ok: false, reason: "no_such_field" }
-  if (args.value.length === 0 || args.value.length > MAX_SECRET_CHARS || args.value !== args.value.trim()) {
-    return { ok: false, reason: "invalid_value" }
-  }
-  const put = await args.slots.put(args.slug, args.value)
+  const value = args.value.trim()
+  if (value.length === 0 || value.length > MAX_SECRET_CHARS) return { ok: false, reason: "invalid_value" }
+  const put = await args.slots.put(args.slug, value)
   return put.ok ? { ok: true, slug: args.slug } : { ok: false, reason: put.reason }
 }

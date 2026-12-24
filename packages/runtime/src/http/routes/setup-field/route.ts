@@ -11,8 +11,11 @@
  * The page is isolated from whatever frames it: a CSP `sandbox` without
  * `allow-same-origin` gives it an opaque origin, so no script of the framing
  * page can read its content or its token, even a page of the daemon's own
- * origin; `frame-ancestors` is limited to the daemon itself and the known
- * embedders (the same list as the app UI page); `Cross-Origin-Opener-Policy`
+ * origin; `frame-ancestors` is limited to the daemon itself, the known
+ * embedders (the same list as the app UI page) and the embedders the app
+ * declares in `ui.csp.frameDomains` (the ones its `/ui?embed=1` page may be
+ * framed by: CSP checks every ancestor, so the page must accept them too);
+ * `Cross-Origin-Opener-Policy`
  * and `Cross-Origin-Resource-Policy` are `same-origin`; nothing is cached; no
  * referrer is sent.
  *
@@ -22,6 +25,11 @@
  * bound to this app and step, and exists only in a page a foreign origin
  * cannot read. Any other `Origin` goes through the daemon's browser-origin
  * guard, like every other browser-reachable route.
+ *
+ * The form posts to a path without a query string. Under bearer auth on a
+ * non-loopback request the global gate wants the bearer on every request, so
+ * the submit is refused there: the page is meant for the daemon's own origin
+ * (loopback, or a front door that authenticates on its own).
  */
 
 import { randomBytes } from "node:crypto"
@@ -42,6 +50,14 @@ import {
 import { readSetupSteps, runFor, type RegisterAppSetupToolsOptions } from "../../../apps/setup/tools.js"
 
 const ROUTE_RE = /^\/apps\/(.+)\/setup\/steps\/([^/]+)$/
+/** A CSP host source an app may declare: a scheme, or a scheme and a host, nothing that could end the directive. */
+const SOURCE_RE = /^[A-Za-z][A-Za-z0-9+.-]*:(?:\/\/[^\s;,'"]+)?$/
+
+/** `frame-ancestors` sources of the page: the daemon's list, plus the embedders the app itself declares. */
+export function fieldFrameAncestors(base: readonly string[], app: { ui?: { csp?: { frameDomains?: readonly string[] } } }): string[] {
+  const declared = (app.ui?.csp?.frameDomains ?? []).filter(d => SOURCE_RE.test(d))
+  return [...new Set([...base, ...declared])]
+}
 
 export interface SetupFieldRouteCtx {
   appRegistry: AppRegistry
@@ -138,6 +154,7 @@ export async function handleSetupFieldRoute(req: IncomingMessage, res: ServerRes
   const scope = { appId: app.appId, stepId }
   const action = protectedFieldPath(app.appId, stepId)
   const nonce = randomBytes(16).toString("base64url")
+  const ancestors = fieldFrameAncestors(ctx.frameAncestors, app)
   const view = (error?: string): string =>
     renderProtectedFieldPage({
       title: field.title ?? field.prompt,
@@ -151,7 +168,7 @@ export async function handleSetupFieldRoute(req: IncomingMessage, res: ServerRes
     })
 
   if (req.method === "GET") {
-    sendHtml(res, 200, view(), nonce, ctx.frameAncestors, false)
+    sendHtml(res, 200, view(), nonce, ancestors, false)
     return true
   }
 
@@ -175,19 +192,22 @@ export async function handleSetupFieldRoute(req: IncomingMessage, res: ServerRes
     return true
   }
   const result = (done: boolean, message: string, status: number): void =>
-    sendHtml(res, status, renderProtectedFieldResult({ title: field.title ?? field.prompt, stepId, done, message, nonce }), nonce, ctx.frameAncestors, true)
+    sendHtml(res, status, renderProtectedFieldResult({ title: field.title ?? field.prompt, stepId, done, message, nonce }), nonce, ancestors, true)
 
-  const outcome = await submitProtectedField({ tokens, slots, scope, slug, token, value: value.trim() })
+  const outcome = await submitProtectedField({ tokens, slots, scope, slug, token, value })
   if (!outcome.ok) {
     if (outcome.reason === "bad_token") result(false, "This page has expired or was already used. Reload it and try again.", 410)
-    else if (outcome.reason === "invalid_value") sendHtml(res, 422, view("That value is not accepted. Check it and try again."), nonce, ctx.frameAncestors, false)
+    else if (outcome.reason === "invalid_value") sendHtml(res, 422, view("That value is not accepted. Check it and try again."), nonce, ancestors, false)
     else json(res, 404, { error: "not_found", message: "no such secret field." })
     return true
   }
   // The value is stored. Let the engine see the slot filled and record the step as done: no value passes through it.
+  // Only what the engine recorded makes the page say "done".
   try {
-    await runFor(app, steps, { only: [stepId] }, { ...ctx.setup, deps: { protectedField: protectedFieldDeps(slots) } })
-    result(true, "Saved. You can close this page.", 200)
+    const run = await runFor(app, steps, { only: [stepId] }, { ...ctx.setup, deps: { protectedField: protectedFieldDeps(slots) } })
+    const report = run.steps.find(s => s.id === stepId)
+    if (report?.status === "done") result(true, "Saved. You can close this page.", 200)
+    else result(false, "The value was saved, but this setup step is not done yet. Run setup again to finish it.", 200)
   } catch {
     result(false, "The value was saved, but the setup record could not be updated. Run setup again.", 500)
   }

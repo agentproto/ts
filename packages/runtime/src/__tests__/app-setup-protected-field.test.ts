@@ -32,7 +32,9 @@ import { initDataRoot } from "../apps/data-markers.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { makeTelegramBotCredsStore, registerTelegramBotTools } from "../messaging/telegram-bot-creds.js"
 import { runAppSetup } from "../apps/setup/engine.js"
-import { FIELD_TOKEN_TTL_MS, makeFieldTokens, makeSecretSlotStore, protectedFieldDeps, submitProtectedField } from "../apps/setup/protected-field.js"
+import { FIELD_TOKEN_TTL_MS, fieldTokens, makeFieldTokens, makeSecretSlotStore, protectedFieldDeps, submitProtectedField } from "../apps/setup/protected-field.js"
+import { fieldFrameAncestors } from "../http/routes/setup-field/route.js"
+import { SetupInputError } from "../apps/setup/types.js"
 import { PAGE_CSS } from "../apps/setup/protected-field-page.js"
 import type { AppSetupStore } from "../apps/setup/ledger.js"
 import type { ConversationStore } from "../conversations/conversations.js"
@@ -196,9 +198,10 @@ describe("a secret setup step, over a running daemon", () => {
         prompt: "Bot token",
         url: `/apps/${encodeURIComponent(APP_ID)}/setup/steps/${STEP}`,
       })
-      const run = json(await client.callTool({ name: "app_setup_run", arguments: { appId: APP_ID, answers: { [STEP]: FAKE_SECRET } } }))
-      expect(run.steps[0].status).toBe("failed")
-      expect(run.steps[0].error.code).toBe("setup_failed")
+      // Refused as bad input, before any step runs.
+      const run = (await client.callTool({ name: "app_setup_run", arguments: { appId: APP_ID, answers: { [STEP]: FAKE_SECRET } } })) as { isError?: boolean }
+      expect(run.isError).toBe(true)
+      expect(JSON.stringify(run)).toContain("is a secret")
       expect(JSON.stringify(run)).not.toContain(FAKE_SECRET)
     } finally {
       await stop()
@@ -321,6 +324,9 @@ describe("a secret setup step, over a running daemon", () => {
     const { pageUrl, stop, telegramCreds } = await boot()
     try {
       expect((await submit(pageUrl, { token: "not-a-token", value: FAKE_SECRET })).status).toBe(410)
+      // A real token, minted for another step of the same app, or for the same step of another app.
+      expect((await submit(pageUrl, { token: fieldTokens.mint({ appId: APP_ID, stepId: "other-step" }), value: FAKE_SECRET })).status).toBe(410)
+      expect((await submit(pageUrl, { token: fieldTokens.mint({ appId: "@example/other-app", stepId: STEP }), value: FAKE_SECRET })).status).toBe(410)
       expect(await telegramCreds.exists(ALIAS)).toBe(false)
     } finally {
       await stop()
@@ -383,6 +389,24 @@ describe("a secret setup step, over a running daemon", () => {
     }
   })
 
+  it("says done only when the engine recorded the step as done", async () => {
+    // `skip_if` needs consent the page never gives: the value is stored, the step stays pending.
+    const { client, pageUrl, stop, telegramCreds } = await boot({ ...secretStep(), skip_if: { cmd: "false" } } as AppSetupStep)
+    try {
+      const page = await (await fetch(pageUrl)).text()
+      const res = await submit(pageUrl, { token: tokenOf(page), value: FAKE_SECRET })
+      const body = await res.text()
+      expect(body).toContain('"done":false')
+      expect(body).not.toContain('"done":true')
+      expect(body).not.toContain(FAKE_SECRET)
+      expect(await telegramCreds.exists(ALIAS)).toBe(true)
+      const status = json(await client.callTool({ name: "app_setup_status", arguments: { appId: APP_ID } }))
+      expect(status.steps[0].status).not.toBe("done")
+    } finally {
+      await stop()
+    }
+  })
+
   it("fails closed on a slot this host cannot store: unsupported step, and no page", async () => {
     const { client, pageUrl, stop } = await boot(secretStep("example/api-key"))
     try {
@@ -425,6 +449,16 @@ describe("submit tokens", () => {
     expect(tokens.consume(t, scope)).toBe(true)
   })
 
+  it("submitProtectedField trims surrounding whitespace itself, and refuses a blank value", async () => {
+    const tokens = makeFieldTokens()
+    const written: string[] = []
+    const slots = makeSecretSlotStore({ read: async () => null, write: async (_a, c) => void written.push(c.token), exists: async () => false })
+    expect(await submitProtectedField({ tokens, slots, scope, slug: SLUG, token: tokens.mint(scope), value: `  ${FAKE_SECRET}\n` })).toEqual({ ok: true, slug: SLUG })
+    expect(written).toEqual([FAKE_SECRET])
+    expect(await submitProtectedField({ tokens, slots, scope, slug: SLUG, token: tokens.mint(scope), value: " \n " })).toEqual({ ok: false, reason: "invalid_value" })
+    expect(written).toEqual([FAKE_SECRET])
+  })
+
   it("submitProtectedField writes nothing on an expired token", async () => {
     let now = 0
     const tokens = makeFieldTokens({ now: () => now })
@@ -459,11 +493,26 @@ describe("the setup engine with a protected field", () => {
     expect(r.errors[0]).toMatchObject({ code: "setup_unsupported_step" })
   })
 
+  it("refuses a secret in answers up front, even when the step is not run in this pass", async () => {
+    const steps = [secretStep(), { id: "name", kind: "prompt", prompt: "Name" } as AppSetupStep]
+    const run = runAppSetup({ appId: APP_ID, steps, store: memStore(), input: { only: ["name"], answers: { name: "x", [STEP]: FAKE_SECRET } }, deps: { protectedField: protectedFieldDeps(slots(true)) } })
+    await expect(run).rejects.toBeInstanceOf(SetupInputError)
+    await expect(run).rejects.not.toThrow(FAKE_SECRET)
+  })
+
   it("converges to done, with no value, when the slot already holds one", async () => {
     const store = memStore()
     const r = await runAppSetup({ appId: APP_ID, steps: [secretStep()], store, deps: { protectedField: protectedFieldDeps(slots(true)) } })
     expect(r.steps[0]).toMatchObject({ status: "done", satisfiedBy: "probe", persistedTo: `secret:${SLUG}` })
     expect(JSON.stringify(store.record)).not.toContain("AAE")
     expect(r.answers).toEqual({})
+  })
+})
+
+describe("frame ancestors of the field page", () => {
+  it("adds the embedders the app declares, and drops anything that is not a plain source", () => {
+    const app = { ui: { csp: { frameDomains: ["https://embed.example.com", "https://x.example; script-src *", "vscode-webview:"] } } }
+    expect(fieldFrameAncestors(["vscode-webview:"], app)).toEqual(["vscode-webview:", "https://embed.example.com"])
+    expect(fieldFrameAncestors(["vscode-webview:"], {})).toEqual(["vscode-webview:"])
   })
 })

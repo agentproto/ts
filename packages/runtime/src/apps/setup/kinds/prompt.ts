@@ -19,18 +19,12 @@ function validator(step: AppSetupPromptStep): { valid: (v: unknown) => boolean; 
  * `prompt` of `type: secret`: the value is typed in a page the daemon serves
  * and goes straight to the declared slot. It is never an answer, never a tool
  * argument, never recorded: the engine only learns whether the slot is filled.
+ * A secret passed in `answers` is refused up front (`engine.ts#validateInput`).
  */
 async function runSecret(ctx: KindCtx<AppSetupPromptStep>): Promise<KindResult> {
   const slug = ctx.step.persist?.secret_slug
   const field = ctx.deps.protectedField
   if (slug === undefined || !field) return { status: "failed", code: "setup_unsupported_step", message: "a secret prompt is not supported by this host." }
-  if (ctx.input.answers?.[ctx.step.id] !== undefined) {
-    return {
-      status: "failed",
-      code: "setup_failed",
-      message: `step '${ctx.step.id}' is a secret: it is never accepted as an answer. Type it in the page the host serves (see needs.url).`,
-    }
-  }
   const url = field.pageUrl(ctx.appId, ctx.step.id)
   return {
     status: "pending",
