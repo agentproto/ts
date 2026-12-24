@@ -104,7 +104,7 @@ describe("the tools", () => {
       ["app_data_read", { appId: RULES }], ["app_data_write", { appId: RULES }], ["app_data_list", { appId: RULES }],
       ["app_data_migrate", { appId: RULES }], ["app_data_relocate", { appId: RULES }], ["app_external_list", { appId: RULES }],
       ["app_external_read", { appId: RULES }], ["app_link_mint", { appId: RULES }], ["app_apply", { appId: RULES }],
-      ["app_unapply", { appId: RULES }], ["app_uninstall", { appId: RULES }], ["app_resync", { appId: RULES }], ["app_run", { appId: RULES }],
+      ["app_unapply", { appId: RULES }], ["app_uninstall", { appId: RULES }], ["app_resync", { appId: RULES }], ["app_setup_run", { appId: RULES }], ["app_setup_status", { appId: RULES }], ["app_run", { appId: RULES }],
       ["app_status", { appRunId: "run-1" }], ["app_stop", { appRunId: "run-1" }], ["app_state_get", { appId: RULES }],
       ["app_state_list", { appId: RULES }], ["app_state_append", { appId: RULES }], ["app_artifact_get", { appId: RULES }],
       ["app_skill_get", { appId: RULES }], ["app_updates", { appId: RULES }], ["approval_request", { appId: RULES }],

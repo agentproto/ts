@@ -180,6 +180,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   app_external_list: { apps: appId }, app_external_read: { apps: appId },
   app_link_mint: { apps: appId },
   app_apply: { apps: appId }, app_unapply: { apps: appId, repair: true }, app_uninstall: { apps: appId, repair: true }, app_resync: { apps: appId },
+  app_setup_run: { apps: appId }, app_setup_status: { apps: appId },
   app_run: { apps: appId }, app_status: { apps: fromRun }, app_stop: { apps: fromRun, repair: true },
   app_state_get: { apps: appId }, app_state_list: { apps: appId }, app_state_append: { apps: appId },
   app_artifact_get: { apps: appId }, app_skill_get: { apps: appId },

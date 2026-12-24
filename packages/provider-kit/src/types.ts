@@ -98,12 +98,53 @@ export interface AdapterHandle {
   check(): Promise<boolean>
 }
 
-/** Setup-ledger record. Timestamps + step ids only — never cred values. */
+/** Status of one setup step (AIP-53 setup ledger). */
+export type SetupStepStatus =
+  | "done"
+  | "skipped"
+  | "declined"
+  | "not-applicable"
+  | "pending"
+  | "failed"
+
+/** One step entry of a setup ledger record. Never carries a secret value. */
+export interface SetupLedgerStep {
+  id: string
+  /**
+   * ISO-8601 of when the step completed. Written by the harness wizards and
+   * kept for them; a record without `status` is read as `done`.
+   */
+  completedAt?: string
+  /** Absent on a record written before the extended format: read as `done`. */
+  status?: SetupStepStatus
+  /** ISO-8601 of the last change to this entry. */
+  at?: string
+  /** App version the entry was written under. */
+  appVersion?: string
+  /** Stable hash of the step definition the entry was written for. */
+  fingerprint?: string
+  /** True when the step was skipped because its `skip_if` matched. */
+  skippedViaSkipIf?: boolean
+  /** Name of the slot a captured value landed in; never the value. */
+  persistedTo?: string
+}
+
+/**
+ * Setup-ledger record. Timestamps, step ids and non-secret answers only,
+ * never cred values. The harness wizards write `{slug, completedAt, steps}`;
+ * the app setup engine also writes the optional fields below.
+ */
 export interface SetupLedgerRecord {
   slug: string
   /** ISO-8601 of when setup completed. */
   completedAt: string
-  steps: { id: string; completedAt: string }[]
+  steps: SetupLedgerStep[]
+  /** App setup only: the `(app, workspace, user)` tuple the record belongs to. */
+  appId?: string
+  workspaceId?: string
+  userId?: string
+  /** App setup only: the non-secret answers, keyed by dotted key. */
+  answers?: Record<string, unknown>
 }
 
 /** Resolve a slug to a handle, or `null` when not installed/importable. */

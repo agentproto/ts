@@ -120,9 +120,9 @@ import {
   type StagedApp,
 } from "./remote-install.js"
 import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
-import { appDataDir } from "./data.js"
+import { withAppSetupState } from "./setup/tools.js"
 import { findAppRootFromFile, isInside } from "./path-helpers.js"
-import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
+import { appDataDir, appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
 import { isSessionTerminal, runSequentially, sequenceEnd, waitForSessionTerminal } from "./run-sequence.js"
@@ -3221,7 +3221,7 @@ export function registerAppTools(
       dirMissing: boolean
       operatorReadGrants?: string[]
       registryProblems?: string[]
-      configPending?: boolean
+      configPending?: boolean; setup?: unknown
       unmetRequires?: UnmetRequirement[]
       runCount: number
       runs: {
@@ -3247,7 +3247,7 @@ export function registerAppTools(
     ...(app.operatorReadGrants ? { operatorReadGrants: app.operatorReadGrants } : {}),
     ...(app.registryProblems ? { registryProblems: app.registryProblems } : {}),
     ...(app.dataConfig !== undefined ? { configFile: app.dataConfig.file } : {}),
-    ...(app.configPending ? { configPending: true } : {}),
+    ...(app.configPending ? { configPending: true } : {}), ...(app.setup ? { setup: app.setup } : {}),
     ...(app.unmetRequires ? { unmetRequires: app.unmetRequires } : {}),
     agents: app.agents.map(a => a.id),
     workflows: app.workflows.map(w => w.id),
@@ -3282,7 +3282,7 @@ export function registerAppTools(
       const runs = appRegistry.listRuns()
       const issues = appRegistry.listIssues()
       const repairs = new Map(appRegistry.listRepairs().map(r => [r.appId, r]))
-      return appRegistry.listApps().map(listed => withoutPageTools(listed)).map(app => ({
+      return withAppSetupState(appRegistry.listApps().map(listed => withoutPageTools(listed)).map(app => ({
         ...app,
         dataDir: appDataDir(app),
         dirMissing: !existsSync(app.dir),
@@ -3318,7 +3318,7 @@ export function registerAppTools(
             ...(r.model !== undefined ? { model: r.model } : {}),
             sessions: r.sessions.length,
           })),
-      }))
+      })))
     },
     transformers: [
       catchErrors(),

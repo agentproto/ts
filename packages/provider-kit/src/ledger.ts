@@ -53,11 +53,30 @@ export function makeSetupLedger(opts: MakeSetupLedgerOpts = {}): SetupLedger {
     async read(slug: string): Promise<SetupLedgerRecord | null> {
       try {
         const raw = await readFile(fileFor(slug), "utf8")
-        return JSON.parse(raw) as SetupLedgerRecord
+        return normalizeRecord(JSON.parse(raw))
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
         throw err
       }
     },
+  }
+}
+
+/**
+ * Reads the format the harness ledger used before the array form (`steps` was
+ * an object keyed by step id) as the array form, so every reader sees one
+ * shape. A record already in the array form is returned untouched.
+ */
+type LegacySteps = Record<string, { completedAt?: string }>
+function normalizeRecord(raw: SetupLedgerRecord & { steps?: SetupLedgerRecord["steps"] | LegacySteps; updatedAt?: string }): SetupLedgerRecord {
+  const steps = raw.steps
+  if (steps === undefined || Array.isArray(steps)) return raw as SetupLedgerRecord
+  return {
+    ...raw,
+    completedAt: raw.completedAt ?? raw.updatedAt ?? "",
+    steps: Object.entries(steps as LegacySteps).map(([id, entry]) => ({
+      id,
+      completedAt: entry?.completedAt ?? raw.completedAt ?? "",
+    })),
   }
 }

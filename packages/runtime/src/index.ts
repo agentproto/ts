@@ -314,7 +314,7 @@ import { createAppServiceStore, type AppServiceStore } from "./apps/services.js"
 import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./apps/data.js"
 import { registerAppDataRelocateTools } from "./apps/data-relocate.js"
 import { APP_STATE_APPEND_TOOL_NAME } from "./apps/state.js"
-import { registerAppExternalTools } from "./apps/external.js"
+import { registerAppExternalTools, registerAppSetupTools } from "./apps/setup/tools.js"
 import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeSessionAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
@@ -5440,7 +5440,7 @@ export async function createGateway(
     // dir). No write/delete tool exists here by design; binary files are
     // never read into a tool response — see GET /apps/:appId/external-blob
     // in http-server.ts for that.
-    registerAppExternalTools(server, { appRegistry, callerScope })
+    registerAppExternalTools(server, { appRegistry, callerScope }); registerAppSetupTools(server, { appRegistry, callerScope, dispatchTool })
     registerTelegramBotTools(server, { telegramCreds: telegramBotCreds })
     // MCP Apps — agentproto_sessions panel via the AgnoMcpApp adapter.
     // Tool: agentproto_sessions  Resource: ui://agentproto_sessions/view

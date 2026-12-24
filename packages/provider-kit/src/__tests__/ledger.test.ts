@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeSetupLedger } from "../ledger.js"
@@ -42,5 +42,31 @@ describe("makeSetupLedger", () => {
     const path = join(home, "setup", "ngrok.json")
     const st = await stat(path)
     expect(st.mode & 0o777).toBe(0o600)
+  })
+
+  it("reads the object-keyed steps of the earlier harness format as the array form", async () => {
+    const dir = join(home, "setup")
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      join(dir, "legacy.json"),
+      JSON.stringify({ slug: "legacy", completedAt: "2026-01-01T00:00:00.000Z", steps: { auth: { completedAt: "2026-01-02T00:00:00.000Z" } } }),
+    )
+    const rec = await makeSetupLedger({ home }).read("legacy")
+    expect(rec?.steps).toEqual([{ id: "auth", completedAt: "2026-01-02T00:00:00.000Z" }])
+  })
+
+  it("round-trips the extended fields (status, fingerprint, answers)", async () => {
+    const ledger = makeSetupLedger({ home })
+    const rec: SetupLedgerRecord = {
+      slug: "app.x",
+      completedAt: "",
+      appId: "@example/demo-app",
+      workspaceId: "w",
+      userId: "u",
+      answers: { "cloud.provider": "none" },
+      steps: [{ id: "a", status: "declined", at: "2026-01-01T00:00:00.000Z", fingerprint: "f1" }],
+    }
+    await ledger.write("app.x", rec)
+    expect(await ledger.read("app.x")).toEqual(rec)
   })
 })

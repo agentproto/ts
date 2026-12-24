@@ -58,6 +58,7 @@ export default createTsupConfig({
     "first-party-catalog-gen": "src/first-party-catalog-gen.ts",
     "app-remote-install": "src/apps/remote-install.ts",
     "app-install-offline": "src/apps/install-offline.ts",
+    "app-setup-input": "src/apps/setup/input.ts",
     "app-data-plan": "src/apps/data-plan.ts",
     "app-data-location": "src/apps/data-location.ts",
     "app-data-markers": "src/apps/data-markers.ts",

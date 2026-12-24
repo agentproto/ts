@@ -52,6 +52,8 @@ const DAEMON_TOOL_NAME_LIST = [
   "app_run",
   "app_session_events",
   "app_session_tree",
+  "app_setup_run",
+  "app_setup_status",
   "app_skill_get",
   "app_state_append",
   "app_state_get",

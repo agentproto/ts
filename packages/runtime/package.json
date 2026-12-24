@@ -200,6 +200,11 @@
       "import": "./dist/app-install-offline.mjs",
       "default": "./dist/app-install-offline.mjs"
     },
+    "./app-setup-input": {
+      "types": "./dist/app-setup-input.d.ts",
+      "import": "./dist/app-setup-input.mjs",
+      "default": "./dist/app-setup-input.mjs"
+    },
     "./app-data-plan": {
       "types": "./dist/app-data-plan.d.ts",
       "import": "./dist/app-data-plan.mjs",
