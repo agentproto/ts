@@ -222,16 +222,42 @@ export function appLinkApprovalRequest(
   return result ?? undefined
 }
 
-export type AppLinkApprovalRefusal = "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
+/** The app whose page asks for an approval answer when none is configured: the built-in conversation app. */
+export const BUILTIN_APPROVAL_PAGE_APP = "@agentproto/session-chat"
+const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?:\/|$)/
 
-/** Why a link may not touch this approval, or `undefined` when it may: its
+/** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
+export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
+  try {
+    const id = uiBaseUrl === undefined ? undefined : APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
+    if (id !== undefined && id !== "") return id
+  } catch { /* unreadable: the built-in app */ }
+  return BUILTIN_APPROVAL_PAGE_APP
+}
+
+let approvalPageApp = BUILTIN_APPROVAL_PAGE_APP
+/** The app an approval link token must come from. */
+export const currentApprovalPageApp = (): string => approvalPageApp
+/** Set once at boot from `approvals.uiBaseUrl`. Returns a function that puts back what was there. */
+export function installApprovalPageApp(uiBaseUrl: string | undefined): () => void {
+  const before = approvalPageApp
+  const mine = approvalPageAppOf(uiBaseUrl)
+  approvalPageApp = mine
+  return () => { if (approvalPageApp === mine) approvalPageApp = before }
+}
+
+export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
+
+/** Why a link may not touch this approval, or `undefined` when it may: its token comes from the approval page app, its
  *  `approvalId` claim names exactly the route's id, it carries a verified
  *  `telegramUserId`, and that id is in `approvals.humanTelegramIds` (an
  *  empty list refuses everyone). */
 export function appLinkApprovalRefusal(
   request: AppLinkApprovalRequest,
   humanTelegramIds: readonly string[],
+  pageApp: string = approvalPageApp,
 ): AppLinkApprovalRefusal | undefined {
+  if (!isSameApp(request.auth.appId, pageApp)) return "wrong_app"
   if (request.auth.claims.approvalId === undefined || request.auth.claims.approvalId !== request.approvalId) {
     return "claim_mismatch"
   }

@@ -4,7 +4,7 @@
  * and `authorizeAppLink` hands the non-reserved claims back.
  */
 
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -12,6 +12,7 @@ import { registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { authorizeAppLink } from "../apps/link-auth.js"
+import { installApprovalPageApp } from "../apps/link-gate.js"
 import { verifyAppLinkSessionToken, verifyAppLinkToken } from "../apps/link-token.js"
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
@@ -24,10 +25,10 @@ const telegramCreds: TelegramBotCredsStore = {
   exists: async alias => alias === "default",
 }
 
-async function setup(share: { sharePublicBase?: string; shareRouteId?: string } = {}) {
+async function setup(share: { sharePublicBase?: string; shareRouteId?: string } = {}, installedAs: string = APP_ID) {
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({
-    appId: APP_ID,
+    appId: installedAs,
     dir: "/tmp/approvals",
     agents: [],
     workflows: [],
@@ -66,9 +67,12 @@ const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError ==
 
 describe("app_link_mint: optional sessionId and generic claims", () => {
   let mint: Awaited<ReturnType<typeof setup>>["mint"]
+  let restorePageApp: (() => void) | undefined
   beforeEach(async () => {
+    restorePageApp = installApprovalPageApp(`https://host.example/apps/${APP_ID}/ui`)
     ;({ mint } = await setup())
   })
+  afterEach(() => restorePageApp?.())
 
   it("mints a claims-only link whose exchange yields a session token and the claims in the body", async () => {
     const minted = await mint({ claims: { approvalId: "a1" } })
@@ -186,5 +190,50 @@ describe("app_link_mint: the one share-link rule", () => {
     ) as { linkKind: string; url?: string }
     expect(body.linkKind).toBe("device")
     expect(body.url).toContain("https://xyz.agentproto.cloud/d/xyz/apps/")
+  })
+})
+
+describe("app_link_mint: an approval link token is only valid for the approval page app", () => {
+  it("refuses an approval claim for any other app, and takes it for the page app", async () => {
+    const restore = installApprovalPageApp("https://host.example/apps/@other/page/ui")
+    try {
+      const { mint } = await setup()
+      const refused = await mint({ claims: { approvalId: "a1" } })
+      expect(isError(refused)).toBe(true)
+      expect(text(refused)).toContain("an approval link token is only valid for the approval page app")
+      const refusedWithSession = await mint({ sessionId: "sess_1", claims: { approvalId: "a1" } })
+      expect(isError(refusedWithSession)).toBe(true)
+    } finally {
+      restore()
+    }
+  })
+  it("with no page app configured only the built-in app takes an approval claim, under its former id too", async () => {
+    const restore = installApprovalPageApp(undefined)
+    try {
+      const { mint } = await setup()
+      expect(isError(await mint({ claims: { approvalId: "a1" } }))).toBe(true)
+    } finally {
+      restore()
+    }
+  })
+  it("takes the built-in app's former id as the same app", async () => {
+    const restore = installApprovalPageApp(undefined)
+    try {
+      const { mint } = await setup({}, "@agentproto/session-chat")
+      expect(isError(await mint({ appId: "@agentik/session-chat", claims: { approvalId: "a1" } }))).toBe(false)
+      expect(isError(await mint({ appId: "@agentproto/session-chat", claims: { approvalId: "a1" } }))).toBe(false)
+    } finally {
+      restore()
+    }
+  })
+  it("a link about a session or about another claim is minted for any app, as before", async () => {
+    const restore = installApprovalPageApp(undefined)
+    try {
+      const { mint } = await setup()
+      expect(isError(await mint({ sessionId: "sess_1" }))).toBe(false)
+      expect(isError(await mint({ claims: { dossier: "d1" } }))).toBe(false)
+    } finally {
+      restore()
+    }
   })
 })

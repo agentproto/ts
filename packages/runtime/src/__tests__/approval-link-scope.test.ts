@@ -28,7 +28,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import { appLinkTunnelBypass } from "../apps/link-gate.js"
+import { appLinkTunnelBypass, approvalPageAppOf, installApprovalPageApp } from "../apps/link-gate.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -60,6 +60,8 @@ function noopHeartbeat(): HeartbeatRunner {
 }
 
 const APP_ID = "@acme/browser"
+const PAGE_APP = "@agentproto/session-chat"
+const OLD_PAGE_APP = "@agentik/session-chat"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
 const BOT_SECRET = "bot-bridge-secret"
 const OWNER_TG = "4242"
@@ -140,8 +142,8 @@ function requestApproval(opts: { channels?: Array<"telegram" | "ui_card">; expir
   )
 }
 
-function linkToken(claims: Record<string, string>): string {
-  return mintAppLinkSessionToken({ appId: APP_ID, claims, ttlMs: 60_000, keyPath }).token
+function linkToken(claims: Record<string, string>, appId: string = PAGE_APP): string {
+  return mintAppLinkSessionToken({ appId, claims, ttlMs: 60_000, keyPath }).token
 }
 
 function ownerToken(approvalId: string): string {
@@ -457,5 +459,72 @@ describe("approval link: tunnel gate predicate", () => {
 
   it("does not admit an invalid token", () => {
     expect(appLinkTunnelBypass(fakeReq("garbage"), "/approvals/apr_a", "GET", keyPath)).toBe(false)
+  })
+})
+
+describe("approval link: the token must come from the approval page app", () => {
+  const files = (base: string, id: string, token: string) => fetch(`${base}/approvals/${id}/attachments`, { headers: { ...FORWARDED, authorization: `Bearer ${token}` } })
+  const reopen = (base: string, id: string, token: string) =>
+    fetch(`${base}/approvals/${id}/decision/telegram`, { method: "POST", headers: { ...FORWARDED, authorization: `Bearer ${token}`, "content-type": "application/json", origin: base }, body: JSON.stringify({ decision: "reopen" }) })
+  const apps: Array<[string, string, boolean]> = [
+    ["the approval page app", PAGE_APP, true],
+    ["its former id", OLD_PAGE_APP, true],
+    ["another app", APP_ID, false],
+    ["the app that opened the request", APP_ID, false],
+  ]
+  const actions = ["read", "files", "approve", "deny", "reopen"] as const
+
+  for (const [name, appId, allowed] of apps) {
+    for (const action of actions) {
+      it(`${name}, ${action}: ${allowed ? "served" : "refused with the stable 403, the request unchanged"}`, async () => {
+        await withServer([OWNER_TG], async base => {
+          const a = name === "the app that opened the request"
+            ? engine.request({ kind: "send", title: "t", preview: { note: PREVIEW_MARKER }, payload: { x: 1 }, appId: APP_ID }, { operator: true })
+            : requestApproval()
+          const token = linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, appId)
+          const res =
+            action === "read" ? await fetch(`${base}/approvals/${a.id}`, { headers: { ...FORWARDED, authorization: `Bearer ${token}` } })
+            : action === "files" ? await files(base, a.id, token)
+            : action === "reopen" ? await reopen(base, a.id, token)
+            : await fetch(`${base}/approvals/${a.id}/decision/telegram`, { method: "POST", headers: { ...FORWARDED, authorization: `Bearer ${token}`, "content-type": "application/json", origin: base }, body: JSON.stringify({ decision: action }) })
+          const refused = auditLines().filter(l => l.includes("reason=wrong_app"))
+          if (allowed) {
+            expect(refused).toEqual([])
+            if (action === "read" || action === "approve" || action === "deny") expect(res.status).toBe(200)
+          } else {
+            expect(res.status).toBe(403)
+            expect(await res.json()).toEqual(FORBIDDEN)
+            expect(refused).toHaveLength(1)
+            expect(engine.get(a.id)!.status).toBe("pending")
+            expect(JSON.stringify(auditLines())).not.toContain(PREVIEW_MARKER)
+          }
+        })
+      })
+    }
+  }
+
+  it("names the app of `approvals.uiBaseUrl` when it points at an app page, otherwise the built-in app (also when absent or unreadable)", () => {
+    expect(approvalPageAppOf(undefined)).toBe(PAGE_APP)
+    expect(approvalPageAppOf("not a url")).toBe(PAGE_APP)
+    expect(approvalPageAppOf("https://console.example/approvals")).toBe(PAGE_APP)
+    expect(approvalPageAppOf("https://host.example/apps/@acme/browser/ui")).toBe("@acme/browser")
+    expect(approvalPageAppOf("https://host.example/apps/%40acme%2Fbrowser/ui/")).toBe("@acme/browser")
+    expect(approvalPageAppOf("https://host.example/apps/plain-app/ui")).toBe("plain-app")
+    expect(approvalPageAppOf("https://host.example/d/route1/apps/@acme/browser/ui/")).toBe("@acme/browser")
+    expect(approvalPageAppOf("https://host.example/d/route1/apps/@agentproto/session-chat/ui/")).toBe(PAGE_APP)
+    expect(approvalPageAppOf("https://host.example/x/y/apps/@acme/browser/ui/")).toBe(PAGE_APP)
+  })
+
+  it("follows the configured page app, and only that one", async () => {
+    const restore = installApprovalPageApp("https://host.example/apps/@acme/browser/ui")
+    try {
+      await withServer([OWNER_TG], async base => {
+        const a = requestApproval()
+        expect((await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, APP_ID))).status).toBe(200)
+        expect((await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, PAGE_APP))).status).toBe(403)
+      })
+    } finally {
+      restore()
+    }
   })
 })

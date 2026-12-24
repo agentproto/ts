@@ -11,9 +11,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { resolveInstalledAppId } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 
 import type { AppRegistry } from "../apps/registry.js"
+import { currentApprovalPageApp } from "../apps/link-gate.js"
 import { mintAppLinkToken, validateGenericLinkClaims } from "../apps/link-token.js"
 import { resolveAppShareLink, type AppShareDefaults, type AppShareLink } from "./app-links.js"
 
@@ -88,6 +89,9 @@ export function registerAppLinkMintTool(server: McpServer, opts: RegisterAppLink
       }
       const claimsError = validateGenericLinkClaims(extraClaims)
       if (claimsError) return errorResult(`app_link_mint: ${claimsError}`)
+      if (extraClaims.approvalId !== undefined && !isSameApp(appId, currentApprovalPageApp())) {
+        return errorResult("app_link_mint: an approval link token is only valid for the approval page app.")
+      }
       // A renamed app installed under its other id still mints; the token
       // carries the id the caller named.
       const installedId = resolveInstalledAppId(opts.appRegistry, appId)

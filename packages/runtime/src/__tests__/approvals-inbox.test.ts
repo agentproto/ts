@@ -447,7 +447,7 @@ describe("who may read it", () => {
 
   it("is never read through a signed approval link", async () => {
     open()
-    const link = (id: string) => ({ action: "read", approvalId: id, auth: { appId: "app", telegramUserId: "42", claims: { approvalId: "a1" } }, actorId: "42" }) as unknown as AppLinkApprovalRequest
+    const link = (id: string) => ({ action: "read", approvalId: id, auth: { appId: "@agentproto/session-chat", telegramUserId: "42", claims: { approvalId: "a1" } }, actorId: "42" }) as unknown as AppLinkApprovalRequest
     for (const id of ["inbox", "a1"]) {
       const r = await get("/approvals/inbox", {}, auth({ link: link(id), linkActorIds: ["42"], linkChannel: "telegram" }))
       expect(r.status).toBe(403)
