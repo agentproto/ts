@@ -162,6 +162,15 @@ describe("rules that cannot be read", () => {
     expect(v?.note).toMatch(/could not be read now/)
   })
 
+  it("rules read at the start but nothing to read them now: the same note, nothing claimed", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}Write`]: RM } } } })
+    const out = await launch({ operator: "operator:drafter" })
+    installNativeLines(undefined)
+    const v = await view(out.descriptor.id)
+    expect(v).toMatchObject({ linesStale: false, lines: ["Write"] })
+    expect(v?.note).toBe("the rules cannot be read now: nothing is said about whether its lines are current")
+  })
+
   it("the seal missing now: the same", async () => {
     rules = sealed({ agents: { drafter: { rules: { [`${H}Write`]: RM } } } })
     const out = await launch({ operator: "operator:drafter" })

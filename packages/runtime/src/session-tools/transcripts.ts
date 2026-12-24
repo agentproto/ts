@@ -472,7 +472,9 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       "(`permissionHold`/`pendingPermissions`), and the derived `interception` " +
       "(whether the daemon can block before execution or only observe, for the " +
       "harness's own tool calls and per declared native hook event; a declared " +
-      "capability, nothing is installed). Same lookup as `session_list` " +
+      "capability, nothing is installed), and, for a Claude Code session the " +
+      "rules touch, `nativeLines` (the lines its harness was given at its last " +
+      "start, who holds its questions, `onlyIfAsked`, `linesStale`). Same lookup as `session_list` " +
       "/ `session_restart` (by id or name); the REST twin is " +
       "`GET /sessions/:id/capabilities`.",
     {

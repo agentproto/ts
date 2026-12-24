@@ -226,11 +226,11 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
         {
           label: "What can this session do",
           args: { sessionId: "sess_abc123" },
-          outcome: "Slash commands, modes and posture, model and effort, mounted MCP servers (name, transport, ref only), resolved skills, permission-hold state and the derived `interception`.",
+          outcome: "Slash commands, modes and posture, model and effort, mounted MCP servers (name, transport, ref only), resolved skills, permission-hold state and the derived `interception`. For a Claude Code session the rules touch, `nativeLines` too: the lines its harness was given at its last start, who holds its questions, `onlyIfAsked` and `linesStale`.",
         },
       ],
       returns: "One object; credentials are never included.",
-      pitfalls: ["`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it."],
+      pitfalls: ["`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it.", "`nativeLines` is kept in memory and absent for a session not started since the daemon booted or that no rule touches. `onlyIfAsked` is the state at the last start; `linesStale` is read from the rules now and says a rule changed since (a tightening is not applied by the harness before its next start)."],
     },
     session_commands: {
       effect: "read",

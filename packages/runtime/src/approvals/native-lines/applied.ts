@@ -45,5 +45,4 @@ export function recordAppliedLines(sessionId: string, value: AppliedLines): void
 }
 
 export const appliedLinesOf = (sessionId: string): AppliedLines | undefined => applied.get(sessionId)
-export const forgetAppliedLines = (sessionId: string): void => void applied.delete(sessionId)
 export const resetAppliedLines = (): void => applied.clear()
