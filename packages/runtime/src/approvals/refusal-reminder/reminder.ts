@@ -15,7 +15,7 @@
 
 import { createSessionMessage } from "../../messaging/session-message.js"
 import type { SessionsRegistry } from "../../sessions/contract.js"
-import { maskSecrets } from "../workflow-requests/declared-card.js"
+import { maskSecrets } from "../mask-secrets.js"
 
 /** The harnesses whose turn ends when a call is refused. Claude Code already hands the reason to the model, so it is not here. */
 export const TURN_ENDS_ON_REFUSAL: ReadonlySet<string> = new Set(["opencode"])
