@@ -152,8 +152,13 @@ export function createCardWatcher(opts: {
         if (!set) wanted.set(dir, (set = new Set()))
         return set
       }
-      for (const path of cardPaths) names(dirname(path)).add("AGENT.md")
-      for (const file of routineFiles) names(dirname(file)).add(basename(file))
+      // A folder already marked accept-all (`null`, i.e. `.agents/`) stays so.
+      const add = (dir: string, name: string): void => {
+        if (wanted.has(dir) && wanted.get(dir) === null) return
+        names(dir).add(name)
+      }
+      for (const path of cardPaths) add(dirname(path), "AGENT.md")
+      for (const file of routineFiles) add(dirname(file), basename(file))
       for (const dir of [...handles.keys()]) if (!wanted.has(dir)) drop(dir)
       for (const [dir, accept] of wanted) {
         accepts.set(dir, accept)

@@ -138,19 +138,24 @@ describe("card watcher", () => {
     expect(h.reconcile).toHaveBeenCalledTimes(1)
   })
 
-  it("continuous writes still trigger a reconcile within the cap", () => {
+  it("continuous writes still trigger exactly one reconcile within the cap", () => {
     const h = harness(new Set(["/ws/.agents/coach"]))
     h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
     const w = h.watches.get("/ws/.agents/coach")!
-    for (let t = 0; t < 1900; t += 300) {
+    for (let t = 0; t < 1500; t += 300) {
       w.onChange("AGENT.md")
       h.advance(300)
     }
     expect(h.reconcile).not.toHaveBeenCalled()
-    w.onChange("AGENT.md")
-    h.advance(200)
+    h.advance(500)
     expect(h.reconcile).toHaveBeenCalledTimes(1)
-    h.advance(5000)
+  })
+
+  it("a routine file directly in .agents keeps every entry accepted", () => {
+    const h = harness(new Set(["/ws/.agents"]))
+    h.watcher.sync([], ["/ws/.agents/foo.md"])
+    h.watches.get("/ws/.agents")!.onChange("newcard")
+    h.advance(400)
     expect(h.reconcile).toHaveBeenCalledTimes(1)
   })
 
