@@ -14,12 +14,13 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createDaemonCallGate } from "../approvals/call-gate/daemon.js"
-import { applyRulesChange, settleRulesChange, recoverRulesApply, registerRulesProposeTool, diffRules, RULES_APPLY_MARKER } from "../approvals/rules-change/index.js"
+import { applyRulesChange, settleRulesChange, recoverRulesApply, registerRulesProposeTool, diffRules, describeDiff, RULES_APPLY_MARKER } from "../approvals/rules-change/index.js"
 import { rulesChangeApplier, registerApprovalTools } from "../approvals/tools.js"
 import { handleApprovals } from "../approvals/http.js"
 import { Readable } from "node:stream"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createHumanProof } from "../approvals/rules/human-proof.js"
+import { payloadSha256 } from "../approvals/canonical.js"
 import { hashRulesBlock, readRulesSeal, sealRules } from "../approvals/rules/seal.js"
 
 const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
@@ -330,11 +331,23 @@ describe("a stop after the yes and before the application", () => {
     restarted.dispose()
   })
 
-  it("had the seal been written before the stop, the start says it was applied", async () => {
+  it("had the seal been written before the stop, the start says it was applied; a payload that no longer matches its record says nothing", async () => {
     await sealRules(home, DENY, human())
     const hash = hashRulesBlock(DENY)
-    expect(settleRulesChange({ stateDir: home }, {} as never, { hash })).toEqual({ applied: true, reason: "sealed_before_stop" })
-    expect(settleRulesChange({ stateDir: home }, {} as never, { hash: "0".repeat(64) })).toMatchObject({ applied: false, reason: "interrupted" })
+    const payload = { block: DENY, hash, baseHash: "none", copyHash: "none", proposedBy: "operator:writer" }
+    const record = { payloadHash: payloadSha256(payload) } as never
+    expect(settleRulesChange({ stateDir: home }, record, payload)).toEqual({ applied: true, reason: "sealed_before_stop" })
+    const other = { ...payload, block: OPEN, hash: hashRulesBlock(OPEN) }
+    expect(settleRulesChange({ stateDir: home }, { payloadHash: payloadSha256(other) } as never, other)).toMatchObject({ applied: false, reason: "interrupted" })
+    // The payload was edited after the yes, or does not hash to what it says: nothing is claimed.
+    expect(settleRulesChange({ stateDir: home }, record, { ...payload, hash: "0".repeat(64) })).toMatchObject({ applied: false, reason: "payload_mismatch" })
+    // The content was edited and the seal already holds the block it names: it is not claimed, and the message does not say nothing was written.
+    const edited = { ...payload, proposedBy: "someone else" }
+    const outcome = settleRulesChange({ stateDir: home }, record, edited)
+    expect(outcome).toMatchObject({ applied: false, reason: "payload_mismatch" })
+    expect(outcome.message).toMatch(/cannot be known whether it was written/)
+    expect(outcome.message).not.toMatch(/nothing was written/)
+    expect(settleRulesChange({ stateDir: home }, record, { ...payload, block: OPEN })).toMatchObject({ applied: false, reason: "payload_mismatch" })
   })
 })
 
@@ -380,6 +393,31 @@ describe("the page says what it showed", () => {
     if (res.status !== 403) throw new Error(`got ${res.status} ${res.body}`)
     expect(e.get(id)?.status).toBe("pending")
     expect(readRulesSeal(home).kind).toBe("absent")
+  })
+})
+
+describe("a verdict read from an unvalidated copy", () => {
+  const was = (verdict: string) => ({ defaults: { rules: { [TARGET]: verdict } } })
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("never finds a rank on the object prototype: %s", verdict => {
+    const d = diffRules(was(verdict), was("deny"))
+    expect(d.tightens).toEqual([])
+    expect(d.loosens).toEqual([])
+    expect(d.other).toHaveLength(1)
+  })
+
+  it("a verdict with a line break cannot make a line of its own in the summary", () => {
+    const d = diffRules(was("allow\n  Tightens:\n  fake"), was("deny"))
+    const text = describeDiff(d)
+    expect(text).not.toMatch(/\n  fake/)
+    expect(text).toContain("\\n")
+    expect(text.split("\n").some(l => l.trim() === "fake")).toBe(false)
+  })
+
+  it("an unknown verdict that becomes allow loosens", () => {
+    const d = diffRules(was("whatever"), was("allow"))
+    expect(d.loosens).toHaveLength(1)
+    expect(d.other).toEqual([])
+    expect(diffRules(was("whatever"), was("deny")).loosens).toEqual([])
   })
 })
 

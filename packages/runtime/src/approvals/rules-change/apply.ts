@@ -94,9 +94,16 @@ export function applyRulesChange(deps: RulesApplyDeps, record: ApprovalRecord, p
   return run
 }
 
-async function apply(deps: RulesApplyDeps, record: ApprovalRecord, payload: unknown, proof: HumanProof): Promise<RulesChangeOutcome> {
+/** The pinned proposal, only if it is the one the record names (the hash of its content) and its block is the one it says (the hash of the block). */
+function pinned(record: ApprovalRecord, payload: unknown): Partial<RulesChangePayload> & { hash: string } | undefined {
   const p = payload as Partial<RulesChangePayload> | undefined
-  if (p === undefined || payloadSha256(payload) !== record.payloadHash || typeof p.hash !== "string" || typeof p.baseHash !== "string" || typeof p.copyHash !== "string" || hashRulesBlock(p.block) !== p.hash) {
+  if (p === undefined || payloadSha256(payload) !== record.payloadHash || typeof p.hash !== "string" || hashRulesBlock(p.block) !== p.hash) return undefined
+  return p as Partial<RulesChangePayload> & { hash: string }
+}
+
+async function apply(deps: RulesApplyDeps, record: ApprovalRecord, payload: unknown, proof: HumanProof): Promise<RulesChangeOutcome> {
+  const p = pinned(record, payload)
+  if (p === undefined || typeof p.baseHash !== "string" || typeof p.copyHash !== "string") {
     return { applied: false, reason: "payload_mismatch", message: "the pinned proposal does not match its hash: nothing was written" }
   }
   await recover(deps)
@@ -175,9 +182,11 @@ async function recover(deps: RulesApplyDeps): Promise<RulesRecovery> {
  * What became of a proposal the owner approved before the daemon stopped, with no outcome written: the seal either
  * holds exactly that block or it does not. Never writes: a late application nobody is watching is not offered.
  */
-export function settleRulesChange(deps: RulesApplyDeps, _record: ApprovalRecord, payload: unknown): RulesChangeOutcome {
-  const hash = (payload as Partial<RulesChangePayload> | undefined)?.hash
+export function settleRulesChange(deps: RulesApplyDeps, record: ApprovalRecord, payload: unknown): RulesChangeOutcome {
+  // The same integrity check the application makes. A payload that no longer matches its record says nothing about what the seal holds.
+  const p = pinned(record, payload)
+  if (p === undefined) return { applied: false, reason: "payload_mismatch", message: "the pinned proposal does not match its hash, so it cannot be known whether it was written: look at the sealed rules" }
   const seal = readRulesSeal(deps.stateDir)
-  if (typeof hash === "string" && seal.kind === "ok" && seal.seal.hash === hash) return { applied: true, reason: "sealed_before_stop" }
+  if (seal.kind === "ok" && seal.seal.hash === p.hash) return { applied: true, reason: "sealed_before_stop" }
   return { applied: false, reason: "interrupted", message: "the daemon stopped after the yes and before the rules were sealed: nothing was written. Propose again." }
 }

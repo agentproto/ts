@@ -9,7 +9,8 @@
 
 import type { Verdict } from "../rules/types.js"
 
-const RANK: Record<string, number> = { allow: 0, ask: 1, deny: 2 }
+/** A Map, not an object: a verdict such as "constructor" or "toString" read from an unvalidated copy finds nothing here. */
+const RANK: ReadonlyMap<string, number> = new Map([["allow", 0], ["ask", 1], ["deny", 2]])
 
 interface Entry {
   /** How the owner reads the place of this rule: names and patterns come from the agent and are shown escaped. */
@@ -71,7 +72,8 @@ export interface RulesDiff {
   wide: string[]
 }
 
-const word = (e: Entry | undefined): string => (e === undefined ? "no rule" : (e.verdict ?? "responders"))
+/** A verdict the daemon does not know comes from an unvalidated copy: it is shown as escaped text, never raw. */
+const word = (e: Entry | undefined): string => (e === undefined ? "no rule" : e.verdict === undefined ? "responders" : RANK.has(e.verdict) ? e.verdict : shown(e.verdict))
 
 /**
  * The words of a change, with one rule: only a `deny` that is added, or a verdict raised in the same place, TIGHTENS.
@@ -87,12 +89,14 @@ export function diffRules(before: unknown, after: unknown): RulesDiff {
     const was = a.get(key)
     const now = b.get(key)
     if (was !== undefined && now !== undefined && was.verdict === now.verdict && was.extra === now.extra) continue
-    const wasRank = was?.verdict === undefined ? undefined : RANK[was.verdict]
-    const nowRank = now?.verdict === undefined ? undefined : RANK[now.verdict]
+    const wasRank = was?.verdict === undefined ? undefined : RANK.get(was.verdict)
+    const nowRank = now?.verdict === undefined ? undefined : RANK.get(now.verdict)
     const label = (now ?? was)!.label
     const line = was !== undefined && now !== undefined && was.verdict === now.verdict ? `${label}: ${word(now)}, but who answers or what it extends changes` : `${label}: ${word(was)} -> ${word(now)}`
     const depends = `${line} (depends on the rest of the block)`
-    if (wasRank === undefined && nowRank === undefined) diff.other.push(depends)
+    // A verdict nobody knows that becomes `allow` is a loosening: whatever it meant, it now lets the call through.
+    if (wasRank === undefined && was?.verdict !== undefined && nowRank === 0) diff.loosens.push(line)
+    else if (wasRank === undefined && nowRank === undefined) diff.other.push(depends)
     else if (was === undefined && nowRank !== undefined) (nowRank === 2 ? diff.tightens : diff.loosens).push(line)
     else if (now === undefined && wasRank !== undefined) (wasRank === 0 ? diff.other : diff.loosens).push(wasRank === 0 ? depends : line)
     else if (wasRank !== undefined && nowRank !== undefined && nowRank > wasRank) diff.tightens.push(line)
@@ -103,7 +107,7 @@ export function diffRules(before: unknown, after: unknown): RulesDiff {
   return diff
 }
 
-export const verdictRank = (v: Verdict): number => RANK[v] ?? 0
+export const verdictRank = (v: Verdict): number => RANK.get(v) ?? 0
 
 export function describeDiff(diff: RulesDiff): string {
   const part = (title: string, lines: string[]): string => (lines.length === 0 ? "" : `${title}:\n${lines.map(l => `  ${l}`).join("\n")}\n`)
