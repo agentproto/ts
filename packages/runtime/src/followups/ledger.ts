@@ -626,10 +626,11 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
 
   const neutralizeApprovalTitles: FollowupLedger["neutralizeApprovalTitles"] = approvalIds => {
     const ids = new Set(approvalIds)
+    const byActOnYesKey = new Map(approvalIds.map(id => [actOnYesKey(id), id] as const))
     let changed = false
     for (const f of byId.values()) {
       const waitRef = f.kind === "wait" && f.subject?.kind === "approval" && ids.has(f.subject.ref) ? f.subject.ref : undefined
-      const yesRef = f.kind === "commitment" && f.openedBy === "host" ? [...ids].find(id => f.dedupeKey === actOnYesKey(id)) : undefined
+      const yesRef = f.kind === "commitment" && f.openedBy === "host" && f.dedupeKey !== undefined ? byActOnYesKey.get(f.dedupeKey) : undefined
       const title = waitRef !== undefined ? `approval ${waitRef}` : yesRef !== undefined ? `Act on the yes to: approval ${yesRef}`.slice(0, limits.titleMax) : undefined
       if (title === undefined || f.title === title) continue
       f.title = title

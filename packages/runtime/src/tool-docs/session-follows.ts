@@ -17,7 +17,7 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "To wait for a session, call `session_monitor` with the ids once. It answers on the first event; if nothing happens within the detach threshold (10 s by default) the call returns a detached result with a job id, you carry on, and the event wakes you later with a job report. Do not loop on it.",
-    "For a sweep, call `session_events_poll`, keep `nextCursor`, and pass it as `since` next time (also to `session_monitor`, to miss nothing).",
+    "For a sweep, call `session_events_poll`, keep `nextCursor`, and pass it as `since` next time (also to `session_monitor`, to miss nothing). Events of an app the caller cannot reach are omitted.",
     "For a long wait, call `session_follow` once: digests then arrive as messages. `session_follows` lists them and `session_unfollow` removes one by its `fol_` id or key.",
   ],
   cliCommands: [

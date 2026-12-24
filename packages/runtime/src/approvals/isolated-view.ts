@@ -22,7 +22,11 @@ export type MayRead = (appId: string) => boolean
 /** The reach rule alone, for a reader with no HTTP request (the MCP tools). */
 export const mayReadByReach: MayRead = appId => isolatedAppRefusal(appId) === undefined
 
-/** Whether this request is named by its id, not its title, in the lists that are written once for every reader (a session's waiting list, the follow-up ledger). */
+/**
+ * Whether this request is named by its id, not its title, in the lists that are written once for every reader (a session's waiting list, the follow-up ledger).
+ * The title follows the same rule as the content (`isIsolatedApp`, which counts a panel that must be served on its own origin), not `anyIsolated()`:
+ * these lists have no reader to judge, so the title is left out for every app whose content may be withheld from someone.
+ */
 export const keepsTitleOff = (r: { appId?: string }): boolean => r.appId !== undefined && isIsolatedApp(r.appId)
 
 /** The pending requests as a session's waiting list reads them: a request of an isolated app is listed with no title (the list names it `Approval <id>`). */
