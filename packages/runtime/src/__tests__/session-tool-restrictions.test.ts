@@ -260,8 +260,8 @@ describe("the app tool-call route refuses what /mcp refuses for that session", (
     const raw = new URLSearchParams(url.split("?")[1] ?? "").get(key)
     return raw ? new Set(raw.split(",")) : undefined
   }
-  const resolve = (url: string, rows: Record<string, SessionToolRestrictions | undefined>, caller: string | undefined, scoped = false) =>
-    resolveAppUiCaller(req(url), "crm", true, () => true, scoped, () => caller, parse, id => rows[id])
+  const resolve = (url: string, rows: Record<string, SessionToolRestrictions | undefined>, caller: string | undefined, scoped = false, credential?: string) =>
+    resolveAppUiCaller(req(url), "crm", true, () => true, scoped, () => caller, parse, id => rows[id], credential)
 
   it("a session's recorded denials reach the lists the route applies", () => {
     const { toolLists } = resolve("/apps/crm/tool-call", { sess_exec: executor }, "sess_exec")
@@ -291,6 +291,13 @@ describe("the app tool-call route refuses what /mcp refuses for that session", (
     expect(refused).toContain("agent_start")
     expect(refused).toContain("not available on this mount")
     expect(await call(undefined)).not.toContain("not available on this mount")
+  })
+
+  it("a session proved by its token alone is restricted on the route too, a scoped caller never is", () => {
+    const rows = { sess_exec: executor }
+    const proved = resolve("/apps/crm/tool-call", rows, undefined, false, "sess_exec")
+    expect(gatewayToolRefusal("agent_start", proved.sessionToolLists!)).toBeDefined()
+    expect(resolve("/apps/crm/tool-call", rows, undefined, true, "sess_exec").sessionToolLists).toBeUndefined()
   })
 
   it("callers that name no session (own UI, public link, paired device) get exactly the URL lists", () => {

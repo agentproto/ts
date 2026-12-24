@@ -39,11 +39,14 @@ export function resolveAppUiCaller(
   legacyCaller: (req: IncomingMessage) => string | undefined,
   parseToolList: (url: string, key: "allowTools" | "denyTools") => ReadonlySet<string> | undefined,
   restrictionsOf?: (sessionId: string) => SessionToolRestrictions | undefined,
+  /** The session a verified token proved, as `/mcp` also reads it. */
+  credentialSessionId?: string,
 ) {
   const requiresOperator = appOperatorEnabled(appId)
   const operator = requiresOperator && !scoped ? verifiedOperator(req, appId, local, sessionRunning) : undefined
   const callerId = scoped ? undefined : requiresOperator ? operator?.sessionId : legacyCaller(req)
-  const recorded = callerId ? restrictionsOf?.(callerId) : undefined
+  const sessionIds = scoped ? [] : [...new Set([callerId, credentialSessionId].filter((id): id is string => id !== undefined))]
+  const recorded = sessionIds.map(id => restrictionsOf?.(id)).filter((r): r is SessionToolRestrictions => r !== undefined)
   const lists = {
     allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
     denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),
@@ -54,8 +57,8 @@ export function resolveAppUiCaller(
       ? req.headers[APP_OPERATOR_HEADER] === undefined ? "read" as const : "refuse" as const
       : undefined,
     // What the session itself was restricted to at spawn narrows the request's lists, as on `/mcp`.
-    toolLists: effectiveToolLists(lists, recorded),
+    toolLists: recorded.reduce(effectiveToolLists, lists),
     /** The recorded restrictions alone, for the tools the URL lists never gated. */
-    sessionToolLists: recorded ? effectiveToolLists({}, recorded) : undefined,
+    sessionToolLists: recorded.length > 0 ? recorded.reduce(effectiveToolLists, {}) : undefined,
   }
 }
