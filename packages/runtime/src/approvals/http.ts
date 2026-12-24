@@ -1,6 +1,6 @@
 /**
  * HTTP twins over the approvals engine — for non-MCP clients (a product
- * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`,
+ * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`,
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
  * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { handleRulesRead, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
 import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
@@ -135,6 +136,8 @@ export interface ApprovalsHttpAuth {
    *  resolved by the caller). `POST /approvals/:id/cancel` then refuses: a
    *  link is never the operator, so it can never cancel. */
   presentsLinkSession?: boolean
+  /** Where `GET /approvals/rules` and `/rules/preview` read the rules from. Absent ⇒ the configuration file and the engine's own folder. */
+  rulesRead?: RulesReadSources
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -465,6 +468,7 @@ async function handleApprovalsRoutes(
     return true
   }
 
+  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead)
   if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, engine, auth.inbox)
 
   if (path === "/approvals" && req.method === "GET") {

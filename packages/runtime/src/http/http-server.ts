@@ -5040,7 +5040,7 @@ export async function startHttpServer(
         }
 
         // Approvals routes — HTTP twins over the approvals engine
-        // (approvals/engine.ts): POST /approvals, GET /approvals?status=,
+        // (approvals/engine.ts): POST /approvals, GET /approvals?status=, /approvals/inbox, /approvals/rules{,/preview},
         // GET /approvals/:id, GET /approvals/:id/wait, POST
         // /approvals/:id/consume, GET /approvals/:id/attachments and
         // GET /approvals/:id/attachments/:name (an approval's files), plus two decide routes: web_click
