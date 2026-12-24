@@ -6,6 +6,8 @@ This folder is an app in folder form: install it with `app_install {dir}`.
 It ships no mailbox address, no sender, no connection name. The mailbox
 comes from the installation's settings.
 
+The reply writer (`@agentproto/reply-writer`) drafts a reply to a thread through the `draft-reply` workflow. It has no tool, by construction: it cannot send, file or read a mailbox.
+
 ## Migration
 
 This folder form keeps the app id `@agentproto/mail-triage` and the agent id
