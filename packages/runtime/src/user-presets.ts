@@ -7,7 +7,8 @@
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { writeFileAtomic } from "./automation/atomic-write.js"
+import { mkdir, readFile, realpath } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import type {
@@ -230,24 +231,90 @@ export function userPresetsPath(): string {
   return resolve(agentprotoHome(), "presets.json")
 }
 
-/** Missing or malformed user config is treated as empty — a bad preset must
- * never prevent the daemon from starting. Writes always restore valid JSON. */
+/** The presets file exists but could not be read or parsed. Mutations refuse
+ *  to run on top of it: rewriting from an empty list would destroy every
+ *  preset the file still holds. */
+export class UserPresetsFileError extends Error {
+  constructor(
+    readonly path: string,
+    cause: unknown,
+  ) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    super(
+      `cannot update ${path}: the file exists but could not be read or parsed (${reason}). ` +
+        `Nothing was written. Fix the file or move it aside, then retry.`,
+      { cause },
+    )
+    this.name = "UserPresetsFileError"
+  }
+}
+
+function isMissing(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+}
+
+/** Strict read for read-modify-write cycles: an absent file is an empty list,
+ *  any other failure (unreadable, not JSON, wrong shape) throws. */
+async function readUserPresetsStrict(): Promise<UserPresetsFile> {
+  const path = userPresetsPath()
+  let raw: string
+  try {
+    raw = await readFile(path, "utf8")
+  } catch (err) {
+    if (isMissing(err)) return emptyFile()
+    throw new UserPresetsFileError(path, err)
+  }
+  try {
+    const parsed = userPresetsFileSchema.parse(JSON.parse(raw))
+    return { version: 1, presets: parsed.presets.map(normalizeUserPreset) }
+  } catch (err) {
+    throw new UserPresetsFileError(path, err)
+  }
+}
+
+/** Simple reads: a missing or malformed file is treated as empty, so a bad
+ *  preset file never prevents the daemon from starting. Mutations do not use
+ *  this: they go through the strict read and never overwrite such a file. */
 export async function loadUserPresets(): Promise<UserPresetsFile> {
   try {
-    const parsed = userPresetsFileSchema.parse(JSON.parse(await readFile(userPresetsPath(), "utf8")))
-    return { version: 1, presets: parsed.presets.map(normalizeUserPreset) }
+    return await readUserPresetsStrict()
   } catch {
     return emptyFile()
   }
 }
 
+/** Replace the file in one atomic rename, so a concurrent reader sees the
+ *  previous complete file or the new one, never an empty or partial one. If
+ *  the path is a symlink, the file it points to is replaced and the link
+ *  stays. */
 async function writeUserPresets(file: UserPresetsFile): Promise<void> {
-  const dir = agentprotoHome()
-  await mkdir(dir, { recursive: true })
-  await writeFile(userPresetsPath(), JSON.stringify(file, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
+  const path = userPresetsPath()
+  await mkdir(agentprotoHome(), { recursive: true })
+  const target = await realpath(path).catch(() => path)
+  await writeFileAtomic(target, JSON.stringify(file, null, 2) + "\n", 0o600)
+}
+
+/** In-process write queue: every mutation is a read-modify-write, so two
+ *  running at once would lose one update. Mutations chain one after another
+ *  per file path (reads stay lock-free). Another process writing the same
+ *  file (the CLI) is not covered by this; it is covered only by the atomic
+ *  rename, which keeps the file whole but can still drop an update when both
+ *  processes read before either writes. */
+const mutationChains = new Map<string, Promise<unknown>>()
+
+function withPresetsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const key = userPresetsPath()
+  const prev = mutationChains.get(key) ?? Promise.resolve()
+  const run = prev.then(fn)
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  mutationChains.set(key, tail)
+  void tail.then(() => {
+    if (mutationChains.get(key) === tail) mutationChains.delete(key)
   })
+  return run
 }
 
 export async function listUserPresets(): Promise<UserPreset[]> {
@@ -258,38 +325,43 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
   return (await loadUserPresets()).presets.find(preset => preset.id === id)
 }
 
-/** Add or replace a preset by id. The parser makes this the single validation
+/** Add or replace a preset by id. Throws `UserPresetsFileError` (and writes
+ * nothing) when the presets file exists but cannot be read or parsed. The parser makes this the single validation
  * boundary for CLI, MCP and editor callers. An edit that doesn't name its own
  * `lastUsedAt` keeps the existing preset's stamp rather than wiping it — a
  * rename/retune of a favorite must not erase its recency. */
 export async function saveUserPreset(preset: UserPreset): Promise<void> {
   const validated = normalizeUserPreset(userPresetSchema.parse(preset))
-  const file = await loadUserPresets()
-  const index = file.presets.findIndex(existing => existing.id === validated.id)
-  const lastUsedAt = validated.lastUsedAt ?? (index === -1 ? undefined : file.presets[index]?.lastUsedAt)
-  const next: UserPreset = { ...validated, ...(lastUsedAt ? { lastUsedAt } : {}) }
-  if (index === -1) file.presets.push(next)
-  else file.presets[index] = next
-  validateSessionPresets(file.presets)
-  await writeUserPresets(file)
+  await withPresetsLock(async () => {
+    const file = await readUserPresetsStrict()
+    const index = file.presets.findIndex(existing => existing.id === validated.id)
+    const lastUsedAt = validated.lastUsedAt ?? (index === -1 ? undefined : file.presets[index]?.lastUsedAt)
+    const next: UserPreset = { ...validated, ...(lastUsedAt ? { lastUsedAt } : {}) }
+    if (index === -1) file.presets.push(next)
+    else file.presets[index] = next
+    validateSessionPresets(file.presets)
+    await writeUserPresets(file)
+  })
 }
 
 export async function deleteUserPreset(id: string): Promise<boolean> {
-  const file = await loadUserPresets()
-  const index = file.presets.findIndex(preset => preset.id === id)
-  if (index === -1) return false
-  for (const preset of file.presets) {
-    if (preset.id === id) continue
-    if ((preset.extends ?? []).includes(id)) {
-      throw new UserPresetValidationError(
-        "unknown_extends",
-        `cannot delete session preset "${id}" because "${preset.id}" extends it`,
-      )
+  return withPresetsLock(async () => {
+    const file = await readUserPresetsStrict()
+    const index = file.presets.findIndex(preset => preset.id === id)
+    if (index === -1) return false
+    for (const preset of file.presets) {
+      if (preset.id === id) continue
+      if ((preset.extends ?? []).includes(id)) {
+        throw new UserPresetValidationError(
+          "unknown_extends",
+          `cannot delete session preset "${id}" because "${preset.id}" extends it`,
+        )
+      }
     }
-  }
-  file.presets.splice(index, 1)
-  await writeUserPresets(file)
-  return true
+    file.presets.splice(index, 1)
+    await writeUserPresets(file)
+    return true
+  })
 }
 
 /** Stamp `lastUsedAt` on the preset a spawn just resolved `presetId` to.
@@ -297,11 +369,20 @@ export async function deleteUserPreset(id: string): Promise<boolean> {
  * fail the spawn it's timestamping — callers should await it inside a
  * `.catch(() => {})`. */
 export async function touchUserPreset(id: string): Promise<void> {
-  const file = await loadUserPresets()
-  const index = file.presets.findIndex(preset => preset.id === id)
-  if (index === -1) return
-  file.presets[index] = { ...file.presets[index]!, lastUsedAt: new Date().toISOString() }
-  await writeUserPresets(file)
+  await withPresetsLock(async () => {
+    let file: UserPresetsFile
+    try {
+      file = await readUserPresetsStrict()
+    } catch (err) {
+      // An unreadable file is never rewritten from a stamp.
+      if (err instanceof UserPresetsFileError) return
+      throw err
+    }
+    const index = file.presets.findIndex(preset => preset.id === id)
+    if (index === -1) return
+    file.presets[index] = { ...file.presets[index]!, lastUsedAt: new Date().toISOString() }
+    await writeUserPresets(file)
+  })
 }
 
 /** One de-duplicated recent spawn configuration, derived from session

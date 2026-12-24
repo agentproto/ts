@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:http"
@@ -177,6 +177,29 @@ describe("user-preset (favorite) authoring — REST routes", () => {
 
       const missing = await fetch(`${base}/user-presets/ghost`, { method: "DELETE" })
       expect(missing.status).toBe(404)
+    })
+  })
+
+  it("a damaged presets file: POST and DELETE answer 500 with a readable message and leave the file alone", async () => {
+    const dir = join(fakeHome, ".agentproto")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, "presets.json")
+    const damaged = '{"version":1,"presets":[{"id":"keep"'
+    writeFileSync(file, damaged)
+    await withServer(async base => {
+      const post = await fetch(`${base}/user-presets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "new", label: "New" }),
+      })
+      expect(post.status).toBe(500)
+      expect(((await post.json()) as { message: string }).message).toContain("Nothing was written")
+      const del = await fetch(`${base}/user-presets/keep`, { method: "DELETE" })
+      expect(del.status).toBe(500)
+      const body = (await del.json()) as { error: string; message: string }
+      expect(body.error).toBe("delete_failed")
+      expect(body.message).toContain(file)
+      expect(readFileSync(file, "utf8")).toBe(damaged)
     })
   })
 

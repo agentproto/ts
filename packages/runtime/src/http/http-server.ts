@@ -4744,9 +4744,19 @@ export async function startHttpServer(
             return
           }
           const id = decodeURIComponent(userPresetMatch[1] ?? "")
-          const deleted = await deleteUserPreset(id)
-          res.writeHead(deleted ? 200 : 404, { "content-type": "application/json" })
-          res.end(JSON.stringify({ deleted }))
+          try {
+            const deleted = await deleteUserPreset(id)
+            res.writeHead(deleted ? 200 : 404, { "content-type": "application/json" })
+            res.end(JSON.stringify({ deleted }))
+          } catch (err) {
+            res.writeHead(500, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                error: "delete_failed",
+                message: err instanceof Error ? err.message : String(err),
+              }),
+            )
+          }
           return
         }
 
