@@ -29,6 +29,7 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
 } from "../sessions/sessions.js"
+import { claimsFor } from "../spawn/session-spawn/spawn-helpers.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type {
@@ -236,7 +237,7 @@ describe("spawnAgentSession: spawn admission parity", () => {
     const events: ObservedAdmission[] = []
     const boot = deferred<AgentSessionLike>()
     const startSession = vi.fn(() => boot.promise)
-    const { deps } = baseDeps({
+    const { registry, deps } = baseDeps({
       resolveAgentAdapter: makeResolver(startSession),
       onSpawnAdmission: event => {
         events.push(event as ObservedAdmission)
@@ -244,10 +245,17 @@ describe("spawnAgentSession: spawn admission parity", () => {
     })
     const input = { adapter: "mock", cwd: "/tmp", idempotencyKey: "failed-retry" }
 
+    // The failure must reach a second call that has JOINED the first one's claim: a call that
+    // arrives after the claim failed finds none and makes its own attempt (a failed claim is
+    // dropped so a retry can succeed). Joining is observed where it happens, the lookup of the
+    // claim by the second call; no other signal tells it from "has not got there yet".
+    const claims = claimsFor(registry)
+    const lookup = vi.spyOn(claims, "get")
     const first = spawnAgentSession(deps, input)
     const second = spawnAgentSession(deps, input)
     await vi.waitFor(() => {
       expect(startSession).toHaveBeenCalledTimes(1)
+      expect(lookup.mock.results.filter(r => r.type === "return" && r.value !== undefined)).toHaveLength(1)
     })
     boot.reject(new Error("adapter boot failed"))
 
@@ -267,6 +275,31 @@ describe("spawnAgentSession: spawn admission parity", () => {
         message: secondResult.message,
       },
     })
+  })
+
+  it("(4b) a retry that arrives after the claim failed finds none, makes its own attempt and reports no deny", async () => {
+    const events: ObservedAdmission[] = []
+    const boot = deferred<AgentSessionLike>()
+    const startSession = vi.fn(() => boot.promise)
+    const { deps } = baseDeps({
+      resolveAgentAdapter: makeResolver(startSession),
+      onSpawnAdmission: event => {
+        events.push(event as ObservedAdmission)
+      },
+    })
+    const input = { adapter: "mock", cwd: "/tmp", idempotencyKey: "late-retry" }
+
+    const first = spawnAgentSession(deps, input)
+    await vi.waitFor(() => {
+      expect(startSession).toHaveBeenCalledTimes(1)
+    })
+    boot.reject(new Error("adapter boot failed"))
+    expect((await first).ok).toBe(false)
+
+    const second = await spawnAgentSession(deps, input)
+    expect(startSession).toHaveBeenCalledTimes(2)
+    expect(second.ok).toBe(false)
+    expect(claimsOf(events).some(event => event.decision.outcome === "deny")).toBe(false)
   })
 
   it("(5) a never isolation policy rejects worktree_disabled and reports the policy deny", async () => {
