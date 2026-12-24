@@ -357,7 +357,7 @@ async function defaultSharedProfiles(): Promise<readonly string[]> {
 }
 
 /** What the explanation says about a target the rules do not decide as usual: the same words for a session and for an agent name. */
-function targetNotes(target: string, category: string | undefined): Record<string, string> {
+export function targetNotes(target: string, category: string | undefined): Record<string, string> {
   const name = target.startsWith("agentproto/") ? target.slice("agentproto/".length) : undefined
   return {
     ...(name === "created_tool_call"

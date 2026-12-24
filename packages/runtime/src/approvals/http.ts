@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { handleRulesRead, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
 import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
@@ -131,6 +132,8 @@ export interface ApprovalsHttpAuth {
    *  resolved by the caller). `POST /approvals/:id/cancel` then refuses: a
    *  link is never the operator, so it can never cancel. */
   presentsLinkSession?: boolean
+  /** Where `GET /approvals/rules` and `/rules/preview` read the rules from. Absent ⇒ the daemon's own files. */
+  rulesRead?: RulesReadSources
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -460,6 +463,8 @@ async function handleApprovalsRoutes(
     await handleApprovalLink(req, res, engine, auth)
     return true
   }
+
+  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, auth.rulesRead)
 
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
