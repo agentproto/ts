@@ -12,6 +12,11 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { withSessionRestrictions } from "../tools/session-restrictions/gateway.js"
+import { withToolExclusion } from "../tools/tool-subset.js"
+import { DELEGATION_TOOL_NAMES } from "../orchestration/role.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
@@ -430,6 +435,60 @@ describe("a call from a session reaches the daemon as verified", () => {
     } finally {
       await http.stop()
       registry.shutdown()
+    }
+  })
+})
+
+describe("a /mcp call carrying only the token file of a session that may not delegate", () => {
+  it("is refused agent_start with no caller id; a session with no restriction is not refused for that reason", async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      const srv = createServer()
+      srv.once("error", reject)
+      srv.listen(0, "127.0.0.1", () => {
+        const p = (srv.address() as AddressInfo).port
+        srv.close(() => resolve(p))
+      })
+    })
+    const rows: Record<string, { toolRestrictions?: { denyTools: string[] } }> = {
+      sess_exec: { toolRestrictions: { denyTools: [...DELEGATION_TOOL_NAMES] } },
+      sess_free: {},
+    }
+    const factory = async (denyTools?: ReadonlySet<string>) => {
+      const { server: raw } = await createMcpServer({ specs: [], name: "main", version: "0" })
+      const server = denyTools && denyTools.size > 0 ? withToolExclusion(raw, denyTools) : raw
+      server.tool("agent_start", "probe", {}, async () => ({ content: [{ type: "text" as const, text: "called" }] }))
+      return server
+    }
+    const http = await startHttpServer({
+      port,
+      auth: { mode: "none" },
+      mcpServerFactory: withSessionRestrictions(factory as never, { get: (id: string) => rows[id] }),
+      conversations: { async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id },
+      events: createRuntimeEvents(),
+      heartbeat: { start() {}, stop() {}, async fireNow() {} },
+      meta: { workspace: process.cwd(), registered: [] },
+    } as never)
+    const callAgentStart = async (sessionId: string): Promise<boolean> => {
+      const path = writeSessionTokenFile({ configDir: join(tmp, `cfg-${sessionId}`), content: { token: mintSessionToken(sessionId), sessionId, port } })!
+      const url = `http://127.0.0.1:${port}/mcp`
+      const headers = sessionTokenHeaders({ url, env: { AGENTPROTO_SESSION_ID: sessionId, [ENV_NAME]: path } })
+      expect(Object.keys(headers)).toEqual([TOKEN_HEADER])
+      const client = new Client({ name: "token-file-test", version: "0" })
+      await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
+      try {
+        const res = await client.callTool({ name: "agent_start", arguments: {} })
+        return res.isError !== true
+      } catch {
+        return false
+      } finally {
+        await client.close()
+      }
+    }
+    try {
+      expect(await callAgentStart("sess_exec")).toBe(false)
+      expect(await callAgentStart("sess_free")).toBe(true)
+    } finally {
+      await http.stop()
     }
   })
 })
