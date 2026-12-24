@@ -17,7 +17,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
   workflow: [
     "Write or edit `.routines/<id>/ROUTINE.md` in the workspace.",
     "Call `routine_reconcile`: it registers, updates and removes the matching cron jobs and reports `registered`, `skipped`, `removed` and `errors`.",
-    "Call `routine_list` to confirm the routine (an app's routines are listed as `<appId>/<id>` and start disabled: turn one on with `routine_set_enabled`; the routines an agent card declares in its AGENT.md `routines:` are listed as `agent:<cardKey>/<id>`, always off for now), then `routine_trigger` with its `routineId` to test the target.",
+    "Call `routine_list` to confirm the routine (an app's routines are listed as `<appId>/<id>` and start disabled: turn one on with `routine_set_enabled`; the routines an agent card declares in its AGENT.md `routines:` are listed as `agent:<cardKey>/<id>`, off until a person switches them on with `routine_set_enabled`), then `routine_trigger` with its `routineId` to test the target.",
   ],
   cliCommands: [],
   seeAlso: ["cron", "workflows", "ap-cron", "ap-reactions"],
@@ -72,10 +72,17 @@ export const routinesToolDoc = defineToolFamilyDoc({
           args: { ref: "@acme/batch-runner/nightly", enabled: false },
           outcome: "Its cron job is removed; the routine stays listed.",
         },
+        {
+          label: "Turn on an agent card's routine",
+          args: { ref: "agent:coach/weekly-review", enabled: true },
+          outcome: "Stores the consent for its current schedule and target and reconciles: its cron job is registered, created as the owning agent.",
+        },
       ],
       returns: "The reconcile report, plus `ref` and `enabled`.",
       pitfalls: [
-        "Only routines an installed app declares in APP.md `routines:`; a workspace routine is switched with its own `enabled` field. An unknown `ref` is an error.",
+        "Only routines an installed app declares in APP.md `routines:`, or an agent card declares in AGENT.md `routines:` (by its full `agent:<cardKey>/<id>` name, taken whole); a workspace routine is switched with its own `enabled` field. An unknown `ref`, or an unknown field, is an error.",
+        "An agent routine's consent is kept by the daemon and tied to its schedule and target. If the card changes either, the routine goes back off, its cron job is removed and `routine_list` shows `consentRevoked`; switch it on again to accept the new version. A changed description changes nothing, and `enabled: true` in a card is never consent. A card that disappears and comes back unchanged is on again. Changing a schedule recreates the cron job: its run history resets and a pause is lost.",
+        "If an on agent routine's target stops resolving, its existing cron job stays and the reconcile reports it; a new one gets no cron job.",
         "An app's routines always start disabled; the choice lives with the installed app, so it survives restarts and is gone after an uninstall.",
         "Only cron-scheduled app routines register; an event-scheduled one stays inactive for now.",
       ],
@@ -93,7 +100,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
       returns: "`ok` and a `summary` of what the target did.",
       pitfalls: [
         "It bypasses the schedule and the `enabled` flag of a workspace or app routine, and works even before it was reconciled; the target really runs.",
-        "An agent card's routine is refused: agent routines are off and cannot be switched on yet.",
+        "An agent card's routine runs only when a person switched it on (`routine_set_enabled`) for its current schedule and target; an off one, or one whose card changed since, is refused.",
         "`routineId` is the directory name under `.routines/`, `<appId>/<id>` for an app routine, or the full `agent:<cardKey>/<id>` name for an agent card's routine.",
       ],
       aip: [41],

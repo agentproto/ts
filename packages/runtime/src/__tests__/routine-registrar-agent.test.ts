@@ -182,7 +182,7 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
     write(join(f.workspace, ".routines/ws/ROUTINE.md"), cronFm("ws"))
     const calls: string[] = []
     const registrar = f.make({ dispatchTool: async tool => (calls.push(tool), { content: [{ text: "ok" }] }) })
-    await expect(registrar.trigger(`agent:${f.cardKey}/daily`)).rejects.toThrow(/agent routines are off and cannot be switched on yet/)
+    await expect(registrar.trigger(`agent:${f.cardKey}/daily`)).rejects.toThrow(/agent routine that is switched off/)
     expect(calls).toEqual([])
     expect((await registrar.trigger("ws")).ok).toBe(true)
     expect(calls).toEqual(["ping"])

@@ -29,6 +29,7 @@ import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
+import { agentRoutineFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent } from "../routines/agent-routine-consent.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -185,6 +186,8 @@ export type RoutineListEntry = RoutineFrontmatter & {
   /** `workspace`, `app:<appId>` or `agent:<cardKey>`. */
   owner?: string
   source?: "workspace" | "app" | "agent"
+  /** An agent routine that was switched back off because its schedule or target changed in the card, with why. */
+  consentRevoked?: string
 }
 
 export interface ReconcileResult {
@@ -227,11 +230,13 @@ export interface RoutineRegistrar {
   /**
    * Turn an app routine on or off (`ref` is the host id `<appId>/<id>`): persists the choice
    * through `persistAppRoutineEnabled`, then reconciles so the cron job appears or goes away.
-   * Throws `routine '<ref>' not found` for anything that is not a routine of an installed app.
+   * Also accepts an agent routine by its FULL name `agent:<cardKey>/<id>`: the person's consent
+   * (bound to a fingerprint of its schedule and target) is stored, then the pass reconciles.
+   * Throws `routine '<ref>' not found` for anything that is not one of those.
    */
   setAppRoutineEnabled(ref: string, enabled: boolean): Promise<ReconcileResult>
   /** Routines known from the last `reconcile()` (parse errors excluded), with owner and source;
-   *  `enabled` is the real state (an app routine's is the person's choice, an agent routine is off). */
+   *  `enabled` is the real state (an app or agent routine's is the person's choice). */
   list(): RoutineListEntry[]
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
@@ -277,9 +282,12 @@ export function createRoutineRegistrar(opts: {
   /** Routines installed apps bring. Read on every pass, so an install or an
    *  uninstall followed by `reconcile()` registers or removes them. */
   appRoutines?: () => readonly AppRoutineSource[]
-  /** Reads the routines agent cards declare (all registered off). `claimedFiles` are routine files
+  /** Reads the routines agent cards declare (off until a person consents). `claimedFiles` are routine files
    *  the other sources already declare: a card entry naming one is ignored. Absent = no agent source. */
-  agentRoutines?: (read: { claimedFiles: ReadonlySet<string> }) => Promise<AgentRoutineRead>
+  agentRoutines?: (read: { claimedFiles: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string> }) => Promise<AgentRoutineRead>
+  /** Durable file with the person's consent to each agent routine (bound to schedule + target).
+   *  Omit to keep it in memory only. */
+  agentConsentPath?: string
   /** Whether a person turned an app routine on (host id `<appId>/<id>`).
    *  App routines register disabled whatever their file says; absent = never on. */
   appRoutineEnabled?: (hostId: string) => boolean
@@ -317,9 +325,13 @@ export function createRoutineRegistrar(opts: {
   const see = (id: string, owner: string): void => { const o = seenOwners.get(id) ?? new Set<string>(); o.add(owner); seenOwners.set(id, o) }
   let lastEventBindings: ResolvedEventBinding[] = []
   // Ids that had a job at the previous pass, and who owns each — durable when a statePath is set.
-  const loaded = opts.statePath ? loadReconcilerState(opts.statePath) : { registered: new Set<string>(), owners: new Map<string, string>() }
+  const loaded = opts.statePath ? loadReconcilerState(opts.statePath) : { registered: new Set<string>(), owners: new Map<string, string>(), cardOwners: new Map<string, string>() }
   let knownRegistered = loaded.registered
   let knownOwners = loaded.owners
+  let knownCardOwners: ReadonlyMap<string, string> = loaded.cardOwners
+  const consents = loadAgentRoutineConsent(opts.agentConsentPath)
+  const consented = (name: string, frontmatter: RoutineFrontmatter): boolean =>
+    consents.consent.get(name)?.fingerprint === agentRoutineFingerprint(frontmatter)
 
   const parseAll = async (): Promise<{
     parsed: ParsedRoutine[]
@@ -334,6 +346,8 @@ export function createRoutineRegistrar(opts: {
     agentsUnreadable: boolean
     /** The app list could not be read: no app card was seen, so no `agent:app/` owner may be pruned. */
     appAgentsUnreadable: boolean
+    /** agent card path -> owner after this read. */
+    cardOwners: ReadonlyMap<string, string>
   }> => {
     const parsed: ParsedRoutine[] = []
     const errors: ReconcileResult["errors"] = []
@@ -397,6 +411,7 @@ export function createRoutineRegistrar(opts: {
     }
     let agentsUnreadable = false
     let appAgentsUnreadable = false
+    let cardOwners = knownCardOwners
     if (opts.agentRoutines) {
       const canonical = (file: string): string => {
         try {
@@ -407,8 +422,9 @@ export function createRoutineRegistrar(opts: {
       }
       const claimedFiles = new Set(parsed.map(p => canonical(p.file)))
       try {
-        const read = await opts.agentRoutines({ claimedFiles })
+        const read = await opts.agentRoutines({ claimedFiles, knownCardOwners })
         errors.push(...read.errors)
+        cardOwners = read.cardOwners
         for (const owner of read.unreadable) unreadable.add(owner)
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
         appAgentsUnreadable = read.appAgentsUnreadable
@@ -421,7 +437,7 @@ export function createRoutineRegistrar(opts: {
         errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
       }
     }
-    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable }
+    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners }
   }
 
   const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
@@ -458,7 +474,7 @@ export function createRoutineRegistrar(opts: {
       inFlight++
       passed = false
       try {
-      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable } = await parseAll()
+      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners } = await parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
@@ -476,6 +492,7 @@ export function createRoutineRegistrar(opts: {
       }
 
       const desiredIds = new Set<string>()
+      let consentChanged = false
 
       for (const entry of parsed) {
         const { file, frontmatter } = entry
@@ -488,15 +505,28 @@ export function createRoutineRegistrar(opts: {
           skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
           continue
         }
-        // An agent routine is always off for now, whatever its card says: nothing switches it on yet.
+        // An agent routine is on only with a person's consent for this very schedule and target, whatever
+        // its card says. A card that changed either goes back off. Its target is resolved either way,
+        // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
         if (entry.agent) {
-          skipped.push({ id, reason: "agent routine, registered disabled" })
-          continue
+          const given = consents.consent.get(id)
+          if (given && given.fingerprint !== agentRoutineFingerprint(frontmatter)) {
+            const reason = "its schedule or target changed in the card since it was switched on"
+            consents.consent.delete(id)
+            consents.revoked.set(id, { at: new Date().toISOString(), reason })
+            consentChanged = true
+            errors.push({ file, error: `agent routine '${id}' switched off: ${reason}; switch it on again to run the new version` })
+          }
+          try {
+            routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+          } catch (err) {
+            errors.push({ file, error: `agent routine '${id}': target does not resolve${existingByRoutineId.has(id) ? " (the existing cron job is kept)" : ""}: ${err instanceof Error ? err.message : String(err)}` })
+          }
         }
         // An app routine registers disabled whatever its file says: a person turns it on.
-        const enabled = entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
+        const enabled = entry.agent ? consented(id, frontmatter) : entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
         if (!enabled) {
-          skipped.push({ id, reason: entry.app ? "app routine, registered disabled" : "enabled: false" })
+          skipped.push({ id, reason: entry.agent ? "agent routine, registered disabled" : entry.app ? "app routine, registered disabled" : "enabled: false" })
           continue
         }
         if (
@@ -579,7 +609,7 @@ export function createRoutineRegistrar(opts: {
             ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
             recurring: true,
             action,
-            createdBy: { kind: "system" },
+            createdBy: entry.agent ? { kind: "agent", cardKey: entry.agent.cardKey, agentId: entry.agent.agentId } : { kind: "system" },
           })
           jobOfRoutine.set(id, made.id)
           if (entry.app) appOfJobId.set(made.id, entry.app.appId)
@@ -625,7 +655,9 @@ export function createRoutineRegistrar(opts: {
       }
       knownRegistered = new Set([...registered, ...keptJobs.keys()])
       knownOwners = nextOwners
-      if (opts.statePath) saveReconcilerState(opts.statePath, { registered: knownRegistered, owners: nextOwners })
+      knownCardOwners = cardOwners
+      if (consentChanged) saveAgentRoutineConsent(opts.agentConsentPath, consents)
+      if (opts.statePath) saveReconcilerState(opts.statePath, { registered: knownRegistered, owners: nextOwners, cardOwners: new Map(cardOwners) })
       if (reRegistered.length > 0 && opts.onReRegistered) {
         try {
           opts.onReRegistered(reRegistered)
@@ -660,6 +692,20 @@ export function createRoutineRegistrar(opts: {
     }),
 
     async setAppRoutineEnabled(ref, enabled) {
+      if (ref.startsWith("agent:")) {
+        // Looked up by the full name, never split: the routine id may contain `/`.
+        const { parsed } = await parseAll()
+        const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
+        if (!found) throw new Error(`routine '${ref}' not found: no agent card declares it`)
+        if (enabled) {
+          consents.consent.set(ref, { fingerprint: agentRoutineFingerprint(found.frontmatter), at: new Date().toISOString() })
+        } else {
+          consents.consent.delete(ref)
+        }
+        consents.revoked.delete(ref)
+        saveAgentRoutineConsent(opts.agentConsentPath, consents)
+        return this.reconcile()
+      }
       const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
       if (!known || !opts.persistAppRoutineEnabled?.(ref, enabled)) {
         throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
@@ -684,9 +730,9 @@ export function createRoutineRegistrar(opts: {
             : `routine '${routineId}' not found`,
         )
       }
-      // Every agent routine is off for now, and a trigger must not run what is off.
-      if (found.agent) {
-        throw new Error(`routine '${routineId}' is an agent routine; agent routines are off and cannot be switched on yet`)
+      // A trigger must not run an agent routine that is off, or whose card changed since it was switched on.
+      if (found.agent && !consented(routineId, found.frontmatter)) {
+        throw new Error(`routine '${routineId}' is an agent routine that is switched off; switch it on with routine_set_enabled first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)
@@ -699,9 +745,10 @@ export function createRoutineRegistrar(opts: {
     list() {
       return lastParsed.map(p => ({
         ...p.frontmatter,
-        enabled: p.agent ? false : p.app ? opts.appRoutineEnabled?.(p.frontmatter.id) === true : p.frontmatter.enabled,
+        enabled: p.agent ? consented(p.frontmatter.id, p.frontmatter) : p.app ? opts.appRoutineEnabled?.(p.frontmatter.id) === true : p.frontmatter.enabled,
         owner: p.owner,
         source: p.agent ? "agent" : p.app ? "app" : "workspace",
+        ...(p.agent && consents.revoked.has(p.frontmatter.id) ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason } : {}),
       }))
     },
 

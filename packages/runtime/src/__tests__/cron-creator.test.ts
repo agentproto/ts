@@ -116,6 +116,8 @@ describe("isCronCreator", () => {
     expect(isCronCreator({ kind: "session", sessionId: "s", proof: "none" })).toBe(false)
     expect(isCronCreator({ kind: "session", proof: "proven" })).toBe(false)
     expect(isCronCreator({ kind: "external" })).toBe(false)
+    expect(isCronCreator({ kind: "agent", cardKey: "app/notes/coach", agentId: "coach" })).toBe(true)
+    expect(isCronCreator({ kind: "agent", agentId: "coach" })).toBe(false)
     expect(isCronCreator({ kind: "root" })).toBe(false)
     expect(isCronCreator("operator")).toBe(false)
     expect(isCronCreator(null)).toBe(false)

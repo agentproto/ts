@@ -11,7 +11,7 @@
  * and a registry reference, reported as `routine_ref_unresolvable`.
  *
  * Routines are named `agent:<cardKey>/<routineId>` and owned by
- * `agent:<cardKey>`. Reading only lists them: switching them on is not done here.
+ * `agent:<cardKey>`. Reading only lists them: consent (switching one on) lives in `agent-routine-consent.ts`.
  * The `routines` of a card are exactly what the card loader returns (an
  * `extends` parent's routines are not merged in).
  *
@@ -63,6 +63,8 @@ export interface AgentRoutineRead {
   readonly unknownUnreadable: boolean
   /** The walk itself failed: every agent owner is unreadable this pass. */
   readonly walkFailed: boolean
+  /** card path -> owner after this read: persist it, and hand it back through `read.knownCardOwners` after a restart. */
+  readonly cardOwners: ReadonlyMap<string, string>
 }
 
 const msg = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -102,11 +104,12 @@ export function createAgentRoutineReader(opts: {
   workspace: string
   apps?: () => readonly AgentRoutineApp[]
   loadAgent?: typeof loadAgent
-}): (read?: { claimedFiles?: ReadonlySet<string> }) => Promise<AgentRoutineRead> {
+}): (read?: { claimedFiles?: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string> }) => Promise<AgentRoutineRead> {
   // card path -> owner, from the last good read, so an unreadable card (known only by path) keeps its owner.
   const ownerByPath = new Map<string, string>()
 
   return async read => {
+    for (const [path, owner] of read?.knownCardOwners ?? []) if (!ownerByPath.has(path)) ownerByPath.set(path, owner)
     const errors: Array<{ file: string; error: string }> = []
     const unreadable = new Set<string>()
     let unknownUnreadable = false
@@ -123,7 +126,7 @@ export function createAgentRoutineReader(opts: {
       walk = await walkAgentCards({ workspace: opts.workspace, apps, ...(opts.loadAgent ? { loadAgent: opts.loadAgent } : {}) })
     } catch (err) {
       errors.push({ file: join(opts.workspace, ".agents"), error: `agent cards not readable: ${msg(err)}` })
-      return { entries: [], errors, unreadable, unknownUnreadable: false, walkFailed: true, appAgentsUnreadable: appsFailed }
+      return { entries: [], errors, unreadable, unknownUnreadable: false, walkFailed: true, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
     }
     for (const conflict of walk.conflicts) errors.push({ file: conflict.cards[0]?.path ?? conflict.key, error: `agent '${conflict.key}': ${conflict.error}; only the first card is read` })
     for (const card of walk.unreadable) {
@@ -227,6 +230,6 @@ export function createAgentRoutineReader(opts: {
         for (const entry of group) errors.push({ file: entry.file, error: `routine name '${name}' is declared more than once (${group.map(g => g.owner).join(", ")}); none of them is registered` })
       }
     }
-    return { entries, errors, unreadable, unknownUnreadable, walkFailed: false, appAgentsUnreadable: appsFailed }
+    return { entries, errors, unreadable, unknownUnreadable, walkFailed: false, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
   }
 }

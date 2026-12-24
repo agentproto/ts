@@ -1,6 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { appDoorRefusal } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
+import { parseSetEnabledInput } from "../../routines/agent-routine-consent.js"
 
 /**
  * GET /routines → { routines: RoutineListEntry[] } — the AIP-41
@@ -27,8 +28,9 @@ export async function handleRoutinesListing(
  * /routine-defs routes:
  *   POST /routine-defs/:id/trigger → fire an AIP-41 routine's target
  *   immediately, bypassing its schedule (mirrors POST /cron/:id/run).
- *   POST /routine-defs/:ref/enabled {enabled} → turn an installed app's routine on or off
- *   (`routine_set_enabled`; `:ref` is the URL-encoded `<appId>/<id>`).
+ *   POST /routine-defs/:ref/enabled {enabled} → turn an installed app's routine, or an agent card's
+ *   routine, on or off (`routine_set_enabled`; `:ref` is the URL-encoded `<appId>/<id>` or
+ *   full `agent:<cardKey>/<id>` name; the body is `{ enabled }`, any other field is refused).
  *   POST /routine-defs/reconcile → re-scan `.routines/*` and
  *   register/update/remove live cron jobs to match (the boot-time pass,
  *   callable on demand — see `routine_reconcile` in orchestration-tools.ts).
@@ -58,12 +60,22 @@ export async function handleRoutineDefs(
     return true
   }
 
-  const enabledMatch = path.match(/^\/routine-defs\/([^/]+)\/enabled$/)
+  // `.+`: an agent routine's full name (`agent:<cardKey>/<id>`) may hold `/`, raw or encoded.
+  const enabledMatch = path.match(/^\/routine-defs\/(.+)\/enabled$/)
   if (enabledMatch && req.method === "POST") {
-    const ref = decodeURIComponent(enabledMatch[1] ?? "")
-    const body = (await readJsonBody(req)) as { enabled?: unknown } | null
-    if (typeof body?.enabled !== "boolean") {
-      json(400, { error: "invalid_enabled", message: "body must be { enabled: boolean }" })
+    let ref: string
+    try {
+      ref = decodeURIComponent(enabledMatch[1] ?? "")
+    } catch {
+      json(400, { error: "invalid_enabled", message: "ref is not valid URL encoding" })
+      return true
+    }
+    const body = (await readJsonBody(req)) as Record<string, unknown> | null
+    // The ref is the URL's: a `ref` in the body is an unknown field, like any other.
+    const fields = body && typeof body === "object" && !Array.isArray(body) ? body : {}
+    const input = "ref" in fields ? { ok: false as const, message: "unknown field(s): ref; only enabled is accepted in the body" } : parseSetEnabledInput({ ...fields, ref })
+    if (!input.ok) {
+      json(400, { error: "invalid_enabled", message: input.message })
       return true
     }
     const refused = appDoorRefusal("routine_set_enabled", { ref })
@@ -72,7 +84,7 @@ export async function handleRoutineDefs(
       return true
     }
     try {
-      json(200, { ref, enabled: body.enabled, ...(await registrar.setAppRoutineEnabled(ref, body.enabled)) })
+      json(200, { ref, enabled: input.enabled, ...(await registrar.setAppRoutineEnabled(ref, input.enabled)) })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       json(msg.includes("not found") ? 404 : 500, { error: "set_enabled_failed", message: msg })
@@ -80,7 +92,7 @@ export async function handleRoutineDefs(
     return true
   }
 
-  const triggerMatch = path.match(/^\/routine-defs\/([^/]+)\/trigger$/)
+  const triggerMatch = path.match(/^\/routine-defs\/(.+)\/trigger$/)
   if (triggerMatch && req.method === "POST") {
     const routineId = decodeURIComponent(triggerMatch[1] ?? "")
     try {

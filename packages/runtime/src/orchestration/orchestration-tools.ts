@@ -41,7 +41,7 @@ import type { TransmitterBindingStore } from "../messaging/transmitter-bindings.
 import type { InboundEndpointStore } from "../messaging/inbound-endpoints.js"
 import type { InboundEndpoint } from "../messaging/inbound-endpoints.js"
 import type { WatcherDescriptor } from "../messaging/inbound-watcher.js"
-import { ROUTINE_LIST_DESCRIPTION, projectRoutineCompact } from "../routines/routine-list.js"
+import { ROUTINE_LIST_DESCRIPTION, ROUTINE_SET_ENABLED_DESCRIPTION, ROUTINE_TRIGGER_DESCRIPTION, routineSetEnabledSchema, projectRoutineCompact } from "../routines/routine-list.js"
 import { type InboundProvider, INBOUND_PROVIDERS } from "../messaging/inbound-adapters.js"
 import {
   type OutboundProvider,
@@ -2000,10 +2000,7 @@ export function registerOrchestrationTools(
 
     server.tool(
       "routine_trigger",
-      "Fire an AIP-41 routine's target immediately, bypassing its schedule — " +
-        "for testing/debugging a `.routines/<id>/ROUTINE.md` manifest without " +
-        "waiting for its cron schedule. Works even when the routine is " +
-        "`enabled: false` or hasn't been registered as a live cron job yet.",
+      ROUTINE_TRIGGER_DESCRIPTION,
       {
         routineId: z.string().min(1).describe("The routine's `id` field (matches `.routines/<id>/ROUTINE.md`)."),
       },
@@ -2028,16 +2025,9 @@ export function registerOrchestrationTools(
     // An app's own routines register disabled; this is how a person turns one on or off.
     // It installs or removes a host cron job, so like `routine_reconcile` it stays out of
     // DEFAULT_ORCHESTRATOR_TOOLS.
-    server.tool(
+    server.registerTool(
       "routine_set_enabled",
-      "Turn an installed app's routine on or off. `ref` is `<appId>/<id>` as listed by " +
-        "`routine_list`. App routines are registered disabled; enabling one schedules its cron " +
-        "job, disabling removes it. The choice is kept with the installed app, so it survives a " +
-        "restart and goes away when the app is uninstalled.",
-      {
-        ref: z.string().min(1).describe("The app routine's host id, `<appId>/<id>`."),
-        enabled: z.boolean().describe("true to schedule it, false to remove its job."),
-      },
+      { description: ROUTINE_SET_ENABLED_DESCRIPTION, inputSchema: routineSetEnabledSchema },
       async input => {
         try {
           const result = await routineRegistrar.setAppRoutineEnabled(input.ref, input.enabled)
