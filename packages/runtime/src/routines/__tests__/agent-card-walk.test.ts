@@ -114,4 +114,58 @@ describe("walkAgentCards", () => {
     expect(walk.cards.map(c => c.path)).toEqual([join(ws, ".agents", "a-first", "AGENT.md")])
     expect(walk.conflicts.map(c => [c.agentId, c.error])).toEqual([["dup", "duplicate agent id"]])
   })
+
+  it("reports an app card whose path is missing as missing", async () => {
+    const ws = tmp()
+    const path = join(tmp(), "gone", "AGENT.md")
+    const walk = await walkAgentCards({
+      workspace: ws,
+      apps: [{ appId: "notes", agents: [{ id: "gone", path }] }],
+    })
+    expect(walk.cards).toEqual([])
+    expect(walk.unreadable.map(u => [u.listedId, u.path, u.state])).toEqual([["gone", path, "missing"]])
+  })
+
+  it("does not let an app card win while the workspace card of that id is unreadable", async () => {
+    const ws = tmp()
+    mkdirSync(join(ws, ".agents", "coach"), { recursive: true })
+    writeFileSync(join(ws, ".agents", "coach", "AGENT.md"), "# not a manifest\n")
+    const appPath = writeCard(tmp(), "coach", "coach")
+    const walk = await walkAgentCards({
+      workspace: ws,
+      apps: [{ appId: "notes", agents: [{ id: "coach", path: appPath }] }],
+    })
+    expect(walk.cards).toEqual([])
+    expect(walk.shadowed.map(c => c.path)).toEqual([appPath])
+    expect(walk.unreadable).toHaveLength(1)
+  })
+
+  it("says so when one app ships the same id twice", async () => {
+    const ws = tmp()
+    const a = writeCard(tmp(), "coach", "coach")
+    const b = writeCard(tmp(), "coach", "coach")
+    const walk = await walkAgentCards({
+      workspace: ws,
+      apps: [
+        {
+          appId: "notes",
+          agents: [
+            { id: "coach", path: a },
+            { id: "coach", path: b },
+          ],
+        },
+      ],
+    })
+    expect(walk.cards).toEqual([])
+    expect(walk.conflicts[0]?.error).toContain("more than once by notes")
+    expect(walk.conflicts[0]?.cards.map(c => c.path)).toEqual([a, b])
+  })
+
+  it("gives a workspace duplicate both paths", async () => {
+    const ws = tmp()
+    const first = writeCard(join(ws, ".agents"), "a-first", "dup")
+    const second = writeCard(join(ws, ".agents"), "b-second", "dup")
+    const walk = await walkAgentCards({ workspace: ws })
+    expect(walk.conflicts[0]?.cards.map(c => c.path)).toEqual([first, second])
+  })
 })
