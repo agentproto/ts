@@ -476,7 +476,7 @@ describe("what follows a construct is read whatever separates them", () => {
   // Every construct that ends with a word or a mark, followed by every way a command can follow it, glued or spaced: the command after it is found.
   const closers = ["[[ a ]]", "[[ (a) ]]", "[[ (a && b)]]", '[[ a == "]]" ]]', "[[ a =~ ^(rm|b)$ ]]", "[[ a =~ (b|c) ]]", "(( 1 ))", "(a)", "{ a; }", "f() { a; }", "a=(1 2)", "a+=(1)", "local a=(1)", "declare -a a=(1 2)", "x=$(a)", "echo 'a'", 'echo "a"', "case a in a) b;; esac", "if a; then b; fi", "while a; do b; done", "until a; do b; done", "for i in 1; do b; done", "true"]
   const separators = [";", " ;", "; ", " ; ", "&&", " && ", "||", " || ", "|", " | ", "&", " & ", "\n"]
-  const cases = closers.flatMap(c => separators.map(s => `${c}${s}sudo rm x`))
+  const cases = [...closers, ...closers.map(c => `$(${c})`), ...closers.map(c => `echo "$(${c})"`), ...closers.map(c => `\`${c}\``)].flatMap(c => separators.map(s => `${c}${s}sudo rm x`))
   it.each(cases)("%j", command => {
     const r = run(denyRm, command)
     expect(r.verdict, command).toBe("deny")
@@ -492,6 +492,16 @@ describe("what follows a construct is read whatever separates them", () => {
     "[[ a =~ (b|c) ]] ; sudo rm x",
     "a=($(sudo rm x))",
     "a=(1 2); sudo rm x",
+    "$([[ a ]]); sudo rm x",
+    "x=$([[ a ]]&&echo 1); sudo rm x",
+    '"$([[ a ]])"; sudo rm x',
+    "[[ a ]]>>f; sudo rm x",
+    "[[ a ]]&>f; sudo rm x",
+    "a=(<(sudo rm x))",
+    "a=(>(sudo rm x))",
+    "[[ -f <(sudo rm x) ]]",
+    "a=(1 # it's\n2); sudo rm x",
+    "a=(1 # ) (\n2); sudo rm x",
     "a=(\n1\n$(sudo rm x)\n)",
     "declare -a a=(`sudo rm x`)",
     "[[ a ]]; [[ b ]]; sudo rm x",
@@ -499,6 +509,8 @@ describe("what follows a construct is read whatever separates them", () => {
     expect(run(denyRm, command).verdict, command).toBe("deny")
   })
   it.each([
+    "[[ a ]]>rm",
+    "[[ a ]]<rm",
     "a=(rm x)",
     "a+=(rm x)",
     "local a=(rm x)",

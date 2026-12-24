@@ -285,6 +285,8 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
       else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
       else if (ch === "`") k = backtick(str, k, d)
+      else if ((ch === "<" || ch === ">") && str[k + 1] === "(") k = absorb(scanShell(str, k + 2, ")", d))
+      else if (ch === "#" && (k === from || /\s/.test(str[k - 1]!))) { while (k < str.length && str[k] !== "\n") k += 1 }
       else k += 1
     }
     uncertain = true
@@ -395,7 +397,16 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
         if (inside || (c !== ";" && c !== "&" && c !== "|" && c !== "(" && c !== ")" && c !== "<" && c !== ">")) { cur += c; inWord = true; i += 1; continue }
       }
       // Elsewhere in `[[ … ]]` the operators and the grouping end a word, so `]]` right behind one is the end of the test.
-      if (c === "(" || c === ")" || c === "&" || c === "|" || c === "<" || c === ">") { endWord(); i += 1; continue }
+      if (c === "(" || c === ")" || c === "&" || c === "|" || c === "<" || c === ">") {
+        const before = inTest
+        // A `<(` or `>(` is a process substitution, read where it stands.
+        if ((c === "<" || c === ">") && text[i + 1] === "(") { endWord(); i = absorb(scanShell(text, i + 2, ")", depth + 1)); cur += SUBSTITUTED; inWord = true; continue }
+        endWord()
+        // What ended the test itself is then read as after any command.
+        if (before && !inTest) continue
+        i += 1
+        continue
+      }
       if (c !== ";") { cur += c; inWord = true; i += 1; continue }
       inTest = false
     }
