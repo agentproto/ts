@@ -6134,7 +6134,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions),
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }),
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),
