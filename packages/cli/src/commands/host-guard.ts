@@ -29,6 +29,10 @@
  * A host that stays CRIT is escalated again once `--renotify-after` minutes
  * have passed since the last escalation.
  *
+ * Two things are escalated whatever the level, because they never make the
+ * host CRIT on their own: a whole-disk scan ({@link freshScans}) and a daemon
+ * over its own memory limit ({@link decideDaemonMemoryAlert}).
+ *
  * A session is eligible only when ALL of these hold:
  *   - alive (`running` / `starting` — `starting` is excluded, no turn yet),
  *   - status `running` and `busy !== true` (last turn finished),
@@ -73,10 +77,12 @@ import { gatherHealthInput } from "./host.js"
 import {
   DEFAULT_HEALTH_THRESHOLDS,
   computeHostHealth,
+  daemonMemoryOf,
   type HealthCheck,
   type HealthVerdict,
   type HostHealthThresholds,
 } from "./host-health.js"
+import { formatBytes } from "./sessions-stats.js"
 
 export const GUARD_ESCALATION_LABEL = "host-guard-escalation"
 export const DEFAULT_GUARD_LOG_PATH = join(agentprotoHome(), "host-guard.log")
@@ -516,6 +522,14 @@ export interface GuardLevelMemory {
    *  (`scanKey`), kept only while they run, so a pid the OS hands to
    *  another command counts as a new scan. */
   scanKeys?: string[]
+  /** Last alert about the daemon's own memory ({@link decideDaemonMemoryAlert}). */
+  daemonMemory?: DaemonMemoryAlert
+}
+
+export interface DaemonMemoryAlert {
+  /** Daemon process the alert was about: a restarted daemon starts afresh. */
+  pid: number
+  alertedAt: string
 }
 
 // ── whole-disk scans ────────────────────────────────────────────────
@@ -587,6 +601,28 @@ export function freshScans(
     keepIfSent: current,
     keepIfNotSent: current.filter(k => announced.has(k)),
   }
+}
+
+/**
+ * Whether the daemon's memory is alerted now. Pure. It is alerted at the
+ * `warnDaemonMemGb` limit whatever the host level, because that limit never
+ * makes the host CRIT: once per daemon process, then again every
+ * `renotifyAfterMs` while it is over (never again when that is <= 0).
+ */
+export function decideDaemonMemoryAlert(input: {
+  daemon: { pid: number; bytes: number } | null
+  limitGb: number
+  previous: DaemonMemoryAlert | undefined
+  nowMs: number
+  renotifyAfterMs: number
+}): boolean {
+  const { daemon, previous } = input
+  if (!daemon || daemon.bytes < input.limitGb * 1024 ** 3) return false
+  if (!previous || previous.pid !== daemon.pid) return true
+  if (input.renotifyAfterMs <= 0) return false
+  const age = input.nowMs - Date.parse(previous.alertedAt)
+  // Unreadable or future date (clock moved back): as if long ago.
+  return !(age >= 0 && age < input.renotifyAfterMs)
 }
 
 /** The one command the escalation session may run without a prompt
@@ -684,6 +720,9 @@ export async function readGuardLevel(path: string = DEFAULT_GUARD_LEVEL_PATH): P
       ...(isLevel(parsed.lastEscalatedLevel) ? { lastEscalatedLevel: parsed.lastEscalatedLevel } : {}),
       ...(Array.isArray(parsed.scanKeys)
         ? { scanKeys: parsed.scanKeys.filter((k): k is string => typeof k === "string" && /^\d+ /.test(k)) }
+        : {}),
+      ...(typeof parsed.daemonMemory?.pid === "number" && isDate(parsed.daemonMemory.alertedAt)
+        ? { daemonMemory: { pid: parsed.daemonMemory.pid, alertedAt: parsed.daemonMemory.alertedAt } }
         : {}),
     }
   } catch {
@@ -1047,8 +1086,10 @@ function humanReport(report: {
 
 function escalationPrompt(args: {
   level: HealthVerdict
-  reason: EscalationDecision["reason"] | "fs-scan"
+  reason: EscalationDecision["reason"] | "fs-scan" | "daemon-memory"
   scans: readonly GuardScan[]
+  /** Set when the daemon is over its memory limit. */
+  daemonMemory: { pid: number; bytes: number } | null
   sinceMin: number
   healthReasons: readonly string[]
   closed: readonly { id: string; label: string; idleSec: number }[]
@@ -1064,6 +1105,8 @@ function escalationPrompt(args: {
   const headline =
     args.reason === "fs-scan"
       ? `HOST GUARD ESCALATION — a whole-disk scan is running on the host (host level ${args.level}).`
+      : args.reason === "daemon-memory"
+        ? `HOST GUARD ESCALATION — the daemon itself holds ${formatBytes(args.daemonMemory?.bytes ?? 0)} of memory (host level ${args.level}).`
       : args.reason === "still-crit"
         ? `HOST GUARD ESCALATION — the host has stayed CRIT for ${args.sinceMin} min, after the automated cleanup pass.`
         : `HOST GUARD ESCALATION — the host just reached ${args.level} and is still ${args.level} after the automated cleanup pass.`
@@ -1091,6 +1134,14 @@ function escalationPrompt(args: {
       ? [
           "Whole-disk scans (find/bfs/fd/du rooted at /, the home dir, /Volumes):",
           ...scanLines,
+          "",
+        ]
+      : []),
+    ...(args.daemonMemory
+      ? [
+          `Daemon memory: pid ${args.daemonMemory.pid} holds ${formatBytes(args.daemonMemory.bytes)}, over the ${DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb} GB limit.`,
+          "- its history is in the `[heap]` lines of the daemon log (rss, afterMajorGc, sizes by owner);",
+          "- report the trend and the owner that grows. Do not restart the daemon yourself: a restart ends live turns.",
           "",
         ]
       : []),
@@ -1129,6 +1180,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
   let health: ReturnType<typeof computeHostHealth>
   let sessions: SessionDescriptor[]
   let scans: GuardScan[] = []
+  let daemonMemory: { pid: number; bytes: number } | null = null
   try {
     const input = await gatherHealthInput({
       local: false,
@@ -1136,6 +1188,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     })
     health = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
     scans = input.report ? filesystemScansOf(input.report) : []
+    daemonMemory = input.report ? daemonMemoryOf(input.report) : null
     sessions = await fetchSessions(found.url)
     await annotateWorktreeStates(sessions)
   } catch (err) {
@@ -1269,12 +1322,28 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
   })
   // A whole-disk scan is escalated at once, whatever the level, once per pid.
   const scanMemory = freshScans(scans, previousLevel)
-  const escalateNow = decision.escalate || scanMemory.fresh.length > 0
-  const escalationReason = decision.escalate ? decision.reason : "fs-scan"
-  let memory: GuardLevelMemory = { ...decision.memory, scanKeys: scanMemory.keepIfNotSent }
+  const limitGb = DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb
+  const daemonOverLimit = daemonMemory && daemonMemory.bytes >= limitGb * 1024 ** 3 ? daemonMemory : null
+  const alertDaemonMemory = decideDaemonMemoryAlert({
+    daemon: daemonMemory,
+    limitGb,
+    previous: previousLevel?.daemonMemory,
+    nowMs: Date.now(),
+    renotifyAfterMs: flags.renotifyAfterMs,
+  })
+  const escalateNow = decision.escalate || scanMemory.fresh.length > 0 || alertDaemonMemory
+  const escalationReason = decision.escalate
+    ? decision.reason
+    : alertDaemonMemory && scanMemory.fresh.length === 0
+      ? "daemon-memory"
+      : "fs-scan"
+  const keptDaemonMemory = previousLevel?.daemonMemory ? { daemonMemory: previousLevel.daemonMemory } : {}
+  let memory: GuardLevelMemory = { ...decision.memory, scanKeys: scanMemory.keepIfNotSent, ...keptDaemonMemory }
   const memoryIfSent: GuardLevelMemory = {
     ...(decision.escalate ? decision.memoryIfSent : decision.memory),
     scanKeys: scanMemory.keepIfSent,
+    ...keptDaemonMemory,
+    ...(daemonOverLimit ? { daemonMemory: { pid: daemonOverLimit.pid, alertedAt: new Date().toISOString() } } : {}),
   }
 
   if (!flags.dryRun && flags.escalate && escalateNow) {
@@ -1282,6 +1351,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       level,
       reason: escalationReason,
       scans,
+      daemonMemory: daemonOverLimit,
       sinceMin: Math.max(0, Math.round((Date.now() - Date.parse(decision.memory.since)) / 60_000)),
       healthReasons: after && after.reasons.length > 0 ? after.reasons : health.reasons,
       closed,
@@ -1346,6 +1416,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       escalate: escalateNow && flags.escalate,
     },
     scans,
+    daemonMemory,
     escalation,
   }
   if (flags.log) {

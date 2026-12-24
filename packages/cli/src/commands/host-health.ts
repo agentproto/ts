@@ -35,6 +35,8 @@ export interface HostHealthThresholds {
   critMemAvailablePercent: number
   /** Daemon uptime below this many seconds = it just restarted (WARN). */
   warnDaemonUptimeSec: number
+  /** Memory held by the daemon process, GB (WARN only: a large daemon is not a full host). */
+  warnDaemonMemGb: number
   /** Live agent sessions. */
   warnSessions: number
   critSessions: number
@@ -67,6 +69,7 @@ export const DEFAULT_HEALTH_THRESHOLDS: HostHealthThresholds = {
   warnMemAvailablePercent: 15,
   critMemAvailablePercent: HOST_MEM_PRESSURE_LIMITS.memAvailablePercent,
   warnDaemonUptimeSec: 60,
+  warnDaemonMemGb: 3,
   warnSessions: 30,
   critSessions: 60,
   warnBusySessions: 8,
@@ -88,6 +91,7 @@ export const THRESHOLD_FLAGS: ReadonlyArray<{ flag: string; key: keyof HostHealt
   { flag: "warn-mem", key: "warnMemAvailablePercent" },
   { flag: "crit-mem", key: "critMemAvailablePercent" },
   { flag: "warn-uptime", key: "warnDaemonUptimeSec" },
+  { flag: "warn-daemon-mem", key: "warnDaemonMemGb" },
   { flag: "warn-sessions", key: "warnSessions" },
   { flag: "crit-sessions", key: "critSessions" },
   { flag: "warn-busy", key: "warnBusySessions" },
@@ -139,7 +143,7 @@ export function resolveThresholds(
 // ── model ───────────────────────────────────────────────────────────
 
 export interface HealthCheck {
-  id: "load" | "memory" | "swap" | "memory-pressure" | "daemon" | "sessions" | "busy" | "orphans" | "busy-orphans" | "disk"
+  id: "load" | "memory" | "swap" | "memory-pressure" | "daemon" | "daemon-memory" | "sessions" | "busy" | "orphans" | "busy-orphans" | "disk"
   label: string
   status: CheckStatus
   /** Numeric value in {@link HealthCheck.unit}; null when unavailable. */
@@ -221,6 +225,12 @@ function counted(
 ): HealthCheck {
   const status = grade(value, warn, crit, "above")
   return { id, label, status, value, unit: "", display, threshold: { warn, crit, direction: "above" }, detail: detail(status) }
+}
+
+/** The daemon's own process in a full host report, or null when it is not listed. Pure. */
+export function daemonMemoryOf(report: Partial<Pick<HostLoadReport, "processes">>): { pid: number; bytes: number } | null {
+  const p = (report.processes ?? []).find(q => q.owner?.kind === "daemon")
+  return p ? { pid: p.pid, bytes: p.memoryBytes } : null
 }
 
 /** Verdict + per-check results. Pure. */
@@ -319,6 +329,23 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
       display: upSec !== undefined ? `up ${formatElapsed(upSec)}` : "up",
       threshold: { warn: th.warnDaemonUptimeSec, crit: null, direction: "below" },
       detail: young ? `daemon restarted ${Math.floor(upSec)}s ago` : "daemon reachable",
+    })
+  }
+
+  const daemonMemory = daemonMemoryOf(report)
+  if (!daemonMemory) {
+    checks.push(skipped("daemon-memory", "daemon mem", " GB", "daemon process not in the sample"))
+  } else {
+    const gb = daemonMemory.bytes / GB
+    checks.push({
+      id: "daemon-memory",
+      label: "daemon mem",
+      status: gb >= th.warnDaemonMemGb ? "WARN" : "OK",
+      value: round(gb, 2),
+      unit: " GB",
+      display: formatBytes(daemonMemory.bytes),
+      threshold: { warn: th.warnDaemonMemGb, crit: null, direction: "above" },
+      detail: `the daemon (pid ${daemonMemory.pid}) holds ${formatBytes(daemonMemory.bytes)} of memory`,
     })
   }
 

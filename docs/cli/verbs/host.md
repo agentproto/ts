@@ -143,6 +143,7 @@ ram           OK      41.2% avail    <15%   -
 swap          OK      12.0% used     >=50%  -
 mem pressure  OK      ok             -      -
 daemon        OK      up 3d          <60s   -
+daemon mem    OK      1.2 GB         >=3 GB -
 sessions      OK      9 live         >=30   >=60
 busy          OK      3 busy         >=8    >=16
 orphans       WARN    11             >=10   >=30
@@ -171,6 +172,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `swap`: used percent | `>= 50%` | never alone | `--warn-swap` |
 | `mem pressure`: swap **and** RAM exhausted together | - | swap `>= 95%` and RAM available `<= 5%` | `--crit-swap` `--crit-mem` |
 | `daemon`: `GET /health` | uptime `< 60 s` (just restarted) | unreachable | `--warn-uptime` |
+| `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
 | `busy`: live sessions mid-turn | `>= 8` | `>= 16` | `--warn-busy` `--crit-busy` |
 | `orphans`: processes reparented to init | `>= 10` | `>= 30` | `--warn-orphans` `--crit-orphans` |
@@ -236,6 +238,10 @@ per pid, naming the owning session and this command. The built-in
 `defaults.permissionGrants` entry lets the `host-guard-escalation` session run
 `Bash(agentproto host stop-process:*)` without a prompt and nothing else (`{}`
 removes every grant).
+
+It also alerts when the daemon itself holds more than the `daemon mem` limit,
+whatever the host level: once per daemon process, then every `--renotify-after`
+minutes while it stays over. The alert never restarts the daemon.
 
 ## `agentproto host reap-orphans`
 
@@ -412,7 +418,9 @@ running sessions:
 | slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
 | max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
 | max wait of a session's own command, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | none | `90` in agent sessions, else unset |
+| wait on a saturated host, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` | `host-wait` | `20` |
 | broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `AGENTPROTO_COMMAND_GUARD_BROAD` | `broad` | `deny` |
+| packages whose type check is heavy even under a `--filter` (names, `none` for no package) | `AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES` | `heavy-packages` | `@agentproto/runtime` |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active

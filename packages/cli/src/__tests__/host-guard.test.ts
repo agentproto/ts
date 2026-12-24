@@ -861,6 +861,43 @@ describe("runHostGuard — escalation on level change", () => {
     expect((await readGuardLevel(levelPath))?.scanKeys).toEqual(["5151 bfs -S dfs / -name x"])
   })
 
+  it("alerts once per daemon process when the daemon is over 3 GB, even on an OK host", async () => {
+    const daemon = (pid: number, gb: number) => ({
+      warnings: [],
+      processes: [{ pid, memoryBytes: gb * 1024 ** 3, owner: { kind: "daemon" } }],
+    })
+    io.report = daemon(700, 2.9)
+    await run()
+    expect(io.escalations).toEqual([])
+    io.report = daemon(700, 3.2)
+    io.failNextEscalation = true
+    await run()
+    expect(io.escalations).toEqual([])
+    await run()
+    await run()
+    expect(io.escalations).toEqual(["notify:brain"])
+    expect(io.prompts[0]).toContain("the daemon itself holds 3.2")
+    expect(io.prompts[0]).toContain("pid 700")
+    expect(io.prompts[0]).toContain("Do not restart the daemon yourself")
+    // Back under then over within the delay: no second alert.
+    io.report = daemon(700, 1)
+    await run()
+    io.report = daemon(700, 3.2)
+    await run()
+    expect(io.escalations).toHaveLength(1)
+    // Still over after the delay: alerted again.
+    const memory = await readGuardLevel(levelPath)
+    const alertedAt = new Date(Date.now() - 180 * MIN).toISOString()
+    await writeFile(levelPath, JSON.stringify({ ...memory, daemonMemory: { pid: 700, alertedAt } }))
+    await run()
+    expect(io.escalations).toHaveLength(2)
+    // A restarted daemon is a new process.
+    io.report = daemon(701, 3.5)
+    await run()
+    expect(io.escalations).toHaveLength(3)
+    expect(await readGuardState(statePath)).toBeNull()
+  })
+
   it("rejects an unknown --escalate-on level", async () => {
     expect(await run(["--escalate-on", "sometimes"])).toBe(64)
   })

@@ -35,6 +35,8 @@ export const COMMAND_GUARD_TERMINAL_CALLER = "terminal"
 export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
 /** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
 export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
+/** Package names whose filtered type checks take a heavy slot, comma or space separated (env; file `heavy-packages`; `none` for no package). */
+export const COMMAND_GUARD_HEAVY_PACKAGES_ENV = "AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES"
 export { GH_PROVENANCE_ENABLE_ENV }
 
 export type CommandGuardMode = "off" | "observe" | "active"

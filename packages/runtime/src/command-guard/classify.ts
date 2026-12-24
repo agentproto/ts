@@ -29,6 +29,10 @@
  *   - a dependency-graph filter (`--filter=<pkg>^...`, `<pkg>...`, `...<pkg>`)
  *     does not scope: it builds a set of packages, so it is heavy (one slot
  *     for the whole run), but not broad.
+ *   - a type check (`check-types`, `typecheck`, `type-check`, `tsc`) scoped by
+ *     an exact `--filter=<name>` to one of `opts.heavyPackages` is heavy, like
+ *     the same command run from that package's directory. A filter written as a
+ *     path is not matched and stays targeted.
  *   - `broad`: the heavy command spans the whole workspace (unscoped turbo,
  *     `-r`, or an unscoped build / test / check-types run from a workspace
  *     root, i.e. a directory holding `pnpm-workspace.yaml` or a root
@@ -47,10 +51,16 @@ export interface CommandGuardClass {
   broad?: boolean
 }
 
+export interface CommandGuardClassifyOptions {
+  watchDefault?: boolean
+  heavyPackages?: readonly string[]
+}
+
 export interface CommandGuardClassifier {
   /** `opts.watchDefault`: the terminal is interactive and not CI, so a bare
-   *  `vitest` starts in watch mode (vitest's own default) and is not judged. */
-  classify(name: string, argv: readonly string[], cwd: string, opts?: { watchDefault?: boolean }): CommandGuardClass
+   *  `vitest` starts in watch mode (vitest's own default) and is not judged.
+   *  `opts.heavyPackages`: package names whose filtered type checks are heavy. */
+  classify(name: string, argv: readonly string[], cwd: string, opts?: CommandGuardClassifyOptions): CommandGuardClass
   isHeavy(c: CommandGuardClass): boolean
   /** Values of `--filter` / `-F` (before `--`), for the journal. */
   filters(argv: readonly string[]): string[]
@@ -65,6 +75,7 @@ export function commandGuardClassifier(
   const TOOLS = ["turbo", "tsup", "tsc", "vitest"]
   const INSTALL = ["install", "i", "add", "ci"]
   const SCOPED_OK = ["build", "test", "check-types", "typecheck", "type-check"]
+  const TYPE_CHECKS = ["check-types", "typecheck", "type-check"]
   const PM_VALUE_FLAGS = ["--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "--registry"]
   const NPX_VALUE_FLAGS = ["-p", "--package", "-c", "--call", "--cache", "--registry", "--userconfig"]
   const TURBO_HEAVY_TASKS = ["build", "check-types", "typecheck", "type-check", "test"]
@@ -208,6 +219,7 @@ export function commandGuardClassifier(
   }
 
   let watchDefault = false
+  let heavyPackages: readonly string[] = []
 
   function classifyTool(tool: string, argv: readonly string[], cwd: string): CommandGuardClass {
     const bare = tool.replace(/@[^/]*$/, "")
@@ -254,6 +266,12 @@ export function commandGuardClassifier(
     }
     const p = parse(argv, PM_VALUE_FLAGS)
     const scoped = scopedBy(p.filters) && !recursive
+    const heavyScope = scoped && p.filters.some(f => heavyPackages.indexOf(f) >= 0)
+    /** A tool run under a filter: targeted, unless it type-checks a heavy package. */
+    const scopedTool = (tool: string, toolArgv: readonly string[], label: string): CommandGuardClass => {
+      const c = heavyScope ? classifyTool(tool, toolArgv, cwd) : null
+      return c && c.kind === "tsc" ? c : { kind: "targeted", verb: label }
+    }
     const words = p.words
     let verb = words[0]
     if (verb === undefined) return name === "yarn" ? { kind: "install", verb: "install" } : none("(none)")
@@ -267,7 +285,7 @@ export function commandGuardClassifier(
         if (dashes >= 0 && dashes + 1 < argv.length) ti = dashes + 1
       }
       if (ti < 0) return none(verb)
-      if (scoped) return { kind: "targeted", verb: verb + " " + argv[ti] }
+      if (scoped) return scopedTool(argv[ti]!, argv.slice(ti + 1), verb + " " + argv[ti])
       return classifyTool(argv[ti]!, argv.slice(ti + 1), cwd)
     }
 
@@ -284,14 +302,15 @@ export function commandGuardClassifier(
     if (verb === "gate") return { kind: "gate", verb }
     // An implicit bin (`pnpm tsc -p .`, `pnpm turbo run build`).
     if (TOOLS.indexOf(verb) >= 0) {
-      if (scoped) return { kind: "targeted", verb }
+      if (scoped) return scopedTool(verb, argv.slice(toolArgsFrom), verb)
       return classifyTool(verb, argv.slice(toolArgsFrom), cwd)
     }
     if (SCOPED_OK.indexOf(verb) >= 0) {
       const fileArg = verb === "test" && (rest.length > 0 || p.afterDashes.length > 0)
-      if (scoped || fileArg) return { kind: "targeted", verb }
+      const heavyTypes = heavyScope && TYPE_CHECKS.indexOf(verb) >= 0 && argv.indexOf("--watch") < 0
+      if ((scoped && !heavyTypes) || fileArg) return { kind: "targeted", verb }
       const heavy: CommandGuardClass = { kind: verb as CommandGuardClass["kind"], verb }
-      if (!graphFilter(p.filters) && (recursive || workspaceRoot(cwd))) heavy.broad = true
+      if (!heavyTypes && !graphFilter(p.filters) && (recursive || workspaceRoot(cwd))) heavy.broad = true
       return heavy
     }
     return none(verb)
@@ -318,8 +337,9 @@ export function commandGuardClassifier(
     return eff
   }
 
-  function classify(name: string, argv: readonly string[], cwd0: string, opts?: { watchDefault?: boolean }): CommandGuardClass {
+  function classify(name: string, argv: readonly string[], cwd0: string, opts?: CommandGuardClassifyOptions): CommandGuardClass {
     watchDefault = Boolean(opts && opts.watchDefault)
+    heavyPackages = (opts && opts.heavyPackages) || []
     const cwd = effectiveCwd(argv, cwd0)
     if (name === "pnpm" || name === "npm" || name === "yarn") return classifyPm(name, argv, cwd)
     if (name === "npx") return classifyNpx(argv, cwd)
