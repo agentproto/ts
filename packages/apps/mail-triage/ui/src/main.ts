@@ -1,6 +1,6 @@
 import "./style.css"
 import { applyKit, initialKit, renderShell, renderTopbar, renderTabbar, escapeHtml } from "@agentproto/app-shell"
-import { connect, openLink, CONNECTIONS_URL } from "./bridge.js"
+import { connect, openLink } from "./bridge.js"
 import { loadMailboxes } from "./mail.js"
 import { ROUTES, routeFromHash } from "./routes.js"
 import { pickLocale, setLocale, t } from "./strings/index.js"
@@ -59,9 +59,10 @@ function bind(): void {
     const el = (event.target as HTMLElement).closest<HTMLElement>("[data-action]")
     if (!el) return
     if (el.dataset.action === "retry") void refresh()
-    if (el.dataset.action === "open-connections") {
+    if (el.dataset.action === "open-connections" || el.dataset.action === "open-mailbox") {
       event.preventDefault()
-      openLink(CONNECTIONS_URL)
+      const href = el.getAttribute("href")
+      if (href) openLink(href)
     }
   })
 

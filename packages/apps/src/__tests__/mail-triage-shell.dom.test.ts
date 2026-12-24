@@ -34,7 +34,7 @@ const mailbox = (id: string, rights = FULL, extra: Record<string, unknown> = {})
   capabilities: rights,
   ...extra,
 })
-const settings = (connection: string | null) => ({ appId: "@agentproto/mail-triage", path: "settings.json", exists: true, content: { connection, mailbox: null } })
+const settings = (connection: string | null, connections_url = "") => ({ appId: "@agentproto/mail-triage", path: "settings.json", exists: true, content: { connection, mailbox: null, connections_url } })
 
 const windows: DomWindow[] = []
 afterEach(async () => {
@@ -165,13 +165,42 @@ describe("mailbox states", () => {
     expect(all(doc, ".as-sk-row").length).toBeGreaterThan(0)
   })
 
-  it("says no mailbox is connected and links to the host connections page", async () => {
-    const { doc, text, click, opened } = mount({ app_data_read: () => ok(settings(null)) })
+  it("tells what to do, without a link, when the installation names no connections page", async () => {
+    const { doc, text } = mount({ app_data_read: () => ok(settings(null)) })
     await settle()
     expect(text()).toContain("No mailbox connected")
-    expect(doc.querySelector("[data-action=open-connections]")).not.toBeNull()
+    expect(text()).toContain("Connect a mailbox in your host's connection settings, then pick it in Settings")
+    expect(doc.querySelector("[data-action=open-connections]")).toBeNull()
+  })
+
+  it("links to the connections page the installation names, through the host", async () => {
+    const { doc, click, opened } = mount({ app_data_read: () => ok(settings(null, "https://host.example.com/connections")) })
+    await settle()
+    expect(doc.querySelector("[data-action=open-connections]")?.getAttribute("href")).toBe("https://host.example.com/connections")
     click("[data-action=open-connections]")
-    expect(opened).toEqual(["/connections"])
+    expect(opened).toEqual(["https://host.example.com/connections"])
+  })
+
+  it("accepts a host path and refuses any other scheme for the connections page", async () => {
+    const path = mount({ app_data_read: () => ok(settings(null, "/hosted/connections")) })
+    await settle()
+    expect(path.doc.querySelector("[data-action=open-connections]")?.getAttribute("href")).toBe("/hosted/connections")
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "//evil.example.com"]) {
+      const m = mount({ app_data_read: () => ok(settings(null, bad)) })
+      await settle()
+      expect(m.doc.querySelector("[data-action=open-connections]")).toBeNull()
+    }
+  })
+
+  it("treats a result over the host's size cap as unreachable, not as no mailbox", async () => {
+    const marker = { truncated: true, totalBytes: 999999, hint: "narrow the query" }
+    const forms = [() => ok(marker), () => fail(JSON.stringify(marker))]
+    for (const form of forms) {
+      const { text } = mount({ app_data_read: () => ok(settings(ALIAS)), mcp_imported_call: form })
+      await settle()
+      expect(text()).toContain("The mailbox does not answer")
+      expect(text()).not.toContain("No mailbox connected")
+    }
   })
 
   it("says no mailbox when the connection lists none", async () => {
@@ -230,7 +259,8 @@ describe("rights", () => {
     const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one", { read: true, triage: false, compose: false, send: false })] }))
     await settle()
     expect(text()).toContain("This mailbox can be read but not sorted")
-    expect(doc.querySelector("[data-state='state.noRight.title'] [data-action=open-connections]")).not.toBeNull()
+    expect(doc.querySelector("[data-state='state.noRight.title']")).not.toBeNull()
+    expect(text()).toContain("Grant the right to sort mail in your host's connection settings")
   })
 
   it("greys an action whose right is missing", async () => {
@@ -251,6 +281,20 @@ describe("rights", () => {
     expect(doc.querySelector("[data-action=open-mailbox]")?.getAttribute("href")).toBe(
       "https://mail.google.com/mail/?authuser=box-one%40example.com",
     )
+  })
+
+  it("opens the mailbox link through the host and refuses a non-http address", async () => {
+    const { doc, click, opened } = mount(connected({ mailboxes: [mailbox("box-one", FULL, { webUrl: "https://mail.example.com/u/1" })] }))
+    await settle()
+    click("[data-action=open-mailbox]")
+    expect(opened).toEqual(["https://mail.example.com/u/1"])
+    const bad = mount(connected({ mailboxes: [mailbox("box-two", FULL, { webUrl: "javascript:alert(1)" })] }))
+    await settle()
+    expect(bad.doc.querySelector("[data-action=open-mailbox]")).toBeNull()
+    expect(doc.querySelector("[data-action=open-mailbox]")).not.toBeNull()
+    const data = mount(connected({ mailboxes: [mailbox("box-three", FULL, { webUrl: "data:text/html,x" })] }))
+    await settle()
+    expect(data.doc.querySelector("[data-action=open-mailbox]")).toBeNull()
   })
 
   it("lets the user change the mailbox when there are several", async () => {
@@ -300,7 +344,7 @@ describe("the mail module", () => {
     await expect(mail.callMail("any", "mailbox_triage_apply")).rejects.toThrow(/closed list/)
     expect(mail.MAIL_TOOLS).toContain("mailbox_list")
     for (const file of sourceFiles(UI_SRC)) {
-      if (file.endsWith("mail.ts") && !file.endsWith("view.ts")) continue
+      if (file.endsWith("mail.ts")) continue
       expect(readFileSync(file, "utf8"), file).not.toContain("mcp_imported_call")
     }
   })

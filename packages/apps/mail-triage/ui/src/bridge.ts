@@ -3,10 +3,9 @@
  * the daemon checks against the `ui.tools` allowlist of APP.md.
  */
 
-export const APP_ID = "@agentproto/mail-triage"
+import { unwrapText } from "../../../src/unwrap-text.js"
 
-/** Path of the host page where connections and their rights are managed. */
-export const CONNECTIONS_URL = "/connections"
+export const APP_ID = "@agentproto/mail-triage"
 
 interface HostBridge {
   callTool(name: string, args?: Record<string, unknown>): Promise<unknown>
@@ -28,28 +27,27 @@ export async function connect(): Promise<void> {
   host = await window.McpApp.connect()
 }
 
-/** Reads the JSON text of a tool result, however many envelopes wrap it. */
+/**
+ * Reads a tool result with the shared `unwrapText` (which throws on the
+ * daemon's result-cap marker), after turning an error result into an error.
+ */
 export function unwrap(raw: unknown): unknown {
   let value = raw
   for (let depth = 0; depth < 4; depth++) {
-    if (typeof value === "string") {
-      try {
-        value = JSON.parse(value)
-        continue
-      } catch {
-        return value
-      }
+    const env = value as { isError?: boolean; content?: Array<{ text?: unknown }> } | null
+    const text = env && Array.isArray(env.content) ? env.content[0]?.text : undefined
+    if (typeof text !== "string") break
+    if (env!.isError) {
+      unwrapText(value)
+      throw new BridgeError(text || "tool call failed")
     }
-    if (value && typeof value === "object" && Array.isArray((value as { content?: unknown }).content)) {
-      const env = value as { isError?: boolean; content: Array<{ type?: string; text?: string }> }
-      const text = env.content.find(c => c.type === "text")?.text ?? ""
-      if (env.isError) throw new BridgeError(text || "tool call failed")
-      value = text
-      continue
+    try {
+      value = JSON.parse(text)
+    } catch {
+      break
     }
-    return value
   }
-  return value
+  return unwrapText(raw)
 }
 
 export async function callApp(tool: string, args: Record<string, unknown> = {}): Promise<unknown> {

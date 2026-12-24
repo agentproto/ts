@@ -3,6 +3,7 @@
  * read from the app's settings at run time; nothing here names a server.
  */
 import { APP_ID, BridgeError, callApp } from "./bridge.js"
+import { safeHostUrl, safeHttpUrl } from "./url.js"
 
 /** Every mailbox tool the screen may call. Pages extend this list. */
 export const MAIL_TOOLS = ["mailbox_list"] as const
@@ -24,23 +25,25 @@ export interface Mailbox {
 }
 
 export type MailboxState =
-  | { kind: "no-mailbox" }
+  | { kind: "no-mailbox"; connectionsUrl?: string }
   | { kind: "unreachable" }
-  | { kind: "ready"; mailboxes: Mailbox[]; current: Mailbox }
+  | { kind: "ready"; mailboxes: Mailbox[]; current: Mailbox; connectionsUrl?: string }
 
 interface Settings {
   connection: string | null
   mailbox: string | null
+  connectionsUrl?: string
 }
 
 export async function readSettings(): Promise<Settings> {
   const res = (await callApp("app_data_read", { appId: APP_ID, path: "settings.json" })) as {
-    content?: { connection?: unknown; mailbox?: unknown }
+    content?: { connection?: unknown; mailbox?: unknown; connections_url?: unknown }
   }
   const c = res?.content ?? {}
   return {
     connection: typeof c.connection === "string" && c.connection !== "" ? c.connection : null,
     mailbox: typeof c.mailbox === "string" && c.mailbox !== "" ? c.mailbox : null,
+    ...(safeHostUrl(c.connections_url) ? { connectionsUrl: safeHostUrl(c.connections_url)! } : {}),
   }
 }
 
@@ -81,22 +84,23 @@ export function parseMailboxes(raw: unknown): Mailbox[] {
  */
 export async function loadMailboxes(preferred?: string): Promise<MailboxState> {
   const settings = await readSettings()
-  if (!settings.connection) return { kind: "no-mailbox" }
+  const link = settings.connectionsUrl ? { connectionsUrl: settings.connectionsUrl } : {}
+  if (!settings.connection) return { kind: "no-mailbox", ...link }
   let mailboxes: Mailbox[]
   try {
     mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
   } catch {
     return { kind: "unreachable" }
   }
-  if (mailboxes.length === 0) return { kind: "no-mailbox" }
+  if (mailboxes.length === 0) return { kind: "no-mailbox", ...link }
   const wanted = preferred ?? settings.mailbox
   const current = mailboxes.find(m => m.id === wanted) ?? mailboxes[0]!
-  return { kind: "ready", mailboxes, current }
+  return { kind: "ready", mailboxes, current, ...link }
 }
 
 /** Link to the mailbox's own web page, on the right account. */
 export function mailboxLink(mailbox: Mailbox): string | undefined {
-  if (mailbox.webUrl) return mailbox.webUrl
+  if (mailbox.webUrl) return safeHttpUrl(mailbox.webUrl)
   if (mailbox.address && /gmail|google/i.test(mailbox.driver ?? "")) {
     return `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailbox.address)}`
   }

@@ -12,6 +12,7 @@
         "scripts/build-approvals-ui.mjs",
         "scripts/build-mail-triage-ui.mjs",
         "src/panel-bridge.ts",
+        "../app-shell/src/**",
         "src/work-board/ui/**",
         "src/review-panel/ui/**",
         "src/store/ui/**",

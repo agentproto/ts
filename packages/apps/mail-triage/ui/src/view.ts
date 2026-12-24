@@ -2,7 +2,6 @@
 import { escapeHtml } from "@agentproto/app-shell"
 import type { Mailbox, MailboxState, Rights } from "./mail.js"
 import { mailboxLink } from "./mail.js"
-import { CONNECTIONS_URL } from "./bridge.js"
 import { t, type StringKey } from "./strings/index.js"
 
 export type ScreenState = { kind: "loading" } | { kind: "bridge-error" } | MailboxState
@@ -23,8 +22,10 @@ function issue(kind: string, title: StringKey, body: StringKey, action: string):
   return `<div class="as-issue as-issue--${kind}" data-state="${title}"><div class="as-copy"><strong>${escapeHtml(t(title))}</strong><small>${escapeHtml(t(body))}</small><div class="as-actions">${action}</div></div></div>`
 }
 
-export function connectionsLink(label: StringKey): string {
-  return `<a class="btn" href="${escapeHtml(CONNECTIONS_URL)}" data-action="open-connections">${escapeHtml(t(label))}</a>`
+/** A link only when the installation names its host's connections page. */
+export function connectionsLink(url: string | undefined, label: StringKey): string {
+  if (!url) return ""
+  return `<a class="btn" href="${escapeHtml(url)}" data-action="open-connections">${escapeHtml(t(label))}</a>`
 }
 
 const retryButton = () => `<button type="button" class="btn" data-action="retry">${escapeHtml(t("state.retry"))}</button>`
@@ -71,13 +72,13 @@ export function renderBody(pageId: string, state: ScreenState): string {
     case "bridge-error":
       return issue("warn", "state.notMeasured", "state.bridge.body", retryButton())
     case "no-mailbox":
-      return issue("calm", "state.noMailbox.title", "state.noMailbox.body", connectionsLink("state.noMailbox.action"))
+      return issue("calm", "state.noMailbox.title", "state.noMailbox.body", connectionsLink(state.connectionsUrl, "state.noMailbox.action"))
     case "unreachable":
       return issue("warn", "state.unreachable.title", "state.unreachable.body", retryButton())
     case "ready": {
       const gate = state.current.rights.triage
         ? ""
-        : issue("warn", "state.noRight.title", "state.noRight.body", connectionsLink("state.noRight.action"))
+        : issue("warn", "state.noRight.title", "state.noRight.body", connectionsLink(state.connectionsUrl, "state.noRight.action"))
       return `${gate}${renderRights(state.current.rights)}<section class="as-section" data-slot="${escapeHtml(pageId)}">${notMeasured()}</section>`
     }
   }
