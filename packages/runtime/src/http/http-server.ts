@@ -215,7 +215,7 @@ import {
   type ActivityListFilter,
 } from "../orchestration/activity-projection.js"
 
-import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"
+import { writeNeedsOriginCheck } from "./write-origin-exemptions.js"; import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -2364,6 +2364,7 @@ export async function startHttpServer(
           return
         }
 
+        if (writeNeedsOriginCheck(req.method, path, !!opts.token) && !presentsPerBootToken(req) && guardBrowserOrigin(req, res)) return
         if (deviceRoute(req.method ?? "GET", path) !== undefined) {
           await handleDeviceRoute(req, res, req.method ?? "GET", path, {
             ...(opts.approvals ? { approvals: opts.approvals } : {}),
@@ -2373,15 +2374,14 @@ export async function startHttpServer(
           return
         }
 
-        // Cross-origin READ gate. CORS answers `*` to an untrusted origin (that is
-        // what lets a page probe `/health`), so every other GET/HEAD route that
-        // returns local state must refuse a foreign browser Origin (including
-        // `null`) itself: otherwise any web page the user visits could read it.
+        // Cross-origin READ gate. CORS answers `*` to an untrusted origin (that is what lets a page probe
+        // `/health`), so every other GET/HEAD route that returns local state must refuse a foreign browser
+        // Origin (including `null`) itself: otherwise any web page the user visits could read it.
         // `guardBrowserOrigin` lets through no-Origin native clients, allowlisted
         // origins, a widget embed token and the bearer; a link-session credential
         // keeps its own path. Exempt: `/health` (public probe), `/apps/*`, `/mcp*`
-        // and `/approvals*` (their own origin/token gates). Writes keep their own gates
-        // (and their 401 contract).
+        // and `/approvals*` (their own origin/token gates). Every write (not GET, HEAD, OPTIONS) goes
+        // through the same check (applied before the device routes) unless `write-origin-exemptions.ts` lists its route.
         if (
           (req.method === "GET" || req.method === "HEAD") &&
           path !== "/health" &&
