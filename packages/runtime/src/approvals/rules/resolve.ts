@@ -11,7 +11,9 @@
  * human, see `seal.ts`) decides. An UNSEALED block (anything else: a
  * `config_set`, a file edit, an anonymous call) is only allowed to make a
  * call STRICTER: it is resolved too, and kept only when its verdict is
- * strictly stricter than the sealed one for this call. It never picks a
+ * stricter than the sealed one for this call, or of the same rank when the
+ * sealed answer is only the implied default (`ask` with no rule and no
+ * written `"*"`) and the unsealed one is a written rule. It never picks a
  * responder, an exception or a timeout (the owner answers), and it only
  * counts through a rule that names the call: its `"*"`, its declared-default
  * fallback and a lone `*` pattern are never read.
@@ -250,7 +252,7 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   }
 }
 
-/** One copy of the rules, one subject, the agent and its launchers: the strictest link wins, the nearest on a tie. */
+/** One copy of the rules, one subject, the agent and its launchers: the strictest link wins; on a tie the nearest, except that a written answer wins over one that is only the implied default. */
 function answerForCopy(rules: ParsedRules, ids: AgentIdentity[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"]): Answer | undefined {
   let chosen: Answer | undefined
   for (let i = 0; i < ids.length; i += 1) {

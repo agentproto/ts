@@ -84,3 +84,19 @@ describe("a written answer wins over an implied one of the same rank", () => {
     expect(r.ruleIds).toEqual(["boss:app:crm/send_mail"])
   })
 })
+
+describe("several subjects: an implied answer and a written ask", () => {
+  const rules = rulesOf({ defaults: { rules: { [SEND]: "ask" } } }, "sealed")
+  for (const order of ["implied first", "written first"] as const) {
+    it(`origin and ruleIds name the written rule, ${order}`, () => {
+      const subjects = order === "implied first" ? [{ target: "app:crm/other" }, { target: SEND }] : [{ target: SEND }, { target: "app:crm/other" }]
+      const [head, ...rest] = subjects
+      const r = resolvePolicy({ agent, launchers: [], rules, call: { ...head!, subjects: rest } })
+      expect(r.verdict).toBe("ask")
+      expect(r.impliedDefault).toBeUndefined()
+      expect(r.ruleIds).toEqual(["defaults:app:crm/send_mail"])
+      expect(r.origin.kind).not.toBe("star")
+      expect(r.rule).toBe("defaults:app:crm/send_mail")
+    })
+  }
+})

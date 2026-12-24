@@ -174,7 +174,7 @@ export type OriginEntry = RuleOrigin & { copy: OriginCopy }
 export type PolicySource =
   /** At least one retained answer is sealed: the sealed rules alone already give this verdict. */
   | "sealed"
-  /** Every retained answer is an unsealed rule that was strictly stricter for this call. */
+  /** Every retained answer is an unsealed rule that was stricter for this call, or of the same rank as a sealed answer that was only the implied default. */
   | "unsealed-stricter"
   /** Nothing written applies: the call follows the path it follows today. */
   | "current-path"
