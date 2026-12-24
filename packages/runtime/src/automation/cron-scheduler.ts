@@ -59,11 +59,11 @@ import {
 } from "node:fs"
 import { Cron } from "croner"
 import { loadAllowlist, runCommand } from "../command-tools.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionsRegistry } from "../sessions/contract.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { restartAgentSession, type RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
-import { cronRestartOptions } from "./cron-restart-options.js"
+import type { RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
+import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
@@ -71,7 +71,6 @@ import { createSessionMessage } from "../messaging/session-message.js"
 import {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
-  CRON_AGENT_TARGET_PREFIX,
   DEFAULT_MAX_CONSECUTIVE_FAILURES,
   DEFAULT_OBSERVE_TIMEOUT_MS,
   isCronNotify,
@@ -652,126 +651,11 @@ export function createCronScheduler(opts: {
     persistNow()
   }
 
-  // ── Agent-label target resolution (fire time) ─────────────────────
-
-  /**
-   * True when a session carries the given agent label. The mutable spawn
-   * `label` (the field the registry's own dedupe-by-label check keys on) and
-   * the daemon-stamped immutable `operatorLabel` both count — the operator's
-   * handle for an agent is either of them. Exact match, case-insensitive.
-   */
-  const labelMatches = (desc: SessionDescriptor, want: string): boolean => {
-    const w = want.trim().toLowerCase()
-    if (!w) return false
-    const label = desc.label?.trim().toLowerCase()
-    const operator = desc.operatorLabel?.trim().toLowerCase()
-    return label === w || operator === w
-  }
-
-  /** Newest first — the registry's own "most recently started" ordering. */
-  const byStartedDesc = (a: SessionDescriptor, b: SessionDescriptor): number =>
-    (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || b.id.localeCompare(a.id)
-
-  const isLive = (desc: SessionDescriptor | undefined): desc is SessionDescriptor =>
-    !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
-
-  /** Every session (archived ones included) carrying the given label. */
-  const sessionsWithLabel = (label: string): SessionDescriptor[] => {
-    if (typeof registry.list !== "function") return []
-    const all = registry.list({ includeArchived: true })
-    return all.filter(d => labelMatches(d, label)).sort(byStartedDesc)
-  }
-
-  type LabelTarget =
-    | { kind: "live"; desc: SessionDescriptor }
-    | { kind: "successor"; desc: SessionDescriptor; from: SessionDescriptor }
-    | { kind: "restart"; desc: SessionDescriptor }
-
-  /**
-   * Resolve an agent label to the session the job should prompt, at FIRE
-   * time:
-   *
-   *   1. the newest LIVE session with that label (a relaunched agent keeps
-   *      its label and gets a new id — this is what makes the job survive
-   *      the relaunch);
-   *   2. otherwise, a retired session's live successor (the successor chain
-   *      the id path already follows);
-   *   3. otherwise, an ENDED (not retired) session — revived through the
-   *      same restart path the id path uses for a dead process;
-   *   4. otherwise the tick fails, naming the label.
-   */
-  const resolveLabelTarget = (label: string, jobId: string): LabelTarget => {
-    const candidates = sessionsWithLabel(label)
-    const live = candidates.find(d => isLive(d))
-    if (live) return { kind: "live", desc: live }
-
-    for (const d of candidates) {
-      if (!isRetired(d)) continue
-      const successorId = resolveSuccessor(id => registry.get(id), d.id)
-      const successor = successorId ? registry.get(successorId) : undefined
-      if (isLive(successor)) {
-        return { kind: "successor", desc: successor, from: d }
-      }
-    }
-
-    const dead = candidates.find(d => !isRetired(d) && d.processAlive === false)
-    if (dead) return { kind: "restart", desc: dead }
-
-    throw new Error(
-      `cron job '${jobId}': no session matches agent label '${label}'` +
-        (candidates.length > 0
-          ? ` (${candidates.length} session(s) carry it, none alive)`
-          : " (no session carries that label)"),
-    )
-  }
-
   // ── Action executor ───────────────────────────────────────────────
 
-  /**
-   * A tick that lands on a session that is mid-turn is parked in that
-   * session's prompt queue and delivered when the turn ends, instead of
-   * being dropped. The dedupe key is the job id plus the slot the tick was
-   * scheduled for (`nextRunAt` is only advanced after the spawn), so two
-   * ticks of the same slot never queue twice. Returns the run summary.
-   */
-  const queueBusyTick = async (job: CronJob, sessionId: string, prompt: string): Promise<string> => {
-    const res = await registry.enqueuePrompt(sessionId, prompt, {
-      queue: true,
-      source: "cron",
-      origin: job.id,
-      dedupeKey: `cron:${job.id}:${job.nextRunAt ?? job.lastRunAt ?? "now"}`,
-    })
-    if (res.duplicate || res.delivery === "duplicate") {
-      return `session ${sessionId} busy (mid-turn), tick already queued`
-    }
-    if (res.queued) return `session ${sessionId} busy (mid-turn), tick queued`
-    return `re-prompted session ${sessionId}`
-  }
-
-  /**
-   * Sends the prompt, but when two ticks target the same session within the
-   * same few milliseconds the busy flag the caller read can be stale: the
-   * first tick has already started its turn while the flag is not yet set.
-   * `sendPrompt` then refuses with a "mid-turn" error. That is the same
-   * situation as a busy session, so park the tick in the queue instead of
-   * failing the job. Returns the queued summary, or undefined when the
-   * prompt was sent directly.
-   */
-  const sendPromptOrQueue = async (
-    job: CronJob,
-    sessionId: string,
-    prompt: string,
-  ): Promise<string | undefined> => {
-    try {
-      await registry.sendPrompt(sessionId, prompt, { source: "cron" })
-      return undefined
-    } catch (err) {
-      if (err instanceof Error && /is mid-turn/.test(err.message)) {
-        return await queueBusyTick(job, sessionId, prompt)
-      }
-      throw err
-    }
-  }
+  // `prompt-session` target resolution + delivery (cron/prompt-session-target.ts).
+  const promptSession = createPromptSessionTarget({ registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl })
+  const { promptTargetSessionId } = promptSession
 
   const executeAction = async (
     job: CronJob,
@@ -836,152 +720,7 @@ export function createCronScheduler(opts: {
       return { ok: true, summary }
     }
 
-    if (action.kind === "prompt-session") {
-      // ── Agent-label target (`agent:<label>`) ──────────────────────
-      // Resolved at FIRE time, so the job survives the target session
-      // being relaunched under a new id: the label rides along, the id
-      // does not. The label comes from the action's `agent` field, or from
-      // the `agent:<label>` spelling in `sessionId` (a hand-edited
-      // cron-jobs.json, say).
-      const labelTarget =
-        action.agent ??
-        (action.sessionId && action.sessionId.toLowerCase().startsWith(CRON_AGENT_TARGET_PREFIX)
-          ? action.sessionId.slice(CRON_AGENT_TARGET_PREFIX.length).trim()
-          : undefined)
-      if (labelTarget) {
-        const label = labelTarget
-        const target = resolveLabelTarget(label, job.id)
-        if (target.kind === "restart") {
-          // Same restart path the id path uses for a dead process: the
-          // agent is revived (agent-cli resume, never a PTY-native one —
-          // the job needs `sendPrompt` on the result) and re-prompted.
-          if (!resolveAgentAdapter) {
-            throw new Error(
-              `cron job '${job.id}': agent label '${label}' resolves to session ` +
-                `'${target.desc.id}', which is not alive, and agent restart is not ` +
-                "enabled (no resolveAgentAdapter)",
-            )
-          }
-          const restarted = await restartAgentSession(
-            registry,
-            resolveAgentAdapter,
-            target.desc,
-            cronRestartOptions(resolveSandboxProvider, daemonMcpUrl),
-          )
-          await registry.sendPrompt(restarted.desc.id, action.prompt, { source: "cron" })
-          return {
-            ok: true,
-            sessionId: restarted.desc.id,
-            // A re-prompt is not a spawned session's first turn — don't
-            // hand it to the turn observer.
-            observe: false,
-            summary:
-              `agent label '${label}' → session '${target.desc.id}' was gone — ` +
-              `resumed as '${restarted.desc.id}' ` +
-              `(${restarted.resumeVia || "fresh spawn, no continuity"}) and re-prompted`,
-          }
-        }
-        if (target.desc.busy) {
-          const queued = await queueBusyTick(job, target.desc.id, action.prompt)
-          return {
-            ok: true,
-            sessionId: target.desc.id,
-            observe: false,
-            summary: `agent label '${label}' → ${queued}`,
-          }
-        }
-        const queuedLate = await sendPromptOrQueue(job, target.desc.id, action.prompt)
-        if (queuedLate) {
-          return {
-            ok: true,
-            sessionId: target.desc.id,
-            observe: false,
-            summary: `agent label '${label}' → ${queuedLate}`,
-          }
-        }
-        return {
-          ok: true,
-          sessionId: target.desc.id,
-          observe: false,
-          summary:
-            target.kind === "successor"
-              ? `agent label '${label}' → session '${target.from.id}' is retired — ` +
-                  `re-prompted its successor '${target.desc.id}'`
-              : `agent label '${label}' → re-prompted session ${target.desc.id}`,
-        }
-      }
-
-      // ── Session-id target (unchanged) ────────────────────────────
-      const desc = registry.get(action.sessionId!)
-      if (!desc) {
-        throw new Error(
-          `cron job '${job.id}': session '${action.sessionId}' not found`,
-        )
-      }
-      if (desc.status !== "running" && desc.status !== "starting" && isRetired(desc)) {
-        // A retired session is never revived — in place or under a new id.
-        // Follow its successor when it is alive; otherwise fail the tick.
-        const successorId = resolveSuccessor(sid => registry.get(sid), desc.id)
-        const successor = successorId ? registry.get(successorId) : undefined
-        if (
-          successorId &&
-          successor &&
-          (successor.status === "running" || successor.status === "starting")
-        ) {
-          action.sessionId = successorId
-          await registry.sendPrompt(successorId, action.prompt, { source: "cron" })
-          return {
-            ok: true,
-            summary: `session '${desc.id}' is retired — re-prompted its successor '${successorId}'`,
-          }
-        }
-        throw new Error(
-          `cron job '${job.id}': session '${desc.id}' is retired and was not revived` +
-            (successorId ? ` (continued as '${successorId}', which is not alive)` : ""),
-        )
-      }
-      if (desc.processAlive === false) {
-        if (!resolveAgentAdapter) {
-          throw new Error(
-            `cron job '${job.id}': session '${action.sessionId}' is not alive and agent ` +
-              "restart is not enabled (no resolveAgentAdapter)",
-          )
-        }
-        const restarted = await restartAgentSession(
-          registry,
-          resolveAgentAdapter,
-          desc,
-          // A cron `prompt-session` job needs `sendPrompt` on the
-          // result, which only an agent-cli session has — never let
-          // decideRestartStrategy hand back a PTY-native resume (e.g.
-          // claude-code's `claude --resume`) here.
-          cronRestartOptions(resolveSandboxProvider, daemonMcpUrl),
-        )
-        action.sessionId = restarted.desc.id
-        await registry.sendPrompt(restarted.desc.id, action.prompt, { source: "cron" })
-        return {
-          ok: true,
-          summary:
-            `session '${desc.id}' was gone — resumed as '${restarted.desc.id}' ` +
-            `(${restarted.resumeVia || "fresh spawn, no continuity"}) and re-prompted`,
-        }
-      }
-      if (desc.busy) {
-        return {
-          ok: true,
-          summary: await queueBusyTick(job, action.sessionId!, action.prompt),
-        }
-      }
-      // Same underlying call as the agent_prompt MCP tool / POST
-      // /sessions/:id/prompt — re-prompts the existing session in place
-      // rather than spawning a new one.
-      const queuedLate = await sendPromptOrQueue(job, action.sessionId!, action.prompt)
-      if (queuedLate) return { ok: true, summary: queuedLate }
-      return {
-        ok: true,
-        summary: `re-prompted session ${action.sessionId}`,
-      }
-    }
+    if (action.kind === "prompt-session") return await promptSession.run(job, action)
 
     if (action.kind === "tool") {
       if (!dispatchTool) {
@@ -1050,23 +789,6 @@ export function createCronScheduler(opts: {
    * urgency: it lands in the inbox without waking anything. Best effort, a
    * delivery failure never affects the run ledger.
    */
-  const promptTargetSessionId = (job: CronJob): string | undefined => {
-    const action = job.action
-    if (action.kind !== "prompt-session") return undefined
-    const label =
-      action.agent ??
-      (action.sessionId && action.sessionId.toLowerCase().startsWith(CRON_AGENT_TARGET_PREFIX)
-        ? action.sessionId.slice(CRON_AGENT_TARGET_PREFIX.length).trim()
-        : undefined)
-    if (!label) return action.sessionId
-    try {
-      const target = resolveLabelTarget(label, job.id)
-      return target.kind === "restart" ? undefined : target.desc.id
-    } catch {
-      return undefined
-    }
-  }
-
   const notifyAutoPause = (job: CronJob, reason: string): void => {
     // A job made by an operator or a service has no owner session: fall back
     // to the session its prompt targets, so a pause is never silent.
