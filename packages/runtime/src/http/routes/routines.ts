@@ -2,8 +2,9 @@ import { type IncomingMessage, type ServerResponse } from "node:http"
 import { readJsonBody } from "../http-request-body.js"
 
 /**
- * GET /routines → { routines: RoutineFrontmatter[] } — the AIP-41
- * registrar's `list()` (routine DEFINITIONS from `.routines/*`), mirroring
+ * GET /routines → { routines: RoutineListEntry[] } — the AIP-41
+ * registrar's `list()` (routine DEFINITIONS from `.routines/*`, installed apps
+ * and agent cards, each with its owner, source and real state), mirroring
  * the MCP `routine_list` tool in orchestration-tools.ts.
  *
  * Returns `true` when it handled the request so the dispatcher skips the

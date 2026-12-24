@@ -15,6 +15,7 @@ import type { AppRegistry } from "../apps/registry.js"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { createRoutineRegistrar, type RoutineRegistrar } from "../automation/routine-registrar.js"
+import { createAgentRoutineReader } from "./agent-routine-source.js"
 
 /** How long between periodic reconciles. */
 export const ROUTINE_RECONCILE_INTERVAL_MS = 5 * 60_000
@@ -50,6 +51,10 @@ export function createDaemonRoutineRegistrar(
           workflows: app.workflows,
         })),
       ),
+    agentRoutines: createAgentRoutineReader({
+      workspace,
+      apps: () => deps.appRegistry().listApps().map(app => ({ appId: app.appId, appDir: app.dir, workflows: app.workflows, agents: app.agents })),
+    }),
     appRoutineEnabled: hostId => {
       const at = hostId.lastIndexOf("/")
       return deps.appRegistry().getApp(hostId.slice(0, at))?.routineState?.[hostId.slice(at + 1)]?.enabled === true

@@ -28,6 +28,7 @@ import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action-hooks/event-bindings.js"
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
+import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -175,6 +176,15 @@ interface ParsedRoutine {
   owner: string
   /** Set for an app-owned routine; `frontmatter.id` is then the host id `<appId>/<id>`. */
   app?: AppRoutineSource
+  /** Set for a routine an agent card declares; `frontmatter.id` is then the name `agent:<cardKey>/<id>`. */
+  agent?: AgentRoutineEntry
+}
+
+/** What `list()` returns: the definition with the source that declares it and its real state. */
+export type RoutineListEntry = RoutineFrontmatter & {
+  /** `workspace`, `app:<appId>` or `agent:<cardKey>`. */
+  owner?: string
+  source?: "workspace" | "app" | "agent"
 }
 
 export interface ReconcileResult {
@@ -220,8 +230,9 @@ export interface RoutineRegistrar {
    * Throws `routine '<ref>' not found` for anything that is not a routine of an installed app.
    */
   setAppRoutineEnabled(ref: string, enabled: boolean): Promise<ReconcileResult>
-  /** Routine frontmatters known from the last `reconcile()` (parse errors excluded). */
-  list(): RoutineFrontmatter[]
+  /** Routines known from the last `reconcile()` (parse errors excluded), with owner and source;
+   *  `enabled` is the real state (an app routine's is the person's choice, an agent routine is off). */
+  list(): RoutineListEntry[]
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
 }
@@ -251,6 +262,9 @@ export function createRoutineRegistrar(opts: {
   /** Routines installed apps bring. Read on every pass, so an install or an
    *  uninstall followed by `reconcile()` registers or removes them. */
   appRoutines?: () => readonly AppRoutineSource[]
+  /** Reads the routines agent cards declare (all registered off). `claimedFiles` are routine files
+   *  the other sources already declare: a card entry naming one is ignored. Absent = no agent source. */
+  agentRoutines?: (read: { claimedFiles: ReadonlySet<string> }) => Promise<AgentRoutineRead>
   /** Whether a person turned an app routine on (host id `<appId>/<id>`).
    *  App routines register disabled whatever their file says; absent = never on. */
   appRoutineEnabled?: (hostId: string) => boolean
@@ -282,7 +296,7 @@ export function createRoutineRegistrar(opts: {
   let knownRegistered = loaded.registered
   let knownOwners = loaded.owners
 
-  const parseAll = (): {
+  const parseAll = async (): Promise<{
     parsed: ParsedRoutine[]
     errors: ReconcileResult["errors"]
     /** routine id -> owner, for every entry a source declares, valid or not. */
@@ -291,7 +305,9 @@ export function createRoutineRegistrar(opts: {
     unreadable: Set<string>
     /** The app list itself could not be read: no app owner is known. */
     appsUnreadable: boolean
-  } => {
+    /** The agent walk failed, or a card could not be read and its owner is unknown. */
+    agentsUnreadable: boolean
+  }> => {
     const parsed: ParsedRoutine[] = []
     const errors: ReconcileResult["errors"] = []
     const declared = new Map<string, string>()
@@ -352,17 +368,36 @@ export function createRoutineRegistrar(opts: {
         errors.push({ file: app.file, error: `app routine '${hostId}': ${err instanceof Error ? err.message : String(err)}` })
       }
     }
-    return { parsed, errors, declared, unreadable, appsUnreadable }
+    let agentsUnreadable = false
+    if (opts.agentRoutines) {
+      const claimedFiles = new Set(parsed.map(p => resolve(p.file)))
+      try {
+        const read = await opts.agentRoutines({ claimedFiles })
+        errors.push(...read.errors)
+        for (const owner of read.unreadable) unreadable.add(owner)
+        agentsUnreadable = read.walkFailed || read.unknownUnreadable
+        for (const entry of read.entries) {
+          declared.set(entry.name, entry.owner)
+          parsed.push({ file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry })
+        }
+      } catch (err) {
+        agentsUnreadable = true
+        errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
+      }
+    }
+    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable }
   }
 
   const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
-    p.app
+    p.agent
+      ? { workspaceRoot: p.agent.root, routineDir: dirname(p.file), ...(p.agent.bundledWorkflows ? { bundledWorkflows: p.agent.bundledWorkflows } : {}) }
+      : p.app
       ? { workspaceRoot: p.app.appDir, routineDir: dirname(p.file), bundledWorkflows: p.app.workflows }
       : { workspaceRoot: workspace, routineDir: dirname(p.file) }
 
   return {
     reconcile: createReconcileGate(async reconcileOpts => {
-      const { parsed, errors, declared, unreadable, appsUnreadable } = parseAll()
+      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable } = await parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
@@ -390,6 +425,11 @@ export function createRoutineRegistrar(opts: {
             console.warn(`[routine-registrar] app routine '${id}' has an event schedule; app routines only register cron schedules for now, so it stays inactive.`)
           }
           skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
+          continue
+        }
+        // An agent routine is always off for now, whatever its card says: nothing switches it on yet.
+        if (entry.agent) {
+          skipped.push({ id, reason: "agent routine, registered disabled" })
           continue
         }
         // An app routine registers disabled whatever its file says: a person turns it on.
@@ -497,12 +537,12 @@ export function createRoutineRegistrar(opts: {
       // settled on a later pass. One unreadable app routine file does not
       // qualify: its host id is already declared, so the job is not this one's.
       const sourceUnreadable = (owner: string): boolean =>
-        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:"))
+        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:")) || (agentsUnreadable && owner.startsWith("agent:"))
       const keptJobs = new Map<string, string>()
       for (const [id, job] of existingByRoutineId) {
         if (desiredIds.has(id)) continue
         const owner = declared.get(id) ?? knownOwners.get(id)
-        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable
+        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable || agentsUnreadable
         if (keep) {
           if (owner !== undefined) keptJobs.set(id, owner)
           continue
@@ -559,7 +599,7 @@ export function createRoutineRegistrar(opts: {
     },
 
     async trigger(routineId) {
-      const { parsed, errors } = parseAll()
+      const { parsed, errors } = await parseAll()
       lastParsed = parsed
       const found = parsed.find(p => p.frontmatter.id === routineId)
       if (!found) {
@@ -579,7 +619,12 @@ export function createRoutineRegistrar(opts: {
     },
 
     list() {
-      return lastParsed.map(p => p.frontmatter)
+      return lastParsed.map(p => ({
+        ...p.frontmatter,
+        enabled: p.agent ? false : p.app ? opts.appRoutineEnabled?.(p.frontmatter.id) === true : p.frontmatter.enabled,
+        owner: p.owner,
+        source: p.agent ? "agent" : p.app ? "app" : "workspace",
+      }))
     },
 
     eventBindings() {

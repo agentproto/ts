@@ -8,16 +8,16 @@ export const routinesToolDoc = defineToolFamilyDoc({
   family: "routines",
   title: "Routines (ROUTINE.md definitions)",
   summary:
-    "List the routine definitions under `.routines/`, re-scan them so a new or edited one schedules without a restart, and fire one on demand.",
+    "List the routine definitions (from `.routines/`, installed apps and agent cards), re-scan them so a new or edited one schedules without a restart, and fire one on demand.",
   whenToUse: [
-    "Check which routines the daemon knows about and whether they are enabled.",
+    "Check which routines the daemon knows about, who declares them (`owner`, `source`) and whether they are really enabled.",
     "Apply a newly written or edited `.routines/<id>/ROUTINE.md` without restarting the daemon.",
     "Test a routine's target now instead of waiting for its schedule.",
   ],
   workflow: [
     "Write or edit `.routines/<id>/ROUTINE.md` in the workspace.",
     "Call `routine_reconcile`: it registers, updates and removes the matching cron jobs and reports `registered`, `skipped`, `removed` and `errors`.",
-    "Call `routine_list` to confirm the routine (an app's routines are listed as `<appId>/<id>` and start disabled: turn one on with `routine_set_enabled`), then `routine_trigger` with its `routineId` to test the target.",
+    "Call `routine_list` to confirm the routine (an app's routines are listed as `<appId>/<id>` and start disabled: turn one on with `routine_set_enabled`; the routines an agent card declares in its AGENT.md `routines:` are listed as `agent:<cardKey>/<id>`, always off for now), then `routine_trigger` with its `routineId` to test the target.",
   ],
   cliCommands: [],
   seeAlso: ["cron", "workflows", "ap-cron", "ap-reactions"],
@@ -28,7 +28,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
         {
           label: "List the known routines",
           args: { limit: 20 },
-          outcome: "Rows: `id`, `description`, `version`, `schedule`, `enabled`, `tags`.",
+          outcome: "Rows: `id`, `description`, `version`, `schedule`, `enabled` (the real state), `owner` (`workspace`, `app:<appId>` or `agent:<cardKey>`), `source` (`workspace`, `app` or `agent`), `tags`.",
         },
         {
           label: "Include target and retry settings",
@@ -37,7 +37,9 @@ export const routinesToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Routine definitions known from the last reconcile and `nextCursor`; for run history see `workflow_list` and `activities_list`.",
-      pitfalls: ["Lists definitions, not runs, and a file that failed to parse is absent (it shows in `routine_reconcile`'s `errors`)."],
+      pitfalls: ["Lists definitions, not runs, and a file that failed to parse is absent (it shows in `routine_reconcile`'s `errors`).",
+        "An agent card's routine is reported in `errors` and left out when its entry is invalid (inline routine without `id`, registry ref, path leaving the card or app folder, schedule that is not `cron`, a file another source already declares).",
+        "`enabled` is the real state, not the file's: `true` in an agent card's routine does not switch it on."],
       aip: [41],
     },
     routine_reconcile: {
@@ -91,7 +93,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
       returns: "`ok` and a `summary` of what the target did.",
       pitfalls: [
         "It bypasses the schedule and the `enabled` flag, and works even before the routine was reconciled; the target really runs.",
-        "`routineId` is the directory name under `.routines/`.",
+        "`routineId` is the directory name under `.routines/`, `<appId>/<id>` for an app routine, or the full `agent:<cardKey>/<id>` name for an agent card's routine.",
       ],
       aip: [41],
     },

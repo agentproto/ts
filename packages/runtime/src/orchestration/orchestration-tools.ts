@@ -41,7 +41,7 @@ import type { TransmitterBindingStore } from "../messaging/transmitter-bindings.
 import type { InboundEndpointStore } from "../messaging/inbound-endpoints.js"
 import type { InboundEndpoint } from "../messaging/inbound-endpoints.js"
 import type { WatcherDescriptor } from "../messaging/inbound-watcher.js"
-import type { RoutineFrontmatter } from "@agentproto/routine"
+import { ROUTINE_LIST_DESCRIPTION, projectRoutineCompact } from "../routines/routine-list.js"
 import { type InboundProvider, INBOUND_PROVIDERS } from "../messaging/inbound-adapters.js"
 import {
   type OutboundProvider,
@@ -51,7 +51,7 @@ import {
 } from "../messaging/outbound-adapters.js"
 import { randomBytes } from "node:crypto"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
-import type { RoutineRegistrar } from "../automation/routine-registrar.js"
+import type { RoutineListEntry, RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { ActivityProjector } from "./activities.js"
 import { registerWorkflowTools } from "../workflows/orchestration-tools.js"
 import { legacyListEnvelope } from "./legacy-list-envelope.js"
@@ -1984,22 +1984,9 @@ export function registerOrchestrationTools(
     // `paginated()` transformer instead of hand-rolled in the handler.
     const routineListSchema = z.object({})
     type RoutineListInput = z.infer<typeof routineListSchema>
-    const projectRoutineCompact = (r: RoutineFrontmatter) => ({
-      id: r.id,
-      description: r.description,
-      version: r.version,
-      schedule: r.schedule,
-      enabled: r.enabled,
-      tags: r.tags,
-    })
-    registerBuiltinTool<RoutineListInput, RoutineFrontmatter[]>(server, {
+    registerBuiltinTool<RoutineListInput, RoutineListEntry[]>(server, {
       id: "routine_list",
-      description: "List all AIP-41 routine DEFINITIONS known from `.routines/*` (id, " +
-          "schedule, target, enabled). See `workflow_list` / `activities_list` " +
-          "for run history. COMPACT BY DEFAULT: each entry is a slim projection " +
-          "(id/description/version/schedule/enabled/tags); pass `full: true` " +
-          "(or `compact: false`) for the complete frontmatter including " +
-          "target/retry/on_failure/metadata.",
+      description: ROUTINE_LIST_DESCRIPTION,
       inputSchema: routineListSchema,
       handler: async () => routineRegistrar.list(),
       transformers: [

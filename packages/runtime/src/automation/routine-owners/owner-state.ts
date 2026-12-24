@@ -23,6 +23,8 @@ export interface RoutineReconcilerState {
 export const WORKSPACE_OWNER = "workspace"
 /** Owner key of an installed app's routines. */
 export const appOwner = (appId: string): string => `app:${appId}`
+/** Owner key of one agent card's routines; `cardKey` is the walk's unique key (`agentCardKey`). */
+export const agentOwner = (cardKey: string): string => `agent:${cardKey}`
 
 export function loadReconcilerState(path: string): RoutineReconcilerState {
   const state: RoutineReconcilerState = { registered: new Set(), owners: new Map() }
