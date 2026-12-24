@@ -68,7 +68,7 @@ describe("the client", () => {
   it("reads one after the other: a preview asked while the rules are still being read waits for the token", async () => {
     let release!: () => void
     const held = new Promise<void>(r => (release = r))
-    const { seen, fetchImpl } = rig([{ ...first, holdFor: held }, { body: previewBody() }])
+    const { seen, fetchImpl } = rig([{ ...first, holdFor: held }, { body: previewBody() }, { body: rulesBody() }])
     const c = createRulesClient(fetchImpl, CODE)
     const rules = c.rules()
     const preview = c.preview({ agent: "drafter", target: "app:crm/send_mail" })
@@ -215,14 +215,27 @@ describe("the client", () => {
   })
 })
 
+/** `insertAdjacentHTML` given anything but a literal (a template or a string): a variable could hold markup that came from the daemon. */
+const RAW_INSERT = /insertAdjacentHTML\(\s*"[a-z]+",(?!\s*[`"])/
+
 describe("the page's own files", () => {
+  it("the check on `insertAdjacentHTML` lets a template through, space or not, and catches a variable", () => {
+    expect(RAW_INSERT.test('el.insertAdjacentHTML("beforeend", `<div class="empty">${MORE_NOTE}</div>`)')).toBe(false)
+    expect(RAW_INSERT.test('el.insertAdjacentHTML("beforeend",`<div></div>`)')).toBe(false)
+    expect(RAW_INSERT.test('el.insertAdjacentHTML( "beforeend",\n   "<div></div>")')).toBe(false)
+    expect(RAW_INSERT.test('el.insertAdjacentHTML("beforeend", html)')).toBe(true)
+    expect(RAW_INSERT.test('el.insertAdjacentHTML("beforeend",html)')).toBe(true)
+    expect(RAW_INSERT.test('el.insertAdjacentHTML("afterbegin",  page.html)')).toBe(true)
+  })
+
   it("keep nothing in a storage, a cookie or a database, and run no string as code", () => {
     const dir = fileURLToPath(new URL("../approvals/ui/", import.meta.url))
     const files = readdirSync(dir).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts"))
     expect(files).toEqual(expect.arrayContaining(["main.ts", "rules-client.ts", "rules-read.ts", "rules-render.ts"]))
     for (const f of files) {
       const src = readFileSync(join(dir, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
-      expect(src, f).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB|\beval\(|new Function\(|\.outerHTML\s*=|insertAdjacentHTML\(\s*"[a-z]+",\s*[^`"]/)
+      expect(src, f).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB|\beval\(|new Function\(|\.outerHTML\s*=/)
+      expect(src, f).not.toMatch(RAW_INSERT)
     }
   })
 })
