@@ -87,7 +87,8 @@ export function daemonRulesReader(opts: DaemonCallGateOptions): NativeLinesReade
       return value
     },
     // A launch that has no descriptor yet gives its identity: it stands for the row the descriptor will be written with.
-    chainOf: (id, launch) => agentChainOf(id, key => (launch !== undefined && key === id ? { kind: "agent-cli", ...launch } : opts.registry.get(key))),
+    chainOf: (id, launch) =>
+      agentChainOf(id, key => (launch !== undefined && key === id ? { kind: "agent-cli", ...launch } : opts.registry.get(key))),
     knows: id => opts.registry.get(id) !== undefined,
   }
 }
@@ -97,8 +98,10 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   // The rules never let a session whose operator was named without proof through (`allow`), and it answers as nobody's delegate. One line, the count only: `permissions_explain` has each session.
   const unproved = (opts.registry.list?.() ?? []).filter(r => r.kind !== "external" && r.operator !== undefined && r.operatorProved !== true).length
   if (unproved > 0) log(`[call-gate] ${unproved} session(s) carry an operator that was not proved at launch: the rules written for that operator hold them back but never let them through, and they answer as nobody's delegate. permissions_explain shows each one.`)
+  const reader = daemonRulesReader(opts)
   return createCallGate({
-    ...(({ loadRules, chainOf }) => ({ loadRules, chainOf }))(daemonRulesReader(opts)),
+    loadRules: reader.loadRules,
+    chainOf: reader.chainOf,
     attestedOperatorOf: id => recognisedOperatorOf(id, opts.registry.get(id)),
     findApprovalForCall: opts.findApprovalForCall,
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),

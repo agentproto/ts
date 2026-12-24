@@ -35,6 +35,7 @@ import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { type NativeMemoryProjection } from "../../memory/digest.js"
 import { type SandboxOrchestratorForward } from "./spawn-helpers.js"
+import type { LaunchIdentity } from "../../approvals/native-lines/launch-identity.js"
 import type { SpawnAgentSessionDeps, SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 
 /**
@@ -91,6 +92,8 @@ export interface SpawnContext {
   bundleSkillsUnion: Set<string>
   explicitDaemonMount: boolean | undefined
   parentSessionId: string | undefined
+  /** Who the session is for the rules, once: read by the native lines before the descriptor exists and written on it by `spawnAgent`. */
+  launchIdentity: LaunchIdentity
   presetBrowser: SpawnBrowserMode | undefined
   mintedSessionId: string
   listAgentAdapters: AgentAdapterLister | undefined

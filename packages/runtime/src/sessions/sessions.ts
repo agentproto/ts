@@ -475,7 +475,9 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
   desc.pendingToolCallId = undefined
 }
 
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"; import { isHeld } from "./held-by-rules.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"
+import { isHeld } from "./held-by-rules.js"
+import { promptTextForIndex, quoteArg } from "./prompt-text.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
   APP_AGENT_META_KEY,
@@ -11907,32 +11909,4 @@ function restoreHistoryRows(
       })
     }
   }
-}
-
-/** The caller's own ask for the index sidecar: the outgoing message's text
- *  blocks, with a daemon-composed system preamble stripped off the front —
- *  mirrors `transcript-writer.ts`'s `recordPrompt` extraction so `sessions
- *  find`/`recap` show the human's words, not the boilerplate. */
-function promptTextForIndex(message: unknown, system: string | undefined): string {
-  const text =
-    typeof message === "string"
-      ? message
-      : (Array.isArray(message) ? message : [message])
-          .map(b =>
-            b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string"
-              ? (b as { text: string }).text
-              : "",
-          )
-          .filter(Boolean)
-          .join("\n")
-  if (system && text.startsWith(system)) return text.slice(system.length).replace(/^\n\n/, "")
-  return text
-}
-
-/** Minimal shell-quote — wraps args containing whitespace or quotes
- *  so the rendered `command` field is copy-pasteable. */
-function quoteArg(arg: string): string {
-  if (arg === "") return '""'
-  if (/^[a-zA-Z0-9._/=:@,+-]+$/.test(arg)) return arg
-  return `"${arg.replace(/(["\\$`])/g, "\\$1")}"`
 }

@@ -623,7 +623,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     // Who this step is for the rules: one object, read before the descriptor exists and written on it below.
     const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
     const agentSession = await resolved.startSession({
-      cwd, launchIdentity: launchId,
+      cwd,
+      launchIdentity: launchId,
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),

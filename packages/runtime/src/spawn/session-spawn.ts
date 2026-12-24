@@ -6,7 +6,6 @@
  * re-drifting from) the same behaviour.
  */
 
-import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
 import { resolveSpawnIntake, resolveSpawnCloudAndPresets, resolveSpawnCwd, resolveSpawnWorktreeAndAgent } from "./session-spawn/spawn-steps-intake.js"
 import { resolveSpawnRoleAndGates, resolveSpawnMcpMounts } from "./session-spawn/spawn-steps-gates.js"
 import { resolveSpawnBrowserSkillsAndMemory, resolveSpawnBillingAuth, composeSpawnPrompt, claimSpawnIdempotency } from "./session-spawn/spawn-steps-launch.js"
@@ -1193,13 +1192,12 @@ async function spawnAgentSessionOnce(
     })
     // Where the driver really starts (a resume keeps its target's dir): what the row and usage reads name.
     let sessionConfigDir = adapterConfigDirFor(mintedSessionId)
-    // Who this session is for the rules: ONE object, read by the native lines before the descriptor exists and written on it by `spawnAgent` below.
-    const launchId = launchIdentityOf({ operator: recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId })
     const localStartOptions = async (startCwd: string, onActivity: () => void) => {
       const startConfigDir = (sessionConfigDir = resumeTarget?.configDir ?? sessionConfigDir)
       const adapterMcpServers = adapterMcpServersForStart()
       return {
-        cwd: startCwd, launchIdentity: launchId,
+        cwd: startCwd,
+        launchIdentity: ctx.launchIdentity,
         ...(resumeTarget ? { resumeSessionId: resumeTarget.adapterSessionId } : {}),
         // Persistent isolated-config dir, keyed by this session's id —
         // recorded on the descriptor so restart/lazy-resume can hand the
@@ -2053,7 +2051,9 @@ async function spawnAgentSessionOnce(
     // concatenated `effectivePrompt`, unchanged.
     const initialSystemPrompt = composedPreamble(ctx.effectivePrompt, ctx.input.prompt)
     const desc = registry.spawnAgent({
-      id: mintedSessionId, ...launchId, ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
+      id: mintedSessionId,
+      ...ctx.launchIdentity,
+      ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
@@ -2122,7 +2122,7 @@ async function spawnAgentSessionOnce(
       // `parentSessionId` lineage hint on the anonymous root path (WP-R1). A
       // plain root spawn with no hint stays parentless at depth 0. `depth` is
       // the scope-derived depth for a scoped spawn, else the hint parent's
-      // `depth + 1` — see `recordedDepth`. (`parentSessionId` itself comes with `launchId` above.)
+      // `depth + 1` — see `recordedDepth`. (`parentSessionId` comes with `ctx.launchIdentity` above.)
       ...(attachDecision.detached || ctx.input.detached ? { detached: true } : {}),
       ...(ctx.input.remoteParent ? { remoteParent: ctx.input.remoteParent } : {}),
       ...(ctx.input.credentialRelay ? { credentialRelay: ctx.input.credentialRelay } : {}),

@@ -55,7 +55,8 @@ import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection }
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/boundary.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"; import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
+import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
@@ -193,7 +194,8 @@ import {
 } from "../sandbox/app-serve.js"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
-import { handoverLineage, isLiveSession } from "../orchestration/lineage-handover.js"
+import { handoverLineage } from "../orchestration/lineage-handover.js"
+import { healRestartParent } from "./restart-parent.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import { redactOrchestratorScopeRef } from "../orchestration/orchestrator-scope-ref.js"
 
@@ -1110,32 +1112,6 @@ function handOverToRestartedRow(registry: SessionsRegistry, prevId: string, next
   }
 }
 
-/**
- * A restarted child whose recorded parent is dead and has a DECLARED live
- * successor (the `succeededBy` chain only, never the ancestor fallback) is
- * re-parented to that successor, so the tree heals instead of re-attaching
- * the fresh row to a dead row nobody can drive through.
- */
-export function healRestartParent(
-  registry: Pick<SessionsRegistry, "get">,
-  prev: SessionDescriptor,
-): SessionDescriptor {
-  const parentId = prev.parentSessionId
-  if (!parentId) return prev
-  const parent = registry.get(parentId)
-  if (!parent || isLiveSession(parent)) return prev
-  const seen = new Set<string>([parentId])
-  let cursor: SessionDescriptor | undefined = parent
-  while (cursor?.succeededBy && !seen.has(cursor.succeededBy)) {
-    seen.add(cursor.succeededBy)
-    cursor = registry.get(cursor.succeededBy)
-    if (cursor && isLiveSession(cursor)) {
-      return { ...prev, parentSessionId: cursor.id }
-    }
-  }
-  return prev
-}
-
 async function restartAgentSessionOnce(
   registry: SessionsRegistry,
   resolveAgentAdapter: AgentAdapterResolver,
@@ -1668,7 +1644,8 @@ async function restartAgentSessionOnce(
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
-      configDir: restartConfigDir, launchIdentity: launchIdentityOf(prev),
+      configDir: restartConfigDir,
+      launchIdentity: launchIdentityOf(prev),
       ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
       ...(effEffort ? { effort: effEffort } : {}),
       ...(effPosture !== undefined ? { posture: effPosture } : {}),

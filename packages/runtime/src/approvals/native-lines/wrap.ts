@@ -64,3 +64,8 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
     }
   }
 }
+
+/** The options of a gateway with its adapter resolver wrapped (none given: the options as they are). */
+export function withNativeLinesOptions<T extends { resolveAgentAdapter?: AgentAdapterResolver | undefined }>(opts: T): T {
+  return opts.resolveAgentAdapter ? { ...opts, resolveAgentAdapter: withNativeLines(opts.resolveAgentAdapter) } : opts
+}
