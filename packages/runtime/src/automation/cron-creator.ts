@@ -5,6 +5,8 @@ export type CronCreator =
   | { kind: "operator" }
   | { kind: "system" }
   | { kind: "external"; id: string }
+  /** A routine an agent card declares and a person switched on: the cron acts as that agent (AIP-42). Not a session, so it never expires with one. */
+  | { kind: "agent"; cardKey: string; agentId: string }
   | { kind: "session"; sessionId: string; proof: "proven" | "claimed" }
 
 export function isCronCreator(value: unknown): value is CronCreator {
@@ -14,6 +16,9 @@ export function isCronCreator(value: unknown): value is CronCreator {
   if (v.kind === "system") return true
   if (v.kind === "external") {
     return typeof v.id === "string"
+  }
+  if (v.kind === "agent") {
+    return typeof v.cardKey === "string" && typeof v.agentId === "string"
   }
   if (v.kind === "session") {
     return typeof v.sessionId === "string" && (v.proof === "proven" || v.proof === "claimed")

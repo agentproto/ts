@@ -69,6 +69,7 @@ export function createDaemonRoutineRegistrar(
     },
     onReconciled: deps.onReconciled,
     statePath: join(agentprotoHome(), "routine-jobs.json"),
+    agentConsentPath: join(agentprotoHome(), "routine-consent.json"),
     onReRegistered: ids => {
       console.warn(
         `[routine-registrar] re-registered ${ids.length} declared routine job(s) that were missing: ${ids.join(", ")}`,
