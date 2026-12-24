@@ -58,6 +58,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         "`alive` is always true on a successful return: an unreachable daemon shows up as a failed or timed-out call, never as `alive: false`.",
         "It is the in-process twin of `GET /health`, with no side effect; both report the same persisted `instanceId`.",
         "Numeric knobs read 0 when the matching feature is off.",
+        "`appPageCalls: true` adds which apps' pages call which app so far (`rows` of two app ids, a count and first and last dates, plus `totals` by case: `same`, `other`, `unknown`, `non-browser`). It is read only when asked for, and refused (`refused`) to an app call that carries no session token (a reserve on these numbers, not an access control: a call with no app token is the operator's). Only the refusal between apps is counted among refusals; calls refused for want of an operator's or a device's proof are not, on purpose. `corruptFile` shows when the counts file could not be read as one and has not been put aside yet. `setAside` appears when an unreadable counts file was kept aside; `unreadable` when the file cannot be read now.",
       ],
     },
     host_load: {

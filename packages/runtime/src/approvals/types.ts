@@ -111,7 +111,8 @@ export interface ApprovalDecisionRecord {
   /** Set only on a decision made by a delegated agent: `delegated:<operator>`
    *  (the canonical AIP-9 operator ref). Absent on every human decision. */
   by?: string
-  /** The reason a delegated agent gave, when it gave one. */
+  /** The reason given with the decision, when there is one: a delegated agent's, or the one a person gave
+   *  with a refusal (masked, bounded, plain text). */
   reason?: string
 }
 

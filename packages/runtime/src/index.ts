@@ -1329,7 +1329,7 @@ import { getDeviceAccessStore } from "./devices/access.js"
 import { createTelegramLinkSender, registerDeviceAccessTools } from "./devices/access-tools.js"
 import { registerDeviceTools } from "./devices/tools.js"
 import { syncDeviceMirror } from "./devices/mirror.js"
-import { registerDaemonHealthTools } from "./daemon-health-tools.js"
+import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor, pageCallsRefused } from "./apps/cross-app-count.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerAccountTools } from "./accounts/account-tools.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
@@ -3870,7 +3870,7 @@ export async function createGateway(
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting })
-  appRegistryBox.registry = appRegistry
+  appRegistryBox.registry = appRegistry; const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -4995,7 +4995,7 @@ export async function createGateway(
           .list()
           .filter(j => !j.active && j.pausedReason)
           .map(j => ({ id: j.id, ...(j.label ? { label: j.label } : {}), pausedReason: j.pausedReason! })),
-      sandboxSessions: () => sessions.sandboxSessionStats(),
+      sandboxSessions: () => sessions.sandboxSessionStats(), appPageCalls: () => pageCalls.read(), appPageCallsRefused: pageCallsRefused({ appCallToken, credentialSessionId }),
       ...(opts.version ? { version: opts.version } : {}),
       ...(opts.build ? { build: opts.build } : {}),
     })
@@ -5155,7 +5155,7 @@ export async function createGateway(
       ...(credentialSessionId ? { credentialSessionId } : {}),
       // `?origin=` query (#session-visibility) — the connecting client's source
       // label, used as the default origin for a spawn that doesn't set its own.
-      ...(origin ? { mcpBridgeOrigin: origin } : {}),
+      ...(origin ? { mcpBridgeOrigin: origin } : {}), ...(appCallToken !== undefined ? { appCallToken } : {}), ...(approvalsHomeDir ? { rulesStateDir: approvalsHomeDir } : {}),
       webhookNotifier,
       daemonMcpUrl,
       resolveSandboxProvider: resolveSandboxProviderResolved,
@@ -6223,7 +6223,7 @@ export async function createGateway(
     ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
-    appRegistry, appIsolation: isolationInput,
+    appRegistry, appIsolation: isolationInput, pageCalls,
     performAppInstall: performInstall,
     listRegisteredToolIds,
     // Same dispatch pair registerAppTools gets above — the REST
@@ -6839,7 +6839,7 @@ export async function createGateway(
     async stop() {
       // Work started in the background at boot must finish (or be aborted)
       // before stop() resolves, or it keeps writing under $HOME afterwards.
-      await Promise.all([stopGhReconciler(), runtimeMetaWrite])
+      await Promise.all([stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
       heartbeat.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).

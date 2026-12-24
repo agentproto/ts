@@ -12,6 +12,7 @@
 
 import { workflowTarget } from "../../permissions/target-id.js"
 import { maskedPreview } from "../masked-preview.js"
+import { maskSecrets } from "../mask-secrets.js"
 import type { ApprovalCancelOptions } from "../engine.js"
 import { requestHumanApproval, type HumanApprovalEngine, type HumanApprovalRequest } from "../human-approval.js"
 import type { GateOpen } from "../call-gate/types.js"
@@ -92,7 +93,9 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
       ? responders.map(r => ("who" in r ? r.who : `all of ${r.all.join(" + ")}`)).join(" → ")
       : undefined
     const rule = i.open?.facts.policyRuleId
-    const daemonArgs: Record<string, string> = { prompt: i.prompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared }
+    // What a person reads of the step's text: spans that look like a credential are shown as `[redacted]`, in place, as everywhere else a card is read. The request is not bound to the prompt, only to the run and the step.
+    const shownPrompt = maskSecrets(i.prompt)
+    const daemonArgs: Record<string, string> = { prompt: shownPrompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared }
     return {
       kind: WORKFLOW_REQUEST_KIND, target, title: `Approve step ${i.stepId} of ${i.workflowId}`,
       facts: { attested: true, source: { type: "workflow", id: i.workflowId, verified: true }, control: "workflow", ...i.open?.facts },
@@ -105,7 +108,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
         },
         args: { ...daemonArgs, ...(author !== undefined ? author.args : {}), ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
       },
-      preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], ...(enforced !== undefined ? { responders: enforced } : {}), note: `${enforced !== undefined ? "The responders of the rule are enforced; the declared approvers are not" : "Declared approvers are not enforced"}; the run will not resume after a daemon restart.` },
+      preview: { target, runId: i.runId, prompt: maskedPreview(shownPrompt), approvers: [...i.approvers], ...(enforced !== undefined ? { responders: enforced } : {}), note: `${enforced !== undefined ? "The responders of the rule are enforced; the declared approvers are not" : "Declared approvers are not enforced"}; the run will not resume after a daemon restart.` },
       // Without a declared card the payload is what it was; with one, the fingerprint of the whole card is pinned with it.
       payload: author !== undefined ? { ...payloadOf(i), cardDigest: author.digest } : payloadOf(i),
     }

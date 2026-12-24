@@ -22,7 +22,7 @@ export const APP_CALL_TOKEN_ENV = "AGENTPROTO_APP_CALL_TOKEN"
 /** The header an app sends the token in. */
 export const APP_CALL_TOKEN_HEADER = "x-agentproto-app-call"
 
-/** The token header of a request as sent (several values read as one malformed value), or undefined when there is none. It gives no identity of its own: on `/mcp` only `app_call` reads it. */
+/** The token header of a request as sent (several values read as one malformed value), or undefined when there is none. It gives no identity of its own: on `/mcp` `app_call` uses it, and the permissions tools to tell an app from the operator. */
 export function appCallTokenOf(req: { headers: Record<string, string | string[] | undefined> }): string | undefined {
   const raw = req.headers[APP_CALL_TOKEN_HEADER]
   return Array.isArray(raw) ? raw.join(",") : raw

@@ -1,15 +1,14 @@
 /** The gate as the daemon builds it: the real configuration, seal, journal and sessions registry. */
 
 import { statSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { CONFIG_FILE_PATH } from "../../config/config.js"
 import { recognisedOperatorOf } from "../../sessions/attested-identity.js"
 import { defaultApprovalsHomeDir } from "../store.js"
 import { agentChainOf, type IdentityRowWithParent } from "../rules/explain.js"
-import { readRulesSeal, RULES_SEAL_FILE } from "../rules/seal.js"
-import { loadRulesInput } from "../rules/source.js"
+import { RULES_SEAL_FILE } from "../rules/seal.js"
+import { readRulesNow } from "./rules-read.js"
 import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } from "./gate.js"
 import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { recoverRulesApply } from "../rules-change/apply.js"
@@ -19,7 +18,6 @@ import { forgetRuledPermission } from "./ruled-permissions.js"
 import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-requests/requests.js"
 import { installHarnessRequests } from "../harness-requests/installed.js"
 import { watchResolutions } from "../harness-requests/wire.js"
-import { journalHasRuleChange } from "./journal.js"
 import { installNativeLines, type NativeLinesReader } from "../native-lines/installed.js"
 import { createRefusalReminder, installRefusalReminder, watchForReminders, type ReminderRegistry } from "../refusal-reminder/index.js"
 
@@ -41,21 +39,7 @@ export interface DaemonCallGateOptions {
   reminders?: ReminderRegistry
 }
 
-/** The file read strictly: absent is no configuration, an unreadable or malformed one is not "no rules". */
-export async function readConfigStrict(path: string): Promise<object | "unreadable"> {
-  let raw: string
-  try {
-    raw = await readFile(path, "utf8")
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT" ? {} : "unreadable"
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : "unreadable"
-  } catch {
-    return "unreadable"
-  }
-}
+export { readConfigStrict } from "./rules-read.js"
 
 const stamp = (path: string): string => {
   try {
@@ -80,12 +64,8 @@ export function daemonRulesReader(opts: DaemonCallGateOptions): NativeLinesReade
       await recoverRulesApply({ stateDir: dir, configPath: path, report: log }).catch(err => log(`[call-gate] a rules write could not be finished: ${err instanceof Error ? err.message : String(err)}`))
       const key = [path, stamp(path), dir, stamp(join(dir, RULES_SEAL_FILE)), stamp(join(dir, "audit", "audit-log.jsonl"))].join("|")
       if (cached?.key === key) return cached.value
-      const config = await readConfigStrict(path)
-      if (config === "unreadable") return "unreadable"
-      const input = loadRulesInput(config, dir)
-      // A seal that cannot be read proves there was one: it is treated as a vanished seal even with no trace in the journal.
-      const seal = readRulesSeal(dir)
-      const value = { input, sealMissing: seal.kind === "corrupt" || (seal.kind === "absent" && journalHasRuleChange(dir)) }
+      const value = await readRulesNow(path, dir)
+      if (value === "unreadable") return value
       cached = { key, value }
       return value
     },

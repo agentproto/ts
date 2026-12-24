@@ -181,7 +181,7 @@ export interface RuntimeHttpServerOptions {
     /** Public base (origin + optional prefix) this request reached the daemon
      *  at, from `resolvePublicBase`; panel html bakes it in. */
     requestBaseUrl?: string,
-    /** The app call token header of this request, as sent (`x-agentproto-app-call`). It is read by `app_call` and by nothing else. */
+    /** The app call token header of this request, as sent (`x-agentproto-app-call`). `app_call` uses it, and the permissions tools to tell an app from the operator. */
     appCallToken?: string,
   ) => Promise<McpServer>
   /**
@@ -623,6 +623,8 @@ export interface RuntimeHttpServerOptions {
   appRegistry?: AppRegistry
   /** Apps served on an origin of their own (`apps.isolated`, read strictly by the host) and the built-in ones that must be. Absent: none. */
   appIsolation?: import("./edge.js").IsolationInput
+  /** Counts which apps' pages call which app (`apps/cross-app-count.ts`); the gateway's own. Absent: nothing is counted. */
+  pageCalls?: import("../apps/cross-app-count.js").PageCallCounter
   /** Optional — mirrors the install logic from app-tools.ts, threaded through
    *  so both the MCP verb and the HTTP route can call it. Required when
    *  `appRegistry` is wired. */

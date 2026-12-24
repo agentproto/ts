@@ -14,8 +14,13 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
 export function agentprotoHome(): string {
-  const env = process.env.AGENTPROTO_HOME
-  return env !== undefined && env.trim() !== "" ? resolve(env) : join(homedir(), ".agentproto")
+  return agentprotoHomeFor(process.env, homedir())
+}
+
+/** The same decision for an environment and a home that are given (a caller that is handed them, a test): a blank `AGENTPROTO_HOME` counts as not set. */
+export function agentprotoHomeFor(env: NodeJS.ProcessEnv, home: string): string {
+  const own = env.AGENTPROTO_HOME
+  return own !== undefined && own.trim() !== "" ? resolve(own) : join(home, ".agentproto")
 }
 
 /**

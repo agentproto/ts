@@ -251,6 +251,7 @@ describe("daemonEntryPathFor: the entry the 401 help tells to read, a path a she
     expect(daemonEntryPathFor("http://127.0.0.1:18790", { AGENTPROTO_HOME: "/srv/ap" }, "/home/u")).toBe("/srv/ap/daemons/18790.json")
     expect(daemonEntryPathFor("http://127.0.0.1:18790", {}, "/home/u")).toBe("/home/u/.agentproto/daemons/18790.json")
     expect(daemonEntryPathFor("http://localhost:4242/", { AGENTPROTO_HOME: "" }, "/home/u")).toBe("/home/u/.agentproto/daemons/4242.json")
+    expect(daemonEntryPathFor("http://localhost:4242/", { AGENTPROTO_HOME: "   " }, "/home/u")).toBe("/home/u/.agentproto/daemons/4242.json")
   })
   it("quoted when the path holds a space or a quote", () => {
     expect(daemonEntryPathFor("http://127.0.0.1:18790", { AGENTPROTO_HOME: "/Users/a b/ap" }, "/h")).toBe("'/Users/a b/ap/daemons/18790.json'")
