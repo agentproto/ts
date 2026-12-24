@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"
-import { buildSessionCapabilities } from "../sessions/capabilities.js"
+import { sessionCapabilitiesBody } from "../sessions/capabilities-lines.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { buildTranscriptChain, clampExcerptChars, clampMaxResults, clampTotalChars, readTranscriptFile, searchTranscriptFile, type TranscriptExcerpt, type TranscriptHit } from "../transcripts/transcript-search.js"
 import {
@@ -529,7 +529,7 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       const pendingPermissions = registry.listPendingPermissions({ sessionId: fresh.id }).length
       return {
         content: [
-          { type: "text", text: JSON.stringify(buildSessionCapabilities(fresh, pendingPermissions, opts.mcpObservations?.get(fresh.id))) },
+          { type: "text", text: JSON.stringify(await sessionCapabilitiesBody(fresh, pendingPermissions, opts.mcpObservations?.get(fresh.id))) },
         ],
       }
     },

@@ -37,6 +37,7 @@ import { type ImportedMcpsConfig } from "../mcp/imports.js"
 import { type ImportedSkillsConfig } from "../skill-imports.js"
 import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
 import { modelApplyMismatch, modelApplyWarning } from "../model-apply-mismatch.js"
+import { emitLaunchWarnings } from "./session-spawn/spawn-helpers.js"
 import { SANDBOX_BRANCH_PREFIX, type CheckpointRestoreSnapshot } from "../sandbox/workspace-remote.js"
 import { formatDeliveryNotice, resolveSandboxCheckpointConfig, type SandboxDeliveryRecord, type SandboxDeliveryTarget, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
 import { getAuthProfile, type CostBudget } from "@agentproto/auth"
@@ -2203,9 +2204,7 @@ async function spawnAgentSessionOnce(
     // `sendPrompt` below) also covers the non-`wait` path, which never
     // calls `sendPrompt` at all.
     if (initialTitle) desc.title = initialTitle
-    if (boundaryWarnings.length > 0) registry.emitHarnessWarning(desc.id, boundaryWarnings, ctx.input.label)
-    if (ctx.input.harnessWarnings?.length) registry.emitHarnessWarning(desc.id, ctx.input.harnessWarnings, ctx.input.label)
-    if (mismatchWarnings.length > 0) registry.emitHarnessWarning(desc.id, mismatchWarnings, ctx.input.label)
+    emitLaunchWarnings(registry, desc.id, ctx.input.label, [boundaryWarnings, ctx.input.harnessWarnings, mismatchWarnings], spawnWarnings)
     for (const notice of ctx.sandboxSourceNotices) registry.recordNotice(desc.id, notice)
     // Stamp the AGENTS.md resolution onto the descriptor (WP-R2) so
     // `sessions --json` / the summaries view can report the resolved path +

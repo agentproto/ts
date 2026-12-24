@@ -28,6 +28,8 @@ export interface NativeLines {
   retained: boolean
   /** Said once at the start of the session when its lines are not what its rules say: the rules could not be read, or their seal is missing. */
   note?: string
+  /** Which of the two it is, for what the session says of itself. */
+  problem?: "unreadable" | "seal-missing"
 }
 
 const UNREADABLE: RulesInput = { sealed: { state: "unreadable", reason: "the rules could not be read at launch" }, unsealed: { state: "absent" } }
@@ -41,12 +43,14 @@ export async function nativeLinesFor(reader: NativeLinesReader, sessionId: strin
     rules: loaded === "unreadable" ? UNREADABLE : loaded.input,
     ...(loaded !== "unreadable" && loaded.sealMissing ? { sealMissing: true } : {}),
   })
+  const problem = loaded === "unreadable" ? "unreadable" as const : loaded.sealMissing ? "seal-missing" as const : undefined
   const note = loaded === "unreadable" ? "the rules could not be read" : loaded.sealMissing ? "the seal of the rules is missing" : undefined
   return {
     translation,
     retained: translation.retainByRules,
     ...(translation.entries.length > 0 ? { settings: { permissions: { ask: translation.entries.map(e => e.text) } } } : {}),
     ...(note !== undefined ? { note } : {}),
+    ...(problem !== undefined ? { problem } : {}),
   }
 }
 
