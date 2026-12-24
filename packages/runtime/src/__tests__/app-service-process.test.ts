@@ -593,6 +593,14 @@ describe("startAppServiceProcess: variables only the host sets for a call", () =
       expect(env.AGENTPROTO_OTHER_SETTING).toBe("kept")
     }
   })
+
+  it("a service is never a call: a reserved name in the environment handed to it never arrives, another name does", () => {
+    const given = Object.fromEntries([...NAMES, "AGENTPROTO_CALLER_APP_ID", "AGENTPROTO_CALLER_APP_PROVED"].map(n => [n, "invented-in-deps-env"]))
+    const { fx, start } = startFixture({ env: { ...given, SVC_SETTING: "kept" } })
+    expect(start().ok).toBe(true)
+    for (const n of Object.keys(given)) expect(fx.spawnEnvs[0], n).not.toHaveProperty(n)
+    expect(fx.spawnEnvs[0]!.SVC_SETTING).toBe("kept")
+  })
 })
 
 describe("startAppServiceProcess: singleAttempt (on-demand activation)", () => {

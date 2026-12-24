@@ -152,10 +152,11 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
  * whether it can run. `containsCredentials` is true when at least one value
  * was found, so the caller keeps the child's output out of host logs.
  *
- * Unlike a driver, a service child always inherits the daemon environment
- * (that is how every service gets its `PATH`), so turning the fallback off
- * stops this resolution from reading, auditing and passing an environment
- * value, but it does not remove an inherited variable from the child.
+ * Unlike a driver, a service child inherits the daemon environment, except
+ * the names only the host sets for a call (that is how every service gets its
+ * `PATH`), so turning the fallback off stops this resolution from reading,
+ * auditing and passing an environment value, but it does not remove an
+ * inherited variable from the child.
  */
 export async function serviceSecretEnvironment(input: {
   source?: AppSecretSource | undefined

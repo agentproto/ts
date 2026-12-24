@@ -365,10 +365,8 @@ export function startAppServiceProcess(
   let handleRef: AppServiceProcess | undefined
 
   const baseEnv = (): Record<string, string> => {
-    const env: Record<string, string> = {
-      ...(withoutReservedHostEnv(process.env) as Record<string, string>), // never a variable only the host sets for a call
-      ...(deps.env ?? {}),
-    }
+    // A service is never a call: no variable only the host sets for a call reaches it, from the daemon's environment or from `deps.env`.
+    const env = withoutReservedHostEnv({ ...(process.env as Record<string, string>), ...(deps.env ?? {}) }) as Record<string, string>
     // AIP-53 Exposure: the public origin is the host's per-service contract.
     // A service without a live tunnel runs WITHOUT it, even when the daemon's
     // own environment happens to carry one.
