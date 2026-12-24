@@ -76,6 +76,7 @@ import type { ApprovalsEngine } from "./engine.js"
 import { approvalViewOf } from "./classification.js"
 import { parseProducerTarget } from "./producer-target.js"
 import { cappedExpiresAt } from "./requestable-targets.js"
+import { answerBodyTooLarge, readApprovalBody } from "./bounded-body.js"
 import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 import { daemonOnlyFieldSupplied } from "./request-intake/caller-fields.js"
@@ -297,16 +298,7 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
-  if (chunks.length === 0) return undefined
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
-  } catch {
-    return undefined
-  }
-}
+const readJsonBody = readApprovalBody
 
 /** The reason a person sent with a refusal; read only when the body is a refusal and the field is text (the engine masks and bounds it). */
 function reasonEvidence(body: unknown, decision: "approve" | "deny"): { reason?: string } {
@@ -432,7 +424,17 @@ function parseOriginSessionId(
   return { ok: true, originSessionId: value }
 }
 
-export async function handleApprovals(
+export async function handleApprovals(req: IncomingMessage, res: ServerResponse, path: string, engine: ApprovalsEngine, auth: ApprovalsHttpAuth): Promise<boolean> {
+  try {
+    return await handleApprovalsRoutes(req, res, path, engine, auth)
+  } catch (error) {
+    // A body past the limit decides nothing: the request stays as it was.
+    if (answerBodyTooLarge(res, error)) return true
+    throw error
+  }
+}
+
+async function handleApprovalsRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,

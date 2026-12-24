@@ -31,6 +31,7 @@
  *      target, and the previous and next line.
  */
 
+import { answerBodyTooLarge, readApprovalBody } from "./bounded-body.js"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { recordAuditEvent } from "@agentproto/governance-engine"
@@ -87,16 +88,7 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
-  if (chunks.length === 0) return undefined
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
-  } catch {
-    return undefined
-  }
-}
+const readJsonBody = readApprovalBody
 
 /** The write options one POST carries. Fields the line does not name are
  *  left as they were (a set merges over the existing line); `unset` removes
@@ -145,7 +137,16 @@ function parseLineFields(input: RoutingWriteInput): { line: ApprovalRoutingLine 
 
 /** Dispatch the routing routes. Returns false for any path outside
  *  `/approvals/routing` so the surrounding approval routes continue. */
-export async function handleApprovalRouting(
+export async function handleApprovalRouting(req: IncomingMessage, res: ServerResponse, path: string, engine: ApprovalsEngine, auth: ApprovalRoutingHttpAuth): Promise<boolean> {
+  try {
+    return await handleApprovalRoutingRoutes(req, res, path, engine, auth)
+  } catch (error) {
+    if (answerBodyTooLarge(res, error)) return true
+    throw error
+  }
+}
+
+async function handleApprovalRoutingRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,

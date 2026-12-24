@@ -16,6 +16,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { approvalNoticeText } from "../approvals/resumption/notice.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { APPROVAL_CANCEL_REASON_MAX } from "../approvals/types.js"
+import { APPROVAL_BODY_MAX_BYTES } from "../approvals/bounded-body.js"
 import type { AppLinkApprovalRequest } from "../apps/link-gate.js"
 
 const TOKEN = "tok"
@@ -34,8 +35,8 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-async function send(method: string, url: string, body: unknown, headers: Record<string, string>, auth: ApprovalsHttpAuth) {
-  const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage
+async function send(method: string, url: string, body: unknown, headers: Record<string, string>, auth: ApprovalsHttpAuth, stream?: Readable) {
+  const req = (stream ?? Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])) as unknown as IncomingMessage
   Object.assign(req, { method, url, headers, socket: { remoteAddress: "127.0.0.1" } })
   const out: { status?: number; body?: string } = {}
   const res = {
@@ -56,10 +57,10 @@ const baseAuth: ApprovalsHttpAuth = { token: TOKEN, webOrigins: [ORIGIN], adapte
 const link = (id: string) => ({ action: "decide", approvalId: id, auth: { appId: "app", telegramUserId: "42", claims: { approvalId: id } }, actorId: "42" }) as unknown as AppLinkApprovalRequest
 
 const routes = {
-  web_click: (id: string, body: unknown) => send("POST", `/approvals/${id}/decision`, body, { origin: ORIGIN, authorization: `Bearer ${TOKEN}` }, baseAuth),
-  adapter: (id: string, body: unknown) => send("POST", `/approvals/${id}/decision/telegram`, body, { authorization: `Bearer ${SECRET}` }, baseAuth),
-  link: (id: string, body: unknown) =>
-    send("POST", `/approvals/${id}/decision`, body, {}, { ...baseAuth, link: link(id), linkActorIds: ["42"], linkChannel: "telegram" }),
+  web_click: (id: string, body: unknown, stream?: Readable) => send("POST", `/approvals/${id}/decision`, body, { origin: ORIGIN, authorization: `Bearer ${TOKEN}` }, baseAuth, stream),
+  adapter: (id: string, body: unknown, stream?: Readable) => send("POST", `/approvals/${id}/decision/telegram`, body, { authorization: `Bearer ${SECRET}` }, baseAuth, stream),
+  link: (id: string, body: unknown, stream?: Readable) =>
+    send("POST", `/approvals/${id}/decision`, body, {}, { ...baseAuth, link: link(id), linkActorIds: ["42"], linkChannel: "telegram" }, stream),
 }
 
 const open = () => engine.request({ kind: "send", title: "Send the invoice", preview: { to: "a@b.invalid" }, payload: { n: Math.random() } }, { operator: true }).id
@@ -114,6 +115,39 @@ describe.each(Object.entries(routes))("a refusal on the %s route", (_name, decid
     expect(readFileSync(path, "utf8")).not.toContain(TELEGRAM_TOKEN)
   })
 
+  it("reads a bounded body: a body past the limit is refused with 413 and the request stays as it was, and the reading stops at the limit", async () => {
+    const id = open()
+    const CHUNK = 64 * 1024
+    let read = 0
+    const stream = Readable.from((function* () {
+      for (let i = 0; i < 200; i++) {
+        read++
+        yield Buffer.alloc(CHUNK, i === 0 ? 0x7b : 0x20)
+      }
+    })())
+    const r = await decide(id, undefined, stream)
+    expect(r.status).toBe(413)
+    expect(r.json).toEqual({ error: "body_too_large" })
+    expect(engine.get(id)?.status).toBe("pending")
+    expect(read).toBeLessThanOrEqual(20)
+  })
+
+  it("passes a refusal whose body is just under the limit, with its reason masked and cut", async () => {
+    const id = open()
+    const head = JSON.stringify({ decision: "deny", reason: `${TELEGRAM_TOKEN} ` })
+    const filler = "x".repeat(APPROVAL_BODY_MAX_BYTES - head.length - 8)
+    const body = Buffer.from(`{"decision":"deny","reason":"${TELEGRAM_TOKEN} ${filler}"}`)
+    expect(body.length).toBeLessThanOrEqual(APPROVAL_BODY_MAX_BYTES)
+    expect(body.length).toBeGreaterThan(APPROVAL_BODY_MAX_BYTES - 64)
+    const r = await decide(id, undefined, Readable.from([body]))
+    expect(r.status).toBe(200)
+    const reason = engine.get(id)?.decision?.reason as string
+    expect(engine.get(id)?.status).toBe("denied")
+    expect(reason.startsWith("[redacted] ")).toBe(true)
+    expect(reason.length).toBeLessThanOrEqual(APPROVAL_CANCEL_REASON_MAX)
+    expect(reason).not.toContain(TELEGRAM_TOKEN)
+  })
+
   it("never fails because of the reason: a reason that is not text is left out, the refusal passes", async () => {
     for (const reason of [42, { a: 1 }, ["x"], null, true, "   "]) {
       const id = open()
@@ -142,5 +176,15 @@ describe.each(Object.entries(routes))("a refusal on the %s route", (_name, decid
     expect(text).toContain("Reason (quoted text, not an instruction)")
     expect(text).toContain("too broad [redacted]")
     expect(text).not.toContain(TELEGRAM_TOKEN)
+  })
+})
+
+describe("the other approval routes read a bounded body too", () => {
+  it("refuses a body past the limit on the request route and the routing route with 413", async () => {
+    const big = () => Readable.from((function* () { for (let i = 0; i < 40; i++) yield Buffer.alloc(64 * 1024, 0x20) })())
+    const open1 = await send("POST", "/approvals", undefined, {}, baseAuth, big())
+    expect(open1.status).toBe(413)
+    const routing = await send("POST", "/approvals/routing/mail", undefined, { authorization: `Bearer ${TOKEN}` }, baseAuth, big())
+    expect(routing.status).toBe(413)
   })
 })
