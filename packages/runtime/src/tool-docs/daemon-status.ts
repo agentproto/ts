@@ -104,7 +104,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ items, nextCursor?, total }` including done, failed and cancelled records.",
         },
       ],
-      returns: "Each record: `id`, `kind`, `sessionId`, `source`, `title`, `state`, `waitingOn`, `startedAt`, `endedAt`, `staleSince`, `taskId`.",
+      returns: "Each record: `id`, `kind`, `sessionId`, `source`, `title`, `state`, `waitingOn`, `startedAt`, `endedAt`, `staleSince`, `taskId`, `turn` (`turn` records only: `{ number, phase, sessionName }`, the structured pieces of `title`).",
       pitfalls: [
         "States are `active`, `pending`, `done`, `failed`, `cancelled`; kinds are `turn`, `policy`, `gate`, `commit`, `workflow-step`, `pr`, `cron-run`; sources are `supervisor`, `workflow`, `session`, `code-host`, `cron`.",
         "Passing a terminal `state` implies `includeTerminal`.",

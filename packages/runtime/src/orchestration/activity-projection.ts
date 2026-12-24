@@ -117,6 +117,23 @@ export interface ActivityRecordBase {
    * source of truth for INTENT, Activity the projection for EXECUTION.
    */
   taskId?: string
+  /**
+   * Structured pieces of a `turn` activity's `title`, so a client can word it
+   * in its own language. `title` stays the English fallback. `number` is the
+   * `<n>` of the id `turn:<sid>:<n>`; `sessionName` is the name the title
+   * uses (title, else label, else id; clipped), without quotes. Only set on
+   * `turn` records.
+   */
+  turn?: ActivityTurnInfo
+}
+
+/** Where a turn activity is in its life — mirrors the wording of its title. */
+export type ActivityTurnPhase = "running" | "completed" | "interrupted" | "permission" | "input"
+
+export interface ActivityTurnInfo {
+  number: number
+  phase: ActivityTurnPhase
+  sessionName: string
 }
 
 /**
@@ -414,11 +431,11 @@ export interface ActivityTurnSession {
 const TURN_NAME_MAX = 60
 
 /** Human name for a session in turn titles: title, else label, else the raw id. */
-function sessionDisplayName(session: ActivityTurnSession): string {
+function sessionNameParts(session: ActivityTurnSession): { name: string; quoted: boolean } {
   const name = session.title?.trim() || session.label?.trim()
-  if (!name) return session.id
+  if (!name) return { name: session.id, quoted: false }
   const clipped = name.length > TURN_NAME_MAX ? `${name.slice(0, TURN_NAME_MAX - 1).trimEnd()}…` : name
-  return `"${clipped}"`
+  return { name: clipped, quoted: true }
 }
 
 /**
@@ -441,8 +458,9 @@ export function turnToActivities(
   if (session.kind !== "agent-cli") return []
 
   const completed = session.turnsCompleted ?? 0
-  const name = sessionDisplayName(session)
-  const base = (turn: number, title: string): ActivityRecordBase => ({
+  const parts = sessionNameParts(session)
+  const name = parts.quoted ? `"${parts.name}"` : parts.name
+  const base = (turn: number, phase: ActivityTurnPhase, title: string): ActivityRecordBase => ({
     id: `turn:${session.id}:${turn}`,
     kind: "turn",
     sessionId: session.id,
@@ -450,6 +468,7 @@ export function turnToActivities(
     source: "session",
     title,
     startedAt: session.startedAt,
+    turn: { number: turn, phase, sessionName: parts.name },
   })
 
   const terminal =
@@ -458,13 +477,13 @@ export function turnToActivities(
     if (session.killedMidTurn === true) {
       // The in-flight turn (n = completed+1) died with the session.
       const rec = record(
-        base(completed + 1, `Turn ${completed + 1} interrupted on ${name}`),
+        base(completed + 1, "interrupted", `Turn ${completed + 1} interrupted on ${name}`),
         session.status === "error" ? "failed" : "cancelled",
       )
       return [{ ...rec, ...(session.lastActivityAt ? { endedAt: session.lastActivityAt } : {}) }]
     }
     if (completed > 0) {
-      const rec = record(base(completed, `Turn ${completed} completed on ${name}`), "done")
+      const rec = record(base(completed, "completed", `Turn ${completed} completed on ${name}`), "done")
       return [{ ...rec, ...(session.lastActivityAt ? { endedAt: session.lastActivityAt } : {}) }]
     }
     return []
@@ -474,7 +493,7 @@ export function turnToActivities(
   // executing until a human/orchestrator answers `permissions_respond`.
   if (session.awaitingPermission === true) {
     return [
-      pendingRecord(base(completed + 1, `Turn ${completed + 1} on ${name} held on a permission`), {
+      pendingRecord(base(completed + 1, "permission", `Turn ${completed + 1} on ${name} held on a permission`), {
         kind: "human-ack",
         refs: [session.id],
         detail: "permission request parked for permissions_respond",
@@ -483,7 +502,7 @@ export function turnToActivities(
   }
 
   if (session.busy === true) {
-    const rec = record(base(completed + 1, `Turn ${completed + 1} running on ${name}`), "active")
+    const rec = record(base(completed + 1, "running", `Turn ${completed + 1} running on ${name}`), "active")
     // Staleness flag: active but silent for longer than the threshold.
     if (opts.now && session.lastActivityAt) {
       const nowMs = Date.parse(opts.now)
@@ -499,7 +518,7 @@ export function turnToActivities(
     // The previous turn ended awaiting-input (and bumped turnsCompleted);
     // the NEXT turn is what's pending on the human's reply.
     return [
-      pendingRecord(base(completed + 1, `Awaiting human input on ${name}`), {
+      pendingRecord(base(completed + 1, "input", `Awaiting human input on ${name}`), {
         kind: "human-ack",
         refs: [session.id],
         detail: "session asked a question; next turn needs a human prompt",
@@ -509,7 +528,7 @@ export function turnToActivities(
 
   // Idle after at least one completed turn: the last turn, settled.
   if (completed > 0) {
-    const rec = record(base(completed, `Turn ${completed} completed on ${name}`), "done")
+    const rec = record(base(completed, "completed", `Turn ${completed} completed on ${name}`), "done")
     return [{ ...rec, ...(session.lastActivityAt ? { endedAt: session.lastActivityAt } : {}) }]
   }
 

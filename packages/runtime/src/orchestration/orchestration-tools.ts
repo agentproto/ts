@@ -130,6 +130,7 @@ const compactActivityRecord = (a: ActivityRecord) => ({
   ...(a.endedAt !== undefined ? { endedAt: a.endedAt } : {}),
   ...(a.staleSince !== undefined ? { staleSince: a.staleSince } : {}),
   ...(a.taskId !== undefined ? { taskId: a.taskId } : {}),
+  ...(a.turn !== undefined ? { turn: a.turn } : {}),
 })
 
 /**
@@ -1329,7 +1330,7 @@ export function registerOrchestrationTools(
         "`activity:changed` via `session_events_poll` for live transitions. " +
         "COMPACT BY DEFAULT: each record is a slim projection (id/kind/" +
         "sessionId/sourceRef/source/title/state/waitingOn/startedAt/endedAt/" +
-        "staleSince/taskId) — the `error` detail is behind `full: true` / " +
+        "staleSince/taskId/turn) — the `error` detail is behind `full: true` / " +
         "`compact: false`.",
       inputSchema: activitiesListSchema,
       handler: async (input) => {

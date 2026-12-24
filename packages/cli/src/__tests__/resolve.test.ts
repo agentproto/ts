@@ -16,7 +16,7 @@ import {
   _setLastKnownGoodTtlMsForTests,
   _setWorkspaceRootForTests,
 } from "../registry/resolve.js"
-import { CATALOG } from "../registry/catalog.js"
+import { CATALOG, traitsHint } from "../registry/catalog.js"
 
 // Regression test for a real bug: `createProprietaryProtocolArm` (inside
 // @agentproto/driver-agent-cli, a package that deliberately does NOT
@@ -290,6 +290,61 @@ describe("resolveAdapter — last-known-good fallback for a mid-rebuild adapter"
       expect(entry?.status).toBe("unresolvable")
       expect(entry?.hint ?? "").not.toMatch(/agentproto install/i)
     })
+  })
+})
+
+describe("listAdaptersWithCatalog — structured hint fields", () => {
+  it("a catalog hint carries its traits and no hintCode", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        ...traitsHint("multi-provider", "ACP", "resumable"),
+      },
+    ]
+    const entry = (await listAdaptersWithCatalog(catalog)).find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(entry?.hint).toBe("multi-provider · ACP · resumable")
+    expect(entry?.traits).toEqual(["multi-provider", "ACP", "resumable"])
+    expect(entry?.hintCode).toBeUndefined()
+  })
+
+  it("a hint that no longer matches its traits is sent without them", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        hint: "something else",
+        traits: ["a", "b"],
+      },
+    ]
+    const entry = (await listAdaptersWithCatalog(catalog)).find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(entry?.hint).toBe("something else")
+    expect(entry?.traits).toBeUndefined()
+  })
+
+  it("an unresolvable row has hintCode import-failed and no traits", { timeout: 15_000 }, async () => {
+    _resetLastKnownGoodForTests()
+    await resolveAdapter("opencode")
+    await withMutatedDist("@agentproto/adapter-opencode", "delete", async () => {
+      const entry = (await listAdaptersWithCatalog(CATALOG)).find((a) => a.slug === "opencode")
+      expect(entry?.status).toBe("unresolvable")
+      expect(entry?.hintCode).toBe("import-failed")
+      expect(entry?.traits).toBeUndefined()
+    })
+  })
+})
+
+describe("catalog traits", () => {
+  it("every catalog hint is exactly its traits joined", () => {
+    for (const e of CATALOG) {
+      if (e.hint === undefined) continue
+      expect(e.traits, e.slug).toBeDefined()
+      expect(e.traits!.join(" · "), e.slug).toBe(e.hint)
+    }
   })
 })
 

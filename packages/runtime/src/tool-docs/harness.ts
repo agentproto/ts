@@ -46,7 +46,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
         {
           label: "All installed harnesses (compact)",
           args: {},
-          outcome: "Returns `{ harnesses, adapters }` (the second repeats the first, deprecated); rows carry `slug`, `name`, `version`, `protocol`, `installed`, `status`, `hint`, `modes`, `modelCount`.",
+          outcome: "Returns `{ harnesses, adapters }` (the second repeats the first, deprecated); rows carry `slug`, `name`, `version`, `protocol`, `installed`, `status`, `hint`, `hintCode` (only for a billing or import-failure hint), `traits` (the pieces of a static catalog hint), `modes`, `modelCount`.",
         },
         {
           label: "One harness in full detail",

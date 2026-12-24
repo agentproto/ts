@@ -389,6 +389,34 @@ describe("turnToActivities", () => {
     })
   })
 
+  describe("structured turn field", () => {
+    const turnOf = (over: Partial<ActivityTurnSession>) => turnToActivities(turnSession(over))[0]?.turn
+    const t = "Add VAT and discounts"
+
+    it("carries number, phase and an unquoted session name for all five phases", () => {
+      expect(turnOf({ title: t, busy: true, turnsCompleted: 2 })).toEqual({ number: 3, phase: "running", sessionName: t })
+      expect(turnOf({ title: t, turnsCompleted: 3 })).toEqual({ number: 3, phase: "completed", sessionName: t })
+      expect(turnOf({ title: t, status: "exited", turnsCompleted: 3 })).toEqual({ number: 3, phase: "completed", sessionName: t })
+      expect(turnOf({ title: t, awaitingPermission: true, turnsCompleted: 1 })).toEqual({ number: 2, phase: "permission", sessionName: t })
+      expect(turnOf({ title: t, awaitingInput: true, turnsCompleted: 1 })).toEqual({ number: 2, phase: "input", sessionName: t })
+      expect(turnOf({ title: t, status: "killed", killedMidTurn: true, turnsCompleted: 1 })).toEqual({ number: 2, phase: "interrupted", sessionName: t })
+    })
+
+    it("number matches the id, and the stale-flagged copy keeps the field", () => {
+      const staleNow = new Date(Date.parse(T0) + STALE_TURN_AFTER_MS + 1).toISOString()
+      const [rec] = turnToActivities(turnSession({ busy: true, lastActivityAt: T0 }), { now: staleNow })
+      expect(rec?.id).toBe("turn:sess_a:1")
+      expect(rec?.turn).toEqual({ number: 1, phase: "running", sessionName: "sess_a" })
+    })
+
+    it("session name falls back to label then id, and is clipped like the title", () => {
+      expect(turnOf({ busy: true, label: " nightly build " })?.sessionName).toBe("nightly build")
+      expect(turnOf({ busy: true })?.sessionName).toBe("sess_a")
+      expect(turnOf({ busy: true, title: "x".repeat(80) })?.sessionName).toBe(`${"x".repeat(59)}…`)
+      expect(turnOf({ busy: true, title: "y".repeat(60) })?.sessionName).toBe("y".repeat(60))
+    })
+  })
+
   it("flags staleSince on an active turn silent past the threshold — state untouched", () => {
     const lastActivityAt = T0
     const staleNow = new Date(Date.parse(T0) + STALE_TURN_AFTER_MS + 1).toISOString()

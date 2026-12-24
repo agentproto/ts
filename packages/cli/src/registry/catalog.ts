@@ -21,6 +21,19 @@ export type CatalogEntryType = "agent-cli" | "pack" | "mcp"
  */
 export interface CatalogEntry extends AdapterCatalogEntry {
   type: CatalogEntryType
+  /** The pieces `hint` is joined from — same source, see {@link traitsHint}. */
+  traits?: readonly string[]
+}
+
+/** Separator between the pieces of a catalog hint. */
+export const TRAIT_SEPARATOR = " · "
+
+/**
+ * One source for a static catalog hint and its structured pieces: `hint` is
+ * always `traits.join(" · ")`, so the two cannot drift apart.
+ */
+export function traitsHint(...traits: string[]): { hint: string; traits: string[] } {
+  return { hint: traits.join(TRAIT_SEPARATOR), traits }
 }
 
 // Re-export the kit type so consumers can use the canonical name.
@@ -35,7 +48,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "Anthropic's Claude Code via @agentclientprotocol/claude-agent-acp ACP wrapper.",
     packageName: "@agentproto/adapter-claude-code",
-    hint: "anthropic · ACP · resumable",
+    ...traitsHint("anthropic", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -47,7 +60,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "and the Claude Code sessions API behind ACP. Refuses the AIP-66 §4 " +
       "spawn fields; re-attaches via the persisted vendor session id.",
     packageName: "@agentproto/adapter-claude-code-cloud",
-    hint: "anthropic · AIP-66 cloud · resumable",
+    ...traitsHint("anthropic", "AIP-66 cloud", "resumable"),
   },
   {
     type: "agent-cli",
@@ -56,7 +69,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "sst/opencode with first-party ACP mode. Multi-provider: Anthropic, OpenAI, OpenRouter, Groq.",
     packageName: "@agentproto/adapter-opencode",
-    hint: "multi-provider · ACP · resumable",
+    ...traitsHint("multi-provider", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -65,7 +78,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "Mastra Code terminal coding agent via its documented headless CLI. Current CLI does not expose ACP.",
     packageName: "@agentproto/adapter-mastracode",
-    hint: "mastra · headless · multi-provider",
+    ...traitsHint("mastra", "headless", "multi-provider"),
   },
   {
     type: "agent-cli",
@@ -75,7 +88,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "Mastra Code driven in-process via its SDK (createMastraCode + runMC) — no " +
       "subprocess spawn, no npx cold-start. Same underlying agent as `mastracode`.",
     packageName: "@agentproto/adapter-mastracode-inprocess",
-    hint: "mastra · in-process · resumable",
+    ...traitsHint("mastra", "in-process", "resumable"),
   },
   {
     type: "agent-cli",
@@ -85,7 +98,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "Google Antigravity's CLI (`agy acp`) — a multi-model coding agent " +
       "(Gemini 3.x, Claude, GPT-OSS) driven over the Agent Client Protocol.",
     packageName: "@agentproto/adapter-antigravity",
-    hint: "google · acp · multi-model",
+    ...traitsHint("google", "acp", "multi-model"),
   },
   {
     type: "agent-cli",
@@ -96,7 +109,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "persistent JSON-over-stdio RPC mode (`pi --mode rpc`). No ACP, no MCP: pi runs " +
       "only its own built-in file/shell tools.",
     packageName: "@agentproto/adapter-pi",
-    hint: "multi-provider · rpc · no-mcp",
+    ...traitsHint("multi-provider", "rpc", "no-mcp"),
   },
   {
     type: "agent-cli",
@@ -105,7 +118,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "OpenAI Codex coding agent via the maintained @agentclientprotocol/codex-acp ACP wrapper.",
     packageName: "@agentproto/adapter-codex",
-    hint: "openai · ACP · resumable",
+    ...traitsHint("openai", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -114,7 +127,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "xAI's official Grok Build CLI in ACP mode (`grok agent stdio`). Native billing-auth: \"use my existing Grok login\".",
     packageName: "@agentproto/adapter-grok-cli",
-    hint: "xai · ACP · resumable",
+    ...traitsHint("xai", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -124,7 +137,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "GitHub's official Copilot CLI in ACP mode (`copilot --acp --stdio`). " +
       "Public github.com and GitHub Enterprise (GH_HOST).",
     packageName: "@agentproto/adapter-copilot-cli",
-    hint: "github · ACP · resumable",
+    ...traitsHint("github", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -133,7 +146,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "Nous Research Hermes agent with skills, sandboxes, and memory plugin surface.",
     packageName: "@agentproto/adapter-hermes",
-    hint: "nous · ACP · sub-agents",
+    ...traitsHint("nous", "ACP", "sub-agents"),
   },
   {
     type: "agent-cli",
@@ -142,7 +155,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "First-party agentproto agent — an AIP-42 AGENT.md run as a live Mastra agent behind an ACP server. No external CLI: our own loop, our own models.",
     packageName: "@agentproto/adapter-mastra-agent",
-    hint: "first-party · ACP · mastra",
+    ...traitsHint("first-party", "ACP", "mastra"),
   },
   {
     type: "agent-cli",
@@ -153,7 +166,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "(the `manifest` option): modes with plan to execute transitions, subagents, permissions. " +
       "Tool approvals, questions and plan approvals surface as agent prompts.",
     packageName: "@agentproto/adapter-mastra-controller",
-    hint: "mastra · in-process · modes",
+    ...traitsHint("mastra", "in-process", "modes"),
   },
   {
     type: "agent-cli",
@@ -162,7 +175,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "OpenClaw coding-agent platform with native ACP bridge and plugin surface.",
     packageName: "@agentproto/adapter-openclaw",
-    hint: "gateway · ACP · plugins",
+    ...traitsHint("gateway", "ACP", "plugins"),
   },
   {
     type: "agent-cli",
@@ -171,7 +184,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description:
       "First-party agentproto adapter — Claude Code's agent harness run as a library via the Claude Agent SDK's headless query(), behind an ACP server. Clean model pinning, native usage, custom base_url.",
     packageName: "@agentproto/adapter-claude-sdk",
-    hint: "anthropic · first-party · ACP · resumable",
+    ...traitsHint("anthropic", "first-party", "ACP", "resumable"),
   },
   {
     type: "agent-cli",
@@ -181,7 +194,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       "1jehuang/jcode — RAM-efficient Rust coding agent with semantic memory and multi-agent swarm. " +
       "Multi-provider (Claude, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, Mistral, Ollama). Print/headless arm.",
     packageName: "@agentproto/adapter-jcode",
-    hint: "rust · headless · multi-provider · swarm",
+    ...traitsHint("rust", "headless", "multi-provider", "swarm"),
   },
 ] as const
 
