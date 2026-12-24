@@ -4,7 +4,7 @@
  * recorded with the decision, masked, bounded, plain text, read back by
  * `GET /approvals` and carried to the requester. Real engine, real handler.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
@@ -84,6 +84,34 @@ describe.each(Object.entries(routes))("a refusal on the %s route", (_name, decid
     const id = open()
     await decide(id, { decision: "deny", reason: "x".repeat(APPROVAL_CANCEL_REASON_MAX * 20) })
     expect(engine.get(id)?.decision?.reason).toHaveLength(APPROVAL_CANCEL_REASON_MAX)
+  })
+
+  it("is masked before it is cut: a secret over the old cut leaves no beginning, and the cut never stops inside the mark", async () => {
+    for (const lead of [496, 497, 498, 499, 500, 491]) {
+      const id = open()
+      await decide(id, { decision: "deny", reason: `${"x".repeat(lead)} ${TELEGRAM_TOKEN} tail` })
+      const reason = engine.get(id)?.decision?.reason as string
+      expect(reason, String(lead)).not.toMatch(/sk-|live|0123/)
+      expect(reason.length).toBeLessThanOrEqual(APPROVAL_CANCEL_REASON_MAX)
+      expect(reason.endsWith("[") || /\[r(e(d(a(c(t(e(d)?)?)?)?)?)?)?$/.test(reason), String(lead)).toBe(false)
+    }
+  })
+
+  it("is read on one line: a break or control character cannot split a secret, and none is kept", async () => {
+    const id = open()
+    await decide(id, { decision: "deny", reason: "no\nBearer\u0000\nabcdefghijklmnop\r\nok" })
+    expect(engine.get(id)?.decision?.reason).toBe("no [redacted] ok")
+  })
+
+  it("is written to the audit journal with the refusal, masked", async () => {
+    const id = open()
+    await decide(id, { decision: "deny", reason: `too broad ${TELEGRAM_TOKEN}` })
+    const path = join(home, "audit", "audit-log.jsonl")
+    expect(existsSync(path)).toBe(true)
+    const lines = readFileSync(path, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as Record<string, any>)
+    const denied = lines.find(l => l["action"] === "approval.denied" && l["payload"]?.approvalId === id)
+    expect(denied?.["payload"]).toMatchObject({ approvalId: id, reason: "too broad [redacted]" })
+    expect(readFileSync(path, "utf8")).not.toContain(TELEGRAM_TOKEN)
   })
 
   it("never fails because of the reason: a reason that is not text is left out, the refusal passes", async () => {
