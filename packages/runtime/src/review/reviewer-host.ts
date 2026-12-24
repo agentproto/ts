@@ -157,7 +157,7 @@ export function reviewerFingerprint(fields: Pick<SpawnAgentSessionInput, "adapte
   const user = fields.preset as (UserPreset & Record<string, unknown>) | undefined
   const config = user
     ? Object.fromEntries(
-        Object.entries(user).filter(([k]) => !["id", "label", "lastUsedAt", "createdAt", "updatedAt", "cwd"].includes(k)),
+        Object.entries(user).filter(([k]) => !["id", "label", "lastUsedAt", "note", "notedAt", "createdAt", "updatedAt", "cwd"].includes(k)),
       )
     : undefined
   return stableStringify({

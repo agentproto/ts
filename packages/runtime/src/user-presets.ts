@@ -150,11 +150,7 @@ export const userPresetSchema = z.object({
   config: presetConfigSchema.optional(),
   lastUsedAt: z.string().min(1).optional(),
   note: z.string().optional().describe("Free text: the rule this favorite encodes."),
-  notedAt: z
-    .string()
-    .refine(v => /^\d{4}-\d{2}-\d{2}(T[\w:.+-]+Z?)?$/.test(v) && !Number.isNaN(Date.parse(v)), "notedAt must be an ISO 8601 date or datetime")
-    .optional()
-    .describe("ISO 8601 date or datetime: when `note` was set."),
+  notedAt: z.string().min(1).optional().describe("ISO 8601 date or datetime: when `note` was set."),
 }) satisfies z.ZodType<UserPreset>
 
 const userPresetsFileSchema = z.object({
@@ -171,7 +167,7 @@ export type UserPresetsFile = {
  *  generic parse message. */
 export class UserPresetValidationError extends Error {
   constructor(
-    readonly code: "unknown_extends" | "extends_cycle" | "duplicate_default_for",
+    readonly code: "unknown_extends" | "extends_cycle" | "duplicate_default_for" | "invalid_noted_at",
     message: string,
   ) {
     super(message)
@@ -365,8 +361,17 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
  * boundary for CLI, MCP and editor callers. An edit that doesn't name its own
  * `lastUsedAt` keeps the existing preset's stamp rather than wiping it — a
  * rename/retune of a favorite must not erase its recency. */
+/** Write-path only: the stored schema stays lenient so a hand-edited value
+ *  never makes the whole presets file unreadable. */
+function isIsoDateOrDatetime(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}(T[\w:.+-]+)?$/.test(value) && !Number.isNaN(Date.parse(value))
+}
+
 export async function saveUserPreset(preset: UserPreset): Promise<void> {
   const validated = normalizeUserPreset(userPresetSchema.parse(preset))
+  if (validated.notedAt !== undefined && !isIsoDateOrDatetime(validated.notedAt)) {
+    throw new UserPresetValidationError("invalid_noted_at", "notedAt must be an ISO 8601 date or datetime")
+  }
   await withPresetsLock(async () => {
     const file = await readUserPresetsStrict()
     const index = file.presets.findIndex(existing => existing.id === validated.id)

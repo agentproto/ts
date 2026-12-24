@@ -123,6 +123,16 @@ describe("preset note", () => {
     expect(preset?.note).toBeUndefined()
   })
 
+  it("loads a file whose notedAt is not ISO 8601", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      userPresetsPath(),
+      JSON.stringify({ version: 1, presets: [{ id: "odd", label: "Odd", notedAt: "yesterday" }, { id: "ok", label: "Ok" }] }),
+    )
+    const presets = await listUserPresets()
+    expect(presets.map(p => p.id)).toEqual(["odd", "ok"])
+  })
+
   it("re-saving without note removes it", async () => {
     await saveUserPreset({ id: "n", label: "N", harness: "hermes", note: "x", notedAt: "2026-12-24T10:00:00Z" })
     await saveUserPreset({ id: "n", label: "N", harness: "hermes" })
