@@ -17,7 +17,7 @@ import { createCallGate } from "../approvals/call-gate/gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import type { GateCall } from "../approvals/call-gate/types.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
-import { UI_CARD_CHANNEL } from "../approvals/registry.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import type { RulesInput } from "../approvals/rules/types.js"
 import { createRuntimeEvents } from "../events.js"
@@ -65,7 +65,7 @@ afterEach(() => {
 
 async function withServer(fn: (base: string, engine: ApprovalsEngine) => Promise<void>): Promise<void> {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
-  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined) })
+  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined) })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -183,7 +183,7 @@ describe("the rule read when the request opens", () => {
 })
 
 describe("the session", () => {
-  it("a proved session is the requester, is named, and is woken", async () => {
+  it("a proved session is the requester and is named", async () => {
     await withServer(async (base, engine) => {
       const r = await open(base, mint({ sessionProved: true }).token)
       expect(r.status).toBe(201)
@@ -284,6 +284,125 @@ describe("the ceiling of requests per call", () => {
       expect(replies.filter(r => r.status === 201).length).toBe(APP_CALL_MAX_REQUESTS)
       expect(replies.filter(r => r.status === 429).length).toBe(12 - APP_CALL_MAX_REQUESTS)
       expect(engine.list().length).toBe(APP_CALL_MAX_REQUESTS)
+    })
+  })
+})
+
+const decide = (engine: ApprovalsEngine, id: string, verdict: "approve" | "deny" = "approve") =>
+  engine.decideByChannel(id, verdict, WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
+
+async function consume(base: string, id: string, payload: unknown, token?: string): Promise<Reply> {
+  const res = await fetch(`${base}/approvals/${id}/consume`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token !== undefined ? { [APP_CALL_TOKEN_HEADER]: token } : {}) },
+    body: JSON.stringify({ payload }),
+  })
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+}
+
+describe("consuming a yes with the call token", () => {
+  it("without the header a proved session's request is not the operator's to consume (the reason the header exists)", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      await decide(engine, opened.json.id as string)
+      expect(await consume(base, opened.json.id as string, { n: 1 })).toMatchObject({ status: 403, json: { error: "not_requester" } })
+    })
+  })
+
+  it("the app consumes it in a LATER call of the same session, once, and only with the content that was approved", async () => {
+    await withServer(async (base, engine) => {
+      const first = await open(base, mint().token, body({ payload: { n: 1 } }))
+      const second = await open(base, mint().token, body({ payload: { n: 2 } }))
+      await decide(engine, first.json.id as string)
+      await decide(engine, second.json.id as string)
+      const later = mint().token // a new call of the same session, a new token
+      expect(await consume(base, second.json.id as string, { n: 999 }, later)).toMatchObject({ status: 400, json: { error: "payload_mismatch" } })
+      expect(await consume(base, first.json.id as string, { n: 1 }, later)).toMatchObject({ status: 200, json: { status: "consumed", consumedBy: { sessionId: "sess_a" } } })
+      expect(await consume(base, first.json.id as string, { n: 1 }, later)).toMatchObject({ status: 409, json: { error: "approval_already_consumed" } })
+      expect(await consume(base, second.json.id as string, { n: 2 }, later)).toMatchObject({ status: 200 })
+    })
+  })
+
+  it("another session, another app, a false or ended token, or an unproved session do not consume it", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      const id = opened.json.id as string
+      await decide(engine, id)
+      const ended = mint(); ended.end()
+      const refused: Array<[string, string, number, string]> = [
+        ["another session", mint({ sessionId: "sess_b" }).token, 403, "not_requester"],
+        ["a session only declared", mint({ sessionProved: false }).token, 403, "not_requester"],
+        ["another app", mint({ appId: "@example/other" }).token, 403, "app_call_mismatch"],
+        ["a made-up token", `apct_${"R".repeat(43)}`, 403, "app_call_unknown"],
+        ["an ended token", ended.token, 403, "app_call_unknown"],
+      ]
+      for (const [name, token, status, error] of refused) expect(await consume(base, id, { n: 1 }, token), name).toMatchObject({ status, json: { error } })
+      expect(engine.get(id)?.status).toBe("approved")
+      expect(await consume(base, id, { n: 1 }, mint().token)).toMatchObject({ status: 200 })
+    })
+  })
+
+  it("an operator's request (session only declared) is consumed with an unproved token, as before", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint({ sessionProved: false }).token, body({ payload: { n: 1 } }))
+      await decide(engine, opened.json.id as string)
+      expect(await consume(base, opened.json.id as string, { n: 1 }, mint({ sessionProved: false }).token)).toMatchObject({ status: 200 })
+    })
+  })
+
+  it("an unknown request is a 404, and a request of no app is another app's", async () => {
+    await withServer(async (base, engine) => {
+      expect(await consume(base, "apr_nope", {}, mint().token)).toMatchObject({ status: 404 })
+      const free = engine.request({ kind: "free", title: "Free", payload: { n: 1 } }, { operator: true })
+      await decide(engine, free.id)
+      expect(await consume(base, free.id, { n: 1 }, mint().token)).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
+    })
+  })
+
+  it("the operator still withdraws a proved session's request (cancel is unchanged)", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token)
+      const res = await fetch(`${base}/approvals/${opened.json.id as string}/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      expect(res.status).toBe(200)
+      expect(engine.get(opened.json.id as string)?.status).toBe("cancelled")
+    })
+  })
+})
+
+describe("who is woken", () => {
+  const rows: Array<[string, unknown, unknown]> = [
+    ["absent", undefined, undefined],
+    ["false", false, undefined],
+    ["true", true, { sessionId: "sess_a" }],
+    ["its own id", { sessionId: "sess_a" }, { sessionId: "sess_a" }],
+  ]
+  it.each(rows)("wake %s", async (_name, asked, woken) => {
+    await withServer(async (base) => {
+      const r = await open(base, mint().token, body(asked === undefined ? {} : { wake: asked }))
+      expect(r.status).toBe(201)
+      expect(r.json.wake).toEqual(woken)
+    })
+  })
+})
+
+describe("a content a person already refused", () => {
+  it("is refused again for a proved session, with the code and the id of the refusal", async () => {
+    await withServer(async (base, engine) => {
+      const same = body({ payload: { n: 7 } })
+      const first = await open(base, mint().token, same)
+      await decide(engine, first.json.id as string, "deny")
+      const again = await open(base, mint().token, same)
+      expect(again).toMatchObject({ status: 403, json: { error: "refused_content", refusedRequestId: first.json.id } })
+      expect(engine.list().length).toBe(1)
+    })
+  })
+
+  it("keeps today's behaviour for a session that was only declared", async () => {
+    await withServer(async (base, engine) => {
+      const same = body({ payload: { n: 8 } })
+      const first = await open(base, mint({ sessionProved: false }).token, same)
+      await decide(engine, first.json.id as string, "deny")
+      expect((await open(base, mint({ sessionProved: false }).token, same)).status).toBe(201)
     })
   })
 })

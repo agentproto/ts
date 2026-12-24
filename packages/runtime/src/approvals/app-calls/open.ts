@@ -21,7 +21,8 @@ import { newOperationId } from "../request-intake/operation-id.js"
 import { daemonOnlyFieldSupplied } from "../request-intake/caller-fields.js"
 import { parseProducerTarget } from "../producer-target.js"
 import { parseReach } from "../reach-option.js"
-import type { ApprovalRequester } from "../types.js"
+import { ApprovalError, type ApprovalRequester } from "../types.js"
+import { errorStatus } from "../error-status.js"
 import { APP_CALL_MAX_REQUESTS, APP_CALL_TOKEN_HEADER, releaseRequestSlot, reserveRequestSlot, verifyCallToken, type AppCallGrant } from "./tokens.js"
 
 export interface OpenAnswer {
@@ -31,6 +32,12 @@ export interface OpenAnswer {
 
 const refuse = (status: number, error: string, message: string, extra: Record<string, unknown> = {}): OpenAnswer => ({ status, body: { error, message, ...extra } })
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
+
+/** The engine's own refusal, with its code, its status and the facts it names (`refusedRequestId`); anything else is a plain failure. */
+function failed(err: unknown, fallback: string): OpenAnswer {
+  if (err instanceof ApprovalError) return refuse(errorStatus(err.code), err.code, err.message, { ...(err.detail ?? {}) })
+  return refuse(400, fallback, err instanceof Error ? err.message : String(err))
+}
 
 const UNPROVED_SESSION = "the calling session was declared, not proved: the request opens as the operator's and wake was not applied"
 
@@ -56,8 +63,8 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   const wake = body.wake
   const wakeAsked = wake !== undefined && wake !== false
   if (proved && wakeAsked) {
-    // Only the session of the call may be woken, and a session requester wakes itself by default.
-    const own = isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && wake.sessionId === grant.sessionId
+    // Only the session of the call may be woken: `true`, or its own id.
+    const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && wake.sessionId === grant.sessionId)
     if (!own) return refuse(403, "app_call_mismatch", "wake may name only the session of this call")
   }
   const reach = parseReach(body.reach)
@@ -79,7 +86,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   }
 
   const operationId = newOperationId()
-  const requester: ApprovalRequester = proved ? { sessionId: grant.sessionId! } : { operator: true }
+  const requester = requesterOf(grant)
   const facts: ApprovalHostFacts = {
     attested: true,
     source: { type: "app", id: grant.appId, verified: true },
@@ -102,9 +109,10 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
         ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
         ...(reach.reach !== undefined ? { reach: reach.reach } : {}),
         ...(grant.sessionId !== undefined ? { originSessionId: grant.sessionId } : {}),
-        ...(proved && wake === false ? { wake: false as const } : {}),
+        // An app that waits for the answer itself must not wake the agent for nothing: no wake unless it asks, and then only this session.
+        ...(proved && !wakeAsked ? { wake: false as const } : {}),
         facts,
-        intake: { operationId, reuse: true, ...(ruleIds !== undefined && ruleIds.length > 0 ? { policyRuleIds: ruleIds } : {}) },
+        intake: { operationId, reuse: true, ...(proved ? { enforceRefusal: true as const } : {}), ...(ruleIds !== undefined && ruleIds.length > 0 ? { policyRuleIds: ruleIds } : {}) },
       },
       requester,
     )
@@ -120,7 +128,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
     }
   } catch (err) {
     releaseRequestSlot(raw)
-    return refuse(400, "request_failed", err instanceof Error ? err.message : String(err))
+    return failed(err, "request_failed")
   }
 }
 
@@ -137,5 +145,45 @@ export async function handleAttestedOpen(req: IncomingMessage, res: ServerRespon
   } catch {
     send(refuse(500, "request_failed", "the request could not be opened"))
   }
+  return true
+}
+
+/** The requester a call token stands for: the session when it was proved at launch, the operator otherwise. */
+function requesterOf(grant: AppCallGrant): ApprovalRequester {
+  return grant.sessionProved && grant.sessionId !== undefined ? { sessionId: grant.sessionId } : { operator: true }
+}
+
+/**
+ * `POST /approvals/:id/consume` with a call token. The request must be this app's; the consumer is the session
+ * the token proves (an app consumes in a LATER call of the same session, with a new token) or, for a session that
+ * was only declared, the operator as before. A false, ended or another app's token is refused, never read as no token.
+ */
+export async function consumeWithCallToken(raw: string | undefined, id: string, payload: unknown, engine: ApprovalsEngine): Promise<OpenAnswer> {
+  if (raw === undefined) return refuse(403, "app_call_token_required", "send the call token")
+  const checked = verifyCallToken(raw)
+  if (!checked.ok) return refuse(403, checked.code, checked.message)
+  const found = engine.get(id)
+  if (found === undefined) return refuse(404, "approval_not_found", `no approval ${id}`)
+  if (found.appId !== checked.grant.appId) return refuse(403, "app_call_mismatch", "this request belongs to another app")
+  try {
+    return { status: 200, body: { ...engine.consume(id, requesterOf(checked.grant), payload) } }
+  } catch (err) {
+    return failed(err, "consume_failed")
+  }
+}
+
+/** The HTTP face of {@link consumeWithCallToken}: local requests only, always answers, returns `true` (handled). */
+export async function handleAttestedConsume(req: IncomingMessage, res: ServerResponse, id: string, payload: unknown, engine: ApprovalsEngine): Promise<boolean> {
+  let answer: OpenAnswer
+  try {
+    const header = req.headers[APP_CALL_TOKEN_HEADER]
+    answer = !isLoopbackDirect(req)
+      ? refuse(403, "app_call_not_local", "a call token is served to local requests only")
+      : await consumeWithCallToken(typeof header === "string" ? header : undefined, id, payload, engine)
+  } catch {
+    answer = refuse(500, "consume_failed", "the request could not be consumed")
+  }
+  res.writeHead(answer.status, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify(answer.body))
   return true
 }

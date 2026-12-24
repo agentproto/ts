@@ -128,10 +128,15 @@ unchanged. With it:
 - The request carries a verified app source, and its category and `controls`
   are read from the manifest.
 - `requestedBy` is the session **only** when the daemon proved that session at
-  launch; `wake` is then accepted for that session alone. A session that was
-  only declared does not become the requester: the request opens as the
-  operator's, `wake` is not applied, and the response says so in
-  `attestation.session` (`proved: false`) and `wakeIgnored`.
+  launch. A session that was only declared does not become the requester: the
+  request opens as the operator's, `wake` is not applied, and the response says
+  so in `attestation.session` (`proved: false`) and `wakeIgnored`.
+- Nobody is woken unless the app asks: an app that waits for the answer itself
+  must not wake the agent for nothing. `wake: true` or `wake: { sessionId }`
+  wakes the session of the call, and only that one; any other `wake` is refused.
+- For a proved session a content a person already refused is refused again
+  (`403 refused_content`, with `refusedRequestId`), as for `approval_request`.
+  Other refusals of the engine keep their code and status.
 - The rules are read when the request opens. A `deny` refuses the request
   (`rule_denied`), unless a person lifted it for this very call: an approval
   the daemon consumed to start the call keeps the request open, because asking
@@ -142,6 +147,18 @@ unchanged. With it:
 - Under an `ask` rule the daemon already opens a card for the call. An app that
   holds the receipt (`AGENTPROTO_APP_APPROVAL_ID`) must use it, not open a
   second request for the same decision.
+
+### Consuming with the call token
+
+`POST /approvals/:id/consume` takes the same header. The request must belong to
+the same app, and the consumer is the session the token proves: a request opened
+with a token by a proved session is consumed with a token of the **same session
+and the same app**, in the same call or in a later one (a new call has a new
+token), once, and only with the content that was approved. A session that was
+only declared consumes as the operator, as before. A false, ended or another
+app's token is refused; it is never read as "no token". A background service
+that holds no call token cannot consume such a request: it is not the
+operator's. Cancelling is unchanged: the operator can still withdraw it.
 
 An app that gets no proof must not act as if it were authorised. Limit: the
 token reaches the driver through its environment, which a process of the same

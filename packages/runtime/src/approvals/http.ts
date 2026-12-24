@@ -44,8 +44,10 @@
 
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
-import { handleAttestedOpen } from "./app-calls/open.js"
+import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
 import { parseReach } from "./reach-option.js"
+import { errorStatus } from "./error-status.js"
+export { errorStatus } from "./error-status.js"
 export { APP_CALL_PROOF_PATH } from "./app-calls/proof.js"
 import { createReadStream } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
@@ -310,34 +312,6 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function errorStatus(code: ApprovalError["code"]): number {
-  switch (code) {
-    case "approval_not_found":
-    case "refusal_unknown":
-      return 404
-    case "not_requester":
-      return 403
-    case "approval_already_consumed":
-    case "approval_not_pending":
-    case "approval_not_approved":
-    case "approval_expired":
-      return 409
-    case "refused_content":
-    case "exception_closed":
-    case "personal_only":
-    case "owner_unknown":
-    case "not_owner":
-    case "full_view_required":
-    case "target_mismatch":
-    case "subject_not_covered":
-      return 403
-    case "payload_mismatch":
-    case "no_agent_identity":
-    case "field_not_allowed":
-    case "reopen_invalid":
-      return 400
-  }
-}
 
 /** Link mode: read or decide exactly the claimed approval, nothing else.
  *  Authorization (claim, verified identity, allow-list) is checked before
@@ -671,6 +645,8 @@ export async function handleApprovals(
       json(res, 400, { error: "invalid_body", message: "body must include payload" })
       return true
     }
+    // The app that opened it with its call token consumes it with a call token: the same app, the same session.
+    if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return handleAttestedConsume(req, res, id, body.payload, engine)
     try {
       const record = engine.consume(id, requester, body.payload)
       json(res, 200, record)
