@@ -12,9 +12,7 @@ import type { ApprovalListFilter } from "./filter.js"
 /** The marker a withheld request carries. */
 export const APPROVAL_WITHHELD = "app_isolated"
 
-/** The only fields a withheld request keeps; anything added to a request later is withheld by default. */
-const KEPT = ["id", "appId", "status", "kind", "category", "requestedAt", "expiresAt", "consumedAt", "cancelledAt"] as const
-
+/** The only fields a withheld request keeps (listed again in `withheld`); anything added to a request later is withheld by default. */
 export type WithheldApproval = Pick<ApprovalRecord, "id" | "status" | "kind"> & Partial<Pick<ApprovalRecord, "appId" | "category" | "requestedAt" | "expiresAt" | "consumedAt" | "cancelledAt">> & { withheld: typeof APPROVAL_WITHHELD }
 
 /** `mayRead(appId)`: whether this reader sees the content of a request that names that app. */
@@ -26,10 +24,16 @@ export const mayReadByReach: MayRead = appId => isolatedAppRefusal(appId) === un
 export const isWithheldFor = (r: { appId?: string }, may: MayRead): boolean => r.appId !== undefined && !may(r.appId)
 
 export function withheld(r: ApprovalRecord): WithheldApproval {
-  const out: Record<string, unknown> = {}
-  for (const k of KEPT) if (r[k] !== undefined) out[k] = r[k]
-  out.withheld = APPROVAL_WITHHELD
-  return out as unknown as WithheldApproval
+  return {
+    id: r.id, status: r.status, kind: r.kind,
+    ...(r.appId !== undefined ? { appId: r.appId } : {}),
+    ...(r.category !== undefined ? { category: r.category } : {}),
+    ...(r.requestedAt !== undefined ? { requestedAt: r.requestedAt } : {}),
+    ...(r.expiresAt !== undefined ? { expiresAt: r.expiresAt } : {}),
+    ...(r.consumedAt !== undefined ? { consumedAt: r.consumedAt } : {}),
+    ...(r.cancelledAt !== undefined ? { cancelledAt: r.cancelledAt } : {}),
+    withheld: APPROVAL_WITHHELD,
+  }
 }
 
 /** The record as this reader sees it. */

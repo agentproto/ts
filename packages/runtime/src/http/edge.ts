@@ -60,6 +60,8 @@ function realOf(p: string): string {
     cur = up
   }
 }
+/** Whether two paths name the same folder (a trailing `/`, a link or a relative spelling does not change that). */
+export const sameFolder = (a: string, b: string): boolean => realOf(a) === realOf(b)
 /** Two folders are related when one is the other or holds the other: a parent that is served exposes what is in it. */
 function related(a: string, b: string): boolean {
   const x = realOf(a), y = realOf(b)

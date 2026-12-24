@@ -39,6 +39,7 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   const seen: Array<{ tool: string; inputs: unknown; app: string | undefined; refused: boolean }> = []
   const sessionEvents = createSessionEventBus()
   let registrar: RoutineRegistrar | undefined
+  const record = async (tool: string, inputs: unknown) => { seen.push({ tool, inputs, app: currentRunApp(), refused: isolatedAppRefusal(RULES) !== undefined }); return { ...(control.fail ? { isError: true } : {}), content: [{ type: "text", text: "SECRET-OF-APP" }] } }
   const guards = routineJobGuards(() => registrar, id => inner.get(id))
   const events: Array<Record<string, unknown>> = []
   sessionEvents.onAny(ev => { if (ev.type.startsWith("cron:")) events.push(ev as never) })
@@ -46,13 +47,13 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
     sessionEvents: guards.announceOn(sessionEvents), registry: createSessionsRegistry({ sessionEvents, persistPath: join(dir, "sessions.json") }),
     daemonMcpUrl: "http://127.0.0.1:1/mcp", workspace: dir, persist: false,
     resolveSandboxProvider: (async () => { throw new Error("none") }) as never, getAuthProfile: (() => undefined) as never,
-    dispatchTool: async (tool: string, inputs: unknown) => { seen.push({ tool, inputs, app: currentRunApp(), refused: isolatedAppRefusal(RULES) !== undefined }); return { ...(control.fail ? { isError: true } : {}), content: [{ type: "text", text: "SECRET-OF-APP" }] } },
+    dispatchTool: record,
     runForJob: guards.runForJob,
   } as never)
   const scheduler = withHiddenOutput(inner, guards.hidden)
   const file = routineFile(dir, "nightly")
   const src = (appId: string) => ({ appId, id: "nightly", file, appDir: dir, workflows: [] })
-  registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: async () => ({}), appRoutines: () => [src(RULES)], appRoutineEnabled: () => true })
+  registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: record, appRoutines: () => [src(RULES)], appRoutineEnabled: () => true })
   if (reconcile) await registrar.reconcile()
   const job = scheduler.list().find(j => j.label === `routine:${RULES}/nightly`)!
   return { scheduler, inner, events, registrar, job, seen, src, dir, file }
@@ -88,6 +89,22 @@ describe("a routine an app declares fires with no request, and acts for that app
       const forged = await scheduler.create({ label: job.label, schedule: "0 0 1 1 *", action: job.action, createdBy: { kind: "system" } })
       await scheduler.run(other.id); await scheduler.run(forged.id)
       expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
+    } finally { scheduler.shutdown() }
+  })
+  it("a trigger or a manual fire made from a page does not take the authority of the app", async () => {
+    const { scheduler, registrar, job, seen } = await rig()
+    try {
+      await runWithReach(page, () => registrar.trigger(`${RULES}/nightly`))
+      await runWithReach(page, () => scheduler.run(job.id))
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
+    } finally { scheduler.shutdown() }
+  })
+  it("a reconcile does not arm again a job the operator paused", async () => {
+    const { scheduler, registrar, job } = await rig()
+    try {
+      await scheduler.update(job.id, { active: false } as never)
+      await registrar.reconcile()
+      expect(scheduler.get(job.id)?.active).toBe(false)
     } finally { scheduler.shutdown() }
   })
   it("a routine of an app that is not isolated is left as it was (no run identity is added)", async () => {

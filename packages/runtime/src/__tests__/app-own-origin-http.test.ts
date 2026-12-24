@@ -20,7 +20,7 @@ import { labelOfApp, readIsolationSetting } from "../apps/isolated/settings.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { mintSessionToken, clearSessionCredentials } from "../sessions/credentials.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
-import { installIsolation, installRunApps } from "../apps/isolated/reach.js"
+import { installIsolation, installRoutines, installRunApps } from "../apps/isolated/reach.js"
 import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from "../http/edge.js"
 const isolatedInput = (reg: { getApp(id: string): unknown }, i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
@@ -54,6 +54,9 @@ afterEach(async () => {
 })
 
 let approvals: ApprovalsEngine | undefined
+let approvalsWebOrigins: string[] | undefined
+let fakeCron: Record<string, unknown> | undefined
+let fakeRegistrar: Record<string, unknown> | undefined
 let fakeRunner: Record<string, unknown> | undefined
 let dispatchOverride: ((tool: string, args: Record<string, unknown>) => Promise<unknown>) | undefined
 interface Answer { status: number; headers: Record<string, string | string[] | undefined>; body: string }
@@ -75,12 +78,16 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
     appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async () => ({ content: [] }), dispatchTool: async (tool, args) => (dispatchOverride ? dispatchOverride(tool, args) : { tool, args }) },
     ...(isolation ? { appIsolation: isolatedInput(appRegistry, isolation) } : {}),
     ...(approvals ? { approvals } : {}),
+    ...(approvalsWebOrigins ? { approvalsWebOrigins, token: "test-bearer" } : {}),
+    ...(fakeCron ? { cronScheduler: fakeCron as never } : {}),
+    ...(fakeRegistrar ? { routineRegistrar: fakeRegistrar as never } : {}),
     ...(fakeRunner ? { workflowRunner: fakeRunner as never } : {}),
   } satisfies RuntimeHttpServerOptions)
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
   const uninstallIso = installIsolation(isolation ? isolatedInput(appRegistry, isolation) : undefined)
   installRunApps(fakeRunner ? (runId: string) => (fakeRunner!.status as (r: string) => { appId?: string } | undefined)(runId)?.appId : undefined)
-  const uninstall = () => { uninstallIso(); installRunApps(undefined) }
+  const uninstallRoutines = installRoutines(fakeRegistrar ? { appOfRoutine: ref => (ref.startsWith(`${RULES}/`) ? RULES : undefined), appOfJob: id => (id === "job-rules" ? RULES : undefined), settled: () => true } : undefined)
+  const uninstall = () => { uninstallIso(); installRunApps(undefined); uninstallRoutines() }
   try {
     return await fn({
       port, usual: `127.0.0.1:${port}`, label, own: id => `http://${label(id)}`,
@@ -638,29 +645,142 @@ describe("POST /approvals that names an app is judged like approval_request", ()
   })
 })
 
-describe("the reads of /approvals follow the app a request names", () => {
-  it("the list, one request, its wait and its files leave out an isolated app's requests for a page, and keep them for a proven operator", async () => {
-    approvals = createApprovalsEngine({ homeDir: join(dir, "home"), sessionEvents: createSessionEventBus() })
+describe("a request of an isolated app keeps its place in /approvals and loses its content for a reader that cannot reach the app", () => {
+  const LISTED = "https://panel.example"
+  let engines = 0
+  const withApprovals = async (isolation: IsolationInput | undefined, fn: (rig: Rig, ids: { mine: string; other: string; none: string }) => Promise<void>): Promise<void> => {
+    approvals = createApprovalsEngine({ homeDir: join(dir, `approvals-${++engines}`), sessionEvents: createSessionEventBus() })
+    approvalsWebOrigins = [LISTED]
     try {
-      const mine = approvals.request({ kind: "k", title: "t", payload: { n: 1 }, appId: RULES } as never)
-      const other = approvals.request({ kind: "k", title: "t", payload: { n: 2 }, appId: OTHER } as never)
-      await withServer(isolated, async rig => {
+      const make = (extra: Record<string, unknown>) => approvals!.request({ kind: "k", title: "SECRET-TITLE", preview: { summary: "SECRET-PREVIEW" }, payload: { n: "SECRET-PAYLOAD" }, ...extra } as never, { operator: true }).id
+      const ids = { mine: make({ appId: RULES }), other: make({ appId: OTHER }), none: make({}) }
+      await withServer(isolation, rig => fn(rig, ids))
+    } finally { approvals!.dispose(); approvals = undefined; approvalsWebOrigins = undefined }
+  }
+  const KEPT = ["id", "appId", "status", "kind", "category", "requestedAt", "expiresAt", "consumedAt", "cancelledAt", "withheld"]
+  it("the list and the inbox keep the request, with a closed set of fields and a stable marker; the others are whole", async () => {
+    await withApprovals(isolated, async (rig, ids) => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      const list = await rig.call("/approvals", { headers: page })
+      expect(list.status, list.body).toBe(200)
+      const rows = JSON.parse(list.body).approvals as Array<Record<string, unknown>>
+      expect(rows.map(r => r.id).sort()).toEqual(Object.values(ids).sort())
+      const mine = rows.find(r => r.id === ids.mine)!
+      expect(Object.keys(mine).every(k => KEPT.includes(k)), JSON.stringify(Object.keys(mine))).toBe(true)
+      expect(mine.withheld).toBe("app_isolated")
+      expect(list.body.match(/SECRET-/g)?.length).toBe(4) // title and preview of the two requests that are not the app's, whole
+      expect(rows.find(r => r.id === ids.other)!.title).toBe("SECRET-TITLE")
+      const inbox = await rig.call("/approvals/inbox", { headers: page })
+      expect(inbox.status, inbox.body).toBe(200)
+      expect(inbox.body).toContain(ids.mine)
+      expect(inbox.body.match(/SECRET-TITLE|SECRET-PAYLOAD|SECRET-PREVIEW/g)?.length ?? 0).toBeGreaterThan(0)
+      expect(JSON.stringify((JSON.parse(inbox.body) as unknown))).not.toMatch(new RegExp(`${ids.mine}[^}]*SECRET`))
+    })
+  })
+  it("one request and its wait are withheld, its files are refused, and a filter on a withheld field cannot tell what it holds", async () => {
+    await withApprovals(isolated, async (rig, ids) => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      const one = await rig.call(`/approvals/${ids.mine}`, { headers: page })
+      expect(one.status).toBe(200)
+      expect(one.body).not.toMatch(/SECRET/)
+      expect(JSON.parse(one.body).withheld).toBe("app_isolated")
+      expect((await rig.call(`/approvals/${ids.mine}/wait?timeoutMs=1`, { headers: page })).body).not.toMatch(/SECRET/)
+      const files = await rig.call(`/approvals/${ids.mine}/attachments`, { headers: page })
+      expect(files.status).toBe(403)
+      expect(files.body).toMatch(/app_isolated/)
+      expect((await rig.call(`/approvals/${ids.other}`, { headers: page })).body).toMatch(/SECRET-TITLE/)
+      // `session` is a withheld field: the request is matched on what it keeps, so a guess and a miss answer alike.
+      const guess = JSON.parse((await rig.call("/approvals?session=sess-that-is-not-there", { headers: page })).body).approvals as Array<{ id: string }>
+      const miss = JSON.parse((await rig.call("/approvals?session=another-miss", { headers: page })).body).approvals as Array<{ id: string }>
+      expect(guess.map(r => r.id)).toEqual(miss.map(r => r.id))
+      expect(guess.map(r => r.id)).toContain(ids.mine)
+      expect(guess.map(r => r.id)).not.toContain(ids.other)
+    })
+  })
+  it("the ETag follows the answer as it is rendered, not the stored records", async () => {
+    await withApprovals(isolated, async rig => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      const a = await rig.call("/approvals", { headers: page })
+      const url = `http://127.0.0.1:${rig.port}/approvals`
+      const b = await rig.call("/approvals", { headers: operatorCredentialHeaders({ url, method: "GET", env: {} }) })
+      expect(a.headers.etag).toBeDefined()
+      expect(a.headers.etag).not.toEqual(b.headers.etag)
+    })
+  })
+  it("a proven operator, a proven session and the person who holds the web_click proof see the content", async () => {
+    await withApprovals(isolated, async (rig, ids) => {
+      const url = `http://127.0.0.1:${rig.port}/approvals/${ids.mine}`
+      const op = await rig.call(`/approvals/${ids.mine}`, { headers: operatorCredentialHeaders({ url, method: "GET", env: {} }) })
+      expect(op.body, "operator").toMatch(/SECRET-TITLE/)
+      const session = await rig.call(`/approvals/${ids.mine}`, { headers: { [SESSION_TOKEN_HEADER]: mintSessionToken("sess-a") } })
+      expect(session.body, "session").toMatch(/SECRET-TITLE/)
+      const person = await rig.call(`/approvals/${ids.mine}`, { headers: { origin: LISTED, authorization: "Bearer test-bearer" } })
+      expect(person.body, "person").toMatch(/SECRET-TITLE/)
+      // The origin alone, or the token alone, is not that proof.
+      expect((await rig.call(`/approvals/${ids.mine}`, { headers: { origin: LISTED } })).body).not.toMatch(/SECRET-TITLE/)
+      expect((await rig.call(`/approvals/${ids.mine}`, { headers: { origin: "https://other.example", authorization: "Bearer test-bearer" } })).body).not.toMatch(/SECRET-TITLE/)
+    })
+  })
+  it("a decision, a consume and a cancel answer with the same view", async () => {
+    await withApprovals(isolated, async (rig, ids) => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      for (const [path, body] of [[`/approvals/${ids.mine}/cancel`, "{}"], [`/approvals/${ids.mine}/consume`, JSON.stringify({ payload: { n: "SECRET-PAYLOAD" } })]] as const) {
+        const a = await rig.call(path, { method: "POST", body, headers: page })
+        expect(a.body, path).not.toMatch(/SECRET/)
+      }
+    })
+  })
+  it("with no app isolated every answer is what it was", async () => {
+    const answers: string[] = []
+    for (const iso of [undefined, { setting: readIsolationSetting({ isolated: [] }) }] as Array<IsolationInput | undefined>) {
+      await withApprovals(iso, async (rig, ids) => {
         const page = { origin: `http://127.0.0.1:${rig.port}` }
+        const norm = (t: string) => t.replace(/"[A-Za-z]*(?:At|ts)":"[^"]+"/g, "T").replace(/(?:appr|apr)[_-]?[0-9a-f-]{8,}|"(?:requestedAt|expiresAt|ts)":"[^"]+"|[0-9a-f]{16,}/g, "X")
         const list = await rig.call("/approvals", { headers: page })
-        expect(list.status, list.body).toBe(200)
-        const ids = (JSON.parse(list.body).approvals as Array<{ id: string }>).map(r => r.id)
-        expect(ids).toEqual([other.id])
-        for (const path of [`/approvals/${mine.id}`, `/approvals/${mine.id}/wait?timeoutMs=1`, `/approvals/${mine.id}/attachments`]) {
-          const a = await rig.call(path, { headers: page })
-          expect(a.status, path).toBe(403)
-          expect(a.body, path).toMatch(/app_isolated/)
-        }
-        expect((await rig.call(`/approvals/${other.id}`, { headers: page })).status).toBe(200)
-        const url = `http://127.0.0.1:${rig.port}/approvals`
-        const proof = operatorCredentialHeaders({ url, method: "GET", env: {} })
-        const op = await rig.call("/approvals", { headers: proof })
-        expect((JSON.parse(op.body).approvals as Array<{ id: string }>).map(r => r.id).sort()).toEqual([mine.id, other.id].sort())
+        const one = await rig.call(`/approvals/${ids.mine}`, { headers: page })
+        answers.push(norm(list.body) + norm(one.body))
+        expect(list.body).toMatch(/SECRET-TITLE/)
+        expect(one.body).not.toMatch(/withheld/)
       })
-    } finally { approvals!.dispose(); approvals = undefined }
+    }
+        expect(answers[1]).toEqual(answers[0])
+  })
+})
+
+describe("the routine and cron routes follow the app a routine or a job was made for", () => {
+  const effects: string[] = []
+  const withAutomation = async (fn: (rig: Rig) => Promise<void>): Promise<void> => {
+    effects.length = 0
+    const job = { id: "job-rules", schedule: "0 4 * * *", recurring: true, action: { kind: "tool", tool: "x", inputs: {} }, active: true, createdAt: "2026-01-01T00:00:00Z" }
+    fakeCron = {
+      list: () => [job], get: (id: string) => (id === "job-rules" ? job : undefined), runState: () => ({ running: false }), runs: () => ({ runs: [] }),
+      update: async (id: string) => { effects.push(`update ${id}`); return job }, delete: (id: string) => { effects.push(`delete ${id}`) },
+      run: async (id: string) => { effects.push(`run ${id}`); return { fired: true } }, shutdown() {},
+    }
+    fakeRegistrar = {
+      list: () => [], reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }), trigger: async () => ({ ok: true, summary: "x" }),
+      setAppRoutineEnabled: async (ref: string) => { effects.push(`enable ${ref}`); return { registered: [], skipped: [], removed: [], errors: [] } },
+      eventBindings: () => [], settled: () => true, appOfJob: () => undefined, actingApp: () => undefined,
+    }
+    try { await withServer(isolated, fn) } finally { fakeCron = undefined; fakeRegistrar = undefined }
+  }
+  it("a page cannot switch on the app's routine, nor change or delete its job; the other jobs and routines, and a proven operator, are served", async () => {
+    await withAutomation(async rig => {
+      const page = { origin: `http://127.0.0.1:${rig.port}` }
+      const enable = `/routine-defs/${enc(`${RULES}/nightly`)}/enabled`
+      for (const headers of [page, {}] as Array<Record<string, string>>) {
+        for (const a of [await rig.call(enable, { method: "POST", body: JSON.stringify({ enabled: true }), headers }), await rig.call("/cron/job-rules", { method: "PATCH", body: JSON.stringify({ active: true }), headers }), await rig.call("/cron/job-rules", { method: "DELETE", headers })]) {
+          expect(a.status, JSON.stringify(headers)).toBe(403)
+          if (headers.origin !== undefined) expect(a.body).toMatch(/app_isolated/)
+        }
+      }
+      expect(effects).toEqual([])
+      expect((await rig.call(`/routine-defs/${enc(`${OTHER}/nightly`)}/enabled`, { method: "POST", body: JSON.stringify({ enabled: true }), headers: page })).status).toBe(200)
+      const url = `http://127.0.0.1:${rig.port}/cron/job-rules`
+      const body = JSON.stringify({ active: true })
+      const op = await rig.call("/cron/job-rules", { method: "PATCH", body, headers: operatorCredentialHeaders({ url, method: "PATCH", body, env: {} }) })
+      expect(op.status, op.body).toBe(200)
+      expect(effects).toEqual([`enable ${OTHER}/nightly`, "update job-rules"])
+    })
   })
 })

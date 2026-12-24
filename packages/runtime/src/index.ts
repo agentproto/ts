@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -3804,7 +3804,7 @@ export async function createGateway(
     },
     onMissing: ids => alertRoutineReconcileMissing(events.emit.bind(events), opts.defaultBootAgent, ids),
   })
-  routineRegistrarBox.registrar = routineRegistrar
+  routineRegistrarBox.registrar = routineRegistrar; const restoreRoutines = installRoutines({ appOfRoutine: ref => routineRegistrar.list().find(r => r.id === ref)?.owner?.replace(/^app:/, ""), appOfJob: id => routineRegistrar.appOfJob(id), settled: () => routineRegistrar.settled() })
 
   // AIP-68 clerk hook - a daemon subscriber that runs ONE clerk pass
   // (steward/secretary) after a session's turn ends, debounced on the
@@ -3869,7 +3869,7 @@ export async function createGateway(
   const appRegistry = createAppRegistry({
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
-  }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); installIsolation(isolationInput)
+  }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
   appRegistryBox.registry = appRegistry; const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
@@ -4021,7 +4021,7 @@ export async function createGateway(
     getApprovalsEngine: () => approvalsEngine,
     ...(opts.appToolApprovalTimeoutMs !== undefined ? { appToolApprovalTimeoutMs: opts.appToolApprovalTimeoutMs } : {}),
     resolveModelRoleId,
-  }); installRunApps(runId => workflowRunner?.status(runId, { resolveOutputs: false })?.appId)
+  }); const restoreRunApps = installRunApps(runId => workflowRunner?.status(runId, { resolveOutputs: false })?.appId)
 
   // The review host's verdict-recovery config, read per recovery so a config
   // change applies without a restart. Shared with the decision-route
@@ -6914,7 +6914,7 @@ export async function createGateway(
       // persisting the store exists to prevent.
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
-      stopRoutineReconcile()
+      stopRoutineReconcile(); restoreRoutines(); restoreRunApps(); restoreIsolation()
       cronScheduler.shutdown()
       // Stop the app-backup interval tick before shutdown.
       stopAppBackupScheduler()

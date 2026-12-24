@@ -1,6 +1,6 @@
 /** The other paths to an app served on its own origin: exposed tools and resources, installs, tunnel paths, purge, screens, a setting that cannot be read. */
 import { mkdirSync } from "node:fs"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { IncomingMessage } from "node:http"
@@ -112,6 +112,16 @@ describe("2. a package that carries the id of an isolated app", () => {
       if (!ok.ok) expect(ok.error).not.toMatch(/app_isolated/)
       restore?.()
     }
+  })
+  it("a refused install builds nothing: the package's UI build command does not run before the refusal", async () => {
+    const appDir = join(dir, "pkg-build")
+    await mkdir(join(appDir, ".agentproto"), { recursive: true })
+    await writeFile(join(appDir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${ISO}"\nname: Pkg\nui:\n  path: dist/ui.html\n  build:\n    command: "node -e \\"require('fs').writeFileSync('built.txt','x')\\""\n---\n`)
+    isolate()
+    const r = await asRequest(evil, operator, () => install(appDir))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toMatch(/app_isolated/)
+    await expect(readFile(join(appDir, "built.txt"), "utf8")).rejects.toThrow()
   })
   it("an internal reinstall (a repair at boot) is let through only from the folder the app is installed from", async () => {
     const appDir = join(dir, "pkg-a"); const other = join(dir, "pkg-b")

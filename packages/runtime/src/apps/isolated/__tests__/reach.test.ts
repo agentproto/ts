@@ -1,4 +1,7 @@
 import type { IncomingMessage } from "node:http"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { isolationInputOf } from "../../../http/edge.js"
@@ -6,7 +9,7 @@ import { outsideProof, runWithProof } from "../../../operator-proof/context.js"
 import type { CallerProof } from "../../../operator-proof/caller.js"
 import { withRunApp } from "../../../orchestration/run-launchers-context.js"
 import { withReservedActCounting } from "../../../operator-proof/reserved-acts.js"
-import { APP_DOORS, appDoorRefusal, hideIsolatedRuns, installIsolation, isolatedAppRefusal, runWithReach } from "../reach.js"
+import { APP_DOORS, appDoorRefusal, earlyInstallRefusal, hideIsolatedRuns, installRefusal, installRoutines, installRunApps, installIsolation, isolatedAppRefusal, runWithReach } from "../reach.js"
 import { labelOfApp, readIsolationSetting } from "../settings.js"
 
 const RULES = "@acme/rules-desk"
@@ -163,8 +166,78 @@ describe("what outlives a request leaves its context, and the runs of an isolate
 describe("the event log of a run follows the run", () => {
   it("run_events is refused for a page, with the run of an isolated app, and open for a run of no app", () => {
     isolate()
+    const undo = installRunApps(id => (id === "run-1" ? RULES : undefined))
+    try {
     expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("run_events", { runId: "run-1" }))?.code).toBe("app_isolated")
     expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("run_events", { runId: "run-1" }))).toBeUndefined()
     expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("run_events", { runId: "other" }))).toBeUndefined()
+    } finally { undo() }
+  })
+})
+
+describe("the routines and jobs of an app are judged on the app they were made for", () => {
+  const lookup = (settled: boolean) => ({ appOfRoutine: (ref: string) => (ref === `${RULES}/nightly` ? RULES : undefined), appOfJob: (id: string) => (id === "job-1" ? RULES : undefined), settled: () => settled })
+  it("routine_set_enabled, cron_update and cron_delete: a page is refused for the app's routine and job, an operator with no Origin is not, other jobs are unchanged", () => {
+    isolate()
+    const undo = installRoutines(lookup(true))
+    try {
+      const calls: Array<[string, Record<string, unknown>]> = [["routine_set_enabled", { ref: `${RULES}/nightly`, enabled: true }], ["cron_update", { jobId: "job-1", active: true }], ["cron_delete", { jobId: "job-1" }]]
+      for (const [tool, args] of calls) {
+        expect(asRequest("http://evil.example", undefined, () => appDoorRefusal(tool, args))?.code, tool).toBe("app_isolated")
+        expect(asRequest(undefined, proofs.operator, () => appDoorRefusal(tool, args)), tool).toBeUndefined()
+      }
+      expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("cron_update", { jobId: "other-job" }))).toBeUndefined()
+      expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("routine_set_enabled", { ref: `${OTHER}/x` }))).toBeUndefined()
+    } finally { undo() }
+  })
+  it("until the registrar's first pass is done, a page is refused for any job or routine while an app is isolated", () => {
+    isolate()
+    const undo = installRoutines(lookup(false))
+    try {
+      expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("cron_update", { jobId: "unknown-job" }))?.code).toBe("app_isolated")
+      expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("cron_delete", { jobId: "unknown-job" }))).toBeUndefined()
+    } finally { undo() }
+  })
+})
+
+describe("the other doors named by the review", () => {
+  it("device_offer with apps: * names every isolated app; an unreadable setting closes it too", () => {
+    isolate()
+    expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("device_offer", { apps: "*" }))?.code).toBe("app_isolated")
+    expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("device_offer", { apps: "*" }))).toBeUndefined()
+    restore?.(); restore = installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated: "nope" }) }))
+    expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("device_offer", { apps: "*" }))?.code).toBe("app_isolated")
+  })
+  it("a step of a run that no app and no launcher owns still answers for the run, not for the request that started it", () => {
+    isolate()
+    expect(asRequest(undefined, proofs.operator, () => refused(RULES))).toBe(false)
+    expect(asRequest(undefined, proofs.operator, () => withRunApp(undefined, () => refused(RULES)))).toBe(true)
+    expect(asRequest(undefined, proofs.operator, () => withRunApp(RULES, () => refused(RULES)))).toBe(false)
+  })
+  it("a boot repair compares real paths: a trailing slash or a relative spelling of the installed folder is the same folder", () => {
+    isolate()
+    expect(installRefusal(RULES, "/apps/rules/", "/apps/rules")).toBeUndefined()
+    expect(installRefusal(RULES, "/apps/rules/../rules", "/apps/rules")).toBeUndefined()
+    expect(installRefusal(RULES, "/apps/other", "/apps/rules")).toMatch(/app_isolated/)
+  })
+  it("an install is judged on the id its manifest declares before anything is built", async () => {
+    isolate()
+    const dir = mkdtempSync(join(tmpdir(), "early-install-"))
+    try {
+      mkdirSync(join(dir, ".agentproto"))
+      writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${RULES}"\nui:\n  path: ui.html\n  build:\n    command: touch built\n---\n`)
+      expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toMatch(/app_isolated/)
+      expect(await asRequest(undefined, proofs.operator, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
+      writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: ${OTHER}\n---\n`)
+      expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it("what a stop puts back is only its own installation", () => {
+    const a = installIsolation(input([RULES]))
+    const b = installIsolation(input([OTHER]))
+    a()
+    expect(isolatedAppRefusal(OTHER, {}) === undefined).toBe(false)
+    b(); a()
+    expect(isolatedAppRefusal(OTHER) === undefined).toBe(true)
   })
 })

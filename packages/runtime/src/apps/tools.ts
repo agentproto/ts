@@ -143,7 +143,7 @@ import { builtinPanelCatalogEntries } from "./builtin-apps.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { createHash, randomBytes } from "node:crypto"
-import { ADAPTER_FIELD_DEPRECATION } from "../harness-alias.js"; import { installRefusal } from "./isolated/reach.js"
+import { ADAPTER_FIELD_DEPRECATION } from "../harness-alias.js"; import { earlyInstallRefusal, installRefusal } from "./isolated/reach.js"
 
 /** Most recent runs `app_list` ships per app (the rest is counted in
  *  `runCount`; `app_status` reads any run by id). */
@@ -1756,7 +1756,7 @@ export async function performInstall(
   // exactly the case a declared `ui.build` exists to recover from. Peek the
   // frontmatter first (no html read) and build BEFORE the real load, so a
   // missing-but-buildable bundle installs instead of failing.
-  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>
+  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir); if (early) return { ok: false, error: `app_install: ${early}` }
   try {
     uiPeek = await peekAppUi(dir)
   } catch (err) {

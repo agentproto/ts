@@ -17,14 +17,15 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { IncomingMessage } from "node:http"
-import { resolve as resolvePath } from "node:path"
+import { readFile } from "node:fs/promises"
+import { join as joinPath, resolve as resolvePath } from "node:path"
 
-import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
+import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
 import { appUiToolId } from "../ui-apps.js"
 import { expandAppDataPlanPath } from "../data-plan.js"
 import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
 import { alsoOutsideProof, currentCallerProof } from "../../operator-proof/context.js"
-import { currentRunApp, currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
+import { currentRunApp, inRunStep } from "../../orchestration/run-launchers-context.js"
 
 interface Reach {
   /** The browser `Origin` of the request, when it carried one. */
@@ -55,7 +56,8 @@ export const isIsolatedApp = (appId: string): boolean => isolatedTargetOf(instal
 export function installIsolation(input: IsolationInput | undefined): () => void {
   const before = installed
   installed = input
-  return () => { installed = before }
+  // Only what is still this installation is put back: a second gateway of the same process keeps its own.
+  return () => { if (installed === input) installed = before }
 }
 
 export const APP_ISOLATED_CODE = "app_isolated"
@@ -71,7 +73,7 @@ export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repa
   // A setting that could not be read closes every app to every caller, except the verbs that let the operator put it right.
   if ("invalid" in target) return opts.repair === true && storage.getStore()?.origin === undefined && currentCallerProof()?.kind === "operator" ? undefined : refusal()
   // A step of a run answers for the run, never for the request that started it.
-  const inStep = currentRunLaunchers() !== undefined || currentRunApp() !== undefined
+  const inStep = inRunStep()
   const run = currentRunApp()
   if (inStep) return run !== undefined && canonicalOf(input, run) === canonicalOf(input, appId) ? undefined : refusal()
   const reach = storage.getStore()
@@ -95,9 +97,23 @@ export function installRefusal(appId: string, dir: string, installedDir: string 
   if (target === undefined) return undefined
   const reach = storage.getStore()
   const ok = reach === undefined
-    ? installedDir !== undefined && installedDir === dir
+    ? installedDir !== undefined && sameFolder(installedDir, dir)
     : reach.origin === undefined && currentCallerProof()?.kind === "operator"
   return ok ? undefined : `${APP_ISOLATED_CODE}: this app is served on its own address; it is installed or updated by an operator, not from a page`
+}
+
+/** The `id` the manifest of `dir` declares, read from its frontmatter without loading anything (nothing is built or written to do it). */
+async function manifestIdOf(dir: string): Promise<string | undefined> {
+  try {
+    const text = await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+    return front === undefined ? undefined : /^id:[ \t]*["']?([^"'#\r\n]+?)["']?[ \t]*(?:#.*)?$/m.exec(front)?.[1]
+  } catch { return undefined }
+}
+/** The install refusal judged on the id the manifest declares, before the package's UI is built or anything else is done for it. */
+export async function earlyInstallRefusal(dir: string, installedDirOf: (id: string) => string | undefined): Promise<string | undefined> {
+  const id = await manifestIdOf(dir)
+  return id === undefined ? undefined : installRefusal(id, dir, installedDirOf(id))
 }
 
 /** Where a tool takes its app from, or why it needs none. Every tool that takes an app id is here (a test walks the real list). */
@@ -119,11 +135,21 @@ const fromPurge = (a: Record<string, unknown>): string[] => {
 }
 let runApp: ((runId: string) => string | undefined) | undefined
 /** How a workflow run names the app it belongs to; set once at boot by the daemon, which owns the runner. */
-export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): void { runApp = fn }
+export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): () => void { const before = runApp; runApp = fn; return () => { if (runApp === fn) runApp = before } }
 const fromWorkflowRun = (a: Record<string, unknown>): string[] => { const id = runApp?.(String(a.runId ?? "")); return id === undefined ? [] : [id] }
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
 const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
+interface RoutineLookup { appOfRoutine(ref: string): string | undefined; appOfJob(jobId: string): string | undefined; settled(): boolean }
+let routines: RoutineLookup | undefined
+/** How the daemon names the app a routine or a job was made for (the registrar's, never read from a name); returns a function that puts back what was there. */
+export function installRoutines(r: RoutineLookup | undefined): () => void { const before = routines; routines = r; return () => { if (routines === r) routines = before } }
+// Until the registrar's first pass has finished a job's app may not be known: every isolated app is then judged.
+const orEvery = (known: string | undefined): string[] => (routines?.settled() === false ? [...isolatedIdsOf(installed)] : known === undefined ? [] : [known])
+const fromRoutineRef = (a: Record<string, unknown>): string[] => orEvery(routines?.appOfRoutine(String(a.ref ?? "")))
+const fromJobId = (a: Record<string, unknown>): string[] => orEvery(routines?.appOfJob(String(a.jobId ?? "")))
+// "Every app": each isolated one, or the closed setting itself when it cannot be read.
+const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...isolatedIdsOf(installed)])
 const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
 const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
 
@@ -141,7 +167,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   app_state_get: { apps: appId }, app_state_list: { apps: appId }, app_state_append: { apps: appId },
   app_artifact_get: { apps: appId }, app_skill_get: { apps: appId },
   app_updates: { apps: appId }, approval_request: { apps: appId },
-  device_offer: { apps: a => (Array.isArray(a.apps) ? a.apps.flatMap(str) : []) },
+  device_offer: { apps: a => (a.apps === "*" ? everyIsolated() : Array.isArray(a.apps) ? a.apps.flatMap(str) : []) },
   app_tunnel: { apps: fromDir, always: true },
   run_events: { apps: fromWorkflowRun },
   review_status: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_cancel: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_export: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_pr: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" },
@@ -151,8 +177,8 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   workflow_status: { apps: fromWorkflowRun }, workflow_artifact_get: { apps: fromWorkflowRun }, workflow_publish: { apps: fromWorkflowRun },
   workflow_cancel: { apps: fromWorkflowRun }, workflow_retry: { apps: fromWorkflowRun }, workflow_escalation_resolve: { apps: fromWorkflowRun },
   workflow_list: { public: "lists runs; those of an app served on its own origin are left out for a caller that may not reach it (hideIsolatedRuns)" },
-  cron_create: { public: SCHEDULE }, cron_update: { public: SCHEDULE }, cron_delete: { public: SCHEDULE }, cron_get: { public: SCHEDULE }, cron_list: { public: SCHEDULE }, cron_run: { public: SCHEDULE }, cron_runs: { public: SCHEDULE },
-  routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { public: SCHEDULE }, routine_trigger: { public: SCHEDULE },
+  cron_create: { public: SCHEDULE }, cron_update: { apps: fromJobId }, cron_delete: { apps: fromJobId }, cron_get: { public: SCHEDULE }, cron_list: { public: SCHEDULE }, cron_run: { public: SCHEDULE }, cron_runs: { public: SCHEDULE },
+  routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { apps: fromRoutineRef }, routine_trigger: { public: SCHEDULE },
   app_install: { public: "installs from a source and names no installed app; reserved to the operator" },
   app_catalog: { public: READ }, app_list: { public: READ }, app_list_applied: { public: READ },
   app_session_events: { public: "reads a session of the daemon, not an app" },
