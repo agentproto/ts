@@ -239,7 +239,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         }
         let { title, preview } = input
         let kind = input.kind
-        let payload = input.payload
+        let payload: unknown = input.payload
         let expiresAt = input.expiresAt
         let reach = input.reach
         let approver: ApprovalApprover | undefined
