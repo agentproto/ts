@@ -243,6 +243,7 @@ import {
   computeContextPct,
   contextContinuityNextAction,
   contextContinuityStateForPct,
+  resolveColdWakeGuard,
   hasOtherContextInteraction,
   isContextContinuityHardStopped,
   shouldAskContextQuestion,
@@ -1469,6 +1470,9 @@ export function createSessionsRegistry(opts?: {
    *  When omitted, auto-continuation degrades to a hard-stop instead of
    *  spawning a replacement session. */
   resolveAgentAdapter?: AgentAdapterResolver
+  /** Clock (ms since epoch) the cold-wake guard measures idleness with.
+   *  Tests only; default `Date.now`. */
+  coldWakeNowMs?: () => number
   /** Harness capability lister — the "which installed harness has usable
    *  credentials" signal behind the `session:handoff-suggested` event.
    *  Omitted → nothing is suggested. */
@@ -1607,6 +1611,7 @@ export function createSessionsRegistry(opts?: {
       : undefined)
   const sessionEvents = opts?.sessionEvents
   const resolveAgentAdapter = opts?.resolveAgentAdapter
+  const coldWakeNowMs = opts?.coldWakeNowMs ?? Date.now
   const runWorktreeAutoReclaim = opts?.runWorktreeAutoReclaim
   const runSandboxCheckpointGc = opts?.runSandboxCheckpointGc
   const sessions = new Map<string, SessionRuntime>()
@@ -5324,9 +5329,10 @@ export function createSessionsRegistry(opts?: {
 
   async function performContextContinueFresh(
     rt: SessionRuntime,
-    opts?: { deferTranscriptClose?: boolean },
-  ): Promise<void> {
+    opts?: { deferTranscriptClose?: boolean; keepOnFailure?: boolean },
+  ): Promise<string | undefined> {
     if (!resolveAgentAdapter) {
+      if (opts?.keepOnFailure) return undefined
       appendLine(
         rt,
         "[context] continue-fresh requested but no adapter resolver is configured; hard-stopping instead",
@@ -5337,7 +5343,7 @@ export function createSessionsRegistry(opts?: {
         computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model) ?? 100,
         { deferTranscriptClose: opts?.deferTranscriptClose },
       )
-      return
+      return undefined
     }
     try {
       const result = await continueAgentSessionFresh(
@@ -5366,12 +5372,17 @@ export function createSessionsRegistry(opts?: {
       // notice before closing. The standalone callers (turn-boundary action,
       // structured-question answer) have no rescue notice, so they close here.
       if (!opts?.deferTranscriptClose) trackWrite(transcriptWriter.close(rt.desc.id))
+      return result.descriptor.id
     } catch (err) {
       appendLine(
         rt,
         `[context] continue-fresh failed: ${err instanceof Error ? err.message : String(err)}`,
         "stderr",
       )
+      // The cold-wake guard only chooses where a prompt runs: a refusal (the
+      // rapid-continuation cap included) leaves the session alive and the
+      // prompt on it, instead of ending it.
+      if (opts?.keepOnFailure) return undefined
       // A chain of rapid continuations is a loop, not a long task: stop THIS
       // link (hard stop, no further successor) and tell the parent, instead
       // of letting every hop replay the handoff.
@@ -5380,6 +5391,48 @@ export function createSessionsRegistry(opts?: {
         await performContextHardStop(rt, pct, { deferTranscriptClose: opts?.deferTranscriptClose })
         await notifyContinuationCap(rt, err)
       }
+      return undefined
+    }
+  }
+
+  /**
+   * Cold-wake guard (`contextContinuity.coldWakeGuard`). A prompt reaching an
+   * idle session whose context is large and whose provider prompt cache has
+   * gone cold would replay the whole history at full price: checkpoint and
+   * continue fresh instead, and return the continuation's id so the caller
+   * delivers the prompt there. Undefined = the prompt stays on `rt`.
+   */
+  async function maybeColdWakeContinue(
+    rt: SessionRuntime,
+    message: unknown,
+    source: string | undefined,
+  ): Promise<string | undefined> {
+    const guard = resolveColdWakeGuard(rt.desc.contextContinuity)
+    if (guard.mode !== "auto") return undefined
+    if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return undefined
+    if (rt.busy || holdsPrompts(rt) || rt.contextRescue) return undefined
+    if (typeof message !== "string" || isCompactPrompt(message)) return undefined
+    // The runtime's own prompts (compaction, resume, handoff) never wake a session.
+    if (source?.startsWith("runtime:") || source === HANDOFF_PROMPT_SOURCE) return undefined
+    const lastTurn = Date.parse(rt.desc.lastTurnEndedAt ?? rt.desc.lastActivityAt ?? "")
+    if (!Number.isFinite(lastTurn)) return undefined
+    if (coldWakeNowMs() - lastTurn <= guard.idleMinutes * 60_000) return undefined
+    const pct = contextPctNow(rt)
+    if (pct === null || !Number.isFinite(pct) || pct < guard.atPct) return undefined
+    // A reply to a parked question is an answer, not a wake-up.
+    if (matchStructuredQuestionAnswer(rt, message)) return undefined
+    appendLine(
+      rt,
+      `[context] cold wake: idle ${Math.round((coldWakeNowMs() - lastTurn) / 60_000)} min at ${pct}% context; continuing fresh before delivering the prompt`,
+      "stdout",
+    )
+    const held = performContextContinueFresh(rt, { keepOnFailure: true })
+    rt.contextRescue = held.then(() => undefined)
+    try {
+      return await held
+    } finally {
+      rt.contextRescue = undefined
+      if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
     }
   }
 
@@ -8777,6 +8830,13 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
+      if (rtPre) {
+        const continuedTo = await maybeColdWakeContinue(rtPre, message, opts?.source)
+        if (continuedTo) {
+          await registry.enqueuePrompt(continuedTo, message, { ...opts, queue: true, interrupt: false })
+          return
+        }
+      }
       const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
       const structuredAnswer = isChildPromptSource(opts?.source)
         ? undefined
@@ -8970,6 +9030,10 @@ export function createSessionsRegistry(opts?: {
       }
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
+      }
+      if (!envelope && typeof message === "string") {
+        const continuedTo = await maybeColdWakeContinue(rtPre, message, opts?.source)
+        if (continuedTo) return registry.enqueuePrompt(continuedTo, message, { ...opts, interrupt: false })
       }
       const rt = validateAgentTurn(id, "enqueuePrompt", { compaction: isCompactPrompt(message) })
       // Admission succeeded: record the key before any turn is launched, and

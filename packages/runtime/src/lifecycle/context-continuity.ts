@@ -30,6 +30,47 @@ import type { SessionDescriptor } from "../sessions/descriptor.js"
  */
 export type ContextContinuityMode = "manual" | "ask" | "auto"
 
+/**
+ * Cold-wake guard: a prompt that reaches an idle session whose provider
+ * prompt cache has gone cold and whose context is large would replay the
+ * whole history at full price. With `mode: "auto"` the daemon checkpoints
+ * the session and hands the prompt to a fresh continuation instead.
+ */
+export interface ContextContinuityColdWakeGuard {
+  /** `off` (default): a prompt runs on the session as it is. */
+  mode?: "off" | "auto"
+  /** Guard only when the context is at or above this percentage. Default 50. */
+  atPct?: number
+  /** Guard only when the session has been idle for more than this many
+   *  minutes (the cache is cold by then). Default 60. */
+  idleMinutes?: number
+}
+
+/** Fully-resolved {@link ContextContinuityColdWakeGuard}. */
+export interface ResolvedContextContinuityColdWakeGuard {
+  mode: "off" | "auto"
+  atPct: number
+  idleMinutes: number
+}
+
+export const COLD_WAKE_GUARD_DEFAULTS: ResolvedContextContinuityColdWakeGuard = {
+  mode: "off",
+  atPct: 50,
+  idleMinutes: 60,
+}
+
+/** The effective cold-wake guard of a policy, defaults filled in. */
+export function resolveColdWakeGuard(
+  policy: { coldWakeGuard?: ContextContinuityColdWakeGuard } | undefined,
+): ResolvedContextContinuityColdWakeGuard {
+  const g = policy?.coldWakeGuard
+  return {
+    mode: g?.mode ?? COLD_WAKE_GUARD_DEFAULTS.mode,
+    atPct: g?.atPct ?? COLD_WAKE_GUARD_DEFAULTS.atPct,
+    idleMinutes: g?.idleMinutes ?? COLD_WAKE_GUARD_DEFAULTS.idleMinutes,
+  }
+}
+
 export interface ContextContinuityThresholds {
   /** Percentage at which the UI first warns that context is filling. */
   warnAtPct: number
@@ -121,6 +162,8 @@ export interface ContextContinuityPolicy
    *  (`runtime:context-rescue`) never asks. Unchanged explicit handoffs
    *  (`session_checkpoint`, `session_continue_fresh`) still ask. */
   compactHandoffTurn?: boolean
+  /** See {@link ContextContinuityColdWakeGuard}. Unset = off. */
+  coldWakeGuard?: ContextContinuityColdWakeGuard
 }
 
 /**
@@ -143,6 +186,15 @@ export function layerContextSettings(
   for (const layer of layers) {
     if (!layer) continue
     const defined = Object.fromEntries(Object.entries(layer).filter(([, value]) => value !== undefined))
+    const guard = layer.coldWakeGuard
+    if (guard && out?.coldWakeGuard) {
+      // The guard's own fields are axes too: a layer that sets only `mode`
+      // keeps a lower layer's `atPct`.
+      defined.coldWakeGuard = {
+        ...out.coldWakeGuard,
+        ...Object.fromEntries(Object.entries(guard).filter(([, value]) => value !== undefined)),
+      }
+    }
     out = { ...out, ...defined }
   }
   return out
@@ -190,6 +242,8 @@ export interface ResolvedContextContinuityPolicy
   compactRequiresOperator?: boolean
   /** See {@link ContextContinuityPolicy.compactHandoffTurn}. */
   compactHandoffTurn?: boolean
+  /** See {@link ContextContinuityPolicy.coldWakeGuard}. */
+  coldWakeGuard?: ContextContinuityColdWakeGuard
 }
 
 export const CONTEXT_CONTINUITY_DEFAULTS: ResolvedContextContinuityPolicy = {
@@ -284,6 +338,19 @@ export function validateContextContinuityPolicy(
     }
   }
 
+  const guard = p.coldWakeGuard
+  if (guard) {
+    if (guard.mode !== undefined && guard.mode !== "off" && guard.mode !== "auto") {
+      return { ok: false, reason: `coldWakeGuard.mode must be "off" or "auto", got ${String(guard.mode)}` }
+    }
+    if (guard.atPct !== undefined && !(Number.isFinite(guard.atPct) && guard.atPct >= 0 && guard.atPct <= 100)) {
+      return { ok: false, reason: `coldWakeGuard.atPct must be a number between 0 and 100, got ${guard.atPct}` }
+    }
+    if (guard.idleMinutes !== undefined && !(Number.isFinite(guard.idleMinutes) && guard.idleMinutes >= 0)) {
+      return { ok: false, reason: `coldWakeGuard.idleMinutes must be a number >= 0, got ${guard.idleMinutes}` }
+    }
+  }
+
   const nums: Array<{ key: keyof ContextContinuityThresholds; value: number | undefined }> = [
     { key: "warnAtPct", value: p.warnAtPct },
     { key: "compactAtPct", value: p.compactAtPct },
@@ -352,6 +419,9 @@ function mergePolicyLayer(
       : {}),
     ...((override.compactHandoffTurn ?? base.compactHandoffTurn) !== undefined
       ? { compactHandoffTurn: (override.compactHandoffTurn ?? base.compactHandoffTurn)! }
+      : {}),
+    ...(override.coldWakeGuard || base.coldWakeGuard
+      ? { coldWakeGuard: { ...base.coldWakeGuard, ...override.coldWakeGuard } }
       : {}),
   }
 }

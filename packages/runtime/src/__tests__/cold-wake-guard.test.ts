@@ -1,0 +1,183 @@
+/**
+ * Cold-wake guard: a prompt reaching an idle, large-context session whose
+ * provider prompt cache has gone cold is delivered to a fresh continuation
+ * (checkpoint first) instead of replaying the history on the old session.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { CONTEXT_CONTINUITY_DEFAULTS, type ContextContinuityColdWakeGuard } from "../lifecycle/context-continuity.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
+
+interface Harness extends AgentSessionLike {
+  prompts: string[]
+}
+
+function harness(used: number, size = 100, gate?: Promise<void>): Harness {
+  const h: Harness = {
+    sessionId: "acp-cold",
+    prompts: [],
+    async *send(message): AsyncIterable<AgentStreamEvent> {
+      const text = (Array.isArray(message) ? message : [message])
+        .map(b => (typeof b === "string" ? b : ((b as { text?: string } | undefined)?.text ?? "")))
+        .join("")
+      h.prompts.push(text)
+      if (gate) await gate
+      yield { kind: "text-delta", text: "ok" }
+      yield { kind: "usage_update", size, used }
+      yield { kind: "turn-end" }
+    },
+    async cancel() {},
+    async close() {},
+  }
+  return h
+}
+
+const MIN = 60_000
+
+describe("cold-wake guard", () => {
+  let tmp: string
+  let reg: SessionsRegistry
+  let nowMs: number
+  let fresh: Harness[]
+  let freshUsed = 1
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "cold-wake-"))
+    fresh = []
+    freshUsed = 1
+    nowMs = Date.now()
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
+      startSession: async () => {
+        const f = harness(freshUsed)
+        fresh.push(f)
+        return f
+      },
+      commandPreview: "fake",
+    })
+    reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, resolveAgentAdapter, coldWakeNowMs: () => nowMs })
+  })
+  afterEach(async () => {
+    reg.shutdown()
+    await reg.settlePendingWrites()
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  })
+
+  const spawn = (h: Harness, guard?: ContextContinuityColdWakeGuard, extra?: Record<string, unknown>) =>
+    reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: tmp,
+      agentSession: h,
+      adapterSlug: "fake",
+      label: "worker",
+      // Manual mode: no percent ladder, no auto-compaction, only the guard acts.
+      contextContinuity: {
+        ...CONTEXT_CONTINUITY_DEFAULTS,
+        mode: "manual",
+        autoCompactAtTokens: 0,
+        ...(guard ? { coldWakeGuard: guard } : {}),
+      },
+      ...extra,
+    })
+
+  const AUTO = { mode: "auto", atPct: 50, idleMinutes: 60 } as const
+
+  it("off by default: a cold, full session keeps the prompt", async () => {
+    const h = harness(70)
+    const { id } = spawn(h)
+    await reg.sendPrompt(id, "first")
+    nowMs += 120 * MIN
+    await reg.sendPrompt(id, "second")
+    expect(h.prompts).toEqual(["first", "second"])
+    expect(fresh).toHaveLength(0)
+    expect(reg.get(id)?.status).toBe("running")
+  })
+
+  it("auto, 70% and idle 61 min: the prompt goes to the continuation, the source is retired", async () => {
+    const parent = spawn(harness(1))
+    const h = harness(70)
+    const { id } = spawn(h, AUTO, { parentSessionId: parent.id })
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.sendPrompt(id, "wake up")
+    await vi.waitFor(() => expect(fresh).toHaveLength(1), { timeout: 5_000 })
+    await vi.waitFor(() => expect(fresh[0]!.prompts.some(p => p === "wake up")).toBe(true), { timeout: 5_000 })
+    expect(h.prompts).toEqual(["first"])
+    const old = reg.get(id)
+    expect(old?.status).toBe("killed")
+    const next = reg.get(old!.continuedTo!)
+    expect(next).toMatchObject({ label: "worker", parentSessionId: parent.id })
+  })
+
+  it("auto, 70% and idle 59 min: the prompt stays on the session", async () => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 59 * MIN
+    await reg.sendPrompt(id, "second")
+    expect(h.prompts).toEqual(["first", "second"])
+    expect(fresh).toHaveLength(0)
+  })
+
+  it("auto, 40% and idle 61 min: the prompt stays on the session", async () => {
+    const h = harness(40)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.sendPrompt(id, "second")
+    expect(h.prompts).toEqual(["first", "second"])
+    expect(fresh).toHaveLength(0)
+  })
+
+  it("the rapid-continuation cap still applies: a fast chain stops being continued", async () => {
+    freshUsed = 70
+    const first = harness(70)
+    let { id } = spawn(first, AUTO)
+    await reg.sendPrompt(id, "first")
+    // Each wake continues the session; every link lives well under 15 minutes
+    // of real time, so the third continuation is refused.
+    for (let hop = 1; hop <= 2; hop++) {
+      nowMs += 61 * MIN
+      await reg.sendPrompt(id, `wake ${hop}`)
+      await vi.waitFor(() => expect(fresh).toHaveLength(hop), { timeout: 5_000 })
+      const next = reg.get(id)?.continuedTo
+      expect(next).toBeDefined()
+      id = next!
+      await vi.waitFor(() => expect(fresh[hop - 1]!.prompts.some(p => p === `wake ${hop}`)).toBe(true), { timeout: 5_000 })
+    }
+    nowMs += 61 * MIN
+    await reg.sendPrompt(id, "wake 3")
+    expect(fresh).toHaveLength(2)
+    expect(fresh[1]!.prompts).toContain("wake 3")
+    expect(reg.get(id)?.status).toBe("running")
+  })
+
+  it("a busy session is never continued by the guard", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => (release = r))
+    let hold = false
+    const h = harness(70)
+    const base = h.send.bind(h)
+    h.send = async function* (message) {
+      if (hold) await gate
+      yield* base(message)
+    }
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 120 * MIN
+    hold = true
+    const running = reg.sendPrompt(id, "second").catch(() => undefined)
+    await vi.waitFor(() => expect(h.prompts).toEqual(["first", "second"]), { timeout: 5_000 })
+    // The session is busy: a third prompt queues behind the turn, no continuation.
+    const res = await reg.enqueuePrompt(id, "third", { queue: true })
+    expect(res).toMatchObject({ queued: true })
+    expect(fresh).toHaveLength(0)
+    release()
+    await running
+    expect(reg.get(id)?.status).toBe("running")
+  })
+})
