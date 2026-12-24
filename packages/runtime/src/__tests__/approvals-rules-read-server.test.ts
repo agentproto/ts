@@ -2,10 +2,12 @@
  * `GET /approvals/rules` through the real daemon server, with the real sessions registry and held prompts, in a temporary home.
  * Every value is invented.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:http"
+import { createHumanProof } from "../approvals/rules/human-proof.js"
+import { sealRules } from "../approvals/rules/seal.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import type { AddressInfo } from "node:net"
@@ -55,9 +57,9 @@ const proofFor = (url: string): Record<string, string> => {
 }
 const PREVIEW = "/approvals/rules/preview?agent=drafter&target=app%3Acrm%2Fsend_mail"
 
-async function withServer(fn: (base: string, registry: SessionsRegistry) => Promise<void>, over: { bearer?: boolean; appLinkKeyPath?: string } = {}): Promise<void> {
+async function withServer(fn: (base: string, registry: SessionsRegistry) => Promise<void>, over: { bearer?: boolean; appLinkKeyPath?: string; engineDir?: string } = {}): Promise<void> {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
-  engine = createApprovalsEngine({ homeDir: join(home, "approvals"), sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
+  engine = createApprovalsEngine({ homeDir: over.engineDir ?? join(home, "approvals"), sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -149,5 +151,21 @@ describe("the rules routes through the daemon server", () => {
     } finally {
       resetAppLinkSigningKeyCacheForTests()
     }
+  })
+
+  it("reads the rules from the engine's own folder, not from the home's default one", async () => {
+    const engineDir = join(home, "engine-only-approvals")
+    mkdirSync(engineDir, { recursive: true })
+    await sealRules(engineDir, { defaults: { "*": "ask" }, agents: { sealedhere: { rules: { "app:crm/only_in_engine": "deny" } } } } as never, createHumanProof({ channel: WEB_CLICK_CHANNEL, actor: "owner", decidedAt: new Date().toISOString() }))
+    await withServer(async base => {
+      const res = await fetch(`${base}/approvals/rules`, { headers: { ...proofFor(`${base}/approvals/rules`), authorization: `Bearer ${BEARER}` } })
+      expect(res.status).toBe(200)
+      expect(JSON.stringify(await res.json())).toContain("app:crm/only_in_engine")
+    }, { bearer: true, engineDir })
+    // The same server over the default folder, where nothing is sealed, does not show it.
+    await withServer(async base => {
+      const res = await fetch(`${base}/approvals/rules`, { headers: { ...proofFor(`${base}/approvals/rules`), authorization: `Bearer ${BEARER}` } })
+      expect(JSON.stringify(await res.json())).not.toContain("app:crm/only_in_engine")
+    }, { bearer: true })
   })
 })

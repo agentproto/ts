@@ -136,7 +136,7 @@ export interface ApprovalsHttpAuth {
    *  resolved by the caller). `POST /approvals/:id/cancel` then refuses: a
    *  link is never the operator, so it can never cancel. */
   presentsLinkSession?: boolean
-  /** Where `GET /approvals/rules` and `/rules/preview` read the rules from. Absent ⇒ the daemon's own files. */
+  /** Where `GET /approvals/rules` and `/rules/preview` read the rules from. Absent ⇒ the configuration file and the engine's own folder. */
   rulesRead?: RulesReadSources
 }
 
@@ -468,7 +468,7 @@ async function handleApprovalsRoutes(
     return true
   }
 
-  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, auth.rulesRead)
+  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead)
   if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, engine, auth.inbox)
 
   if (path === "/approvals" && req.method === "GET") {

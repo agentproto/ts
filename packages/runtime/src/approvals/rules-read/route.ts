@@ -6,18 +6,18 @@ import { currentCallerProof } from "../../operator-proof/context.js"
 import { targetNotes } from "../../permissions/permissions-tools.js"
 import { APP_CALL_TOKEN_HEADER } from "../app-calls/tokens.js"
 import { readRulesSnapshot, type RulesSnapshot } from "../call-gate/rules-read.js"
-import { defaultApprovalsHomeDir } from "../store.js"
 import { operatorOfAgentName, previewForAgent, rulesView } from "../rules/view.js"
 
 export const RULES_PATH = "/approvals/rules"
 export const RULES_PREVIEW_PATH = "/approvals/rules/preview"
 
-/** Where the routes read the rules from; the daemon's own files unless a test gives its own. */
+/** Where the routes read the rules from, when a test gives its own. */
 export interface RulesReadSources {
   snapshot(): Promise<RulesSnapshot>
 }
 
-const defaultSources: RulesReadSources = { snapshot: () => readRulesSnapshot(CONFIG_FILE_PATH(), defaultApprovalsHomeDir()) }
+/** The rules as the engine and `permissions_explain` read them: the configuration file, and the seal in the engine's own folder (a gateway that does not persist has a throwaway one, never the user's). */
+const sourcesOf = (stateDir: string): RulesReadSources => ({ snapshot: () => readRulesSnapshot(CONFIG_FILE_PATH(), stateDir) })
 
 /** The longest `toolInput` the preview takes, as JSON text. */
 const TOOL_INPUT_MAX = 4_000
@@ -34,7 +34,8 @@ const refuse = (res: ServerResponse, status: number, error: string, message: str
  * tool says: the caller must PROVE it. A session, an app call token, a paired device, a claimed or anonymous call is
  * refused, and so is a link (upstream, in link mode). Nothing here writes.
  */
-export async function handleRulesRead(req: IncomingMessage, res: ServerResponse, path: string, sources: RulesReadSources = defaultSources): Promise<true> {
+export async function handleRulesRead(req: IncomingMessage, res: ServerResponse, path: string, stateDir: string, override?: RulesReadSources): Promise<true> {
+  const sources = override ?? sourcesOf(stateDir)
   if (req.method !== "GET") return refuse(res, 405, "method_not_allowed", "the rules are read with GET")
   if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return refuse(res, 403, "forbidden_app_caller", "an app call is not the operator: the rules are not served to it")
   if (currentCallerProof()?.kind !== "operator") return refuse(res, 403, "operator_proof_required", "the rules are read with the operator's proof")
