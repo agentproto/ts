@@ -168,4 +168,18 @@ describe("walkAgentCards", () => {
     const walk = await walkAgentCards({ workspace: ws })
     expect(walk.conflicts[0]?.cards.map(c => c.path)).toEqual([first, second])
   })
+
+  it("lets an app card win over an empty workspace folder of the same name", async () => {
+    const ws = tmp()
+    mkdirSync(join(ws, ".agents", "coach"), { recursive: true })
+    const appPath = writeCard(tmp(), "coach", "coach")
+    const walk = await walkAgentCards({
+      workspace: ws,
+      apps: [{ appId: "notes", agents: [{ id: "coach", path: appPath }] }],
+    })
+    expect(walk.cards.map(c => [c.agentId, c.origin])).toEqual([
+      ["coach", { kind: "app", appId: "notes" }],
+    ])
+    expect(walk.shadowed).toEqual([])
+  })
 })

@@ -157,9 +157,11 @@ export async function walkAgentCards(opts: {
     workspaceCards.set(card.agentId, card)
     order.push(card)
   }
-  // A workspace card that fails to load still holds its folder name for this
-  // walk, so an app card with that id cannot win and flap with the parse state.
-  const reserved = new Set(unreadable.map(entry => entry.listedId))
+  // A workspace card that exists but fails to load still holds its folder name for this
+  // walk, so an app card with that id cannot win and flap with the parse state. A `missing` card (no AGENT.md) means the agent is gone and reserves nothing.
+  const reserved = new Set(
+    unreadable.filter(entry => entry.state === "unreadable").map(entry => entry.listedId),
+  )
 
   const appCards = new Map<string, WalkedAgentCard[]>()
   for (const app of opts.apps ?? []) {
