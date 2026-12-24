@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { readInbox } from "@agentproto/approval-ui/read"
-import { decidedByText, entriesOf, esc, problemText, renderEntry, renderList, titleOf, whereOf } from "../approvals/ui/render.js"
+import { unreadableText, decidedByText, entriesOf, esc, problemText, renderEntry, renderList, titleOf, whereOf } from "../approvals/ui/render.js"
 
 const withheldBody = {
   items: [{
@@ -61,5 +61,7 @@ describe("the approvals panel render", () => {
     expect(problemText("forbidden")).toMatch(/localhost/)
     expect(problemText("error", 500)).toMatch(/HTTP 500/)
     expect(renderList([], "pending")).toContain("Nothing is waiting.")
+    expect(unreadableText(1)).toBe("1 entry could not be read and is not shown.")
+    expect(unreadableText(3)).toBe("3 entries could not be read and are not shown.")
   })
 })

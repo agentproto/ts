@@ -121,4 +121,24 @@ describe("the approvals panel's readings", () => {
     s.finish("waiting", w2.token, false, { ...ok(["a1"]), at: "10:10:00" })
     expect(s.view("history").updatedAt).toBe("10:05:00")
   })
+  it("entries the daemon listed but this page could not read are counted, and the list is then never empty", () => {
+    const s = createStore()
+    const a = s.start("waiting", false)!
+    s.finish("waiting", a.token, false, { ...ok([]), unreadable: 2 })
+    expect(s.view("pending")).toMatchObject({ rows: [], empty: false, unreadable: 2 })
+    const b = s.start("waiting", false)!
+    s.finish("waiting", b.token, false, ok([]))
+    expect(s.view("pending")).toMatchObject({ empty: true, unreadable: 0 })
+  })
+  it("the count of unreadable entries adds up over the pages and starts again on a refresh", () => {
+    const s = createStore()
+    const a = s.start("history", false)!
+    s.finish("history", a.token, false, { ...ok(["h1"], "c1"), unreadable: 1 })
+    const m = s.start("history", true)!
+    s.finish("history", m.token, true, { ...ok(["h2"]), unreadable: 2 })
+    expect(s.view("history").unreadable).toBe(3)
+    const r = s.start("history", false)!
+    s.finish("history", r.token, false, ok(["h1"]))
+    expect(s.view("history").unreadable).toBe(0)
+  })
 })

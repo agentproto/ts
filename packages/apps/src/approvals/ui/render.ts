@@ -95,6 +95,9 @@ export function problemText(kind: "too-old" | "forbidden" | "error" | "unreadabl
 }
 
 /** Said when the daemon has more entries than were read: the list is never given as complete. */
+/** Said when entries were listed that this page could not read: the list is then never given as empty or complete. */
+export const unreadableText = (n: number): string => `${n} ${n === 1 ? "entry" : "entries"} could not be read and ${n === 1 ? "is" : "are"} not shown.`
+
 export const MORE_NOTE = "More entries remain than were read. Load more to see the rest."
 
 export const HISTORY_NOTE = "Decided requests, newest opened first. The order is the opening date, not the date of the decision. Held prompts and questions keep no history."

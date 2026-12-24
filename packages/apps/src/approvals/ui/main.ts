@@ -1,7 +1,7 @@
 import "./style.css"
 import { poll } from "@agentproto/app-client/poll"
 import { inboxUnavailable, readInbox } from "@agentproto/approval-ui/read"
-import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, type Tab } from "./render.js"
+import { emptyText, HISTORY_NOTE, MORE_NOTE, problemText, renderEntry, unreadableText, type Tab } from "./render.js"
 import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 
 const INBOX = "/approvals/inbox"
@@ -30,6 +30,7 @@ function boot(): void {
     if (v.rows.length > 0) parts.push(v.rows.map(e => renderEntry(e, tab)).join(""))
     else if (v.empty) parts.push(`<div class="empty">${emptyText(tab)}</div>`)
     else if (v.more) parts.push(`<div class="empty">${MORE_NOTE}</div>`)
+    if (v.unreadable > 0) parts.push(`<div class="empty">${unreadableText(v.unreadable)}</div>`)
     listEl.innerHTML = parts.join("")
     const problemEl = listEl.querySelector("[data-problem]")
     if (problemEl && v.problem !== undefined) problemEl.textContent = v.problem
@@ -48,21 +49,23 @@ function boot(): void {
       if (!res.ok) return { ok: false, problem: problemText(inboxUnavailable(res.status), res.status) }
       const page = readInbox(await res.json())
       if (page.malformed) return { ok: false, problem: problemText("unreadable") }
-      return { ok: true, items: page.items, ...(page.nextCursor !== undefined ? { next: page.nextCursor } : {}) }
+      return { ok: true, items: page.items, ...(page.nextCursor !== undefined ? { next: page.nextCursor } : {}), ...(page.unreadable !== undefined ? { unreadable: page.unreadable } : {}) }
     } catch {
       return { ok: false, problem: problemText("error") }
     }
   }
 
-  async function load(source: Source, more = false): Promise<void> {
+  /** Reads one page. True when it was read (or nothing needed reading); false when the reading failed. Never rejects. */
+  async function load(source: Source, more = false): Promise<boolean> {
     const began = store.start(source, more)
-    if (!began) return
+    if (!began) return true
     paint()
     const base = source === "history" ? "?decided=true&limit=50" : "?limit=200"
     const read1 = await read(`${base}${began.cursor ? `&cursor=${encodeURIComponent(began.cursor)}` : ""}`)
     const outcome: Outcome = read1.ok ? { ...read1, at: new Date().toLocaleTimeString() } : read1
-    if (!store.finish(source, began.token, more, outcome)) return
+    if (!store.finish(source, began.token, more, outcome)) return true
     paint()
+    return outcome.ok
   }
 
   for (const t of TABS) {
@@ -79,7 +82,11 @@ function boot(): void {
   paint()
   void load("waiting")
   // What waits changes while the panel is open; the history only on a refresh. Nothing is polled while the panel is hidden.
-  poll(() => (store.mayAutoRefresh("waiting") ? load("waiting") : undefined), { intervalMs: 5000, backoff: true })
+  // A failed reading makes the callback fail, so `poll`'s backoff slows the next one down (the clicks above ignore the result and never reject).
+  poll(async () => {
+    if (!store.mayAutoRefresh("waiting")) return
+    if (!(await load("waiting"))) throw new Error("the approvals list could not be read")
+  }, { intervalMs: 5000, backoff: true })
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot)

@@ -21,6 +21,8 @@ interface SourceState {
   moreProblem?: string
   loaded: boolean
   loading: boolean
+  /** Entries the daemon listed that this page could not read (they are not in `items`). */
+  unreadable: number
   /** When the rows were last read, as the page wrote it. */
   updatedAt?: string
   /** More than the first page has been read: a timed refresh would drop those pages, so it waits for the person to refresh. */
@@ -28,10 +30,12 @@ interface SourceState {
   seq: number
 }
 
-export type Outcome = { ok: true; items: InboxEntry[]; next?: string; at?: string } | { ok: false; problem: string }
+export type Outcome = { ok: true; items: InboxEntry[]; next?: string; at?: string; unreadable?: number } | { ok: false; problem: string }
 
 export interface View {
   rows: InboxEntry[]
+  /** Entries that could not be read and are not in `rows`: said on screen, and the list is then never called empty. */
+  unreadable: number
   /** Said instead of rows, and only when the whole list was read and nothing is in it. Never set while a page remains or a reading failed. */
   empty: boolean
   /** More remains on the daemon than was read: say so, and offer the next page. */
@@ -49,8 +53,8 @@ export interface View {
 
 export function createStore() {
   const sources: Record<Source, SourceState> = {
-    waiting: { items: [], loaded: false, loading: false, paged: false, seq: 0 },
-    history: { items: [], loaded: false, loading: false, paged: false, seq: 0 },
+    waiting: { items: [], loaded: false, loading: false, paged: false, unreadable: 0, seq: 0 },
+    history: { items: [], loaded: false, loading: false, paged: false, unreadable: 0, seq: 0 },
   }
   return {
     /**
@@ -71,6 +75,7 @@ export function createStore() {
       s.loading = false
       if (outcome.ok) {
         s.items = more ? [...s.items, ...outcome.items] : outcome.items
+        s.unreadable = (more ? s.unreadable : 0) + (outcome.unreadable ?? 0)
         if (outcome.next !== undefined) s.next = outcome.next
         else delete s.next
         delete s.problem
@@ -96,7 +101,8 @@ export function createStore() {
       const failed = s.problem !== undefined
       return {
         rows,
-        empty: s.loaded && !failed && s.next === undefined && rows.length === 0,
+        empty: s.loaded && !failed && s.next === undefined && s.unreadable === 0 && rows.length === 0,
+        unreadable: s.unreadable,
         more: s.next !== undefined,
         moreDisabled: s.loading,
         ...(s.problem !== undefined ? { problem: s.problem } : {}),

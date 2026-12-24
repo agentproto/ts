@@ -968,7 +968,13 @@ describe("an app recorded under the id of the approvals panel before it existed"
     const file = readFileSync(persistPath, "utf8")
     expect(file).toContain(PANEL_ID)
     expect(file).toContain("@acme/third-desk")
-    expect(createAppRegistry({ persistPath, persist: false }).getApp(PANEL_ID)).toBeUndefined()
+    // Reopened for real, from the file: the record set aside is still not loaded, and the file still holds it.
+    console.warn = () => {}
+    let again: ReturnType<typeof createAppRegistry>
+    try { again = createAppRegistry({ persistPath }) } finally { console.warn = warn }
+    expect(again.getApp(PANEL_ID)).toBeUndefined()
+    expect(again.listApps().map(a => a.appId).sort()).toEqual([OTHER, "@acme/third-desk"].sort())
+    expect((JSON.parse(file) as { apps: Array<{ appId: string }> }).apps.map(a => a.appId)).toContain(PANEL_ID)
     appRegistryOverride = reopened
     const dispatched: string[] = []
     dispatchOverride = async (tool, args) => { dispatched.push(`${tool} ${String(args.appId)}`); return { ran: tool } }
@@ -980,13 +986,14 @@ describe("an app recorded under the id of the approvals panel before it existed"
         expect(page.status, page.body).toBe(200)
         expect(page.body).toContain("<title>agentproto approvals</title>")
         expect(page.body).not.toContain("OLD-APP-PAGE")
-        // A well-formed call of a tool the old app declared: proven to reach an installed app on its own host...
-        const call = (id: string, host: string) => rig.call(`/apps/${encodeURIComponent(id)}/tool-call`, { method: "POST", host, body: JSON.stringify({ tool: "app_data_read", args: { appId: id, path: "x" } }), headers: { origin: `http://${host}` } })
-        await call(OTHER, rig.label(OTHER))
+        // A well-formed call of a tool the old app declared. The witness is an app that is installed and not served on its own origin:
+        // it is called on the usual host (its own `<label>.localhost` host is no host of the daemon, since it is not isolated).
+        const body = (id: string) => JSON.stringify({ tool: "app_data_read", args: { appId: id, path: "x" } })
+        await rig.call(`/apps/${encodeURIComponent(OTHER)}/tool-call`, { method: "POST", body: body(OTHER) })
         expect(dispatched, "the same call reaches an installed app").toEqual([`app_data_read ${OTHER}`])
-        // ...and never reaches the one that was set aside, whatever the status says.
-        const a = await call(PANEL_ID, rig.label(PANEL_ID))
-        const b = await call(PANEL_ID, `127.0.0.1:${rig.port}`)
+        // ...and never reaches the one that was set aside, on its own host or on the usual one, whatever the status says.
+        const a = await rig.call(`/apps/${enc2}/tool-call`, { method: "POST", host: rig.label(PANEL_ID), body: body(PANEL_ID), headers: { origin: rig.own(PANEL_ID) } })
+        const b = await rig.call(`/apps/${enc2}/tool-call`, { method: "POST", body: body(PANEL_ID) })
         for (const r of [a, b]) {
           expect(r.body).not.toMatch(/"ran":"app_data_read"/)
           if (r.status === 200) expect(r.body).toMatch(/isError|error/)
