@@ -51,8 +51,14 @@ export function toolListsAdmit(name: string, lists: ToolLists): boolean {
  * registered after it, so a tool registered earlier (the authoring and doctype tools, `self_inspect`) is dropped here.
  */
 function pruneRegistered(server: McpServer, lists: ToolLists): void {
-  const registered = (server as unknown as { _registeredTools?: Record<string, { remove?: () => void }> })._registeredTools
-  for (const [name, tool] of Object.entries(registered ?? {})) if (!toolListsAdmit(name, lists)) tool.remove?.()
+  // `_registeredTools` is undeclared on the SDK's public type (tool-surface.ts reads it the same way): say so loudly if it moves.
+  const registered: Record<string, { remove?: () => void }> | undefined = Reflect.get(server, "_registeredTools")
+  if (typeof registered !== "object" || registered === null) throw new Error("MCP SDK internals changed: no _registeredTools map")
+  for (const [name, tool] of Object.entries(registered)) {
+    if (toolListsAdmit(name, lists)) continue
+    if (typeof tool.remove !== "function") throw new Error(`MCP SDK internals changed: registered tool "${name}" has no remove()`)
+    tool.remove()
+  }
 }
 
 export function withToolSubset(

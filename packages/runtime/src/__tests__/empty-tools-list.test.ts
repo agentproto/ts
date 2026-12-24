@@ -22,6 +22,7 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { SessionsRegistryAgentHost, agentStepMcpServers } from "../sessions/registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
+import { withToolExclusion, withToolSubset } from "../tools/tool-subset.js"
 import { effectiveToolLists } from "../tools/session-restrictions/restrictions.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 
@@ -223,8 +224,24 @@ describe("an AGENT.md manifest read at launch", () => {
     expect(out.ok && out.defaults.warnings.join("\n")).not.toMatch(/daemon tool/)
   })
 
+  it("a `tools:` key with no value is refused by the loader, so it never reads as no list", async () => {
+    const out = await manifest("tools:\n")
+    expect(out.ok).toBe(false)
+  })
+
   it("a list of names is carried as before", async () => {
     const out = await manifest("tools:\n  - file_read\n")
     expect(out.ok && out.defaults.tools).toEqual(["file_read"])
+  })
+})
+
+describe("removing tools already registered", () => {
+  it("fails loudly when the SDK no longer exposes its registered-tools map, or a tool cannot be removed", () => {
+    expect(() => withToolSubset({} as never, new Set(["a"]), { prune: true })).toThrow(/no _registeredTools map/)
+    const noRemove = { _registeredTools: { b: {} } } as never
+    expect(() => withToolSubset(noRemove, new Set(["a"]), { prune: true })).toThrow(/"b" has no remove/)
+    expect(() => withToolExclusion(noRemove, new Set(["b"]), { prune: true })).toThrow(/"b" has no remove/)
+    // an admitted tool is never touched, so nothing needs `remove`
+    expect(() => withToolSubset(noRemove, new Set(["b"]), { prune: true })).not.toThrow()
   })
 })

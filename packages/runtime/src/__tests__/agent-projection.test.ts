@@ -327,13 +327,26 @@ describe("prefixPrompt", () => {
         expect((await withToolsDeclared({ path: write("none.md", "") })).toolsDeclared).toBe(false)
         expect((await withToolsDeclared({ path: write("empty.md", "tools: []\n") })).toolsDeclared).toBe(true)
         expect((await withToolsDeclared({ path: write("some.md", "tools:\n  - file_read\n") })).toolsDeclared).toBe(true)
-        expect((await withToolsDeclared({ path: join(dir, "missing.md") })).toolsDeclared).toBe(false)
+        // the key counts whatever its value (the loader itself refuses a null list, see the launch tests)
+        expect((await withToolsDeclared({ path: write("null.md", "tools:\n") })).toolsDeclared).toBe(true)
+        // a file that cannot be read fails closed, and says so
+        const missing = await withToolsDeclared({ path: join(dir, "missing.md") })
+        expect(missing).toMatchObject({ toolsDeclared: true, toolsUnverified: true })
+        const failed = projectAgentToSpawn({ ...input(scout({ tools: [] })), ...missing }, { agentManifestOption: "agent" })
+        expect(failed.tools).toEqual([])
+        expect(joined(failed.warnings)).toMatch(/could not be read to tell whether it declares `tools`/)
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
       const p = projectAgentToSpawn({ ...input(scout({ tools: [] })), toolsDeclared: false }, { agentManifestOption: "agent" })
       expect(p.tools).toBeUndefined()
       expect(joined(p.warnings)).not.toMatch(/daemon tool/)
+    })
+
+    it("a list that names only another server leaves the default gateway (no list sent)", () => {
+      const p = project([{ kind: "mcp", server: "github" }])
+      expect(p.tools).toBeUndefined()
+      expect(joined(p.warnings)).not.toMatch(/admits no daemon tool/)
     })
 
     it("a skill-only list stays neutral (not an empty allowlist)", () => {

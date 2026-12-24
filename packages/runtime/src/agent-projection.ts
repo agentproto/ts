@@ -71,17 +71,20 @@ export interface AgentProjectionInput {
   body: string
   /** The agent's model AFTER role resolution (`resolveAgentModelRef`). */
   model?: string
-  /** Whether the manifest file itself has a `tools` list: a loaded handle reads an absent one as `[]`, which is not
-   *  the same as declaring none. Unset: a non-empty handle list counts as declared, an empty one does not. */
+  /** Whether the manifest file itself has a `tools` key (whatever its value): a loaded handle reads an absent one as
+   *  `[]`, which is not the same as declaring none. Unset: a non-empty handle list counts as declared, an empty one does not. */
   toolsDeclared?: boolean
+  /** The file could not be read to tell: `toolsDeclared` is then `true` (fail closed) and the projection says so. */
+  toolsUnverified?: boolean
 }
 
-/** `loaded` with `toolsDeclared` read from the manifest's own frontmatter; unreadable reads as not declared (unchanged behaviour). */
-export async function withToolsDeclared<T extends { path: string }>(loaded: T): Promise<T & { toolsDeclared: boolean }> {
+/** `loaded` with `toolsDeclared` read from the manifest's own frontmatter: any `tools` key counts. A file that cannot be
+ *  read counts as declared (an empty handle list then gives no daemon tool), never as "no list", and is reported. */
+export async function withToolsDeclared<T extends { path: string }>(loaded: T): Promise<T & { toolsDeclared: boolean; toolsUnverified?: true }> {
   try {
-    return { ...loaded, toolsDeclared: Array.isArray((matter(await readFile(loaded.path, "utf8")).data as { tools?: unknown }).tools) }
+    return { ...loaded, toolsDeclared: Object.hasOwn(matter(await readFile(loaded.path, "utf8")).data as object, "tools") }
   } catch {
-    return { ...loaded, toolsDeclared: false }
+    return { ...loaded, toolsDeclared: true, toolsUnverified: true }
   }
 }
 
@@ -279,11 +282,12 @@ export function projectAgentToSpawn(
     ...(gatewayAllow !== undefined ? { tools: gatewayAllow } : {}),
     ...(Object.keys(tools.servers).length > 0 ? { servers: tools.servers } : {}),
   }
+  const unverified = agent.toolsUnverified === true ? [`agent "${id}": the manifest file could not be read to tell whether it declares \`tools\`; it is treated as declaring them.`] : []
   const noDaemonTool =
     gatewayAllow?.length === 0
       ? [`agent "${id}": the manifest admits no daemon tool${tools.cited.length > 0 ? ` (listed: ${tools.cited.join(", ")}, all denied)` : ""}: the session gets none.`]
       : []
-  const unappliedFilters = [...unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true), ...noDaemonTool]
+  const unappliedFilters = [...unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true), ...unverified, ...noDaemonTool]
 
   if (caps.agentManifestOption) {
     return { ...base, options: { [caps.agentManifestOption]: agent.path }, ...toolsField, warnings: unappliedFilters }
