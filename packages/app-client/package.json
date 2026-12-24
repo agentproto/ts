@@ -49,6 +49,11 @@
       "import": "./dist/page-all.mjs",
       "default": "./dist/page-all.mjs"
     },
+    "./poll": {
+      "types": "./dist/poll.d.ts",
+      "import": "./dist/poll.mjs",
+      "default": "./dist/poll.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
