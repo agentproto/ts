@@ -386,6 +386,16 @@ describe("coldWakeGuard settings", () => {
     expect(resolved.coldWakeGuard).toEqual({ mode: "auto", atPct: 70, idleMinutes: 30 })
   })
 
+  it("resolve keeps a lower layer's guard field when a higher layer sets it to undefined", () => {
+    const resolved = resolveContextContinuityPolicy(
+      { coldWakeGuard: { mode: "auto", atPct: 70 } },
+      undefined,
+      undefined,
+      { coldWakeGuard: { mode: undefined, atPct: undefined, idleMinutes: 10 } },
+    )
+    expect(resolved.coldWakeGuard).toEqual({ mode: "auto", atPct: 70, idleMinutes: 10 })
+  })
+
   it("layerContextSettings keeps a lower layer's guard keys when a higher layer sets only mode", () => {
     const layered = layerContextSettings(
       { coldWakeGuard: { atPct: 80, idleMinutes: 45 } },

@@ -218,10 +218,16 @@ describe("cold-wake guard", () => {
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
     let settled = false
-    const sent = reg.sendPrompt(id, "wake up").then(() => {
+    const sent = reg.sendPrompt(id, "wake up", { system: "preamble" }).then(() => {
       settled = true
     })
     await vi.waitFor(() => expect(fresh).toHaveLength(1), { timeout: 5_000 })
+    const next = reg.get(id)!.continuedTo!
+    // The redirected prompt keeps its `system` slice.
+    await vi.waitFor(
+      () => expect(reg.get(next)?.promptQueue?.find(p => p.message === "wake up")?.system).toBe("preamble"),
+      { timeout: 5_000 },
+    )
     // The continuation is held in its checkpoint turn: the wake prompt has not run yet.
     await new Promise(r => setTimeout(r, 50))
     expect(settled).toBe(false)
@@ -250,11 +256,24 @@ describe("cold-wake guard", () => {
       }
       expect(h.prompts).toEqual(["first", "second", "third"])
       expect(bare.get(id)?.status).toBe("running")
-      const wakes = bare.readOutputTail(id, 200).filter(line => line.includes("cold wake"))
-      expect(wakes).toHaveLength(1)
+      const tail = bare.readOutputTail(id, 200)
+      // One attempt, logged apart from its outcome, and no retry afterwards.
+      expect(tail.filter(line => line.includes("trying to continue fresh"))).toHaveLength(1)
+      expect(tail.filter(line => line.includes("continuation refused"))).toHaveLength(1)
     } finally {
       bare.shutdown()
       await bare.settlePendingWrites()
     }
+  })
+
+  it("a workflow step's prompt stays on the session its run tracks", async () => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.sendPrompt(id, "step", { source: "workflow:agent-step" })
+    expect(h.prompts).toEqual(["first", "step"])
+    expect(fresh).toHaveLength(0)
+    expect(reg.get(id)?.status).toBe("running")
   })
 })

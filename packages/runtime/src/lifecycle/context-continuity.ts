@@ -382,6 +382,21 @@ export function validateContextContinuityPolicy(
   return { ok: true }
 }
 
+/** Field-by-field, like the other axes: an `undefined` field keeps the lower layer's value. */
+function mergeColdWakeGuard(
+  base: ContextContinuityColdWakeGuard | undefined,
+  override: ContextContinuityColdWakeGuard | undefined,
+): ContextContinuityColdWakeGuard {
+  const mode = override?.mode ?? base?.mode
+  const atPct = override?.atPct ?? base?.atPct
+  const idleMinutes = override?.idleMinutes ?? base?.idleMinutes
+  return {
+    ...(mode !== undefined ? { mode } : {}),
+    ...(atPct !== undefined ? { atPct } : {}),
+    ...(idleMinutes !== undefined ? { idleMinutes } : {}),
+  }
+}
+
 function mergePolicyLayer(
   base: ResolvedContextContinuityPolicy,
   override: ContextContinuityPolicy | undefined,
@@ -421,7 +436,7 @@ function mergePolicyLayer(
       ? { compactHandoffTurn: (override.compactHandoffTurn ?? base.compactHandoffTurn)! }
       : {}),
     ...(override.coldWakeGuard || base.coldWakeGuard
-      ? { coldWakeGuard: { ...base.coldWakeGuard, ...override.coldWakeGuard } }
+      ? { coldWakeGuard: mergeColdWakeGuard(base.coldWakeGuard, override.coldWakeGuard) }
       : {}),
   }
 }

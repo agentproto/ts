@@ -140,8 +140,12 @@ is at or above `atPct` (default 50) and which has been idle for more than
 `idleMinutes` (default 60) makes the daemon checkpoint the session and run the
 prompt on a fresh continuation (same harness, same label and parent) instead.
 The rapid-continuation cap applies: when it refuses, the prompt runs on the
-session as it is, and the guard stops trying on that session. A busy session
-is never continued by the guard. Default `mode: "off"`.
+session as it is, the refusal is written to the session's transcript (the
+parent is not notified, nothing is blocked), and the guard stops trying on
+that session. A busy session is never continued by the guard. Only plain-text
+prompts are guarded: typed session messages (`message_send`), content-block
+prompts and workflow steps always run on the session as it is. Default
+`mode: "off"`.
 
 ```bash
 agentproto config set defaults.contextSettings '{"coldWakeGuard": {"mode": "auto"}}'

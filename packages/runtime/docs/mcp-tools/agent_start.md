@@ -896,7 +896,8 @@ deliver the prompt to a fresh continuation (the continue-fresh path: label,
 parent, posture, agent identity carry over, and the same rapid-continuation
 cap applies; when the cap refuses, the prompt stays on the session and the
 guard stops trying on it). Never
-applied to a busy session. Default `mode: "off"`.
+applied to a busy session, a typed session message, a content-block prompt or
+a workflow step. Default `mode: "off"`.
 
 ## contextSettings
 

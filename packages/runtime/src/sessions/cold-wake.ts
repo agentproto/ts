@@ -10,6 +10,19 @@
  * refused (the rapid-continuation cap included), the session stays alive, the
  * prompt runs on it, and the guard stops trying on that session: a refused
  * session would otherwise retry (and log the same refusal) on every prompt.
+ * A refusal is written to the session's transcript; the parent is not
+ * notified, because nothing is blocked: the session keeps working as it would
+ * without the guard.
+ *
+ * Out of scope, by design:
+ * - Typed envelopes (`message_send`) and non-string prompts (content-block
+ *   arrays): an envelope carries a sender trace and an inbox copy bound to the
+ *   recipient id, and a content block may not be text at all. Both run on the
+ *   session as it is.
+ * - Workflow prompts (`workflow:*` sources): the workflow host binds the
+ *   session id for the whole run (turn-end wait, cost, release at run end), so
+ *   moving the step to another session would fail the step and leave the
+ *   continuation untracked.
  */
 
 import { resolveColdWakeGuard, type ContextContinuityColdWakeGuard } from "../lifecycle/context-continuity.js"
@@ -58,8 +71,9 @@ export function createColdWakeGuard<RT extends ColdWakeSession>(deps: ColdWakeGu
       if (guard.mode !== "auto" || refused.has(rt.desc.id)) return undefined
       if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return undefined
       if (typeof message !== "string" || deps.isBusy(rt)) return undefined
-      // The runtime's own prompts (compaction, resume, handoff) never wake a session.
-      if (source?.startsWith("runtime:")) return undefined
+      // The runtime's own prompts (compaction, resume, handoff) never wake a
+      // session; a workflow step stays on the session its run tracks.
+      if (source?.startsWith("runtime:") || source?.startsWith("workflow")) return undefined
       const lastTurn = Date.parse(rt.desc.lastTurnEndedAt ?? rt.desc.lastActivityAt ?? "")
       if (!Number.isFinite(lastTurn)) return undefined
       const idleMs = deps.nowMs() - lastTurn
@@ -69,11 +83,13 @@ export function createColdWakeGuard<RT extends ColdWakeSession>(deps: ColdWakeGu
       if (deps.keepsSession(rt, message, source)) return undefined
       deps.log(
         rt,
-        `[context] cold wake: idle ${Math.round(idleMs / 60_000)} min at ${pct}% context; continuing fresh before delivering the prompt`,
+        `[context] cold wake: idle ${Math.round(idleMs / 60_000)} min at ${pct}% context; trying to continue fresh before delivering the prompt`,
       )
       const continuedTo = await deps.continueFresh(rt)
-      if (!continuedTo) refused.add(rt.desc.id)
-      return continuedTo
+      if (continuedTo) return continuedTo
+      refused.add(rt.desc.id)
+      deps.log(rt, "[context] cold wake: continuation refused; the prompt runs on this session, and the guard stays off for it")
+      return undefined
     },
   }
 }
