@@ -220,7 +220,8 @@ export class DeviceGrantRegistry {
     if (grant === undefined) return this.refuse("unknown", appId, deviceId, grantId)
     if (grant.deviceId !== deviceId) return this.refuse("key_mismatch", appId, deviceId, grantId)
     if (grant.appId !== appId) return this.refuse("app_mismatch", appId, deviceId, grantId)
-    if (grant.revokedAt !== undefined && grant.revokedAt <= now) return this.refuse("revoked", appId, deviceId, grantId)
+    // A revocation is final: a clock that moves back never brings a grant back.
+    if (grant.revokedAt !== undefined) return this.refuse("revoked", appId, deviceId, grantId)
     if (now >= grant.expiresAt) return this.refuse("expired", appId, deviceId, grantId)
     return { ok: true, grant }
   }

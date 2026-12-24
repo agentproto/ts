@@ -1,21 +1,20 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry, type GrantEvent } from "../registry.js"
 import { createNonceStore, deviceIdOf, verifyDeviceSignature } from "../proof.js"
 
-const here = dirname(fileURLToPath(import.meta.url))
 let dir: string
 let file: string
 let t: number
 const HOUR = 3_600_000
 
 beforeEach(() => {
-  dir = mkdtempSync(join(here, "tmp-grants-"))
+  dir = mkdtempSync(join(tmpdir(), "device-grants-"))
   file = join(dir, "app-device-grants.json")
   t = 1_800_000_000_000
 })
@@ -223,19 +222,37 @@ describe("DeviceGrantRegistry", () => {
   })
 
   it("drops rows finished for more than 24 h at the next write", () => {
+    const t0 = t
+    const ids = () => JSON.parse(readFileSync(file, "utf8")).grants.map((g: { id: string }) => g.id) as string[]
+    const expired = registry().create({ appId: "app-a", deviceId: dev("a") })
+    const revoked = registry().create({ appId: "app-a", deviceId: dev("b") })
+    if (!expired.ok || !revoked.ok) throw new Error("create")
+    // Revoked at t0: it finishes at t0. The other one finishes when it expires, at t0 + 12 h.
+    registry().revoke(revoked.grant.id)
+    t = t0 + 24 * HOUR - 1000
+    registry().create({ appId: "app-a", deviceId: dev("c") })
+    expect(ids()).toEqual(expect.arrayContaining([expired.grant.id, revoked.grant.id]))
+    expect(ids()).toHaveLength(3)
+    t = t0 + 24 * HOUR + 1000
+    registry().create({ appId: "app-a", deviceId: dev("d") })
+    expect(ids()).not.toContain(revoked.grant.id)
+    expect(ids()).toContain(expired.grant.id)
+    t = t0 + DEVICE_GRANT_MAX_MS + 24 * HOUR + 1000
+    registry().create({ appId: "app-a", deviceId: dev("e") })
+    expect(ids()).not.toContain(expired.grant.id)
+    expect(ids()).toHaveLength(3)
+  })
+
+  it("a revoked grant stays refused when the clock moves back", () => {
+    const t0 = t
     const r = registry()
-    const old = r.create({ appId: "app-a", deviceId: dev("a") })
-    const revoked = r.create({ appId: "app-a", deviceId: dev("b") })
-    if (!old.ok || !revoked.ok) throw new Error("create")
-    r.revoke(revoked.grant.id)
-    t += DEVICE_GRANT_MAX_MS + 24 * HOUR - 1000
-    r.create({ appId: "app-a", deviceId: dev("c") })
-    expect(JSON.parse(readFileSync(file, "utf8")).grants.length).toBe(3)
-    t += 2000
-    r.create({ appId: "app-a", deviceId: dev("d") })
-    const ids = JSON.parse(readFileSync(file, "utf8")).grants.map((g: { id: string }) => g.id)
-    expect(ids).not.toContain(old.grant.id)
-    expect(ids).not.toContain(revoked.grant.id)
+    const c = r.create({ appId: "app-a", deviceId: dev("a") })
+    if (!c.ok) throw new Error("create")
+    t = t0 + 2000
+    expect(r.revoke(c.grant.id).ok).toBe(true)
+    t = t0 + 1000
+    expect(r.check(c.grant.id, dev("a"), "app-a")).toEqual({ ok: false, reason: "revoked" })
+    expect(r.list("app-a")).toEqual([])
   })
 
   it("journals created, refused and revoked with a short fingerprint and no secret", () => {
@@ -247,6 +264,7 @@ describe("DeviceGrantRegistry", () => {
     r.revoke(c.grant.id)
     expect(events.map(e => e.type)).toEqual(["created", "refused", "revoked"])
     expect(events.every(e => e.deviceShort.length === 12)).toBe(true)
-    expect(existsSync(file + ".tmp")).toBe(false)
+    // No temporary file is left behind next to the registry.
+    expect(readdirSync(dir)).toEqual(["app-device-grants.json"])
   })
 })
