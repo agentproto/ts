@@ -416,7 +416,7 @@ export function buildCheckpointPushCommand(
   // no origin) is "unknown" and withholds the push.
   return (
     `url=$(git -C ${shellQuote(target.checkoutDir)} remote get-url origin 2>/dev/null) || url=""; ` +
-    `slug=$(printf '%s' "$url" | sed -E -n 's#^(https?://([^/@]*@)?|ssh://[^/@]*@|[A-Za-z0-9._-]+@)github\.com[:/]+([^/]+/[^/]+)$#\3#p' | sed -E 's#(\.git)?/*$##'); ` +
+    `slug=$(printf '%s' "$url" | sed -E -n 's#^(https?://([^/@]*@)?|ssh://[^/@]*@|[A-Za-z0-9._-]+@)github\\.com[:/]+([^/]+/[^/]+)$#\\3#p' | sed -E 's#(\\.git)?/*$##'); ` +
     `vis=unknown; if [ -n "$slug" ]; then ` +
     `code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://api.github.com/repos/$slug" 2>/dev/null); ` +
     `case "$code" in 200) vis=public;; 404) vis=private;; esac; fi; ` +
