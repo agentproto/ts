@@ -21,7 +21,7 @@ export function agentChainOf(
 ): { agent: AgentIdentity; launchers: AgentIdentity[] } {
   const identityOf = (id: string | undefined, row: IdentityRowWithParent | undefined): AgentIdentity => {
     const who = attestedIdentityOf(id, row)
-    return who.identified ? { operator: who.operator } : {}
+    return who.identified ? { operator: who.operator, ...(who.proved ? {} : { unproved: true as const }) } : {}
   }
   if (sessionId === undefined) return { agent: {}, launchers: [] }
   const row = get(sessionId)
@@ -51,7 +51,11 @@ export function explainPolicy(input: PolicyInput): { policy: PolicyResolution; s
     : policy.source === "sealed" ? "the sealed copy of the rules"
     : policy.source === "unreadable" ? "rules that cannot be read: the owner is asked"
     : "a refusal no rule changes"
-  return { policy, source }
+  // An agent whose operator was named without proof: its own `allow` did not count, and the explanation says which.
+  const ignored = policy.ignoredOwnAllow === undefined
+    ? ""
+    : `; the \`allow\` written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`
+  return { policy, source: source + ignored }
 }
 
 export type { PolicyCall, RulesInput }

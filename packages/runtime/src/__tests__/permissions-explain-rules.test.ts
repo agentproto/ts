@@ -59,3 +59,35 @@ describe("permissions_explain with a target", () => {
     expect(res.isError).toBe(true)
   })
 })
+
+describe("permissions_explain and an operator that was not proved at launch", () => {
+  const allowing: RulesInput = { sealed: parseRulesBlock({ defaults: { "*": "ask" }, agents: { lead: { rules: { "app:crm/send_mail": "allow" } } } }), unsealed: { state: "absent" } }
+  const provedRows = { lead: { id: "lead", operator: "operator:lead", operatorProved: true, cwd: "/x" } }
+  const unprovedRows = { lead: { id: "lead", operator: "operator:lead", operatorProved: false, cwd: "/x" } }
+  const legacyRows = { lead: { id: "lead", operator: "operator:lead", cwd: "/x" } }
+
+  it("a proved operator keeps its allow and is shown as proved", async () => {
+    const body = await call(explainer(allowing, provedRows, "lead"), { target: "app:crm/send_mail" })
+    expect(body.policy.verdict).toBe("allow")
+    expect(body.identity).toMatchObject({ identified: true, operator: "operator:lead", proved: true })
+  })
+
+  it("an operator named without proof loses the allow it wrote, and the explanation says which rule and why", async () => {
+    const body = await call(explainer(allowing, unprovedRows, "lead"), { target: "app:crm/send_mail" })
+    expect(body.policy.verdict).toBe("ask")
+    expect(body.policy.ignoredOwnAllow).toEqual(["lead:app:crm/send_mail"])
+    expect(body.source).toContain("was read as not written")
+    expect(body.identity).toMatchObject({ identified: true, proved: false, unprovedBecause: "launched_without_proof" })
+  })
+
+  it("a row that predates the proof reads the same, with its own reason", async () => {
+    const body = await call(explainer(allowing, legacyRows, "lead"), { target: "app:crm/send_mail" })
+    expect(body.policy.verdict).toBe("ask")
+    expect(body.identity).toMatchObject({ proved: false, unprovedBecause: "predates_proof" })
+  })
+
+  it("its own deny still applies", async () => {
+    const body = await call(explainer(sealed, unprovedRows, "lead"), { target: "app:crm/send_mail" })
+    expect(body.policy.verdict).toBe("deny")
+  })
+})

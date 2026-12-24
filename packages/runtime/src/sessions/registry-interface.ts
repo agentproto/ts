@@ -891,7 +891,7 @@ export interface SessionsRegistry {
   /** Stamp (or clear, with `operator` undefined) the AIP-46 `operator` and its
    *  `operatorDigest`. Daemon-internal: the restart / continue-fresh
    *  carry-forward copies them from the source row. No request path calls it. */
-  setOperator(id: string, operator: string | undefined, operatorDigest?: string): SessionDescriptor
+  setOperator(id: string, operator: string | undefined, operatorDigest?: string, operatorProved?: boolean): SessionDescriptor
   /** Stamp (or clear, with `undefined` or an empty list) the descriptor's
    *  `toolDenyGrants`. Daemon-internal: the restart / continue-fresh
    *  carry-forward copies them from the source row. No request path calls it. */

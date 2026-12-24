@@ -918,6 +918,8 @@ export interface SpawnAgentInput {
    *  Already validated by the spawn core. */
   operator?: string
   operatorDigest?: string
+  /** The launch proved {@link operator} (daemon-derived at spawn, never read from a request). Recorded onto {@link SessionDescriptor.operatorProved}. */
+  operatorProved?: boolean
   /** The AGENT manifest's tool deny grants, recorded verbatim onto
    *  {@link SessionDescriptor.toolDenyGrants}. Computed by the spawn core. */
   toolDenyGrants?: readonly Grant[]

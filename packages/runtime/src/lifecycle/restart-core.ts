@@ -1870,7 +1870,7 @@ async function restartAgentSessionOnce(
     registry.inheritDisplayName(desc.id, prev)
     if (prev.operatorLabel) registry.setOperatorLabel(desc.id, prev.operatorLabel)
     if (prev.labelAddressing) registry.setLabelAddressing(desc.id, prev.labelAddressing)
-    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest)
+    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest, prev.operatorProved)
     if (prev.toolDenyGrants) registry.setToolDenyGrants(desc.id, prev.toolDenyGrants)
     if (prev.exposedToolOptIn) registry.setExposedToolOptIn(desc.id, prev.exposedToolOptIn)
     // A restart mints a NEW id, so the list pin must ride across explicitly —
@@ -2736,7 +2736,7 @@ async function restartAgentSessionOnce(
     registry.inheritDisplayName(desc.id, prev)
     if (prev.operatorLabel) registry.setOperatorLabel(desc.id, prev.operatorLabel)
     if (prev.labelAddressing) registry.setLabelAddressing(desc.id, prev.labelAddressing)
-    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest)
+    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest, prev.operatorProved)
     if (prev.toolDenyGrants) registry.setToolDenyGrants(desc.id, prev.toolDenyGrants)
     if (prev.exposedToolOptIn) registry.setExposedToolOptIn(desc.id, prev.exposedToolOptIn)
     // A restart mints a NEW id, so the list pin must ride across explicitly —

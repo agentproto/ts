@@ -34,8 +34,8 @@ const OFFERED = [
 async function answer(decision: "approve" | "deny" | undefined, extra: Record<string, unknown> = {}, options?: unknown[]): Promise<Record<string, unknown>> {
   const sessionEvents = createSessionEventBus()
   const eventRing = createEventRing()
-  const parent = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", depth: 0, operator: "operator:lead" })
-  const child = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", parentSessionId: parent.id, depth: 1, operator: "operator:worker" })
+  const parent = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", depth: 0, operator: "operator:lead", operatorProved: true })
+  const child = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", parentSessionId: parent.id, depth: 1, operator: "operator:worker", operatorProved: true })
   vi.spyOn(registry, "listPendingPermissions").mockReturnValue([{ id: "tc1", sessionId: child.id, ...(options ? { options } : {}) }] as never)
   respond = vi.spyOn(registry, "respondPermission").mockResolvedValue({ ok: true, permission: { id: "tc1", sessionId: child.id }, decision: decision ?? "approve" } as never) as never
   const factory = createOrchestratorMcpServerFactory({ workspace: process.cwd(), registry, sessionEvents, eventRing, approvals: {} as never })

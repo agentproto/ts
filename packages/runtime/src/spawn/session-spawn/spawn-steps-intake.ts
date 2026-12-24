@@ -20,7 +20,8 @@ import { AccountSlotError, accessNamesSlot, isSlotRef, resolveAccessSlots, resol
 import { mergeRoleRegistry } from "../../orchestration/role.js"
 import { type ManifestDelegates } from "../../permissions/delegation-gate.js"
 import { loadDefaultRoleRegistry } from "../../orchestration/role-registry.js"
-import { attestedOperatorOf } from "../../sessions/attested-identity.js"
+import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-identity.js"
+import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
@@ -102,7 +103,13 @@ export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult |
     ...(ctx.input.operator !== undefined ? { operator: ctx.input.operator } : {}),
     ...(ctx.input.operatorDigest !== undefined ? { operatorDigest: ctx.input.operatorDigest } : {}),
     ...(ctx.input.callerSessionId !== undefined ? { callerSessionId: ctx.input.callerSessionId } : {}),
-    operatorOf: id => attestedOperatorOf(id, deps.registry.get(id)),
+    // The name a session was launched with decides what it may name; the proof decides what the name is worth.
+    operatorOf: id => namedOperatorOf(id, deps.registry.get(id)),
+    // Read from the request the daemon is serving, never from a field of it. Only the operator proof counts: a paired channel or a claim never does.
+    operatorProof: currentCallerProof()?.kind === "operator",
+    // A session the daemon verified (a scope or a session credential): an id the request only declared proves nothing.
+    callerVerified: ctx.input.callerSessionId !== undefined && (deps.callerScope?.ownerSessionId ?? deps.callerCredentialSessionId) === ctx.input.callerSessionId,
+    proved: id => attestedOperatorOf(id, deps.registry.get(id)) !== undefined,
   })
   if (!operatorBinding.ok) {
     return {
@@ -114,6 +121,11 @@ export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult |
   }
   const recordedOperator = operatorBinding.operator
   ctx.recordedOperator = recordedOperator
+  ctx.recordedOperatorProved = recordedOperator === undefined ? undefined : operatorBinding.operatorProved === true
+  // Never a refusal: the session starts. The answer says what it lacks, so a caller that can sign knows to.
+  if (recordedOperator !== undefined && !ctx.recordedOperatorProved) {
+    ctx.input = { ...ctx.input, harnessWarnings: [...(ctx.input.harnessWarnings ?? []), `agent_start: operator "${recordedOperator}" was named without proof: the session starts, but the rules written for it never let it through (\`allow\`) and it answers as nobody's delegate. Launch it with the operator credential to prove it.`] }
+  }
   const recordedOperatorDigest = operatorBinding.operatorDigest
   ctx.recordedOperatorDigest = recordedOperatorDigest
   // CONTROLLER marker (issue #1647) — read ONCE here, then stripped from

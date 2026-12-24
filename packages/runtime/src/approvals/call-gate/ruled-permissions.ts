@@ -50,7 +50,7 @@ export async function delegateMayApprove(info: RuledPermission, ctx: DelegateCon
   if (info.state === "checking") return { ok: false, code: "retry", message: "the rules are still being read for this request: try again in a moment" }
   if (info.state === "unknown") return refused("the rules for this request could not be read, so only the owner can approve it")
   const operator = ctx.operator === undefined ? undefined : canonicalOperatorRef(ctx.operator)
-  if (operator === undefined) return refused("your session has no attested operator")
+  if (operator === undefined) return refused("your session has no operator proved at its launch (named without the operator proof, or not named): it cannot answer as anyone's delegate, and the request stays open for the next responder")
   if (ctx.requesterOperator !== undefined && canonicalOperatorRef(ctx.requesterOperator) === operator) return refused("you cannot answer a request of your own identity")
   const step = info.responders[0]
   if (step === undefined || "all" in step || step.who === "owner") return refused("a rule reserves this request for the owner or a joint group")

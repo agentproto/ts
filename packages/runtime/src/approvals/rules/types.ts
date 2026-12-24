@@ -121,6 +121,12 @@ export interface PolicyCall extends PolicySubjectInput {
 export interface AgentIdentity {
   /** Canonical operator reference (`operator:<slug>[@...]`). Absent: not identified. */
   operator?: string
+  /**
+   * The launch named this operator without proving it. The rules written for it still hold the agent back (its own
+   * `ask` and `deny`), but its own `allow` is read as if it were not written: resolution goes on with the rules it
+   * extends, the launcher's and the defaults.
+   */
+  unproved?: true
 }
 
 export type PolicyReason =
@@ -229,4 +235,6 @@ export interface PolicyResolution {
   /** Doubt about a compound command: a text pattern could not loosen the result. */
   doubt: boolean
   reports: RuleReport[]
+  /** `allow` rules of an agent whose operator was not proved, read as if they were not written. The explanation says which and why. */
+  ignoredOwnAllow?: string[]
 }

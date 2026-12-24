@@ -478,3 +478,15 @@ a card).
   content only: the rule still applies at the next call. A final refusal (action gate, `toolDenyGrants`,
   AIP-38/42 `deny`) is not a request and cannot be reopened.
 - **Limit.** A messaging adapter's own button cannot reopen yet: its actor proof is bound to approve and deny only.
+
+### The operator of a session is proved at its launch
+
+`agent_start` accepts an `operator`, but naming one is not proving it. A session row records `operatorProved: true` only when the launch carried the operator proof (no session calling), or when the caller is a session the daemon verified (a scope token or session credential, not an id the request only declared) whose own operator is proved and is the very operator named. The `paired` proof and every other kind never prove an operator.
+
+A launch is never refused for lacking the proof. The session starts, and the response carries a warning. Its identity then has three states:
+
+- **unidentified**: no operator. Unchanged.
+- **identified, not proved**: an operator was named without proof, or the row predates the proof (a row without the flag counts as not proved). The `ask` and `deny` rules written for that agent still apply. Its own `allow` rules, including its own `"*": allow`, are read as not written: the resolution goes on with the inherited rules and the defaults as if they did not exist, so it is never more closed than an agent with no operator, except by its own `ask` and `deny`. `permissions_explain` names the ignored rules (`ignoredOwnAllow`) and says why. It also holds no delegation, and as a delegate it cannot answer: the request stays open for the next responder.
+- **identified and proved**: the rules apply as written.
+
+A restart, resume or continue-fresh copies the flag from the row it replaces and never sets it, even when the caller carries the operator proof. Proving an operator takes a new launch that names it with the proof. Changing or clearing `operator` on a row without passing the flag resets it. `session_list` shows `operatorProved`, `permissions_explain` shows the identity and why it is unproved, and the daemon logs one line at startup with the number of rows whose operator was not proved.

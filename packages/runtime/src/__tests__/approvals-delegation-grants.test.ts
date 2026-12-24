@@ -145,10 +145,16 @@ describe("where the grants are read", () => {
 })
 
 describe("only an identity the daemon attests holds the delegation", () => {
-  const spawned = { kind: "agent", operator: OPERATOR, model: "m" }
+  const spawned = { kind: "agent", operator: OPERATOR, operatorProved: true, model: "m" }
 
   it("a session the daemon spawned carries its launch operator", () => {
     expect(delegateCallerOfSession("sess_1", spawned)).toEqual({ operator: OPERATOR, modelId: "m" })
+  })
+
+  it("an operator named without proof (or by a row that predates the proof) holds no delegation", () => {
+    expect(delegateCallerOfSession("sess_1", { ...spawned, operatorProved: false })).toEqual({ modelId: "m" })
+    expect(delegateCallerOfSession("sess_1", { kind: "agent", operator: OPERATOR, model: "m" })).toEqual({ modelId: "m" })
+    expect(delegateCallerOfSession("sess_1", { ...spawned, operatorProved: "yes" })).toEqual({ modelId: "m" })
   })
 
   it("the shared claude-desktop identity carries none, whatever its row says", () => {

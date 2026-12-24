@@ -41,7 +41,7 @@ export interface RegisterDelegatedDecideOptions {
  */
 export function delegateCallerOfSession(
   id: string,
-  desc: { kind?: string | undefined; operator?: string | undefined; model?: string | undefined } | undefined,
+  desc: { kind?: string | undefined; operator?: string | undefined; operatorProved?: unknown; model?: string | undefined } | undefined,
 ): DelegateCaller | undefined {
   if (!desc) return undefined
   const operator = attestedOperatorOf(id, desc)

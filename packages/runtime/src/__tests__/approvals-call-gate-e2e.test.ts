@@ -27,10 +27,10 @@ import type { RulesInput } from "../approvals/rules/types.js"
 
 const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
 const OWNER = { ...EVIDENCE, actorId: "owner" }
-const SESSIONS: Record<string, { operator: string }> = {
-  sess_req: { operator: "operator:writer" },
-  sess_req2: { operator: "operator:writer" },
-  sess_ed: { operator: "operator:editor" },
+const SESSIONS: Record<string, { operator: string; operatorProved?: boolean }> = {
+  sess_req: { operator: "operator:writer", operatorProved: true },
+  sess_req2: { operator: "operator:writer", operatorProved: true },
+  sess_ed: { operator: "operator:editor", operatorProved: true },
 }
 const APP = "crm"
 const TARGET = "app:crm/merge"
@@ -227,11 +227,11 @@ describe("two checks of one call", () => {
 })
 
 describe("a delegate answering a prompt a rule reserved", () => {
-  type Row = { operator?: string; parentSessionId?: string; kind?: string }
+  type Row = { operator?: string; operatorProved?: boolean; parentSessionId?: string; kind?: string }
   const ROWS: Record<string, Row> = {
-    sess_boss: { operator: "operator:lead" },
-    sess_child: { operator: "operator:worker", parentSessionId: "sess_boss" },
-    sess_grand: { operator: "operator:grand" },
+    sess_boss: { operator: "operator:lead", operatorProved: true },
+    sess_child: { operator: "operator:worker", operatorProved: true, parentSessionId: "sess_boss" },
+    sess_grand: { operator: "operator:grand", operatorProved: true },
   }
   async function respond(
     args: Record<string, unknown>,
@@ -281,7 +281,7 @@ describe("a delegate answering a prompt a rule reserved", () => {
 
   it("the requester's own operator cannot answer for itself", async () => {
     ruledBy("delegate")
-    expect((await respond({ decision: "approve" }, { rows: { ...ROWS, sess_child: { operator: "operator:lead", parentSessionId: "sess_boss" } } })).out).toMatchObject({ error: "not_a_responder" })
+    expect((await respond({ decision: "approve" }, { rows: { ...ROWS, sess_child: { operator: "operator:lead", operatorProved: true, parentSessionId: "sess_boss" } } })).out).toMatchObject({ error: "not_a_responder" })
   })
 
   it("operator://x is answered only by that operator", async () => {
@@ -295,7 +295,7 @@ describe("a delegate answering a prompt a rule reserved", () => {
     ruledBy("supervisor")
     expect((await respond({ decision: "approve" })).out).toMatchObject({ ok: true })
     ruledBy("supervisor")
-    const grandparent = { ...ROWS, sess_child: { operator: "operator:worker", parentSessionId: "sess_mid" }, sess_mid: { operator: "operator:mid", parentSessionId: "sess_boss" } }
+    const grandparent = { ...ROWS, sess_child: { operator: "operator:worker", operatorProved: true, parentSessionId: "sess_mid" }, sess_mid: { operator: "operator:mid", operatorProved: true, parentSessionId: "sess_boss" } }
     expect((await respond({ decision: "approve" }, { rows: grandparent })).out).toMatchObject({ error: "not_a_responder" })
   })
 

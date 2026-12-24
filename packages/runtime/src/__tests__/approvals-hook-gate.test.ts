@@ -85,8 +85,8 @@ function start(id: string, parentId?: string) {
     async close() { release?.() },
   }
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "sessions") })
-  const parent = parentId === undefined ? undefined : registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: { sessionId: "lead", async *send() { return }, async cancel() {}, async close() {} }, adapterSlug: "mock", depth: 0, operator: "operator:lead" })
-  const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held", ...(parent !== undefined ? { parentSessionId: parent.id, depth: 1, operator: "operator:worker" } : {}) })
+  const parent = parentId === undefined ? undefined : registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: { sessionId: "lead", async *send() { return }, async cancel() {}, async close() {} }, adapterSlug: "mock", depth: 0, operator: "operator:lead", operatorProved: true })
+  const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held", ...(parent !== undefined ? { parentSessionId: parent.id, depth: 1, operator: "operator:worker", operatorProved: true } : {}) })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
   const tail = (): string[] => registry.readOutputTail(desc.id, 80)
   return {

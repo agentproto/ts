@@ -12,6 +12,15 @@
  *
  * An unidentified caller is not an error: it is a value the callers of this
  * function must treat as the strictest case (no delegation, no looser verdict).
+ *
+ * The operator on a row is the one the launch NAMED. It counts as the session's
+ * identity only when the launch proved it: the call carried the operator proof,
+ * or the caller was a proved session of the same operator (`operatorProved`,
+ * written by the daemon alone, in `spawn-steps-intake.ts`). A session whose
+ * operator was named without proof is `identified` but not `proved`: the rules
+ * written for its operator still hold it back (`ask`, `deny`), but they never
+ * let it through (`allow`) and it never answers as that operator's delegate.
+ * An absent or non-boolean flag (a row written before the flag existed) is false.
  */
 
 import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
@@ -29,13 +38,15 @@ export type UnidentifiedReason =
   | "no_operator"
 
 export type AttestedIdentity =
-  | { identified: true; /** Canonical operator ref (`operator:<slug>[@<owner>/<workspace>]`). */ operator: string }
+  | { identified: true; /** Canonical operator ref (`operator:<slug>[@<owner>/<workspace>]`). */ operator: string; /** The launch proved it (see above). */ proved: boolean }
   | { identified: false; reason: UnidentifiedReason }
 
 /** The registry facts this function is allowed to read. */
 export interface IdentityRow {
   kind?: string | undefined
   operator?: string | undefined
+  /** Read as `=== true`: anything else (absent, a string, `1`) is false. */
+  operatorProved?: unknown
 }
 
 export function attestedIdentityOf(id: string | undefined, row: IdentityRow | undefined): AttestedIdentity {
@@ -44,11 +55,20 @@ export function attestedIdentityOf(id: string | undefined, row: IdentityRow | un
   if (row.kind === "external") return { identified: false, reason: "external" }
   // A stored ref that does not parse names nobody: not identified.
   const operator = row.operator === undefined ? undefined : canonicalOperatorRef(row.operator)
-  return operator ? { identified: true, operator } : { identified: false, reason: "no_operator" }
+  return operator ? { identified: true, operator, proved: row.operatorProved === true } : { identified: false, reason: "no_operator" }
 }
 
-/** The attested operator ref of a session, or undefined when it is not identified. */
+/**
+ * The operator ref of a session whose launch PROVED it, or undefined. Everything that lets a session act as its
+ * operator (a delegation, a responder step, the demandeur of a request) reads this one.
+ */
 export function attestedOperatorOf(id: string | undefined, row: IdentityRow | undefined): string | undefined {
+  const identity = attestedIdentityOf(id, row)
+  return identity.identified && identity.proved ? identity.operator : undefined
+}
+
+/** The operator ref a session was launched with, proved or not: for comparing names and for the rules that only hold a session back. */
+export function namedOperatorOf(id: string | undefined, row: IdentityRow | undefined): string | undefined {
   const identity = attestedIdentityOf(id, row)
   return identity.identified ? identity.operator : undefined
 }

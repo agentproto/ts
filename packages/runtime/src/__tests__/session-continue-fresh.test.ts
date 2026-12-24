@@ -427,11 +427,24 @@ describe("continueAgentSessionFresh", () => {
       { baseDir: "/tmp/checkpoints" },
     )
 
-    expect(fakeRegistry.setOperator).toHaveBeenCalledWith("sess_new", "operator:cto", "sha256:aaa")
+    expect(fakeRegistry.setOperator).toHaveBeenCalledWith("sess_new", "operator:cto", "sha256:aaa", undefined)
     // Never read from the request the spawn core receives.
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect(input.operator).toBeUndefined()
     expect(input.operatorDigest).toBeUndefined()
+  })
+
+  it("copies the proof flag of the source row as it is: a proved row stays proved, an unproved one is never made proved", async () => {
+    for (const operatorProved of [true, false]) {
+      vi.mocked(spawnAgentSession).mockResolvedValue({ ok: true, descriptor: { id: "sess_new" } as SessionDescriptor })
+      fakeRegistry.setOperator = vi.fn()
+      await continueAgentSessionFresh(
+        { registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter },
+        { ...makePrev(), operator: "operator:cto", operatorProved } as SessionDescriptor,
+        { baseDir: "/tmp/checkpoints" },
+      )
+      expect(fakeRegistry.setOperator).toHaveBeenCalledWith("sess_new", "operator:cto", undefined, operatorProved)
+    }
   })
 
   it("copies toolDenyGrants from the source row onto the fresh session, never from the request", async () => {

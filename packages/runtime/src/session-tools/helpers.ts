@@ -650,7 +650,7 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.origin ? { origin: s.origin } : {}),
   name: s.name,
   label: s.label,
-  ...(s.operator ? { operator: s.operator } : {}),
+  ...(s.operator ? { operator: s.operator, operatorProved: s.operatorProved === true } : {}),
   ...(s.operatorStale !== undefined ? { operatorStale: s.operatorStale } : {}),
   status: s.status,
   ...(s.provisioning ? { provisioning: { ...s.provisioning } } : {}),

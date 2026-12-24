@@ -26,6 +26,7 @@ const TARGET = "app:crm/send"
 interface Row {
   kind?: string
   operator?: string
+  operatorProved?: boolean | string | number | null
   label?: string
   operatorLabel?: string
   parentSessionId?: string
@@ -41,8 +42,19 @@ describe("attestedIdentityOf", () => {
     expect(attestedIdentityOf("s1", { kind: "agent", operator: "ws://operators/brain" })).toEqual({
       identified: true,
       operator: BRAIN,
+      proved: false,
     })
-    expect(attestedOperatorOf("s1", { kind: "agent", operator: "operator:brain@acme/main" })).toBe("operator:brain@acme/main")
+    expect(attestedIdentityOf("s1", { kind: "agent", operator: "ws://operators/brain", operatorProved: true })).toEqual({
+      identified: true,
+      operator: BRAIN,
+      proved: true,
+    })
+    expect(attestedOperatorOf("s1", { kind: "agent", operator: "operator:brain@acme/main", operatorProved: true })).toBe(
+      "operator:brain@acme/main",
+    )
+    for (const operatorProved of [false, undefined, "true", 1, null]) {
+      expect(attestedOperatorOf("s1", { kind: "agent", operator: BRAIN, operatorProved })).toBeUndefined()
+    }
   })
 
   it("is not identified without a registry row, without an operator or with a malformed one", () => {
@@ -84,8 +96,8 @@ describe("the same delegated call never gets more than the identified agent's ri
     home = mkdtempSync(join(tmpdir(), "attested-identity-"))
     for (const k of Object.keys(registry)) delete registry[k]
     Object.assign(registry, {
-      sess_req: { kind: "agent", operator: "operator:builder" },
-      sess_brain: { kind: "agent", operator: BRAIN },
+      sess_req: { kind: "agent", operator: "operator:builder", operatorProved: true },
+      sess_brain: { kind: "agent", operator: BRAIN, operatorProved: true },
     } satisfies Record<string, Row>)
     engine = createApprovalsEngine({
       homeDir: home,
@@ -207,7 +219,7 @@ describe("a launcher gives a child only its own identity", () => {
   beforeEach(() => {
     for (const k of Object.keys(registry)) delete registry[k]
     Object.assign(registry, {
-      sess_brain: { kind: "agent", operator: BRAIN },
+      sess_brain: { kind: "agent", operator: BRAIN, operatorProved: true },
       sess_anon: { kind: "agent" },
       "claude-desktop": { kind: "external", operator: BRAIN },
     } satisfies Record<string, Row>)
