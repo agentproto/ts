@@ -25,6 +25,7 @@ import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 
 const APP = "@example/notes"
+const CRM = "@example/crm"
 const DENY = (name: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${name}` }] })
 let dir: string
 
@@ -88,11 +89,20 @@ async function withDaemon(fn: (api: {
   post: (tool: string, as?: { id: string }) => Promise<{ status: number; text: string }>
   session: (grants: unknown[]) => string
   dispatched: string[]
+  imported: Array<{ alias: string; tool: string; sessionId: string | undefined }>
   pending: () => number
+  postTo: (appId: string, tool: string, as?: { id: string }) => Promise<{ status: number; text: string }>
 }) => Promise<void>): Promise<void> {
   await buildApp()
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({ appId: APP, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html"), tools: ["send", "demo_ping"] } })
+  // An app that exposes an imported tool as `crm_send` and also lists it in `ui.tools`.
+  appRegistry.upsertApp({
+    appId: CRM, dir, agents: [], workflows: [], unvalidatedAgentTools: [],
+    exposes: { prefix: "crm", agents: [], workflows: [], tools: [{ id: "imported:fake/send", mcpName: "send", access: "write", description: "Send." }, { id: "imported:fake/other", mcpName: "other", access: "write", description: "Other." }] } as never,
+    ui: { path: join(dir, "index.html"), tools: ["imported:fake/send", "imported:fake/other"] },
+  })
+  const imported: Array<{ alias: string; tool: string; sessionId: string | undefined }> = []
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") })
   const engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
   const dispatched: string[] = []
@@ -108,11 +118,20 @@ async function withDaemon(fn: (api: {
     approvals: engine,
     appRegistry,
     meta: { workspace: process.cwd(), registered: [] },
-    appToolCallDeps: { dispatchTool: async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } } },
+    appToolCallDeps: { callImportedTool: async (alias: string, tool: string, _a: unknown, sessionId?: string) => { imported.push({ alias, tool, sessionId }); return { content: [{ type: "text", text: "sent" }] } }, dispatchTool: async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } } },
   } as never)
   const base = `http://127.0.0.1:${port}`
   try {
     await fn({
+      imported,
+      postTo: async (appId, tool, as) => {
+        const res = await fetch(`${base}/apps/${encodeURIComponent(appId)}/tool-call${as ? `?callerSessionId=${as.id}` : ""}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(as ? { [SESSION_TOKEN_HEADER]: mintSessionToken(as.id) } : {}) },
+          body: JSON.stringify({ tool, args: {} }),
+        })
+        return { status: res.status, text: await res.text() }
+      },
       post: async (tool, as) => {
         const res = await fetch(`${base}/apps/${encodeURIComponent(APP)}/tool-call${as ? `?callerSessionId=${as.id}` : ""}`, {
           method: "POST",
@@ -182,5 +201,40 @@ describe("a built-in panel's allowlisted daemon tool", () => {
     const operator = await performBuiltinPanelToolCall(["demo_ping"], { appId: "builtin", tool: "demo_ping" }, deps as never)
     expect(JSON.stringify(operator)).toContain("pong")
     expect(dispatched).toEqual(["demo_ping"])
+  })
+})
+
+describe("an imported tool an app exposes by name and also lists in ui.tools", () => {
+  it("refused by its exposed name, it is refused through the app tool route too, and not sent", async () => {
+    await withDaemon(async api => {
+      const refused = api.session([DENY("crm_send")])
+      const r = await api.postTo(CRM, "imported:fake/send", { id: refused })
+      expect(r.text).toMatch(/tool_denied|refuse|denied/i)
+      expect(api.imported).toEqual([])
+    })
+  })
+  it("through app_tool_call over the MCP verb's own function as well", async () => {
+    const { performAppToolCall } = await import("../apps/tools.js")
+    await withDaemon(async () => {})
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({
+      appId: CRM, dir, agents: [], workflows: [], unvalidatedAgentTools: [],
+      exposes: { prefix: "crm", agents: [], workflows: [], tools: [{ id: "imported:fake/send", mcpName: "send", access: "write", description: "Send." }] } as never,
+      ui: { path: join(dir, "index.html"), tools: ["imported:fake/send"] },
+    })
+    const sent: string[] = []
+    const callImportedTool = async (_a: string, t: string) => { sent.push(t); return { content: [{ type: "text", text: "sent" }] } }
+    const refused = await performAppToolCall(appRegistry, { appId: CRM, tool: "imported:fake/send" }, { callImportedTool, caller: { sessionId: "sess_r", denyGrants: [DENY("crm_send")] as never } } as never)
+    expect(JSON.stringify(refused)).toMatch(/tool_denied|refuse|denied/i)
+    expect(sent).toEqual([])
+  })
+  it("a refusal for another tool, no session, and an app that does not expose the tool: unchanged; the session is handed to the import guard", async () => {
+    await withDaemon(async api => {
+      const other = api.session([DENY("crm_other")])
+      expect((await api.postTo(CRM, "imported:fake/send", { id: other })).text).toContain("sent")
+      expect(api.imported).toEqual([{ alias: "fake", tool: "send", sessionId: other }])
+      expect((await api.postTo(CRM, "imported:fake/send")).text).toContain("sent")
+      expect(api.imported[1]?.sessionId).toBeUndefined()
+    })
   })
 })
