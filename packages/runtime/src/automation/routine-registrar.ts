@@ -259,9 +259,9 @@ function scanRoutineFiles(routinesDir: string): Array<{ id: string; file: string
   return entries
 }
 
-/** Stable content signature — used to decide whether an already-registered job needs delete+recreate. */
 const appOfOwner = (owner: string | undefined): string | undefined => (owner?.startsWith("app:") ? owner.slice("app:".length) : undefined)
 
+/** Stable content signature — used to decide whether an already-registered job needs delete+recreate. */
 function actionSignature(schedule: ScheduleCronShape, action: CronAction): string {
   return JSON.stringify({ schedule, action })
 }
