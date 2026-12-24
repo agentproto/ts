@@ -168,7 +168,7 @@ describe("POST /approvals", () => {
     expect(parsed(out).error).toBe("invalid_reach")
   })
 
-  it("creates the request as the operator with wake and reach", async () => {
+  it("creates the request as the operator with reach, and does not take a wake target from the body", async () => {
     const { out } = await call(engine, baseAuth, {
       method: "POST",
       url: "/approvals",
@@ -183,6 +183,8 @@ describe("POST /approvals", () => {
       },
     })
     expect(out.status).toBe(201)
+    // The caller is told, not ignored in silence.
+    expect(parsed(out).wakeIgnored).toMatchObject({ reason: "unproven_target" })
     expect(engine.request).toHaveBeenCalledWith(
       {
         kind: "k",
@@ -190,7 +192,6 @@ describe("POST /approvals", () => {
         preview: "p",
         payload: { x: 1 },
         taskId: "task-1",
-        wake: { sessionId: "sess_1" },
         reach: { urgency: "now" },
         // The call enters the daemon here: the daemon names its operation.
         intake: { operationId: expect.stringMatching(/^op_/) },

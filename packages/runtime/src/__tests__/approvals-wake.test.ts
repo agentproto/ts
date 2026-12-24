@@ -84,14 +84,23 @@ describe("approval wake", () => {
     expect(sent.map(s => s.to)).toEqual(["sess_new"])
   })
 
-  it("an agent label resolves at decision time to the newest live session", async () => {
+  it("an agent label no longer picks a conversation: an older record naming only an agent wakes nobody", async () => {
     sessions.set("sess_1", live("sess_1", "orchestrator-agent-emploi", "2026-11-10T10:00:00Z"))
     const rec = ask({ agent: "Orchestrator-Agent-Emploi" })
-    sessions.set("sess_2", live("sess_2", "orchestrator-agent-emploi", "2026-11-10T12:00:00Z"))
 
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
 
-    expect(sent.map(s => s.to)).toEqual(["sess_2"])
+    expect(sent).toEqual([])
+  })
+
+  it("two conversations carry the same label: only the one that asked is woken", async () => {
+    sessions.set("sess_1", live("sess_1", "emploi", "2026-11-10T10:00:00Z"))
+    sessions.set("sess_2", live("sess_2", "emploi", "2026-11-10T12:00:00Z"))
+    const rec = ask({ sessionId: "sess_1", agent: "emploi" })
+
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+
+    expect(sent.map(s => s.to)).toEqual(["sess_1"])
   })
 
   it("no wake target, or no live target: nothing is sent", async () => {

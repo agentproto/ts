@@ -168,7 +168,10 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       wake: z
         .boolean()
         .optional()
-        .describe("When true, the daemon re-prompts YOUR session as soon as a human decides, instead of you polling."),
+        .describe(
+          "On by default: the daemon re-prompts YOUR session (or its proven continuation) when the request is decided, expires or is cancelled, instead of you polling. " +
+            "Pass false to opt out. A caller with no proven session (or the shared claude-desktop identity) gets `wakeSet: false` and a reason.",
+        ),
       consumableByAgent: z
         .boolean()
         .optional()
@@ -263,7 +266,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             // On an attested path (a requestable target, the created tool) the daemon knows the origin: a model-chosen appId is ignored.
             ...(input.appId !== undefined && !(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND) ? { appId: input.appId } : {}),
             ...(expiresAt !== undefined ? { expiresAt } : {}),
-            ...(input.wake && callerSessionId && callerSessionId !== SHARED_CLAUDE_DESKTOP_ID
+            ...(input.wake !== false && callerSessionId && callerSessionId !== SHARED_CLAUDE_DESKTOP_ID
               ? { wake: { sessionId: callerSessionId } }
               : {}),
             ...(reach !== undefined ? { reach } : {}),
@@ -293,7 +296,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         return jsonContent({
           ...withCardMeta(record),
           ...(reused ? { reused: true } : {}),
-          ...(input.wake === true ? { wakeSet: woken, ...(woken ? {} : { wakeReason }) } : {}),
+          ...(input.wake !== false ? { wakeSet: woken, ...(woken ? {} : { wakeReason }) } : {}),
         })
       } catch (err) {
         if (err instanceof ApprovalError) {
