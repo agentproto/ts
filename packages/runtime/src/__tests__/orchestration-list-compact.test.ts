@@ -19,7 +19,7 @@ import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessi
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import type { CompletionPolicySupervisor, PolicyRunState } from "../orchestration/supervisor.js"
 import type { ActivityProjector } from "../orchestration/activities.js"
-import type { ActivityRecord } from "../orchestration/activity-projection.js"
+import type { ActivityRecord, ActivityTurnInfo } from "../orchestration/activity-projection.js"
 import { createEventRing } from "../event-ring.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 
@@ -295,7 +295,7 @@ describe("activities_list (tool-transformer migration)", () => {
   })
 
   it("a turn activity keeps its structured `turn` field in the compact row", async () => {
-    const turn = { number: 2, phase: "running", sessionName: "Add VAT" }
+    const turn: ActivityTurnInfo = { number: 2, phase: "running", sessionName: "Add VAT" }
     const c = await client({
       activityProjector: { ...stubProjector, list: () => [{ ...ACTIVITY, turn }] },
     })
