@@ -663,3 +663,146 @@ describe("xargs: an option whose value is optional may be followed by a number t
     expect(run(denyRmAllow, "xargs --max-lines echo rm x").verdict).toBe("allow")
   })
 })
+
+describe("an option no table establishes: whatever may be a command is read, as doubtful", () => {
+  // `zzcible` is a program that exists nowhere. `-j` is a letter that is in no table below; `--zzopt` is an option that is in none.
+  const denyZ = sealed({ [`${SH}(zzcible *)`]: DENY }, "allow")
+  const LAUNCHERS = ["sudo", "doas", "env", "time", "nohup", "command", "exec", "builtin", "setsid", "nice", "ionice", "timeout", "stdbuf", "xargs", "caffeinate"]
+  // The words a launcher takes before the command (`timeout 5 cmd`).
+  const given = (l: string): string => (l === "timeout" ? "5 " : "")
+  // fish is not installed where this was written: its cases come from fish(1), not from a program that was run. The other shells were run (bash 3.2 and 5, zsh, dash, ksh).
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"]
+  const texts = (c: string): string[] => commandReadings(c, splitCompound(c).parts).map(r => r.text)
+
+  describe.each(LAUNCHERS)("%s", l => {
+    it.each([
+      // before the command, after the launcher
+      `${l} --zzopt ${given(l)}zzcible x`,
+      `${l} -j ${given(l)}zzcible x`,
+      `${l} --zzopt -j ${given(l)}zzcible x`,
+      // glued to the command
+      `${l} --zzopt=zzcible x`,
+      `${l} -jzzcible x`,
+      `${l} -jjjzzcible x`,
+      `${l} -- --zzopt=zzcible x`.replace("-- ", ""),
+    ])("a reading holds the command, doubtful: %j", command => {
+      expect(texts(command).some(t => t.includes("zzcible")), command).toBe(true)
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("ask")
+      expect(r.reading?.doubtful, command).toBe(true)
+    })
+    it.each([
+      // an option after an established command belongs to that command
+      `${l} ${given(l)}zzcible --zzopt x`,
+      `${l} ${given(l)}zzcible -j x`,
+      `${l} ${given(l)}zzcible --zzopt=v x`,
+    ])("an option after the command is the command's: %j", command => {
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("deny")
+      expect(r.reading?.doubtful, command).toBe(false)
+    })
+  })
+
+  describe.each(SHELLS)("%s", sh => {
+    it.each([
+      `${sh} --zzopt -c 'zzcible x'`,
+      `${sh} -j -c 'zzcible x'`,
+      // fish takes the word after `-c` as the line, whatever it looks like
+      ...(sh === "fish" ? [] : [`${sh} -c --zzopt 'zzcible x'`]),
+      `${sh} -j zzcible x`,
+      `${sh} --zzopt zzcible x`,
+      `${sh} --zzopt=zzcible x`,
+      `${sh} -jzzcible x`,
+      `${sh} -j -s zzcible x`,
+    ])("a reading holds the command, doubtful: %j", command => {
+      expect(texts(command).some(t => t.includes("zzcible")), command).toBe(true)
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("ask")
+      expect(r.reading?.doubtful, command).toBe(true)
+    })
+    it(`words after a -c line are its arguments, not an option of ${sh}`, () => {
+      if (sh === "fish") return
+      const r = run(denyZ, `${sh} -c 'zzcible x' --zzopt`)
+      expect(r.verdict).toBe("deny")
+      expect(r.reading?.doubtful).toBe(false)
+    })
+    it("an unknown option after a -c line already seen still reads the rest", () => {
+      // `-c` first, then a letter the shell does not know: the words that follow may be a command.
+      const command = sh === "fish" ? `${sh} -c 'echo' -j zzcible x` : `${sh} -c -j 'echo' zzcible x`
+      expect(texts(command).some(t => t.includes("zzcible")), command).toBe(true)
+    })
+  })
+
+  describe("env long options: a unique prefix of GNU env is that option, an ambiguous or unknown one is doubtful", () => {
+    // `env --help` of GNU coreutils 9.12: --argv0, --ignore-environment, --env0-from, --null, --unset, --chdir, --split-string, --block-signal, --default-signal, --ignore-signal, --list-signal-handling, --debug, --help, --version.
+    it.each([
+      "env --s='zzcible x'", "env --sp='zzcible x'", "env --split='zzcible x'", "env --split-string='zzcible x'",
+      "env --s 'zzcible x'", "env --split 'zzcible x'", "env --split-string 'zzcible x'",
+      "env --s='zzcible' x", "env --split='zzcible x' y", "env -i --s='zzcible x'",
+      "env --u FOO zzcible x", "env --un=FOO zzcible x", "env --c /tmp zzcible x", "env --chd=/tmp zzcible x",
+      "env --a x zzcible x", "env --argv0=x zzcible x", "env -a x zzcible x", "env --env0-from=f zzcible x", "env --e f zzcible x", "env --n zzcible x", "env --null zzcible x", "env --b zzcible x", "env --block zzcible x", "env --l zzcible x", "env --li zzcible x",
+      "env --ignore-e zzcible x", "env --ignore-en zzcible x", "env --ignore-s zzcible x", "env --deb zzcible x", "env --default zzcible x",
+    ])("exact: %j", command => {
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("deny")
+      expect(r.reading?.doubtful, command).toBe(false)
+    })
+    it.each([
+      "env --d zzcible x", "env --de zzcible x", "env --i zzcible x", "env --ig zzcible x", "env --ignore zzcible x", "env --zzopt zzcible x", "env --zzopt=zzcible x", "env --ss='zzcible x'", "env --splitx='zzcible x'",
+    ])("ambiguous or unknown, so doubtful: %j", command => {
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("ask")
+      expect(r.reading?.doubtful, command).toBe(true)
+    })
+    it.each(["env --h zzcible x", "env --help zzcible x", "env --ve zzcible x", "env --version zzcible x"])("a lookup runs nothing: %j", command => {
+      expect(run(denyZ, command).verdict, command).toBe("allow")
+    })
+    it("another launcher does not take a prefix: its abbreviated long option stays doubtful", () => {
+      const r = run(denyZ, "timeout --sig KILL 5 zzcible x")
+      expect(r.verdict).toBe("ask")
+      expect(r.reading?.doubtful).toBe(true)
+    })
+  })
+
+  describe("zsh takes the name attached to -o and -O, bash does not", () => {
+    it.each(["zsh -onullglob -c 'zzcible x'", "zsh -oglobdots -c 'zzcible x'", "zsh -Oextendedglob -c 'zzcible x'", "zsh -eonullglob -c 'zzcible x'", "zsh -onullglob -oglobdots -c 'zzcible x'"])("exact: %j", command => {
+      const r = run(denyZ, command)
+      expect(r.verdict, command).toBe("deny")
+      expect(r.reading?.doubtful, command).toBe(false)
+    })
+    it("zsh -onoexec runs nothing, and +o noexec after it brings the run back", () => {
+      expect(run(denyZ, "zsh -onoexec -c 'zzcible x'").verdict).toBe("allow")
+      expect(run(denyZ, "zsh -onoexec +o noexec -c 'zzcible x'").verdict).toBe("deny")
+    })
+    it("bash and dash keep the next word as the name: the line is not a command it runs", () => {
+      expect(run(denyZ, "bash -o noexec -c 'zzcible x'").verdict).toBe("allow")
+      expect(run(denyZ, "dash -o noglob -c 'zzcible x'").verdict).toBe("deny")
+    })
+  })
+
+  describe("a bound reached is a question, never nothing", () => {
+    const longGroup = `-${"j".repeat(5000)}`
+    const manyOptions = Array.from({ length: 300 }, (_, k) => `--zzopt${k}`).join(" ")
+    it.each([
+      `sudo ${longGroup} zzcible x`,
+      `sudo ${longGroup}zzcible x`,
+      `sudo ${manyOptions} zzcible x`,
+      `sudo ${manyOptions} ${longGroup} zzcible x`,
+      `env ${manyOptions} -${"j".repeat(300)}zzcible x`,
+      `bash ${manyOptions} zzcible x`,
+      `bash ${longGroup} ${manyOptions} -c 'zzcible x'`,
+      `zsh ${manyOptions} -c 'echo' zzcible x`,
+    ])("%#", command => {
+      const start = Date.now()
+      const r = run(denyZ, command)
+      expect(Date.now() - start).toBeLessThan(2000)
+      expect(r.verdict).toBe("ask")
+      expect(r.reading?.doubtful).toBe(true)
+    })
+    it("stays within the bounds of readings", () => {
+      const command = `sudo ${Array.from({ length: 2000 }, (_, k) => `-j${"k".repeat(60)}${k}`).join(" ")} zzcible x`
+      const n = commandReadings(command, splitCompound(command).parts).length
+      expect(n).toBeLessThanOrEqual(READING_LIMITS.readings + READING_LIMITS.reserve + READING_LIMITS.heads + 1)
+    })
+  })
+})

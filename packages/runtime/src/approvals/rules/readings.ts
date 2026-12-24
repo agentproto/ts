@@ -19,7 +19,7 @@ export interface CommandReading {
 
 /** Bounds: a longer line, a deeper nesting or more readings than this is read as doubtful, never skipped. */
 /** `work`: the total text the readings of one line may produce, however they are reached; past it the rest is read leniently, once. */
-export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8, work: 131_072, hard: 1_048_576, heads: 1024 } as const
+export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8, group: 34, work: 131_072, hard: 1_048_576, heads: 1024 } as const
 
 // ── A shell line read into its simple commands ──────────────────────────────────────────────────
 
@@ -517,12 +517,15 @@ interface LauncherSpec {
   lookup?: string
   /** Long options that only look something up. */
   longLookup?: readonly string[]
+  /** GNU `getopt_long` programs accept a unique prefix of a long option (`env --split`, `--s`). Set only where the table below lists every long option of the program. */
+  prefixLong?: true
 }
 
 const LAUNCHERS: ReadonlyMap<string, LauncherSpec> = new Map<string, LauncherSpec>([
   ["sudo", { value: "ughpCTrtUDR", flag: "AbEeHiKklnPSsVvB", shellFlag: "si", lookup: "lvVKe", longValue: ["user", "group", "host", "prompt", "chdir", "chroot", "role", "type", "close-from", "other-user", "command-timeout"], longFlag: ["askpass", "background", "preserve-env", "login", "non-interactive", "shell", "stdin", "reset-timestamp", "remove-timestamp", "set-home", "preserve-groups", "bell"], longLookup: ["list", "validate", "version", "help", "edit"] }],
   ["doas", { value: "uC", flag: "nsL" }],
-  ["env", { value: "uCPS", flag: "i0v", splitValue: "S", splitLong: "split-string", longValue: ["unset", "chdir", "split-string"], longFlag: ["ignore-environment", "null", "debug", "block-signal", "default-signal", "ignore-signal", "list-signal-handling"] }],
+  // GNU coreutils `env --help` lists every long option below; `--block-signal`, `--default-signal` and `--ignore-signal` take their value only attached (`=SIG`), so they are flags here.
+  ["env", { value: "uCPSa", flag: "i0v", splitValue: "S", splitLong: "split-string", longValue: ["unset", "chdir", "split-string", "argv0", "env0-from"], longFlag: ["ignore-environment", "null", "debug", "block-signal", "default-signal", "ignore-signal", "list-signal-handling"], longLookup: ["help", "version"], prefixLong: true }],
   ["time", { value: "fo", flag: "pvalV", longValue: ["format", "output"], longFlag: ["portability", "verbose", "append"] }],
   ["nohup", { value: "", flag: "" }],
   ["command", { value: "", flag: "p", lookup: "vV" }],
@@ -559,6 +562,18 @@ const baseName = (w: string): string => w.slice(w.lastIndexOf("/") + 1)
 /** A program name that expands before it is found: its value is not the text. Only the last segment counts: `~/bin/rm` runs a program called `rm`. */
 const expands = (w: string): boolean => w !== "[" && /[$`*?[\]{}~]/.test(w)
 
+/**
+ * The long option a name stands for. Exact names always; for a program that accepts the unique prefix of a long option (`prefixLong`), a prefix that starts
+ * exactly one option of its table is that option. An ambiguous or an unknown prefix is `undefined`: this reader cannot tell which program runs, so it is not established.
+ */
+function longName(spec: LauncherSpec, name: string): string | undefined {
+  const all = [...(spec.longValue ?? []), ...(spec.longFlag ?? []), ...(spec.longLookup ?? [])]
+  if (all.includes(name)) return name
+  if (spec.prefixLong !== true || name === "") return undefined
+  const found = [...new Set(all.filter(n => n.startsWith(name)))]
+  return found.length === 1 ? found[0] : undefined
+}
+
 type Consumed = { rest: string[]; shell?: string; lookup?: true; doubt?: true; tails?: string[] } | "unknown"
 
 /**
@@ -594,7 +609,8 @@ function consumeLauncher(given: string[], spec: LauncherSpec): Consumed {
     }
     if (w.startsWith("--")) {
       const eq = w.indexOf("=")
-      const name = w.slice(2, eq < 0 ? undefined : eq)
+      const name = longName(spec, w.slice(2, eq < 0 ? undefined : eq))
+      if (name === undefined) return "unknown"
       if (spec.longValue?.includes(name)) {
         const value = eq >= 0 ? w.slice(eq + 1) : words[i + 1]
         if (value === undefined) return "unknown"
@@ -650,7 +666,7 @@ interface ShellInvocation {
   /** A command was given as the value of an option, so what follows the options is not a script (fish `-c`). */
   commanded: boolean
   /** Words that may be a command line because the role of the option they follow is not established by this shell's table: read as doubtful. */
-  maybe: string[]
+  maybe: { value: string; after: string[] }[]
   /** The script file it runs. */
   scriptFile?: string
   /** It reads its commands from its input. */
@@ -720,7 +736,7 @@ function shellInvocation(shell: string, args: string[]): ShellInvocation {
   let unsure = false
   let commanded = false
   const lines: string[] = []
-  const maybe: string[] = []
+  const maybe: { value: string; after: string[] }[] = []
   let i = 0
   /** The value of an option read at `args[i]`: attached (`-Cx`, `--opt=x`) or the next word, which is then consumed. */
   const valueOf = (attached: string | undefined): string | undefined => {
@@ -746,7 +762,7 @@ function shellInvocation(shell: string, args: string[]): ShellInvocation {
       } else if (name === "no-execute" && fish) noexec = true
       else if (!spec.longFlag.includes(name)) {
         unsure = true
-        if (attached !== undefined && attached !== "") maybe.push(attached)
+        if (attached !== undefined && attached !== "") maybe.push({ value: attached, after: args.slice(i + 1, i + 1 + READING_LIMITS.launchers * 2) })
       }
       continue
     }
@@ -769,6 +785,11 @@ function shellInvocation(shell: string, args: string[]): ShellInvocation {
           valueOf(attached)
           break
         }
+        // zsh takes the name attached to the letter (`-onullglob`); bash rejects that form, so there the next word stays the value.
+        if (shell === "zsh" && attached !== "") {
+          if (ch === "o" && attached === "noexec") noexec = on
+          break
+        }
         const value = valueOf(undefined)
         if (ch === "o" && value === "noexec") noexec = on
         continue
@@ -779,7 +800,7 @@ function shellInvocation(shell: string, args: string[]): ShellInvocation {
       else if (!spec.flag.includes(ch)) {
         // Not in the table of this shell: it may take a value, and what is attached to it, or follows it, may be a line.
         unsure = true
-        if (attached !== "") maybe.push(attached)
+        if (attached !== "") maybe.push({ value: attached, after: args.slice(i + 1, i + 1 + READING_LIMITS.launchers * 2) })
         break
       }
     }
@@ -1035,9 +1056,55 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     add(text, doubtful, via)
     if (words.length === 1) add(`${text} `, doubtful, via)
   }
-  /** Anything that may be the command: from each word on. The way out of a launcher whose options are not known. */
+  /** The first word of a text: what a rule on a program is matched against when the rest of a reading could not be kept. */
+  const headOf = (text: string): string => baseName(/^\S*/.exec(text)![0])
+  /** A reading of the bare program only (and its trailing-space form), for a candidate past a bound: doubtful, and the line is read leniently at the end. */
+  const bare = (text: string, via: string[]): void => {
+    overflow = true
+    const head = headOf(text)
+    if (head !== "" && !head.startsWith("-")) add(`${head} `, true, via)
+  }
+  /**
+   * Anything that may be the command: from each word on. The way out of a launcher whose options are not known. Past the first words only the bare program is
+   * read (a bound is reached: the line is also read leniently, and all of it is doubtful).
+   */
   const anywhere = (words: string[], via: string[]): void => {
-    for (let i = 0; i < Math.min(words.length, READING_LIMITS.launchers * 2); i += 1) if (words[i] !== "" && !words[i]!.startsWith("-")) emit(words.slice(i), true, via)
+    const near = READING_LIMITS.launchers * 2
+    for (let i = 0; i < words.length; i += 1) {
+      const w = words[i]!
+      if (w === "" || w.startsWith("-")) continue
+      if (i < near) emit(words.slice(i), true, via)
+      else bare(w, via)
+    }
+  }
+  /**
+   * What an option this reader does not know may carry: a value attached to it (`--x=V`, `-xV`, and any later letter of a group `-abV`), which may be a command or a
+   * command line, followed by the words after it. Read as doubtful. Bounded: a group is looked at from its first and its last letters only, and past the first words
+   * only the program is read; a bound reached is also read leniently.
+   */
+  const hidden = (words: string[], via: string[], depth: number): void => {
+    const near = READING_LIMITS.launchers * 2
+    const here = [...via, "unknown option"]
+    for (let i = 0; i < words.length; i += 1) {
+      const w = words[i]!
+      if (w.length < 2 || w[0] !== "-") continue
+      const found = new Set<string>()
+      const eq = w.indexOf("=")
+      if (eq > 0) found.add(w.slice(eq + 1))
+      if (!w.startsWith("--")) {
+        const first = Math.min(w.length, READING_LIMITS.group)
+        for (let k = 2; k < first; k += 1) found.add(w.slice(k))
+        for (let k = Math.max(first, w.length - READING_LIMITS.group); k < w.length; k += 1) found.add(w.slice(k))
+        if (w.length > 2 * READING_LIMITS.group) overflow = true
+      }
+      for (const c of found) if (c !== "") attached(c, words.slice(i + 1, i + 1 + near), i < near, here, depth)
+    }
+  }
+  /** A value that may be a command (or a line) with the words after it: read as doubtful, or only by its program once a bound is reached. */
+  const attached = (value: string, after: string[], near: boolean, via: string[], depth: number): void => {
+    if (!near || spend(value.length)) return bare(value, via)
+    sub(value, true, via, depth + 1)
+    if (!/\s/.test(value)) emit([value, ...after], true, via)
   }
   /** A line that could not be followed: cut where a command may start, quotes ignored, and every command found is doubtful. */
   const lenient = (text: string, via: string[], _depth: number): void => {
@@ -1076,7 +1143,7 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     switch (end.kind) {
       case "none": return
       case "expands": return anywhere(end.words, [...via, ...end.via])
-      case "unknown": case "deep": return anywhere(end.words, [...via, ...end.via])
+      case "unknown": case "deep": hidden(end.words, [...via, ...end.via], depth); return anywhere(end.words, [...via, ...end.via])
       case "line": return end.text === "" ? undefined : sub(end.text, doubtful, [...via, ...end.via], depth + 1)
       case "program": break
     }
@@ -1097,9 +1164,13 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
       if (inv.commandString !== undefined) sub(inv.commandString, doubtful || inv.unsure, shown, depth + 1)
       for (const line of inv.lines) sub(line, doubtful || inv.unsure, shown, depth + 1)
       // What an option the table of this shell does not know may carry is read as a line, doubtful.
-      for (const w of inv.maybe.slice(0, 8)) sub(w, true, [...here, `${name} (unknown options)`], depth + 1)
-      // Options that are not known: every word after them may be the line, so each is read, as doubtful.
-      if (inv.commandString === undefined && !inv.commanded && inv.unsure) for (const w of inv.rest.slice(0, 8)) sub(w, true, [...here, `${name} (unknown options)`], depth + 1)
+      const unknown = [...here, `${name} (unknown options)`]
+      inv.maybe.forEach((m, k) => attached(m.value, m.after, k < 8, unknown, depth))
+      // Options that are not known: every word after them may be the line, or the command, so each is read, as doubtful, even when a `-c` line was seen.
+      if (inv.unsure) {
+        inv.rest.forEach((w, k) => (k < 8 ? sub(w, true, unknown, depth + 1) : bare(w, unknown)))
+        anywhere(inv.rest, unknown)
+      }
       return
     }
     // A trap's command runs later, but it is a command line given as text.
