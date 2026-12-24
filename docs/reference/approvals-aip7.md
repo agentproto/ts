@@ -401,12 +401,17 @@ between is told to retry), against the target `workflow:<workflow>/<step>`, for 
 session that launched the run (a run started by a schedule or a CLI call has none, and
 is read as an agent the daemon cannot name). The answer is applied like this:
 
-- `allow` approves the step only when the rule **names a workflow target**: the exact step,
-  or `workflow:<id>/*`. A broad `allow` (the `"*"` fallback, a default, `workflow:*`, a whole
-  category) never approves a step: it is parked and asked as without rules. A rule that
+- `allow` approves the step only when the rule **names this step's workflow target**: the rule
+  must end with exactly `workflow:<id>/<step>` or `workflow:<id>/*` for the workflow the step
+  belongs to. A broad `allow` (the `"*"` fallback, a default, `workflow:*`, `workflow:*/<step>`,
+  a whole category) never approves a step: it is parked and asked as without rules. A rule that
   approves opens no request; the ledger and the event say `who: "rule"` (`by: "system"`).
 - `deny` rejects the step, broad or not: its reject branch runs and the note says which rule
-  refused. No exception is offered for a step.
+  refused. No exception is offered for a step. One exception: a run with **no launching session**
+  (a schedule, the command line) is read by the daemon against the rules of every layer, so a
+  `deny` written for a single agent would otherwise reject the steps of every scheduled
+  workflow. For such a run only a `deny` that names the exact step or `workflow:<id>/*`
+  rejects; any other `deny` leaves the step parked and the request opens for the owner alone.
 - `ask` opens the request with the responders and the rule it names, and both doors enforce
   them. On the request, the engine's own checks apply. Through `workflow_escalation_resolve`,
   a delegate (an orchestrator inside its scope) must be one of the named responders, with the
@@ -418,6 +423,13 @@ is read as an agent the daemon cannot name). The answer is applied like this:
 - No rule, or only the implied default: nothing changes (the request names the declared
   `approvers`, labelled "not enforced"). Rules that cannot be read: the step is never
   approved, the request is for the owner alone.
+
+The rules are read by the call gate, which needs no approvals engine: a `deny`, or an `allow`
+that names the step, applies even when no request can be opened. An `ask` then parks the step
+and keeps its responders for the tool door. A rule that cannot be read is never taken for "no
+rule". `workflow_escalation_resolve` records the answer of the operator as the `who` they pass
+(default `human`), except the words the daemon writes itself (`rule`, `timeout`, `cancelled`,
+`delegated:…`), which become `human`.
 
 An approval made by delegation is ledgered `by: "delegated"`, and the reason a delegate gives
 is the note.

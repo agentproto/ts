@@ -22,7 +22,8 @@ import { readAppStateEvents } from "../apps/state.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createCallGate } from "../approvals/call-gate/gate.js"
-import { createWorkflowRequests } from "../approvals/workflow-requests/requests.js"
+import { namesWorkflowTarget } from "../approvals/workflow-requests/ruling.js"
+import { createLazyWorkflowRequests, createWorkflowRequests } from "../approvals/workflow-requests/requests.js"
 import { registerWorkflowEscalationResolveTool } from "../approvals/answer-tools.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import type { RulesInput } from "../approvals/rules/types.js"
@@ -121,7 +122,7 @@ async function until(check: () => boolean, what: string): Promise<void> {
   if (!check()) throw new Error(`never: ${what}`)
 }
 
-function boot(rules: RulesInput | "unreadable") {
+function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean } = {}) {
   tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-rules-"))
   const path = join(tmpDir, "WORKFLOW.md")
   writeFileSync(path, "---\nname: Rules\nid: rules-wf\ndescription: One approval.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: signoff\n    kind: approval\n    prompt: Approve?\n    approvers:\n      - role: maintainer\n    timeout_ms: 600000\n---\n", "utf8")
@@ -142,7 +143,7 @@ function boot(rules: RulesInput | "unreadable") {
     attestedOperatorOf: id => ROWS[id]?.operator,
     findApprovalForCall: q => engine.findApprovalForCall(q),
   })
-  const requests = createWorkflowRequests({ engine, gate: () => gate })
+  const requests = opts.noEngine ? createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") }, undefined, () => gate) : createWorkflowRequests({ engine, gate: () => gate })
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data"), agents: [], workflows: [{ id: "rules-wf", path }], unvalidatedAgentTools: [] })
   const runner = createWorkflowRunner({
@@ -321,5 +322,87 @@ describe("a run with no launching session (a schedule, the CLI)", () => {
     const started = await b.runner.startFromFile({ path: b.path, appRunId: "apprun_1" })
     await until(() => b.runner.status(started.runId)?.status === "done", "run done")
     expect(b.cardOf()).toBeUndefined()
+  })
+})
+
+describe("which rule ids name a workflow target", () => {
+  const wf = "rules-wf"
+  const step = "signoff"
+  it("only the exact step or workflow:<id>/* of this very workflow", () => {
+    expect(namesWorkflowTarget("defaults:workflow:rules-wf/signoff", wf, step)).toBe(true)
+    expect(namesWorkflowTarget("defaults:workflow:rules-wf/*", wf, step)).toBe(true)
+    for (const id of [
+      "defaults:workflow:*/signoff", "defaults:workflow:*", "defaults:workflow:*/*", "defaults:workflow:rules-*/signoff", "defaults:workflow:other-wf/signoff",
+      "defaults:workflow:rules-wf/other", "defaults:*", "defaults:category:workflow",
+      // a layer whose name ends in "workflow" gives no right to a broad pattern
+      "my-workflow:app:*", "my:workflow:app:*", "workflow:rules-wf/signoff",
+    ]) expect(namesWorkflowTarget(id, wf, step), id).toBe(false)
+  })
+  it("a broad pattern through the real gate does not approve", async () => {
+    const b = boot(sealed({ defaults: { rules: { "workflow:*/signoff": "allow" } } }))
+    const started = await startedBy(b)
+    await until(() => b.cardOf() !== undefined, "the request")
+    expect(b.runner.status(started.runId)?.status).toBe("awaiting-approval")
+  })
+})
+
+describe("a rule is read without the approvals engine", () => {
+  it("a deny rejects the step, a naming allow approves it, even though no request can be opened", async () => {
+    for (const [rule, approved] of [["deny", false], ["allow", true]] as const) {
+      const b = boot(sealed({ defaults: { rules: { [TARGET]: rule } } }), { noEngine: true })
+      const started = await startedBy(b)
+      await until(() => b.runner.status(started.runId)?.status === "done", "run done")
+      const l = await ledgered(b.ledger)
+      expect(l[0]).toMatchObject({ by: "system", payload: { approved, who: "rule" } })
+      engines.pop()!.dispose()
+    }
+  })
+  it("an ask with no engine parks the step and keeps its responders for the tool door", async () => {
+    const b = boot(sealed({ defaults: { rules: { [TARGET]: { decision: "ask", approver: ["operator://editor"] } } } }), { noEngine: true })
+    const started = await startedBy(b)
+    await until(() => b.runner.status(started.runId)?.awaitingApproval !== undefined, "parked")
+    const approvalId = b.runner.status(started.runId)!.awaitingApproval!.approvalId
+    await new Promise(res => setTimeout(res, 60))
+    expect(await b.resolveAs("sess_other", { runId: started.runId, approvalId, approved: true })).toMatchObject({ error: "not_a_responder" })
+  })
+})
+
+describe("a run with no launching session and a deny written for someone else", () => {
+  const launch = (b: ReturnType<typeof boot>) => b.runner.startFromFile({ path: b.path, appRunId: "apprun_1" })
+  it("a broad deny does not reject the step: the request opens for the owner alone", async () => {
+    for (const block of [{ defaults: { "*": "deny" } }, { defaults: { rules: { "workflow:*": "deny" } } }, { defaults: { rules: { "workflow:*/signoff": "deny" } } }]) {
+      const b = boot(sealed(block))
+      const started = await launch(b)
+      await until(() => b.cardOf() !== undefined, "the request")
+      expect(b.runner.status(started.runId)?.status).toBe("awaiting-approval")
+      // Nobody but the owner answers it: a delegate with a delegation is refused on the request.
+      await expect(b.engine.decideByDelegate(b.cardOf()!.id, { operator: "operator:editor", sessionId: "sess_ed" }, "approve")).rejects.toThrow()
+      await b.engine.decideByChannel(b.cardOf()!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+      await until(() => b.runner.status(started.runId)?.status === "done", "run done")
+      engines.pop()!.dispose()
+    }
+  })
+  it("a deny that names the step, or workflow:<id>/*, rejects it", async () => {
+    for (const target of [TARGET, "workflow:rules-wf/*"]) {
+      const b = boot(sealed({ defaults: { rules: { [target]: "deny" } } }))
+      const started = await launch(b)
+      await until(() => b.runner.status(started.runId)?.status === "done", "run done")
+      expect((await ledgered(b.ledger))[0]).toMatchObject({ payload: { approved: false, who: "rule" } })
+      engines.pop()!.dispose()
+    }
+  })
+})
+
+describe("who an operator may claim to be", () => {
+  it("a reserved who (rule, timeout, cancelled, delegated:…) is written as human", async () => {
+    for (const who of ["rule", "timeout", "cancelled", "delegated:sess_x"]) {
+      const b = boot(sealed({}))
+      const started = await startedBy(b)
+      await until(() => b.runner.status(started.runId)?.awaitingApproval !== undefined, "parked")
+      const approvalId = b.runner.status(started.runId)!.awaitingApproval!.approvalId
+      expect(await b.resolveAs(undefined, { runId: started.runId, approvalId, approved: true, who })).toMatchObject({ ok: true })
+      expect((await ledgered(b.ledger))[0], who).toMatchObject({ by: "human", payload: { who: "human" } })
+      engines.pop()!.dispose()
+    }
   })
 })

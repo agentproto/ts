@@ -211,7 +211,8 @@ export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngi
       try { void sweep().catch(() => undefined); return get().open(i) } catch (err) { hurt(`no request could be opened for step ${i.stepId}; the step stays parked`, err); return undefined }
     },
     // Without an engine no request exists, so nothing is ruled either: the step parks as it always did.
-    ruling: async step => { try { return await get().ruling(step) } catch { return { kind: "none" } } },
+    // The rules are read by the gate, which needs no engine: a deny still rejects, and a rule that cannot be read is never taken for no rule.
+    ruling: step => rulingOf((gate ?? installedCallGate)(), step),
     resolved: (id, how) => {
       try { get().resolved(id, how) } catch (err) { hurt(`the request of ${id} could not be closed`, err) }
     },

@@ -20,13 +20,16 @@ export type StepRuling =
   | { kind: "refuse"; rule?: string; message: string }
   | { kind: "ask"; open: GateOpen; rule?: string }
   | { kind: "unreadable" }
+  /** A run with no launching session read a rule written for someone else: nobody but the owner answers it. */
+  | { kind: "owner" }
 
-/** `<layer>:<pattern>` names a workflow target when the pattern starts with `workflow:` and is more than a wildcard. */
-export function namesWorkflowTarget(ruleId: string): boolean {
-  const at = ruleId.indexOf("workflow:")
-  if (at < 0) return false
-  const rest = ruleId.slice(at + "workflow:".length)
-  return rest !== "" && !/^\*+$/.test(rest)
+/**
+ * A rule id is `<layer>:<pattern>`. It names this step's workflow target only when it ends with `:` and exactly the step's
+ * target, or exactly `workflow:<id>/*` of this workflow. Anything else (a wildcard workflow, another step, a layer whose own name
+ * happens to contain `workflow`) never counts.
+ */
+export function namesWorkflowTarget(ruleId: string, workflowId: string, stepId: string): boolean {
+  return ruleId.endsWith(`:${workflowTarget(workflowId, stepId)}`) || ruleId.endsWith(`:${workflowTarget(workflowId, "*")}`)
 }
 
 export async function rulingOf(gate: CallGate | undefined, step: { workflowId: string; stepId: string; runId: string; sessionId?: string }): Promise<StepRuling> {
@@ -38,9 +41,13 @@ export async function rulingOf(gate: CallGate | undefined, step: { workflowId: s
       pathWithoutRule: true, peek: true, ...(step.sessionId !== undefined ? { sessionId: step.sessionId } : {}),
     })
     switch (d.kind) {
-      case "refuse": return { kind: "refuse", ...(d.refusal.rule !== undefined ? { rule: d.refusal.rule } : {}), message: d.refusal.message }
+      case "refuse":
+        // No launching session (a schedule, the CLI): the daemon reads the rules of every layer, so a `deny` written for one agent would
+        // otherwise reject the steps of every scheduled workflow. Only a deny that names this workflow rejects; any other goes to the owner.
+        if (step.sessionId === undefined && !d.refusal.ruleIds.some(id => namesWorkflowTarget(id, step.workflowId, step.stepId))) return { kind: "owner" }
+        return { kind: "refuse", ...(d.refusal.rule !== undefined ? { rule: d.refusal.rule } : {}), message: d.refusal.message }
       case "ask": return { kind: "ask", open: d.open, ...(d.open.facts.policyRuleId !== undefined ? { rule: d.open.facts.policyRuleId } : {}) }
-      case "pass": return d.ruleIds.length > 0 && d.ruleIds.every(namesWorkflowTarget) ? { kind: "allow", rule: d.ruleIds[0]! } : { kind: "none" }
+      case "pass": return d.ruleIds.length > 0 && d.ruleIds.every(id => namesWorkflowTarget(id, step.workflowId, step.stepId)) ? { kind: "allow", rule: d.ruleIds[0]! } : { kind: "none" }
       default: return { kind: "none" }
     }
   } catch {

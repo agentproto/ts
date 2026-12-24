@@ -164,6 +164,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
                 ? { state: "ruled", responders: ruling.open.facts.responders, target, ...(ruling.rule !== undefined ? { rule: ruling.rule } : {}) }
                 : { state: "unknown" })
               return openRequest(ruling.open)
+            case "owner":
             case "unreadable":
               markRuledPermission(approvalId, { state: "unknown" })
               return openRequest()
