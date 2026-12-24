@@ -137,8 +137,10 @@ export const channelsToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         { label: "Is a token stored?", args: {}, outcome: "Returns `{ alias, configured, fingerprint, last4 }`, or `configured: false`." },
+        { label: "Does Telegram accept it, and whose bot is it?", args: { verify: true }, outcome: "Asks Telegram (`getMe`). Adds `verified: true` and `bot: { id, username, name }`, or `verified: false` with a `reason` (`token_rejected`, `telegram_error`, `timeout`, `network_error`, `telegram_token_not_configured`). Usable as an `expect` on `verified`." },
       ],
-      returns: "`configured`; compare `fingerprint` and `last4` to confirm which token is loaded.",
+      returns: "`configured`; compare `fingerprint` and `last4` to confirm which token is loaded. With `verify: true`: `verified`, `bot`, or `reason`.",
+      pitfalls: ["`verify` only checks a token that is already stored; it cannot create a bot or fetch a token. The token is never part of the result."],
     },
     telegram_bot_set_webhook: {
       effect: "external",
