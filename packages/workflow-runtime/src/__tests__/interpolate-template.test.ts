@@ -51,4 +51,27 @@ describe("interpolateTemplate renders in a single pass", () => {
       "Intro.\nOutro.",
     )
   })
+
+  describe("sections of the same name nest", () => {
+    const run = (t: string, a: unknown) => interpolateTemplate(t, bounded({ a }))
+    it("renders a nested same-name section when true", () => {
+      expect(run("{{#a}}x{{#a}}y{{/a}}z{{/a}}", true)).toBe("xyz")
+    })
+    it("drops the whole outer block when false", () => {
+      expect(run("{{#a}}x{{#a}}y{{/a}}z{{/a}}", false)).toBe("")
+    })
+    it("balances an inverted section inside a conditional of the same name", () => {
+      expect(run("{{#a}}x{{^a}}y{{/a}}z{{/a}}", true)).toBe("xz")
+      expect(run("{{^a}}x{{#a}}y{{/a}}z{{/a}}", false)).toBe("xz")
+    })
+    it("nests sections of different names", () => {
+      expect(interpolateTemplate("{{#a}}x{{#b}}y{{/b}}z{{/a}}", bounded({ a: 1, b: 1 }))).toBe("xyz")
+      expect(interpolateTemplate("{{#a}}x{{#b}}y{{/b}}z{{/a}}", bounded({ a: 1, b: 0 }))).toBe("xz")
+    })
+    it("leaves an open that is never closed as text", () => {
+      expect(run("{{#a}}x", true)).toBe("{{#a}}x")
+      expect(run("{{#a}}x{{#a}}y{{/a}}", true)).toBe("x{{#a}}y")
+      expect(run("{{#a}}x{{#b}}y{{/a}}", true)).toBe("x{{#b}}y")
+    })
+  })
 })
