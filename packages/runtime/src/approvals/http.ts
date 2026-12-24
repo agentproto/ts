@@ -77,6 +77,8 @@ import { approvalViewOf } from "./classification.js"
 import { parseProducerTarget } from "./producer-target.js"
 import { cappedExpiresAt } from "./requestable-targets.js"
 import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
+import { handleInbox, INBOX_PATH } from "./inbox/route.js"
+import type { InboxSources } from "./inbox/inbox.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 import { daemonOnlyFieldSupplied } from "./request-intake/caller-fields.js"
 import { newOperationId } from "./request-intake/operation-id.js"
@@ -98,6 +100,8 @@ export interface AdapterDecisionSurface {
 }
 
 export interface ApprovalsHttpAuth {
+  /** Where `GET /approvals/inbox` reads the held harness prompts and questions from. Absent ⇒ the list is not served. */
+  inbox?: InboxSources
   /** The daemon's per-boot bearer token. Absent ⇒ the `web_click` decision
    *  route can never pass the token half of its gate. */
   token?: string
@@ -452,6 +456,8 @@ export async function handleApprovals(
     await handleApprovalLink(req, res, engine, auth)
     return true
   }
+
+  if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, engine, auth.inbox)
 
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
