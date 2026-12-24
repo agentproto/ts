@@ -99,6 +99,11 @@ export interface UserPreset extends Partial<SessionConfig> {
    *  across an edit unless the write explicitly overrides it. Absent for a
    *  preset that has never been used to spawn. */
   lastUsedAt?: string
+  /** Free text: the rule this preset encodes. Saving replaces the whole
+   *  preset, so a save that omits `note` removes it. */
+  note?: string
+  /** ISO 8601 date or datetime: when `note` was set. */
+  notedAt?: string
 }
 
 const presetConfigSchema = z.object({
@@ -144,6 +149,12 @@ export const userPresetSchema = z.object({
   options: z.record(z.string(), z.unknown()).optional(),
   config: presetConfigSchema.optional(),
   lastUsedAt: z.string().min(1).optional(),
+  note: z.string().optional().describe("Free text: the rule this favorite encodes."),
+  notedAt: z
+    .string()
+    .refine(v => /^\d{4}-\d{2}-\d{2}(T[\w:.+-]+Z?)?$/.test(v) && !Number.isNaN(Date.parse(v)), "notedAt must be an ISO 8601 date or datetime")
+    .optional()
+    .describe("ISO 8601 date or datetime: when `note` was set."),
 }) satisfies z.ZodType<UserPreset>
 
 const userPresetsFileSchema = z.object({

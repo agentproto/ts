@@ -105,6 +105,37 @@ describe("touchUserPreset", () => {
   })
 })
 
+describe("preset note", () => {
+  it("round-trips note and notedAt through the list", async () => {
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes", note: "Use for cheap runs", notedAt: "2026-12-24" })
+    const [preset] = await listUserPresets()
+    expect(preset).toMatchObject({ note: "Use for cheap runs", notedAt: "2026-12-24" })
+  })
+
+  it("loads a presets file without the fields", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      userPresetsPath(),
+      JSON.stringify({ version: 1, presets: [{ id: "old", label: "Old", harness: "hermes" }] }),
+    )
+    const [preset] = await listUserPresets()
+    expect(preset?.id).toBe("old")
+    expect(preset?.note).toBeUndefined()
+  })
+
+  it("re-saving without note removes it", async () => {
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes", note: "x", notedAt: "2026-12-24T10:00:00Z" })
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes" })
+    const preset = await getUserPreset("n")
+    expect(preset?.note).toBeUndefined()
+    expect(preset?.notedAt).toBeUndefined()
+  })
+
+  it("rejects a notedAt that is not ISO 8601", async () => {
+    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "yesterday" })).rejects.toThrow()
+  })
+})
+
 describe("deriveRecentSpawnConfigs", () => {
   /** A minimal agent-cli row — override per case. Mirrors crash-reaper.test.ts's
    *  own `row()` fixture helper. */
