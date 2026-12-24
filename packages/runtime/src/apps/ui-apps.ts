@@ -201,6 +201,7 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
         window.McpApp.displayMode = displayMode;
         return {
           callTool: function (name, args) { return request("tools/call", { name: name, arguments: args || {} }); },
+          callAppTool: function () { return Promise.reject(new Error("callAppTool: a cross-app call is only available on a screen the daemon serves at /apps/:appId/ui, where the daemon checks the declaration; this host cannot, so nothing is sent.")); },
           sendMessage: function (p) {
             var params = typeof p === "string" ? { content: p } : (p || {});
             var content = typeof params.content === "string" ? [{ type: "text", text: params.content }] : (params.content || []);
@@ -343,6 +344,14 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
       }).catch(function () { operatorToken = null; return false; });
   }
   var operatorSession = connectOperator();
+  function readReply(res) {
+    return res.json().catch(function () {
+      throw new Error("tool-call failed: HTTP " + res.status);
+    }).then(function (body) {
+      if (!res.ok) throw new Error((body && (body.message || body.error)) || ("tool-call failed: HTTP " + res.status));
+      return body;
+    });
+  }
   // No host in a standalone tab: inline, nothing else on offer. Fed to the
   // shared display-mode controller so its toggle stays hidden here.
   var hostContext = { displayMode: "inline", availableDisplayModes: [] };
@@ -377,14 +386,23 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
             headers: operatorHeaders(),
             redirect: operatorToken ? "error" : "follow",
             body: JSON.stringify({ tool: name, args: args || {} })
-          }).then(function (res) {
-            return res.json().catch(function () {
-              throw new Error("tool-call failed: HTTP " + res.status);
-            }).then(function (body) {
-              if (!res.ok) throw new Error((body && (body.message || body.error)) || ("tool-call failed: HTTP " + res.status));
-              return body;
-            });
-          });
+          }).then(readReply);
+        },
+        // A tool of ANOTHER app, named by its id: posted to this app's own route
+        // with the target in the query. The daemon decides from ui.crossApp and
+        // the target's own gates; nothing is checked here. No operator header is
+        // sent: this app's operator grant is not the target's.
+        callAppTool: function (appId, name, args) {
+          if (typeof appId !== "string" || !appId || typeof name !== "string" || !name) {
+            return Promise.reject(new Error("callAppTool(appId, tool, args): appId and tool are required."));
+          }
+          var url = new URL(toolTarget, location.href);
+          url.searchParams.set("crossApp", appId);
+          return fetch(url.href, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ tool: name, args: args || {} })
+          }).then(readReply);
         },
         sendMessage: function () {
           return Promise.reject(new Error("sendMessage: no chat host (standalone mode)"));

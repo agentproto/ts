@@ -88,6 +88,17 @@ describe("buildBridgeScript", () => {
     expect(script).toContain('JSON.stringify({ name: name, args: args || {} })')
   })
 
+  it("callAppTool rejects with a clear error and sends nothing (app serve cannot check a cross-app declaration)", () => {
+    const script = buildBridgeScript("/__agentproto/tool-call").replace(/^<script>|<\/script>\s*$/g, "")
+    const win: Record<string, unknown> = {}
+    const fetchStub = vi.fn()
+    new Function("window", "fetch", script)(win, fetchStub)
+    return (win.McpApp as { connect(): Promise<{ callAppTool(): Promise<unknown> }> }).connect().then(async bridge => {
+      await expect(bridge.callAppTool()).rejects.toThrow(/cross-app call needs the daemon/)
+      expect(fetchStub).not.toHaveBeenCalled()
+    })
+  })
+
   it("onTeardown registers a beforeunload cleanup (standalone tab lifecycle)", () => {
     const script = buildBridgeScript("/x")
     expect(script).toContain('addEventListener("beforeunload"')

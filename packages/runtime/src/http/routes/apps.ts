@@ -10,6 +10,10 @@ import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { requestHttpBaseUrl } from "../http-app-ui.js"
 import { readJsonBody } from "../http-request-body.js"
+import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
+import { crossAppCallRefusal, type CrossAppCall } from "./cross-app-call.js"
+
+export { crossAppCallRoute } from "./cross-app-call.js"
 
 /** `POST /apps/:appId/tool-call` `{ tool, args? }` — the REST twin of the
  *  MCP `app_tool_call` gateway. When `appId` resolves to an installed app,
@@ -45,6 +49,9 @@ export async function handleAppUiToolCall(
    *  OTHER apps and agents, is not opened for it, whatever `defaults.apps.exposedTools` says. Traffic of a tunnel pairing reaches the daemon with the daemon token, not a
    *  device token, so it is not a device call and is not concerned. */
   deviceCall?: boolean,
+  /** Set when the page named another app (`?crossApp=`): `appId` is then the
+   *  TARGET, and every gate above was evaluated for it. */
+  crossCall?: CrossAppCall,
 ): Promise<void> {
   const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
   const badRequest = (message: string): void => {
@@ -54,6 +61,14 @@ export async function handleAppUiToolCall(
   if (!body || typeof body.tool !== "string") {
     badRequest('body must be `{ "tool": string, "args"?: object }`.')
     return
+  }
+  if (crossCall) {
+    const refusal = crossAppCallRefusal(appRegistry, crossCall, body.tool)
+    if (refusal) {
+      res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
+      res.end(JSON.stringify({ error: "cross_app_refused", code: refusal.code, message: `cross-app call refused: ${refusal.message}` }))
+      return
+    }
   }
   let tool = body.tool
   let args =
@@ -85,6 +100,7 @@ export async function handleAppUiToolCall(
   const installed = appRegistry.getApp(appId)
   if (anonymousOperator === "refuse" ||
       (anonymousOperator === "read" && !installed?.exposes?.tools?.some(entry => entry.id === tool && entry.access === "read"))) {
+    if (crossCall) journalCrossAppCall({ originRouteApp: crossCall.originAppId, targetApp: appId, tool, result: "refused:app_operator_required" })
     res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
     res.end(JSON.stringify({ error: "app_operator_required" }))
     return
@@ -111,6 +127,14 @@ export async function handleAppUiToolCall(
       )
   } finally {
     res.removeListener("close", onClose)
+  }
+  if (crossCall) {
+    journalCrossAppCall({
+      originRouteApp: crossCall.originAppId,
+      targetApp: appId,
+      tool,
+      result: (result as { isError?: boolean }).isError === true ? "error" : "ok",
+    })
   }
   if (abort.signal.aborted) return
   res.writeHead(200, { "content-type": "application/json" })

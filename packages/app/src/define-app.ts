@@ -44,6 +44,7 @@ import type {
 import { refKey } from "./refs.js"
 import { boundariesError } from "./boundaries.js"
 import { emitApp } from "./emit.js"
+import { crossAppError } from "./cross-app.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
 import { dataDefinitionError } from "./data-definition.js"
 import { validateExposedToolsAgainstBundle } from "./exposed-tools.js"
@@ -209,6 +210,10 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
   }
   if (def.ui?.hidden !== undefined && typeof def.ui.hidden !== "boolean") {
     throw new AppDefinitionError(`\`ui.hidden\` must be a boolean, got ${JSON.stringify(def.ui.hidden)}.`)
+  }
+  if (def.ui?.crossApp !== undefined) {
+    const problem = crossAppError(def.ui.crossApp)
+    if (problem !== undefined) throw new AppDefinitionError(problem)
   }
   if (def.ui?.toolScope !== undefined) {
     const allowedTools = new Set(def.ui.tools ?? [])

@@ -77,6 +77,7 @@ interface AppFrontmatterUi {
   readonly toolScope?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly port?: number
   readonly hidden?: boolean
+  readonly crossApp?: AppUiDefinition["crossApp"]
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]
@@ -442,6 +443,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       ...(fm.ui.toolScope !== undefined ? { toolScope: fm.ui.toolScope } : {}),
       ...(fm.ui.port !== undefined ? { port: fm.ui.port } : {}),
       ...(fm.ui.hidden !== undefined ? { hidden: fm.ui.hidden } : {}),
+      ...(fm.ui.crossApp !== undefined ? { crossApp: fm.ui.crossApp } : {}),
       ...(fm.ui.csp !== undefined ? { csp: fm.ui.csp } : {}),
       ...(build !== undefined ? { build } : {}),
       ...(fm.ui.install !== undefined ? { install: fm.ui.install as unknown as AppUiDefinition["install"] } : {}),
