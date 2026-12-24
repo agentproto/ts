@@ -39,6 +39,12 @@ exposes:
       description: >-
         Lists passes with filters, plus the totals for the day, the week and
         the month and the health of the triage.
+    - id: mailtriage.settings.set
+      mcpName: settings_set
+      access: write
+      description: >-
+        Patches the app's settings (connection, mailbox, connections link,
+        default cap, stale-pass delay); unknown keys are refused.
 ui:
   path: .agentproto/ui/index.html
   title: Mail Triage

@@ -18,6 +18,7 @@ export const sandboxCheckpointConfigShape = {
   enabled: z.boolean().optional(),
   on: sandboxCheckpointOnSchema.optional(),
   refPrefix: checkpointRefPrefixSchema.optional(),
+  push: z.enum(["private-only", "always", "never"]).optional(),
   minIntervalMs: z.number().int().min(0).optional(),
   intervalMs: z.number().int().min(0).optional(),
   timeoutMs: z.number().int().positive().optional(),
@@ -32,5 +33,5 @@ export const sandboxCheckpointOverrideSchema = z
   .refine(
     (value): value is z.infer<typeof sandboxCheckpointConfigObject> | false =>
       value === false || sandboxCheckpointConfigObject.safeParse(value).success,
-    "expected false or { enabled?, on?, refPrefix?, minIntervalMs?, intervalMs?, timeoutMs? }"
+    "expected false or { enabled?, on?, refPrefix?, push?, minIntervalMs?, intervalMs?, timeoutMs? }"
   )
