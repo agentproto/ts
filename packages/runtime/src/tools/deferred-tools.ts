@@ -81,7 +81,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
-import { NO_TOOL } from "./tool-subset.js"
+import { NO_TOOL, toolListsAdmit } from "./tool-subset.js"
 import { TOOL_CALL_LISTING, TOOL_CALL_NAME, unwrapToolCall } from "./tool-call-by-name.js"
 
 interface CatalogEntry {
@@ -101,9 +101,9 @@ export interface DeferredToolGatewayOptions {
   denyTools?: ReadonlySet<string> | undefined
 }
 
-/** Whether a request's allowlist needs `tool_search` / `tool_call`: no allowlist, or an allowed name `tools/list` hides. An empty list (or the one that stands for it) needs neither. */
+/** Whether a request's allowlist needs `tool_search` / `tool_call`: no allowlist, or an allowed name `tools/list` hides (a `*` entry may name one). An empty list (or the one that stands for it) needs neither. */
 function metaOpen(allow: ReadonlySet<string> | undefined, alwaysOn: ReadonlySet<string>): boolean {
-  return allow === undefined || [...allow].some(n => n !== NO_TOOL && n !== TOOL_SEARCH_NAME && n !== TOOL_CALL_NAME && !alwaysOn.has(n))
+  return allow === undefined || [...allow].some(n => n !== NO_TOOL && n !== TOOL_SEARCH_NAME && n !== TOOL_CALL_NAME && (n.endsWith("*") || !alwaysOn.has(n)))
 }
 
 /** `allow` plus `tool_search` when the deferred gateway must keep it, so an allowlist's pruning leaves it registered. */
@@ -196,10 +196,10 @@ export function withDeferredTools(
 ): McpServer {
   const alwaysOn = new Set([...opts.alwaysOn, TOOL_SEARCH_NAME])
   const metaAllowed = metaOpen(opts.allowTools, alwaysOn)
-  /** Whether the request's lists let this name through; a deny wins, `tool_search` / `tool_call` follow {@link metaOpen}. */
+  /** Whether the request's lists let this name through, by the rule the eager gateway applies (a deny wins, a `*` entry is a prefix). `tool_search` / `tool_call` are also offered when {@link metaOpen}. */
+  const lists = { allowTools: opts.allowTools, denyTools: opts.denyTools }
   const admits = (name: string): boolean =>
-    !(opts.denyTools?.has(name) ?? false) &&
-    (name === TOOL_SEARCH_NAME || name === TOOL_CALL_NAME ? metaAllowed : (opts.allowTools?.has(name) ?? true))
+    toolListsAdmit(name, lists) || ((name === TOOL_SEARCH_NAME || name === TOOL_CALL_NAME) && metaAllowed && !(opts.denyTools?.has(name) ?? false))
   // Every tool that passes through the proxy, always-on or not — the
   // `tools/list` override reads the always-on subset of this; `tool_search`
   // reads everything else.

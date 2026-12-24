@@ -145,6 +145,22 @@ describe("deferred loading follows the allow and deny lists", () => {
     })
   })
 
+  it("a wildcard entry is a prefix here as on the eager gateway: the matching hidden tools are found and reachable, the others are not", async () => {
+    expect(await names("?deferred=1&allowTools=role_*")).toEqual(["tool_call", "tool_search"])
+    await session("?deferred=1&allowTools=role_*", async c => {
+      const found = text(await c.callTool({ name: "tool_search", arguments: { query: "role" } }))
+      expect(found).toContain("role_list")
+      expect(found).not.toContain("workflow_list")
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).not.toBe(true)
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "workflow_list", arguments: {} } })).isError).toBe(true)
+    })
+  })
+
+  it("naming `tool_search` or `tool_call` in the list offers it, and only it", async () => {
+    expect(await names("?deferred=1&allowTools=tool_search")).toEqual(["tool_search"])
+    expect(await names("?deferred=1&allowTools=tool_call")).toEqual(["tool_call"])
+  })
+
   it("a list naming only an always-on tool offers neither discovery tool", async () => {
     expect(await names("?deferred=1&allowTools=daemon_health")).toEqual(["daemon_health"])
   })
