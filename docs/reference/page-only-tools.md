@@ -38,6 +38,8 @@ refusal of `app_tool_call`.
 | `app_tool_call` MCP verb, with or without a session | refused |
 | Route called with a session named or proved | refused |
 | Page opened with an operator grant (a session's page) | refused |
+| Page shown by a conversation host (the MCP-Apps iframe; its bridge sends `tools/call` to the host, which sends it to the daemon's `/mcp`) | refused: the only way in there is the `app_tool_call` verb, and a bundled tool is not registered on `/mcp` |
+| `agentproto app serve` | refused: it forwards by tool name to `/mcp`, passes only `ui.tools` when declared, and `/mcp` has no such tool |
 | Link token | refused |
 | Paired device | refused in this version |
 | Another app's page (`ui.crossApp`) | refused |
