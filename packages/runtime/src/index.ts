@@ -785,7 +785,7 @@ export {
   deleteUserPreset,
 } from "./user-presets.js"
 export type { UserPreset, UserPresetsFile } from "./user-presets.js"
-export { UserPresetValidationError, normalizeUserPreset } from "./user-presets.js"
+export { UserPresetValidationError, UserPresetsFileError, normalizeUserPreset } from "./user-presets.js"
 export {
   resolveSessionConfig,
   presetChain,

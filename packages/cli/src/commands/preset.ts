@@ -254,7 +254,14 @@ async function remove(args: readonly string[]): Promise<number> {
   const { positionals } = parseArgs({ args: [...args], strict: true, allowPositionals: true })
   const id = positionals[0]
   if (!id || positionals.length > 1) return missingId("delete")
-  if (!(await deleteUserPreset(id))) {
+  let deleted: boolean
+  try {
+    deleted = await deleteUserPreset(id)
+  } catch (error) {
+    process.stderr.write(`agentproto preset delete: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 2
+  }
+  if (!deleted) {
     process.stderr.write(`agentproto preset delete: no preset "${id}".\n`)
     return 1
   }
