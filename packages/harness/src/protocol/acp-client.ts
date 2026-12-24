@@ -236,7 +236,9 @@ export interface AcpProtocolOptions {
    *  `planModePermissionHandler` when `requestedMode === "plan"`. Pass a
    *  custom handler to plumb requests through a UI / governance
    *  policy. Throwing or returning a rejected promise bubbles to the
-   *  agent as an internal error. */
+   *  agent as an internal error, except when `rulesLook` is set and a rule
+   *  speaks about the request: the handler is then consulted once and a throw
+   *  there is a cancellation of the request, not an error for the agent. */
   onPermissionRequest?: AcpPermissionHandler
   /**
    * AIP-45 mode requested at spawn (`opts.config.mode` in

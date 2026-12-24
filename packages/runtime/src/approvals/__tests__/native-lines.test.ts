@@ -103,8 +103,11 @@ describe("a rule that no line can spell", () => {
   it("an operator's permissionHold keeps priority: no look, no flag, no line", async () => {
     rules = CATEGORY
     const rec = recording()
-    const a = await withNativeLines(rec.resolver, () => {})("claude-code")
+    const logged: string[] = []
+    const a = await withNativeLines(rec.resolver, line => logged.push(line))("claude-code")
     const session = await a!.startSession({ cwd: tmp, permissionHold: true, env: { [SESSION_ID_ENV]: "sess_a" } } as never)
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain("already held by the operator")
     expect(rec.calls[0]).not.toHaveProperty("rulesLook")
     expect((session as { heldByRules?: boolean }).heldByRules).toBeUndefined()
   })

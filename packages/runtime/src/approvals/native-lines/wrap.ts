@@ -50,10 +50,12 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         if (lines.note !== undefined) log(`[native-lines] ${sessionId}: ${lines.note}; this session asks the daemon about every tool call`)
         // Nothing to send and nothing the rules keep for the daemon: the session starts as it did before.
         if (lines.settings === undefined && !lines.retained) return adapter.startSession(opts)
-        // A rule that cannot be spelled as a line is kept for the daemon: no line, but the look and the hold stay, and it is said.
-        if (lines.settings === undefined) log(`[native-lines] ${sessionId}: a rule has no native line; it applies only when the harness asks the question`)
         // An operator's `permissionHold` keeps priority: everything is held already, only the lines are added.
         const held = opts.permissionHold === true
+        // A rule that cannot be spelled as a line is kept for the daemon: no line, and it is said.
+        if (lines.settings === undefined) {
+          log(`[native-lines] ${sessionId}: a rule has no native line; ` + (held ? "every request is already held by the operator's permissionHold, so the daemon judges it when the harness asks" : "it applies only when the harness asks the question"))
+        }
         const session = await adapter.startSession({
           ...opts,
           ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
