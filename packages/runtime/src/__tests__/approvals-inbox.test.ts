@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { handleApprovals, type ApprovalsHttpAuth } from "../approvals/http.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { decidedByOf } from "../approvals/inbox/decided-by.js"
-import { buildInbox, type InboxSources } from "../approvals/inbox/inbox.js"
+import { buildInbox, INBOX_ID_MAX, type InboxSources } from "../approvals/inbox/inbox.js"
 import { inboxAuthOf } from "../approvals/inbox/route.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
@@ -187,6 +187,42 @@ describe("a question and a deep input", () => {
     expect(JSON.stringify(q)).not.toContain("plain-value")
   })
 
+  it("gives back, as they are, the identifiers an answer is made with", async () => {
+    const odd = `opt-${TOKEN}`
+    held = [prompt("perm_q", { request: "question", question: { prompt: "Which?", choices: [{ optionId: odd, label: "A" }], allowFreeText: true, freeTextOptionId: `free-${TOKEN}` } as never })]
+    const q = ((await get("/approvals/inbox")).json.items as any[]).find(i => i.id === "perm_q").permission.question
+    expect(q.choices[0].optionId).toBe(odd)
+    expect(q.freeTextOptionId).toBe(`free-${TOKEN}`)
+  })
+
+  it("gives back as they are the ids of fields and of their choices, and the recommended value; texts stay masked", async () => {
+    const f = { id: `f-${TOKEN}`, input: "select", prompt: `Pick ${TOKEN}`, recommended: `v-${TOKEN}`, choices: [{ value: `v-${TOKEN}`, label: `L ${TOKEN}`, description: `D ${TOKEN}`, preview: `P ${TOKEN}` }] }
+    held = [prompt("perm_q", { request: "question", question: { prompt: "?", choices: [], allowFreeText: false, fields: [f] } as never })]
+    const field = ((await get("/approvals/inbox")).json.items as any[]).find(i => i.id === "perm_q").permission.question.fields[0]
+    expect(field.id).toBe(`f-${TOKEN}`)
+    expect(field.choices[0].value).toBe(`v-${TOKEN}`)
+    expect(field.recommended).toBe(`v-${TOKEN}`)
+    expect(field.prompt).not.toContain(TOKEN)
+    for (const k of ["label", "description", "preview"]) expect(field.choices[0][k]).not.toContain(TOKEN)
+  })
+
+  it("never shows an identifier cut: a choice or a field whose id is too long is left out and counted in more", async () => {
+    const longId = "x".repeat(INBOX_ID_MAX + 1)
+    const okId = "y".repeat(INBOX_ID_MAX)
+    const question = { prompt: "?", allowFreeText: true, freeTextOptionId: longId, choices: [{ optionId: longId, label: "A" }, { optionId: okId, label: "B" }], fields: [{ id: longId, input: "text" }, { id: "g", input: "select", choices: [{ value: longId, label: "C" }, { value: "v", label: "D" }] }] }
+    held = [prompt("perm_q", { request: "question", question: question as never })]
+    const q = ((await get("/approvals/inbox")).json.items as any[]).find(i => i.id === "perm_q").permission.question
+    expect(q.choices).toEqual([{ optionId: okId, label: "B" }])
+    expect(q.more).toBe(1)
+    expect(q.freeTextOptionId).toBeUndefined()
+    expect(q.fields).toHaveLength(1)
+    expect(q.fields[0].id).toBe("g")
+    expect(q.fields[0].choices).toEqual([{ value: "v", label: "D" }])
+    expect(q.fields[0].more).toBe(1)
+    expect(q.moreFields).toBe(1)
+    expect(JSON.stringify(q)).not.toContain(longId)
+  })
+
   it("keeps a long question readable: a text of a few thousand characters is whole, a longer one is cut and says how long it was", async () => {
     const long = (n: number) => "word ".repeat(n / 5)
     held = [prompt("perm_q", { request: "question", question: { prompt: long(3000), choices: [{ optionId: "a", label: long(2000) }], allowFreeText: false } as never }), prompt("perm_r", { request: "question", question: { prompt: long(10_000), choices: [], allowFreeText: false } as never })]
@@ -210,6 +246,24 @@ describe("a question and a deep input", () => {
     expect(p.question.more).toBe(30)
     expect(Object.keys(p.input)).toHaveLength(50)
     expect(JSON.stringify(p)).not.toContain(TOKEN)
+  })
+})
+
+describe("a plan to approve", () => {
+  it("shows the plan by its known fields, with its own reason, masked and bounded like a question", async () => {
+    const long = "step ".repeat(2000)
+    held = [
+      prompt("perm_p", { request: "plan-approval", planApproval: { plan: `Deploy with ${TOKEN}`, planRef: "plans/one.md", targetModeId: "default", approveOptionId: "yes", rejectOptionId: "no", apiKey: "plain-value" } as never }),
+      prompt("perm_long", { request: "plan-approval", planApproval: { plan: long + long, approveOptionId: "yes", rejectOptionId: "no" } as never }),
+    ]
+    const items = (await get("/approvals/inbox")).json.items as any[]
+    const one = items.find(i => i.id === "perm_p")
+    expect(one).toMatchObject({ source: "harness-permission", reason: "plan-approval" })
+    expect(one.permission.planApproval).toEqual({ plan: "Deploy with [redacted]", planRef: "plans/one.md", targetModeId: "default", approveOptionId: "yes", rejectOptionId: "no" })
+    expect(JSON.stringify(one)).not.toContain("plain-value")
+    const cut = items.find(i => i.id === "perm_long").permission.planApproval.plan as string
+    expect(cut.length).toBeLessThan(4_100)
+    expect(cut.endsWith(`... (${(long + long).length} chars)`)).toBe(true)
   })
 })
 

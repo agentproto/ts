@@ -55,9 +55,12 @@ export type InboxItem =
 export const INBOX_TEXT_MAX = 4_000
 /** The most keys, choices or fields shown of one structure; the rest is counted, never listed. */
 export const INBOX_WIDTH_MAX = 50
+/** The longest identifier an answer is made with that is shown: a longer one is never shown cut, its entry is left out and counted. */
+export const INBOX_ID_MAX = 200
 const NESTED = "[nested]"
 
-/** A text as a person reads it: secret-shaped spans hidden, then cut with its true length when it is very long. */
+/** A text as a person reads it: secret-shaped spans hidden, then cut when it is very long.
+ *  The length announced after a cut is the length of the masked text, not of the original. */
 const shownText = (value: string): string => {
   const masked = maskSecrets(value)
   return masked.length > INBOX_TEXT_MAX ? `${masked.slice(0, INBOX_TEXT_MAX)}... (${masked.length} chars)` : masked
@@ -81,44 +84,67 @@ const maskedInput = (raw: unknown): unknown => maskedDeep(maskedPreview(raw))
 /** Only the parts of a question the protocol names are shown, each as a masked text; anything else a harness added is left out. */
 function questionView(q: unknown): Record<string, unknown> {
   const text = (v: unknown): string | undefined => (typeof v === "string" ? shownText(v) : undefined)
+  /** An identifier the answer is made with: given back as it is, never masked, and never cut: one longer than INBOX_ID_MAX is not shown. */
+  const id = (v: unknown): string | undefined => (typeof v === "string" && v.length <= INBOX_ID_MAX ? v : undefined)
+  /** The kept entries of a list (those with a usable identifier under `key`, at most INBOX_WIDTH_MAX) and how many were left out. */
+  const kept = (v: unknown, key: string): { items: Record<string, unknown>[]; more: Record<string, unknown> } => {
+    const all = Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null) : []
+    const items = all.filter(x => id(x[key]) !== undefined).slice(0, INBOX_WIDTH_MAX)
+    const left = (Array.isArray(v) ? v.length : 0) - items.length
+    return { items, more: left > 0 ? { more: left } : {} }
+  }
   const put = (k: string, v: unknown): Record<string, unknown> => (v === undefined ? {} : { [k]: v })
-  const list = <T>(v: unknown, one: (x: Record<string, unknown>) => T): T[] =>
-    Array.isArray(v) ? v.slice(0, INBOX_WIDTH_MAX).filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null).map(one) : []
-  const more = (v: unknown): Record<string, unknown> => (Array.isArray(v) && v.length > INBOX_WIDTH_MAX ? { more: v.length - INBOX_WIDTH_MAX } : {})
   const raw: Record<string, unknown> = typeof q === "object" && q !== null ? Object.fromEntries(Object.entries(q)) : {}
+  const topChoices = kept(raw.choices, "optionId")
+  const theFields = kept(raw.fields, "id")
   return {
     ...put("prompt", text(raw.prompt)),
-    choices: list(raw.choices, c => ({ ...put("optionId", text(c.optionId)), ...put("label", text(c.label)), ...put("description", text(c.description)) })),
-    ...more(raw.choices),
+    choices: topChoices.items.map(c => ({ ...put("optionId", id(c.optionId)), ...put("label", text(c.label)), ...put("description", text(c.description)) })),
+    ...topChoices.more,
     allowFreeText: raw.allowFreeText === true,
-    ...put("freeTextOptionId", text(raw.freeTextOptionId)),
+    ...put("freeTextOptionId", id(raw.freeTextOptionId)),
     ...(Array.isArray(raw.fields)
       ? {
-          fields: list(raw.fields, f => ({
-            ...put("id", text(f.id)),
+          fields: theFields.items.map(f => {
+            const own = Array.isArray(f.choices) ? kept(f.choices, "value") : undefined
+            return {
+            ...put("id", id(f.id)),
             ...put("input", text(f.input)),
             ...put("header", text(f.header)),
             ...put("prompt", text(f.prompt)),
-            ...(Array.isArray(f.choices)
-              ? { choices: list(f.choices, c => ({ ...put("value", text(c.value)), ...put("label", text(c.label)), ...put("description", text(c.description)), ...put("preview", text(c.preview)) })), ...more(f.choices) }
+            ...(own
+              ? { choices: own.items.map(c => ({ ...put("value", id(c.value)), ...put("label", text(c.label)), ...put("description", text(c.description)), ...put("preview", text(c.preview)) })), ...own.more }
               : {}),
             ...(typeof f.allowFreeText === "boolean" ? { allowFreeText: f.allowFreeText } : {}),
             ...(typeof f.required === "boolean" ? { required: f.required } : {}),
-            ...put("recommended", text(f.recommended)),
-          })),
-          ...more(raw.fields),
+            ...put("recommended", own?.items.some(c => c.value === f.recommended) ? id(f.recommended) : text(f.recommended)),
+            }
+          }),
+          ...(theFields.more.more !== undefined ? { moreFields: theFields.more.more } : {}),
         }
       : {}),
   }
 }
 
+/** Only the parts of a plan to approve the protocol names, as masked texts: the plan, where it is, the mode it leads to and the options that answer. */
+function planApprovalView(plan: unknown): Record<string, unknown> {
+  const raw: Record<string, unknown> = typeof plan === "object" && plan !== null ? Object.fromEntries(Object.entries(plan)) : {}
+  const out: Record<string, unknown> = {}
+  for (const key of ["plan", "planRef", "targetModeId", "approveOptionId", "rejectOptionId"]) {
+    const v = raw[key]
+    if (typeof v === "string") out[key] = key.endsWith("OptionId") ? v : shownText(v)
+  }
+  return out
+}
+
 function permissionItem(p: PendingPermission): InboxItem {
   const isQuestion = p.request === "question" || p.question !== undefined
+  const isPlan = !isQuestion && (p.request === "plan-approval" || p.planApproval !== undefined)
   return {
     source: isQuestion ? "question" : "harness-permission",
     id: p.id,
     sessionId: p.sessionId,
-    reason: isQuestion ? "agent-question" : "harness-prompt",
+    reason: isQuestion ? "agent-question" : isPlan ? "plan-approval" : "harness-prompt",
     state: "pending",
     openedAt: p.requestedAt,
     answer: { method: "POST", path: `/permissions/${encodeURIComponent(p.id)}` },
@@ -130,6 +156,7 @@ function permissionItem(p: PendingPermission): InboxItem {
       ...(p.options.length > INBOX_WIDTH_MAX ? { moreOptions: p.options.length - INBOX_WIDTH_MAX } : {}),
       ...(p.rawInput !== undefined ? { input: maskedInput(p.rawInput) } : {}),
       ...(p.question !== undefined ? { question: questionView(p.question) } : {}),
+      ...(p.planApproval !== undefined ? { planApproval: planApprovalView(p.planApproval) } : {}),
     },
   }
 }
