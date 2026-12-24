@@ -3,6 +3,7 @@
  * cleaned by the reader (`cleanText`) and escaped here; nothing in an entry is ever trusted as markup.
  */
 import { cleanText, labelOfValue, type InboxEntry, type InboxPage } from "@agentproto/approval-ui/read"
+import { agentKeyOf } from "./draft-model.js"
 
 export type Tab = "pending" | "questions" | "history"
 
@@ -87,10 +88,11 @@ export function cardTarget(e: InboxEntry): string | undefined {
 function cardButtons(e: InboxEntry): string {
   const t = cardTarget(e)
   if (t === undefined) return ""
-  // The agent is the one the daemon attested for the session that asked (`requestedBy.agentId`, set by the engine from the operator's own label), never a name the agent wrote.
+  // The agent is the OPERATOR the daemon recognised for the session that asked (`originOperator`, which the reader keeps only for a request a session opened): the rules are judged on it.
+  // Never the session's label (`agentId`), a declared operator or a title: they are not what the rules judge, and a rule written for them would apply to someone else, or no one.
   const r = e.approval?.requester
-  const agent = r?.kind === "session" && r.agentId !== undefined && r.agentId !== "" && r.agentId.length <= 120 ? r.agentId : undefined
-  const who = agent !== undefined ? ` data-agent="${esc(agent)}"` : ""
+  const operator = r?.kind === "session" && r.operator !== undefined && agentKeyOf(r.operator) !== undefined ? r.operator : undefined
+  const who = operator !== undefined ? ` data-agent="${esc(operator)}"` : ""
   const b = (v: string, label: string): string => `<button type="button" class="tbtn prepare-rule" data-verdict="${v}" data-target="${esc(t)}"${who}>${esc(label)}</button>`
   return `<div class="prepare"><span class="note">Prepare a rule for this tool (writes nothing; you read it first):</span> ${b("allow", "Prepare: always allow")}${b("deny", "Prepare: always refuse")}${b("ask", "Prepare: hand it to…")}</div>`
 }

@@ -163,9 +163,24 @@ export function removalForm(rule: { layerKind: string; layer: string; target: st
 }
 
 /**
- * The form a card starts: the verdict asked for, on the tool the request names. Never sent: the operator reads the draft first.
- * The rule is for one agent only when the daemon attested which agent asked (`agent`); otherwise who it is for is left to be chosen.
+ * The key the rules read for an agent, from the operator reference the daemon recognised for a session: `operator:drafter` and `ws://operators/drafter` give `drafter`,
+ * `operator:drafter@acme/ws` gives `drafter@acme/ws`. The rules keep an agent under its reference WITHOUT the scheme, and refuse any other spelling.
+ * Anything that is not a well formed reference gives nothing: the page then does not guess.
  */
-export function cardForm(v: Verdict, target: string, agent?: string): FormValues {
-  return { ...EMPTY_FORM, kind: "set", verdict: v, target, ...(agent !== undefined && agent !== "" ? { layerKind: "agent" as const, layerName: agent, previewAgent: agent, previewTarget: target } : { previewTarget: target }) }
+const SLUG = "[a-z][a-z0-9_-]*"
+const COMPACT = new RegExp(`^operator:(${SLUG}(?:@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)?)$`)
+const WS = new RegExp(`^ws://operators/(${SLUG})$`)
+export function agentKeyOf(operator: string): string | undefined {
+  const m = COMPACT.exec(operator) ?? WS.exec(operator)
+  return m?.[1] !== undefined && m[1].length <= FORM_LIMITS.name ? m[1] : undefined
+}
+
+/**
+ * The form a card starts: the verdict asked for, on the tool the request names. Never sent: the operator reads the draft first.
+ * The rule is for one agent only when the daemon recognised the operator of the session that asked (`operator`); the layer is then that operator's key.
+ * Without it (a label, a declared operator, a title: none of them is what the rules judge) who it is for is left to be chosen.
+ */
+export function cardForm(v: Verdict, target: string, operator?: string): FormValues {
+  const key = operator !== undefined ? agentKeyOf(operator) : undefined
+  return { ...EMPTY_FORM, kind: "set", verdict: v, target, ...(key !== undefined ? { layerKind: "agent" as const, layerName: key, previewAgent: key, previewTarget: target } : { previewTarget: target }) }
 }
