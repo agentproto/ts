@@ -217,6 +217,54 @@ function disagreements(rules: RulesInput, agent: AgentIdentity, launchers: Agent
   return wrong
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// A check that does not read `resolvePolicy` (point of the review of the tie defect): for each link of the chain (the agent, then its
+// launcher), the first layer that holds a rule naming the call is read straight from the written block. When every rule it holds that
+// names the call asks or refuses, the link's own answer is at least the weakest of them, whatever the precision order: the final
+// result cannot then be an allow, nor the implied default. Only the patterns whose reading is certain are used (a name, a prefix of
+// a name, `*`); a call with a command, a field or a category is left out, since another rule could then be the more precise.
+// ---------------------------------------------------------------------------------------------------------------------------
+const RANK_OF: Record<string, number> = { allow: 0, ask: 1, deny: 2 }
+type Block = { defaults?: { rules?: Record<string, unknown> }; agents?: Record<string, { rules?: Record<string, unknown> }> }
+const decisionOf = (v: unknown): string => (typeof v === "string" ? v : (v as { decision: string }).decision)
+/** `true`/`false` when the written pattern names the tool for certain, `undefined` when it cannot be read without the engine. */
+function names(pattern: string, tool: string): boolean | undefined {
+  if (!pattern.startsWith(H)) return false
+  const rest = pattern.slice(H.length)
+  if (rest.includes("[") || rest.includes("(")) return undefined
+  return rest.endsWith("*") ? tool.startsWith(rest.slice(0, -1)) : rest === tool
+}
+function writtenFloor(block: Block, agentLinks: string[], c: Call): number {
+  if (c.cmd !== undefined) return 0
+  let floor = 0
+  for (let i = 0; i < agentLinks.length; i += 1) {
+    // The layers of its own role, or its launcher's when its role has none (AIP-7, "Sub-agents").
+    const own = agentLinks.slice(i).find(l => block.agents?.[l] !== undefined)
+    for (const layer of [own === undefined ? undefined : block.agents![own]!.rules, block.defaults?.rules]) {
+      const hits = Object.entries(layer ?? {}).map(([pat, v]) => ({ named: names(pat, c.tool), decision: decisionOf(v) }))
+      if (hits.some(h => h.named === undefined)) break
+      const named = hits.filter(h => h.named === true)
+      if (named.length === 0) continue
+      floor = Math.max(floor, named.some(h => h.decision === "allow") ? 0 : Math.min(...named.map(h => RANK_OF[h.decision]!)))
+      break
+    }
+  }
+  return floor
+}
+/** Calls on which a written `ask`/`deny` of a link was lost on the way to the final answer. */
+function lostWritten(block: Block, rules: RulesInput, agent: AgentIdentity, launchers: AgentIdentity[]): string[] {
+  if (agent.operator === undefined) return []
+  const links = ["drafter", ...launchers.map(l => l.operator!.replace("operator:", ""))]
+  const lost: string[] = []
+  for (const c of CALLS) {
+    const floor = writtenFloor(block, links, c)
+    if (floor === 0) continue
+    const r = resolvePolicy({ agent, launchers, rules, call: { target: H + c.tool } })
+    if (r.verdict === undefined || r.impliedDefault === true || RANK_OF[r.verdict]! < floor) lost.push(`${c.tool}: ${r.verdict}${r.impliedDefault ? " (implied)" : ""} want at least ${floor === 2 ? "deny" : "ask"}`)
+  }
+  return lost
+}
+
 const CORPUS: Array<[string, unknown]> = [
   ["a plain deny", { defaults: { rules: { [`${H}Bash`]: NO_EXC } } }],
   ["a deny with the default exception", { defaults: { rules: { [`${H}Bash`]: "deny" } } }],
@@ -270,6 +318,13 @@ describe("the main test: lines, then the daemon, say what resolvePolicy alone sa
   const cases = CORPUS.flatMap(([name, block]) => AGENTS.map(([who, agent, launchers], i) => [`${name} / ${who}`, i === 3 ? withBoss(block, true) : i === 4 ? withBoss(block, false) : block, agent, launchers] as const))
   it.each(cases)("%s", (_n, block, agent, launchers) => {
     expect(disagreements(sealed(block), agent, [...launchers])).toEqual([])
+    expect(lostWritten(block as Block, sealed(block), agent, [...launchers])).toEqual([])
+  })
+
+  it("the check that does not read resolvePolicy sees a written ask lost to the implied one (a launcher over an agent with a layer of its own)", () => {
+    const block = { defaults: {}, agents: { drafter: { rules: { [`${H}Read`]: "allow" } }, boss: { rules: { [`${H}Bash`]: "ask" } } } }
+    expect(writtenFloor(block, ["drafter", "boss"], { tool: "Bash" })).toBe(1)
+    expect(lostWritten(block, sealed(block), proved, [{ operator: "operator:boss" }])).toEqual([])
   })
 
   it("an unsealed block that is stricter, next to a sealed one", () => {
@@ -314,7 +369,7 @@ describe("the main test: lines, then the daemon, say what resolvePolicy alone sa
       const unsealedBlock = r() < 0.25 ? parseRulesBlock({ defaults: { rules: layerOf(r, 2).rules } }) : { state: "absent" as const }
       const rules: RulesInput = { sealed: parseRulesBlock(block), unsealed: unsealedBlock }
       for (const [who, agent, launchers] of [["proved", proved, []], ["unproved", unproved, []], ["unnamed", nobody, []], ["launched", proved, [{ operator: "operator:boss" }]], ["unproved launched", unproved, [{ operator: "operator:boss" }]]] as Array<[string, AgentIdentity, AgentIdentity[]]>) {
-        const wrong = disagreements(rules, agent, launchers)
+        const wrong = [...disagreements(rules, agent, launchers), ...lostWritten(block as Block, rules, agent, launchers).map(l => `LOST ${l}`)]
         if (wrong.length > 0) failures.push(`#${n} ${who}: ${JSON.stringify(block)} unsealed=${JSON.stringify(unsealedBlock.state === "ok" ? [...unsealedBlock.rules.layers.values()].map(l => l.rules.map(x => x.pattern.text + ":" + x.decision)) : null)} -> ${wrong.slice(0, 3).join(" | ")}`)
       }
     }

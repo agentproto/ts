@@ -194,8 +194,6 @@ export function translateRules(input: TranslateInput): Translation {
     const strict = r.decision !== "allow"
     if (hasField(r)) { if (strict) askTool(r.id, r.text, "field_pattern", r.kind, r.name); else note(r.id, r.text, "field_pattern", false); continue }
     const v = verdictAt(r)
-    // The call the rule is judged on may only follow the path a call takes when nothing names it (a rule of a launcher that ties with it): then it is not known to be overridden.
-    const unsure = answer.get(r.id)!.impliedDefault === true
     if (r.decision === "allow") {
       if (r.pat.glob !== undefined) { note(r.id, r.text, "glob_not_expressible", false); continue }
       if (!writtenAllow(answer.get(r.id)!)) { note(r.id, r.text, r.own && input.agent.unproved === true ? "unproved_allow" : "broader_rule_wins", false); continue }
@@ -207,8 +205,8 @@ export function translateRules(input: TranslateInput): Translation {
       continue
     }
     // An `ask` or a `deny` that another rule overrides is not this rule's to apply.
-    if (!unsure && v !== r.decision) { note(r.id, r.text, "overridden", false); continue }
-    if (!unsure && r.decision === "deny" && r.pat.glob === undefined && noException(r)
+    if (v !== r.decision) { note(r.id, r.text, "overridden", false); continue }
+    if (r.decision === "deny" && r.pat.glob === undefined && noException(r)
       && !rulesToDo.some(o => o !== r && covers(r, o) && (hasField(o) ? o.decision !== "deny" : verdictAt(o) !== "deny" || !noException(o)))
       && (r.kind !== "exact" || coveredByDeny(r.name).every(t => { const g = generic(t); return g.verdict === "deny" && g.exception === "none" }))) {
       if (line(r, "deny")) continue
