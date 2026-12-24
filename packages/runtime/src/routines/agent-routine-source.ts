@@ -23,6 +23,7 @@
  * override rule.)
  */
 
+import matter from "gray-matter"
 import { readFile, realpath, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { loadAgent } from "@agentproto/agent"
@@ -77,26 +78,69 @@ const inside = (base: string, target: string): boolean => {
 /** Thrown for an entry that is invalid (its routine gets no cron), as opposed to one that could not be read. */
 class EntryError extends Error {}
 
-async function resolveEntryFile(ref: string, cardDir: string, root: string): Promise<string> {
-  if (isAbsolute(ref)) throw new EntryError(`routine path '${ref}' must be relative`)
+async function resolveEntryFile(ref: string, cardDir: string, root: string, manifest = "ROUTINE.md"): Promise<string> {
+  const what = manifest === "ROUTINE.md" ? "routine" : "workflow"
+  if (isAbsolute(ref)) throw new EntryError(`${what} path '${ref}' must be relative`)
   const base = ref.startsWith("./") ? cardDir : root
   const target = resolve(base, ref)
-  if (!inside(base, target)) throw new EntryError(`routine path '${ref}' leaves ${ref.startsWith("./") ? "the card's folder" : "its root"}`)
+  if (!inside(base, target)) throw new EntryError(`${what} path '${ref}' leaves ${ref.startsWith("./") ? "the card's folder" : "its root"}`)
   const where = ref.startsWith("./") ? "the card's folder" : "its root"
   try {
     const realBase = await realpath(base)
     const real = await realpath(target)
-    if (!inside(realBase, real)) throw new EntryError(`routine path '${ref}' leaves ${where}`)
+    if (!inside(realBase, real)) throw new EntryError(`${what} path '${ref}' leaves ${where}`)
     if (!(await stat(real)).isDirectory()) return real
-    // A folder: the ROUTINE.md inside may itself be a link out, so it is resolved and checked again.
-    const file = await realpath(join(real, "ROUTINE.md"))
-    if (!inside(realBase, file)) throw new EntryError(`routine path '${ref}' leaves ${where}`)
+    // A folder: the manifest inside may itself be a link out, so it is resolved and checked again.
+    const file = await realpath(join(real, manifest))
+    if (!inside(realBase, file)) throw new EntryError(`${what} path '${ref}' leaves ${where}`)
     return file
   } catch (err) {
     if (err instanceof EntryError) throw err
-    if (isMissing(err)) throw new EntryError(`routine path '${ref}' does not exist`)
+    if (isMissing(err)) throw new EntryError(`${what} path '${ref}' does not exist`)
     throw err
   }
+}
+
+/** The `workflows` a card declares, each resolved to `{ id, path }` (the `id` of its WORKFLOW.md). An entry that cannot be found is reported, never blocking the others. */
+async function resolveCardWorkflows(
+  raw: unknown,
+  card: { key: string; path: string },
+  root: string,
+  report: (error: string) => void,
+  markUnreadable: () => void,
+): Promise<{ id: string; path: string }[]> {
+  const out: { id: string; path: string }[] = []
+  const list: unknown[] = Array.isArray(raw) ? raw : []
+  for (const [index, item] of list.entries()) {
+    const where = `agent '${card.key}' workflows[${index}]`
+    try {
+      const spec: { ref?: unknown; file?: unknown; inline?: unknown } | undefined =
+        typeof item === "string" ? { ...(item.startsWith("@") ? { ref: item } : { file: item }) } : item && typeof item === "object" ? item : undefined
+      if (!spec) throw new EntryError("entry must be a string or an object")
+      if (spec.inline !== undefined) continue // nothing on disk to resolve
+      if (typeof spec.file === "string" && spec.file !== "") {
+        const path = await resolveEntryFile(spec.file, dirname(card.path), root, "WORKFLOW.md")
+        let id: unknown
+        try {
+          id = (matter(await readFile(path, "utf8")).data as { id?: unknown }).id
+        } catch (err) {
+          if (isMissing(err)) throw new EntryError(`workflow file '${spec.file}' does not exist`)
+          throw err instanceof EntryError ? err : new EntryError(`workflow file '${spec.file}' is not readable: ${msg(err)}`)
+        }
+        if (typeof id !== "string" || id === "") throw new EntryError(`workflow file '${spec.file}' has no id`)
+        if (out.some(w => w.id === id)) throw new EntryError(`workflow id '${id}' is declared more than once; the first one is kept`)
+        out.push({ id, path })
+      } else if (typeof spec.ref === "string" && spec.ref !== "") {
+        throw new EntryError(`routine_ref_unresolvable: workflow ref '${spec.ref}' cannot be resolved by this host (no registry)`)
+      } else {
+        throw new EntryError("entry has no file, ref or inline")
+      }
+    } catch (err) {
+      report(`${where}: ${msg(err)}`)
+      if (!(err instanceof EntryError)) markUnreadable()
+    }
+  }
+  return out
 }
 
 /** Builds the reader. `read({claimedFiles})` skips a file an earlier source already declares (no double firing). */
@@ -155,6 +199,15 @@ export function createAgentRoutineReader(opts: {
       const label = `agent '${card.key}'`
       const raw = (card.handle as { routines?: unknown }).routines
       const list: unknown[] = Array.isArray(raw) ? raw : []
+      // A `workflows` entry never makes a cron: it only gives a routine of this card an id to target.
+      const cardWorkflows = await resolveCardWorkflows(
+        (card.handle as { workflows?: unknown }).workflows,
+        card,
+        root,
+        error => errors.push({ file: card.path, error }),
+        () => unreadable.add(owner),
+      )
+      const bundledWorkflows = [...cardWorkflows, ...(app?.workflows ?? []).filter(w => !cardWorkflows.some(c => c.id === w.id))]
       for (const [index, item] of list.entries()) {
         const where = `${label} routines[${index}]`
         try {
@@ -211,7 +264,7 @@ export function createAgentRoutineReader(opts: {
             file,
             frontmatter,
             root,
-            ...(app ? { bundledWorkflows: app.workflows } : {}),
+            ...(bundledWorkflows.length > 0 ? { bundledWorkflows } : {}),
           })
         } catch (err) {
           errors.push({ file: card.path, error: `${where}: ${msg(err)}` })
