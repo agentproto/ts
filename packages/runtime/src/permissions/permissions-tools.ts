@@ -17,16 +17,17 @@ import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js
 import type { SessionsRegistry } from "../sessions/types.js"
 import { loadConfig } from "../config/config.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
-import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
+import { agentChainOf, describePolicy, explainPolicy } from "../approvals/rules/explain.js"
+import { resolveLoaded } from "../approvals/call-gate/gate.js"
 import { operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
 import { readRulesSeal } from "../approvals/rules/seal.js"
-import { readRulesNow } from "../approvals/call-gate/rules-read.js"
+import { readRulesSnapshot, type RulesSnapshot } from "../approvals/call-gate/rules-read.js"
 import { CONFIG_FILE_PATH } from "../config/config.js"
 import { attestedIdentityOf } from "../sessions/attested-identity.js"
-import { loadRulesInput } from "../approvals/rules/source.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import type { RulesInput } from "../approvals/rules/types.js"
 import type { SealRead } from "../approvals/rules/seal.js"
+import { isSessionPrincipal } from "../config/principal.js"
 import { callerProfileSet } from "../accounts/profile-gate.js"
 import {
   decide,
@@ -37,7 +38,17 @@ import {
   type Principal,
 } from "./permissions.js"
 
-export interface RegisterPermissionsToolsOptions {
+/** What a caller of the permissions tools carries from the gateway: set once where the gateway starts, passed through the tool registrations as they are. */
+export interface PermissionsCallerOptions {
+  /** The app call token header of this request: a caller that carries one and no session is an app, not the operator. */
+  appCallToken?: string
+  /** The folder the gateway keeps its approvals state in (sealed rules, journal): the rules view and the previews read it, as the daemon's gate does. Omitted: the default one. */
+  rulesStateDir?: string
+  /** The session a valid session token on this request was minted for: that session is the caller, even when the request names no `callerSessionId`. */
+  credentialSessionId?: string
+}
+
+export interface RegisterPermissionsToolsOptions extends PermissionsCallerOptions {
   registry: SessionsRegistry
   callerScope?: OrchestratorScope
   callerSessionId?: string
@@ -67,8 +78,6 @@ export interface RegisterPermissionsToolsOptions {
   /** Test seams: where the rules view and the preview read the configuration and the seal. Omitted: the daemon's own. */
   configPath?: string
   stateDir?: string
-  /** The app call token header of this request: a caller that carries one and no session is an app, not the operator. */
-  appCallToken?: string
 }
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
@@ -97,10 +106,17 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     configPath,
     stateDir,
     appCallToken,
+    rulesStateDir,
+    credentialSessionId,
   } = opts
-  // What the gate loads for a call, read without writing: the same reading the daemon's gate uses (`readRulesNow`).
-  const loadedNow = async (): Promise<Awaited<ReturnType<typeof readRulesNow>>> =>
-    rulesInput ? { input: await rulesInput(), sealMissing: false } : readRulesNow(configPath ?? CONFIG_FILE_PATH(), stateDir ?? defaultApprovalsHomeDir())
+  // What the gate loads for a call, read without writing and the seal read once with it: the same reading the daemon's gate uses.
+  const stateOf = stateDir ?? rulesStateDir ?? defaultApprovalsHomeDir()
+  const snapshotNow = async (): Promise<RulesSnapshot> => {
+    if (rulesInput) return { loaded: { input: await rulesInput(), sealMissing: false }, seal: rulesSeal ? rulesSeal() : readRulesSeal(stateOf) }
+    const snap = await readRulesSnapshot(configPath ?? CONFIG_FILE_PATH(), stateOf)
+    return rulesSeal ? { ...snap, seal: rulesSeal() } : snap
+  }
+  const loadedNow = async (): Promise<RulesSnapshot["loaded"]> => (await snapshotNow()).loaded
 
   server.tool(
     "permissions_explain",
@@ -147,26 +163,33 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
         ),
     },
     async input => {
-      const callerId = callerScope?.ownerSessionId ?? callerSessionId
+      // Who is calling: the session the request's token was minted for first (it is proved), then the scope's owner, then the claimed session. None, and no app token: the operator.
+      const callerId = credentialSessionId ?? callerScope?.ownerSessionId ?? callerSessionId
       // The rules view and the preview by agent name read every agent's rules: the operator's lens only (a caller with no session and no app call token).
       // An app is not the operator: it is refused unless it descends from a session, which keeps that session's limits. A session may name its own agent.
+      // The one rule the config writes use for "is this a session": a valid token, or a claimed session. Anything else, with no app token, is the operator.
+      const isSession = isSessionPrincipal({ credentialSessionId, claimedSessionId: callerId, isHostSpawned: () => true })
       if (input.rules === true || input.agent !== undefined) {
         const refuse = (error: string, message: string) => text({ ok: false, error, message }, true)
-        if (appCallToken !== undefined && callerId === undefined) return refuse("forbidden_app_caller", "an app call is not the operator: the rules view and the preview by agent name are not served to it")
-        if (input.rules === true && callerId !== undefined) return refuse("forbidden_rules_view", "the rules view is the operator's: a session may not read the rules of every agent")
-        if (input.rules === true && (input.agent !== undefined || input.target !== undefined || input.action !== undefined)) return refuse("invalid_input", "`rules` stands alone: give no `agent`, `target` or `action` with it")
+        if (appCallToken !== undefined && !isSession) return refuse("forbidden_app_caller", "an app call is not the operator: the rules view and the preview by agent name are not served to it")
+        if (input.rules === true && isSession) return refuse("forbidden_rules_view", "the rules view is the operator's: a session may not read the rules of every agent")
+        if (input.rules === true) {
+          const extra = (["action", "target", "agent", "matchString", "shell", "category", "toolInput", "sessionId", "asSessionId", "profile", "tool"] as const).filter(k => input[k] !== undefined)
+          if (extra.length > 0) return refuse("invalid_input", `\`rules\` stands alone: give no ${extra.map(k => `\`${k}\``).join(", ")} with it`)
+        }
         if (input.agent !== undefined) {
           if (input.target === undefined) return refuse("invalid_input", "`agent` previews a target: give `target` too")
-          if (input.asSessionId !== undefined) return refuse("invalid_input", "give `agent` or `asSessionId`, not both")
+          const extra = (["action", "sessionId", "asSessionId", "profile", "tool"] as const).filter(k => input[k] !== undefined)
+          if (extra.length > 0) return refuse("invalid_input", `\`agent\` previews a target: give no ${extra.map(k => `\`${k}\``).join(", ")} with it`)
           const operator = operatorOfAgentName(input.agent)
           if (operator === undefined) return refuse("invalid_agent", `"${input.agent}" does not name an agent (an agent key such as "drafter", or "operator:drafter")`)
-          if (callerId !== undefined) {
-            const own = attestedIdentityOf(callerId, registry.get(callerId))
+          if (isSession) {
+            const own = attestedIdentityOf(callerId, registry.get(callerId!))
             if (!own.identified || own.operator !== operator) return refuse("forbidden_agent", "a session may preview only its own agent")
           }
         }
         if (input.rules === true) {
-          return text({ ok: true, ...rulesView(await loadedNow(), rulesSeal ? rulesSeal() : readRulesSeal(stateDir ?? defaultApprovalsHomeDir())) })
+          return text({ ok: true, ...rulesView(await snapshotNow()) })
         }
       }
       // `asSessionId` is the operator's lens (a caller with no session
@@ -228,27 +251,26 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
       }
       if (input.target !== undefined) {
         const chain = agentChainOf(selfId, id => registry.get(id))
-        const rules = rulesInput
-          ? await rulesInput()
-          : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
-        const explained = explainPolicy({
-          agent: chain.agent,
-          launchers: chain.launchers,
-          rules,
-          call: {
-            target: input.target,
-            ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
-            ...(input.shell !== undefined ? { shell: input.shell } : {}),
-            // The caller names the category: it is only declared, so it can tighten and never loosen.
-            ...(input.category !== undefined ? { category: input.category, categoryVerified: false } : {}),
-            ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
-          },
-        })
+        // The gate's own resolution of the loaded rules: an unreadable configuration or a missing seal answers here as it does at the gate.
+        const callOf = {
+          target: input.target,
+          ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
+          ...(input.shell !== undefined ? { shell: input.shell } : {}),
+          // The caller names the category: it is only declared, so it can tighten and never loosen.
+          ...(input.category !== undefined ? { category: input.category, categoryVerified: false } : {}),
+          ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
+        }
+        const loaded = await loadedNow()
+        const settled = resolveLoaded(loaded, () => chain, callOf)
+        const explained = settled.resolution !== undefined
+          ? describePolicy(settled.resolution)
+          : explainPolicy({ agent: chain.agent, launchers: chain.launchers, rules: (loaded as Exclude<typeof loaded, "unreadable">).input, call: callOf })
         const who = attestedIdentityOf(selfId, selfId === undefined ? undefined : registry.get(selfId))
         return text({
           ok: true,
           target: input.target,
           ...explained,
+          ...(settled.reports.length > 0 ? { reports: settled.reports } : {}),
           // Who the rules take this session for: the operator it was launched with, and whether that launch proved it.
           identity: !who.identified
             ? { identified: false, reason: who.reason }

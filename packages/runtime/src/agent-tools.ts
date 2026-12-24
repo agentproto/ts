@@ -112,7 +112,7 @@ import {
   type ToolResult,
   type RegisterMessageToolsOptions,
 } from "./messaging/message-tools.js"
-import { registerPermissionsTools } from "./permissions/permissions-tools.js"
+import { registerPermissionsTools, type PermissionsCallerOptions } from "./permissions/permissions-tools.js"
 import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
 import { postParentRelayMessage, relayTokenForSession } from "./orchestration/parent-relay.js"
@@ -430,7 +430,7 @@ function missingSessionIdError(tool: string): {
   }
 }
 
-export interface RegisterAgentToolsOptions {
+export interface RegisterAgentToolsOptions extends PermissionsCallerOptions {
   registry: SessionsRegistry
   sessionEvents?: import("./sessions/event-bus.js").SessionEventBus // lets inbox_wait register its detach adapter
   /** Optional (BOOTSTRAP P7b) — device-mirror sync hook (device-mirror.ts's
@@ -538,7 +538,7 @@ export interface RegisterAgentToolsOptions {
    *  instead of landing as a bare top-level root. An explicit `input.origin`
    *  always wins. This is the daemon side of the auto-stamp the `agent_start`
    *  schema advertises. */
-  mcpBridgeOrigin?: string; appCallToken?: string
+  mcpBridgeOrigin?: string
   /** Optional webhook notifier — when provided, per-session `notifyUrl`
    *  values from `agent_start` are registered on spawn and
    *  unregistered on exit via the session-event bus. */
@@ -1732,7 +1732,7 @@ export function registerAgentTools(
       : {}),
     ...(messagingGrants && messagingGrants.length > 0 ? { messagingGrants } : {}),
     ...(messagingPeerBinding ? { peerBinding: messagingPeerBinding } : {}),
-    workspaceOfCwd: createWorkspaceOfCwd(), ...(opts.appCallToken !== undefined ? { appCallToken: opts.appCallToken } : {}),
+    workspaceOfCwd: createWorkspaceOfCwd(), ...(opts.appCallToken !== undefined ? { appCallToken: opts.appCallToken } : {}), ...(opts.rulesStateDir !== undefined ? { rulesStateDir: opts.rulesStateDir } : {}), ...(credentialSessionId ? { credentialSessionId } : {}),
     ...(messagingAgentInterrupt === "allow" ? { allowInterrupt: true } : {}),
     ...(messagingAnonymousSend ? { anonymousSend: messagingAnonymousSend } : {}),
   })

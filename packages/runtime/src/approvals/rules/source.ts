@@ -4,7 +4,7 @@
  * configuration, which can only make a call stricter. Reads, never writes.
  */
 
-import { hashRulesBlock, readRulesSeal } from "./seal.js"
+import { hashRulesBlock, readRulesSeal, type SealRead } from "./seal.js"
 import { withLegacyModes } from "./legacy.js"
 import { parseRulesBlock } from "./parse.js"
 import type { ParsedRules, RuleReport, RulesInput, RulesState } from "./types.js"
@@ -37,9 +37,9 @@ function notUnderstood(rules: ParsedRules, copy: "sealed" | "unsealed"): RuleRep
 }
 
 /** Build the input of `resolvePolicy` from the configuration and the daemon's state directory. */
-export function loadRulesInput(config: RulesConfigView | undefined, stateDir: string): RulesInput {
+export function loadRulesInput(config: RulesConfigView | undefined, stateDir: string, readSeal: SealRead = readRulesSeal(stateDir)): RulesInput {
   const reports: RuleReport[] = []
-  const seal = readRulesSeal(stateDir)
+  const seal = readSeal
   const written = ownRules(config)
 
   let sealed: RulesState = { state: "absent" }

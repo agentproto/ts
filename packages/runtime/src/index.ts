@@ -5155,7 +5155,7 @@ export async function createGateway(
       ...(credentialSessionId ? { credentialSessionId } : {}),
       // `?origin=` query (#session-visibility) — the connecting client's source
       // label, used as the default origin for a spawn that doesn't set its own.
-      ...(origin ? { mcpBridgeOrigin: origin } : {}), ...(appCallToken !== undefined ? { appCallToken } : {}),
+      ...(origin ? { mcpBridgeOrigin: origin } : {}), ...(appCallToken !== undefined ? { appCallToken } : {}), ...(approvalsHomeDir ? { rulesStateDir: approvalsHomeDir } : {}),
       webhookNotifier,
       daemonMcpUrl,
       resolveSandboxProvider: resolveSandboxProviderResolved,

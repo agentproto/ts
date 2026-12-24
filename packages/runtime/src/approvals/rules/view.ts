@@ -47,7 +47,9 @@ export interface LayerRow {
 }
 
 /** A rule written by hand in the configuration, outside the seal, with the effect it really has. */
-export interface HandWrittenRow extends Omit<RuleRow, "author" | "writtenAt"> {
+export interface HandWrittenRow extends Pick<RuleRow, "id" | "layer" | "target" | "understood" | "verdict" | "legacy"> {
+  /** What it does at the gate: nothing, asks the owner, refuses, or is kept as written and not applied. Responders and exceptions written on it are ignored by the gate, so they are not shown. */
+  effectKind: "none" | "ask" | "deny" | "ignored"
   effect: string
 }
 
@@ -90,15 +92,20 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
 }
 
 /** What an unsealed rule really does at the gate: it can only tighten a call, never allow it, and the owner answers. */
-const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }): string =>
-  !r.understood ? "kept as written, not applied: its space is not known to this reader"
-  : r.verdict === "allow" ? "none: an unsealed `allow` never lets a call through"
-  : r.target === "*" ? "none: a `*` of the unsealed copy is not read; only a rule that names the call applies"
-  : r.verdict === "ask" ? "asks the owner for a call it names, when the sealed rules would let it through"
-  : "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception"
+const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }): Pick<HandWrittenRow, "effectKind" | "effect"> =>
+  !r.understood ? { effectKind: "ignored", effect: "kept as written, not applied: its space is not known to this reader" }
+  : r.verdict === "allow" ? { effectKind: "none", effect: "none: an unsealed `allow` never lets a call through" }
+  : r.target === "*" ? { effectKind: "none", effect: "none: a `*` of the unsealed copy is not read; only a rule that names the call applies" }
+  : r.verdict === "ask" ? { effectKind: "ask", effect: "asks the owner for a call it names, when the sealed rules would let it through" }
+  : { effectKind: "deny", effect: "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception" }
+
+const handWrittenOf = (r: Omit<RuleRow, "author" | "writtenAt">): HandWrittenRow => ({
+  id: r.id, layer: r.layer, target: r.target, understood: r.understood, verdict: r.verdict, ...(r.legacy ? { legacy: true as const } : {}), ...effectOf(r),
+})
 
 /** The sealed rules, one row each, with what the seal says about who wrote them and what the configuration holds beside them. */
-export function rulesView(loaded: LoadedRules | "unreadable", seal: SealRead): RulesView {
+export function rulesView(snapshot: { loaded: LoadedRules | "unreadable"; seal: SealRead }): RulesView {
+  const { loaded, seal } = snapshot
   const unreadable = loaded === "unreadable"
   const input: RulesInput = unreadable ? { sealed: { state: "absent" }, unsealed: { state: "absent" } } : loaded.input
   const sealMissing = !unreadable && loaded.sealMissing
@@ -117,7 +124,7 @@ export function rulesView(loaded: LoadedRules | "unreadable", seal: SealRead): R
     layers: sealed.layers,
     rules: sealed.rules.map(r => ({ ...r, author: "unknown" as const, writtenAt: "unknown" as const })),
     handWritten:
-      loose.state === "ok" ? { state: "rules", rules: rowsOf(loose.rules).rules.map(r => ({ ...r, effect: effectOf(r) })) }
+      loose.state === "ok" ? { state: "rules", rules: rowsOf(loose.rules).rules.map(handWrittenOf) }
       : loose.state === "unreadable" ? { state: "unreadable", reason: loose.reason }
       : { state: "none" },
     reports: input.reports ?? [],
@@ -137,8 +144,8 @@ export interface AgentPreview {
   assumed: string[]
   /** What depends on a real session and is therefore NOT in this preview. */
   notForeseen: string[]
-  /** True when no rule is written for this agent's own layer: the answer is the common one. */
-  noOwnRule: boolean
+  /** Whether a rule is written for this agent's own layer, sealed or not; `"unknown"` when the rules could not be read in full (configuration unreadable, seal missing or unreadable). */
+  noOwnRule: boolean | "unknown"
   /** Said in words when `noOwnRule`: the verdict is the common one. */
   note?: string
   decision: PreviewDecision
@@ -173,7 +180,7 @@ export function previewDecisionOf(d: GateDecision): PreviewDecision {
   }
   if (d.kind === "ask") {
     const f = d.open.facts
-    return { kind: "ask", responders: stepsText(f.responders ?? []), fromDefaults: d.fromDefaults === true, reason: f.reason, ...(f.policyRuleId !== undefined ? { rule: f.policyRuleId } : {}) }
+    return { kind: "ask", responders: stepsText(f.responders ?? []), fromDefaults: d.fromDefaults === true, reason: f.reason ?? "", ...(f.policyRuleId !== undefined ? { rule: f.policyRuleId } : {}) }
   }
   return { kind: "path" }
 }
@@ -196,9 +203,20 @@ export async function previewForAgent(opts: {
     findApprovalForCall: () => undefined,
   })
   const decision = await gate.check({ ...opts.call, site: "daemon", payload: null, peek: true, sessionId: PREVIEW_SESSION })
-  const rules = opts.loaded === "unreadable" ? undefined : opts.loaded.input
-  const own = rules?.sealed.state === "ok" && rules.sealed.rules.layers.has(agentLayerKey(opts.operator) ?? "")
-  return { agent: opts.operator, assumed: ASSUMED, notForeseen: NOT_FORESEEN, noOwnRule: !own, ...(own ? {} : { note: "no rule of its own for this agent: the answer is the common one (defaults, the shared layers, the `*` of defaults)" }), decision: previewDecisionOf(decision), reports: decision.reports }
+  const loadedRules = opts.loaded === "unreadable" ? undefined : opts.loaded
+  const rules = loadedRules?.input
+  const key = agentLayerKey(opts.operator) ?? ""
+  const complete = rules !== undefined && !loadedRules!.sealMissing && rules.sealed.state !== "unreadable" && rules.unsealed.state !== "unreadable"
+  const has = (r: RulesInput["sealed"] | RulesInput["unsealed"]): boolean => r.state === "ok" && r.rules.layers.has(key)
+  const own = rules !== undefined && (has(rules.sealed) || has(rules.unsealed))
+  // The "common answer" is said only when it is known to be true: nothing unreadable, and the decision is not the agent's own rule.
+  const common = complete && !own
+  return {
+    agent: opts.operator, assumed: ASSUMED, notForeseen: NOT_FORESEEN,
+    noOwnRule: complete ? !own : own ? false : "unknown",
+    ...(common ? { note: "no rule of its own for this agent: the answer is the common one (defaults, the shared layers, the `*` of defaults)" } : {}),
+    decision: previewDecisionOf(decision), reports: decision.reports,
+  }
 }
 
 /** A session id the gate is asked about; the preview's `chainOf` ignores it, and no row of any registry carries it. */

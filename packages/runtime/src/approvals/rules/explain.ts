@@ -70,7 +70,11 @@ export function agentChainOf(
 
 /** The explanation of one resolution, as `permissions_explain` returns it. */
 export function explainPolicy(input: PolicyInput): { policy: PolicyResolution; source: string } {
-  const policy = resolvePolicy(input)
+  return describePolicy(resolvePolicy(input))
+}
+
+/** The words for a resolution already made (by `resolvePolicy`, or by the gate's own `resolveLoaded`). */
+export function describePolicy(policy: PolicyResolution): { policy: PolicyResolution; source: string } {
   const source =
     policy.source === "current-path" ? "today's path: no rule applies, the call is decided as it is without rules"
     : policy.source === "unsealed-stricter" ? "an unsealed rule, stricter than the sealed copy for this call"

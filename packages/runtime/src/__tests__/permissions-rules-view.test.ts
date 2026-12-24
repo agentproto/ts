@@ -6,6 +6,12 @@ import { join } from "node:path"
 // A trace would be an audit line: the mock counts them, and the file system is compared before and after.
 const audited = vi.hoisted(() => ({ n: 0 }))
 vi.mock("@agentproto/governance-engine", () => ({ recordAuditEvent: async () => { audited.n += 1 } }))
+// The seal is read through this wrapper: one read per answer is counted, the real one is used.
+const sealReads = vi.hoisted(() => ({ n: 0 }))
+vi.mock("../approvals/rules/seal.js", async importActual => {
+  const actual = await importActual<typeof import("../approvals/rules/seal.js")>()
+  return { ...actual, readRulesSeal: (...a: Parameters<typeof actual.readRulesSeal>) => { sealReads.n += 1; return actual.readRulesSeal(...a) } }
+})
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { registerPermissionsTools } from "../permissions/permissions-tools.js"
@@ -287,5 +293,143 @@ describe("the notes of the session explanation are the ones of the preview", () 
     const cat = await call(h, { target: "app:bank/pay", agent: "lead", category: "money" })
     expect(cat.categoryNote).toMatch(/declared only/)
     expect((await call(h, { target: "app:crm/read_all", agent: "lead" })).answerToolNote).toBeUndefined()
+  })
+})
+
+describe("review: one reading, no silent extras, the real effect, the agent name forms", () => {
+  it("`rules` with any other parameter, and `agent` with a parameter it ignores, are `invalid_input`, not silence", async () => {
+    const h = tool()
+    const withRules: Record<string, unknown> = { action: "session.message", target: "x", agent: "lead", matchString: "m", shell: true, category: "c", toolInput: {}, sessionId: "s", asSessionId: "lead", profile: "p", tool: "agent_prompt" }
+    for (const [k, v] of Object.entries(withRules)) expect(await call(h, { rules: true, [k]: v }), k).toMatchObject({ ok: false, error: "invalid_input" })
+    expect((await call(h, { rules: true })).ok).toBe(true)
+    const withAgent: Record<string, unknown> = { action: "session.message", sessionId: "s", asSessionId: "lead", profile: "p", tool: "agent_prompt" }
+    for (const [k, v] of Object.entries(withAgent)) expect(await call(h, { target: "app:crm/read_all", agent: "lead", [k]: v }), k).toMatchObject({ ok: false, error: "invalid_input" })
+    expect((await call(h, { target: "app:crm/read_all", agent: "lead", matchString: "m", shell: true })).ok).toBe(true)
+  })
+
+  it("a hand-written row announces only what the gate really does, and what it announces is what the gate decides", async () => {
+    const hand = { agents: { drafter: { rules: { "app:crm/wipe": { decision: "deny", exception: ["owner"] }, "app:crm/list": "ask", "app:crm/read_all": "allow", "*": "deny" } } } }
+    const loose: RulesInput = { sealed: parseRulesBlock({ defaults: { "*": "allow" } }), unsealed: parseRulesBlock(hand) }
+    const body = await call(tool({}, loose), { rules: true })
+    const rowsBy = Object.fromEntries(body.handWritten.rules.map((r: any) => [r.id, r]))
+    for (const r of body.handWritten.rules) {
+      expect(Object.keys(r).sort(), r.id).not.toEqual(expect.arrayContaining(["responders"]))
+      expect(r.responders).toBeUndefined(); expect(r.exception).toBeUndefined(); expect(r.timeoutMs).toBeUndefined()
+      expect(["none", "ask", "deny", "ignored"]).toContain(r.effectKind)
+    }
+    expect(rowsBy["drafter:app:crm/read_all"].effectKind).toBe("none")
+    expect(rowsBy["drafter:*"].effectKind).toBe("none")
+    for (const target of ["app:crm/wipe", "app:crm/list", "app:crm/read_all", "app:crm/other"]) {
+      const kind = (await call(tool({}, loose), { target, agent: "drafter" })).preview.decision.kind
+      const row = rowsBy[`drafter:${target}`]
+      const announced = row === undefined ? "pass" : row.effectKind === "none" ? "pass" : row.effectKind === "ask" ? "ask" : "refuse"
+      expect(kind, target).toBe(announced)
+    }
+  })
+
+  it("`noOwnRule` counts the unsealed layer, and the common-answer note is said only when it is true", async () => {
+    const hand = parseRulesBlock({ agents: { ghost: { rules: { "app:crm/read_all": "ask" } } } })
+    const withHand = await call(tool({}, { sealed: parseRulesBlock(block), unsealed: hand }), { target: "app:crm/read_all", agent: "ghost" })
+    expect(withHand.preview.noOwnRule).toBe(false)
+    expect(withHand.preview.note).toBeUndefined()
+    // nothing readable, or the seal gone: unknown, and no "common answer" is claimed
+    const a = files({ config: "garbage" })
+    const unreadable = await call(tool({ rulesInput: undefined, rulesSeal: undefined, configPath: a.config, stateDir: a.state }), { target: "app:crm/read_all", agent: "ghost" })
+    expect(unreadable.preview.noOwnRule).toBe("unknown"); expect(unreadable.preview.note).toBeUndefined()
+    rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
+    const b = files({ config: { approvals: { rules: block } }, seal: "corrupt" })
+    const missing = await call(tool({ rulesInput: undefined, rulesSeal: undefined, configPath: b.config, stateDir: b.state }), { target: "app:crm/read_all", agent: "ghost" })
+    expect(missing.preview.noOwnRule).toBe("unknown"); expect(missing.preview.note).toBeUndefined()
+    expect(missing.preview.decision.kind).toBe("ask")
+    // a decision that comes from the agent's own rule says so, never "common"
+    const own = await call(tool(), { target: "app:crm/send_mail", agent: "drafter" })
+    expect(own.preview.noOwnRule).toBe(false); expect(own.preview.note).toBeUndefined()
+  })
+
+  it("the seal is read once per answer: the provenance shown is the seal the rules were read with", async () => {
+    const { state, config } = files({ config: { approvals: { rules: block } }, seal: "ok" })
+    const h = tool({ rulesInput: undefined, rulesSeal: undefined, configPath: config, stateDir: state })
+    sealReads.n = 0
+    const view = await call(h, { rules: true })
+    expect(sealReads.n).toBe(1)
+    expect(view.provenance.state).toBe("sealed")
+    sealReads.n = 0
+    await call(h, { target: "app:crm/read_all", agent: "lead" })
+    expect(sealReads.n).toBe(1)
+  })
+
+  it("the explanation by session answers as the gate does: unreadable configuration and vanished seal ask the owner", async () => {
+    for (const setup of [{ config: "garbage", seal: "ok" }, { config: { approvals: { rules: block } }, seal: "corrupt" }, { config: { approvals: { rules: block } }, seal: "absent", journal: true }, { config: { approvals: { rules: block } }, seal: "ok" }] as const) {
+      rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
+      const { state, config } = files(setup)
+      const gate = createDaemonCallGate({ registry: { get: id => rows[id] as never }, findApprovalForCall: () => undefined, stateDir: state, configPath: config, log: () => {} })
+      const h = tool({ rulesInput: undefined, rulesSeal: undefined, configPath: config, stateDir: state, callerSessionId: "drafter" })
+      for (const target of ["app:crm/read_all", "app:crm/send_mail", "app:crm/other"]) {
+        const real = await gate.check({ site: "daemon", target, payload: null, sessionId: "drafter", peek: true })
+        const body = await call(h, { target })
+        const explained = body.policy
+        // the same answer: a refusal refuses, an ask asks, a pass passes
+        const kind = real.kind === "refuse" ? "deny" : real.kind === "ask" ? "ask" : "allow"
+        if (real.kind === "path") expect(["allow", "ask", "deny"].includes(explained.verdict) || explained.source === "current-path", JSON.stringify(setup)).toBe(true)
+        else expect(explained.verdict, `${JSON.stringify(setup)} ${target}`).toBe(kind)
+      }
+    }
+  })
+
+  it("agent name forms: a workspace form and `ws://operators/<slug>` reach the layer written for that agent", async () => {
+    const ws = parseRulesBlock({ defaults: { "*": "ask" }, agents: { "drafter@acme/ws": { rules: { "app:crm/read_all": "deny" } }, scribe: { rules: { "app:crm/read_all": "deny" } } } })
+    const rulesWs: RulesInput = { sealed: ws, unsealed: { state: "absent" } }
+    const named = await call(tool({}, rulesWs), { target: "app:crm/read_all", agent: "operator:drafter@acme/ws" })
+    expect(named.preview).toMatchObject({ agent: "operator:drafter@acme/ws", noOwnRule: false, decision: { kind: "refuse" } })
+    const bare = await call(tool({}, rulesWs), { target: "app:crm/read_all", agent: "drafter@acme/ws" })
+    expect(bare.preview).toEqual(named.preview)
+    const other = await call(tool({}, rulesWs), { target: "app:crm/read_all", agent: "operator:drafter@acme/other" })
+    expect(other.preview.noOwnRule).toBe(true)
+    const viaWs = await call(tool({}, rulesWs), { target: "app:crm/read_all", agent: "ws://operators/scribe" })
+    const viaCompact = await call(tool({}, rulesWs), { target: "app:crm/read_all", agent: "operator:scribe" })
+    expect(viaWs.preview).toEqual(viaCompact.preview)
+    expect(viaWs.preview).toMatchObject({ agent: "operator:scribe", noOwnRule: false, decision: { kind: "refuse" } })
+    // `ws://operators/<slug>` never gains a workspace suffix
+    expect((await call(tool({}, rulesWs), { target: "x", agent: "ws://operators/drafter@acme/ws" })).error).toBe("invalid_agent")
+  })
+})
+
+describe("who is the operator: a session token with no `callerSessionId` is a session", () => {
+  it("the view is refused, another agent is refused, its own agent is served (proved identity first)", async () => {
+    const h = tool({ credentialSessionId: "drafter" })
+    expect(await call(h, { rules: true })).toMatchObject({ ok: false, error: "forbidden_rules_view" })
+    expect(await call(h, { target: "app:crm/read_all", agent: "lead" })).toMatchObject({ ok: false, error: "forbidden_agent" })
+    expect((await call(h, { target: "app:crm/read_all", agent: "drafter" })).ok).toBe(true)
+  })
+  it("the token wins over a different claimed session, and with an app token too it keeps the session's limits", async () => {
+    const h = tool({ credentialSessionId: "drafter", callerSessionId: "lead", appCallToken: "apct_x" })
+    expect(await call(h, { target: "app:crm/read_all", agent: "lead" })).toMatchObject({ error: "forbidden_agent" })
+    expect((await call(h, { target: "app:crm/read_all", agent: "drafter" })).ok).toBe(true)
+  })
+  it("the explanation by session explains that session, not the operator", async () => {
+    const body = await call(tool({ credentialSessionId: "drafter" }), { target: "app:crm/send_mail" })
+    expect(body.identity).toMatchObject({ identified: true, operator: "operator:drafter" })
+    expect(await call(tool({ credentialSessionId: "drafter" }), { target: "x", asSessionId: "lead" })).toMatchObject({ error: "forbidden_as_session" })
+  })
+  it("no token, no claim, no app token: the operator, served", async () => {
+    expect((await call(tool(), { rules: true })).ok).toBe(true)
+  })
+})
+
+describe("`noOwnRule` over the states of the rules (real files)", () => {
+  const ask = (setup: Parameters<typeof files>[0], agent: string) => { const { state, config } = files(setup); return call(tool({ rulesInput: undefined, rulesSeal: undefined, configPath: config, stateDir: state }), { target: "app:crm/read_all", agent }) }
+  const fresh = () => { rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true }) }
+  it("absent seal, no trace of one: the rules are the configuration's, and the common answer is true for an agent no layer names", async () => {
+    const b = await ask({ config: { approvals: { rules: block } }, seal: "absent" }, "ghost")
+    expect(b.preview.noOwnRule).toBe(true); expect(b.preview.note).toMatch(/no rule of its own/)
+    fresh()
+    expect((await ask({ config: { approvals: { rules: block } }, seal: "absent" }, "lead")).preview.noOwnRule).toBe(false)
+  })
+  it("absent seal with the journal's trace, corrupt seal, unreadable configuration: unknown, no note", async () => {
+    for (const setup of [{ config: { approvals: { rules: block } }, seal: "absent", journal: true }, { config: { approvals: { rules: block } }, seal: "corrupt" }, { config: "garbage", seal: "ok" }] as const) {
+      fresh()
+      const b = await ask(setup, "ghost")
+      expect(b.preview.noOwnRule, JSON.stringify(setup)).toBe("unknown"); expect(b.preview.note).toBeUndefined()
+    }
   })
 })

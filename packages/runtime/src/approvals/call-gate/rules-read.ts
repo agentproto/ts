@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises"
 
 import type { LoadedRules } from "./gate.js"
 import { journalHasRuleChange } from "./journal.js"
-import { readRulesSeal } from "../rules/seal.js"
+import { readRulesSeal, type SealRead } from "../rules/seal.js"
 import { loadRulesInput } from "../rules/source.js"
 
 /** The file read strictly: absent is no configuration, an unreadable or malformed one is not "no rules". */
@@ -26,12 +26,22 @@ export async function readConfigStrict(path: string): Promise<object | "unreadab
   }
 }
 
+/** The rules as the gate reads them, and the seal as read in that same reading (one read: what is shown and what is decided cannot differ). */
+export interface RulesSnapshot {
+  loaded: LoadedRules | "unreadable"
+  seal: SealRead
+}
+
+export async function readRulesSnapshot(configPath: string, stateDir: string): Promise<RulesSnapshot> {
+  const config = await readConfigStrict(configPath)
+  const seal = readRulesSeal(stateDir)
+  if (config === "unreadable") return { loaded: "unreadable", seal }
+  const input = loadRulesInput(config, stateDir, seal)
+  // A seal that cannot be read proves there was one: it is treated as a vanished seal even with no trace in the journal.
+  return { loaded: { input, sealMissing: seal.kind === "corrupt" || (seal.kind === "absent" && journalHasRuleChange(stateDir)) }, seal }
+}
+
 /** What the gate loads for one call: the rules and `sealMissing`, or `"unreadable"` when the configuration cannot be read (the owner is asked). */
 export async function readRulesNow(configPath: string, stateDir: string): Promise<LoadedRules | "unreadable"> {
-  const config = await readConfigStrict(configPath)
-  if (config === "unreadable") return "unreadable"
-  const input = loadRulesInput(config, stateDir)
-  // A seal that cannot be read proves there was one: it is treated as a vanished seal even with no trace in the journal.
-  const seal = readRulesSeal(stateDir)
-  return { input, sealMissing: seal.kind === "corrupt" || (seal.kind === "absent" && journalHasRuleChange(stateDir)) }
+  return (await readRulesSnapshot(configPath, stateDir)).loaded
 }
