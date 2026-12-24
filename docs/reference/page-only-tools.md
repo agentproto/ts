@@ -14,8 +14,11 @@ ui:
 ## Rules
 
 - Each entry is a tool the app bundles itself (`.agentproto/tools/<id>/TOOL.md`).
-  A daemon tool, an `imported:` id, `app_tool_call`, `app_link_mint` or an id
-  starting with `approval` is refused when the app is defined.
+  An `imported:` id, `app_tool_call`, `app_link_mint` or an id starting with
+  `approval` is refused when the app is defined; a name that is one of the
+  daemon's own tools is refused when the app is installed. Whatever a hand-written
+  record says, the daemon only ever runs the app's own bundled tool for such an id:
+  never a daemon tool, an imported tool, or the install preview of `app_install`.
 - An id is in no other list: not in `ui.tools`, `ui.renders`, `ui.toolScope` or
   `exposes.tools`. `defineApp` refuses it.
 - The list is separate from `ui.tools` on purpose: a daemon that does not know

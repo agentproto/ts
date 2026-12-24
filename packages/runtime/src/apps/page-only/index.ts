@@ -64,3 +64,10 @@ export function namesNoSession(req: IncomingMessage): boolean {
   if (SESSION_HEADERS.some(h => req.headers[h] !== undefined)) return false
   return !/callerSessionId/i.test(req.url ?? "")
 }
+
+/** Why `pageTools` may not name one of the daemon's own tools, or undefined. */
+export function pageToolsDaemonProblem(pageTools: readonly string[] | undefined, daemonToolNames: Iterable<string>): string | undefined {
+  const daemon = new Set(daemonToolNames)
+  const clash = (pageTools ?? []).find(id => keys(id).some(k => daemon.has(k)))
+  return clash === undefined ? undefined : `ui.pageTools entry '${clash}' is a daemon tool; a page-only tool is one the app bundles itself.`
+}

@@ -85,6 +85,17 @@ describe("ui.pageTools", () => {
     ).rejects.toThrow(/also in `exposes.tools`/)
   })
 
+  it("refuses an id that is also in ui.toolScope or ui.renders", async () => {
+    await expect(
+      loadWith(ui("tools: [panel-note]", "renders: [panel-note]", "toolScope: { panel-note: { sessionId: $link.sessionId } }", "pageTools: [panel-note]")),
+    ).rejects.toThrow(/also in `ui.toolScope`/)
+    await expect(loadWith(ui("tools: [panel-note]", "renders: [panel-note]", "pageTools: [panel-note]"))).rejects.toThrow(/also in `ui.renders`/)
+    const ctx = (where: string) => ({ bundledToolIds: ["a"], elsewhere: new Map([["a", where]]) })
+    expect(pageToolsError(["a"], ctx("ui.toolScope"))).toMatch(/also in `ui.toolScope`/)
+    expect(pageToolsError(["a"], ctx("ui.renders"))).toMatch(/also in `ui.renders`/)
+    expect(pageToolsError(["a"], ctx("exposes.tools"))).toMatch(/also in `exposes.tools`/)
+  })
+
   it("refuses duplicates and non-arrays", () => {
     const ctx = { bundledToolIds: ["a"], elsewhere: new Map<string, string>() }
     expect(pageToolsError(["a", "a"], ctx)).toMatch(/twice/)

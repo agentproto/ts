@@ -25,9 +25,15 @@ import { performAppToolCall, performExposedToolCall } from "../tools.js"
 import { decideCrossAppCall } from "../cross-app/decide.js"
 import { resolveAppToolsForWorkflow } from "../workflow-tools.js"
 import { planExposedTools } from "../../tools/exposed-tools-policy.js"
+import { DAEMON_TOOL_NAMES } from "../../tools/daemon-tool-names.generated.js"
 import { STANDALONE_REST_BRIDGE_SCRIPT } from "../ui-apps.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { registerAppTools } from "../tools.js"
 import { installedUiRecord } from "../install/installed-ui.js"
-import { namesNoSession, withoutPageTools } from "../page-only/index.js"
+import { namesNoSession, pageToolsDaemonProblem, withoutPageTools } from "../page-only/index.js"
 
 const APP = "@example/desk"
 const DUAL = "@example/dual"
@@ -57,7 +63,7 @@ async function buildApp(): Promise<void> {
   }
 }
 
-const base = (appId: string): InstalledApp => ({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html") } }) as InstalledApp
+const base = (appId: string): Omit<InstalledApp, "installedAt" | "updatedAt"> => ({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "index.html") } })
 
 function registryOf(): ReturnType<typeof createAppRegistry> {
   const r = createAppRegistry()
@@ -220,6 +226,21 @@ describe("the other doors", () => {
     }
     expect(dispatched).toEqual([])
   })
+  it("a page-only id that is app_install does not reach the install preview: it is not the app's own tool, so it is refused as such", async () => {
+    const r = createAppRegistry()
+    r.upsertApp({ ...base(APP), ui: { path: "x", pageTools: ["app_install"] } })
+    const dispatched: string[] = []
+    const out = JSON.stringify(await performAppToolCall(r, { appId: APP, tool: "app_install", args: { url: "https://example.invalid/app.git" } }, { pageCall: true, dispatchTool: async (t: string) => { dispatched.push(t); return "daemon" } } as never))
+    expect(out).toMatch(/not bundled/)
+    expect(out).not.toMatch(/confirm|preview/i)
+    expect(dispatched).toEqual([])
+  })
+  it("a daemon tool name in pageTools is refused where the daemon's names are known", () => {
+    expect(pageToolsDaemonProblem([NOTE, "app_install"], DAEMON_TOOL_NAMES)).toMatch(/app_install.*daemon tool/)
+    expect(pageToolsDaemonProblem(["tools/session_list"], DAEMON_TOOL_NAMES)).toMatch(/daemon tool/)
+    expect(pageToolsDaemonProblem([NOTE], DAEMON_TOOL_NAMES)).toBeUndefined()
+    expect(pageToolsDaemonProblem(undefined, DAEMON_TOOL_NAMES)).toBeUndefined()
+  })
   it("the exposed-tool door refuses it, and the gateway plan does not register it", async () => {
     const r = registryOf()
     expect(JSON.stringify(await performExposedToolCall(r, { appId: DUAL, id: NOTE }, {}))).toMatch(RESERVED)
@@ -239,6 +260,9 @@ describe("the other doors", () => {
     const bare = createAppRegistry()
     bare.upsertApp({ ...base(APP), ui: { path: join(dir, "index.html"), tools: ["list-notes"] } })
     expect(Object.keys((await resolveAppToolsForWorkflow(bare, "wf", wf))?.tools ?? {})).toEqual(["list-notes"])
+    // The reserved id is alone in its driver: that driver is gone, and the other one stays with its own entry.
+    expect((fromRecord?.candidates ?? []).map(d => d.id)).toEqual(["list-notes-cli"])
+    expect((fromRecord?.candidates ?? []).flatMap(d => d.implements.map(i => i.tool))).toEqual(["list-notes"])
     for (const reg of [fromRecord]) {
       const executes = (reg?.candidates ?? []).flatMap(d => Object.keys(d.execute))
       expect(executes.map(id => id.replace(/^.*\//, ""))).not.toContain(NOTE)
@@ -254,10 +278,10 @@ describe("the other doors", () => {
 
 describe("the page route's own gates", () => {
   /** A bare server around `handleAppUiToolCall`, with the flags a door would set. */
-  async function viaRoute(flags: { device?: boolean; anonymousOperator?: "read" | "refuse"; caller?: boolean; crossCall?: boolean }, headers: Record<string, string> = {}): Promise<string> {
+  async function viaRoute(flags: { device?: boolean; anonymousOperator?: "read" | "refuse"; caller?: boolean; crossCall?: boolean; hostPageCall?: boolean }, headers: Record<string, string> = {}): Promise<string> {
     const appRegistry = registryOf()
     const srv = createServer((req, res) => {
-      void handleAppUiToolCall(req, res, APP, appRegistry, { ...(flags.caller ? { caller: { sessionId: "s1" } } : {}) }, undefined, flags.anonymousOperator, flags.device, undefined)
+      void handleAppUiToolCall(req, res, APP, appRegistry, { ...(flags.caller ? { caller: { sessionId: "s1" } } : {}), ...(flags.hostPageCall ? { pageCall: true } : {}) }, undefined, flags.anonymousOperator, flags.device, undefined)
     })
     await new Promise<void>(r => srv.listen(0, "127.0.0.1", () => r()))
     try {
@@ -277,6 +301,11 @@ describe("the page route's own gates", () => {
   })
   it("a request that carries a session sign is refused", async () => {
     expect(await viaRoute({}, { [SESSION_TOKEN_HEADER]: "t" })).toMatch(RESERVED)
+  })
+  it("a host that supplies pageCall: true opens nothing to a session, a device or a session sign", async () => {
+    expect(await viaRoute({ caller: true, hostPageCall: true })).toMatch(RESERVED)
+    expect(await viaRoute({ device: true, hostPageCall: true })).toMatch(RESERVED)
+    expect(await viaRoute({ hostPageCall: true }, { [SESSION_TOKEN_HEADER]: "t" })).toMatch(RESERVED)
   })
   it("a caller session is refused", async () => {
     expect(await viaRoute({ caller: true })).toMatch(RESERVED)
@@ -300,5 +329,39 @@ describe("the field is kept", () => {
     const persistPath = join(dir, "apps.json")
     createAppRegistry({ persistPath }).upsertApp({ ...base(APP), ui })
     expect(createAppRegistry({ persistPath }).getApp(APP)?.ui?.pageTools).toEqual([NOTE])
+  })
+})
+
+describe("app_install", () => {
+  async function installWith(pageTools: string[], extraTool?: string): Promise<{ text: string; installed: ReturnType<ReturnType<typeof createAppRegistry>["getApp"]> }> {
+    if (extraTool) {
+      await writeManifest("tools", extraTool, "TOOL.md", { schema: "agentproto/tool/v1", id: extraTool, name: extraTool, description: "x", version: "1.0.0", inputs: { type: "object", properties: {} }, outputs: { type: "object", properties: {} } })
+    }
+    await defineApp({ id: APP, agents: [], workflows: [], tools: (await loadAppBundledTools(dir)).tools, ui: { html: "<html></html>", pageTools } }).emit(dir)
+    const appRegistry = createAppRegistry()
+    const server = new McpServer({ name: "t", version: "0" })
+    registerAppTools(server, {
+      registry: createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false }),
+      listRegisteredToolIds: async () => [],
+      appRegistry,
+      resolveAgentAdapter: async () => ({ startSession: async () => ({ sessionId: "x", send: async function* () {}, cancel: async () => {}, close: async () => {} }), commandPreview: "mock" }),
+    } as never)
+    const [c, srv] = InMemoryTransport.createLinkedPair()
+    await server.connect(srv)
+    const client = new Client({ name: "c", version: "0" })
+    await client.connect(c)
+    try {
+      const out = await client.callTool({ name: "app_install", arguments: { dir } })
+      return { text: (out.content as Array<{ text: string }>)[0]!.text, installed: appRegistry.getApp(APP) }
+    } finally { await client.close() }
+  }
+  it("refuses a page-only id that is a daemon tool name, and installs nothing", async () => {
+    const r = await installWith(["session_list"], "session_list")
+    expect(r.text).toMatch(/session_list.*daemon tool/)
+    expect(r.installed).toBeUndefined()
+  })
+  it("installs an app whose page-only tool is its own, and the record keeps it", async () => {
+    const r = await installWith([NOTE])
+    expect(r.installed?.ui?.pageTools).toEqual([NOTE])
   })
 })

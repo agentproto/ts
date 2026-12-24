@@ -78,7 +78,10 @@ export async function resolveAppToolsForWorkflow(
   // A tool the app reserves to its page is not a step's to run: it is left out of the tools and out of every driver.
   const reserved = await pageOnlyIdsAt(dir, installed)
   const tools = bundled.tools.filter(t => !reserved.has(t.id))
-  const drivers = bundled.drivers.map(d => ({ ...d, execute: Object.fromEntries(Object.entries(d.execute).filter(([id]) => !reserved.has(normalizeToolId(id)))) }))
+  const kept = (id: string): boolean => !reserved.has(normalizeToolId(id))
+  const drivers = bundled.drivers
+    .map(d => ({ ...d, implements: d.implements.filter(i => kept(i.tool)), execute: Object.fromEntries(Object.entries(d.execute).filter(([id]) => kept(id))) }))
+    .filter((d, i) => d.implements.length > 0 || bundled.drivers[i]!.implements.length === 0) // a driver left with nothing to implement is dropped
   if (tools.length === 0 && drivers.length === 0) return undefined
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool

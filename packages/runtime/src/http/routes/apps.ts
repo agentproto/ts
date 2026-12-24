@@ -124,7 +124,10 @@ export async function handleAppUiToolCall(
   // supply one through `appToolCallDeps`.
   // Only the page's own route, with no session named or proved, may call a tool the app reserves to its page.
   const pageCall = deps.caller === undefined && !deviceCall && !crossCall && linkClaims === undefined && anonymousOperator === undefined && namesNoSession(req)
-  const callDeps = { ...deps, signal: abort.signal, ...(pageCall ? { pageCall } : {}) }
+  const callDeps = { ...deps, signal: abort.signal }
+  // Set here or absent: a value a host supplied in `deps` never opens a page-only tool.
+  if (pageCall) callDeps.pageCall = true
+  else delete callDeps.pageCall
   if (deviceCall) delete callDeps.exposedToolsMode
   let result
   try {

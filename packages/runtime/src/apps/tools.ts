@@ -96,7 +96,7 @@ import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
-import { withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
+import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
 import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
@@ -887,7 +887,8 @@ async function dispatchAllowlistedAppTool(
   // callers enter through the registered `server.tool("app_install")`
   // handler, never this dispatcher, and are unaffected.
   let dispatchArgs = args
-  if (input.tool === "app_install") {
+  const pageOnly = isPageOnly(installed, input.tool) // only the app's own bundled tool runs: no daemon tool, no imported id, no install preview
+  if (input.tool === "app_install" && !pageOnly) {
     args = pickAppInstallSourceFields(args)
     dispatchArgs = args
     const cls = appInstallConfirmationClass(args)
@@ -897,7 +898,6 @@ async function dispatchAllowlistedAppTool(
       dispatchArgs = rest
     }
   }
-  const pageOnly = isPageOnly(installed, input.tool) // only the app's own bundled tool runs: no daemon tool, no imported id
   try {
     if (input.tool.startsWith("imported:") && !pageOnly) {
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
@@ -966,8 +966,7 @@ export async function performAppToolCall(
   linkClaims?: Readonly<Record<string, string>>,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const installed = appRegistry.getApp(input.appId)
-  const reserved = pageOnlyRefusal(installed, input.tool, deps.pageCall && linkClaims === undefined)
-  if (reserved !== undefined) return errorResult(reserved)
+  const reserved = pageOnlyRefusal(installed, input.tool, deps.pageCall && linkClaims === undefined); if (reserved !== undefined) return errorResult(reserved)
   // AIP-53 availability guard: the UI bridge is the app acting for the user,
   // and its allowlisted tools may write (an `app_data_*` call, a bundled
   // TOOL.md driver with the data dir in its env), so the app's roots must be
@@ -1793,6 +1792,7 @@ export async function performInstall(
   const unexposed = unexposedRequiredTools(appRegistry, handle.appRequirements)
   if (unexposed !== undefined) return { ok: false, error: `app_install: ${unexposed}` }
 
+  const pageProblem = pageToolsDaemonProblem(handle.ui?.pageTools, DAEMON_TOOL_NAMES); if (pageProblem !== undefined) return { ok: false, error: `app_install: ${pageProblem}` }
   const exposedPrefix = handle.exposes.prefix
   if (exposedPrefix !== undefined && (handle.exposes.tools?.length ?? 0) > 0) {
     try {
