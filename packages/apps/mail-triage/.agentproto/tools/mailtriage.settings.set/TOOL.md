@@ -20,7 +20,7 @@ inputs:
         mailbox: { type: [string, "null"] }
         connections_url:
           type: string
-          description: An http(s) address, or empty for none.
+          description: An http(s) address, a path on the host such as /connections, or empty for none.
         caps:
           type: object
           properties:

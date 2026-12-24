@@ -95,6 +95,14 @@ const base = (over: Record<string, Handler> = {}): Record<string, Handler> => ({
 })
 
 describe("settings page", () => {
+  it("titles the page and shows the first mailbox's rights when none is chosen", async () => {
+    const { doc } = mount(base())
+    await settle()
+    expect(doc.querySelector("h1")?.textContent).toBe("More")
+    expect(all(doc, "[data-right]").length).toBe(4)
+    expect((doc.querySelector("[data-action=settings-mailbox]") as unknown as { value: string }).value).toBe("box-one")
+  })
+
   it("lists the connections the host imported, with no key or token field", async () => {
     const { doc, calls } = mount(base())
     await settle()
@@ -205,8 +213,9 @@ describe("settings strings", () => {
   })
 
   it("renders the page in French for a French browser", async () => {
-    const { text } = mount(base({ app_data_read: () => ok(settingsFile({ mailbox: "box-two" })) }), "fr-FR")
+    const { doc, text } = mount(base({ app_data_read: () => ok(settingsFile({ mailbox: "box-two" })) }), "fr-FR")
     await settle()
+    expect(doc.querySelector("h1")?.textContent).toBe("Plus")
     expect(text()).toContain("Boîtes et droits")
     expect(text()).toContain("Ne peut pas ranger le courrier")
   })

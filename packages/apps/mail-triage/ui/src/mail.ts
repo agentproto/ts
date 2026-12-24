@@ -145,5 +145,5 @@ export async function loadSettingsModel(): Promise<SettingsModel> {
     return { ...base, mailboxes: { kind: "unreachable" } }
   }
   if (mailboxes.length === 0) return { ...base, mailboxes: { kind: "none" } }
-  return { ...base, mailboxes: { kind: "ready", mailboxes, current: mailboxes.find(m => m.id === settings.mailbox) } }
+  return { ...base, mailboxes: { kind: "ready", mailboxes, current: mailboxes.find(m => m.id === settings.mailbox) ?? mailboxes[0] } }
 }

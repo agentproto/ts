@@ -35,13 +35,15 @@ export function validatePatch(patch) {
     if (v !== null && (typeof v !== "string" || v.trim() === "" || v.length > 200)) {
       throw new Error(`${key} must be a non-empty string or null`)
     }
-    out[key] = v
+    out[key] = v === null ? null : v.trim()
   }
   if ("connections_url" in patch) {
     const v = patch.connections_url
     if (typeof v !== "string" || v.length > 2000) throw new Error("connections_url must be a string")
     const url = v.trim()
-    if (url !== "" && !/^https?:\/\/[^\s]+$/i.test(url)) throw new Error("connections_url must be empty or an http(s) address")
+    const httpUrl = /^https?:\/\/[^\s]+$/i.test(url)
+    const hostPath = /^\/(?![/\\])[^\s]*$/.test(url)
+    if (url !== "" && !httpUrl && !hostPath) throw new Error("connections_url must be empty, an http(s) address or a path on the host such as /connections")
     out.connections_url = url
   }
   if ("caps" in patch) {
@@ -56,13 +58,21 @@ export function validatePatch(patch) {
 }
 
 async function readSettings(dir) {
+  let raw
   try {
-    const parsed = JSON.parse(await readFile(join(dir, "settings.json"), "utf8"))
-    return isRecord(parsed) ? parsed : {}
+    raw = await readFile(join(dir, "settings.json"), "utf8")
   } catch (err) {
     if (err && err.code === "ENOENT") return {}
+    throw err
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
     throw new Error("settings.json is not valid JSON; fix or remove it first")
   }
+  if (!isRecord(parsed)) throw new Error("settings.json is not a JSON object; fix or remove it first")
+  return parsed
 }
 
 /** Applies a patch and returns the settings as written. */

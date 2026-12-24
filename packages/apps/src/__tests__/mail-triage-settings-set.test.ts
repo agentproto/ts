@@ -47,6 +47,19 @@ describe("mailtriage.settings.set", () => {
     expect(saved()).toEqual({ ...START, mailbox: "box-2" })
   })
 
+  it("accepts a path on the host and trims a stored choice", () => {
+    expect(run({ connections_url: "/connections", connection: " conn-a " }).ok).toBe(true)
+    expect(saved()).toMatchObject({ connections_url: "/connections", connection: "conn-a" })
+  })
+
+  it("refuses to overwrite a settings file that is not an object", () => {
+    writeFileSync(join(dir, "settings.json"), "[]")
+    const res = run({ mailbox: "box-2" })
+    expect(res.ok).toBe(false)
+    expect(res.out).toContain("not a JSON object")
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe("[]")
+  })
+
   it("clears a choice with null and a link with an empty string", () => {
     run({ connection: "conn-a", connections_url: "https://host.example.com/c" })
     expect(run({ connection: null, connections_url: "" }).ok).toBe(true)
@@ -62,7 +75,7 @@ describe("mailtriage.settings.set", () => {
   })
 
   it("refuses a link that is not http(s)", () => {
-    for (const url of ["javascript:alert(1)", "ftp://host.example.com", "/connections", "https://a b"]) {
+    for (const url of ["javascript:alert(1)", "ftp://host.example.com", "//evil.example.com", "/\\evil", "https://a b"]) {
       expect(run({ connections_url: url }).ok).toBe(false)
     }
     expect(saved()).toEqual(START)

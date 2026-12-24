@@ -36,7 +36,7 @@ function paint(): void {
   view.innerHTML = `<div class="page-head"><h2>${escapeHtml(t(route.title))}</h2></div>${route.id === "more" ? renderSettings(settingsState) : renderBody(route.id, state)}`
 }
 
-async function refresh(): Promise<void> {
+async function refresh(saveFailed = false): Promise<void> {
   state = { kind: "loading" }
   paint()
   try {
@@ -45,7 +45,7 @@ async function refresh(): Promise<void> {
     state = { kind: "bridge-error" }
   }
   paint()
-  if (routeFromHash(window.location.hash).id === "more") await refreshSettings()
+  if (routeFromHash(window.location.hash).id === "more") await refreshSettings(saveFailed)
 }
 
 async function refreshSettings(saveFailed = false): Promise<void> {
@@ -67,8 +67,7 @@ async function save(patch: { connection?: string | null; mailbox?: string | null
     failed = true
   }
   chosenMailbox = undefined
-  await refresh()
-  if (failed) await refreshSettings(true)
+  await refresh(failed)
 }
 
 function onRoute(): void {
