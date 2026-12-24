@@ -14,6 +14,7 @@ import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } fr
 import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { recoverRulesApply } from "../rules-change/apply.js"
 import { installCallGate } from "./installed.js"
+import { daemonMountNamesOf, installDaemonMounts, type MountEntry } from "./daemon-served.js"
 import { forgetRuledPermission } from "./ruled-permissions.js"
 import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-requests/requests.js"
 import { installHarnessRequests } from "../harness-requests/installed.js"
@@ -21,7 +22,7 @@ import { watchResolutions } from "../harness-requests/wire.js"
 import { journalHasRuleChange } from "./journal.js"
 
 export interface DaemonCallGateOptions {
-  registry: { get(id: string): IdentityRowWithParent | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
+  registry: { get(id: string): (IdentityRowWithParent & { mcpServers?: readonly MountEntry[] }) | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
   findApprovalForCall: CallGateDeps["findApprovalForCall"]
   consume?: CallGateDeps["consume"]
   findRefusal?: CallGateDeps["findRefusal"]
@@ -32,6 +33,8 @@ export interface DaemonCallGateOptions {
   log?: (line: string) => void
   /** The session events: a permission settled by any route leaves the table of the prompts a rule is looking at. */
   events?: Pick<SessionEventBus, "on">
+  /** The daemon's own `/mcp` URL: with it, a harness tool served through a mount of the daemon is recognised (`daemon-served.ts`). */
+  daemonMcpUrl?: string
 }
 
 /** The file read strictly: absent is no configuration, an unreadable or malformed one is not "no rules". */

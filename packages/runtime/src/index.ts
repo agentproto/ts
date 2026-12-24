@@ -4347,7 +4347,7 @@ export async function createGateway(
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, events: sessionEvents, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
