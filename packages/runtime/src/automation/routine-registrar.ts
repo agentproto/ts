@@ -188,7 +188,7 @@ export type RoutineListEntry = RoutineFrontmatter & {
   /** `workspace`, `app:<appId>` or `agent:<cardKey>`. */
   owner?: string
   source?: "workspace" | "app" | "agent"
-  /** An agent routine that was switched back off because its schedule or target changed in the card, with why. */
+  /** An agent routine that was switched back off because its schedule, target or resolved workflow file changed, with why. */
   consentRevoked?: string
   /** An agent routine: what a person consents to now. Pass it back to `routine_set_enabled` to switch on exactly this version. */
   fingerprint?: string
@@ -235,7 +235,7 @@ export interface RoutineRegistrar {
    * Turn an app routine on or off (`ref` is the host id `<appId>/<id>`): persists the choice
    * through `persistAppRoutineEnabled`, then reconciles so the cron job appears or goes away.
    * Also accepts an agent routine by its FULL name `agent:<cardKey>/<id>`: the person's consent
-   * (bound to a fingerprint of its schedule and target) is stored, then the pass reconciles.
+   * (bound to a fingerprint of its schedule, target and resolved workflow file) is stored, then the pass reconciles.
    * With `opts.fingerprint` (agent routines only), switching ON is refused unless it is the routine's current fingerprint.
    * Throws `routine '<ref>' not found` for anything that is not one of those.
    */
@@ -534,8 +534,8 @@ export function createRoutineRegistrar(opts: {
           skipped.push({ id, reason: "app routine with an event schedule is not registered yet (cron only)" })
           continue
         }
-        // An agent routine is on only with a person's consent for this very schedule and target, whatever
-        // its card says. A card that changed either goes back off. Its target is resolved either way,
+        // An agent routine is on only with a person's consent for this very schedule, target and workflow file, whatever
+        // its card says. A card that changed any of them goes back off. Its target is resolved either way,
         // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
         if (entry.agent) {
           const given = consents.consent.get(id)

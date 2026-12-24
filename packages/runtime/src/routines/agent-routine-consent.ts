@@ -19,7 +19,7 @@ import type { RoutineFrontmatter } from "@agentproto/routine"
 
 export interface AgentRoutineConsent {
   consent: Map<string, { fingerprint: string; at: string }>
-  /** Routines switched back off because their schedule or target changed in the card. */
+  /** Routines switched back off because their schedule, target or resolved workflow file (content hash or symlink) changed. */
   revoked: Map<string, { at: string; reason: string }>
 }
 

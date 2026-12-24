@@ -8,3 +8,4 @@ Behaviour changes to note:
 - `routine_set_enabled` and `POST /routine-defs/:ref/enabled` are now reserved acts (`host_exec_and_auth`, like `cron_create`): once an operator closes that act, a caller without operator proof is refused, app routines included.
 - The `/routine-defs/:id/trigger` route pattern now also accepts a raw `/` in the id (an agent routine's full name).
 - An older daemon reading a job store with the new `createdBy` kind drops the field (the scheduler discards a creator kind it does not know); the job itself still loads.
+- `POST /routine-defs/:ref/enabled` answers 422 (not 500) when an agent routine's target does not resolve.

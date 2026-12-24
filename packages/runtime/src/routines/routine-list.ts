@@ -6,7 +6,7 @@ import type { RoutineListEntry } from "../automation/routine-registrar.js"
 export const ROUTINE_LIST_DESCRIPTION =
   "List all AIP-41 routine DEFINITIONS known from `.routines/*`, installed apps and agent cards (id, " +
   "owner, source, schedule, enabled). `enabled` is the real state: an app or agent routine is off until a " +
-  "person turns it on (`routine_set_enabled`); an agent routine whose schedule or target changed in its card " +
+  "person turns it on (`routine_set_enabled`); an agent routine whose schedule, target or resolved workflow file (content or symlink) changed " +
   "is off again and carries `consentRevoked`. See `workflow_list` / `activities_list` " +
   "for run history. COMPACT BY DEFAULT: each entry is a slim projection " +
   "(id/description/version/schedule/enabled/owner/source/consentRevoked/tags; for an agent routine also its `target` and `fingerprint`); pass `full: true` " +
@@ -32,7 +32,7 @@ export const ROUTINE_TRIGGER_DESCRIPTION =
   "`.routines/<id>/ROUTINE.md` manifest without waiting for its cron schedule. Works even when the " +
   "routine is `enabled: false` or hasn't been registered as a live cron job yet. An agent card's " +
   "routine (`agent:<cardKey>/<id>`) is the exception: it runs only once a person switched it on " +
-  "(`routine_set_enabled`) for its current schedule and target, otherwise it is refused."
+  "(`routine_set_enabled`) for its current schedule, target and resolved workflow file, otherwise it is refused."
 
 export const ROUTINE_SET_ENABLED_DESCRIPTION =
   "Turn an installed app's routine, or an agent card's routine, on or off. `ref` is the id " +

@@ -87,7 +87,7 @@ export async function handleRoutineDefs(
       json(200, { ref, enabled: input.enabled, ...(await registrar.setAppRoutineEnabled(ref, input.enabled, input.fingerprint !== undefined ? { fingerprint: input.fingerprint } : undefined)) })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      json(msg.includes("not found") ? 404 : msg.includes("fingerprint mismatch") ? 409 : 500, { error: "set_enabled_failed", message: msg })
+      json(msg.includes("not found") ? 404 : msg.includes("fingerprint mismatch") ? 409 : msg.includes("its target does not resolve") ? 422 : 500, { error: "set_enabled_failed", message: msg })
     }
     return true
   }

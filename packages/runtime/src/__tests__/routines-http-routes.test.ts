@@ -109,6 +109,35 @@ describe("/routines REST route", () => {
     )
   })
 
+  it("POST /routine-defs/:ref/enabled maps a stale fingerprint to 409 and an unresolvable agent target to 422", async () => {
+    await withServer(
+      async base => {
+        const post = (ref: string) =>
+          fetch(`${base}/routine-defs/${encodeURIComponent(ref)}/enabled`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled: true }),
+          })
+        const stale = await post("agent:coach/weekly-plan")
+        expect(stale.status).toBe(409)
+        const unresolved = await post("agent:researcher/digest")
+        expect(unresolved.status).toBe(422)
+        expect(await unresolved.json()).toMatchObject({
+          error: "set_enabled_failed",
+          message: expect.stringContaining("its target does not resolve"),
+        })
+      },
+      {
+        overrides: {
+          setAppRoutineEnabled: async ref => {
+            if (ref === "agent:coach/weekly-plan") throw new Error(`fingerprint mismatch for '${ref}': the routine changed since you read it`)
+            throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+          },
+        },
+      },
+    )
+  })
+
   it("GET /routines 404s when no registrar is wired", async () => {
     await withServer(
       async base => {

@@ -100,7 +100,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
       returns: "`ok` and a `summary` of what the target did.",
       pitfalls: [
         "It bypasses the schedule and the `enabled` flag of a workspace or app routine, and works even before it was reconciled; the target really runs.",
-        "An agent card's routine runs only when a person switched it on (`routine_set_enabled`) for its current schedule and target; an off one, or one whose card changed since, is refused.",
+        "An agent card's routine runs only when a person switched it on (`routine_set_enabled`) for its current schedule, target and resolved workflow file; an off one, or one whose card or workflow file changed since, is refused.",
         "`routineId` is the directory name under `.routines/`, `<appId>/<id>` for an app routine, or the full `agent:<cardKey>/<id>` name for an agent card's routine.",
       ],
       aip: [41],
