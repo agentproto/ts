@@ -18,6 +18,7 @@ import {
   HANDOFF_PROMPT,
   createRegistryHandoffAsker,
   extractGoal,
+  startsWithResumeBlock,
   extractLastAgentMessage,
   extractLastError,
   extractLastTestRun,
@@ -311,13 +312,40 @@ function buildGoalSection(
   messages: ExportedMessage[],
   desc: SessionDescriptor,
   reply: HandoffReply | undefined,
+  sources: CheckpointSources | undefined,
 ): string | undefined {
+  if (isAgentBound(desc)) {
+    // The manifest re-supplies the role, so the launch prompt is not repeated:
+    // the goal is the session's handoff answer, else its last message and open tasks.
+    const carried = extractGoal(messages, { agentBound: true })
+    const current =
+      reply?.goal ??
+      buildNextStepSection(messages, desc, undefined, sources) ??
+      undefined
+    if (carried && current && current !== carried) {
+      return `${carried}\n\nCurrent goal (per the source session): ${current}`
+    }
+    return carried ?? current
+  }
   const initial = extractGoal(messages) ?? desc.title?.trim() ?? undefined
   const current = reply?.goal
   if (initial && current && current !== initial) {
     return `${initial}\n\nCurrent goal (per the source session): ${current}`
   }
   return initial ?? current
+}
+
+/** The messages minus the first user message when it is a launch prompt (not a resume block). */
+function withoutLaunchPrompt(messages: ExportedMessage[]): ExportedMessage[] {
+  const idx = messages.findIndex(m => m.role === "user" && !m.from && m.text?.trim())
+  const first = idx >= 0 ? messages[idx] : undefined
+  if (!first || startsWithResumeBlock(first.text?.trim() ?? "")) return messages
+  return messages.filter((_, i) => i !== idx)
+}
+
+/** True for a session launched from an agent manifest. */
+function isAgentBound(desc: SessionDescriptor): boolean {
+  return Boolean(desc.meta?.agentManifestPath)
 }
 
 function buildTestsSection(
@@ -385,7 +413,12 @@ export async function buildContextCheckpoint(
   const gitStatus = sectionsReq.gitStatus ? await captureGitStatus(desc.cwd) : undefined
   // Read BEFORE the handoff turn so the digest and extraction describe the
   // work itself, not the handoff exchange.
-  const { messages, digest: recentDigest } = await readTranscript(desc.id, opts.baseDir, opts.untilSeq)
+  const transcript = await readTranscript(desc.id, opts.baseDir, opts.untilSeq)
+  const { messages } = transcript
+  // The manifest re-supplies the role, so the launch prompt stays out of the digest too.
+  const recentDigest = isAgentBound(desc)
+    ? buildRecentDigest(withoutLaunchPrompt(messages))
+    : transcript.digest
   const { reply, turn: handoffTurn } = await runHandoffTurn(desc, opts)
 
   const sections: ContextCheckpointSections = {}
@@ -393,7 +426,7 @@ export async function buildContextCheckpoint(
     const trimmed = value?.trim()
     if (trimmed) sections[key] = truncText(trimmed, cap)
   }
-  if (sectionsReq.goal) put("goal", buildGoalSection(messages, desc, reply))
+  if (sectionsReq.goal) put("goal", buildGoalSection(messages, desc, reply, opts.sources))
   if (sectionsReq.plan) put("plan", extractPlan(messages))
   if (sectionsReq.decisions && reply?.decisions.length) put("decisions", formatBullets(reply.decisions))
   if (sectionsReq.changedFiles) {

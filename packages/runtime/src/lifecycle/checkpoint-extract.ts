@@ -125,16 +125,27 @@ function clip(text: string, max: number, side: "head" | "tail"): string {
   return side === "head" ? `${text.slice(0, max)}…` : `…${text.slice(-max)}`
 }
 
+/** True when `text` opens with a continuation or relaunch resume block. */
+export function startsWithResumeBlock(text: string): boolean {
+  return text.startsWith("[continued session") || text.startsWith("[resumed session")
+}
+
 /**
  * The session's initial prompt: the first human/daemon user message of the
  * transcript. A session that was itself a continuation starts with a
  * checkpoint prompt — recover the original goal from its `## goal` section
  * rather than quoting the whole handoff frame.
  */
-export function extractGoal(messages: ExportedMessage[]): string | undefined {
+export function extractGoal(
+  messages: ExportedMessage[],
+  opts: { agentBound?: boolean } = {},
+): string | undefined {
   const first = messages.find(m => m.role === "user" && !m.from && m.text?.trim())
   const text = first?.text?.trim()
   if (!text) return undefined
+  // A session bound to an agent manifest gets its role from the manifest, so its
+  // launch prompt is not a goal; only a resume block injected at relaunch is.
+  if (opts.agentBound && !startsWithResumeBlock(text)) return undefined
   if (text.startsWith("[continued session")) {
     const m = /(?:^|\n)## goal(?:[ \t]+\([^\n]*)?[ \t]*\n([\s\S]*?)(?=\n## |\n*$)/.exec(text)
     const carried = m?.[1]?.trim()

@@ -8,6 +8,7 @@ import {
   persistCheckpoint,
   renderCheckpointPrompt,
 } from "../lifecycle/context-checkpoint.js"
+import { buildAutoCompactResumePrompt } from "../automation/auto-compact.js"
 import { extractGoal } from "../lifecycle/checkpoint-extract.js"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 
@@ -221,5 +222,89 @@ describe("renderCheckpointPrompt", () => {
   it("extractGoal does not treat a `## goals` heading as the goal section", () => {
     const text = "[continued session x]\n## goals\nnot this\n\n## goal (reference only: done)\nreal goal\n\n## other\nx"
     expect(extractGoal([{ role: "user", text }])).toBe("real goal")
+  })
+
+  describe("agent-manifest sessions", () => {
+    const LAUNCH = "Triage the inbox and answer every customer politely."
+    const bound = () => baseDesc({ meta: { agentManifestPath: "/ws/.agents/a/AGENT.md" } } as never)
+    const launched = (extra: { role: "user" | "assistant"; text: string }[] = []) =>
+      vi.mocked(exportDaemonEventsSession).mockResolvedValue({
+        meta: {},
+        messages: [
+          { role: "user", text: LAUNCH },
+          { role: "assistant", text: "Replied to 3 tickets, the refund one is pending." },
+          ...extra,
+        ],
+      })
+
+    it("an automatic continuation does not carry the launch prompt as the goal", async () => {
+      launched()
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      expect(checkpoint.sections.goal).not.toContain("Triage the inbox")
+      expect(checkpoint.sections.goal).toContain("refund one is pending")
+      const withTasks = await buildContextCheckpoint(bound(), {
+        contextPct: 80,
+        askSource: false,
+        sources: {
+          openTasks: () => [{ taskId: "t1", title: "Finish refund ticket", status: "in_progress" }],
+        },
+      })
+      expect(withTasks.sections.goal).toContain("Finish refund ticket")
+      expect(withTasks.sections.goal).not.toContain("Triage the inbox")
+    })
+
+    it("uses the handoff answer when there is one", async () => {
+      launched()
+      const handoffAsker = async () =>
+        JSON.stringify({ goal: "Close the refund ticket", decisions: [], openRisks: [] })
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, handoffAsker })
+      expect(checkpoint.sections.goal).toBe("Close the refund ticket")
+    })
+
+    it("the compaction resume prompt has no launch prompt after Mission:", async () => {
+      launched()
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      const prompt = buildAutoCompactResumePrompt({
+        goal: checkpoint.sections.goal,
+        transcriptPath: "/t/events.jsonl",
+      })
+      expect(prompt).toContain("Mission:")
+      expect(prompt).not.toContain("Triage the inbox")
+    })
+
+    it("a first message that is a resume block stays the goal", async () => {
+      const block = "[continued session x]\n## goal\nShip the report\n\n## plan\nx"
+      vi.mocked(exportDaemonEventsSession).mockResolvedValue({
+        meta: {},
+        messages: [{ role: "user", text: block }, { role: "assistant", text: "ok" }],
+      })
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      expect(checkpoint.sections.goal).toContain("Ship the report")
+      expect(extractGoal([{ role: "user", text: "[resumed session — x" }], { agentBound: true })).toContain(
+        "[resumed session",
+      )
+    })
+
+    it("a plain-message session keeps the first message as the goal", async () => {
+      launched()
+      const checkpoint = await buildContextCheckpoint(baseDesc(), { contextPct: 80, askSource: false })
+      expect(checkpoint.sections.goal).toBe(LAUNCH)
+    })
+
+    it("a role marker appears once in the successor context", async () => {
+      const MARK = "zebrafinch"
+      vi.mocked(exportDaemonEventsSession).mockResolvedValue({
+        meta: {},
+        messages: [
+          { role: "user", text: `${LAUNCH} (role: ${MARK})` },
+          { role: "assistant", text: "Working." },
+        ],
+      })
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      const resume = buildAutoCompactResumePrompt({ goal: checkpoint.sections.goal, transcriptPath: "/t" })
+      const manifestRole = `You are the inbox agent (${MARK}).`
+      const successor = [manifestRole, renderCheckpointPrompt(checkpoint), resume].join("\n")
+      expect(successor.split(MARK).length - 1).toBe(1)
+    })
   })
 })
