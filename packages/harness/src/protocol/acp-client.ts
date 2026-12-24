@@ -22,6 +22,7 @@ import type {
   StreamEvent,
 } from "../types.js"
 import { loadWhenWriterReleased } from "./thread-active-writer.js"
+import { opencodeToolNames } from "./opencode-tool-names.js"
 import { createToolCallAnnouncements, resolvePermissionToolName } from "./permission-tool-name.js"
 
 export { resolvePermissionToolName } from "./permission-tool-name.js"
@@ -56,6 +57,8 @@ export interface AcpPermissionRequestParams {
     kind?: string | null
     rawInput?: unknown
     _meta?: unknown
+    /** The tool's own name, for the harnesses that put it here (OpenCode). */
+    name?: unknown
   }
   options?: Array<{ optionId: string; name?: string; kind?: string }>
 }
@@ -329,7 +332,11 @@ export function createAcpProtocolArm(
         options.onPermissionRequest ??
         defaultPermissionHandlerForMode(options.requestedMode)
       // The tool's own name for each permission request, from the `tool_call` announcements of this connection.
-      const announced = createToolCallAnnouncements()
+      // OpenCode names its tools in `name`, not in `_meta`: only it reads that way; every other harness is read as before.
+      const announced = createToolCallAnnouncements(
+        undefined,
+        options.clientInfo?.name === "opencode" ? opencodeToolNames({ namesComplete: false }) : undefined,
+      )
       // The refusals the handler gave while the look was consulted, by request: handed back, not asked again.
       const refusals = new WeakMap<object, AcpPermissionOutcome>()
       client = await createAcpClient({
@@ -373,6 +380,8 @@ export function createAcpProtocolArm(
           : {}),
         // The hold carries the resolved name next to the title (`agent-prompt.resolvedToolName`).
         ...(options.permissionHold || options.rulesLook ? { permissionToolName: (params: unknown) => resolvePermissionToolName(params as AcpPermissionRequestParams, announced) } : {}),
+        // A harness that declares the tool's name in the request (OpenCode) hands it over apart from the proved one.
+        ...(announced.dialect && (options.permissionHold || options.rulesLook) ? { permissionDeclaredName: (params: unknown) => announced.dialect!.fromRequest((params as AcpPermissionRequestParams).toolCall) } : {}),
         // Opt-in mid-turn steering via a concurrent prompt (see
         // AcpProtocolOptions); off unless the manifest declares it.
         ...(options.concurrentPromptSteering ? { concurrentPromptSteering: true } : {}),

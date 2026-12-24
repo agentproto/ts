@@ -15,6 +15,7 @@
 import { harnessTarget } from "../../permissions/target-id.js"
 import { onlyAllowOnce, refusalOption } from "../call-gate/option-effect.js"
 import { maskedPreview } from "../masked-preview.js"
+import { installedRefusalReminder } from "../refusal-reminder/installed.js"
 import { requestHumanApproval, type HumanApprovalEngine, type HumanApprovalRequest } from "../human-approval.js"
 import type { GateOpen } from "../call-gate/types.js"
 import type { ApprovalCancelOptions } from "../engine.js"
@@ -196,6 +197,7 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
         const refusal = refusalOption(i.options)
         const sent = await i.transmit({ decision: "deny", ...(refusal ? { optionId: refusal.optionId } : {}) })
         if (!sent.ok) i.say(`[permission] the refusal for ${i.toolName} was not delivered (${sent.error})`)
+        else installedRefusalReminder()?.note({ sessionId: i.sessionId, harness: i.harness, toolCallId: i.permissionId, tool: i.toolName, reason: "the request was declined", cause: "declined-by-person" })
         return
       }
       const allow = onlyAllowOnce(i.options)

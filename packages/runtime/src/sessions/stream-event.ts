@@ -19,6 +19,8 @@ export interface AgentStreamEvent {
   toolName?: string
   /** "agent-prompt": the tool's own name, resolved by the harness (`toolName` is then the title shown to a person) — see @agentproto/acp's `StreamEvent`. */
   resolvedToolName?: string
+  /** "agent-prompt": the name the request itself declares (OpenCode), NOT proved: a rule may read it, nothing is granted for it — see @agentproto/acp's `StreamEvent`. */
+  declaredToolName?: string
   /** Tool-call input, e.g. an ACP `tool_call`'s `arguments` — see @agentproto/acp's `StreamEvent`. */
   arguments?: unknown
   /** True when a "tool-call" event ENRICHES one already announced under the
