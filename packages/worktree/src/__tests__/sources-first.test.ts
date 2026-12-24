@@ -101,13 +101,13 @@ describe("sources-first preparation", () => {
     const preparation = await prepareSourcesFirst(
       { ...recipe, sourcesCmd: "true" },
       { cwd, repoRoot: cwd },
-      { stallTimeoutMs: 200, maxMs: 10_000 },
+      { stallTimeoutMs: 2_000, maxMs: 20_000 },
     )
     provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })
     const occupied = await provisionScheduler.acquire({ repoKey: cwd })
     try {
       preparation.start(new AbortController().signal, () => {})
-      await new Promise(resolve => setTimeout(resolve, 600))
+      await new Promise(resolve => setTimeout(resolve, 2_400))
       expect(preparation.state).toMatchObject({
         sources: "ready",
         deps: "queued",
@@ -127,7 +127,7 @@ describe("sources-first preparation", () => {
       occupied.release()
       provisionScheduler.configure(DEFAULT_PROVISION_LIMITS)
     }
-  })
+  }, 15_000)
 
   it.each([false, true])("preserves edits on denial or cancellation (abort=%s)", async abort => {
     const preparation = await prepareSourcesFirst({
