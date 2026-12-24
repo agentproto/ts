@@ -1525,6 +1525,11 @@ export interface AgentCliStartOptions {
    * leaves it to the answer the client always gave. A look that throws holds the request. Never a verdict.
    */
   rulesLook?: RulesLook
+  /**
+   * Under `permissionHold` only: a request this look says `true` for is released to the handler the mode would have used, not held. The daemon
+   * says `true` for a question that only its own native line raised and that no rule speaks about. A look that throws keeps the request held.
+   */
+  holdRelease?: RulesLook
   /** Native permission lines for this session, see `AgentCliConnectOptions.nativeSettings`. */
   nativeSettings?: NativeSettings
   /**

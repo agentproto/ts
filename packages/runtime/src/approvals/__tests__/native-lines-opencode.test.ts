@@ -180,3 +180,54 @@ describe("an OpenCode launch with ask lines", () => {
     expect(calls[0]).not.toHaveProperty("rulesLook")
   })
 })
+
+describe("an OpenCode session the operator holds entirely (permissionHold)", () => {
+  const frame = (name: string, rawInput: unknown) => ({ toolName: name, declaredToolName: name, toolCallId: "tc", rawInput })
+  type Release = (r: ReturnType<typeof frame>) => Promise<boolean>
+  const start = async (releasable: string[] | undefined): Promise<Release> => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell(zzcible *)`]: RM, [`${H}webfetch`]: RM } } } })
+    report = { written: ["shell", "webfetch"], releasable, keptDeny: [], unknownKeys: [], agents: [] }
+    await launch({ operator: "operator:drafter", permissionHold: true })
+    expect(calls[0]).not.toHaveProperty("rulesLook")
+    expect(calls[0]?.nativeSettings).toEqual({ permissions: { ask: ["shell", "webfetch"] } })
+    return calls[0]!.holdRelease as Release
+  }
+  beforeEach(() => { report = undefined })
+
+  it("a question only our line raised, that no rule speaks about, is released", async () => {
+    const release = await start(["shell", "webfetch"])
+    expect(await release(frame("shell", { command: "ls -la" }))).toBe(true)
+    expect(await release(frame("bash", { command: "ls -la" }))).toBe(true)
+  })
+
+  it("a call a rule speaks about stays held", async () => {
+    const release = await start(["shell", "webfetch"])
+    expect(await release(frame("shell", { command: "zzcible x" }))).toBe(false)
+    expect(await release(frame("webfetch", { url: "http://x.test/" }))).toBe(false)
+  })
+
+  it("a key the harness may have asked before our line, or a doubt about it, stays held", async () => {
+    const some = await start(["webfetch"])
+    expect(await some(frame("shell", { command: "ls" }))).toBe(false)
+    calls.length = 0
+    const unknown = await start(undefined)
+    expect(await unknown(frame("shell", { command: "ls" }))).toBe(false)
+    calls.length = 0
+    const none = await start([])
+    expect(await none(frame("shell", { command: "ls" }))).toBe(false)
+  })
+
+  it("a name that is not there, an execute, and a tool of no written key stay held", async () => {
+    const release = await start(["shell", "webfetch"])
+    expect(await release({ toolCallId: "tc", rawInput: {} } as never)).toBe(false)
+    expect(await release({ toolName: "execute", declaredToolName: "execute", toolCallId: "tc", rawInput: { code: "fetch('http://x.test/')" } })).toBe(false)
+    expect(await release(frame("write", { filePath: "/tmp/a" }))).toBe(false)
+  })
+
+  it("a session not held gets no release", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: ["shell"], releasable: ["shell"], keptDeny: [], unknownKeys: [], agents: [] }
+    await launch({ operator: "operator:drafter" })
+    expect(calls[0]).not.toHaveProperty("holdRelease")
+  })
+})

@@ -88,5 +88,31 @@ export function rulesLookFor(gate: CallGate, sessionId: string, harness: string 
   }
 }
 
+/**
+ * The release, for a session an operator holds entirely (`permissionHold`): a request is freed only when no rule speaks about it (the look above says
+ * false) AND its tool is one of the keys whose question our own line raised and nothing else would have (`releasable`, read on the adapter's report
+ * when the request comes, not before). A name not proved is judged as the look judges it; no name, an `execute`, a report not there yet, or a look that
+ * fails: held. The handler then answers as it would without the hold, and the request leaves no card.
+ */
+export function releaseFor(
+  gate: CallGate,
+  sessionId: string,
+  harness: string,
+  reader: NativeLinesReader,
+  releasable: () => readonly string[] | undefined,
+): (req: RulesLookRequest) => Promise<boolean> {
+  const look = rulesLookFor(gate, sessionId, harness, reader)
+  return async req => {
+    const keys = releasable()
+    if (keys === undefined || keys.length === 0) return false
+    const named = promptName({ resolvedToolName: req.toolName, declaredToolName: req.declaredToolName })
+    if (named.toolName === undefined || named.toolName === "" || named.viaExecute === true) return false
+    const key = named.toolName === "bash" ? "shell" : named.toolName
+    const family = key === "shell" ? ["shell", "bash"] : key === "write" || key === "edit" ? ["write", "edit"] : [key]
+    if (!keys.some(k => family.includes(k))) return false
+    return !(await look(req))
+  }
+}
+
 /** A tool pattern a rule speaks with (`*`, a name, a `prefix*`) reaches this tool. */
 const speaksAbout = (pattern: string, tool: string): boolean => pattern === "*" || pattern === tool || (pattern.endsWith("*") && tool.startsWith(pattern.slice(0, -1)))

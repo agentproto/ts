@@ -217,6 +217,8 @@ export interface AcpClientOptions {
    * `permissionHold` does that.
    */
   rulesLook?: (params: unknown) => Promise<boolean>
+  /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
+  permissionRelease?: (params: unknown) => Promise<boolean>
   /**
    * The tool's own name for a permission request (a title such as "Write new.txt" is not a name). It rides on the
    * held request's `agent-prompt` event as `resolvedToolName`; `undefined` (or no function): the event carries
@@ -761,6 +763,7 @@ export async function createAcpClient(
     buildClientHandlers(options.handlers ?? {}, sessions, options.onActivity, {
       permissionHold: options.permissionHold ?? false,
       ...(options.rulesLook ? { rulesLook: options.rulesLook } : {}),
+      ...(options.permissionRelease ? { permissionRelease: options.permissionRelease } : {}),
       ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
       ...(options.permissionDeclaredName ? { permissionDeclaredName: options.permissionDeclaredName } : {}),
       pendingPermissions,
@@ -1627,6 +1630,8 @@ function flush(state: SessionState) {
 interface PermissionHoldContext {
   permissionHold: boolean
   rulesLook?: (params: unknown) => Promise<boolean>
+  /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
+  permissionRelease?: (params: unknown) => Promise<boolean>
   permissionToolName?: (params: unknown) => string | undefined
   permissionDeclaredName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
@@ -1909,6 +1914,10 @@ function buildClientHandlers(
       // Permission-hold mode intercepts BEFORE any auto-answer handler: the
       // request is surfaced + parked instead of resolved in-arm.
       if (hold.permissionHold) {
+        // A request the release look frees (a question only a native line raised) goes to the handler; in doubt it stays held.
+        if (partial.requestPermission && hold.permissionRelease && (await hold.permissionRelease(params).catch(() => false))) {
+          return partial.requestPermission(params)
+        }
         return holdPermissionRequest(params, sessions, hold) as never
       }
       // Hold by rules: only a request a rule speaks about is held; the others keep the answer they always had.
