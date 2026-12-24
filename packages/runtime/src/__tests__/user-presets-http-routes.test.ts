@@ -150,6 +150,15 @@ describe("user-preset (favorite) authoring — REST routes", () => {
       })
       expect(noLabel.status).toBe(400)
 
+      // A notedAt that is not an ISO date is a 400, not a 500.
+      const badNotedAt = await fetch(`${base}/user-presets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "ok", label: "x", notedAt: "yesterday" }),
+      })
+      expect(badNotedAt.status).toBe(400)
+      expect((await badNotedAt.json()) as { error: string }).toMatchObject({ error: "invalid_input" })
+
       // Nothing was persisted.
       const listed = (await (await fetch(`${base}/user-presets`)).json()) as {
         presets: UserPresetShape[]
