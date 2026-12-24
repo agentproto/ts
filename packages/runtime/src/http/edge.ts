@@ -206,7 +206,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const target = ownOrigin(listed, port)
   if (route === "page") {
     if (req.method !== "GET" && req.method !== "HEAD") return refuse(res, 405, "method_not_allowed", "the page of an app served on its own origin is read with GET")
-    res.writeHead(302, { location: `${target}${url.replace(/^\/apps\/[^?]*?(?=\/(ui|manifest\.webmanifest|icons)(\/|$))/, `/apps/${encodeURIComponent(listed)}`)}`, "cache-control": "no-store" })
+    res.writeHead(302, { location: `${target}/apps/${encodeURIComponent(listed)}${hit.rest}${url.includes("?") ? url.slice(url.indexOf("?")) : ""}`, "cache-control": "no-store" })
     res.end()
     return true
   }
@@ -221,8 +221,9 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
 }
 
 /** R1/R2 for WebSocket: a sandbox host, a sandbox Origin or the host of an app served on its own origin never upgrades. */
-export function edgeRefusesUpgrade(req: IncomingMessage, mcpSandbox: McpAppSandbox, input: IsolationInput | undefined): boolean {
-  return Boolean(mcpSandbox.classifyHost(req.headers.host)) || mcpSandbox.isSandboxRequest(req) || hostApp(req, isolationOf(input)) !== undefined
+export function edgeUpgradeRefusal(req: IncomingMessage, mcpSandbox: McpAppSandbox, input: IsolationInput | undefined): "forbidden_sandbox_origin" | "forbidden_isolated_route" | undefined {
+  if (mcpSandbox.classifyHost(req.headers.host) || mcpSandbox.isSandboxRequest(req)) return "forbidden_sandbox_origin"
+  return hostApp(req, isolationOf(input)) !== undefined ? "forbidden_isolated_route" : undefined
 }
 
 /** The request was let through by step 4: it is for the app of its own host. `validateHost` and `guardBrowserOrigin` stand aside for this request only. */

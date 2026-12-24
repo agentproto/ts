@@ -751,7 +751,7 @@ const appsConfigSchema = z
     readGrants: z.record(z.string(), z.array(z.string())).optional(),
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
-    dataDirs: z.record(z.string(), z.string()).optional(),
+    dataDirs: z.record(z.string(), z.string()).optional(), isolated: z.unknown().optional(), // validated by readIsolationSetting: a wrong value must reach it, not be refused here
     dataBinds: appDataBindsSchema.optional(),
     backup: z
       .object({

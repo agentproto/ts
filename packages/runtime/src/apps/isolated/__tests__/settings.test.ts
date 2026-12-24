@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { announceIsolation, labelOfApp, labelTable, readIsolationSetting } from "../settings.js"
+import { agentprotoConfigSchema, validateConfig } from "../../../config/config-schema.js"
 import { OWN_ORIGIN_PANEL_APPS } from "../../builtin-apps.js"
 
 describe("host labels", () => {
@@ -42,5 +43,16 @@ describe("`apps.isolated`", () => {
   })
   it("no built-in app carries the mark yet", () => {
     expect(OWN_ORIGIN_PANEL_APPS).toEqual([])
+  })
+})
+
+describe("`apps.isolated` in the configuration file", () => {
+  it("a value that is wrong survives the schema, so that readIsolationSetting can name it", () => {
+    for (const bad of ["nope", 3, { a: 1 }, ["@ok/app", 4]]) {
+      expect(validateConfig({ apps: { isolated: bad } }).ok, JSON.stringify(bad)).toBe(true)
+      const parsed = agentprotoConfigSchema.parse({ apps: { isolated: bad } })
+      expect((parsed.apps as { isolated?: unknown }).isolated).toEqual(bad)
+      expect(readIsolationSetting(parsed.apps).state).toBe("invalid")
+    }
   })
 })

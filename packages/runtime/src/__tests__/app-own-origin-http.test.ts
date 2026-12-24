@@ -50,7 +50,7 @@ afterEach(async () => {
 })
 
 interface Answer { status: number; headers: Record<string, string | string[] | undefined>; body: string }
-interface Rig { port: number; usual: string; label: (id: string) => string; own: (id: string) => string; call: (path: string, init?: Init) => Promise<Answer>; upgrade: (host: string, path: string) => Promise<string> }
+interface Rig { port: number; usual: string; label: (id: string) => string; own: (id: string) => string; call: (path: string, init?: Init) => Promise<Answer>; upgrade: (host: string, path: string) => Promise<string>; upgradeBody: (host: string, path: string) => Promise<string> }
 interface Init { method?: string; host?: string; headers?: Record<string, string>; body?: string }
 
 async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Rig) => Promise<T>, installed: string[] = [RULES, OTHER]): Promise<T> {
@@ -81,6 +81,14 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
         req.on("error", reject)
         if (init.body !== undefined) req.write(init.body)
         req.end()
+      }),
+      upgradeBody: (host, path) => new Promise((resolve, reject) => {
+        const s = connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
+        let got = ""
+        s.on("data", d => { got += d.toString() })
+        s.on("close", () => resolve(got))
+        s.on("error", reject)
+        setTimeout(() => { s.destroy() }, 1500)
       }),
       upgrade: (host, path) => new Promise((resolve, reject) => {
         const s = connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
@@ -381,5 +389,39 @@ describe("review: the list daemon_health shows", () => {
     const input = isolationInputOf({ getApp: () => undefined }, { setting: { state: "ok", ids: [RULES] }, required: ["@acme/panel"] })
     expect([...isolatedIdsOf(input)].sort()).toEqual([RULES, "@acme/panel"].sort())
     expect(isolatedIdsOf({ setting: { state: "invalid", reason: "x" }, required: ["@acme/panel"] })).toEqual(["@acme/panel"])
+  })
+})
+
+describe("review 3890: the redirect is built from the path that was read, never rewritten from the URL", () => {
+  const cases: Array<[string, string, string]> = [
+    ["@acme/ui", "/apps/@acme/ui/ui", "/apps/%40acme%2Fui/ui"],
+    ["@acme/ui", "/apps/@acme/ui/ui/settings?x=1", "/apps/%40acme%2Fui/ui/settings?x=1"],
+    ["@acme/ui", "/apps/%40acme%2Fui/ui", "/apps/%40acme%2Fui/ui"],
+    ["@acme/icons", "/apps/@acme/icons/ui", "/apps/%40acme%2Ficons/ui"],
+    ["@acme/icons", "/apps/@acme/icons/icons/192.png", "/apps/%40acme%2Ficons/icons/192.png"],
+    ["@agentproto/session-chat", "/apps/@agentik/session-chat/ui?a=1&b=2", "/apps/%40agentproto%2Fsession-chat/ui?a=1&b=2"],
+  ]
+  for (const [id, requested, expected] of cases) {
+    it(`${requested} -> ${expected}`, async () => {
+      await withServer({ setting: readIsolationSetting({ isolated: [id] }) }, async rig => {
+        const a = await rig.call(requested)
+        expect(a.status).toBe(302)
+        expect(a.headers.location).toBe(`${rig.own(id)}${expected}`)
+        const followed = await rig.call(expected, { host: rig.label(id) })
+        // The icon file of this test app does not exist: the route answers its own 404, which is not the edge's refusal.
+        if (expected.includes("/icons/")) expect([403, 302]).not.toContain(followed.status)
+        else expect(followed.status, followed.body).toBe(200)
+      }, [id, OTHER])
+    })
+  }
+})
+
+describe("review 3890: a WebSocket to the host of an app has its own refusal", () => {
+  it("the app's host says forbidden_isolated_route; a sandbox host keeps forbidden_sandbox_origin", async () => {
+    await withServer(isolated, async rig => {
+      const a = await rig.upgrade(rig.label(RULES), "/sessions/x/pty")
+      expect(a).toMatch(/403/)
+      expect(await rig.upgradeBody(rig.label(RULES), "/sessions/x/pty")).toMatch(/forbidden_isolated_route/)
+    })
   })
 })

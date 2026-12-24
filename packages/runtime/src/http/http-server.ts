@@ -294,7 +294,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeRefusesUpgrade, edgeVetted, frameAncestorsFor } from "./edge.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -5468,8 +5468,8 @@ export async function startHttpServer(
   const wss = new WebSocketServer({ noServer: true })
   server.on("upgrade", (req, socket, head) => {
     // R1/R2 for WebSocket: a sandbox host or a sandbox Origin never upgrades.
-    if (edgeRefusesUpgrade(req, mcpSandbox, opts.appIsolation)) {
-      rejectUpgrade(socket, 403, "forbidden_sandbox_origin")
+    const edgeRefusal = edgeUpgradeRefusal(req, mcpSandbox, opts.appIsolation); if (edgeRefusal !== undefined) {
+      rejectUpgrade(socket, 403, edgeRefusal)
       return
     }
     const url = req.url ?? "/"
