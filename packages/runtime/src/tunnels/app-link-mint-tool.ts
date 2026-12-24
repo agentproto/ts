@@ -57,7 +57,7 @@ export function registerAppLinkMintTool(server: McpServer, opts: RegisterAppLink
         .record(z.string(), z.string())
         .optional()
         .describe(
-          "Extra claims the app's `ui.toolScope` can pin as `$link.<name>` (e.g. `{ approvalId: \"a1\" }`). " +
+          "Extra claims the app's `ui.toolScope` can pin as `$link.<name>` (e.g. `{ approvalId: \"a1\" }`; `approvalId` is only accepted for the approval page app). " +
             "Names: letters, digits, underscores, starting with a letter, 32 characters at most; values 1 to 200 " +
             "characters; 8 claims at most. Reserved names (telegramUserId, botAlias, sessionTtlMs, exp, kind, appId) " +
             "and `sessionId` are refused here.",
