@@ -95,7 +95,9 @@ of the process tree via `ps`, one spawn per call). For the host-level view
 
 Compact projection by default (id, kind, name, label, status, command, cwd,
 model, busy, awaitingInput, blockedOn, lastActivityAt, depth,
-parentSessionId, continuedFrom, lastTurnErroredAt, interrupted, launchedBy);
+parentSessionId, continuedFrom, lastTurnErroredAt, interrupted, launchedBy, and for a
+session bound to an operator `operator` and `operatorProved`: false when the
+launch did not prove the operator, or the row predates the proof);
 `launchedBy` is derived text naming who launched the session (a parent or
 caller session by id, the operator, or only the origin channel), present only
 when one of those fields is set. It never looks up a label, so a parent shows

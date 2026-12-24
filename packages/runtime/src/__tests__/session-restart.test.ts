@@ -512,6 +512,24 @@ describe("session_restart", () => {
     registry.shutdown()
   })
 
+  it.each([[true], [false], [undefined]])("a restart copies the proof flag of the row it replaces (%s), never making it true", async flag => {
+    const { client, registry, close } = await buildHarness()
+    const prev = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: fakeAgentSession("hermes"),
+      adapterSlug: "hermes",
+      operator: "operator:cto",
+      ...(flag === undefined ? {} : { operatorProved: flag }),
+    })
+    registry.kill(prev.id)
+    const result = await client.callTool({ name: "session_restart", arguments: { idOrName: prev.id } })
+    expect(result.isError).toBeFalsy()
+    expect(registry.get(toolJson(result).id as string)?.operatorProved).toBe(flag)
+    await close()
+    registry.shutdown()
+  })
+
   it("carries exposedToolOptIn forward onto the restarted session's new id", async () => {
     const { client, registry, close } = await buildHarness()
     const prev = registry.spawnAgent({

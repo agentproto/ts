@@ -281,6 +281,15 @@ describe("who answers", () => {
     const orphan = open(e, [{ who: "supervisor" }, { who: "owner" }], {}, "sess_req2")
     expect(orphan.pendingResponder).toBe("owner")
   })
+
+  it("a parent whose operator was not proved gives the supervisor step no one: it is skipped, the request goes on to the next responder", async () => {
+    const e = boot({ provedOperatorOfSession: id => (id === "sess_boss" ? undefined : SESSIONS[id]?.operator) })
+    const r = open(e, [{ who: "supervisor" }, { who: "owner" }])
+    expect(r.pendingResponder).toBe("owner")
+    expect(r.status).toBe("pending")
+    await expect(e.decideByDelegate(r.id, caller("sess_ld"), "approve")).rejects.toMatchObject({ code: "not_delegated" })
+    expect(e.get(r.id)?.status).toBe("pending")
+  })
 })
 
 describe("decline on an older setting", () => {

@@ -84,6 +84,8 @@ interface Answer {
   unsealed?: boolean
   /** The implicit `ask` of step 5: no rule names the call and no `"*"` was written. */
   implied?: true
+  /** `allow` rules of an agent whose operator was not proved, read as not written (rule ids, `<layer>:*` for a `"*"`). */
+  ignoredOwnAllow?: string[]
 }
 
 const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
@@ -179,13 +181,20 @@ function declaredVerdict(d: DeclaredDefault, mutates: boolean | undefined, deps:
 }
 
 /** Steps 3 to 5 for an identified agent whose chain is `chain`. */
-function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"], ownKey?: string): Answer | undefined {
+function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"], ownKey?: string, unproved = false): Answer | undefined {
+  // An agent whose operator was not proved: the `allow` it wrote for itself (its own layer, first of the chain) is read as not written.
+  const ownLayer = unproved && ownKey !== undefined && chain[0] !== undefined && `${chain[0].kind}:${chain[0].name}` === ownKey ? chain[0] : undefined
+  const ignored: string[] = []
+  const withIgnored = (a: Answer): Answer => (ignored.length === 0 ? a : { ...a, ignoredOwnAllow: [...new Set(ignored)] })
   if (!isUnnameable(subject.target)) {
     for (const key of lookupKeys(subject)) {
       const ps = patternSubject(key, subject, input, match)
       for (let i = 0; i < chain.length; i += 1) {
-        const found = chain[i]!.rules.filter(r => ruleMatches(r, ps, mode)).map(rule => ({ rule, layer: chain[i]!, index: i }))
-        if (found.length > 0) return answerOfRule(best(found), chain, mode, ownKey)
+        const matching = chain[i]!.rules.filter(r => ruleMatches(r, ps, mode))
+        const kept = chain[i] === ownLayer ? matching.filter(r => r.decision !== "allow") : matching
+        if (kept.length < matching.length) for (const r of matching) if (r.decision === "allow") ignored.push(`${chain[i]!.name}:${r.pattern.text}`)
+        const found = kept.map(rule => ({ rule, layer: chain[i]!, index: i }))
+        if (found.length > 0) return withIgnored(answerOfRule(best(found), chain, mode, ownKey))
       }
     }
   }
@@ -193,14 +202,16 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
   const approver = inherited(chain, 0, "approver") ?? OWNER
   if (subject.declaredDefault !== undefined) {
     const verdict = declaredVerdict(subject.declaredDefault, subject.mutates, deps)
-    return { verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
-      ...(verdict === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
+    return withIgnored({ verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
+      ...(verdict === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) })
   }
-  const starLayer = chain.find(l => l.star !== undefined)
+  // A `"*": allow` written in the agent's own layer is one of the `allow` an unproved agent does not get.
+  const starLayer = chain.find(l => l.star !== undefined && !(l === ownLayer && l.star === "allow"))
+  if (ownLayer?.star === "allow" && starLayer !== ownLayer) ignored.push(`${ownLayer.name}:*`)
   const star = starLayer?.star ?? "ask"
   // A written `"*"` has an id of its own (`<layer>:*`), so an exception granted under it is not read as one for another rule-less answer.
-  return { verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
-    ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
+  return withIgnored({ verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
+    ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) })
 }
 
 /** Step 2: the agent cannot be named. */
@@ -251,7 +262,7 @@ function answerForCopy(rules: ParsedRules, ids: AgentIdentity[], subject: Policy
         const k = agentLayerKey(ids[j]!.operator)
         if (k !== undefined && rules.layers.has(k)) key = k
       }
-      answer = stepsThreeToFive(layerChain(rules, key), subject, input, match, mode, deps, agentLayerKey(ids[i]!.operator))
+      answer = stepsThreeToFive(layerChain(rules, key), subject, input, match, mode, deps, agentLayerKey(ids[i]!.operator), ids[i]!.unproved === true)
     }
     if (answer && (chosen === undefined || rankOf(answer) > rankOf(chosen))) chosen = answer
   }
@@ -361,6 +372,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   const chosen = combine(answers)
   const retained = chosen.verdict === "allow" ? answers : answers.filter(a => rankOf(a) === rankOf(chosen))
   const ruleIds = [...new Set(retained.flatMap(a => (a.ruleId !== undefined ? [a.ruleId] : [])))]
+  const ignoredOwnAllow = [...new Set(answers.flatMap(a => a.ignoredOwnAllow ?? []))]
   // Independent of the order of the subjects: sealed when any retained answer is sealed (the sealed rules
   // alone give this verdict), unsealed-stricter only when every retained answer is an unsealed rule.
   const entries: OriginEntry[] = retained.map(a => ({ ...a.origin, copy: copyOf(a, sealedState) }))
@@ -374,6 +386,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     ...(ruleIds[0] !== undefined ? { rule: ruleIds[0] } : {}), ruleIds, reason: chosen.reason, step: chosen.step,
     responders: chosen.responders, delegable: chosen.delegable, doubt,
     ...(retained.every(a => a.implied === true) ? { impliedDefault: true as const } : {}),
+    ...(ignoredOwnAllow.length > 0 ? { ignoredOwnAllow } : {}),
     ...(chosen.exception !== undefined ? { exception: chosen.exception } : {}),
     ...(chosen.timeoutMs !== undefined ? { timeoutMs: chosen.timeoutMs } : {}),
   }

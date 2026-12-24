@@ -107,11 +107,12 @@ export const permissionsToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ ok, target, policy, source }`: the verdict, the rule, the reason, the responders and whether the sealed rules, a stricter unsealed rule or today's path answered. Nothing is enforced from this answer yet.",
         },
       ],
-      returns: "`decision` and the `action` description; with `target`, `policy` and `source` instead.",
+      returns: "`decision` and the `action` description; with `target`, `policy` and `source` instead, and an `identity` block: `{ identified: false, reason }`, or `{ identified: true, operator, proved }` with `unprovedBecause` (`launched_without_proof` or `predates_proof`) when the operator was not proved at launch.",
       pitfalls: [
         "It uses the same `decide()` the daemon enforces with, but a decision marked `authoritative: false` is for an action not yet routed through it.",
         "`asSessionId` must be yourself or a descendant, except for the operator; otherwise `forbidden_as_session`.",
         "Give `action` or `target`, not both. With `target`, `matchString`, `shell`, `category` and `toolInput` describe the call; `policy.source` is `current-path` when no rule applies and the call keeps the path it follows without rules.",
+        "For an agent whose operator was not proved at launch, the `allow` written for its own agent is read as not written: `policy.ignoredOwnAllow` lists those rules and `source` says why; its `ask` and `deny` still apply.",
         "`tool` applies to `session.drive` only and defaults to `agent_prompt`; its values are `agent_prompt`, `agent_interrupt`, `agent_kill`, `session_restart`, `session_continue_fresh`.",
       ],
     },

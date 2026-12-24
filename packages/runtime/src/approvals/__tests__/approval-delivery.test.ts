@@ -883,4 +883,29 @@ describe("an attempt whose conversation is lost never overwrites a later state",
     expect(readDelivery(w.home, rec.id)?.state).toBe("queued")
     expect(get(rec.id).resumption?.manual).toBeUndefined()
   })
+
+  it("stopped during the continuity check that allows the revival: the conversation is not restarted", async () => {
+    w.off()
+    w.sessions.set("sess_a", row("sess_a", { status: "exited", endedReason: "daemon-restart" }))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    let allow!: () => void
+    const restarted: string[] = []
+    const d = createResumptionDelivery({
+      engine: w.engine,
+      registry: { get: id => w.sessions.get(id) as SessionDescriptor | undefined, sendMessage: async () => ({}) },
+      sessionEvents: w.bus,
+      resolveTarget: id => ({ session: w.sessions.get(id) as SessionDescriptor, revive: true }),
+      continuityRefusal: () => new Promise<undefined>(resolve => { allow = () => resolve(undefined) }),
+      restartSession: async id => { restarted.push(id); return id },
+      log: line => w.logs.push(line),
+    })
+    d.deliver(get(rec.id))
+    await tick(10)
+    d.dispose()
+    allow()
+    await tick(10)
+    expect(restarted).toEqual([])
+    expect(readDelivery(w.home, rec.id)?.state).toBe("queued")
+  })
 })

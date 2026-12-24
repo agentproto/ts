@@ -1366,7 +1366,7 @@ async function spawnAgentSessionOnce(
       const pendingDesc = registry.spawnAgentPending({
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
-        ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
+        ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         ...ctx.resumeLineageFields,
@@ -1742,7 +1742,7 @@ async function spawnAgentSessionOnce(
       const pendingSandbox = registry.spawnAgentPending({
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
-        ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
+        ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         workspaceSlug: resolvedSlug,
@@ -2052,7 +2052,7 @@ async function spawnAgentSessionOnce(
     const desc = registry.spawnAgent({
       id: mintedSessionId,
       ...(recordedOperator ? { operator: recordedOperator } : {}),
-      ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
+      ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,

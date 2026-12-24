@@ -36,7 +36,7 @@ export type OperatorBindingFailure =
   | { code: "delegation_denied"; message: string; details: Record<string, unknown> }
 
 export type OperatorBinding =
-  | { ok: true; operator?: string; operatorDigest?: string }
+  | { ok: true; operator?: string; operatorDigest?: string; /** The launch proved the operator it names (see `resolveOperatorBinding`). */ operatorProved?: true }
   | ({ ok: false } & OperatorBindingFailure)
 
 /**
@@ -45,12 +45,29 @@ export type OperatorBinding =
  * absent means the host operator, who may name any operator (rule 4). A
  * session caller may name only the operator of its own session, and a nested
  * spawn that names none starts without one, so the caller's is never inherited.
+ *
+ * The name is one thing, the proof another, and a launch is never refused for
+ * lacking it. The operator is `operatorProved` only when:
+ *  - the call carried the operator proof (`operatorProof`, read by the daemon
+ *    from the request, never from a field a caller sends), and no session
+ *    calls; or
+ *  - the caller is a session the daemon verified (`callerVerified`: a scope or
+ *    session credential, never an id the request only declared), that session
+ *    is itself proved (`proved(callerSessionId)`) and it names its own operator.
+ * `paired` and every other kind of proof never prove an operator.
  */
 export function resolveOperatorBinding(args: {
   operator?: string
   operatorDigest?: string
   callerSessionId?: string
+  /** The name the daemon recorded for a session at its launch, proved or not. */
   operatorOf: (sessionId: string) => string | undefined
+  /** The call carries the operator proof (a valid one, on this very request). */
+  operatorProof?: boolean
+  /** `callerSessionId` is a session the daemon verified, not one the request declared. */
+  callerVerified?: boolean
+  /** Is this session's operator proved? */
+  proved?: (sessionId: string) => boolean
 }): OperatorBinding {
   const { operator, operatorDigest, callerSessionId, operatorOf } = args
   if (operator === undefined) {
@@ -88,10 +105,15 @@ export function resolveOperatorBinding(args: {
       }
     }
   }
+  const proved =
+    callerSessionId === undefined
+      ? args.operatorProof === true
+      : args.callerVerified === true && args.proved?.(callerSessionId) === true
   return {
     ok: true,
     operator: canonical,
     ...(operatorDigest !== undefined ? { operatorDigest } : {}),
+    ...(proved ? { operatorProved: true as const } : {}),
   }
 }
 

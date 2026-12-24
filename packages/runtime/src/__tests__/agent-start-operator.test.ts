@@ -17,6 +17,8 @@ import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { ROLE_ALIAS_DEPRECATION } from "../agent-ref.js"
+import { runWithProof } from "../operator-proof/context.js"
+import type { CallerProof } from "../operator-proof/caller.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
@@ -157,6 +159,44 @@ describe("agent_start operator binding (AIP-46 rules 1, 2, 4)", () => {
       expect(registry.get(body.id)?.operator).toBeUndefined()
       expect(registry.get(body.id)?.operatorDigest).toBeUndefined()
     })
+  })
+})
+
+describe("agent_start: the operator it names is proved only by the launch", () => {
+  const withProof = <T,>(proof: CallerProof, fn: () => Promise<T>) => runWithProof({ current: () => proof }, fn)
+
+  it("with the operator proof, the row records the operator as proved and no warning is given", async () => {
+    const { registry, start } = await setup()
+    const body = parseToolJson(await withProof({ kind: "operator" }, () => start({ operator: "operator:cto" })))
+    expect(registry.get(body.id)).toMatchObject({ operator: "operator:cto", operatorProved: true })
+    expect((body.warnings ?? []).join("\n")).not.toContain("without proof")
+  })
+
+  it.each<[string, CallerProof | undefined]>([
+    ["no proof context", undefined],
+    ["an anonymous caller", { kind: "anonymous" }],
+    ["a paired device", { kind: "paired" } as unknown as CallerProof],
+    ["an invalid operator proof", { kind: "invalid", of: "operator-proof" }],
+    ["a claimed session", { kind: "claim", claimedSessionId: "sess_x" }],
+  ])("%s: the session still starts, the operator is recorded as not proved, and the response says so", async (_n, proof) => {
+    const { registry, start } = await setup()
+    const res = proof ? await withProof(proof, () => start({ operator: "operator:cto" })) : await start({ operator: "operator:cto" })
+    expect((res as { isError?: boolean }).isError).not.toBe(true)
+    const body = parseToolJson(res)
+    expect(registry.get(body.id)).toMatchObject({ operator: "operator:cto", operatorProved: false })
+    expect(body.warnings.join("\n")).toContain("named without proof")
+  })
+
+  it("a child of a session whose operator is not proved is not proved either, and may still be launched", async () => {
+    const { registry, start } = await setup({ caller: { operator: "operator:cto" } })
+    const body = parseToolJson(await start({ operator: "operator:cto" }))
+    expect(registry.get(body.id)).toMatchObject({ operator: "operator:cto", operatorProved: false })
+  })
+
+  it("a launch that names no operator records no flag", async () => {
+    const { registry, start } = await setup()
+    const body = parseToolJson(await start({}))
+    expect(registry.get(body.id)?.operatorProved).toBeUndefined()
   })
 })
 

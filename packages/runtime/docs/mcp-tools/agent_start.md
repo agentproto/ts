@@ -1376,6 +1376,22 @@ caller. A continuation (`session_restart`, `session_continue_fresh`) carries
 the operator and its digest forward from the registry, never from the
 request.
 
+Naming is not proving. A launch is never refused for lacking the proof, but
+the session row records `operatorProved: true` only when the call carried the
+operator proof and no session called, or when the caller is a session the
+daemon verified (a scope token or session credential, never an id the request
+only declared) whose own operator is proved and is the operator named. Any
+other launch starts all the same, records `operatorProved: false` and returns a
+warning. For such a session the `allow` rules written for its own agent are
+read as not written (its `ask` and `deny` still apply, and the inherited rules
+and defaults go on), it holds no delegation, and as a delegate it cannot
+answer: the request stays open for the next responder. A row written before
+the proof existed has no flag and counts as not proved. A restart, resume or
+`session_continue_fresh` copies the flag from the row it replaces and never
+creates it, even when the caller carries the operator proof: to prove an
+operator, launch again with the proof. `session_list` shows `operatorProved`
+and `permissions_explain` shows why an identity is not proved.
+
 The same `delegation_denied` code also reports the AIP-46 agent gate: with
 `defaults.spawn.delegationGate: "enforce"`, a child the caller's bound agent
 does not declare in `delegatesTo` is refused with `details.gate: "agent"`,

@@ -171,9 +171,9 @@ describe("REACH router over approvals.routing", () => {
 
   const sessions: ApprovalDeliverySessions = {
     list: () => [
-      { id: "sess_delegate", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
-      { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:somebody-else" },
-      { id: "sess_dead", kind: "agent-cli", status: "exited", alive: false, operator: "operator:accountant" },
+      { id: "sess_delegate", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: true },
+      { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:somebody-else", operatorProved: true },
+      { id: "sess_dead", kind: "agent-cli", status: "exited", alive: false, operator: "operator:accountant", operatorProved: true },
     ],
     sendMessage: async message => {
       inbox.push({ to: message.to, text: message.text })
@@ -566,9 +566,9 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
     const inbox: Array<{ to: string }> = []
     const sessions: ApprovalDeliverySessions = {
       list: () => [
-        { id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
-        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
-        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:other" },
+        { id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: true },
+        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: true },
+        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:other", operatorProved: true },
       ],
       sendMessage: async message => {
         inbox.push({ to: message.to })
@@ -609,9 +609,9 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
     const sent: string[] = []
     const sessions: ApprovalDeliverySessions = {
       list: () => [
-        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain" },
-        { id: "sess_relay", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain" },
-        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:peer" },
+        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain", operatorProved: true },
+        { id: "sess_relay", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain", operatorProved: true },
+        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:peer", operatorProved: true },
       ],
       sendMessage: async message => {
         sent.push(message.to)
@@ -638,9 +638,38 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
     expect(sent).toEqual(["sess_other"])
   })
 
+  it("a delegate whose operator was not proved, or whose row predates the proof, is not told; a proved one beside it is, and the request stays open", async () => {
+    const sent: string[] = []
+    const sessions: ApprovalDeliverySessions = {
+      list: () => [
+        { id: "sess_unproved", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: false },
+        { id: "sess_legacy", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
+        { id: "sess_proved", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: true },
+      ],
+      sendMessage: async message => {
+        sent.push(message.to)
+        return {}
+      },
+    }
+    const host = createApprovalDeliveryHost({ sessions, resolveDelegation: async () => ({ id: "grants[0]" }) })
+    const record = {
+      id: "apr_1", kind: "app-tool:crm/send_mail", title: "t", preview: {}, payloadHash: "h", status: "pending",
+      requestedBy: { operator: true }, channels: [], requestedAt: new Date().toISOString(), approver: "agent", target: "app:crm/send_mail",
+    } as ApprovalRecord
+    expect(await host.deliverToDelegates(record)).toEqual(["sess_proved"])
+    expect(sent).toEqual(["sess_proved"])
+    expect(record.status).toBe("pending")
+    // With only unproved delegates alive, nobody is told and nothing is decided.
+    sent.length = 0
+    const only: ApprovalDeliverySessions = { ...sessions, list: () => sessions.list().filter(s => s.id !== "sess_proved") }
+    expect(await createApprovalDeliveryHost({ sessions: only, resolveDelegation: async () => ({ id: "grants[0]" }) }).deliverToDelegates(record)).toEqual([])
+    expect(sent).toEqual([])
+    expect(record.status).toBe("pending")
+  })
+
   it("a request whose approver is human is never delivered to a delegate", async () => {
     const sessions: ApprovalDeliverySessions = {
-      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" }],
+      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant", operatorProved: true }],
       sendMessage: async () => {
         throw new Error("must not be called")
       },
@@ -663,7 +692,7 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
 })
 
 describe("createApprovalDeliveryHost: only the current responder is announced", () => {
-  const live = (id: string, operator: string) => ({ id, kind: "agent-cli", status: "running", alive: true, operator })
+  const live = (id: string, operator: string) => ({ id, kind: "agent-cli", status: "running", alive: true, operator, operatorProved: true })
   const sent: string[] = []
   const host = () =>
     createApprovalDeliveryHost({

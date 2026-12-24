@@ -22,11 +22,11 @@ export interface Demandeur {
 
 export function demandeurOfRequester(
   requester: ApprovalRequester,
-  attestedOperatorOfSession: (sessionId: string) => string | undefined,
+  recognisedOperatorOfSession: (sessionId: string) => string | undefined,
 ): Demandeur {
   if (!("sessionId" in requester)) return { shared: false, operatorPrincipal: true }
   if (requester.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
-  const operator = attestedOperatorOfSession(requester.sessionId)
+  const operator = recognisedOperatorOfSession(requester.sessionId)
   return { sessionId: requester.sessionId, ...(operator ? { operator } : {}), shared: false, operatorPrincipal: false }
 }
 

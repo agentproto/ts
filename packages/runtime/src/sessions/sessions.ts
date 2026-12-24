@@ -143,6 +143,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
+import { stampOperator } from "./operator-stamp.js"
 import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
 import {
   runSessionRetentionPass,
@@ -7850,7 +7851,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.modelPolicy ? { modelPolicy: input.modelPolicy } : {}),
         ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
         ...(input.operator ? { operator: input.operator } : {}),
-        ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
+        ...(input.operator ? { ...(input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}), ...(input.operatorProved !== undefined ? { operatorProved: input.operatorProved === true } : {}) } : {}),
         ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
@@ -8100,7 +8101,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.modelPolicy ? { modelPolicy: input.modelPolicy } : {}),
         ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
         ...(input.operator ? { operator: input.operator } : {}),
-        ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
+        ...(input.operator ? { ...(input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}), ...(input.operatorProved !== undefined ? { operatorProved: input.operatorProved === true } : {}) } : {}),
         ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
@@ -11134,17 +11135,10 @@ export function createSessionsRegistry(opts?: {
       stampReadLiveness(rt.desc)
       return rt.desc
     },
-    setOperator(id, operator, operatorDigest) {
+    setOperator(id, operator, operatorDigest, operatorProved) {
       const rt = sessions.get(id)
       if (!rt) throw new Error(`setOperator: no session "${id}"`)
-      if (operator === undefined || operator === "") {
-        delete rt.desc.operator
-        delete rt.desc.operatorDigest
-      } else {
-        rt.desc.operator = operator
-        if (operatorDigest) rt.desc.operatorDigest = operatorDigest
-        else delete rt.desc.operatorDigest
-      }
+      stampOperator(rt.desc, operator, operatorDigest, operatorProved)
       schedulePersist()
       stampReadLiveness(rt.desc)
       return rt.desc

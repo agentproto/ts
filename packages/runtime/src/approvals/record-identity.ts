@@ -3,8 +3,10 @@
  *
  * Proven: the request was opened by a session the daemon identified itself
  * (`requestedBy.sessionId`), so `originOperator` is that session's operator.
- * Declared: a producer over HTTP only NAMED a session (`originSessionId`);
- * the operator is the registry's answer for that name, a hint, never a right.
+ * Declared: a producer over HTTP only NAMED a session (`originSessionId`), or
+ * the requesting session named its operator at launch without proving it; the
+ * operator is the registry's answer for that name, a hint, never a right. It
+ * only keeps that operator's delegates from answering for the request.
  * A record written before the two were told apart may hold a declared
  * operator in `originOperator`: when `requestedBy` has no session, it is read
  * as declared.

@@ -166,9 +166,10 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       kind: z.string().min(1).optional().describe('Free string naming the action class, e.g. "send", "spend", "publish". Required without `target`.'),
       title: z.string().min(1).optional().describe("One line, UI-ready: what a human is deciding. Required without `target`."),
       preview: jsonTolerant(z.unknown()).optional().describe("JSON-ready preview for a UI to render (opaque to the engine). Required without `target`."),
-      payload: jsonTolerant(z.unknown()).describe(
+      payload: jsonTolerant(z.unknown()).optional().describe(
         "The exact payload the gated action will run with. Hashed (sha256, canonical JSON) and pinned — " +
-          "`approval_consume` must pass byte-identical content back.",
+          "`approval_consume` must pass byte-identical content back. Required, except with `exception` (the daemon kept the content): " +
+          "a request without it is refused with `payload_required`, never opened with empty content. `null` is a payload.",
       ),
       taskId: z.string().optional().describe("Optional link to a task (informational in this lane)."),
       appId: z.string().optional().describe("Optional owning app id."),
@@ -228,13 +229,17 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           // An exception is how a blocked agent gets going again: it always wakes the session that asked.
           return jsonContent({ ...withCardMeta(out.record), ...(out.reused ? { reused: true } : {}), ...wakeReport(out.record, out.reused) })
         }
+        // Optional in the published schema only because `exception` reads none: everywhere else the content is what is pinned.
+        if (input.payload === undefined) {
+          return jsonContent({ error: "payload_required", message: "`payload` is required: it is the exact content the decision pins (only a request with `exception` sends none)" })
+        }
         const personal = personalFromCaller(input.personal)
         if ((input.reopens === undefined) !== (input.reopenReason === undefined)) {
           throw new ApprovalError("reopen_invalid", "reopens and reopenReason go together")
         }
         let { title, preview } = input
         let kind = input.kind
-        let payload = input.payload
+        let payload: unknown = input.payload
         let expiresAt = input.expiresAt
         let reach = input.reach
         let approver: ApprovalApprover | undefined

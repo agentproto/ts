@@ -134,6 +134,7 @@ export interface SpawnContext {
   memoryMeta: Record<string, string>
   reactionStamp: { origin: string; meta: { reactionDepth: string; causedByEventId: string; }; } | undefined
   recordedOperatorDigest: string | undefined
+  recordedOperatorProved: boolean | undefined
   callerToolDenyGrants: Grant[] | undefined
   callerExposedToolOptIn: string[] | undefined
   worktreeAutoProvisioned: boolean

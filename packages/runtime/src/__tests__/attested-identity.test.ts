@@ -17,7 +17,8 @@ import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/
 import { ApprovalDelegateError } from "../approvals/types.js"
 import { isRequesterOperator, recordIdentityOf } from "../approvals/record-identity.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
-import { attestedIdentityOf, attestedOperatorOf } from "../sessions/attested-identity.js"
+import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "../approvals/request-intake/demandeur.js"
+import { attestedIdentityOf, attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "../sessions/attested-identity.js"
 import { resolveOperatorBinding } from "../sessions/operator.js"
 
 const BRAIN = "operator:brain"
@@ -26,6 +27,7 @@ const TARGET = "app:crm/send"
 interface Row {
   kind?: string
   operator?: string
+  operatorProved?: boolean | string | number | null
   label?: string
   operatorLabel?: string
   parentSessionId?: string
@@ -41,8 +43,19 @@ describe("attestedIdentityOf", () => {
     expect(attestedIdentityOf("s1", { kind: "agent", operator: "ws://operators/brain" })).toEqual({
       identified: true,
       operator: BRAIN,
+      proved: false,
     })
-    expect(attestedOperatorOf("s1", { kind: "agent", operator: "operator:brain@acme/main" })).toBe("operator:brain@acme/main")
+    expect(attestedIdentityOf("s1", { kind: "agent", operator: "ws://operators/brain", operatorProved: true })).toEqual({
+      identified: true,
+      operator: BRAIN,
+      proved: true,
+    })
+    expect(attestedOperatorOf("s1", { kind: "agent", operator: "operator:brain@acme/main", operatorProved: true })).toBe(
+      "operator:brain@acme/main",
+    )
+    for (const operatorProved of [false, undefined, "true", 1, null]) {
+      expect(attestedOperatorOf("s1", { kind: "agent", operator: BRAIN, operatorProved })).toBeUndefined()
+    }
   })
 
   it("is not identified without a registry row, without an operator or with a malformed one", () => {
@@ -84,14 +97,16 @@ describe("the same delegated call never gets more than the identified agent's ri
     home = mkdtempSync(join(tmpdir(), "attested-identity-"))
     for (const k of Object.keys(registry)) delete registry[k]
     Object.assign(registry, {
-      sess_req: { kind: "agent", operator: "operator:builder" },
-      sess_brain: { kind: "agent", operator: BRAIN },
+      sess_req: { kind: "agent", operator: "operator:builder", operatorProved: true },
+      sess_brain: { kind: "agent", operator: BRAIN, operatorProved: true },
     } satisfies Record<string, Row>)
     engine = createApprovalsEngine({
       homeDir: home,
       sessionEvents: createSessionEventBus(),
       channels: [WEB_CLICK_CHANNEL],
-      operatorOfSession: id => attestedOperatorOf(id, registry[id]),
+      operatorOfSession: id => recognisedOperatorOf(id, registry[id]),
+      provedOperatorOfSession: id => attestedOperatorOf(id, registry[id]),
+      namedOperatorOfSession: id => namedOperatorOf(id, registry[id]),
       resolveDelegation: (operator, target): DelegationGrant | undefined =>
         operator === BRAIN && target === TARGET ? { id: "grants[0]" } : undefined,
     })
@@ -108,6 +123,51 @@ describe("the same delegated call never gets more than the identified agent's ri
       { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
       { sessionId: "sess_req" },
     )
+
+  it("a delegate cannot approve the request of a session launched without proof under its own operator", async () => {
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const record = engine.request(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
+      { sessionId: "sess_noproof" },
+    )
+    await refused(record.id, callerFor("sess_brain"))
+  })
+
+  it("nor a row that predates the proof", async () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    const record = engine.request(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
+      { sessionId: "sess_old" },
+    )
+    await refused(record.id, callerFor("sess_brain"))
+  })
+
+  it("a request a session opened before the proof existed stays usable by that session and by its relaunch, never by a launch that said it was not proved", () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    registry.sess_old_restart = { kind: "agent", operator: BRAIN }
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const first = engine.request({ kind: "send", target: TARGET, title: "t", preview: {}, payload: { same: true }, approver: "agent" }, { sessionId: "sess_old" })
+    const asker = (id: string) => demandeurOfRequester({ sessionId: id }, sid => recognisedOperatorOf(sid, registry[sid]))
+    const opener = demandeurOfRecord(engine.get(first.id)!)
+    expect(isSameDemandeur(opener, asker("sess_old"))).toBe(true)
+    expect(isSameDemandeur(opener, asker("sess_old_restart"))).toBe(true)
+    expect(isSameDemandeur(opener, asker("sess_noproof"))).toBe(false)
+  })
+
+  it("approval_consume: a request approved before the proof is consumed once by the session's relaunch, and refused to a launch that was not proved", async () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    registry.sess_old_restart = { kind: "agent", operator: BRAIN }
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const payload = { n: 1 }
+    const opened = engine.openRequest(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload, intake: { operationId: "op_legacy" } },
+      { sessionId: "sess_old" },
+    ).record
+    await engine.decideByChannel(opened.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" })
+    expect(() => engine.consume(opened.id, { sessionId: "sess_noproof" }, payload)).toThrowError(expect.objectContaining({ code: "not_requester" }))
+    expect(engine.consume(opened.id, { sessionId: "sess_old_restart" }, payload).status).toBe("consumed")
+    expect(() => engine.consume(opened.id, { sessionId: "sess_old_restart" }, payload)).toThrowError(expect.objectContaining({ code: "approval_already_consumed" }))
+  })
 
   const refused = async (id: string, caller: ReturnType<typeof callerFor>) => {
     const err = await engine.decideByDelegate(id, caller, "approve").catch(e => e)
@@ -207,7 +267,7 @@ describe("a launcher gives a child only its own identity", () => {
   beforeEach(() => {
     for (const k of Object.keys(registry)) delete registry[k]
     Object.assign(registry, {
-      sess_brain: { kind: "agent", operator: BRAIN },
+      sess_brain: { kind: "agent", operator: BRAIN, operatorProved: true },
       sess_anon: { kind: "agent" },
       "claude-desktop": { kind: "external", operator: BRAIN },
     } satisfies Record<string, Row>)

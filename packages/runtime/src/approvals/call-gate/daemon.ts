@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { CONFIG_FILE_PATH } from "../../config/config.js"
-import { attestedOperatorOf } from "../../sessions/attested-identity.js"
+import { recognisedOperatorOf } from "../../sessions/attested-identity.js"
 import { defaultApprovalsHomeDir } from "../store.js"
 import { agentChainOf, type IdentityRowWithParent } from "../rules/explain.js"
 import { readRulesSeal, RULES_SEAL_FILE } from "../rules/seal.js"
@@ -18,7 +18,7 @@ import { forgetRuledPermission } from "./ruled-permissions.js"
 import { journalHasRuleChange } from "./journal.js"
 
 export interface DaemonCallGateOptions {
-  registry: { get(id: string): IdentityRowWithParent | undefined }
+  registry: { get(id: string): IdentityRowWithParent | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
   findApprovalForCall: CallGateDeps["findApprovalForCall"]
   consume?: CallGateDeps["consume"]
   findRefusal?: CallGateDeps["findRefusal"]
@@ -61,6 +61,9 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   let cached: { key: string; value: LoadedRules } | undefined
   const stateDir = (): string => opts.stateDir ?? defaultApprovalsHomeDir()
   const log = opts.log ?? ((line: string) => console.warn(line))
+  // The rules never let a session whose operator was named without proof through (`allow`), and it answers as nobody's delegate. One line, the count only: `permissions_explain` has each session.
+  const unproved = (opts.registry.list?.() ?? []).filter(r => r.kind !== "external" && r.operator !== undefined && r.operatorProved !== true).length
+  if (unproved > 0) log(`[call-gate] ${unproved} session(s) carry an operator that was not proved at launch: the rules written for that operator hold them back but never let them through, and they answer as nobody's delegate. permissions_explain shows each one.`)
   return createCallGate({
     loadRules: async (): Promise<LoadedRules | "unreadable"> => {
       const path = opts.configPath ?? CONFIG_FILE_PATH()
@@ -79,7 +82,7 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
       return value
     },
     chainOf: id => agentChainOf(id, key => opts.registry.get(key)),
-    attestedOperatorOf: id => attestedOperatorOf(id, opts.registry.get(id)),
+    attestedOperatorOf: id => recognisedOperatorOf(id, opts.registry.get(id)),
     findApprovalForCall: opts.findApprovalForCall,
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),
     ...(opts.consume ? { consume: opts.consume } : {}),

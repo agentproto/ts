@@ -18,6 +18,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { loadConfig } from "../config/config.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
+import { attestedIdentityOf } from "../sessions/attested-identity.js"
 import { loadRulesInput } from "../approvals/rules/source.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import type { RulesInput } from "../approvals/rules/types.js"
@@ -188,10 +189,16 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           },
         })
         const name = input.target.startsWith("agentproto/") ? input.target.slice("agentproto/".length) : undefined
+        const who = attestedIdentityOf(selfId, selfId === undefined ? undefined : registry.get(selfId))
         return text({
           ok: true,
           target: input.target,
           ...explained,
+          // Who the rules take this session for: the operator it was launched with, and whether that launch proved it.
+          identity: !who.identified
+            ? { identified: false, reason: who.reason }
+            : { identified: true, operator: who.operator, proved: who.proved,
+                ...(who.proved ? {} : { unprovedBecause: registry.get(selfId!)?.operatorProved === false ? "launched_without_proof" : "predates_proof" }) },
           ...(name === "created_tool_call"
             ? { createdToolNote: "a created tool is always asked: the agent writes it, so its name does not say what it does. A rule can refuse it (deny); an allow or an ask rule changes nothing." }
             : {}),

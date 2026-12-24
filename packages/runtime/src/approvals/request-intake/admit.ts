@@ -36,7 +36,7 @@ export interface RequestIntake {
 
 export interface IntakeContext {
   records: Iterable<ApprovalRecord>
-  attestedOperatorOfSession: (sessionId: string) => string | undefined
+  recognisedOperatorOfSession: (sessionId: string) => string | undefined
   enabledChannels: readonly ApprovalChannel[]
   /** The enabled channels on which the host can recognise the owner. A personal request is opened on these only. */
   ownerChannels: readonly ApprovalChannel[]
@@ -72,7 +72,7 @@ export function admitIntake(
   requester: ApprovalRequester,
   req: IntakeRequest,
 ): IntakeOutcome {
-  const demandeur = demandeurOfRequester(requester, ctx.attestedOperatorOfSession)
+  const demandeur = demandeurOfRequester(requester, ctx.recognisedOperatorOfSession)
   const subjects = normalizeSubjects(req.target, intake.subjects)
   const records = Array.from(ctx.records)
   const adjust: IntakeAdjustments = {

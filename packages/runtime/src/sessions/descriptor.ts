@@ -680,13 +680,13 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  Recorded at spawn from `agent_start.operator` once the ref is well formed
    *  and the caller may name it, and copied from this registry onto a
    *  continuation successor (restart, continue-fresh), never from a request.
-   *  It binds the session to the operator and grants nothing. Unrelated to
-   *  {@link operatorLabel}. */
+   *  It binds the session to the operator, grants nothing. Not {@link operatorLabel}. */
   operator?: string
-  /** The host's digest of what it resolved for {@link operator} at spawn
-   *  (opaque to the daemon). `session_list` and `session_role_refresh` compare
-   *  it with a current digest the caller supplies to flag a stale session. */
+  /** The host's digest of what it resolved for {@link operator} at spawn (opaque to the daemon);
+   *  `session_list` and `session_role_refresh` compare it with a current one to flag a stale session. */
   operatorDigest?: string
+  /** True only when the launch proved {@link operator}; absent or not `true` is not proved (see `attested-identity.ts`). Daemon-written, copied only by a restart or continuation. */
+  operatorProved?: boolean
   /** The AIP-38 `tool:invoke` deny grants of the AGENT manifest's `tools` deny
    *  items (`{kind: mcp, server, deny: [...]}`), computed once at spawn. The
    *  `/mcp` gateway and the imported-call guard refuse a denied `<server>/<name>`
