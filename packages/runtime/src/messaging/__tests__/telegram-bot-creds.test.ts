@@ -180,3 +180,87 @@ describe("telegram_bot_set_webhook", () => {
     }
   })
 })
+
+describe("telegram_bot_token_status verify", () => {
+  const TOKEN = "123456:SECRET-verify-token-xyz"
+  let dir: string
+  let logs: string[]
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "telegram-bot-verify-test-"))
+    logs = []
+    for (const m of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(" ")) })
+    }
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  async function call(args: Record<string, unknown>, timeout?: number, seed = true) {
+    const store = makeTelegramBotCredsStore(dir)
+    if (seed) await store.write("default", { token: TOKEN })
+    const server = new McpServer({ name: "t", version: "0.0.0" })
+    registerTelegramBotTools(server, { telegramCreds: store, ...(timeout ? { verifyTimeoutMs: timeout } : {}) })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await server.connect(st)
+    const client = new Client({ name: "c", version: "0.0.0" })
+    await client.connect(ct)
+    const text = textOf((await client.callTool({ name: "telegram_bot_token_status", arguments: args })) as never)
+    expect(text).not.toContain(TOKEN)
+    expect(logs.join("\n")).not.toContain(TOKEN)
+    return JSON.parse(text)
+  }
+
+  it("without verify makes no call and keeps today's shape", async () => {
+    const f = vi.fn()
+    vi.stubGlobal("fetch", f)
+    const r = await call({})
+    expect(f).not.toHaveBeenCalled()
+    expect(Object.keys(r).sort()).toEqual(["alias", "configured", "fingerprint", "last4"])
+  })
+
+  it("accepted token returns verified and the bot identity", async () => {
+    const f = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, result: { id: 42, username: "demo_bot", first_name: "Demo" } }), { status: 200 }),
+    )
+    vi.stubGlobal("fetch", f)
+    const r = await call({ verify: true })
+    expect(f.mock.calls[0]![0]).toBe(`https://api.telegram.org/bot${TOKEN}/getMe`)
+    expect(r.verified).toBe(true)
+    expect(r.bot).toEqual({ id: 42, username: "demo_bot", name: "Demo" })
+  })
+
+  it("refused token (401) returns verified false with a reason", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized" }), { status: 401 }),
+    ))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ configured: true, verified: false, reason: "token_rejected", http_status: 401, telegram_error: "Unauthorized" })
+  })
+
+  it("absent token: configured false, no network call", async () => {
+    const f = vi.fn()
+    vi.stubGlobal("fetch", f)
+    const r = await call({ verify: true }, undefined, false)
+    expect(f).not.toHaveBeenCalled()
+    expect(r).toMatchObject({ configured: false, verified: false })
+  })
+
+  it("network failure whose message echoes the URL never leaks the token", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError(`fetch failed: https://api.telegram.org/bot${TOKEN}/getMe`)))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "network_error" })
+  })
+
+  it("a hanging network gives up after the bounded delay", async () => {
+    vi.stubGlobal("fetch", vi.fn((_u: string, init: RequestInit) =>
+      new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(init.signal?.reason))),
+    ))
+    const r = await call({ verify: true }, 50)
+    expect(r).toMatchObject({ verified: false, reason: "timeout" })
+  })
+})
