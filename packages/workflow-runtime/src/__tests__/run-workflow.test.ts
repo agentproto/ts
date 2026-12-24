@@ -1258,6 +1258,17 @@ describe("runWorkflow — kind: gate (AIP-15 P3)", () => {
     }
   }, 20000) // real `node` spawns.
 
+  it("passes a gate step's hostEnv to a host-injected runGateCommand as `env`, and no env without one", async () => {
+    const runGateCommand = vi.fn(async (_spec: { env?: Record<string, string> }) => ({ exitCode: 0, stdout: "{}", stderr: "" }))
+    await runWorkflow({
+      workflow: { id: "gate-inj-env", steps: [{ kind: "gate", id: "g", command: "x", hostEnv: { AGENTPROTO_APP_DATA_DIR: "/d" } }] },
+      runGateCommand,
+    })
+    expect(runGateCommand.mock.calls[0]![0].env).toEqual({ AGENTPROTO_APP_DATA_DIR: "/d" })
+    await runWorkflow({ workflow: { id: "gate-inj-noenv", steps: [{ kind: "gate", id: "g", command: "x" }] }, runGateCommand })
+    expect(runGateCommand.mock.calls[1]![0]).not.toHaveProperty("env")
+  })
+
   it("cancelling the run mid-command kills the gate's subprocess instead of letting it run to completion", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gate-cancel-kill-"))
     try {
