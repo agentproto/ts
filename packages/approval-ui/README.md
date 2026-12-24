@@ -21,6 +21,10 @@ const approvals = readApprovalList(await (await fetch("/approvals?status=pending
 />
 ```
 
+## The unified list
+
+`readInbox(body)` reads `GET /approvals/inbox` (approvals, held harness permissions and questions in one list) into `InboxPage`: each entry keeps the answer route the daemon named, its reason and state, and an approval is given back as an `ApprovalItem` (`approvalsOfInbox`) for the list component. An entry of a source it does not know is kept, a malformed one never throws, and `inboxUnavailable(status)` tells a daemon too old to have the list (404) from a refusal (403). It reads only; nothing here decides.
+
 ## What is on screen
 
 - One request component, two variants: a card (`ApprovalCard`, in lists and docks) and the full reading page (`ApprovalPage`, "View", also usable as a messenger mini-app page).
