@@ -30,7 +30,7 @@ import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } f
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
 import { resolveWorkflowRef, type WorkflowRefOptions } from "../routines/workflow-ref.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
-import { agentRoutineFingerprint, compareFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
+import { agentRoutineFingerprint, compareFingerprint, fingerprintFilePart, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -516,7 +516,17 @@ export function createRoutineRegistrar(opts: {
           // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
           if (entry.agent) {
             const given = consents.consent.get(id)
-            if (given && entry.fingerprint !== undefined && compareFingerprint(given.fingerprint, entry.fingerprint) === "changed") {
+            let verdict = given && entry.fingerprint !== undefined ? compareFingerprint(given.fingerprint, entry.fingerprint) : "same"
+            if (given && verdict === "held") {
+              // The target stopped resolving, but the live cron still runs a file: it must be the file that was consented to.
+              const live = existingByRoutineId.get(id)
+              const action = live?.action as { tool?: unknown; inputs?: { path?: unknown } } | undefined
+              if (action?.tool === "workflow_run_file" && typeof action.inputs?.path === "string") {
+                const consentedPart = given.fingerprint.split(":")[2]
+                if (fingerprintFilePart(workflowFileState(action.inputs.path)) !== consentedPart) verdict = "changed"
+              }
+            }
+            if (given && verdict === "changed") {
               const reason = "its schedule, its target or the file its target points to changed since it was switched on"
               consents.consent.delete(id)
               consents.revoked.set(id, { at: new Date().toISOString(), reason })

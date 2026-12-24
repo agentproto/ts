@@ -117,7 +117,7 @@ async function resolveCardWorkflows(
       const spec: { ref?: unknown; file?: unknown; inline?: unknown } | undefined =
         typeof item === "string" ? { ...(item.startsWith("@") ? { ref: item } : { file: item }) } : item && typeof item === "object" ? item : undefined
       if (!spec) throw new EntryError("entry must be a string or an object")
-      if (spec.inline !== undefined) continue // nothing on disk to resolve
+      if (spec.inline !== undefined) throw new EntryError("an inline workflow is not supported here (nothing on disk to run); declare a file")
       if (typeof spec.file === "string" && spec.file !== "") {
         const path = await resolveEntryFile(spec.file, dirname(card.path), root, "WORKFLOW.md")
         let source: string
@@ -134,6 +134,7 @@ async function resolveCardWorkflows(
           throw new EntryError(`workflow file '${spec.file}' is not valid: ${msg(err)}`)
         }
         if (typeof id !== "string" || id === "") throw new EntryError(`workflow file '${spec.file}' has no id`)
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) throw new EntryError(`workflow id '${id}' cannot be targeted by a routine (letters, digits, '_' and '-', starting with a letter or digit)`)
         if (out.some(w => w.id === id)) throw new EntryError(`workflow id '${id}' is declared more than once; the first one is kept`)
         out.push({ id, path })
       } else if (typeof spec.ref === "string" && spec.ref !== "") {

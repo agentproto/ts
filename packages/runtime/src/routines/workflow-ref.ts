@@ -27,7 +27,7 @@ export function resolveWorkflowRef(ref: string, opts: WorkflowRefOptions, routin
   if (opts.bundledWorkflows && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(ref)) {
     const bundled = opts.bundledWorkflows.find(b => b.id === ref)
     if (!bundled) {
-      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is not a workflow the app or the agent card bundles.`)
+      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is not one of the workflows bundled with its owner (app or agent card).`)
     }
     return bundled.path
   }

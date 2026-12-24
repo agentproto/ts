@@ -164,6 +164,36 @@ describe("workflows declared on an agent card", () => {
     expect(r.errors.some(e => e.error.includes("changed since it was switched on"))).toBe(true)
     expect(f.cron.list()).toEqual([])
   })
+
+  it("revokes consent and deletes the cron when the id changes and the file content changes too", async () => {
+    const f = setup({ workflows: ["./wf"], routines: [{ inline: routine("daily", "wf") }] })
+    const file = wfFile(join(f.cardDir, "wf/WORKFLOW.md"), "wf")
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    expect(f.cron.list()).toHaveLength(1)
+    writeFileSync(file, `---\n${JSON.stringify({ schema: "workflow/v1", id: "wf2", description: "edited" })}\n---\n\nmore steps\n`)
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes(NAME) && e.error.includes("switched off"))).toBe(true)
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("keeps the consent and the cron when the id changes but the file content does not", async () => {
+    const f = setup({ workflows: ["./wf"], routines: [{ inline: routine("daily", "wf") }] })
+    wfFile(join(f.cardDir, "wf/WORKFLOW.md"), "wf")
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    f.writeCard({ workflows: [], routines: [{ inline: routine("daily", "wf") }] })
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("target does not resolve") && e.error.includes("kept"))).toBe(true)
+    expect(r.errors.some(e => e.error.includes("switched off"))).toBe(false)
+    expect(f.cron.list()).toHaveLength(1)
+  })
+
+  it("reports an inline workflow entry and a workflow id a routine cannot target", async () => {
+    const f = setup({ workflows: [{ inline: { id: "x" } }, "./odd"] })
+    wfFile(join(f.cardDir, "odd/WORKFLOW.md"), "bad id!")
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("workflows[0]") && e.error.includes("inline"))).toBe(true)
+    expect(r.errors.some(e => e.error.includes("workflows[1]") && e.error.includes("cannot be targeted"))).toBe(true)
+  })
 })
 
 describe("resolveWorkflowRef", () => {
