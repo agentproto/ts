@@ -134,11 +134,15 @@ function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
   if (mode.explicit && rule.pattern.toolKind === "any") return false
   if (!patternMatches(rule.pattern, ps, mode.ignoreGlob)) return false
   if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
+  // A part that could not be read with certainty is never recognised by an `allow`: a more precise one would hide the `deny` that may concern it.
+  if (ps.uncertain !== undefined && rule.decision === "allow") return false
   return true
 }
 
-function best(candidates: Candidate[]): Candidate {
-  return candidates.reduce((a, b) => {
+function best(candidates: Candidate[], strictest = false): Candidate {
+  // On an uncertain part the strictest rule counts, whatever its precision.
+  const top = strictest ? Math.max(...candidates.map(c => RANK[c.rule.decision])) : 0
+  return (strictest ? candidates.filter(c => RANK[c.rule.decision] === top) : candidates).reduce((a, b) => {
     const p = comparePrecision(a.rule.pattern.precision, b.rule.pattern.precision)
     if (p !== 0) return p > 0 ? a : b
     const v = RANK[a.rule.decision] - RANK[b.rule.decision]
@@ -201,7 +205,7 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
         const kept = chain[i] === ownLayer ? matching.filter(r => r.decision !== "allow") : matching
         if (kept.length < matching.length) for (const r of matching) if (r.decision === "allow") ignored.push(`${chain[i]!.name}:${r.pattern.text}`)
         const found = kept.map(rule => ({ rule, layer: chain[i]!, index: i }))
-        if (found.length > 0) return withIgnored(answerOfRule(best(found), chain, mode, ownKey))
+        if (found.length > 0) return withIgnored(answerOfRule(best(found, ps.uncertain !== undefined), chain, mode, ownKey))
       }
     }
   }

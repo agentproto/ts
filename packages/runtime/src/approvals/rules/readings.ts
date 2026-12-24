@@ -1092,15 +1092,17 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     if (scan.uncertain) lenient(text, via, depth)
   }
   /** A part that could not be read with certainty: kept as written and as words, whatever was found in it (set once, in `peel`, on every way out). */
-  const keepUncertain = (words: string[], via: string[]): void => {
+  const keepUncertain = (words: string[], via: string[], raw: string): void => {
     if (uncertainParts >= READING_LIMITS.readings) { overflow = true; return }
     uncertainParts += 1
     const joined = words.join(" ")
-    out.push({ text: joined, doubtful: true, via: [...via, "an option that is not known"].join(" > "), uncertain: { raw: lineText, words: joined } })
+    out.push({ text: joined, doubtful: true, via: [...via, "an option that is not known"].join(" > "), uncertain: { raw, words: joined } })
   }
   function peel(given: string[], doubtful: boolean, via: string[], depth: number): void {
+    // The line this part was met in: reading it can read other lines (`-c`), which replace `lineText`.
+    const raw = lineText
     const state = { unsure: false }
-    try { peelOf(given, doubtful, via, depth, state) } finally { if (state.unsure) keepUncertain(given, via) }
+    try { peelOf(given, doubtful, via, depth, state) } finally { if (state.unsure) keepUncertain(given, via, raw) }
   }
   function peelOf(given: string[], doubtful: boolean, via: string[], depth: number, state: { unsure: boolean }): void {
     if (depth > READING_LIMITS.depth) { state.unsure = true; return anywhere(given, via) }
@@ -1163,9 +1165,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
       work = 0
       lenient(command, ["too many readings"], READING_LIMITS.depth)
       // A bound was reached: the whole line is kept as an uncertain part, whatever the readings above found.
-      lineText = command
       uncertainParts = 0
-      keepUncertain([command], ["too many readings"])
+      keepUncertain([command], ["too many readings"], command)
       for (const head of heads) {
         const text = `${head} `
         if (head !== "" && !seen.has(text)) { seen.add(text); out.push({ text, doubtful: true, via: "too many readings" }) }
@@ -1175,9 +1176,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     // A reading that cannot be made is not a reason to fail the answer: what the line is cannot be told, so it is read leniently.
     try {
       lenient(command, ["unreadable"], READING_LIMITS.depth)
-      lineText = command
       uncertainParts = 0
-      keepUncertain([command], ["unreadable"])
+      keepUncertain([command], ["unreadable"], command)
     } catch { /* nothing more can be read */ }
   }
   return out

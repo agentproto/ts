@@ -805,6 +805,42 @@ describe("a line that could not be read with certainty: the rule asks when the l
     })
   })
 
+  describe("an allow never hides a deny on an uncertain part", () => {
+    const LINE = "bash -jjjzzcible danger"
+    const SAFE = "bash -jjjzzcible safe x"
+    const same = sealed({ [`${SH}(zzcible *)`]: DENY, [`${SH}(zzcible safe *)`]: "allow" }, "allow")
+    const layers: RulesInput = { sealed: parseRulesBlock({ defaults: { "*": "allow", rules: { [`${SH}(zzcible *)`]: DENY } }, agents: { drafter: { rules: { [`${SH}(zzcible safe *)`]: "allow" } } } }), unsealed: { state: "absent" } }
+    const loose: RulesInput = { sealed: parseRulesBlock({ defaults: { "*": "allow", rules: { [`${SH}(zzcible safe *)`]: "allow" } } }), unsealed: parseRulesBlock({ defaults: { rules: { [`${SH}(zzcible *)`]: DENY } } }) }
+    it.each([["one layer", same], ["two layers", layers], ["an unsealed block", loose]])("%s: more precise allow, less precise deny", (_n, rules) => {
+      asks(rules, LINE)
+      asks(rules, SAFE)
+    })
+    it("witness: on a certain reading the more precise rule still wins", () => {
+      for (const rules of [same, layers]) {
+        expect(run(rules, "sudo zzcible safe x").verdict).toBe("allow")
+        expect(run(rules, "sudo zzcible danger").verdict).toBe("deny")
+      }
+    })
+    it("an ask and a deny that both match: the strictest counts, and the answer is one question", () => {
+      const rules = sealed({ [`${SH}(zzcible *)`]: DENY, [`${SH}(zzcible safe *)`]: "ask" }, "allow")
+      const r = run(rules, LINE)
+      expect(r.verdict).toBe("ask")
+      expect(r.ruleIds).toHaveLength(1)
+      expect(r.reading?.doubtful).toBe(true)
+    })
+  })
+
+  describe("the line an uncertain part keeps is the line it was read in", () => {
+    it("a part that holds a -c line read whole keeps the text it was met in, not the one of the line it opened", () => {
+      const rules = sealed({ [`${SH}(zzcible *)`]: DENY }, "allow")
+      const line = "echo zzcible; bash --zzopt -c 'echo hi'"
+      const part = commandReadings(line, splitCompound(line).parts).find(r => r.uncertain !== undefined && r.text.startsWith("bash"))
+      expect(part?.uncertain?.raw).toBe(line)
+      // The name is only in the outer text, as written.
+      asks(rules, line)
+    })
+  })
+
   describe("bounds", () => {
     it("a line whose readings go past the bound asks when it holds the name", () => {
       const command = `sudo ${Array.from({ length: 2000 }, (_, k) => `-j${"k".repeat(60)}${k}`).join(" ")} zzcible x`
