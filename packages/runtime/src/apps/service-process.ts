@@ -30,6 +30,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createWriteStream, mkdirSync, readFileSync, unlinkSync, type WriteStream } from "node:fs"
 import { dirname, join, resolve as nodeResolve } from "node:path"
 import type { AppService } from "@agentproto/app"
+import { withoutReservedHostEnv } from "@agentproto/driver"
 import { mintSessionId, APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { serviceOwnerLabel } from "./services.js"
 
@@ -365,7 +366,7 @@ export function startAppServiceProcess(
 
   const baseEnv = (): Record<string, string> => {
     const env: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...(withoutReservedHostEnv(process.env) as Record<string, string>), // never a variable only the host sets for a call
       ...(deps.env ?? {}),
     }
     // AIP-53 Exposure: the public origin is the host's per-service contract.

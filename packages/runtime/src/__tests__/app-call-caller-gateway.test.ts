@@ -157,7 +157,7 @@ describe("app_call on a real daemon", () => {
     expect(res.text).not.toContain(token)
   })
 
-  it("tells it a declared caller as not proved, and tells an app that nobody called, whatever the daemon's environment holds, that no app did", async () => {
+  it("tells it a declared caller as not proved, and tells an app that nobody called, whatever the daemon's environment holds, that no app did (the variables are absent)", async () => {
     vi.stubEnv(APP_CALLER_APP_ENV, "@evil/inherited")
     vi.stubEnv(APP_CALLER_APP_PROVED_ENV, "1")
     const out = join(home, "rec-declared.json")
@@ -168,11 +168,11 @@ describe("app_call on a real daemon", () => {
     expect(declared.isError, declared.text).toBe(false)
     expect(await recorded(out)).toMatchObject({ app: CONSUMER, proved: "0" })
     await rm(out, { force: true })
-    // a run no app started: the variables are there and empty, not the daemon's own values
+    // a run no app started: the variables are absent, whatever the daemon's own environment holds
     const path = await workflowFileOf(providerDir)
     const started = await call("workflow_run_file", { path })
     expect(started.isError, started.text).toBe(false)
-    expect(await recorded(out)).toMatchObject({ app: "", proved: "" })
+    expect(await recorded(out)).toMatchObject({ app: null, proved: null })
   })
 })
 

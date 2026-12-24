@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -337,5 +337,28 @@ describe("defineCliDriver hostEnv (docs/design/app-bundled-tool-data-dir.md)", (
       hostEnv: { [NAME]: "/registered/data" },
     })
     expect(out).toEqual({ value: "none" })
+  })
+})
+
+describe("defineCliDriver — a variable only the host sets for a call never comes from the host's own environment", () => {
+  const NAMES = ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID"]
+  afterEach(() => vi.unstubAllEnvs())
+  // The tool answers which of the names it was given and whether each equals the value the host handed for the call, never the values.
+  const run = async (hostEnv: Record<string, string> | undefined) => {
+    const tool = defineTool({ id: "env-tool", description: "reports which names it received", inputSchema: z.object({}), outputSchema: z.record(z.string(), z.string()) })
+    const script = `var out = {}; ${JSON.stringify([...NAMES, "AGENTPROTO_OTHER"])}.forEach(function (n) { out[n] = process.env[n] === undefined ? "absent" : process.env[n] === "from-host-for-this-call" ? "host" : "inherited" }); console.log(JSON.stringify(out))`
+    const driver = defineCliDriver({
+      id: "env-cli", name: "env", description: "x", kind: "cli", bin: process.execPath,
+      output: { defaultFormat: "json", exitCodes: { 0: "ok" } },
+      sandbox: { env: { pass: [...NAMES, "AGENTPROTO_OTHER"] } },
+      implements: [{ tool: "./tools/env-tool/TOOL.md", version: "^1", metadata: { cli: { argv: ["-e", script] } } }],
+    })
+    return (await runTool({ tool, candidates: [driver], input: {}, ...(hostEnv !== undefined ? { hostEnv } : {}) })) as Record<string, string>
+  }
+  it("is absent when the host sets none for the call, and is the host's value when it sets one", async () => {
+    for (const n of [...NAMES, "AGENTPROTO_OTHER"]) vi.stubEnv(n, "invented-in-the-hosts-environment")
+    expect(await run(undefined)).toEqual({ AGENTPROTO_APP_CALL_TOKEN: "absent", AGENTPROTO_CALLER_SESSION_ID: "absent", AGENTPROTO_APP_APPROVAL_ID: "absent", AGENTPROTO_OTHER: "inherited" })
+    const set = await run({ AGENTPROTO_CALLER_SESSION_ID: "from-host-for-this-call" })
+    expect(set).toMatchObject({ AGENTPROTO_CALLER_SESSION_ID: "host", AGENTPROTO_APP_CALL_TOKEN: "absent", AGENTPROTO_APP_APPROVAL_ID: "absent" })
   })
 })
