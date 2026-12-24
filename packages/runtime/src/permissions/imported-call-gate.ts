@@ -67,7 +67,9 @@ import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
 import { loadConfig } from "../config/config.js"
+import type { Grant } from "@agentproto/policy"
 import type { ProxyCallGuard } from "../mcp/proxy.js"
+import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
@@ -174,11 +176,46 @@ async function requireApproval(
   }
 }
 
+/** What the guard is asked: a call, and, for a step of a run, the session behind the run it is being judged for. */
+type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string }
+
+/**
+ * A call that comes from a step of a workflow run has no caller of its own. It is judged for each session behind the run as that
+ * session calling it: the explicit refusals of all of them first (the copy taken at launch and what they are refused now), then
+ * the rules and approvals once per session still there, and once for the sessions that are gone (an unidentified caller). The
+ * call itself goes out as it always did, with no session identity: only the judging is done for them.
+ */
+function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>, registry: Pick<SessionsRegistry, "get">): ProxyCallGuard {
+  return async call => {
+    const launchers = call.context?.callerSessionId === undefined ? currentRunLaunchers() : undefined
+    if (launchers === undefined || launchers.length === 0) return inner(call)
+    const tool = `${call.alias}/${call.toolName}`
+    for (const l of launchers) {
+      const own = registry.get(l.sessionId)?.toolDenyGrants
+      const refusal = toolDenyRefusal([...((l.denyGrants ?? []) as readonly Grant[]), ...(own ?? [])], tool, l.sessionId)
+      if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
+    }
+    const live = launchers.filter(l => registry.get(l.sessionId) !== undefined)
+    for (const l of live) {
+      const answer = await inner({ ...call, forLauncher: l.sessionId })
+      if (!answer.allow) return answer
+    }
+    // Sessions that are gone are judged once, as an unidentified caller, which is also how the call is made; when none is gone and
+    // every session was asked, the call is not asked again in the name of nobody.
+    return live.length === launchers.length ? { allow: true } : inner(call)
+  }
+}
+
 export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCallGuard {
-  return async ({ alias, toolName, args, context }) => {
-    const callerSessionId = context?.callerSessionId
-    const callerScope = (opts.scopes ?? callerScopes).resolve(callerSessionId, opts.registry)
+  return forRunLaunchers(importedCallGuard(opts), opts.registry)
+}
+
+function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
+  return async ({ alias, toolName, args, context, forLauncher }) => {
+    // The scope, and so the headers, are those of the call as it is made: a session it is only judged for adds no identity.
+    const callerScope = (opts.scopes ?? callerScopes).resolve(context?.callerSessionId, opts.registry)
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
+    const callerSessionId = context?.callerSessionId ?? forLauncher
     const caller = callerSessionId ? opts.registry.get(callerSessionId) : undefined
     const refusal = toolDenyRefusal(caller?.toolDenyGrants, `${alias}/${toolName}`, callerSessionId)
     const action = opts.actionGate?.decide({

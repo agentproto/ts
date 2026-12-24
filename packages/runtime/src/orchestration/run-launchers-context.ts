@@ -1,0 +1,33 @@
+/**
+ * The sessions behind a run, carried to the code a tool step calls.
+ *
+ * A tool step may call a tool that itself starts, retries, calls or spawns something (another run, an imported tool, an app tool, a
+ * session). That inner call has no caller of its own, so the gates that judge a caller read the sessions behind the run from here,
+ * and a run opened inside inherits the whole list. It is scoped to the step's call, never set on a shared execution context, and it
+ * never makes the launcher the ordinary caller of the daemon's internal server (that would change lineage and tool scope).
+ *
+ * While a step runs under it the request proof of whoever started the run is cut off: a step never passes for the operator, or for a
+ * proved session, because of a request that ended long ago.
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks"
+import type { RunLauncher } from "@agentproto/run"
+import { outsideProof, runWithProof } from "../operator-proof/context.js"
+
+const storage = new AsyncLocalStorage<readonly RunLauncher[]>()
+
+/** The sessions behind the run whose step this code runs under; undefined outside such a step. */
+export function currentRunLaunchers(): readonly RunLauncher[] | undefined {
+  return storage.getStore()
+}
+
+/** Run `fn` as a step of a run those sessions started. Nothing to carry: `fn` runs as it always did. */
+export function withRunLaunchers<T>(launchers: readonly RunLauncher[] | undefined, fn: () => T): T {
+  if (launchers === undefined || launchers.length === 0) return fn()
+  return storage.run(launchers, () => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, fn))
+}
+
+/** Run `fn` outside any run's context: for what is built once on a step's call and then outlives it (servers, timers, listeners). */
+export function outsideRunLaunchers<T>(fn: () => T): T {
+  return storage.exit(() => outsideProof(fn))
+}

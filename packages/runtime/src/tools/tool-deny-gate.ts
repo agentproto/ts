@@ -95,6 +95,77 @@ export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {
   return undefined
 }
 
+/** What the gate said: a refusal to hand back as the call's answer, or undefined when the call may run. */
+export type GateAnswer = ReturnType<typeof toolDeniedResult> | undefined
+
+/**
+ * The one decision a call of a built-in tool meets for a session: its explicit refusals, the action gate when one is given, then the
+ * written rules (asked and held when a rule says ask). Undefined means the call may run. The `/mcp` wrapper and a workflow's tool
+ * step use this same function, so a step is judged exactly as the session calling the tool itself would be.
+ */
+export function gateDaemonCall(input: {
+  name: string
+  input?: Record<string, unknown> | undefined
+  grants: readonly Grant[] | undefined
+  /** The session the rules look for; none means an unidentified caller. */
+  sessionId: string | undefined
+  /** The session the refusals were written for (differs from `sessionId` only when that session is gone). */
+  grantsSessionId?: string | undefined
+  actionGate?: ActionGate | undefined
+  readOnlyHint?: boolean | undefined
+}): GateAnswer | Promise<GateAnswer> {
+  const { name, grants, sessionId, actionGate, readOnlyHint } = input
+  const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId)
+  const action = actionGate?.decide({
+    site: "native",
+    tool: `agentproto/${name}`,
+    callerSessionId: sessionId,
+    grantRefusal: refusal?.reason,
+    readOnlyHint,
+  })
+  const own = (): GateAnswer => {
+    if (refusal) return toolDeniedResult(refusal)
+    if (action?.verdict === "deny") {
+      return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
+    }
+    return undefined
+  }
+  // The tools that ask for, wait on and answer approvals are never held by a rule (`call-gate/exempt.ts`).
+  const gate = installedCallGate()
+  // An explicit refusal (AIP-38 grant, action-gate `deny`) keeps exactly its own answer, before any rule is read: nothing lifts it.
+  if (gate === undefined || isAnswerTool(name) || refusal || action?.verdict === "deny") return own()
+  const args = input.input
+  const call: GateCall = {
+    site: "daemon", target: nativeTarget(name), payload: { tool: name, args: args ?? null },
+    // The host writes `auto` for its own tools: only a rule that names one changes it, and `"*": ask` does not.
+    declaredDefault: "auto",
+    // A created tool is always asked: the agent wrote it, the name does not tell what it does. A rule may only refuse it.
+    ...(name === "created_tool_call" ? { hardenOnly: true as const } : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(args !== undefined ? { input: args } : {}),
+  }
+  return gate.check(call).then(async (g): Promise<GateAnswer> => {
+    if (g.kind === "refuse") return refusalResult(g.refusal)
+    if (g.kind === "approved") {
+      try {
+        gate.consume(g.id, sessionId, call.payload)
+      } catch (err) {
+        return toolDeniedResult({ tool: `agentproto/${name}`, rule: "approvals.rules", reason: `the approval could not be used (${err instanceof Error ? err.message : String(err)})` })
+      }
+      return own()
+    }
+    if (g.kind === "pass") {
+      logPass(undefined, call.target, g)
+      if (action?.verdict !== "ask") return own()
+    }
+    if (g.kind === "ask") {
+      const held = await gate.hold(call, g)
+      if (!held.allow) return toolDeniedResult({ tool: `agentproto/${name}`, rule: g.open.facts.policyRuleId ?? "approvals.rules", reason: held.reason })
+    }
+    return own()
+  })
+}
+
 /**
  * Wrap every handler registered through `server.tool()` / `registerTool()` so
  * a denied call returns {@link toolDeniedResult} instead of running. Tools are
@@ -117,55 +188,11 @@ export function withToolDenyGate(
           const readOnlyHint = readOnlyHintOf(rest.slice(0, last))
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
-              const refusal = toolDenyRefusal(grants, name, callerSessionId)
-              const action = actionGate?.decide({
-                site: "native",
-                tool: `agentproto/${name}`,
-                callerSessionId,
-                grantRefusal: refusal?.reason,
-                readOnlyHint,
-              })
-              const own = (): unknown => {
-                if (refusal) return toolDeniedResult(refusal)
-                if (action?.verdict === "deny") {
-                  return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
-                }
-                return (handler as (...a: unknown[]) => unknown)(...args)
-              }
-              // The tools that ask for, wait on and answer approvals are never held by a rule (`call-gate/exempt.ts`).
-              const gate = installedCallGate()
-              // An explicit refusal (AIP-38 grant, action-gate `deny`) keeps exactly its own answer, before any rule is read: nothing lifts it.
-              if (gate === undefined || isAnswerTool(name) || refusal || action?.verdict === "deny") return own()
               const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
-              const call: GateCall = {
-                site: "daemon", target: nativeTarget(name), payload: { tool: name, args: input ?? null },
-                // The host writes `auto` for its own tools: only a rule that names one changes it, and `"*": ask` does not.
-                declaredDefault: "auto",
-                // A created tool is always asked: the agent wrote it, the name does not tell what it does. A rule may only refuse it.
-                ...(name === "created_tool_call" ? { hardenOnly: true as const } : {}),
-                ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
-                ...(input !== undefined ? { input } : {}),
-              }
-              return gate.check(call).then(async g => {
-                if (g.kind === "refuse") return refusalResult(g.refusal)
-                if (g.kind === "approved") {
-                  try {
-                    gate.consume(g.id, callerSessionId, call.payload)
-                  } catch (err) {
-                    return toolDeniedResult({ tool: `agentproto/${name}`, rule: "approvals.rules", reason: `the approval could not be used (${err instanceof Error ? err.message : String(err)})` })
-                  }
-                  return own()
-                }
-                if (g.kind === "pass") {
-                  logPass(undefined, call.target, g)
-                  if (action?.verdict !== "ask") return own()
-                }
-                if (g.kind === "ask") {
-                  const held = await gate.hold(call, g)
-                  if (!held.allow) return toolDeniedResult({ tool: `agentproto/${name}`, rule: g.open.facts.policyRuleId ?? "approvals.rules", reason: held.reason })
-                }
-                return own()
-              })
+              const answer = gateDaemonCall({ name, input, grants, sessionId: callerSessionId, actionGate, readOnlyHint })
+              const run = (): unknown => (handler as (...a: unknown[]) => unknown)(...args)
+              if (answer instanceof Promise) return answer.then(a => (a === undefined ? run() : a))
+              return answer === undefined ? run() : answer
             }
           }
           return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
