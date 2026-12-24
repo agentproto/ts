@@ -2,13 +2,15 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { ConversationStore } from "../conversations/conversations.js"
+import type { RuntimeEvents } from "../events.js"
 import type { CreateGatewayOptions } from "../index.js"
 
 export async function runBoot(
   workspace: string,
   opts: Pick<CreateGatewayOptions, "buildAgent" | "defaultBootAgent">,
-  conversations: import("./conversations/conversations.js").ConversationStore,
-  events: import("./events.js").RuntimeEvents,
+  conversations: ConversationStore,
+  events: RuntimeEvents,
 ): Promise<void> {
   const path = join(workspace, "BOOT.md")
   if (!existsSync(path)) return
