@@ -162,7 +162,7 @@ adapter/prompt template to spawn with — so an unbound contact under
 ## `POST /inbound` — native push ingress
 
 Bearer-gated exactly like the mutating `/sessions/*` routes (token from
-`<workspace>/.agentproto/runtime.json`):
+`~/.agentproto/daemons/<port>.json`, or from `<workspace>/.agentproto/runtime.json` for an older daemon):
 
 ```
 POST /inbound

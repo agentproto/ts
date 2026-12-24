@@ -82,3 +82,27 @@ test("with the pid of the process that was started, an entry of another pid is n
     t.done()
   }
 })
+
+test("print-daemon-token.mjs prints the registry token of a live daemon, falls back to an older daemon's runtime.json, and exits 1 without a token", async () => {
+  const { spawnSync } = await import("node:child_process")
+  const t = setup()
+  try {
+    const run = pid => spawnSync(process.execPath, [new URL("./print-daemon-token.mjs", import.meta.url).pathname, "--port", "18790", "--workspace-file", t.runtimeJsonPath, "--pid", String(pid)], {
+      env: { PATH: process.env.PATH, HOME: join(t.root, "home"), AGENTPROTO_HOME: join(t.root, "home", ".agentproto") },
+      encoding: "utf8",
+    })
+    t.write(t.runtimeJsonPath, { port: 18790, pid: process.pid })
+    assert.equal(run(process.pid).status, 1)
+    assert.equal(run(process.pid).stdout, "")
+    t.write(join(t.registryDir, "18790.json"), { port: 18790, pid: process.pid, token: "registry-token-invented" })
+    const found = run(process.pid)
+    assert.equal(found.status, 0)
+    assert.equal(found.stdout, "registry-token-invented")
+    assert.equal(run(process.pid + 1).status, 1) // an entry of another process is not this daemon's
+    rmSync(join(t.registryDir, "18790.json"))
+    t.write(t.runtimeJsonPath, { port: 18790, pid: process.pid, token: "older-daemon-invented" })
+    assert.equal(run(process.pid).stdout, "older-daemon-invented")
+  } finally {
+    t.done()
+  }
+})

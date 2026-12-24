@@ -195,11 +195,20 @@ jobs:
           DAEMON_PID=$!
           trap 'kill "$DAEMON_PID" 2>/dev/null || true' EXIT
 
+          # The daemon answers /health before it writes its files: wait for a token of this very process, read from the
+          # daemon's registry entry first and from the workspace runtime.json as the fallback of an older daemon.
+          TOKEN=""
           for _ in $(seq 1 60); do
-            [ -s .agentproto/runtime.json ] && curl --fail --silent http://127.0.0.1:18790/health >/dev/null && break
+            if curl --fail --silent http://127.0.0.1:18790/health >/dev/null; then
+              TOKEN=$(node .github/actions/agentproto-run/print-daemon-token.mjs --port 18790 --workspace-file "$GITHUB_WORKSPACE/.agentproto/runtime.json" --pid "$DAEMON_PID" || true)
+              [ -n "$TOKEN" ] && break
+            fi
             sleep 1
           done
-          TOKEN=$(jq -r .token .agentproto/runtime.json)
+          if [ -z "$TOKEN" ]; then
+            echo "::error::no bearer token found for the daemon on port 18790 (registry entry or workspace runtime.json)"
+            exit 1
+          fi
           BASE_REF=$(gh pr view "$PR_NUMBER" --json baseRefName --jq .baseRefName)
           PROMPT="Review pull request #$PR_NUMBER against origin/$BASE_REF. This is a read-only Claude Code cloud smoke test: inspect the full diff and relevant code, do not edit, commit, push, post a GitHub review, or call external services. End with a concise verdict and actionable findings."
           RESPONSE=$(jq -n --arg cwd "$GITHUB_WORKSPACE" --arg prompt "$PROMPT" '{cloud:"anthropic",cwd:$cwd,prompt:$prompt,label:"ci-claude-cloud-review",keepAlive:false}' \

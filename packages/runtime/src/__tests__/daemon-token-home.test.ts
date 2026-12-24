@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   daemonRegistryDir,
+  readRuntimeMeta,
+  sweepStaleRuntimeMetas,
   daemonRegistryHealth,
   readDaemonRegistry,
   sweepStaleDaemonRegistry,
@@ -11,7 +13,8 @@ import {
   writeRuntimeMeta,
   type RuntimeMeta,
 } from "../agentproto-dir.js"
-import { buildHealthBody } from "../http/routes/health.js"
+import { buildHealthBody, handleHealth } from "../http/routes/health.js"
+import type { IncomingMessage, ServerResponse } from "node:http"
 
 // The per-boot token is kept in the daemon's own home only: its registry entry, and the home's own runtime.json.
 // Every directory below is a temp one and every token an invented one.
@@ -172,6 +175,18 @@ describe("the per-boot token is kept in the daemon's own home only", () => {
     expect(JSON.parse(file).port).toBe(18790)
   })
 
+  it("answers /health with 200 when degraded: every client probes with the HTTP status, so a degraded daemon is never taken for a stopped one", async () => {
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, "daemons"), "not a directory")
+    await writeRuntimeMeta(workspace, meta())
+    let code = 0
+    let body = ""
+    const res = { writeHead: (c: number) => { code = c }, end: (b: string) => { body = b } } as unknown as ServerResponse
+    handleHealth({} as IncomingMessage, res, { workspace, registered: [] }, { startedAt: Date.now(), instanceId: "i-1" })
+    expect(code).toBe(200)
+    expect(JSON.parse(body).status).toBe("degraded")
+  })
+
   it("reports a healthy registry after a good write", async () => {
     await writeRuntimeMeta(workspace, meta())
     expect(daemonRegistryHealth()).toEqual({ daemonRegistry: { ok: true } })
@@ -234,5 +249,44 @@ describe("entries nobody can read", () => {
     expect(cleaned.sort()).toEqual([leftover, stale].sort())
     expect(console.warn).toHaveBeenCalledTimes(2)
     expect((await stat(recent)).isFile()).toBe(true)
+  })
+})
+
+describe("entries that parse but are not an entry, and entries that cannot be opened", () => {
+  it("treats `null`, a number and an array as unreadable: the sweep goes on, and removes them once settled", async () => {
+    await mkdir(daemonRegistryDir(), { recursive: true })
+    await writeRuntimeMeta(workspace, meta({ port: 18790 }))
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+    const odd = ["18801.json", "18802.json", "18803.json"].map(n => join(daemonRegistryDir(), n))
+    await writeFile(odd[0]!, "null")
+    await writeFile(odd[1]!, "3")
+    await writeFile(odd[2]!, "[]")
+    for (const p of odd) await utimes(p, longAgo, longAgo)
+    expect((await readDaemonRegistry()).map(e => e.meta.port)).toEqual([18790])
+    const cleaned = await sweepStaleDaemonRegistry(18790)
+    expect(cleaned.sort()).toEqual([...odd].sort())
+    expect((await readDaemonRegistry()).map(e => e.meta.port)).toEqual([18790])
+  })
+
+  it("treats a workspace runtime.json that is not an object as absent", async () => {
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), "null")
+    expect(await readRuntimeMeta(workspace)).toBeNull()
+    await expect(sweepStaleRuntimeMetas([workspace], join(sandbox, "elsewhere"))).resolves.toEqual([])
+  })
+
+  it.skipIf(!posix || process.getuid?.() === 0)("reports an entry it may not read and never removes it", async () => {
+    await mkdir(daemonRegistryDir(), { recursive: true })
+    const closed = join(daemonRegistryDir(), "18804.json")
+    await writeFile(closed, JSON.stringify(meta({ port: 18804, pid: 4_000_003 })))
+    await utimes(closed, new Date(Date.now() - 10 * 60_000), new Date(Date.now() - 10 * 60_000))
+    await chmod(closed, 0o000)
+    try {
+      expect(await sweepStaleDaemonRegistry(18790)).toEqual([])
+      expect((await stat(closed)).isFile()).toBe(true)
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("permission denied"))
+    } finally {
+      await chmod(closed, 0o600)
+    }
   })
 })

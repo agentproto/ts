@@ -32,7 +32,9 @@ agentproto serve --workspace ~/code/my-project --port 18790
 ```
 
 On boot the daemon writes `<workspace>/.agentproto/runtime.json` (mode 0600)
-with the live port and a per-boot bearer token.  **You do not need to pass a
+with the live port, and its registry entry `~/.agentproto/daemons/<port>.json`
+with the same fields plus a per-boot bearer token (the per-boot token is kept in
+the daemon's own home only; an older daemon also wrote it to `runtime.json`).  **You do not need to pass a
 token for MCP tool calls from localhost** — the origin allowlist covers
 `127.0.0.1:*` and `localhost:*` by default.  The bearer token is only required
 for mutating HTTP routes (`POST /sessions/*`, `DELETE /sessions/*`, WS PTY

@@ -42,8 +42,9 @@ ignore the flag.
 
 ## Discovery
 
-Discovers the daemon via `<workspace>/.agentproto/runtime.json` (same as
-[`sessions.md`](./sessions.md)). The token there is sent as Bearer on the
+Discovers the daemon the same way as [`sessions.md`](./sessions.md): the
+registry entry `~/.agentproto/daemons/<port>.json` (or an older daemon's
+`<workspace>/.agentproto/runtime.json`). The token there is sent as Bearer on the
 mutating `approve`/`deny`/`answer` routes; `ls` is read-only. Override with
 `AGENTPROTO_DAEMON_URL` / `AGENTPROTO_DAEMON_TOKEN`.
 

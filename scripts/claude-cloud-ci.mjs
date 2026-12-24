@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
+import { pickDaemonToken, registryDirFor } from '../.github/actions/agentproto-run/daemon-token.mjs'
 
 const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], {
   encoding: 'utf8',
@@ -56,15 +57,20 @@ function unwrapFence(text) {
   return (match?.[1] ?? trimmed).trim() + '\n'
 }
 
-async function waitForDaemon() {
+// The daemon answers /health before it writes its files: wait for a token of this very process, from the daemon's own
+// registry entry first and from the workspace runtime.json as the fallback of an older daemon.
+async function waitForDaemon(daemonPid) {
   for (let attempt = 0; attempt < 90; attempt++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`)
-      if (response.ok && existsSync(runtimeFile)) return
+      if (response.ok) {
+        const token = await pickDaemonToken({ port, registryDir: registryDirFor(process.env), runtimeJsonPath: runtimeFile, expectedPid: daemonPid })
+        if (token) return token
+      }
     } catch {}
     await delay(1_000)
   }
-  throw new Error(`agentproto daemon did not become healthy; see ${logFile}`)
+  throw new Error(`agentproto daemon did not become healthy with a bearer token; see ${logFile}`)
 }
 
 // A clean runner has no ~/.claude.json, so `claude --cloud` (driven under a
@@ -192,8 +198,7 @@ async function main() {
   })
 
   try {
-    await waitForDaemon()
-    const runtime = JSON.parse(readFileSync(runtimeFile, 'utf8'))
+    const runtime = { token: await waitForDaemon(daemon.pid) }
     const response = await fetch(`http://127.0.0.1:${port}/sessions/agent`, {
       method: 'POST',
       headers: {

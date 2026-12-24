@@ -179,15 +179,16 @@ export async function readDaemonRegistry(): Promise<
 type RegistryEntry = { meta: Partial<RuntimeMeta> & Record<string, unknown>; path: string; mtime: Date }
 
 /** The entries of the registry, newest first, and the paths it holds that could not be read as one (empty, malformed). */
-async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreadable: Array<{ path: string; mtime: Date | undefined }>; leftovers: string[] }> {
+async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreadable: Array<{ path: string; mtime: Date | undefined }>; denied: string[]; leftovers: string[] }> {
   let names: string[]
   try {
     names = await readdir(daemonRegistryDir())
   } catch {
-    return { entries: [], unreadable: [], leftovers: [] } // registry dir doesn't exist yet — no daemons published.
+    return { entries: [], unreadable: [], denied: [], leftovers: [] } // registry dir doesn't exist yet — no daemons published.
   }
   const entries: RegistryEntry[] = []
   const unreadable: Array<{ path: string; mtime: Date | undefined }> = []
+  const denied: string[] = []
   const leftovers: string[] = []
   for (const name of names) {
     const path = join(daemonRegistryDir(), name)
@@ -200,13 +201,19 @@ async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreada
     try {
       const raw = await readFile(path, "utf8")
       if (mtime === undefined) throw new Error("gone")
-      entries.push({ meta: JSON.parse(raw) as Record<string, unknown>, path, mtime })
-    } catch {
-      unreadable.push({ path, mtime })
+      const parsed: unknown = JSON.parse(raw)
+      // Valid JSON that is not an object (`null`, `3`, `[]`) is no entry either.
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an entry")
+      entries.push({ meta: parsed as Record<string, unknown>, path, mtime })
+    } catch (err) {
+      // A file this process may not read is not a damaged one: it is reported by the sweep and never removed.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "EACCES" || code === "EPERM") denied.push(path)
+      else unreadable.push({ path, mtime })
     }
   }
   // Newest daemon first — discovery prefers the most recently booted.
-  return { entries: entries.sort((a, b) => b.mtime.getTime() - a.mtime.getTime()), unreadable, leftovers }
+  return { entries: entries.sort((a, b) => b.mtime.getTime() - a.mtime.getTime()), unreadable, denied, leftovers }
 }
 
 /** A file a writer could still be finishing is left alone for this long. */
@@ -221,7 +228,7 @@ const REGISTRY_SETTLE_MS = 60_000
 export async function sweepStaleDaemonRegistry(currentPort: number): Promise<string[]> {
   const cleaned: string[] = []
   const dir = daemonRegistryDir()
-  const { entries, unreadable, leftovers } = await scanDaemonRegistry()
+  const { entries, unreadable, denied, leftovers } = await scanDaemonRegistry()
   if (entries.length + unreadable.length + leftovers.length > 0) await chmod(dir, 0o700).catch(() => undefined)
   for (const entry of entries) {
     // An entry written by an older daemon may have been created with looser permissions.
@@ -237,6 +244,7 @@ export async function sweepStaleDaemonRegistry(currentPort: number): Promise<str
       }
     }
   }
+  for (const path of denied) console.warn(`[runtime] cannot read an entry of the daemon registry (permission denied), left in place: ${path.split(/[\\/]/).pop()}`)
   // An entry nobody can read is reported, and removed once no writer can still be finishing it.
   const now = Date.now()
   for (const { path, mtime } of [...unreadable, ...leftovers.map(path => ({ path, mtime: undefined }))]) {
@@ -306,8 +314,9 @@ export async function readRuntimeMeta(workspace: string): Promise<{
   const path = join(workspace, ".agentproto", "runtime.json")
   try {
     const [raw, st] = await Promise.all([readFile(path, "utf8"), stat(path)])
-    const meta = JSON.parse(raw) as Record<string, unknown>
-    return { meta, mtime: st.mtime }
+    const meta: unknown = JSON.parse(raw)
+    if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return null
+    return { meta: meta as Record<string, unknown>, mtime: st.mtime }
   } catch {
     return null
   }

@@ -31,7 +31,7 @@ console.log("gateway up at", gateway.url)
 await gateway.stop()
 ```
 
-A per-boot bearer token is generated automatically and written into `<workspace>/.agentproto/runtime.json` (mode `0600`). Override with `createGateway({ token })` if you have your own.
+A per-boot bearer token is generated automatically and written into the daemon's registry entry `~/.agentproto/daemons/<port>.json` (mode `0600`; the per-boot token is kept in the daemon's own home only, and the workspace `runtime.json` carries no token). Override with `createGateway({ token })` if you have your own.
 
 ## What the gateway exposes
 
