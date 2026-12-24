@@ -389,3 +389,22 @@ describe("Approvals MCP: a request of an app served on its own address", () => {
     } finally { restore() }
   })
 })
+
+describe("Approvals MCP: a decide ticket used for a request of an app served on its own address", () => {
+  it("refuses a caller that does not reach the app: for a page the request stays pending", async () => {
+    const APP = "@acme/rules-desk"
+    const restore = installIsolation(isolationInputOf(
+      { getApp: () => ({}), getRun: () => undefined, listApps: () => [{ appId: APP, dir: "/apps/rules" }] },
+      { setting: readIsolationSetting({ isolated: [APP] }) },
+    ))
+    try {
+      client = await connectClient()
+      const rec = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, appId: APP } as never, { kind: "agent", sessionId: "s1" } as never)
+      const { ticket } = engine.mintCardTicket(rec.id)
+      const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as never
+      const refused = parse(await runWithReach(page, () => client.callTool({ name: "approval_card_decide", arguments: { approvalId: rec.id, decision: "approve", ticket } })))
+      expect(JSON.stringify(refused)).toContain("app_isolated")
+      expect(engine.get(rec.id)?.status).toBe("pending")
+    } finally { restore() }
+  })
+})

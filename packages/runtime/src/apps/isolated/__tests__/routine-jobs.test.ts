@@ -261,6 +261,17 @@ describe("what is announced about such a job, and the window before the registra
       expect(JSON.stringify(events.filter(e => e.jobId === plain.id))).toMatch(/SECRET-OF-APP/)
     } finally { scheduler.shutdown() }
   })
+  it("after the first pass, a system job that is no longer labelled as a routine and has no app link is held back from a page; an operator job is not", async () => {
+    const { scheduler, inner } = await rig()
+    try {
+      const lost = await inner.create({ label: "renamed-by-hand", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      await inner.run(lost.id); await inner.run(plain.id)
+      const read = (id: string) => JSON.stringify([scheduler.get(id), scheduler.runs({ jobId: id })])
+      expect(JSON.stringify(runWithReach(page, () => read(lost.id)))).not.toMatch(/SECRET-OF-APP/)
+      expect(JSON.stringify(runWithReach(page, () => read(plain.id)))).toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
   it("with no app isolated, the window holds nothing back", async () => {
     const { scheduler, inner } = await rig([], false)
     try {

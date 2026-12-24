@@ -31,14 +31,18 @@ export interface OutputDeps {
 
 /**
  * Whose output a job's records hold: `{ apps }` (every app it may belong to) for a job made for an app's routine, `"unknown"` for a job that may be one but whose
- * app is not known yet (the history is read back from disk before the registrar's first pass), `undefined` for any other job.
+ * app is not known yet (the history is read back from disk before the registrar's first pass), `undefined` for any other job. A job the system made whose label is no longer `routine:` has lost its link to an app: its owner is `"unknown"`.
  * `job` is undefined for a run whose job is gone.
  */
 export function outputOwner(jobId: string, job: CronJob | undefined, deps: OutputDeps): { apps: string[] } | "unknown" | undefined {
   const apps = deps.appsOfJob(jobId).filter(isIsolatedApp)
   if (apps.length > 0) return { apps }
-  if (deps.settled() || !anyIsolated()) return undefined
-  return job === undefined || (job.createdBy?.kind === "system" && job.label?.startsWith("routine:")) ? "unknown" : undefined
+  if (!anyIsolated()) return undefined
+  if (job === undefined) return deps.settled() ? undefined : "unknown"
+  if (job.createdBy?.kind !== "system") return undefined
+  // A job the registrar made keeps `createdBy`, but not the link to its app once it is renamed: it no longer reads `routine:`, so its owner is not known.
+  if (!job.label?.startsWith("routine:")) return "unknown"
+  return deps.settled() ? undefined : "unknown"
 }
 
 const KEPT = "output kept with the app"
