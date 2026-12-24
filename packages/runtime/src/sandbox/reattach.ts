@@ -320,6 +320,8 @@ export async function runSandboxReattachPass(opts: {
               target: deliveryTarget,
               outDir: sessionTranscriptDir(desc.id),
               snapshotUncommitted: checkpointConfig.onTeardown,
+              refPrefix: checkpointConfig.refPrefix,
+              checkpointPush: checkpointConfig.push,
               // PR provenance: without it a re-attached session's teardown
               // delivery skipped the `Agentproto-Session:` stamp entirely.
               sessionId: desc.id,
