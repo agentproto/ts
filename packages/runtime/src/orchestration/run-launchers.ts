@@ -8,7 +8,7 @@
  */
 
 import { currentRunLaunchers } from "./run-launchers-context.js"
-import type { RunLauncher } from "@agentproto/run"
+import type { RunLauncher, WorkflowRun } from "@agentproto/run"
 import { sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { inheritedRefusalsOf } from "../sessions/inherited-refusals.js"
@@ -35,11 +35,12 @@ export function callerFields(
   prior: readonly RunLauncher[] | undefined,
   priorCaller: string | undefined,
   newCaller: string | undefined,
-): { callerSessionId?: string; launchers?: RunLauncher[] } {
+  callerApp?: WorkflowRun["callerApp"],
+): { callerSessionId?: string; launchers?: RunLauncher[]; callerApp?: WorkflowRun["callerApp"] } {
   const list = [...(prior ?? (priorCaller !== undefined ? [launcherOf(registry, priorCaller)] : []))]
   // A run opened from inside a step of another run acts for every session behind that run too.
   for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}), ...(l.inheritedDenyGrants !== undefined ? { inheritedDenyGrants: l.inheritedDenyGrants } : {}) })
   if (newCaller !== undefined && !list.some(l => l.sessionId === newCaller)) list.push(launcherOf(registry, newCaller))
   const caller = newCaller ?? priorCaller
-  return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}) }
+  return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}), ...(callerApp !== undefined ? { callerApp } : {}) }
 }

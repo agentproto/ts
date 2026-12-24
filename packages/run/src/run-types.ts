@@ -70,6 +70,13 @@ export interface RunLauncher {
   inheritedDenyGrants?: readonly object[]
 }
 
+/** The app that called the run through `app_call`, as the daemon knew it when the run started. */
+export interface RunCallerApp {
+  appId: string
+  /** The daemon proved the app (by its call token, or because the calling workflow belongs to it); `false` when the app was only declared. */
+  proved: boolean
+}
+
 export interface WorkflowRun {
   runId: string
   workflowId: string
@@ -114,6 +121,8 @@ export interface WorkflowRun {
   callerSessionId?: string
   /** Every distinct session that started or restarted the run, first to last. Each tool step is judged for each of them. */
   launchers?: RunLauncher[]
+  /** The app that called this run through `app_call`. Absent for a run no app called (and for a record written before the field existed). Never holds a token. */
+  callerApp?: RunCallerApp
   /** AIP-58 §4 Run workspace - `<runsRoot>/<runId>/`, this run's own
    *  allocation (never shared with another run). Steps see the `scratch/`
    *  subdirectory as `$run.workspace` / `{{run.workspace}}`; every

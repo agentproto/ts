@@ -17,7 +17,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `permissions_list` (optionally with `sessionId`); an empty list means nothing is waiting.",
-    "Read the request: `resolvedToolName` (the tool's own name, when the harness established it), `toolName` (the title shown to a person, such as `Write new.txt`: not an identity), `rawInput`, `options`, `question`. Decide with the operator when the effect is not obvious.",
+    "Read the request: `resolvedToolName` (the tool's own name, when the harness established it), `declaredToolName` (the name an OpenCode request declares: declared, not proved, never a basis for an approval), `toolName` (the title shown to a person, such as `Write new.txt`: not an identity), `rawInput`, `options`, `question`. Decide with the operator when the effect is not obvious.",
     "Call `permissions_respond` with the request `id` and `decision`, or `answers` for a question.",
     "Use `permissions_explain` to understand a refusal elsewhere; it never changes anything.",
   ],

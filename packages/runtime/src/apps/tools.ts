@@ -50,7 +50,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { appCallVia } from "./app-call-caller.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
@@ -502,11 +502,11 @@ function textResult(body: unknown): { content: { type: "text"; text: string }[] 
   return { content: [{ type: "text", text: JSON.stringify(body) }] }
 }
 
-function errorResult(text: string): {
+function errorResult(text: string, errorCode?: string): {
   content: { type: "text"; text: string }[]
   isError: true
 } {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text }) }], isError: true }
+  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
 }
 
 function notEnabled(tool: string): ReturnType<typeof errorResult> {
@@ -1155,31 +1155,22 @@ export async function performBuiltinPanelToolCall(
  * its `requires.apps` entries both declares AND allowlists, on a provider
  * app that exposes that workflow.
  *
- * TRUST MODEL: the daemon is local-trust. `callerAppId` is a DECLARATION
- * check — it answers "may this consumer call that provider's workflow", not
- * "is this caller really who it says it is". Any local process that can
- * reach the daemon can name any installed callerAppId; there is no
- * isolation between apps and no authentication of the caller. The check
- * exists to enforce declared dependencies (an app can't call providers it
- * never declared, or workflows its dependency didn't allowlist), not to
- * sandbox untrusted code.
+ * WHO CALLS: the app of a valid call token (the header `x-agentproto-app-call` on `/mcp`), or the app that owns the calling workflow's
+ * file, is the calling app, proved; a `callerAppId` that names another is refused, a token that is not valid is refused. With neither,
+ * `callerAppId` is a declaration: accepted under `tools.appCallDeclared` = `report` (counted, written once per pair), refused under
+ * `on`. The session behind a token stays behind the run the call starts (`app-call-caller.ts`). The check below enforces declared
+ * dependencies (an app cannot call providers it never declared, or workflows its dependency did not allowlist).
  *
  * Check order (each failure gets a distinct `errorCode`):
  *   1. caller app installed            → `caller-not-installed`
  *   2. caller declares a dependency on `appId` (requires.apps) → `not-declared`
- *   3. workflow ∈ the caller's declared `workflows` for that dependency
- *                                      → `workflow-not-allowed`
+ *   3. workflow ∈ the caller's declared `workflows` for that dependency → `workflow-not-allowed`
  *   4. provider app installed           → `provider-not-installed`
- *   4b. provider's data/state roots are the ones the host knows
- *                                      → `data-unavailable` (AIP-53 markers)
+ *   4b. provider's data/state roots are the ones the host knows → `data-unavailable` (AIP-53 markers)
  *   5. workflow ∈ provider `exposes.workflows` → `workflow-not-exposed`
- *   6. provider's installed version satisfies the declared `version` range,
- *      when both are present         → `version-mismatch`
- *   7. dispatch through the SAME `workflowRunner` path `workflow_run_file`
- *      uses for a bundled WORKFLOW.md (`startFromFile` + bounded status
- *      poll) and await the result:
- *      run ended failed/cancelled      → `workflow-failed`
- *      bounded wait elapsed            → `timeout`
+ *   6. provider's installed version satisfies the declared `version` range, when both are present → `version-mismatch`
+ *   7. dispatch through the SAME `workflowRunner` path `workflow_run_file` uses for a bundled WORKFLOW.md (`startFromFile` + bounded
+ *      status poll) and await the result: failed/cancelled → `workflow-failed`; bounded wait elapsed → `timeout`
  */
 export type AppCallErrorCode =
   | "caller-not-installed"
@@ -1192,6 +1183,9 @@ export type AppCallErrorCode =
   | "workflow-failed"
   | "timeout"
   | "not-enabled"
+  | "token-invalid"
+  | "caller-mismatch"
+  | "caller-missing" | "declaration-refused" | "session-refused"
 
 export type AppCallResult =
   | { readonly ok: true; readonly output: unknown; readonly runId: string; readonly durationMs: number }
@@ -1202,6 +1196,8 @@ export interface PerformAppCallDeps {
    *  uses for a bundled WORKFLOW.md. Omitted → `app_call` reports
    *  `not-enabled` (mirrors `app_run`'s adapter-resolver posture). */
   workflowRunner?: WorkflowRunner
+  /** The calling app as the daemon resolved it (`resolveAppCaller`). Absent: `input.callerAppId` is taken as it is. */
+  caller?: { appId: string; proved: boolean }
 }
 
 /** Default bounded wait for a dispatched workflow run to reach a terminal
@@ -1220,9 +1216,10 @@ function appCallLog(input: { callerAppId: string; appId: string; workflow: strin
 
 export async function performAppCall(
   appRegistry: AppRegistry,
-  input: { callerAppId: string; appId: string; workflow: string; input?: unknown; timeoutMs?: number },
+  raw: { callerAppId?: string; appId: string; workflow: string; input?: unknown; timeoutMs?: number },
   deps: PerformAppCallDeps,
 ): Promise<AppCallResult> {
+  const input = { ...raw, callerAppId: deps.caller?.appId ?? raw.callerAppId ?? "" }
   // 1. The caller must be an installed app.
   const caller = appRegistry.getApp(input.callerAppId)
   if (!caller) {
@@ -1326,7 +1323,7 @@ export async function performAppCall(
   }
   let run: Awaited<ReturnType<typeof runner.startFromFile>>
   try {
-    run = await runner.startFromFile({ path: ref.path, input: input.input, appId: provider.appId })
+    run = await runner.startFromFile({ path: ref.path, input: input.input, appId: provider.appId, ...(deps.caller ? { callerApp: { appId: deps.caller.appId, proved: deps.caller.proved } } : {}) })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     appCallLog(input, Date.now() - startedAt, false)
@@ -1552,6 +1549,8 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
+  /** The app call token header of the `/mcp` request, as sent: read by `app_call` only. */
+  appCallToken?: string
   denyTools?: ReadonlySet<string>; callerDenyGrantsNow?: () => Promise<CallerRefusals>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals, as the server was built; `callerDenyGrantsNow` is read at each call instead (own, and inherited when the setting is `on`)
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
@@ -4126,21 +4125,19 @@ export function registerAppTools(
 
   server.tool(
     "app_call",
-    "Call a workflow an installed provider app exposes, on behalf of an installed consumer app — " +
-      "the app→app call mechanism. The caller must declare the provider in `requires.apps`, and the " +
-      "dependency entry's `workflows` allowlist must name the workflow; the provider must list it in " +
-      "`exposes.workflows`, and its installed version must satisfy the dependency's `version` range " +
-      "when both are set. The workflow then runs through the same runner path as `workflow_run_file` " +
-      "and the call awaits its result under a bounded timeout. " +
-      "TRUST MODEL: the daemon is local-trust — `callerAppId` is a declaration check, NOT a security " +
-      "boundary; any local process can name any installed caller, and apps are not isolated from " +
-      "each other. The AIP-53 availability guard applies to the provider: its data and state roots " +
-      "must carry the markers the host knows, or the call is refused (`data-unavailable`) and " +
-      "nothing is created. Errors carry a distinct errorCode (caller-not-installed / not-declared / " +
-      "workflow-not-allowed / provider-not-installed / data-unavailable / workflow-not-exposed / " +
-      "version-mismatch / workflow-failed / timeout).",
+    "Call a workflow an installed provider app exposes, on behalf of an installed consumer app (app→app). The caller must declare the " +
+      "provider in `requires.apps`, the dependency entry's `workflows` allowlist must name the workflow, the provider must list it in " +
+      "`exposes.workflows`, and its installed version must satisfy the dependency's `version` range when both are set. The workflow runs " +
+      "through the same runner path as `workflow_run_file`; the call awaits its result under a bounded timeout. The calling app is " +
+      "PROVED by the call token the daemon gave the app's tool (header `x-agentproto-app-call`, valid for that call only) or by the " +
+      "workflow the call comes from; a `callerAppId` that names another app, or a token that is not valid, is refused. Without either, " +
+      "`callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session " +
+      "behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to " +
+      "the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / " +
+      "provider-not-installed / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
+      "caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     {
-      callerAppId: z.string().describe("The installed consumer app making the call."),
+      callerAppId: z.string().optional().describe("The installed consumer app making the call. Optional with a valid call token (header x-agentproto-app-call), which names the app itself; a different value is refused."),
       appId: z.string().describe("The provider app id — must be in the caller's requires.apps."),
       workflow: z
         .string()
@@ -4159,10 +4156,10 @@ export function registerAppTools(
         ),
     },
     async input => {
-      const result = await performAppCall(appRegistry, input, {
-        ...(workflowRunner ? { workflowRunner } : {}),
-      })
-      if (!result.ok) return errorResult(result.error)
+      const via = await appCallVia({ token: opts.appCallToken, declaredApp: input.callerAppId, targetApp: input.appId, sessions: opts.registry, args: input })
+      if (!via.ok) return errorResult(via.error, via.errorCode)
+      const result = await via.within(() => performAppCall(appRegistry, input, { ...(workflowRunner ? { workflowRunner } : {}), caller: via.caller }))
+      if (!result.ok) return errorResult(result.error, result.errorCode)
       return textResult({ ok: true, output: result.output, runId: result.runId, durationMs: result.durationMs })
     },
   )

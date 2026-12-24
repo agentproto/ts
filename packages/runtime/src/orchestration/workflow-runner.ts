@@ -160,7 +160,7 @@ export interface WorkflowRunner {
     /** Session to notify (inbox item) on success / failure / approval. */
     callerSessionId?: string
     /** Supervising session step sessions nest under - see `start`'s doc. */
-    supervisorSessionId?: string
+    supervisorSessionId?: string; callerApp?: WorkflowRun["callerApp"] // callerApp: the app that called this run (`app_call`), as the daemon resolved it
     /**
      * Cap how many runs of `group` execute at once in this runner. A run
      * over the cap is still created (its `runId` is returned at once) with
@@ -2147,7 +2147,7 @@ export function createWorkflowRunner(opts: {
    * from a worktree copy of an app doesn't silently execute the installed
    * copy's scripts).
    */
-  compileWorkflow?: (handle: WorkflowHandle, workflowMdPath: string, launchers?: WorkflowRun["launchers"]) => RuntimeWorkflow | Promise<RuntimeWorkflow>
+  compileWorkflow?: (handle: WorkflowHandle, workflowMdPath: string, launchers?: WorkflowRun["launchers"], callerApp?: WorkflowRun["callerApp"]) => RuntimeWorkflow | Promise<RuntimeWorkflow>
   /**
    * Installed-app registry — enables the app state ledger bridge: when a
    * run's workflow id is owned by exactly one installed app (or `appId` is
@@ -2991,7 +2991,7 @@ export function createWorkflowRunner(opts: {
         return run
       }
 
-      const workflow = await compileWorkflow(handle, args.path, callerFields(registry, undefined, undefined, args.callerSessionId).launchers)
+      const workflow = await compileWorkflow(handle, args.path, callerFields(registry, undefined, undefined, args.callerSessionId).launchers, args.callerApp)
       // Visible rows leave out untaken-until-proven branch-arm steps (F31);
       // the defs keep them for sessionId resolution.
       const fileStages = runtimeWorkflowToStages(workflow)
@@ -3040,7 +3040,7 @@ export function createWorkflowRunner(opts: {
         ...(workflow.resumeOnRestart === true ? { resumeOnRestart: true } : {}),
         ...(args.input !== undefined ? { input: args.input } : {}),
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
-        ...callerFields(registry, undefined, undefined, args.callerSessionId),
+        ...callerFields(registry, undefined, undefined, args.callerSessionId, args.callerApp),
         ...(args.concurrency !== undefined
           ? { concurrency: { group: args.concurrency.group, limit: Math.max(1, Math.floor(args.concurrency.limit)) } }
           : {}),
@@ -3430,7 +3430,7 @@ export function createWorkflowRunner(opts: {
         // documented refusal (`not_retryable`), not an unhandled rejection.
         try {
           const handle = await loadWorkflowHandle(orig.path)
-          runtimeWorkflow = await compileWorkflow(handle, orig.path, callerFields(registry, orig.launchers, orig.callerSessionId, retryInput?.callerSessionId).launchers)
+          runtimeWorkflow = await compileWorkflow(handle, orig.path, callerFields(registry, orig.launchers, orig.callerSessionId, retryInput?.callerSessionId).launchers, orig.callerApp)
         } catch (err) {
           return {
             ok: false,
@@ -3511,7 +3511,7 @@ export function createWorkflowRunner(opts: {
         ...(orig.appId !== undefined ? { appId: orig.appId } : {}),
         ...(orig.appRunId !== undefined ? { appRunId: orig.appRunId } : {}),
         ...(orig.item !== undefined ? { item: orig.item } : {}),
-        ...callerFields(registry, orig.launchers, orig.callerSessionId, retryInput?.callerSessionId),
+        ...callerFields(registry, orig.launchers, orig.callerSessionId, retryInput?.callerSessionId, orig.callerApp),
         ...(orig.concurrency !== undefined ? { concurrency: orig.concurrency } : {}),
       }
       const abort = new AbortController()

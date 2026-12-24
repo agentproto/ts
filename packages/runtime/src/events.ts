@@ -156,6 +156,8 @@ export interface PermissionRequestedEvent {
   toolName?: string
   /** The tool's own name, when the harness established it. */
   resolvedToolName?: string
+  /** Declared by the request, not proved: never a basis for an approval. */
+  declaredToolName?: string
 }
 
 export interface PermissionResolvedEvent {

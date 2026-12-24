@@ -21,7 +21,7 @@
  */
 
 import type { RunLauncher } from "@agentproto/run"
-import { withRunLaunchers, type ContextLauncher } from "../orchestration/run-launchers-context.js"
+import { withRunApp, withRunLaunchers, type ContextLauncher } from "../orchestration/run-launchers-context.js"
 import { normalizeToolId, type DriverHandle, type ExecuteFn } from "@agentproto/driver"
 import type { ToolHandle } from "@agentproto/tool"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -110,6 +110,8 @@ export function createDaemonToolRegistry(
   launchers?: readonly RunLauncher[],
   /** Brings the refusals of each session up to date; read each time a gate asks, so a refusal added while the step waits is seen. */
   refresh?: (launchers: readonly RunLauncher[]) => ContextLauncher[],
+  /** The installed app that owns this workflow file, worked out by the daemon: the app a step's `app_call` comes from. */
+  runApp?: string,
 ): CompileWorkflowOptions {
   const toolIds = new Set<string>()
   collectToolIds(handle.steps, toolIds)
@@ -126,7 +128,7 @@ export function createDaemonToolRegistry(
       const args = (input ?? {}) as Record<string, unknown>
       const refusal = await refuse?.(id, args)
       if (refusal !== undefined) throw new Error(refusal)
-      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => dispatchTool(id, args)))
+      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => withRunApp(runApp, () => dispatchTool(id, args))))
     }
   }
 

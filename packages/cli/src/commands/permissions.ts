@@ -119,6 +119,8 @@ interface PermissionEntry {
   toolCallId: string
   toolName?: string
   resolvedToolName?: string
+  /** Declared by the request (OpenCode), not proved: shown, never matched by an approval. */
+  declaredToolName?: string
   text: string
   options: Array<{ optionId: string; name?: string; kind?: string }>
   requestedAt: string

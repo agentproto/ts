@@ -37,33 +37,46 @@ function ancestors(cwd: string): string[] {
   }
 }
 
+/** The global config files of the CLI (`<XDG config>/opencode/...`). */
+export function globalConfigFiles(
+  decl: NonNullable<AgentCliSmallModel["userConfig"]>,
+  env: Record<string, string | undefined>,
+): string[] {
+  const home = env.HOME || homedir()
+  const xdgConfig = env.XDG_CONFIG_HOME || join(home, ".config")
+  return (decl.globalFiles ?? []).map(f => join(xdgConfig, f))
+}
+
 /**
- * Config files the CLI may read `key` from. A superset of what it actually
+ * Config files the CLI may read `key` from, in the order OpenCode layers them, the one that wins last. A superset of what it actually
  * loads (project files are looked up to `/`, not just to the git root): a
  * false hit only means we leave the CLI's own default alone, which is the
  * behaviour before this pin existed.
  */
-function userConfigFiles(
+export function userConfigFiles(
   decl: NonNullable<AgentCliSmallModel["userConfig"]>,
   cwd: string,
   env: Record<string, string | undefined>,
 ): string[] {
   const home = env.HOME || homedir()
   const files: string[] = []
-  const xdgConfig = env.XDG_CONFIG_HOME || join(home, ".config")
-  for (const f of decl.globalFiles ?? []) files.push(join(xdgConfig, f))
+  // Lowest precedence first, as measured on OpenCode 2.6.7 (a deny in one place against an allow in another, each way round): the global config files,
+  // `OPENCODE_CONFIG_DIR/opencode.json(c)` (json before jsonc), `OPENCODE_CONFIG`, then every project `opencode.json(c)` from the farthest directory down
+  // to `cwd`, then every `.opencode/opencode.json(c)` in the same order. `$HOME` that is an ancestor of `cwd` keeps its place as an ancestor; one that is
+  // not is read first of the project files (a superset: OpenCode did not read it). `<dir>/.opencode/opencode.json` under `OPENCODE_CONFIG_DIR` is
+  // not read by OpenCode; it stays in the list (a superset).
+  files.push(...globalConfigFiles(decl, env))
+  for (const name of decl.dirEnv ?? []) {
+    if (env[name]) for (const f of [...(decl.projectFiles ?? []), ...(decl.dirFiles ?? [])]) files.push(join(env[name]!, f))
+  }
   for (const name of decl.fileEnv ?? []) {
     if (env[name]) files.push(env[name]!)
   }
-  for (const name of decl.dirEnv ?? []) {
-    if (env[name]) for (const f of decl.dirFiles ?? []) files.push(join(env[name]!, f))
-  }
-  const dirs = [...ancestors(cwd), home]
+  const chain = ancestors(cwd).reverse()
+  const dirs = chain.includes(resolve(home)) ? chain : [home, ...chain]
   const projectDisabled = !!(decl.projectDisableEnv && env[decl.projectDisableEnv])
-  for (const dir of dirs) {
-    if (!projectDisabled) for (const f of decl.projectFiles ?? []) files.push(join(dir, f))
-    for (const f of decl.dirFiles ?? []) files.push(join(dir, f))
-  }
+  if (!projectDisabled) for (const dir of dirs) for (const f of decl.projectFiles ?? []) files.push(join(dir, f))
+  for (const dir of dirs) for (const f of decl.dirFiles ?? []) files.push(join(dir, f))
   return files
 }
 

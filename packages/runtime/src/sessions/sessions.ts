@@ -65,7 +65,7 @@ import {
   type TerminalQueryOptions,
 } from "../terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
-import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
+import { decideRuleNamed, loadHooksConfig } from "../config/hooks-config.js"
 import { effectiveDecision, expectHookGate, gateHarnessPrompt, promptName, settleHookGate } from "../approvals/call-gate/session-permissions.js"
 import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
@@ -2253,7 +2253,7 @@ export function createSessionsRegistry(opts?: {
       id,
       sessionId: rt.desc.id,
       toolCallId: id,
-      ...(toolName ? { toolName } : {}), ...(evt.resolvedToolName ? { resolvedToolName: evt.resolvedToolName } : {}),
+      ...(toolName ? { toolName } : {}), ...(evt.resolvedToolName ? { resolvedToolName: evt.resolvedToolName } : {}), ...(evt.declaredToolName ? { declaredToolName: evt.declaredToolName } : {}),
       text,
       options,
       requestedAt: new Date().toISOString(),
@@ -2271,7 +2271,7 @@ export function createSessionsRegistry(opts?: {
         type: "session:permission-request",
         sessionId: rt.desc.id,
         permissionId: id,
-        ...(toolName ? { toolName } : {}), ...(evt.resolvedToolName ? { resolvedToolName: evt.resolvedToolName } : {}),
+        ...(toolName ? { toolName } : {}), ...(evt.resolvedToolName ? { resolvedToolName: evt.resolvedToolName } : {}), ...(evt.declaredToolName ? { declaredToolName: evt.declaredToolName } : {}),
         text,
         ...(rt.desc.label ? { label: rt.desc.label } : {}),
         ts: pending.requestedAt,
@@ -3601,11 +3601,7 @@ export function createSessionsRegistry(opts?: {
         const { command, args } = extractCommandArgs(evt.rawInput)
         const workspace = rt.desc.cwd ?? process.cwd()
         const hookRules = loadHooksConfig(workspace)
-        const { decision, rule } = decideRule(
-          hookRules,
-          { tool: evt.resolvedToolName ?? evt.toolName ?? "", command, args },
-          isHeld(rt) ? "hold" : "allow",
-        )
+        const { decision, rule } = decideRuleNamed(hookRules, { tool: evt.resolvedToolName ?? evt.toolName ?? "", command, args }, evt.resolvedToolName === undefined ? [evt.declaredToolName, promptName(evt).toolName] : undefined, isHeld(rt) ? "hold" : "allow")
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
         const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness ?? rt.desc.adapterSlug, ...promptName(evt), toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: isHeld(rt), hookDeny: decision === "deny" ? rule?.id : undefined, hookRule: rule?.id, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
@@ -6288,7 +6284,7 @@ export function createSessionsRegistry(opts?: {
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
-    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString() })
+    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString(), ...(turnOpts?.promptSource ? { promptSource: turnOpts.promptSource } : !messageTurn && !reattachTurn ? { unattributed: true } : {}) })
     const reservedTicket = firstTurnTickets.get(rt.desc.id)
     firstTurnTickets.delete(rt.desc.id)
     const turnTicket =

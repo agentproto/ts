@@ -29,8 +29,21 @@ export interface NativeLinesView {
   retentionNotYetApplied?: true
   /** The session has a look that no rule needs any more: harmless. */
   retentionNoLongerNeeded?: true
+  /** OpenCode: what its adapter did with the lines, said plainly (a limit hides a rule's line; an operator's `deny` is kept). */
+  adapter?: { keptByOperatorDeny: string[]; /** No line was written because a config layer denies the tool and a stronger one does not: the tool is NOT refused by that, and OpenCode's question is not asked. */ notAskedLayerDeny: string[]; agentsTouched: string[]; /** Keys an agent refused before our general line, written back in its own block. */ restoredInAgents: Record<string, string[]>; /** Agents a markdown file defines: no block of ours. */ agentsNotWritten: string[]; /** Lines written in an agent's own block and not in the config-level one. */ onlyInAgentBlocks: string[]; limit?: string; notRead: string[] }
   note?: string
 }
+
+/** What the OpenCode adapter does not read when it writes the lines: said for every session that has lines, with or without a limit. */
+const OPENCODE_NOT_READ = ["agents defined as markdown files", "a tool or plugin that adds its own permissions"]
+
+const limitText = (a: NonNullable<AppliedLines["adapter"]>): string | undefined =>
+  a.limit === undefined ? undefined
+  : a.limit.kind === "config-unreadable" ? `no line was written: an OpenCode config file could not be read as strict JSON (a comment or a trailing comma?): ${a.limit.files.join(", ")}; the rules apply only when OpenCode asks`
+  : a.limit.kind === "config-order-unknown" ? `no line was written: several global OpenCode config files carry a permission for these tools and OpenCode's order between them could not be established: ${a.limit.files.join(", ")}; the rules apply only when OpenCode asks`
+  : a.limit.kind === "builtin-agent-overridden" ? `no line was written: a markdown file defines a built-in OpenCode agent (${a.limit.agents.join(", ")}: ${a.limit.files.join(", ")}) that refuses a tool our line would soften, and its block is not ours to write; the rules apply only when OpenCode asks`
+  : a.limit.kind === "builtin-agents-unknown" ? `no line was written: the built-in agents of this OpenCode are only known for the version measured (${a.limit.reason === "version" ? `this one is ${a.limit.version ?? "not pinned"}` : `the ${a.limit.reason} could not be established`}), and a general line would soften what they refuse; the rules apply only when OpenCode asks`
+  : "no line was written: the inline OpenCode config is not a JSON object"
 
 const has = (set: ReadonlySet<string>, line: string): boolean => set.has(line)
 
@@ -46,16 +59,17 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
   let comparable = was.rules === "read" && reader !== undefined
   if (comparable) {
     try {
-      const now = await nativeLinesFor(reader!, sessionId)
+      const now = await nativeLinesFor(reader!, sessionId, undefined, was.harness)
       if (now.note !== undefined) {
         comparable = false
         notes.push(`${now.note} now: nothing is said about whether its lines are current`)
       } else {
-        const thenSet = new Set(was.lines)
+        const asked = was.requested ?? was.lines
+        const thenSet = new Set(asked)
         const nowLines = now.settings?.permissions.ask ?? []
         const nowSet = new Set(nowLines)
         notYet = nowLines.filter(l => !has(thenSet, l))
-        noMore = was.lines.filter(l => !has(nowSet, l))
+        noMore = asked.filter(l => !has(nowSet, l))
         // A look is given when there is a line or a rule only the daemon judges; the operator's hold covers everything already.
         if (was.heldBy !== "operator") {
           const looksNow = nowLines.length > 0 || now.retained
@@ -76,7 +90,7 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
   const onlyIfAsked = was.unspelled.filter(u => u.onlyIfAsked && u.coveredBy === undefined).map(u => ({ rule: u.ruleId, reason: u.reason }))
   const linesStale = notYet.length > 0 || noMore.length > 0 || retention !== undefined
   // A session the rules never touched, and still do not, has nothing to say.
-  if (was.lines.length === 0 && was.heldBy !== "rules" && onlyIfAsked.length === 0 && notes.length === 0 && !linesStale) return {}
+  if (was.lines.length === 0 && was.heldBy !== "rules" && onlyIfAsked.length === 0 && notes.length === 0 && !linesStale && was.adapter === undefined) return {}
   return {
     nativeLines: {
       lines: was.lines,
@@ -88,6 +102,9 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
       ...(noMore.length > 0 ? { noLongerNeeded: noMore } : {}),
       ...(retention === "not-yet" ? { retentionNotYetApplied: true as const } : {}),
       ...(retention === "no-longer" ? { retentionNoLongerNeeded: true as const } : {}),
+      ...(was.adapter !== undefined
+        ? { adapter: { keptByOperatorDeny: [...was.adapter.keptDeny], notAskedLayerDeny: [...(was.adapter.coveredDeny ?? [])], agentsTouched: [...was.adapter.agents], restoredInAgents: Object.fromEntries(Object.entries(was.adapter.restoredDeny ?? {}).map(([k, v]) => [k, [...v]])), agentsNotWritten: [...(was.adapter.agentsNotWritten ?? [])], onlyInAgentBlocks: [...new Set(Object.values(was.adapter.agentLines ?? {}).flat())].filter(k => !was.adapter!.written.includes(k)), ...(limitText(was.adapter) !== undefined ? { limit: limitText(was.adapter)! } : {}), notRead: OPENCODE_NOT_READ } }
+        : {}),
       ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },
   }

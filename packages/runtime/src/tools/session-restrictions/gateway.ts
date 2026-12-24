@@ -17,6 +17,7 @@ export type McpServerFactory<R> = (
   credentialSessionId?: string,
   profile?: readonly string[],
   requestBaseUrl?: string,
+  appCallToken?: string,
 ) => R
 
 /**
@@ -33,7 +34,7 @@ export function withSessionRestrictions<R>(
   sessions: { get(id: string): { toolRestrictions?: SessionToolRestrictions } | undefined },
 ): McpServerFactory<R> {
   const recordedFor = (id: string) => (sessions.get(id) ?? spawningCallerContext(id))?.toolRestrictions
-  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl) => {
+  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken) => {
     const records = [...new Set([callerSessionId, credentialSessionId].filter((id): id is string => id !== undefined))]
       .map(recordedFor)
       .filter((r): r is SessionToolRestrictions => r !== undefined)
@@ -52,6 +53,7 @@ export function withSessionRestrictions<R>(
       credentialSessionId,
       profile ?? recordedProfile?.split(","),
       requestBaseUrl,
+      appCallToken,
     )
   }
 }

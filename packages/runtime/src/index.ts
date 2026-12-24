@@ -4812,7 +4812,7 @@ export async function createGateway(
     surface?: string,
     credentialSessionId?: string,
     profileOverride?: readonly string[],
-    requestBaseUrl?: string,
+    requestBaseUrl?: string, appCallToken?: string,
   ) => {
     // Public base of THIS request (tunnel, rendezvous, link-guard), falling
     // back to the boot-time value for callers with no request (internal tool
@@ -5403,7 +5403,7 @@ export async function createGateway(
       serviceExposer: appServiceExposer,
       serviceStore: appServiceStore,
       ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
-      ...(workflowRunner ? { workflowRunner } : {}),
+      ...(workflowRunner ? { workflowRunner } : {}), ...(appCallToken !== undefined ? { appCallToken } : {}),
     })
     // App-scoped durable data plane (app-data.ts) — app_data_read/write/list/
     // migrate, anchored to each installed app's own dir with traversal guard.
