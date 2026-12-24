@@ -17,7 +17,8 @@ import { installedActionGate, type ActionGate } from "../permissions/action-gate
 import { payloadSha256 } from "../approvals/canonical.js"
 import { appTarget } from "../permissions/target-id.js"
 import { maskedPreview } from "../approvals/masked-preview.js"
-import { CallGateRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate } from "../approvals/call-gate/index.js"
+import { recordingGate } from "../approvals/app-calls/launch.js"
+import { CallGateRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate, type GateCall } from "../approvals/call-gate/index.js"
 import type { DeclaredDefault } from "../approvals/rules/types.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolExecutionMode, type ToolModeResolver } from "../tool-mode/index.js"
 
@@ -72,7 +73,7 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; onGateCall?: (call: GateCall) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -93,7 +94,7 @@ export async function authorizeAppTool(
   // An explicit deny verdict from the action gate is final, in every mode: it answers before any rule is read, and no rule or exception lifts it.
   if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
   // One resolution for every site. No `approvals.rules` block: it says `path` and nothing below changes.
-  const gated = await (opts.callGate ?? installedCallGate())?.check({
+  const gated = await recordingGate(opts.callGate ?? installedCallGate(), opts.onGateCall)?.check({
     site: "app", target, payload,
     // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
     ...(agentSession !== undefined ? { sessionId: agentSession } : {}),
