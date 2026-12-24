@@ -110,8 +110,18 @@ export function createAgentOnScanner(opts: {
         // Workspace agents: binding source `<agentId>/on/<event>/<index>`.
         // Agents bundled in installed apps: `app/<appId>/<agentId>/<index>`.
         // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
+        // The same app listing one agent id more than once binds only the first card (same binding ids otherwise); the others are refused, as a workspace duplicate is.
+        const seenInApp = new Set<string>()
         for (const card of walk.readable) {
           const { agentId, handle, origin } = card
+          if (origin.kind === "app") {
+            const source = `app/${origin.appId}/${agentId}`
+            if (seenInApp.has(source)) {
+              if (hasEntries(handle.on)) errors.push({ agentId: source, error: "duplicate agent id" })
+              continue
+            }
+            seenInApp.add(source)
+          }
           if (!hasEntries(handle.on)) continue
           const app = origin.kind === "app" ? appById.get(origin.appId) : undefined
           try {

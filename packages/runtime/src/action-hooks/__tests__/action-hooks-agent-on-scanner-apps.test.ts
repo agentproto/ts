@@ -61,6 +61,27 @@ describe("createAgentOnScanner with apps", () => {
     ])
   })
 
+  it("binds only the first card when one app lists the same agent id twice, and reports the other", async () => {
+    const ws = tmp()
+    const a = writeCard(tmp(), "coach", "coach", ARCHIVE_ON)
+    const b = writeCard(tmp(), "coach", "coach", ARCHIVE_ON)
+    const scanner = createAgentOnScanner({
+      workspace: ws,
+      apps: () => [
+        app("notes", [
+          { id: "coach", path: a },
+          { id: "coach", path: b },
+        ]),
+      ],
+      log: () => {},
+    })
+    const result = await scanner.rescan()
+    expect(result.bindings.map(binding => binding.bindingId)).toEqual([
+      "app/notes/coach/agentproto:session-completed/0",
+    ])
+    expect(result.errors).toEqual([{ agentId: "app/notes/coach", error: "duplicate agent id" }])
+  })
+
   it("binds nothing and reports nothing for two apps with the same id when neither has `on`", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
