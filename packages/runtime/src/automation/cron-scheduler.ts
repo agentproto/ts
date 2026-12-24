@@ -45,6 +45,7 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
+import { assertCreatorMayCall, principalOfCreator, type GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
@@ -524,15 +525,11 @@ export function createCronScheduler(opts: {
    *  fresh id instead of the dead session's — see
    *  `RestartAgentSessionOptions.daemonMcpUrl`'s doc (session-restart-core.ts). */
   daemonMcpUrl?: string
-  /**
-   * In-process caller for ANY registered daemon MCP tool by name — powers
-   * `kind:"tool"` actions. See `dispatchTool` in `index.ts` (reaches into
-   * an internal `McpServer`'s `_registeredTools` map; same cast as
-   * `tools/__tests__/tool-subset.test.ts`). Omitted → `kind:"tool"` jobs fail
-   * clearly at fire time rather than silently no-op'ing.
-   */
+  /** In-process caller for any daemon tool by name (`dispatchTool` in `index.ts`). Omitted: `kind:"tool"` jobs fail clearly at fire time. */
   dispatchTool?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
   runForJob?: <T>(job: CronJob, fn: () => Promise<T>) => Promise<T> // a routine job acts for its app: `workflows/subsystem.ts`
+  /** Runs a `kind:"tool"` action as its creating session, refused at creation and at each fire. Omitted: `dispatchTool`, unjudged. */
+  toolGuard?: GuardedToolCall
   /** Wording-only helpers for the create-time adapter check — see `assertCronAdapterResolvable`. */
   getAuthProfile?: CronAdapterCheckDeps["getAuthProfile"]
   listAgentAdapters?: AgentAdapterLister
@@ -729,7 +726,8 @@ export function createCronScheduler(opts: {
         )
       }
       assertCronActionAllowed(action)
-      const result = await (opts.runForJob ? opts.runForJob(job, () => dispatchTool(action.tool, action.inputs ?? {})) : dispatchTool(action.tool, action.inputs ?? {}))
+      const fire = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), action.tool, action.inputs ?? {}) ?? dispatchTool(action.tool, action.inputs ?? {})
+      const result = await (opts.runForJob ? opts.runForJob(job, fire) : fire())
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
@@ -1028,6 +1026,7 @@ export function createCronScheduler(opts: {
       // requires every field the action's kind needs (the HTTP create route
       // casts a body, so the check cannot rely on the MCP schema alone).
       const action = parseCronAction(normalizeCronAction(rawAction))
+      await assertCreatorMayCall(opts.toolGuard, action, createdBy)
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
@@ -1122,6 +1121,7 @@ export function createCronScheduler(opts: {
       )
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
+      await assertCreatorMayCall(opts.toolGuard, action, job.createdBy)
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
         resolveAgentAdapter,

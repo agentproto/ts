@@ -24,6 +24,9 @@ import {
   resolveWorkflowToolHostEnv,
 } from "../apps/tools.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
+import { authorizeAppTool } from "../apps/tool-approval.js"
+import { declaredContractOf } from "../tools/guarded-call/declared-contract.js"
+import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { createLazyWorkflowRequests } from "../approvals/workflow-requests/requests.js"
@@ -78,6 +81,7 @@ export interface CronAndRoutinesDeps {
   listAgentAdapters?: AgentAdapterLister
   getAuthProfile: NonNullable<CronAdapterCheckDeps["getAuthProfile"]>
   dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
+  toolGuard: GuardedToolCall
   workspace: string
   persist: boolean
   waitingOnSources: WaitingOnSources
@@ -128,6 +132,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     ...(deps.listAgentAdapters ? { listAgentAdapters: deps.listAgentAdapters } : {}),
     getAuthProfile: deps.getAuthProfile,
     dispatchTool: deps.dispatchTool,
+    toolGuard: deps.toolGuard,
     workspace: deps.workspace,
     persist: deps.persist,
     observeTurn: observeCronTurn,
@@ -228,7 +233,10 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath), {
+        of: id => declaredContractOf(id, appRegistry.listApps()),
+        authorize: (tool, appId, args, signal) => authorizeAppTool(tool, appId, args, { approvals: getApprovalsEngine(), policy: defaultToolApprovalPolicy, signal, timeoutMs: deps.appToolApprovalTimeoutMs }),
+      })
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,

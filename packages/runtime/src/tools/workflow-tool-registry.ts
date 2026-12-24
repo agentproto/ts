@@ -23,6 +23,7 @@
 import type { RunLauncher } from "@agentproto/run"
 import { withRunApp, withRunLaunchers, type ContextLauncher } from "../orchestration/run-launchers-context.js"
 import { normalizeToolId, type DriverHandle, type ExecuteFn } from "@agentproto/driver"
+import { type DeclaredContract } from "./guarded-call/declared-contract.js"
 import type { ToolHandle } from "@agentproto/tool"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { CompileWorkflowOptions } from "@agentproto/workflow-runtime"
@@ -79,7 +80,7 @@ export function toolIdsByNeed(handle: WorkflowHandle): { required: Set<string>; 
 }
 
 /** A no-schema contract: the dispatched daemon tool validates its own input/output. */
-function passthroughToolHandle(id: string): ToolHandle {
+function passthroughToolHandle(id: string, declared?: DeclaredContract): ToolHandle {
   return {
     id,
     name: id,
@@ -88,6 +89,8 @@ function passthroughToolHandle(id: string): ToolHandle {
     requires: { network: [], secrets: [], tools: [] },
     approval: "auto",
     riskLevel: 0,
+    // What the tool declares replaces the blanket contract above; a tool with no declaration keeps it.
+    ...declared?.fields,
     costClass: "trivial",
     timeoutMs: 30_000,
     tags: [],
@@ -134,6 +137,11 @@ export function createDaemonToolRegistry(
   refresh?: (launchers: readonly RunLauncher[]) => ContextLauncher[],
   /** The installed app that owns this workflow file, worked out by the daemon: the app a step's `app_call` comes from. */
   runApp?: string,
+  /** What a tool declares (see declared-contract.ts), and how a step on an `approve` app tool asks before it runs. */
+  declaration?: {
+    of: (id: string) => DeclaredContract | undefined
+    authorize: (tool: ToolHandle, appId: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<void>
+  },
 ): CompileWorkflowOptions {
   const toolIds = new Set<string>()
   collectToolIds(handle.steps, toolIds)
@@ -145,12 +153,17 @@ export function createDaemonToolRegistry(
   const tools: Record<string, ToolHandle> = {}
   const execute: Record<string, ExecuteFn> = {}
   for (const id of toolIds) {
-    tools[id] = passthroughToolHandle(id)
-    execute[id] = async ({ input }) => {
+    const declared = declaration?.of(id)
+    const toolHandle = passthroughToolHandle(id, declared)
+    tools[id] = toolHandle
+    execute[id] = async ({ input, signal }) => {
       const args = (input ?? {}) as Record<string, unknown>
       const refusal = await refuse?.(id, args)
       if (refusal !== undefined) throw new Error(refusal)
-      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => withRunApp(runApp, () => dispatchTool(id, args))))
+      const launched = launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers
+      // An app tool declared `access: approve` asks through the approval path before it runs, for the sessions behind the run.
+      if (declared?.access === "approve" && declared.appId !== undefined) await withRunLaunchers(launched, () => declaration!.authorize(toolHandle, declared.appId!, args, signal))
+      return unwrapDispatchResult(await withRunLaunchers(launched, () => withRunApp(runApp, () => dispatchTool(id, args))))
     }
   }
 
