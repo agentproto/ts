@@ -52,8 +52,12 @@ export function workflowFileState(path: string): TargetFileState {
  * (a tool or agent target: the target as written is all there is), `unresolved` that the target does not
  * resolve at the moment, `missing` that it resolves to a file that cannot be read.
  */
+export function fingerprintFilePart(file?: TargetFileState): string {
+  return file === undefined ? "-" : typeof file === "string" ? file : sha(`${file.realpath}\n${file.sha256}`)
+}
+
 export function agentRoutineFingerprint(frontmatter: Pick<RoutineFrontmatter, "schedule" | "target">, file?: TargetFileState): string {
-  const part = file === undefined ? "-" : typeof file === "string" ? file : sha(`${file.realpath}\n${file.sha256}`)
+  const part = fingerprintFilePart(file)
   return `v1:${sha(JSON.stringify(stable({ schedule: frontmatter.schedule, target: frontmatter.target })))}:${part}`
 }
 

@@ -28,8 +28,9 @@ import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action-hooks/event-bindings.js"
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
+import { resolveWorkflowRef, type WorkflowRefOptions } from "../routines/workflow-ref.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
-import { agentRoutineFingerprint, compareFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
+import { agentRoutineFingerprint, compareFingerprint, fingerprintFilePart, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -54,7 +55,7 @@ export interface RoutineDispatchTool {
  * additionally bound to the routine's workspace root when
  * {@link RoutineTargetOptions.workspaceRoot} is set (see below).
  */
-export interface RoutineTargetOptions {
+export interface RoutineTargetOptions extends WorkflowRefOptions {
   /**
    * The workspace root whose `.routines/<id>/ROUTINE.md` this target came
    * from. When set, a `target.workflow.file` relative path resolves against
@@ -63,32 +64,6 @@ export interface RoutineTargetOptions {
    * one. Omit to lower the target verbatim (the pre-workspace behaviour).
    */
   workspaceRoot?: string
-  /** The routine's own folder: a `ref` starting with `./` or `../` is a path to a
-   *  WORKFLOW.md relative to it (AIP-41 target resolution). */
-  routineDir?: string
-  /** Workflows the owning app bundles: a bare `ref` id names one of them. Absent
-   *  for a workspace routine. */
-  bundledWorkflows?: readonly { id: string; path: string }[]
-}
-
-/** AIP-41 "Target resolution": a bundled workflow id, then a relative path, else a
- *  registry address (not resolvable here). Never "unsupported": the typed error. */
-function resolveWorkflowRef(ref: string, opts: RoutineTargetOptions, routineId?: string): string {
-  const name = routineId ? `routine '${routineId}'` : "routine"
-  if (ref.startsWith("./") || ref.startsWith("../")) {
-    if (!opts.routineDir) {
-      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is relative but the routine's folder is unknown.`)
-    }
-    return resolve(opts.routineDir, ref)
-  }
-  if (opts.bundledWorkflows && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(ref)) {
-    const bundled = opts.bundledWorkflows.find(b => b.id === ref)
-    if (!bundled) {
-      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is not a workflow the app bundles.`)
-    }
-    return bundled.path
-  }
-  throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' cannot be resolved by this host (no registry).`)
 }
 
 export function routineTargetToToolCall(
@@ -541,7 +516,17 @@ export function createRoutineRegistrar(opts: {
           // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
           if (entry.agent) {
             const given = consents.consent.get(id)
-            if (given && entry.fingerprint !== undefined && compareFingerprint(given.fingerprint, entry.fingerprint) === "changed") {
+            let verdict = given && entry.fingerprint !== undefined ? compareFingerprint(given.fingerprint, entry.fingerprint) : "same"
+            if (given && verdict === "held") {
+              // The target stopped resolving, but the live cron still runs a file: it must be the file that was consented to.
+              const live = existingByRoutineId.get(id)
+              const action = live?.action as { tool?: unknown; inputs?: { path?: unknown } } | undefined
+              if (action?.tool === "workflow_run_file" && typeof action.inputs?.path === "string") {
+                const consentedPart = given.fingerprint.split(":")[2]
+                if (fingerprintFilePart(workflowFileState(action.inputs.path)) !== consentedPart) verdict = "changed"
+              }
+            }
+            if (given && verdict === "changed") {
               const reason = "its schedule, its target or the file its target points to changed since it was switched on"
               consents.consent.delete(id)
               consents.revoked.set(id, { at: new Date().toISOString(), reason })
