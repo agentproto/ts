@@ -16,7 +16,8 @@ export function exposedNamesOf(
   const prefix = installed?.exposes?.prefix
   if (prefix === undefined) return []
   return (installed?.exposes?.tools ?? []).flatMap(entry => {
-    try { return entry.id === toolId || normalizeToolId(entry.id) === toolId ? [exposedToolName(prefix, entry as never)] : [] } catch { return [] }
+    // An imported entry is found by its exact id only: its last segment is also the short name of an app tool, which is another tool.
+    try { return entry.id === toolId || (!entry.id.startsWith("imported:") && normalizeToolId(entry.id) === toolId) ? [exposedToolName(prefix, entry as never)] : [] } catch { return [] }
   })
 }
 
@@ -27,4 +28,10 @@ export function reachableNames(
 ): string[] {
   const named = exposedNamesOf(installed, toolId)
   return named.length > 0 ? named : ["app_tool_call", appToolModeTarget(appId, toolId), toolId]
+}
+
+/** The exposed names every installed app gives the imported tool `<alias>/<toolName>`, none when no app exposes it. */
+export function importedExposedNames(apps: readonly { exposes?: { prefix?: string; tools?: readonly { id: string }[] } }[], alias: string, toolName: string): string[] {
+  const id = `imported:${alias}/${toolName}`
+  return [...new Set(apps.flatMap(app => exposedNamesOf(app, id)))]
 }

@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor, exposedImportRefusalFor } from "./daemon-tool-door.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -812,7 +812,7 @@ async function dispatchAllowlistedAppTool(
   installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const denied = gatewayToolRefusal(input.tool, { denyTools: deps.toolLists?.denyTools })
-  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`) ?? exposedImportRefusalFor(deps.caller, installed, input.tool)
+  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`)
   if (refused) return errorResult(refused)
 
   let args: Record<string, unknown>

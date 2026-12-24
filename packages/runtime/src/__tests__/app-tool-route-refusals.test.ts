@@ -22,12 +22,35 @@ import { createAppRegistry } from "../apps/registry.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
+import { nativeTarget } from "../permissions/target-id.js"
+import { WEB_CLICK_CHANNEL as CLICK } from "../approvals/registry.js"
+import { createActionGate } from "../permissions/action-gate.js"
+import { installActionGate } from "../permissions/action-gate.js"
+import { withToolDenyGate } from "../tools/tool-deny-gate.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
+import { importedExposedNames } from "../apps/reachable-names.js"
 
 const APP = "@example/notes"
 const CRM = "@example/crm"
 const DENY = (name: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${name}` }] })
 let dir: string
+const hinted = new Set<string>() // the daemon tools registered as read-only
+
+/** What the daemon does for an imported tool: the real guard (with the names the installed apps expose it under) decides, and only then is the call sent. */
+const importedThroughGuard = (
+  registry: ReturnType<typeof createSessionsRegistry>, appRegistry: ReturnType<typeof createAppRegistry>, engine: ReturnType<typeof createApprovalsEngine>,
+  sent: Array<{ alias: string; tool: string; sessionId: string | undefined }>,
+) => {
+  const guard = createImportedCallGuard({ registry, workspace: dir, approvals: engine, exposedNames: (alias, tool) => importedExposedNames(appRegistry.listApps(), alias, tool) })
+  return async (alias: string, tool: string, args: unknown, sessionId?: string) => {
+    const verdict = await guard({ alias, toolName: tool, args, ...(sessionId ? { context: { callerSessionId: sessionId } } : {}) } as never)
+    if (!verdict.allow) return { isError: true, content: [{ type: "text", text: verdict.reason }] }
+    sent.push({ alias, tool, sessionId })
+    return { content: [{ type: "text", text: "sent" }] }
+  }
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -69,6 +92,7 @@ const quietSession = (): AgentSessionLike => ({
 })
 
 beforeEach(() => {
+  hinted.clear()
   dir = mkdtempSync(join(tmpdir(), "app-tool-route-refusals-"))
   clearSessionCredentials()
   // No rule written: nothing is asked.
@@ -80,6 +104,7 @@ beforeEach(() => {
   }))
 })
 afterEach(() => {
+  installActionGate(undefined)
   installCallGate(undefined)
   clearSessionCredentials()
   rmSync(dir, { recursive: true, force: true })
@@ -91,6 +116,7 @@ async function withDaemon(fn: (api: {
   dispatched: string[]
   imported: Array<{ alias: string; tool: string; sessionId: string | undefined }>
   pending: () => number
+  engine: ReturnType<typeof createApprovalsEngine>
   postTo: (appId: string, tool: string, as?: { id: string }) => Promise<{ status: number; text: string }>
 }) => Promise<void>): Promise<void> {
   await buildApp()
@@ -118,7 +144,7 @@ async function withDaemon(fn: (api: {
     approvals: engine,
     appRegistry,
     meta: { workspace: process.cwd(), registered: [] },
-    appToolCallDeps: { callImportedTool: async (alias: string, tool: string, _a: unknown, sessionId?: string) => { imported.push({ alias, tool, sessionId }); return { content: [{ type: "text", text: "sent" }] } }, dispatchTool: async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } } },
+    appToolCallDeps: { callImportedTool: importedThroughGuard(registry, appRegistry, engine, imported), dispatchTool: Object.assign(async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } }, { readOnlyHintOf: async (tool: string) => (hinted.has(tool) ? true : undefined) }) },
   } as never)
   const base = `http://127.0.0.1:${port}`
   try {
@@ -147,6 +173,7 @@ async function withDaemon(fn: (api: {
       },
       dispatched,
       pending: () => engine.list({ status: "pending" }).length,
+      engine,
     })
   } finally {
     await http.stop()
@@ -209,7 +236,7 @@ describe("an imported tool an app exposes by name and also lists in ui.tools", (
     await withDaemon(async api => {
       const refused = api.session([DENY("crm_send")])
       const r = await api.postTo(CRM, "imported:fake/send", { id: refused })
-      expect(r.text).toMatch(/tool_denied|refuse|denied/i)
+      expect(r.text).toContain("an explicit deny (policy input 0, grant 0) refuses agentproto/crm_send; nothing was sent.")
       expect(api.imported).toEqual([])
     })
   })
@@ -222,11 +249,19 @@ describe("an imported tool an app exposes by name and also lists in ui.tools", (
       exposes: { prefix: "crm", agents: [], workflows: [], tools: [{ id: "imported:fake/send", mcpName: "send", access: "write", description: "Send." }] } as never,
       ui: { path: join(dir, "index.html"), tools: ["imported:fake/send"] },
     })
-    const sent: string[] = []
-    const callImportedTool = async (_a: string, t: string) => { sent.push(t); return { content: [{ type: "text", text: "sent" }] } }
-    const refused = await performAppToolCall(appRegistry, { appId: CRM, tool: "imported:fake/send" }, { callImportedTool, caller: { sessionId: "sess_r", denyGrants: [DENY("crm_send")] as never } } as never)
-    expect(JSON.stringify(refused)).toMatch(/tool_denied|refuse|denied/i)
-    expect(sent).toEqual([])
+    const sent: Array<{ alias: string; tool: string; sessionId: string | undefined }> = []
+    const sessions = createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions-2") })
+    const engine = createApprovalsEngine({ homeDir: join(dir, "approvals-2"), sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL] })
+    try {
+      const d = sessions.spawnAgent({ workspaceSlug: "default", cwd: process.cwd(), agentSession: quietSession(), adapterSlug: "claude-code", label: "s" })
+      sessions.setToolDenyGrants(d.id, [DENY("crm_send")] as never)
+      const refused = await performAppToolCall(appRegistry, { appId: CRM, tool: "imported:fake/send" }, { callImportedTool: importedThroughGuard(sessions, appRegistry, engine, sent), caller: { sessionId: d.id, denyGrants: [DENY("crm_send")] as never } } as never)
+      expect(JSON.stringify(refused)).toContain("an explicit deny (policy input 0, grant 0) refuses agentproto/crm_send; nothing was sent.")
+      expect(sent).toEqual([])
+    } finally {
+      engine.dispose()
+      sessions.shutdown()
+    }
   })
   it("a refusal for another tool, no session, and an app that does not expose the tool: unchanged; the session is handed to the import guard", async () => {
     await withDaemon(async api => {
@@ -235,6 +270,72 @@ describe("an imported tool an app exposes by name and also lists in ui.tools", (
       expect(api.imported).toEqual([{ alias: "fake", tool: "send", sessionId: other }])
       expect((await api.postTo(CRM, "imported:fake/send")).text).toContain("sent")
       expect(api.imported[1]?.sessionId).toBeUndefined()
+    })
+  })
+})
+
+describe("a daemon tool the app lists, under a rule written for the session", () => {
+  const ruled = (decision: "deny" | "ask", engine: ReturnType<typeof createApprovalsEngine>) => installCallGate(createCallGate({
+    loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { [nativeTarget("demo_ping")]: decision } } }), unsealed: { state: "absent" as const } }, sealMissing: false }),
+    chainOf: () => ({ agent: {}, launchers: [] }),
+    attestedOperatorOf: () => undefined,
+    findApprovalForCall: q => engine.findApprovalForCall(q),
+    consume: (id, sessionId, payload) => void engine.consume(id, sessionId ? { sessionId } : { operator: true }, payload),
+    engine: engine as never,
+  }))
+
+  it("a written deny refuses it, and it is never dispatched", async () => {
+    await withDaemon(async api => {
+      ruled("deny", api.engine)
+      const who = api.session([])
+      const r = await api.post("demo_ping", { id: who })
+      expect(r.text).toMatch(/refus|denied|deny/i)
+      expect(api.dispatched).toEqual([])
+      expect(api.pending()).toBe(0)
+    })
+  })
+
+  it("a written ask opens one card, and the tool runs after the yes, never before", async () => {
+    await withDaemon(async api => {
+      ruled("ask", api.engine)
+      const who = api.session([])
+      const call = api.post("demo_ping", { id: who })
+      for (let i = 0; i < 200 && api.pending() < 1; i++) await new Promise(r => setTimeout(r, 10))
+      expect(api.pending()).toBe(1)
+      expect(api.dispatched).toEqual([])
+      const [card] = api.engine.list({ status: "pending" })
+      await api.engine.decideByChannel(card!.id, "approve", CLICK, { ipAddress: "127.0.0.1", userAgent: "test" })
+      const r = await call
+      expect(r.text).toContain("pong")
+      expect(api.dispatched).toEqual(["demo_ping"])
+      expect(api.engine.list({ status: "pending" })).toHaveLength(0)
+    })
+  })
+})
+
+describe("the action gate in enforce: a daemon tool announced read-only is judged the same through /mcp and through the app tool route", () => {
+  it("through /mcp the registration's hint lets it run; the dispatcher reads that same registration for the route", async () => {
+    installActionGate(createActionGate({ mode: "enforce" }))
+    const server = new McpServer({ name: "t", version: "0" })
+    const gated = withToolDenyGate(server, [], "sess_x", (await import("../permissions/action-gate.js")).installedActionGate())
+    gated.registerTool("demo_ping", { description: "d", annotations: { readOnlyHint: true } }, async () => ({ content: [{ type: "text" as const, text: "pong" }] }))
+    // the shape the daemon's dispatcher reads the hint from
+    const registered = (server as unknown as { _registeredTools: Record<string, { annotations?: { readOnlyHint?: boolean }; handler?: (a: unknown, e: unknown) => Promise<{ content: Array<{ text: string }> }> }> })._registeredTools
+    expect(registered.demo_ping?.annotations?.readOnlyHint).toBe(true)
+    const out = await registered.demo_ping!.handler!({}, {})
+    expect(JSON.stringify(out)).toContain("pong")
+  })
+  it("through the route the same tool runs when the dispatcher knows its hint, and is refused as unclassified when it does not", async () => {
+    installActionGate(createActionGate({ mode: "enforce" }))
+    await withDaemon(async api => {
+      const who = api.session([])
+      hinted.add("demo_ping")
+      expect((await api.post("demo_ping", { id: who })).text).toContain("pong")
+      expect(api.dispatched).toEqual(["demo_ping"])
+      hinted.clear()
+      const refused = await api.post("demo_ping", { id: who })
+      expect(refused.text).toMatch(/unclassified|refus|denied/i)
+      expect(api.dispatched).toEqual(["demo_ping"])
     })
   })
 })
