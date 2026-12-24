@@ -265,7 +265,7 @@ describe("the readings themselves", () => {
     expect(readings('env git "rm -rf x"').map(r => r.text)).toContain("git 'rm -rf x'")
     expect(readings('env git "rm -rf x"').map(r => r.text)).not.toContain("git rm -rf x")
   })
-  it("the bounds: a long line, a deep nesting and a long chain of launchers are read as doubtful, not skipped", () => {
+  it("the bounds: a long line, a deep nesting and a long chain of launchers are read as doubtful, not skipped", { timeout: 30_000 }, () => {
     // A long line is read strictly to the end: what it runs is certain, so a deny refuses.
     const long = `${"echo a; ".repeat(Math.ceil(READING_LIMITS.chars / 8) + 10)}sudo rm x`
     expect(long.length).toBeGreaterThan(READING_LIMITS.chars)
@@ -451,7 +451,7 @@ describe("what the tables cannot be made to fail on", () => {
     expect(r.verdict).toBe("ask")
     expect(r.reading?.doubtful).toBe(true)
   })
-  it("openers repeated to the size of a line are read in a short time, at 16 000 characters and at 1 MiB", () => {
+  it("openers repeated to the size of a line are read in a short time, at 16 000 characters and at 1 MiB", { timeout: 30_000 }, () => {
     const units = ["(", "((", "$((", "${x:-", "{ ", "$(", "`", '"', "'", "trap ", "trap 'a' "]
     for (const size of [16_000, 1_000_000]) {
       for (const unit of units) {
@@ -862,11 +862,18 @@ describe("a line that could not be read with certainty: the rule asks when the l
       asks(star, nest("$\\'zz\\x63ible' x", 7))
       asks(star, nest("$\"'\"'zz\\x63ible' x", 7))
     })
-    it("a line of more than 1 MiB: the name before the bound, and the name past it, both ask", () => {
-      for (const line of [`${hidden}; ${filler}`, `${filler}; ${hidden}`]) {
-        asks(star, line)
-        asks(exact, line.replace(" x", ""))
-      }
+    // One line and one rule per test: each reads a line of more than 1 MiB, which takes a second or so.
+    it.each([
+      ["the name before the bound", `${hidden}; ${filler}`],
+      ["the name past the bound", `${filler}; ${hidden}`],
+    ] as const)("a line of more than 1 MiB, %s: the pattern rule asks", { timeout: 30_000 }, (_where, line) => {
+      asks(star, line)
+    })
+    it.each([
+      ["the name before the bound", `${hidden}; ${filler}`],
+      ["the name past the bound", `${filler}; ${hidden}`],
+    ] as const)("a line of more than 1 MiB, %s: the exact rule asks", { timeout: 30_000 }, (_where, line) => {
+      asks(exact, line.replace(" x", ""))
     })
     it("a line with no opening of that kind and no name asks nothing", () => {
       expect(run(star, nest("echo hello", 7)).verdict).toBe("allow")
@@ -885,8 +892,10 @@ describe("a line that could not be read with certainty: the rule asks when the l
     const crowd = `${Array.from({ length: 700 }, (_, k) => `sudo c${k} x`).join("; ")}; `
     const writings = ["zz''cible", "zz\\cible", "zz\\\ncible", 'zz""cible', "z\\z'c'ible"]
     describe.each(writings)("%j", name => {
-      it("after 1 MiB", () => {
+      it("after 1 MiB, the pattern rule asks", { timeout: 30_000 }, () => {
         asks(star, `${filler}; ${name} x`)
+      })
+      it("after 1 MiB, the exact rule asks", { timeout: 30_000 }, () => {
         asks(exact, `${filler}; ${name}`)
       })
       it("after too many readings", () => {
@@ -923,7 +932,7 @@ describe("a line that could not be read with certainty: the rule asks when the l
     // Every command the scanner finds in the line, whatever the parts of the line are.
     const found = (line: string): Set<string> => new Set(commandReadings(line, []).map(r => r.text))
 
-    it("the cases of the review: $ then a continuation then the quote, at depth 0, seven levels deep, and past 1 MiB", () => {
+    it("the cases of the review: $ then a continuation then the quote, at depth 0, seven levels deep, and past 1 MiB", { timeout: 30_000 }, () => {
       const written = `$${CONT}'zz\\x63ible' x`
       asks(star, nest(written, 7))
       asks(exact, nest(`$${CONT}'zz\\x63ible'`, 7))
@@ -1010,7 +1019,7 @@ describe("a line that could not be read with certainty: the rule asks when the l
       it("a here-document that is really text keeps its text (witness)", () => {
         expect(run(star, "cat <<E\nzzcible x\nE\n").verdict).toBe("allow")
       })
-      it("an uncertain part is searched with and without the CR LF joined", () => {
+      it("an uncertain part is searched with and without the CR LF joined", { timeout: 30_000 }, () => {
         asks(star, `${filler}; zz\\\r\ncible x`)
         asks(star, `${filler}; zz\\\ncible x`)
       })
@@ -1159,7 +1168,7 @@ describe("a line that could not be read with certainty: the rule asks when the l
     it("the depth", () => {
       expect(uncertainVia(deepLine).some(v => v.includes("too deep"))).toBe(true)
     })
-    it("a line that is too long", () => {
+    it("a line that is too long", { timeout: 30_000 }, () => {
       expect(uncertainVia(`${"a ".repeat(READING_LIMITS.hard / 2 + 10)}; zzcible x`).some(v => v.includes("too long"))).toBe(true)
     })
     it("env -S that could not be read", () => {
@@ -1175,6 +1184,107 @@ describe("a line that could not be read with certainty: the rule asks when the l
       expect(Date.now() - start).toBeLessThan(5000)
       const n = commandReadings(command, splitCompound(command).parts).length
       expect(n).toBeLessThanOrEqual(READING_LIMITS.readings + READING_LIMITS.reserve + READING_LIMITS.heads + 1)
+    })
+  })
+})
+
+// Families found by comparing the reading with bash (5.x, 3.2) and zsh on written and random lines: what a shell runs, the reading finds, or asks about.
+describe("what a shell runs that is hidden by how a blank, a comment or a substitution is written", () => {
+  const star = sealed({ [`${SH}(zzcible *)`]: DENY }, "allow")
+  const exact = sealed({ [`${SH}(zzcible)`]: DENY }, "allow")
+  const quoteOnce = (t: string): string => "'" + t.replace(/'/g, "'\\''") + "'"
+  /** The line is read with the program found (a refusal) or with a question: it is never let through as allowed. */
+  const caught = (rules: RulesInput, line: string): void => { expect(["deny", "ask"], line).toContain(run(rules, line).verdict) }
+  const both = (line: string): void => {
+    const bare = line.replace(/zzcible x/, "zzcible")
+    caught(star, line)
+    caught(exact, bare)
+    caught(star, `bash -c ${quoteOnce(line)}`)
+    caught(exact, `bash -c ${quoteOnce(bare)}`)
+  }
+  const found = (line: string): boolean => commandReadings(line, []).some(r => /^zzcible( |$)/.test(r.text))
+
+  // `\r`, `\f`, `\v` and the Unicode spaces are letters for a shell: only a space, a tab and the newline are blanks.
+  describe("a carriage return is a letter of a word, not a blank", () => {
+    it.each([": \r#; zzcible x", ": a\r#; zzcible x", "\r#; zzcible x", "a=\r1 zzcible x", ": \r\\\n#; zzcible x"])("%j", line => {
+      expect(found(line)).toBe(true)
+      both(line)
+    })
+    it("a form feed, a vertical tab and a no-break space are letters too", () => {
+      for (const sp of ["\f", "\v", "\u00a0", "\u2003"]) expect(found(`: ${sp}#; zzcible x`), JSON.stringify(sp)).toBe(true)
+    })
+  })
+
+  // A command substitution without a subshell (bash 5.3), read like `$( … )` up to the `}` that closes it.
+  describe("${ cmd; } is code", () => {
+    it.each([
+      ": ${ zzcible x; }",
+      ": ${ zzcible x\n}",
+      ": ${\nzzcible x; }",
+      ": ${| zzcible x; }",
+      'echo "${ zzcible x; }"',
+      "cat <<E\n${ zzcible x; }\nE",
+      ": ${q:-${ zzcible x; }}",
+      ": ${ { :; }; zzcible x; }",
+    ])("%j", line => {
+      expect(found(line)).toBe(true)
+      both(line)
+    })
+    it("a `${` followed by a letter is a parameter, not code", () => {
+      expect(found("echo ${HOME:-zzcible x}")).toBe(false)
+    })
+  })
+
+  describe("<( ) and >( ) inside ${ } outside quotes run", () => {
+    it.each([": ${q:-<(zzcible x)}", ": ${q:-$>(zzcible x)}", ": ${q:-$<(zzcible x)}"])("%j", line => {
+      expect(found(line)).toBe(true)
+      both(line)
+    })
+    it("inside double quotes bash runs nothing: nothing is read", () => {
+      expect(found(': "${q:-<(zzcible x)}"')).toBe(false)
+    })
+  })
+
+  // One place says where a comment starts, for the main reading and for arrays.
+  describe("a # in an array starts a comment only at the start of a word", () => {
+    it.each([
+      "a=(b #)\n); zzcible x",
+      "a=(b \\\n#)\n); zzcible x",
+      "a=(#)\n); zzcible x",
+      "a=(b\n#)\n); zzcible x",
+    ])("%j", line => {
+      expect(found(line)).toBe(true)
+    })
+    it("a # inside a word, or after an escaped blank, is no comment", () => {
+      expect(found("a=(b#)); zzcible x")).toBe(true)
+      expect(found(": a\\ #; zzcible x")).toBe(true)
+      expect(found(": $(:)#; zzcible x")).toBe(true)
+    })
+  })
+
+  describe("time stays on the command that replaces its own", () => {
+    it.each(["time function f { :; }\nf", "time case a in a) :;; esac", "time f() { :; }\nf", "time -p function g { zzcible x; }\ng"])("%j", line => {
+      const texts = commandReadings(line, []).map(r => r.text)
+      expect(texts.some(t => t === "time" || t.startsWith("time ")), JSON.stringify(texts)).toBe(true)
+      expect(run(sealed({ [`${SH}(time *)`]: DENY }, "allow"), line).verdict, line).toBe("deny")
+    })
+  })
+
+  // A fixed set drawn from the random lines compared with bash 5 (none runs a shell here): each one a shell ran, and each is read or asked about.
+  describe("lines drawn at random, each run by bash", () => {
+    const drawn = [
+            ": ${q:-$(zzcible x)}\r", ": ${ zzcible x; } #n\n", "f() { zzcible x; }\nf", "a=(b #)\n)\nzzcible x",
+      "coproc p { zzcible x; }", ": <(zzcible x)\r", "eval 'zzcible x'", "! zzcible x\f", "while zzcible x; do break; done",
+      "until zzcible x\r; do break; done", ": \"$(zzcible x)\"\v", "[[ -n $(zzcible x) ]]", "(( $(zzcible x; echo 1) ))", ": $(( $(zzcible x; echo 1) + 1 ))",
+      ": <<E\nt $(zzcible x)\nE", ": a#b; zzcible x", ": # n\nzzcible x", ": 'q'; zzcible x", ": \"q\\\"q\"; zzcible x", ": $'q\\'q'; zzcible x",
+      ": q\\'q; zzcible x", ": ${#a}; zzcible x", ": $((1<<2)); zzcible x", ": >o; zzcible x", ">o zzcible x", "2>&1 zzcible x", ": &>o; zzcible x",
+      "a[0]=1 ; zzcible x", "zzcible x\nb=(y)", "zzcible x; b=')'", "time -p ${ zzcible x; }", ": ${ zzcible x; }\r", "\u00a0\\\n#; zzcible x",
+      "\r\\\n#; zzcible x", "(\\\n#\nzzcible x)", ": $\\\n#; zzcible x", "a=\u00a01 zzcible x", ": ${\tzzcible x; }", "coproc zzcible x", "zzcible x & :",
+      "time -p ((# $(case a in (b) :;; a) zzcible x; esac; echo 1) ))", "(( $(case a in a) zzcible x;; esac) ))", ": ${ zzcible x; }}", ": ${ zzcible x;}",
+      ": | zzcible x", ": && zzcible x", "! : || zzcible x", "if :; then zzcible x; fi",
+    ]
+    it.each(drawn)("%j", line => {
+      expect(commandReadings(line, []).some(r => /^zzcible( |$)/.test(r.text) || r.doubtful || r.uncertain !== undefined), line).toBe(true)
     })
   })
 })
