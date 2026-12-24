@@ -18,6 +18,8 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalLateWakeTarget, ApprovalRecord } from "./types.js"
 import { settleApprovalWaitJobs } from "./wait-adapter.js"
+import type { ContinuityRestartDeps } from "./resumption/continuity-restart.js"
+import { hasRevivableEnd } from "./resumption/revivable.js"
 import { approvalNoticeText as noticeText, isDelegatedCancel } from "./resumption/notice.js"
 
 export interface ApprovalWakeRegistry {
@@ -32,7 +34,7 @@ const isLive = (d: SessionDescriptor | undefined): boolean =>
 /** A session that is not running but may be revived in place by the daemon: not retired (so no deliberate
  *  end, no archive, no successor), not an external row (no process to restart; its inbox is the way in). */
 const isRevivable = (d: SessionDescriptor | undefined): boolean =>
-  !!d && !isRetired(d) && !isLive(d) && d.kind !== "external" && (d.status === "exited" || d.status === "error" || d.status === "killed")
+  !!d && !isRetired(d) && !isLive(d) && d.kind !== "external" && hasRevivableEnd(d) && (d.status === "exited" || d.status === "error" || d.status === "killed")
 
 /**
  * The conversation that must hear the answer: the session that asked, or its continuation the daemon
@@ -70,27 +72,40 @@ export function resolveWakeCandidate(
   return head && isRevivable(head) ? { session: head, revive: true } : undefined
 }
 
-/**
- * `recordDelegatedAnswer` withdraws the approvals linked to a harness permission or a parked
- * workflow step an orchestrator (or the operator) just answered. The request WAS answered, and the
- * session it came from learns the answer by its own path (the permission answer, the workflow
- * resuming), so the cancel is not news for the requester's `wake`: no plain notice for it. A
- * session that joined through `approval_wait` and has no open job is told what happened. Read from
- * the field only `recordDelegatedAnswer` sets, never from the free-text cancel reason.
- */
 export function wireApprovalWake(opts: {
   registry: ApprovalWakeRegistry
   sessionEvents: SessionEventBus
   getApproval: (id: string) => ApprovalRecord | undefined
   /** The late targets of a record (`engine.getLateWake`); the engine's reads leave them out. */
   getLateWake?: (id: string) => readonly ApprovalLateWakeTarget[]
-  /** Restarts a stopped, not retired session in place and returns the id that now runs (the follow delivery's hook). */
+  /** Restarts a stopped, not retired session and returns the id that now runs THE SAME conversation: it throws
+   *  rather than return a blank one (`reviveWithContinuity`). */
   restartSession?: (sessionId: string) => Promise<string>
+  /** What the daemon's own revival needs (`reviveWithContinuity`); used when no `restartSession` is given. Loaded on first use. */
+  revive?: ContinuityRestartDeps
+  /** The engine's proof that a decision came from the declared owner; the notice then says "the owner". */
+  isOwner?: (channel: string, actorId: string | undefined) => boolean
   /** Where a notice that could not be sent is reported. Default: the daemon's warning log. */
   log?: (line: string) => void
 }): () => void {
   const { registry, sessionEvents, getApproval, getLateWake } = opts
   const log = opts.log ?? ((line: string) => console.warn(line))
+  const restartOnce: ((id: string) => Promise<string>) | undefined =
+    opts.restartSession ??
+    (opts.revive
+      ? async id => (await import("./resumption/continuity-restart.js")).reviveWithContinuity(opts.revive!, id)
+      : undefined)
+  // Two approvals ending together for the same stopped conversation share one revival, never two restarts.
+  const revivals = new Map<string, Promise<string>>()
+  const restartSession: ((id: string) => Promise<string>) | undefined = restartOnce
+    ? id => {
+        const pending = revivals.get(id)
+        if (pending) return pending
+        const started = restartOnce(id).finally(() => revivals.delete(id))
+        revivals.set(id, started)
+        return started
+      }
+    : undefined
 
   /**
    * One terminal event: the targets are `wake` plus the late targets, resolved
@@ -104,7 +119,15 @@ export function wireApprovalWake(opts: {
     const targets = new Map<string, { target: SessionDescriptor; late: boolean; revive: boolean }>()
     const add = (wake: NonNullable<ApprovalRecord["wake"]>, late: boolean): void => {
       const found = resolveWakeCandidate(registry, wake)
-      const target = found && (!found.revive || opts.restartSession) ? found.session : undefined
+      // A decision (approved or refused) is worth restarting a stopped conversation for. "Nothing was decided"
+      // (expired, cancelled) is not: with a 7-day lifetime a restart would bring back old sessions, and their
+      // cost, only to say so. Those reach a conversation that is already reachable, else a log line.
+      const decided = record.status === "approved" || record.status === "denied"
+      if (found?.revive && !decided) {
+        log(`[approval-wake] ${record.id}: ${record.status}; ${found.session.id} is stopped and is not restarted for it`)
+        return
+      }
+      const target = found && (!found.revive || restartSession) ? found.session : undefined
       if (!target) log(`[approval-wake] ${record.id}: no reachable conversation for ${wake.sessionId ?? "an unproven target"}; nothing sent`)
       // A session is not told about its own act: the one that cancelled its own request.
       if (!target || (record.cancelledBySession !== undefined && (target.id === record.cancelledBySession || wake.sessionId === record.cancelledBySession))) return
@@ -117,12 +140,13 @@ export function wireApprovalWake(opts: {
     }
     for (const id of reported) targets.delete(id)
     for (const { target, late, revive } of targets.values()) {
-      const text = noticeText(record, !late)
+      const text = noticeText(record, !late, { ...(opts.isOwner ? { isOwner: opts.isOwner } : {}) })
       if (target.promptQueue?.some(p => p.message === text)) continue
       const provenance = `approval:${record.id}`
+      let to = target.id
       const send = async (): Promise<void> => {
         // Revived in place, same conversation; a failure to restart is reported, not turned into another target.
-        const to = revive ? await opts.restartSession!(target.id) : target.id
+        to = revive ? await restartSession!(target.id) : target.id
         const result = await registry.sendMessage(
           createSessionMessage({ to, from: { relation: "system" }, text, kind: "notice", urgency: "next-turn" }),
           { source: provenance, origin: provenance },
@@ -131,7 +155,7 @@ export function wireApprovalWake(opts: {
         if (refused !== undefined) log(`[approval-wake] notice for ${record.id} to ${to} refused: ${String(refused)}`)
       }
       void send().catch((err: unknown) => {
-        log(`[approval-wake] notice for ${record.id} to ${target.id} not sent: ${err instanceof Error ? err.message : String(err)}`)
+        log(`[approval-wake] notice for ${record.id} to ${to} not sent: ${err instanceof Error ? err.message : String(err)}`)
       })
     }
   }
@@ -145,3 +169,4 @@ export function wireApprovalWake(opts: {
     for (const off of offs) off()
   }
 }
+

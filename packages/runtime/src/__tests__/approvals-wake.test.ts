@@ -62,7 +62,7 @@ describe("approval wake", () => {
 
     expect(sent).toHaveLength(1)
     expect(sent[0]!.to).toBe("sess_a")
-    expect(sent[0]!.text).toContain(`[Approbation ${rec.id} décidée : approved]`)
+    expect(sent[0]!.text).toContain(`[Approval ${rec.id} decided: approved]`)
   })
 
   it("denied: the verdict reads refused", async () => {
@@ -71,7 +71,7 @@ describe("approval wake", () => {
 
     await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
 
-    expect(sent[0]!.text).toContain(`[Approbation ${rec.id} décidée : refused]`)
+    expect(sent[0]!.text).toContain(`[Approval ${rec.id} decided: refused]`)
   })
 
   it("the requester was replaced since the request: its successor hears the decision", async () => {

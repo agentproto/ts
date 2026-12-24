@@ -15,13 +15,15 @@ import type { ReadableCardInput } from "./readable-card.js"
 import type { ApprovalApprover, ApprovalRequester, ApprovalStatus } from "./types.js"
 
 /** What a human-approval site opens: `card` asks the engine for the readable card. */
-export interface HumanApprovalRequest { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; card?: Pick<ReadableCardInput, "tool" | "args">; preview: unknown; payload: unknown; expiresAt: string; intake?: RequestIntake }
+export interface HumanApprovalRequest { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; card?: Pick<ReadableCardInput, "tool" | "args">; preview: unknown; payload: unknown; expiresAt: string; intake?: RequestIntake; wake?: false }
 
 /** The engine surface the wait loop needs. Both call sites pass a superset. */
 export interface HumanApprovalEngine {
   request(input: HumanApprovalRequest, requester: ApprovalRequester): { id: string; status: ApprovalStatus }
   wait(id: string, timeoutMs: number): Promise<{ id: string; status: ApprovalStatus } | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
+  /** Arms the wake of a request that is still pending (a wait that stopped before the answer). */
+  armWake?(id: string, sessionId: string): boolean
 }
 
 /** One wait never blocks longer than this; the loop re-checks. */
@@ -53,11 +55,17 @@ export async function requestHumanApproval(
   requester: ApprovalRequester,
   opts: { deadline: number; signal?: AbortSignal; waitSliceMs?: number },
 ): Promise<HumanApprovalOutcome> {
-  const record = await engine.request(input, requester)
+  // The caller waits here and learns the answer itself: no second message while it waits.
+  const record = await engine.request({ ...input, wake: false }, requester)
   let current = record
+  // The wait ended and the request stays open: a late answer must reach the session that asked.
+  const stopped = <T extends HumanApprovalOutcome>(outcome: T): T => {
+    if ("sessionId" in requester) engine.armWake?.(record.id, requester.sessionId)
+    return outcome
+  }
   while (current.status === "pending") {
     const remaining = opts.deadline - Date.now()
-    if (remaining <= 0) return { outcome: "expired" }
+    if (remaining <= 0) return stopped({ outcome: "expired" })
     const waiting = engine.wait(record.id, Math.min(remaining, opts.waitSliceMs ?? WAIT_SLICE_MS))
     const next = opts.signal
       ? await new Promise<{ id: string; status: ApprovalStatus } | undefined>((resolve, reject) => {
@@ -68,8 +76,8 @@ export async function requestHumanApproval(
           waiting.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancelled))
         }).catch(() => undefined)
       : await waiting
-    if (opts.signal?.aborted) return { outcome: "cancelled" }
-    if (!next) return { outcome: "disappeared" }
+    if (opts.signal?.aborted) return stopped({ outcome: "cancelled" })
+    if (!next) return stopped({ outcome: "disappeared" })
     current = next
   }
   return { outcome: "decided", status: current.status, id: current.id }
