@@ -70,7 +70,11 @@ export function translateRules(input: TranslateInput): Translation {
   const hPrefix = `harness:${input.harness}/`
   const ids = [input.agent, ...(input.launchers ?? [])]
   // The engine reads every layer for any identity of the chain that has no `operator` (the agent itself or a launcher): one such identity is enough.
+  // That is not the same as the agent being unknown: a launcher that has none only widens the layers read, and the rules keep their precise lines.
   const identified = ids.every(i => i.operator !== undefined)
+  const agentNamed = input.agent.operator !== undefined
+  /** The layers of the named identities of the chain: a rule found elsewhere is there only because an identity of the chain has no operator. */
+  const ownLayers = new Set<string>()
 
   const classify = (p: ParsedPattern): Kind => {
     if (!p.understood) return { k: "unknown" }
@@ -93,6 +97,12 @@ export function translateRules(input: TranslateInput): Translation {
     if (!identified) return [[...rules.layers.values()]]
     return [...ids.map(i => agentLayerKey(i.operator)), undefined].map(key => layerChain(rules, key !== undefined && rules.layers.has(key) ? key : undefined))
   }
+  const markOwn = (rules: ParsedRules): void => {
+    for (const i of ids) {
+      const key = agentLayerKey(i.operator)
+      if (i.operator !== undefined) for (const l of layerChain(rules, key !== undefined && rules.layers.has(key) ? key : undefined)) ownLayers.add(`${l.kind}:${l.name}`)
+    }
+  }
   const layersOf = (rules: ParsedRules): Layer[] => {
     const out = new Map<string, Layer>()
     for (const chain of chains(rules)) for (const l of chain) out.set(`${l.kind}:${l.name}`, l)
@@ -102,9 +112,9 @@ export function translateRules(input: TranslateInput): Translation {
    * Every `"*"` of a layer in a chain that can apply which is not an `allow`. Not only the nearest: the engine skips the `allow` star of an identity
    * that is not proved (`stepsThreeToFive`) and then reads the next one, so a farther `ask` or `deny` star can decide. An `allow` star gives nothing.
    */
-  const writtenStars = (rules: ParsedRules): Array<{ key: string; id: string; verdict: "ask" | "deny" }> => {
-    const out = new Map<string, { key: string; id: string; verdict: "ask" | "deny" }>()
-    for (const chain of chains(rules)) for (const l of chain) if (l.star !== undefined && l.star !== "allow") out.set(`${l.kind}:${l.name}`, { key: `${l.kind}:${l.name}:*`, id: `${l.name}:*`, verdict: l.star })
+  const writtenStars = (rules: ParsedRules): Array<{ key: string; id: string; layer: string; verdict: "ask" | "deny" }> => {
+    const out = new Map<string, { key: string; id: string; layer: string; verdict: "ask" | "deny" }>()
+    for (const chain of chains(rules)) for (const l of chain) if (l.star !== undefined && l.star !== "allow") out.set(`${l.kind}:${l.name}`, { key: `${l.kind}:${l.name}:*`, id: `${l.name}:*`, layer: `${l.kind}:${l.name}`, verdict: l.star })
     return [...out.values()]
   }
 
@@ -116,13 +126,15 @@ export function translateRules(input: TranslateInput): Translation {
       const s: Src = { key: `${layer.kind}:${layer.name}:${text}`, id: `${layer.name}:${text}`, pattern: text, from: r.decision }
       const kind = classify(r.pattern)
       // An unsealed rule only ever makes a call stricter; a rule of an agent that cannot be named is asked at its tool: the daemon sorts it out.
-      const coarse = copy === "unsealed" || !identified
+      const coarse = copy === "unsealed" || !agentNamed
       const reason: UntranslatableReason = copy === "unsealed" ? "unsealed_or_unreadable" : "agent_not_identified"
+      // Found only because a launcher has no operator: the line is the rule's own, and a distinct reason names the launcher.
+      const viaLauncher = copy === "sealed" && agentNamed && !identified && !ownLayers.has(`${layer.kind}:${layer.name}`)
       switch (kind.k) {
         case "ignore": break
         case "unknown": note(s.key, s.id, text, "pattern_not_understood", false); break
         case "daemon": note(s.key, s.id, text, "daemon_door", false); break
-        case "star": case "every": askEveryTool(s, coarse ? reason : "star_fallback"); break
+        case "star": case "every": askEveryTool(s, coarse ? reason : viaLauncher ? "launcher_not_identified" : "star_fallback"); break
         case "category": note(s.key, s.id, text, coarse ? reason : "category_pattern", true, { onlyIfAsked: true }); break
         case "tool": {
           if (!verified) { note(s.key, s.id, text, "harness_form_unverified", true, { onlyIfAsked: true }); break }
@@ -132,17 +144,21 @@ export function translateRules(input: TranslateInput): Translation {
           else {
             const line = renderClaudeAsk(kind.kind, kind.name, p.glob, p.globStar === true)
             if (line === undefined) askTool(s, "glob_not_expressible", kind.kind, kind.name)
-            else entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision })
+            else {
+              entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision })
+              if (viaLauncher) note(s.key, s.id, text, "launcher_not_identified", false, { coveredBy: line.text })
+            }
           }
         }
       }
     }
   }
+  if (sealed.state === "ok") markOwn(sealed.rules)
   if (sealed.state === "ok") for (const l of layersOf(sealed.rules)) walk(l.rules, l, "sealed")
   if (unsealed.state === "ok") for (const l of layersOf(unsealed.rules)) walk(l.rules, l, "unsealed")
   // A written `"*"` that asks or refuses is the daemon's fallback for every tool, so every tool asks. (An unsealed copy never reads its `"*"`.)
   if (sealed.state === "ok") {
-    for (const st of writtenStars(sealed.rules)) askEveryTool({ key: st.key, id: st.id, pattern: "*", from: st.verdict }, identified ? "star_fallback" : "agent_not_identified")
+    for (const st of writtenStars(sealed.rules)) askEveryTool({ key: st.key, id: st.id, pattern: "*", from: st.verdict }, !agentNamed ? "agent_not_identified" : !identified && !ownLayers.has(st.layer) ? "launcher_not_identified" : "star_fallback")
   }
   return finish()
 }

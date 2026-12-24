@@ -50,6 +50,7 @@ import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
+import { launchIdentityOf } from "../../approvals/native-lines/launch-identity.js"
 
 export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult | undefined {
   const { deps } = ctx
@@ -971,6 +972,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const parentHint = attachDecision.parent
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
+  ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
   // depth (`callerScope.depth + 1`, computed above). For a hint-attributed
   // root spawn — which carries no scope and therefore no gating depth — derive

@@ -15,6 +15,8 @@
  * server.
  */
 import { agentprotoHome } from "./agentproto-home.js"
+import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
+import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
@@ -2486,8 +2488,10 @@ export interface GatewayHandle {
  * implicitly when those close.
  */
 export async function createGateway(
-  opts: CreateGatewayOptions,
+  givenOpts: CreateGatewayOptions,
 ): Promise<GatewayHandle> {
+  // Every session this gateway starts goes through its adapter resolver: the native lines are applied there, once.
+  const opts = withNativeLinesOptions(givenOpts)
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
@@ -6968,41 +6972,6 @@ export async function createGateway(
 // ── helpers ──────────────────────────────────────────────────────────
 
 const noopBuildAgent: BuildHeartbeatAgent = async () => null
-
-async function runBoot(
-  workspace: string,
-  opts: CreateGatewayOptions,
-  conversations: import("./conversations/conversations.js").ConversationStore,
-  events: import("./events.js").RuntimeEvents,
-): Promise<void> {
-  const path = join(workspace, "BOOT.md")
-  if (!existsSync(path)) return
-  const body = (await readFile(path, "utf8")).trim()
-  if (!body) return
-  if (!opts.buildAgent || !opts.defaultBootAgent) return
-
-  const agent = await opts.buildAgent(opts.defaultBootAgent)
-  if (!agent) return
-
-  const conversationId = `boot-${new Date().toISOString().slice(0, 19).replace(/[:.]/g, "-")}`
-  await conversations.open(conversationId, { agent: opts.defaultBootAgent })
-  await conversations.appendTurn(conversationId, "user", body, {
-    attribution: "boot",
-  })
-  const reply = await agent.generate(body)
-  await conversations.appendTurn(conversationId, "assistant", reply.text, {
-    attribution: opts.defaultBootAgent,
-  })
-  events.emit({
-    type: "heartbeat-fired",
-    at: new Date().toISOString(),
-    agent: opts.defaultBootAgent,
-    conversationId,
-    prompt: body,
-    reply: reply.text,
-    durationMs: 0,
-  })
-}
 
 // ── Windowed cost-budget caps (phase 4) ──────────────────────────────────────
 // The pure decision helper + its result type, plus a re-export of the shared

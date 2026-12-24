@@ -27,6 +27,7 @@ export type UntranslatableReason =
   | "star_fallback"
   | "unsealed_or_unreadable"
   | "agent_not_identified"
+  | "launcher_not_identified"
   | "daemon_door"
   | "ask_not_applied"
   | "deny_not_applied"

@@ -7,6 +7,7 @@
  * forwards the resulting StreamEvent stream.
  */
 
+import { withNativeSettings } from "./native-settings.js"
 import type { ChildProcess } from "node:child_process"
 import { Readable, Writable } from "node:stream"
 import {
@@ -199,6 +200,33 @@ function defaultPermissionHandlerForMode(
     : autoAllowPermissionHandler
 }
 
+/**
+ * Asks the handler once for a request a rule speaks about. Its refusal (or cancellation, or a throw, which is not an approval)
+ * is returned to be used as the answer; an approval returns undefined: the request is held and the rules judge it.
+ */
+async function consultedOnce(handler: AcpPermissionHandler, params: AcpPermissionRequestParams): Promise<AcpPermissionOutcome | undefined> {
+  const refused: AcpPermissionOutcome = { outcome: { outcome: "cancelled" } }
+  try {
+    const answer = await handler(params)
+    if (answer.outcome.outcome !== "selected") return answer
+    const chosen = answer.outcome.optionId
+    const allows = (params.options ?? []).some(o => o.optionId === chosen && typeof o.kind === "string" && o.kind.startsWith("allow"))
+    return allows ? undefined : answer
+  } catch {
+    return refused
+  }
+}
+
+/** What a rules look is told about a permission request: the tool's own name (never a title) when it could be resolved. */
+export interface RulesLookRequest {
+  toolName: string | undefined
+  toolCallId: string | undefined
+  rawInput: unknown
+  options: ReadonlyArray<{ optionId: string; kind?: string }>
+}
+/** Says only whether a rule speaks about the request: never a verdict. */
+export type RulesLook = (request: RulesLookRequest) => Promise<boolean>
+
 export interface AcpProtocolOptions {
   child: ChildProcess
   cwd: string
@@ -208,7 +236,9 @@ export interface AcpProtocolOptions {
    *  `planModePermissionHandler` when `requestedMode === "plan"`. Pass a
    *  custom handler to plumb requests through a UI / governance
    *  policy. Throwing or returning a rejected promise bubbles to the
-   *  agent as an internal error. */
+   *  agent as an internal error, except when `rulesLook` is set and a rule
+   *  speaks about the request: the handler is then consulted once and a throw
+   *  there is a cancellation of the request, not an error for the agent. */
   onPermissionRequest?: AcpPermissionHandler
   /**
    * AIP-45 mode requested at spawn (`opts.config.mode` in
@@ -225,6 +255,16 @@ export interface AcpProtocolOptions {
    * set. Default false (unchanged: requests are auto-answered in-arm).
    */
   permissionHold?: boolean
+  /**
+   * Hold by rules: without `permissionHold`, each permission request first goes to this look; `true` holds it
+   * (a rule speaks about it), `false` leaves it to the handler above. Forwarded to `createAcpClient({ rulesLook })`.
+   * Contract of the handler (`onPermissionRequest`, or the one of the requested mode): it is called AT MOST ONCE per
+   * request. When no rule speaks, the request goes to it, once, as without this option. When a rule speaks (or the look
+   * fails), it is consulted once: a refusal is its answer and is used as it is, so a rule never makes a session more
+   * permissive than it is (plan mode still refuses a write, a command and the plan exit); an approval leaves the place
+   * to the hold, and the rules judge. A handler therefore needs no extra care about being called twice.
+   */
+  rulesLook?: RulesLook
   /**
    * Opt into mid-turn steering via a concurrent `session/prompt` for a
    * harness that does not advertise the ACP `_session/steering` extension
@@ -288,9 +328,10 @@ export function createAcpProtocolArm(
       const permissionHandler =
         options.onPermissionRequest ??
         defaultPermissionHandlerForMode(options.requestedMode)
-      // A held request carries the tool's own name next to its title: from the request's `_meta` or the `tool_call`
-      // announcement of the same call on this connection, never from the title (`permission-tool-name.ts`).
-      const announced = options.permissionHold ? createToolCallAnnouncements() : undefined
+      // The tool's own name for each permission request, from the `tool_call` announcements of this connection.
+      const announced = createToolCallAnnouncements()
+      // The refusals the handler gave while the look was consulted, by request: handed back, not asked again.
+      const refusals = new WeakMap<object, AcpPermissionOutcome>()
       client = await createAcpClient({
         output,
         input,
@@ -303,7 +344,35 @@ export function createAcpProtocolArm(
         // Permission-hold mode: surface + park requests for the daemon inbox
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
-        ...(announced ? { permissionToolName: (params: unknown) => resolvePermissionToolName(params as AcpPermissionRequestParams, announced) } : {}),
+        ...(options.rulesLook
+          ? {
+              rulesLook: async (params: unknown) => {
+                const p = params as AcpPermissionRequestParams
+                // The rules are read first. When none speaks, nothing is consulted here: the request goes to the handler it always
+                // went to, which is then called once. When one speaks (or the look fails), the handler is consulted ONCE, and a
+                // refusal is its answer and is used as it is (plan mode refuses a write, a command and the plan exit): a rule never
+                // makes a session more permissive than it is. An approval leaves the place to the hold: the rules judge.
+                let speaks: boolean
+                try {
+                  speaks = await options.rulesLook!({
+                    toolName: resolvePermissionToolName(p, announced),
+                    toolCallId: p.toolCall?.toolCallId,
+                    rawInput: p.toolCall?.rawInput,
+                    options: (p.options ?? []).filter((o): o is { optionId: string; kind?: string } => typeof o?.optionId === "string"),
+                  })
+                } catch {
+                  speaks = true
+                }
+                if (!speaks) return false
+                const answer = await consultedOnce(permissionHandler, p)
+                if (answer === undefined) return true
+                refusals.set(p, answer)
+                return false
+              },
+            }
+          : {}),
+        // The hold carries the resolved name next to the title (`agent-prompt.resolvedToolName`).
+        ...(options.permissionHold || options.rulesLook ? { permissionToolName: (params: unknown) => resolvePermissionToolName(params as AcpPermissionRequestParams, announced) } : {}),
         // Opt-in mid-turn steering via a concurrent prompt (see
         // AcpProtocolOptions); off unless the manifest declares it.
         ...(options.concurrentPromptSteering ? { concurrentPromptSteering: true } : {}),
@@ -316,9 +385,14 @@ export function createAcpProtocolArm(
         // (via `AcpClientOptions.handlers`), which is assignable to
         // `AcpPermissionRequestParams` — so no cast is needed on either side.
         handlers: {
-          requestPermission: async (params: AcpPermissionRequestParams) => permissionHandler(params),
-          ...(permissionHandler.observeUpdate || announced
-            ? { sessionUpdate: async (params: unknown) => { announced?.observeUpdate(params); permissionHandler.observeUpdate?.(params) } }
+          // A refusal the look already got from the handler is the answer: the handler is not asked a second time.
+          requestPermission: async (params: AcpPermissionRequestParams) => {
+            const given = refusals.get(params)
+            if (given !== undefined) { refusals.delete(params); return given }
+            return permissionHandler(params)
+          },
+          ...(permissionHandler.observeUpdate || options.permissionHold || options.rulesLook
+            ? { sessionUpdate: async (params: unknown) => { announced.observeUpdate(params); permissionHandler.observeUpdate?.(params) } }
             : {}),
         },
       })
@@ -341,6 +415,13 @@ export function createAcpProtocolArm(
       // No silent fallback to `newSession` on resume failure — that
       // would create a new session quietly and lose continuity, which
       // is the bug we're trying to prevent. Let the error propagate.
+      // `_meta` of `session/new` and `session/load`: the system prompt and, only when the daemon computed lines for this
+      // session, `claudeCode.options.settings`. No line: the same `_meta` as before, byte for byte.
+      const { meta: sessionMeta, applied: linesApplied } = withNativeSettings(
+        opts.appendSystemPrompt ? { systemPrompt: { append: opts.appendSystemPrompt } } : undefined,
+        opts.nativeSettings,
+      )
+      if (!linesApplied) console.warn("[acp] the native permission lines were not applied: the session already carries its own `settings` in another shape")
       if (opts.resumeSessionId) {
         const connected = client
         const loadParams: Parameters<AcpClient["loadSession"]>[0] = {
@@ -359,9 +440,7 @@ export function createAcpProtocolArm(
           // claude-agent-acp re-reads `_meta.systemPrompt` on loadSession too
           // (native-resume cold-spawns every turn) — sent on BOTH calls or
           // the text is lost after turn 1.
-          ...(opts.appendSystemPrompt
-            ? { meta: { systemPrompt: { append: opts.appendSystemPrompt } } }
-            : {}),
+          ...(sessionMeta ? { meta: sessionMeta } : {}),
         }
         // A thread whose previous process was just stopped can be refused for
         // a few seconds; wait for it instead of failing the resume.
@@ -377,9 +456,7 @@ export function createAcpProtocolArm(
           ...(opts.model ? { model: opts.model } : {}),
           ...(opts.effort ? { effort: opts.effort } : {}),
           ...(opts.mode ? { mode: opts.mode } : {}),
-          ...(opts.appendSystemPrompt
-            ? { meta: { systemPrompt: { append: opts.appendSystemPrompt } } }
-            : {}),
+          ...(sessionMeta ? { meta: sessionMeta } : {}),
         })
       }
     },

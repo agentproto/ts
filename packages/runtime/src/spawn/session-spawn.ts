@@ -1197,6 +1197,7 @@ async function spawnAgentSessionOnce(
       const adapterMcpServers = adapterMcpServersForStart()
       return {
         cwd: startCwd,
+        launchIdentity: ctx.launchIdentity,
         ...(resumeTarget ? { resumeSessionId: resumeTarget.adapterSessionId } : {}),
         // Persistent isolated-config dir, keyed by this session's id —
         // recorded on the descriptor so restart/lazy-resume can hand the
@@ -2051,8 +2052,8 @@ async function spawnAgentSessionOnce(
     const initialSystemPrompt = composedPreamble(ctx.effectivePrompt, ctx.input.prompt)
     const desc = registry.spawnAgent({
       id: mintedSessionId,
-      ...(recordedOperator ? { operator: recordedOperator } : {}),
-      ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
+      ...ctx.launchIdentity,
+      ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
@@ -2121,8 +2122,7 @@ async function spawnAgentSessionOnce(
       // `parentSessionId` lineage hint on the anonymous root path (WP-R1). A
       // plain root spawn with no hint stays parentless at depth 0. `depth` is
       // the scope-derived depth for a scoped spawn, else the hint parent's
-      // `depth + 1` — see `recordedDepth`.
-      ...(parentSessionId ? { parentSessionId } : {}),
+      // `depth + 1` — see `recordedDepth`. (`parentSessionId` comes with `ctx.launchIdentity` above.)
       ...(attachDecision.detached || ctx.input.detached ? { detached: true } : {}),
       ...(ctx.input.remoteParent ? { remoteParent: ctx.input.remoteParent } : {}),
       ...(ctx.input.credentialRelay ? { credentialRelay: ctx.input.credentialRelay } : {}),

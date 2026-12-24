@@ -7,6 +7,8 @@
  * proprietary adapter arms.
  */
 
+import type { NativeSettings } from "./protocol/native-settings.js"
+import type { RulesLook } from "./protocol/acp-client.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -1175,6 +1177,12 @@ export interface AgentCliConnectOptions {
    */
   permissionHold?: boolean
   /**
+   * Native permission lines for this session (Claude Code's `permissions` block), computed by the daemon from its
+   * rules. Sent in `_meta.claudeCode.options.settings` of `session/new` and `session/load`. Absent: the `_meta` is
+   * unchanged. Arms that have no such channel ignore it.
+   */
+  nativeSettings?: NativeSettings
+  /**
    * Turn-idle watchdog, forwarded verbatim to the ACP arm's
    * `createAcpClient({ turnIdleTimeoutMs })` (see
    * `@agentproto/acp/client`'s `AcpClientOptions.turnIdleTimeoutMs` for
@@ -1508,6 +1516,15 @@ export interface AgentCliStartOptions {
    * auto-answer behaviour for every existing caller).
    */
   permissionHold?: boolean
+  /**
+   * Hold by rules, for a session that does not hold its permission requests (`permissionHold` keeps priority: when it
+   * is true, everything is held as before and this look changes nothing). Each permission request first goes to this
+   * look, which only says whether a rule speaks about it: `true` holds it (the daemon's rules judge it), `false`
+   * leaves it to the answer the client always gave. A look that throws holds the request. Never a verdict.
+   */
+  rulesLook?: RulesLook
+  /** Native permission lines for this session, see `AgentCliConnectOptions.nativeSettings`. */
+  nativeSettings?: NativeSettings
   /**
    * FULLY-RESOLVED billing-auth spec, computed by the runtime resolver
    * (`@agentproto/runtime`'s `spawn-defaults`/`session-spawn`) and applied

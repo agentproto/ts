@@ -1,0 +1,73 @@
+/**
+ * The native lines of one session, and the look that decides which of its permission requests the daemon's rules judge.
+ * The lines are `ask` lines only (`harness-translate/`): they make the harness ask about what a rule speaks about, and
+ * the look sends exactly those questions to the daemon, which decides with the same rules it reads at the call.
+ */
+
+import { harnessTarget } from "../../permissions/target-id.js"
+import { extractCommandArgs } from "../../tools/tool-call-record.js"
+import { payloadSha256 } from "../canonical.js"
+import type { CallGate } from "../call-gate/gate.js"
+import { translateRules, type Translation } from "../harness-translate/index.js"
+import type { RulesInput } from "../rules/types.js"
+import type { NativeLinesReader } from "./installed.js"
+import type { LaunchIdentity } from "./launch-identity.js"
+
+export const NATIVE_HARNESS = "claude-code"
+
+/** What the harness package carries in `_meta.claudeCode.options.settings`. */
+export interface NativeLinesSettings { permissions: { ask: string[] } }
+
+export interface RulesLookRequest { toolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }
+
+export interface NativeLines {
+  /** Absent when no written rule touches this agent: nothing is sent, the session starts exactly as before. */
+  settings?: NativeLinesSettings
+  translation: Translation
+  /** True when a rule is kept for the daemon to judge when the harness asks (the fiche shows it), whether or not a line was written. */
+  retained: boolean
+  /** Said once at the start of the session when its lines are not what its rules say: the rules could not be read, or their seal is missing. */
+  note?: string
+}
+
+const UNREADABLE: RulesInput = { sealed: { state: "unreadable", reason: "the rules could not be read at launch" }, unsealed: { state: "absent" } }
+
+/** The lines for the session `sessionId`, from the rules and the chain of identities read now. */
+export async function nativeLinesFor(reader: NativeLinesReader, sessionId: string, launch?: LaunchIdentity): Promise<NativeLines> {
+  const loaded = await reader.loadRules()
+  const { agent, launchers } = reader.chainOf(sessionId, launch)
+  const translation = translateRules({
+    harness: NATIVE_HARNESS, agent, launchers,
+    rules: loaded === "unreadable" ? UNREADABLE : loaded.input,
+    ...(loaded !== "unreadable" && loaded.sealMissing ? { sealMissing: true } : {}),
+  })
+  const note = loaded === "unreadable" ? "the rules could not be read" : loaded.sealMissing ? "the seal of the rules is missing" : undefined
+  return {
+    translation,
+    retained: translation.retainByRules,
+    ...(translation.entries.length > 0 ? { settings: { permissions: { ask: translation.entries.map(e => e.text) } } } : {}),
+    ...(note !== undefined ? { note } : {}),
+  }
+}
+
+/**
+ * The look: true when a written rule speaks about the call (it is then held and judged by the rules at that moment), false when nothing
+ * does (the request keeps the answer it always had). It never carries a verdict. An error is the caller's to treat: the request is held.
+ */
+export function rulesLookFor(gate: CallGate, sessionId: string): (req: RulesLookRequest) => Promise<boolean> {
+  return async req => {
+    // No name established (or an empty one): the question may well be one of our lines, and a title never gives a right.
+    // It is held, and the held path (`promptName`, `nameProved`) is the only judge: it can ask or refuse, never allow.
+    if (req.toolName === undefined || req.toolName === "") return true
+    const tool = req.toolName
+    const { command } = extractCommandArgs(req.rawInput)
+    const input = req.rawInput !== null && typeof req.rawInput === "object" && !Array.isArray(req.rawInput) ? (req.rawInput as Record<string, unknown>) : undefined
+    const seen = await gate.check({
+      site: "harness", target: harnessTarget(NATIVE_HARNESS, tool), sessionId, pathWithoutRule: true, peek: true,
+      payload: { harness: NATIVE_HARNESS, tool, ...(command !== undefined ? { command } : {}), inputSha256: payloadSha256(req.rawInput ?? null) },
+      ...(command !== undefined ? { matchString: command, shell: true as const } : {}),
+      ...(input !== undefined ? { input } : {}),
+    })
+    return seen.kind !== "path"
+  }
+}

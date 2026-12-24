@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest"
 import { checkSessionOwnerGate, checkOperatorLabelStamp } from "../sessions/owner.js"
 import { checkSuccessorDeclaration } from "../orchestration/lineage-handover.js"
 import { retireSession } from "../automation/session-retirement.js"
-import { healRestartParent } from "../lifecycle/restart-core.js"
+import { healRestartParent } from "../lifecycle/restart-parent.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 
 function fake(): AgentSessionLike {

@@ -508,3 +508,125 @@ describe("permission requests that carry no tool name (resolved from the tool_ca
     })
   })
 })
+
+describe("AcpProtocolArm.connect — native permission lines in the session `_meta`", () => {
+  beforeEach(() => {
+    newSessionCalls.length = 0
+    loadSessionCalls.length = 0
+    newSessionError = null
+  })
+  const lines = { permissions: { ask: ["Write"], deny: ["Bash(rm *)"] } }
+
+  it("no line: the params are the ones of before, with or without a system prompt, on both calls", async () => {
+    const arm = createAcpProtocolArm({ child: fakeChild(), cwd: "/work" })
+    await arm.connect({ ...baseConnect, cwd: "/work" })
+    expect(newSessionCalls[0]).toEqual({ cwd: "/work" })
+    expect("meta" in newSessionCalls[0]!).toBe(false)
+    await arm.connect({ ...baseConnect, cwd: "/work", appendSystemPrompt: "x", resumeSessionId: "s1" })
+    expect(loadSessionCalls[0]!.meta).toEqual({ systemPrompt: { append: "x" } })
+    await arm.connect({ ...baseConnect, cwd: "/work", appendSystemPrompt: "x" })
+    expect(newSessionCalls[1]!.meta).toEqual({ systemPrompt: { append: "x" } })
+    await arm.connect({ ...baseConnect, cwd: "/work", nativeSettings: { permissions: {} } })
+    expect("meta" in newSessionCalls[2]!).toBe(false)
+  })
+
+  it("lines: sent in `_meta.claudeCode.options.settings` on session/new AND session/load, next to the system prompt", async () => {
+    const arm = createAcpProtocolArm({ child: fakeChild(), cwd: "/work" })
+    await arm.connect({ ...baseConnect, cwd: "/work", nativeSettings: lines })
+    expect(newSessionCalls[0]!.meta).toEqual({ claudeCode: { options: { settings: lines } } })
+    await arm.connect({ ...baseConnect, cwd: "/work", nativeSettings: lines, appendSystemPrompt: "x", resumeSessionId: "s1" })
+    expect(loadSessionCalls[0]!.meta).toEqual({ systemPrompt: { append: "x" }, claudeCode: { options: { settings: lines } } })
+  })
+
+  it("rulesLook is handed to the client, with the tool's own name from the announcement (never the title), and only when given", async () => {
+    const look = vi.fn(async () => true)
+    const arm = createAcpProtocolArm({ child: fakeChild(), cwd: "/work", rulesLook: look })
+    await arm.connect({ ...baseConnect, cwd: "/work" })
+    const given = vi.mocked(createAcpClient).mock.lastCall![0] as unknown as {
+      rulesLook: (p: unknown) => Promise<boolean>
+      permissionToolName: (p: unknown) => string | undefined
+      handlers: { sessionUpdate: (p: unknown) => Promise<void> }
+    }
+    await given.handlers.sessionUpdate({ sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Write new.txt", _meta: { claudeCode: { toolName: "Write" } } } })
+    const request = { sessionId: "s", toolCall: { toolCallId: "tc1", title: "Write new.txt", rawInput: { file_path: "/w/new.txt" } }, options: [{ optionId: "a", kind: "allow_once" }] }
+    expect(await given.rulesLook(request)).toBe(true)
+    expect(look).toHaveBeenCalledWith({ toolName: "Write", toolCallId: "tc1", rawInput: { file_path: "/w/new.txt" }, options: [{ optionId: "a", kind: "allow_once" }] })
+    expect(given.permissionToolName(request)).toBe("Write")
+    // A request nothing announced has no name: the look is told so, it never reads the title.
+    await given.rulesLook({ ...request, toolCall: { toolCallId: "tc9", title: "Write x" } })
+    expect(look).toHaveBeenLastCalledWith(expect.objectContaining({ toolName: undefined }))
+    const plain = createAcpProtocolArm({ child: fakeChild(), cwd: "/work" })
+    await plain.connect({ ...baseConnect, cwd: "/work" })
+    const none = vi.mocked(createAcpClient).mock.lastCall![0] as unknown as Record<string, unknown>
+    expect("rulesLook" in none).toBe(false)
+    expect("permissionToolName" in none).toBe(false)
+  })
+
+  describe("a rule never makes a session more permissive than it is, and the handler is asked at most once", () => {
+    const OPTIONS = [{ optionId: "yes", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }]
+    const req = (kind: string, tool: string, id = "tc") => ({ sessionId: "s", toolCall: { toolCallId: id, title: tool, kind, rawInput: {}, _meta: { claudeCode: { toolName: tool } } }, options: OPTIONS })
+    async function arm(handler: AcpPermissionHandler | undefined, mode: string | undefined, look: () => Promise<boolean>) {
+      const rulesLook = vi.fn(look)
+      const a = createAcpProtocolArm({ child: fakeChild(), cwd: "/work", rulesLook, ...(mode ? { requestedMode: mode } : {}), ...(handler ? { onPermissionRequest: handler } : {}) })
+      await a.connect({ ...baseConnect, cwd: "/work" })
+      const given = vi.mocked(createAcpClient).mock.lastCall![0] as unknown as {
+        rulesLook: (p: unknown) => Promise<boolean>
+        handlers: { requestPermission: (p: unknown) => Promise<{ outcome: { outcome: string; optionId?: string } }> }
+      }
+      // What the ACP client does with a request: the look first, then the handler when the look did not hold it.
+      const run = async (p: unknown) => {
+        const held = await given.rulesLook(p).catch(() => true)
+        return held ? "held" : given.handlers.requestPermission(p)
+      }
+      return { rulesLook, run }
+    }
+
+    for (const [what, kind, tool] of [["a write", "edit", "Write"], ["a command", "execute", "Bash"], ["the plan exit", "switch_mode", "ExitPlanMode"], ["an MCP tool nobody granted", "other", "mcp__srv__t"]] as const) {
+      it(`plan, a rule speaks: ${what} keeps the handler's refusal, it is not held`, async () => {
+        const { rulesLook, run } = await arm(planModePermissionHandler, "plan", async () => true)
+        expect(await run(req(kind, tool))).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } })
+        expect(rulesLook).toHaveBeenCalledOnce()
+      })
+    }
+
+    it("plan, a rule speaks about a read: it is held (the handler would have accepted)", async () => {
+      const { run } = await arm(planModePermissionHandler, "plan", async () => true)
+      expect(await run(req("read", "Read"))).toBe("held")
+    })
+
+    it("plan, an MCP tool granted by name is held; the same tool not granted keeps the refusal", async () => {
+      const { run } = await arm(createPlanModePermissionHandler(["mcp__srv__t"]), "plan", async () => true)
+      expect(await run(req("other", "mcp__srv__t"))).toBe("held")
+      expect(await run(req("other", "mcp__srv__u"))).toMatchObject({ outcome: { optionId: "no" } })
+    })
+
+    it("no rule speaks: the handler is called exactly once and its answer is the answer", async () => {
+      const handler = vi.fn(planModePermissionHandler)
+      const { run } = await arm(handler, "plan", async () => false)
+      expect(await run(req("edit", "Write"))).toMatchObject({ outcome: { optionId: "no" } })
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
+    it("a rule speaks: the handler is consulted once, and its refusal is reused as it is, even if it would answer differently the second time", async () => {
+      let calls = 0
+      const handler: AcpPermissionHandler = () => (++calls === 1 ? { outcome: { outcome: "selected", optionId: "no" } } : { outcome: { outcome: "selected", optionId: "yes" } })
+      const { run } = await arm(handler, undefined, async () => true)
+      expect(await run(req("edit", "Write"))).toMatchObject({ outcome: { optionId: "no" } })
+      expect(calls).toBe(1)
+    })
+
+    it("a rule speaks and the handler approves: the request is held, the handler was consulted once and is not asked again", async () => {
+      const handler = vi.fn(async () => ({ outcome: { outcome: "selected" as const, optionId: "yes" } }))
+      const { run } = await arm(handler, undefined, async () => true)
+      expect(await run(req("edit", "Write"))).toBe("held")
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
+    it("a look that fails is a rule that speaks: the handler is consulted once, a refusal stands", async () => {
+      const handler = vi.fn(planModePermissionHandler)
+      const { run } = await arm(handler, "plan", async () => { throw new Error("boom") })
+      expect(await run(req("edit", "Write"))).toMatchObject({ outcome: { optionId: "no" } })
+      expect(handler).toHaveBeenCalledOnce()
+    })
+  })
+})

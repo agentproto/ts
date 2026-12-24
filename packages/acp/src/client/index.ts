@@ -209,6 +209,15 @@ export interface AcpClientOptions {
    */
   permissionHold?: boolean
   /**
+   * Hold by rules: without `permissionHold`, each `session/request_permission` first goes to this
+   * look. `true` (a rule speaks about the request) holds it exactly as `permissionHold` does;
+   * `false` leaves it to `handlers.requestPermission`, so a request no rule names is answered
+   * the way it would be without the look. A look that fails holds the request (an error never
+   * approves). Form elicitations are not held and not advertised by this option: only
+   * `permissionHold` does that.
+   */
+  rulesLook?: (params: unknown) => Promise<boolean>
+  /**
    * The tool's own name for a permission request (a title such as "Write new.txt" is not a name). It rides on the
    * held request's `agent-prompt` event as `resolvedToolName`; `undefined` (or no function): the event carries
    * `toolName` (the title) alone.
@@ -745,6 +754,7 @@ export async function createAcpClient(
   const connection: ClientConnection = buildClientApp(
     buildClientHandlers(options.handlers ?? {}, sessions, options.onActivity, {
       permissionHold: options.permissionHold ?? false,
+      ...(options.rulesLook ? { rulesLook: options.rulesLook } : {}),
       ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
       pendingPermissions,
       nextRequestId: () => `perm_${++permissionSeq}`,
@@ -1609,6 +1619,7 @@ function flush(state: SessionState) {
 
 interface PermissionHoldContext {
   permissionHold: boolean
+  rulesLook?: (params: unknown) => Promise<boolean>
   permissionToolName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
   nextRequestId: () => string
@@ -1882,6 +1893,10 @@ function buildClientHandlers(
       // Permission-hold mode intercepts BEFORE any auto-answer handler: the
       // request is surfaced + parked instead of resolved in-arm.
       if (hold.permissionHold) {
+        return holdPermissionRequest(params, sessions, hold) as never
+      }
+      // Hold by rules: only a request a rule speaks about is held; the others keep the answer they always had.
+      if (hold.rulesLook && (await hold.rulesLook(params).catch(() => true))) {
         return holdPermissionRequest(params, sessions, hold) as never
       }
       if (partial.requestPermission) return partial.requestPermission(params)

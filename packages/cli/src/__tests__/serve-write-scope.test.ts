@@ -22,6 +22,18 @@ const mk = (parent: string, prefix: string) => {
   return d
 }
 
+describe("serve.ts start options (native lines)", () => {
+  it("forwards the native settings and the rules look to the runtime, and omits them when absent", () => {
+    const rulesLook = async () => true
+    const nativeSettings = { permissions: { ask: ["Bash(rm *)"] } }
+    const on = buildRuntimeStartOptions({ cwd: "/w", nativeSettings, rulesLook } as never, {})
+    expect(on).toMatchObject({ nativeSettings, rulesLook })
+    const off = buildRuntimeStartOptions({ cwd: "/w" }, {})
+    expect("nativeSettings" in off).toBe(false)
+    expect("rulesLook" in off).toBe(false)
+  })
+})
+
 describe("serve.ts start options (closed paths)", () => {
   it("forwards commandSandboxUnreadable, and omits it when not requested", () => {
     const on = buildRuntimeStartOptions({ cwd: "/w", commandSandbox: "workspace", commandSandboxUnreadable: ["/a", "~/b"] }, {})

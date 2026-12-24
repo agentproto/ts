@@ -10,6 +10,7 @@ import {
   createAcpProtocolArm,
   createPlanModePermissionHandler,
   type AcpPermissionHandler,
+  type RulesLook,
 } from "./protocol/acp-client.js"
 import { createPrintSession } from "./protocol/print-arm.js"
 import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
@@ -1237,6 +1238,7 @@ export function createAgentCliRuntime(
         // plan-exit request and let the session write despite `plan`.
         permissionMode === "plan" ? "plan" : config?.mode,
         opts?.permissionHold ?? false,
+        opts?.permissionHold ? undefined : opts?.rulesLook,
         // An MCP tool the operator granted by name stays usable in plan.
         permissionMode === "plan" || config?.mode === "plan"
           ? createPlanModePermissionHandler(opts?.permissionAllow)
@@ -1354,6 +1356,7 @@ export function createAgentCliRuntime(
             ...(opts?.onActivity ? { onActivity: opts.onActivity } : {}),
             ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
             ...(opts?.permissionHold ? { permissionHold: true } : {}),
+            ...(opts?.nativeSettings ? { nativeSettings: opts.nativeSettings } : {}),
           }),
           "the protocol handshake",
         )
@@ -1566,6 +1569,7 @@ async function buildProtocolArm(
   cwd: string,
   requestedMode?: string,
   permissionHold?: boolean,
+  rulesLook?: RulesLook,
   onPermissionRequest?: AcpPermissionHandler,
 ): Promise<AgentCliClient> {
   switch (def.protocol) {
@@ -1580,6 +1584,7 @@ async function buildProtocolArm(
         requestedMode,
         ...(onPermissionRequest ? { onPermissionRequest } : {}),
         ...(permissionHold ? { permissionHold: true } : {}),
+        ...(rulesLook ? { rulesLook } : {}),
         ...(def.capabilities?.steeringViaConcurrentPrompt
           ? { concurrentPromptSteering: true }
           : {}),

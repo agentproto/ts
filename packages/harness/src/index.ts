@@ -76,9 +76,12 @@ export {
   createPlanModePermissionHandler,
   resolvePermissionToolName,
   type AcpPermissionHandler,
+  type RulesLook,
+  type RulesLookRequest,
   type AcpPermissionOutcome,
   type AcpPermissionRequestParams,
 } from "./protocol/acp-client.js"
+export { withNativeSettings, type NativeSettings } from "./protocol/native-settings.js"
 export {
   createPrintSession,
   mapMastraEvent,

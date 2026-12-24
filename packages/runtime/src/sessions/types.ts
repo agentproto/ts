@@ -201,6 +201,8 @@ export interface AgentSessionLike {
    *  (no host turn in flight — deliver as a normal prompt), `"unsupported"`.
    *  Never throws. Absent for sessions that can't steer. */
   steer?(content: unknown): Promise<"steered" | "promptRequired" | "unsupported">
+  /** The daemon's rules hold the permission requests a written rule speaks about, on a session that does not hold them all (`approvals/native-lines`). Absent: no. */
+  heldByRules?: boolean
   /** `daemonShutdown` ⇒ the daemon process is exiting: skip any slow
    *  pre-teardown work (a sandbox's work-branch delivery) and release the
    *  underlying resource immediately. */

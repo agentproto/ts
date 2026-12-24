@@ -18,7 +18,7 @@ export function buildRuntimeStartOptions(
     permissionHold, auth, posture, contextProfile, commandSandbox,
     commandSandboxWrites, commandSandboxUnreadable, additionalReadPaths, env, fsZones,
     isolateHostContext, preCompactCommand, permissionAllow,
-    appendSystemPrompt, memoryProjection,
+    appendSystemPrompt, memoryProjection, nativeSettings, rulesLook,
   } = input
   return {
     cwd,
@@ -33,6 +33,9 @@ export function buildRuntimeStartOptions(
     ...(sessionSkills?.length ? { sessionSkills } : {}),
     ...(onActivity ? { onActivity } : {}),
     ...(permissionHold ? { permissionHold: true } : {}),
+    // The daemon's rules, as native lines and as the look that holds the requests they speak about (claude-code only).
+    ...(nativeSettings ? { nativeSettings } : {}),
+    ...(rulesLook ? { rulesLook } : {}),
     ...(auth ? { auth } : {}),
     ...(typeof posture === "string" ? { posture } : {}),
     ...(contextProfile ? { contextProfile } : {}),
