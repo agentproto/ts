@@ -175,6 +175,9 @@ export interface FollowupLedger {
   /** The approval was used: close the host's own act-on-yes commitment
    *  `kept`, with the approval as verified evidence. */
   keepActOnYes(approvalId: string): FollowUp | undefined
+  /** Replace the titles this ledger copied from an approval (its wait and its act-on-yes commitment, closed ones too) by a neutral one.
+   *  Returns whether anything changed. */
+  neutralizeApprovalTitles(approvalId: string): boolean
 
   // ── host only: re-presentation (never reachable from an agent surface) ──
   /** Record one more presentation of an open wait. `via: "schedule"` uses a
@@ -621,6 +624,22 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return undefined
   }
 
+  const neutralizeApprovalTitles: FollowupLedger["neutralizeApprovalTitles"] = approvalId => {
+    const key = actOnYesKey(approvalId)
+    let changed = false
+    for (const f of byId.values()) {
+      const isWait = f.kind === "wait" && f.subject?.kind === "approval" && f.subject.ref === approvalId
+      const isYes = f.kind === "commitment" && f.openedBy === "host" && f.dedupeKey === key
+      if (!isWait && !isYes) continue
+      const title = isWait ? `approval ${approvalId}` : `Act on the yes to: approval ${approvalId}`.slice(0, limits.titleMax)
+      if (f.title === title) continue
+      f.title = title
+      changed = true
+    }
+    if (changed) persist()
+    return changed
+  }
+
   // ── re-presentation ─────────────────────────────────────────────────────
 
   const openWait = (id: string): FollowUp | undefined => {
@@ -807,6 +826,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     closeFromSubject,
     markSubjectUnanswered,
     keepActOnYes,
+    neutralizeApprovalTitles,
     recordRepresentation,
     snoozeWait,
     markReview,

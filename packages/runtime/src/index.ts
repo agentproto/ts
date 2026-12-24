@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -4179,7 +4179,7 @@ export async function createGateway(
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
   const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id), undefined, toolJobs.holds)
   startToolJobs(sessions, sessionEvents)
-  waitingOnSources.listHeldApprovals = () => approvalsEngine.list({ status: "pending" })
+  waitingOnSources.listHeldApprovals = heldApprovalSources(() => approvalsEngine.list({ status: "pending" }))
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
   // (`notifyParentOnCrash`) — delivers a `[child-crashed] …` notice into a

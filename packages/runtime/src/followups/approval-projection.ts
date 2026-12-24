@@ -24,6 +24,7 @@
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRecord } from "../approvals/types.js"
+import { keepsTitleOff } from "../approvals/isolated-view.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { FollowupLedger } from "./ledger.js"
 import type { FollowUp } from "./types.js"
@@ -72,7 +73,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
     const owner = ownerOf(record)
     ledger.openApprovalWait({
       approvalId: record.id,
-      title: record.title,
+      title: keepsTitleOff(record) ? `approval ${record.id}` : record.title,
       approvalKind: record.kind,
       requestedAt: record.requestedAt,
       ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
@@ -91,7 +92,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
         {
           kind: "commitment",
           owner: wait.owner as string,
-          title: `Act on the yes to: ${record.title}`.slice(0, ledger.limits.titleMax),
+          title: `Act on the yes to: ${keepsTitleOff(record) ? `approval ${record.id}` : record.title}`.slice(0, ledger.limits.titleMax),
           detail: `Approval ${record.id} (${record.kind}) was approved. Act on it, or close this saying why you did not.`,
           dedupeKey: actOnYesKey(record.id),
           links: [{ rel: "approval", ref: record.id }],
@@ -137,6 +138,8 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
   }
 
   const reconcile = (): void => {
+    // Lines written before their app was served on its own origin keep no title either.
+    for (const record of approvals.list({})) if (keepsTitleOff(record)) ledger.neutralizeApprovalTitles(record.id)
     // Reading each pending one lets the engine flip an elapsed request first.
     for (const record of approvals.list({ status: "pending" })) sync(record.id)
     // Anything still open in the ledger is re-read against its approval.
