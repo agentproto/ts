@@ -60,6 +60,11 @@ export interface ToolStep<
   /** Cache this step's output under the run's cacheKey; only its `input` is hashed
    *  (not `context`/secrets). Default false. */
   cacheable?: boolean
+  /** Optional step: when `isRegistered` reports the tool absent as the step
+   *  starts, the step succeeds with `{ unavailable: true, tool }` instead of
+   *  dispatching, and that result is never cached. Any other failure (a
+   *  rejected `isRegistered` included) fails the step. */
+  optional?: { isRegistered: () => Promise<boolean> }
   /** Hard wall-clock cap for this step's dispatch (driver resolve + execute),
    *  in ms. Bounds a driver that never settles its own promise (e.g. a `kind:
    *  cli` subprocess whose stdio pipe is held open by an orphaned grandchild

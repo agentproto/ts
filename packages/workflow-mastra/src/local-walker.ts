@@ -56,6 +56,8 @@ export async function runLocalStep(
 ): Promise<unknown> {
   switch (step.kind) {
     case "tool":
+      // Same rule as the plain runtime: only an absent tool is tolerated on an `optional` step.
+      if (step.optional && !(await step.optional.isRegistered())) return { unavailable: true, tool: step.tool.id }
       return runTool({
         tool: step.tool,
         candidates: step.candidates,

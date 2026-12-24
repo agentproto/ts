@@ -69,6 +69,8 @@ export interface CompileWorkflowOptions {
   /** Where a non-fatal remark about the workflow goes (one line each), e.g. a declared approval card that names no approval step.
    *  Omitted: nothing is said. A remark never fails the compile. */
   onWarn?: (line: string) => void
+  /** Whether a tool is registered right now; asked as an `optional` tool step starts. Omitted: an `optional` step always dispatches. */
+  isToolRegistered?: (toolId: string) => Promise<boolean>
 }
 
 export class WorkflowCompileError extends Error {
@@ -1151,6 +1153,8 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
         makeError: (message) => new WorkflowCompileError(message),
       })
       const timeoutMs = assertStepTimeoutMs(id, "tool", step.timeout_ms)
+      if (step.optional !== undefined && typeof step.optional !== "boolean")
+        throw new WorkflowCompileError(`tool step '${id}' has an invalid 'optional' (${JSON.stringify(step.optional)}) — must be a boolean`)
       return {
         kind: "tool",
         id,
@@ -1162,6 +1166,9 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
           : undefined,
         ...(opts.hostEnv ? { hostEnv: opts.hostEnv } : {}),
         ...(step.cacheable ? { cacheable: true } : {}),
+        ...(step.optional && opts.isToolRegistered
+          ? { optional: { isRegistered: () => opts.isToolRegistered!(toolId) } }
+          : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       }
     }

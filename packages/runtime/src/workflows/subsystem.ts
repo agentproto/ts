@@ -167,6 +167,8 @@ export interface WorkflowRunnerForDeps {
   getApprovalsEngine: () => ApprovalsEngine
   appToolApprovalTimeoutMs?: number
   resolveModelRoleId: (role: string) => Promise<string | undefined>
+  /** The tool ids the daemon dispatches right now; throws while the daemon is still booting. */
+  listRegisteredToolIds: () => Promise<string[]>
 }
 
 /**
@@ -248,6 +250,8 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
         ...merged,
         onWarn: line => console.warn(`[workflow] ${line}`),
         hostEnv: toolHostEnv,
+        // Asked as an `optional` tool step starts: an app that arrives or leaves between runs is seen. A daemon not ready throws, which fails the step.
+        isToolRegistered: async id => id in (appRegistryEntry?.tools ?? {}) || (await deps.listRegisteredToolIds()).includes(id),
         agentRefs: await resolveAgentRefsForWorkflow(
           appRegistry,
           handle.id,

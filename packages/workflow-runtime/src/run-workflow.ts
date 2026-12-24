@@ -1442,6 +1442,12 @@ async function execStepBody(
 
   switch (step.kind) {
     case "tool": {
+      // An optional step looks the tool up now, not at install or compile
+      // time; only an absent tool is tolerated (a failed lookup throws).
+      if (step.optional && !(await step.optional.isRegistered())) {
+        ctx.onStepStart?.(step.id)
+        return { unavailable: true, tool: step.tool.id }
+      }
       const input = step.input(b)
       const runIt = (): Promise<unknown> =>
         withStepTimeout(step.id, step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS, signal, (sig) =>

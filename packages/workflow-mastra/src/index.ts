@@ -91,6 +91,7 @@ async function mergeStateSteps(params: AnyStepParams, patch: Record<string, unkn
 function atomicOutputSchema(step: RunStep) {
   switch (step.kind) {
     case "tool": {
+      if (step.optional) return z.any() // may be `{ unavailable, tool }` instead of the tool's output
       const tool = step.tool
       if (tool.outputSchema) return tool.outputSchema
       if (tool.outputs) return jsonSchemaToZod(tool.outputs)
