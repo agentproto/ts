@@ -397,10 +397,18 @@ a card).
   target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
   `/mcp` with no session are not gated yet.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
-  harden a rule, never loosen one. A `gate` whose command fails refuses the prompt, even where a rule allows it (the
-  rule's grant waits for the command). One whose command passes approves it only when no written rule has a say: while the rules are being read, when they could not be read, or when a
-  rule reserved the request for its responders, the prompt stays held and the session says why. With no written
-  rule, nothing changes.
+  harden a rule, never loosen one. One rule covers every case: while a `gate` command runs, the prompt is marked
+  `checking` from the start to the end of the command, whatever the rules say, so a delegate answering through
+  `permissions_respond` is told to `retry` (this includes a prompt no rule names: a delegate now waits for the command
+  there too, a deliberate hardening). The first reading of the rules only serves to refuse at once (`deny`); any other
+  answer waits for the command. A command that fails or says nothing refuses the prompt, with nothing consumed, even
+  where a rule or an exception allows it. A command that passes is followed by a second reading, the only one that
+  counts: `refuse` refuses; `ask` reserves the prompt for the responders it names (or for the owner alone when it names
+  nobody) and keeps it held, the session saying why; `pass` approves; an exception is consumed and approved only when it is
+  the one the first reading found, otherwise the prompt stays held for the owner alone; with no rule left, nothing
+  changes. A reading of the rules that fails leaves the prompt held for the owner alone, and a failing command still
+  refuses. The owner (a human, through `POST /permissions/:id` or a reach channel) can answer at any time, during the
+  command too: that is deliberate, and the command then settles nothing.
 - **Who answers a held prompt under an `ask`.** An orchestrator answering through
   `permissions_respond` inside its delegation may approve it only if the rule named
   `delegate`, `supervisor` or its own `operator://<ref>` as the current responder

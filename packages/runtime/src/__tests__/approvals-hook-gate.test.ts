@@ -3,6 +3,17 @@
  * lift a rule: a passing gate approves only a prompt no written rule has a say over. Real registry, real shell command.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+
+const configOverride = vi.hoisted(() => ({ value: undefined as Record<string, unknown> | undefined }))
+vi.mock("../config/config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/config.js")>()
+  return { ...actual, loadConfig: vi.fn(async (...a: Parameters<typeof actual.loadConfig>) => configOverride.value ?? actual.loadConfig(...a)) }
+})
+import { createOrchestratorMcpServerFactory, createScopeTokenRegistry } from "../orchestration/orchestrator-gateway.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createEventRing } from "../event-ring.js"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,6 +34,8 @@ let tmp: string
 let workspace: string
 let rules: RulesInput | "unreadable" | undefined
 let loads = 0
+let consumed: string[] = []
+let consumeFails = false
 let approvalFound: { record: { id: string } ; class: "exception" | "ordinary" } | undefined
 
 const none: RulesInput = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
@@ -55,7 +68,7 @@ const until = async (what: string, ok: () => boolean): Promise<void> => {
 }
 
 /** Starts the prompt and returns at once: `ended()` waits for what the session shows, never for a fixed delay. */
-function start(id: string) {
+function start(id: string, parentId?: string) {
   const responded: Array<{ requestId: string; resolution: unknown }> = []
   let release: (() => void) | null = null
   const session: AgentSessionLike = {
@@ -71,11 +84,12 @@ function start(id: string) {
     async close() { release?.() },
   }
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "sessions") })
-  const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held" })
+  const parent = parentId === undefined ? undefined : registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: { sessionId: "lead", async *send() { return }, async cancel() {}, async close() {} }, adapterSlug: "mock", depth: 0, operator: "operator:lead" })
+  const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held", ...(parent !== undefined ? { parentSessionId: parent.id, depth: 1, operator: "operator:worker" } : {}) })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
   const tail = (): string[] => registry.readOutputTail(desc.id, 80)
   return {
-    registry, responded, tail,
+    registry, responded, tail, sessionId: desc.id, parentId: parent?.id ?? "",
     /** An answer reached the driver, or the prompt said it stays held (a held prompt says so). */
     ended: () => until("an answer or a held prompt", () => responded.length > 0 || tail().some(l => /stays held/.test(l))),
   }
@@ -93,12 +107,16 @@ beforeEach(() => {
   mkdirSync(workspace, { recursive: true })
   rules = undefined
   loads = 0
+  consumed = []
+  consumeFails = false
+  configOverride.value = undefined
   approvalFound = undefined
   installCallGate(createCallGate({
     loadRules: async (): Promise<LoadedRules | "unreadable"> => (loads++, rules === "unreadable" ? "unreadable" : { input: rules ?? none, sealMissing: false }),
     chainOf: () => ({ agent: { operator: "operator:writer" }, launchers: [] }),
     attestedOperatorOf: () => "operator:writer",
     findApprovalForCall: () => approvalFound,
+    consume: id => { if (consumeFails) throw new Error("approval already used"); consumed.push(id) },
   }))
 })
 afterEach(() => {
@@ -175,7 +193,8 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
     writeGate(1)
     const { registry, responded } = await run("tc-fail")
-    expect(responded).toEqual([{ requestId: "tc-fail", resolution: { optionId: "opt-reject" } }])
+    expect(responded).toHaveLength(1)
+    expect(responded[0]).toMatchObject({ requestId: "tc-fail", resolution: { optionId: "opt-reject" } })
     registry.shutdown()
   })
 })
@@ -214,9 +233,37 @@ describe("the rules are read again after the command, and the answer of that sec
     s.registry.shutdown()
   })
 
+  it("an `ask` for a delegate: the delegate is told to retry while the command runs, and a failing command refuses", async () => {
+    rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } })
+    const { release, done } = writeControlledGate(1)
+    const s = start("tc-ask-delegate-fail")
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-ask-delegate-fail")?.state === "checking")
+    expect(await delegateVerdict("tc-ask-delegate-fail")).toMatchObject({ ok: false, code: "retry" })
+    writeFileSync(release, "")
+    await until("a refusal", () => s.responded.length > 0)
+    await until("the command to end", () => existsSync(done))
+    expect(s.responded).toHaveLength(1)
+    expect(s.responded[0]).toMatchObject({ requestId: "tc-ask-delegate-fail", resolution: { optionId: "opt-reject" } })
+    s.registry.shutdown()
+  })
+
+  it("an `ask` for a delegate, command passes: the mark names the delegate once the command is over, and nothing is answered", async () => {
+    rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } })
+    const { release, done } = writeControlledGate(0)
+    const s = start("tc-ask-delegate-pass")
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-ask-delegate-pass")?.state === "checking")
+    writeFileSync(release, "")
+    await s.ended()
+    await until("the command to end", () => existsSync(done))
+    expect(s.responded).toEqual([])
+    expect(ruledPermissionOf("tc-ask-delegate-pass")?.state).toBe("ruled")
+    s.registry.shutdown()
+  })
+
   it("an exception that cannot be used, command passes: the prompt stays held, nothing is approved", async () => {
     rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
     approvalFound = { record: { id: "exc-1" }, class: "ordinary" }
+    consumeFails = true
     writeGate(0)
     const { registry, responded } = await run("tc-consume-fails")
     expect(responded).toEqual([])
@@ -244,4 +291,77 @@ describe("how long a command is waited for", () => {
     await vi.advanceTimersByTimeAsync(100_000)
     expect(await silent).toBe(false)
   })
+})
+
+/** The real `permissions_respond`, called from the session that launched the held one, with a delegation that covers the target. */
+async function respondAs(registry: ReturnType<typeof createSessionsRegistry>, parentId: string, id: string): Promise<Record<string, unknown>> {
+  const factory = createOrchestratorMcpServerFactory({ workspace: process.cwd(), registry, sessionEvents: createSessionEventBus(), eventRing: createEventRing(), approvals: {} as never })
+  const scopes = createScopeTokenRegistry()
+  const scope = scopes.mint()
+  scopes.bindOwner(scope.token, parentId)
+  const server = await factory(scope)
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await server.connect(b)
+  const client = new Client({ name: "t", version: "1" })
+  await client.connect(a)
+  const out = await client.callTool({ name: "permissions_respond", arguments: { id, decision: "approve" } })
+  await client.close()
+  return JSON.parse((out.content as Array<{ text: string }>)[0]!.text) as Record<string, unknown>
+}
+
+const grantAll = (scope = "harness:*/*") => ({ approvals: { grants: [{ principal: "operator://lead", actions: [{ action: "approval:decide", scope }], ttl_seconds: 3600, granted_at: new Date().toISOString() }] } })
+
+describe("every reading of the rules, with the command of a gate that passes or fails: nobody but the owner answers before the command is over", () => {
+  type Row = { name: string; setup: () => void; refusedAtOnce?: boolean; passes: "approved" | "held"; delegateAfterPass?: "approves" | "refused"; exception?: boolean }
+  const rows: Row[] = [
+    { name: "no rule", setup: () => { rules = undefined }, passes: "approved" },
+    { name: "allow", setup: () => { rules = sealed({ defaults: { "*": "allow" } }) }, passes: "approved" },
+    { name: "ask the owner", setup: () => { rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } }) }, passes: "held", delegateAfterPass: "refused" },
+    { name: "ask a delegate", setup: () => { rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } }) }, passes: "held", delegateAfterPass: "approves" },
+    { name: "an exception granted", setup: () => { rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } }); approvalFound = { record: { id: "exc-1" }, class: "ordinary" } }, passes: "approved", exception: true },
+    { name: "deny", setup: () => { rules = sealed({ defaults: { "*": "deny" } }) }, refusedAtOnce: true, passes: "held" },
+    { name: "rules that cannot be read", setup: () => { rules = "unreadable" }, passes: "held", delegateAfterPass: "refused" },
+  ]
+
+  for (const row of rows) {
+    for (const exit of [0, 1] as const) {
+      it(`${row.name}, command ${exit === 0 ? "passes" : "fails"}`, async () => {
+        row.setup()
+        configOverride.value = grantAll()
+        const { release, done } = writeControlledGate(exit)
+        const id = `tc-${row.name.replace(/\W+/g, "-")}-${exit}`
+        const s = start(id, "lead")
+        if (row.refusedAtOnce) {
+          await until("a refusal", () => s.responded.length > 0)
+          expect(s.registry.listPendingPermissions()).toEqual([])
+        } else {
+          await until("the first reading of the rules", () => loads > 0)
+          // (a) while the command runs: the prompt is `checking`, a delegate is told to retry, nothing is answered.
+          expect(ruledPermissionOf(id)?.state).toBe("checking")
+          expect(await respondAs(s.registry, s.parentId, id)).toMatchObject({ error: "retry" })
+          expect(s.responded).toEqual([])
+        }
+        writeFileSync(release, "")
+        await s.ended()
+        await until("the command to end", () => existsSync(done))
+        if (exit === 1 || row.refusedAtOnce) {
+          expect(s.responded).toHaveLength(1)
+          expect(s.responded[0]).toMatchObject({ resolution: { optionId: "opt-reject" } })
+          expect(consumed).toEqual([])
+        } else if (row.passes === "approved") {
+          expect(s.responded).toEqual([{ requestId: id, resolution: { optionId: "opt-once" } }])
+          expect(consumed).toEqual(row.exception ? ["exc-1"] : [])
+        } else {
+          expect(s.responded).toEqual([])
+          expect(s.registry.listPendingPermissions().map(p => p.id)).toEqual([id])
+          const mark = ruledPermissionOf(id)
+          if (mark?.state === "ruled") configOverride.value = grantAll(mark.target)
+          const after = await respondAs(s.registry, s.parentId, id)
+          if (row.delegateAfterPass === "approves") expect(after).toMatchObject({ ok: true })
+          else expect(after).toMatchObject({ error: "not_a_responder" })
+        }
+        s.registry.shutdown()
+      })
+    }
+  }
 })
