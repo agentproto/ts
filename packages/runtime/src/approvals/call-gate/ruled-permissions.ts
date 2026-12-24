@@ -52,11 +52,20 @@ export function whenRulesRead(permissionId: string, maxMs = 120_000): Promise<vo
   if (ruled.get(permissionId)?.state !== "checking") return Promise.resolve()
   return new Promise<void>(resolve => {
     const done = (): void => { clearTimeout(timer); resolve() }
-    const timer = setTimeout(done, maxMs)
+    // The net firing leaves only this wait: others on the same prompt are woken by the reading, as before.
+    const timer = setTimeout(() => {
+      const rest = (settling.get(permissionId) ?? []).filter(w => w !== done)
+      if (rest.length > 0) settling.set(permissionId, rest)
+      else settling.delete(permissionId)
+      done()
+    }, maxMs)
     timer.unref?.()
     settling.set(permissionId, [...(settling.get(permissionId) ?? []), done])
   })
 }
+
+/** How many sites still wait for this prompt's rules to be read. */
+export const rulesWaitersOf = (permissionId: string): number => settling.get(permissionId)?.length ?? 0
 
 export interface DelegateContext {
   /** The answering session's attested operator. */
