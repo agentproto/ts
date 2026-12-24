@@ -11,6 +11,9 @@ import type { Grant } from "@agentproto/policy"
 import { installedActionGate } from "../permissions/action-gate.js"
 import { gateDaemonCall } from "../tools/tool-deny-gate.js"
 
+/** The `readOnlyHint` a daemon tool was registered with, read from the same place `/mcp` reads it. Handed beside `dispatchTool` wherever that is (the MCP verb and the HTTP route alike); without it the hint is unknown, as for a tool registered with none. */
+export type DaemonToolHint = (tool: string) => Promise<boolean | undefined>
+
 /** The refusal to hand back as the call's answer, or undefined when the call may go on. */
 export async function daemonToolRefusalFor(
   caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
@@ -32,9 +35,10 @@ export async function dispatchDaemonToolFor(
   dispatch: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
   tool: string,
   args: Record<string, unknown>,
+  hintOf?: DaemonToolHint,
 ): Promise<unknown> {
-  // the hint the tool was registered with, read from the same place `/mcp` reads it (the dispatcher carries it); only for a session's call
-  const hint = caller?.sessionId === undefined ? undefined : await (dispatch as { readOnlyHintOf?: (name: string) => Promise<boolean | undefined> }).readOnlyHintOf?.(tool)
+  // the hint is only read for a session's call
+  const hint = caller?.sessionId === undefined ? undefined : await hintOf?.(tool)
   const refusal = await daemonToolRefusalFor(caller, tool, args, hint)
   if (refusal !== undefined) throw new Error(refusal)
   return dispatch(tool, args)

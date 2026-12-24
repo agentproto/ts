@@ -3732,12 +3732,11 @@ export async function createGateway(
   const resolveModelRoleId = async (role: string): Promise<string | undefined> =>
     (await modelRoles({ roles: [role] })).roles[0]?.model
   const dispatchToolBox: { fn?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>; hint?: (name: string) => Promise<boolean | undefined> } = {}
-  const dispatchTool = Object.assign(async (name: string, inputs: Record<string, unknown>): Promise<unknown> => {
-    if (!dispatchToolBox.fn) {
-      throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
-    }
+  const dispatchTool = async (name: string, inputs: Record<string, unknown>): Promise<unknown> => {
+    if (!dispatchToolBox.fn) throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
     return dispatchToolBox.fn(name, inputs)
-  }, { readOnlyHintOf: (name: string) => dispatchToolBox.hint?.(name) ?? Promise.resolve(undefined) }) // the hint a tool was registered with, for the callers that judge it
+  }
+  const dispatchToolHint = (name: string): Promise<boolean | undefined> => dispatchToolBox.hint?.(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
 
   // AIP-41 event routines: the registrar resolves them, the wiring converts
   // each one to a reaction binding and swaps the runner's live set on every
@@ -5393,7 +5392,7 @@ export async function createGateway(
         // Reconcile re-reads routines too (their onReconciled rescans and refreshes the wiring).
         void routineRegistrar.reconcile().catch(() => {})
       },
-      dispatchTool,
+      dispatchTool, dispatchToolHint,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
       ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}),
       daemonWorkspace: workspace,
@@ -6230,7 +6229,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
+    appToolCallDeps: { dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
     sessionScreencast, browserTabHistory: browserTabs.history,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor } from "./daemon-tool-door.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -521,7 +521,7 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
-  dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
+  dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // the hint of a daemon tool, beside `dispatchTool` (see DaemonToolHint)
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
    *  server (Bureau binds tab ownership to it). */
   callImportedTool?: (
@@ -931,7 +931,7 @@ async function dispatchAllowlistedAppTool(
       if (bundled.found) return textResult(bundled.output)
     }
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
-    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs) // judged once, on the payload that runs
+    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap
@@ -1541,7 +1541,7 @@ export interface RegisterAppToolsOptions {
    *  `dispatchTool` in index.ts wires to routines/cron. Backs `app_tool_call`
    *  for every tool id NOT prefixed `imported:`. Omitted → `app_tool_call`
    *  errors "not enabled" for those ids, mirroring `notEnabled` above. */
-  dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
+  dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // its hint, passed on to `app_tool_call`
   /** Call a tool on an imported MCP server — backs `app_tool_call` for
    *  `imported:<alias>/<toolName>` ids (see `mcp_imported_call` in
    *  session-tools.ts, same `mcpProxy.callTool` underneath). Omitted →
@@ -4116,7 +4116,7 @@ export function registerAppTools(
       performAppToolCall(appRegistry, input, {
         signal: extra.signal,
         approvalTimeoutMs: opts.approvalTimeoutMs,
-        ...(dispatchTool ? { dispatchTool } : {}),
+        ...(dispatchTool ? { dispatchTool, ...(opts.dispatchToolHint ? { dispatchToolHint: opts.dispatchToolHint } : {}) } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
         ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(opts.callerDenyGrants ? { denyGrants: opts.callerDenyGrants } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),

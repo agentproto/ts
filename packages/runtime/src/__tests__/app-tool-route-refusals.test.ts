@@ -23,9 +23,7 @@ import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { nativeTarget } from "../permissions/target-id.js"
-import { WEB_CLICK_CHANNEL as CLICK } from "../approvals/registry.js"
-import { createActionGate } from "../permissions/action-gate.js"
-import { installActionGate } from "../permissions/action-gate.js"
+import { createActionGate, installActionGate } from "../permissions/action-gate.js"
 import { withToolDenyGate } from "../tools/tool-deny-gate.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
@@ -149,7 +147,7 @@ async function withDaemon(fn: (api: {
     approvals: engine,
     appRegistry,
     meta: { workspace: process.cwd(), registered: [] },
-    appToolCallDeps: { callImportedTool: importedThroughGuard(registry, appRegistry, engine, imported), dispatchTool: Object.assign(async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } }, { readOnlyHintOf: async (tool: string) => (hinted.has(tool) ? true : undefined) }) },
+    appToolCallDeps: { callImportedTool: importedThroughGuard(registry, appRegistry, engine, imported), dispatchTool: async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } }, dispatchToolHint: async (tool: string) => (hinted.has(tool) ? true : undefined) },
   } as never)
   const base = `http://127.0.0.1:${port}`
   try {
@@ -310,7 +308,7 @@ describe("a daemon tool the app lists, under a rule written for the session", ()
       expect(api.pending()).toBe(1)
       expect(api.dispatched).toEqual([])
       const [card] = api.engine.list({ status: "pending" })
-      await api.engine.decideByChannel(card!.id, "approve", CLICK, { ipAddress: "127.0.0.1", userAgent: "test" })
+      await api.engine.decideByChannel(card!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
       const r = await call
       expect(r.text).toContain("pong")
       expect(api.dispatched).toEqual(["demo_ping"])
