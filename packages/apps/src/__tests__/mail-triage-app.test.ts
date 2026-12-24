@@ -22,11 +22,27 @@ describe("mail-triage app", () => {
     expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/triager"])
   })
 
-  it("bundles mailtriage.rules.get with a cli driver that passes the data dir", async () => {
+  it("bundles the rules and run tools with cli drivers that pass the data dir", async () => {
     const { tools, drivers } = await loadAppBundledTools(APP_DIR)
-    expect(tools.map(t => t.id)).toEqual(["mailtriage.rules.get"])
-    expect(tools[0]!.approval).toBe("auto")
-    expect(drivers.map(d => d.kind)).toEqual(["cli"])
+    expect(tools.map(t => t.id).sort()).toEqual([
+      "mailtriage.rules.get",
+      "mailtriage.run.list",
+      "mailtriage.run.open",
+      "mailtriage.run.record",
+    ])
+    expect(tools.every(t => t.approval === "auto")).toBe(true)
+    expect(drivers.map(d => d.kind)).toEqual(["cli", "cli"])
+  })
+
+  it("exposes every bundled tool under its MCP name", async () => {
+    const app = await loadAppHandle(APP_DIR)
+    const exposes = (app as unknown as { exposes?: { prefix: string; tools: Array<{ id: string; mcpName?: string }> } }).exposes!
+    expect(exposes.tools.map(t => exposedToolName(exposes.prefix, t)).sort()).toEqual([
+      "mailtriage_rules_get",
+      "mailtriage_run_list",
+      "mailtriage_run_open",
+      "mailtriage_run_record",
+    ])
   })
 
   it("lets the triager call the rules tool by the MCP name the app exposes", async () => {
