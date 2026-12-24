@@ -43,6 +43,7 @@
 import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { McpAppUiCsp } from "@agentproto/mcp-app-host/csp"
+import { canonName, splitHost } from "../http/host-label.js"
 import { buildSandboxCspHeader, toOrigin } from "@agentproto/mcp-app-host/csp"
 
 export type McpAppSandboxMode = "subdomain" | "port" | "off"
@@ -103,19 +104,6 @@ const DEFAULT_TTL_MS = 15 * 60 * 1000
 const DEFAULT_MAX_VIEWS = 256
 const DEFAULT_MAX_HTML = 5 * 1024 * 1024
 const DEFAULT_MAX_TOTAL = 64 * 1024 * 1024
-
-function splitHost(hostHeader: string | undefined): { name: string; port: string } | null {
-  if (!hostHeader) return null
-  const host = hostHeader.toLowerCase()
-  const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+|\*))?$/.exec(host)
-  if (!m) return null
-  return { name: m[1] ?? "", port: m[2] ?? "" }
-}
-
-/** Lowercase, no trailing dot (`a.example.com.` and `a.example.com` are the same host). */
-function canonName(name: string): string {
-  return name.toLowerCase().replace(/\.+$/, "")
-}
 
 function defaultPort(protocol: string): string {
   return protocol === "https:" ? "443" : "80"

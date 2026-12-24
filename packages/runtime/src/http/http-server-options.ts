@@ -621,6 +621,8 @@ export interface RuntimeHttpServerOptions {
    *  and GET /scopes/:scopeId/apps routes for applying apps to scopes. Same
    *  service the MCP `app_apply/app_unapply/app_list_applied` tools use. */
   appRegistry?: AppRegistry
+  /** Apps served on an origin of their own (`apps.isolated`, read strictly by the host) and the built-in ones that must be. Absent: none. */
+  appIsolation?: import("./edge.js").IsolationInput
   /** Optional — mirrors the install logic from app-tools.ts, threaded through
    *  so both the MCP verb and the HTTP route can call it. Required when
    *  `appRegistry` is wired. */

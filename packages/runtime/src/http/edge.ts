@@ -1,18 +1,150 @@
 /**
- * What is answered at the edge of the daemon, before CORS, `validateHost` and every allowlist: a request addressed to (or carrying the origin of) an
- * MCP App sandbox. Moved out of `http-server.ts` unchanged, so that what else is answered on an origin of its own has one place to be read.
+ * What is answered at the edge of the daemon, before CORS, `validateHost` and every allowlist.
+ *
+ * ORDER (each step answers alone or lets the next one look):
+ *  1. a request addressed to an MCP App sandbox host is served by the sandbox handler alone;
+ *  2. a request that carries a sandbox origin is refused (403);
+ *  3. `apps.isolated` present but invalid: every `/apps/*` page and route answers 503 naming the setting;
+ *  4. a request addressed to the host of an app served on its own origin (`<label>.localhost:<the port the request arrived on>`, from a direct loopback request):
+ *     only the routes of THAT app go on (page, assets, manifest, icons, tool-call, link-auth, external-blob), with that origin and no other as `Origin`;
+ *     everything else (another app, `/mcp`, `/approvals`, `/sessions`, `?crossApp=`) is refused here. A request that goes on is marked: the later
+ *     host and origin checks are written to let a marked request through, and only a marked one (`edgeVetted`);
+ *  5. a request to the usual host for an app served on its own origin: its page redirects to its host; its tool routes refuse any `Origin` but its own
+ *     and, with no `Origin`, accept only a proven operator (`kind === "operator"` of `operator-proof/caller.ts`: not a claim, an anonymous call,
+ *     a session, a scope or a paired device); from a tunnel or a proxy nothing of it is served;
+ *  6. anything else goes on to CORS, then `validateHost`, then `guardBrowserOrigin`, exactly as before.
+ * `validateHost`, `guardBrowserOrigin` and `approvals.webOrigins` are not widened: the origin of such an app is never allowlisted, so it cannot
+ * sign a decision, and a host that is not in the table is still refused by `validateHost`.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
+
+import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
+import { parseAppUiPagePath } from "../apps/ui-page-path.js"
+import { OWN_ORIGIN_PANEL_APPS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { currentCallerProof } from "../operator-proof/context.js"
+import { isLoopbackDirect } from "../operator-proof/loopback.js"
 import type { McpAppSandbox } from "../sandbox/mcp-app.js"
+import { canonName, splitHost } from "./host-label.js"
+
+/** What the HTTP server is told about apps served on their own origin. */
+export interface IsolationInput {
+  setting: IsolationSetting
+  /** Apps that must be served on their own origin whatever the setting says. Default `OWN_ORIGIN_PANEL_APPS`. */
+  required?: readonly string[]
+  /** The id an app is served under (an old name resolves to the installed id). Default: the id as it is. */
+  canonical?: (id: string) => string
+  /** Is this id an app of the daemon (installed or built-in)? Default: none is. */
+  known?: (id: string) => boolean
+}
+
+/** The input with the daemon's own reading of app ids (`resolveInstalledAppId`, as the routes use) and of which ids are apps. */
+export function isolationInputOf(registry: { getApp(id: string): unknown }, input: IsolationInput): IsolationInput {
+  return {
+    ...input,
+    canonical: id => resolveInstalledAppId(registry, id) ?? canonicalAppId(id),
+    known: id => registry.getApp(id) !== undefined || resolveBuiltinPanelUi(id, "http://daemon.invalid") !== undefined,
+  }
+}
+
+interface Isolation {
+  invalid?: string
+  /** Host label -> the id as listed. */
+  byLabel: ReadonlyMap<string, string>
+  ids: readonly string[]
+  canonical: (id: string) => string
+  known: (id: string) => boolean
+}
+
+const built = new WeakMap<object, Isolation>()
+/** Requests the edge let through to an app's own routes on its own host. */
+const vetted = new WeakMap<IncomingMessage, string>()
+/** Requests on the usual host with no `Origin` that must prove an operator once their body is read. */
+const needsOperator = new WeakSet<IncomingMessage>()
+
+const EMPTY: IsolationInput = { setting: { state: "ok", ids: [] } }
+
+function isolationOf(input: IsolationInput | undefined): Isolation {
+  const key = input ?? EMPTY
+  const have = built.get(key)
+  if (have) return have
+  const required = input?.required ?? OWN_ORIGIN_PANEL_APPS
+  const setting = input?.setting ?? { state: "ok" as const, ids: [] }
+  const ids = [...new Set([...required, ...(setting.state === "ok" ? setting.ids : [])])]
+  const table = labelTable(ids)
+  const out: Isolation = {
+    ...(setting.state === "invalid" ? { invalid: setting.reason } : table.state === "invalid" ? { invalid: table.reason } : {}),
+    byLabel: table.state === "ok" ? table.byLabel : new Map(),
+    ids,
+    canonical: input?.canonical ?? (id => id),
+    known: input?.known ?? (() => false),
+  }
+  built.set(key, out)
+  return out
+}
+
+/** The apps served on an origin of their own, the required ones included: the one list the edge acts on. */
+export const isolatedIdsOf = (input: IsolationInput | undefined): readonly string[] => isolationOf(input).ids
+
+const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
+const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}): true => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify({ error, message, ...extra }))
+  return true
+}
 
 /**
- * MCP App sandbox origin (R1/R2): a request addressed to a sandbox host is served by the sandbox handler alone (document-only, no CORS) and never
- * reaches a daemon route; a request to the daemon that CARRIES a sandbox origin (Origin/Referer) is refused, so no allowlist entry can re-admit it.
- * True when the request was answered here.
+ * The one reading of a path under `/apps/`: every id the paths of the routes could take from it (each prefix of the path, the way the server's
+ * own patterns can: a longer id wins there, a shorter one elsewhere), with what follows that id. The edge acts on ALL of them, never on one.
  */
-export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox: McpAppSandbox): boolean {
+function appPrefixes(path: string): Array<{ id: string; rest: string }> {
+  if (!path.startsWith("/apps/") && path !== "/apps") return []
+  const segments = path.slice("/apps/".length).split("/")
+  const out: Array<{ id: string; rest: string }> = []
+  for (let i = 1; i <= segments.length; i++) {
+    let id: string
+    try { id = decodeURIComponent(segments.slice(0, i).join("/")) } catch { continue }
+    if (id !== "") out.push({ id, rest: i === segments.length ? "" : `/${segments.slice(i).join("/")}` })
+  }
+  return out
+}
+
+type Allowed = "page" | "tool" | undefined
+const SUB = /^[A-Za-z0-9._-]{1,64}$/
+/** What follows the id of an isolated app, if the edge permits it: its page (the server's own page grammar), manifest, icons, and its three tool routes. */
+function permitted(rest: string): Allowed {
+  if (rest === "/tool-call" || rest === "/link-auth" || rest === "/external-blob") return "tool"
+  if (rest === "/manifest.webmanifest") return "page"
+  if (rest === "/ui" || rest === "/ui/" || rest.startsWith("/ui/")) return parseAppUiPagePath(`/apps/x${rest}`) !== undefined || /^\/ui\/assets\/[A-Za-z0-9._-]{1,128}$/.test(rest) ? "page" : undefined
+  const m = /^\/icons\/(.+)$/.exec(rest)
+  if (!m) return undefined
+  const parts = m[1]!.split("/")
+  return parts.length <= 4 && parts.every(p => SUB.test(p) && !/^\.+$/.test(p)) ? "page" : undefined
+}
+
+/** `Host` is one of the daemon's own loopback names with the port the request arrived on. */
+function usualHost(req: IncomingMessage): boolean {
+  const h = splitHost(req.headers.host)
+  return h !== null && h.port === String(req.socket?.localPort) && ["127.0.0.1", "localhost", "[::1]"].includes(canonName(h.name))
+}
+
+/** The app whose own host this request is addressed to: the port the request arrived on, one label, a table entry. */
+function hostApp(req: IncomingMessage, iso: Isolation): { id: string; direct: boolean; port: number } | undefined {
+  const h = splitHost(req.headers.host)
+  const port = req.socket?.localPort
+  if (!h || port === undefined || h.port !== String(port)) return undefined
+  const name = canonName(h.name)
+  if (!name.endsWith(".localhost")) return undefined
+  const id = iso.byLabel.get(name.slice(0, -".localhost".length))
+  return id === undefined ? undefined : { id, direct: isLoopbackDirect(req), port }
+}
+
+/**
+ * Steps 1 to 5 above. True when the request was answered here.
+ */
+export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox: McpAppSandbox, input: IsolationInput | undefined): boolean {
   const sandboxKind = mcpSandbox.classifyHost(req.headers.host)
   if (sandboxKind) {
     mcpSandbox.handle(req, res, sandboxKind)
@@ -23,10 +155,85 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
     res.end(JSON.stringify({ error: "forbidden_sandbox_origin", message: "MCP App sandbox origins are never trusted by the daemon." }))
     return true
   }
+  const iso = isolationOf(input)
+  const url = req.url ?? "/"
+  const path = url.split("?")[0] ?? "/"
+  const prefixes = appPrefixes(path)
+  if (iso.invalid !== undefined && prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob)(\/|$)/.test(path)) {
+    return refuse(res, 503, "apps_isolated_setting_invalid", `the setting apps.isolated is not valid, so apps are not served: ${iso.invalid}`, { setting: "apps.isolated" })
+  }
+  const isolatedIds = new Set(iso.ids.map(iso.canonical))
+  const crossTarget = (() => { try { return new URL(url, "http://daemon.invalid").searchParams.get("crossApp") } catch { return null } })()
+  const crossIsolated = crossTarget !== null && crossTarget !== "" && isolatedIds.has(iso.canonical(crossTarget))
+  const own = hostApp(req, iso)
+  if (own) {
+    if (!own.direct) return refuse(res, 403, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly")
+    const ownId = iso.canonical(own.id)
+    const hit = prefixes.find(p => iso.canonical(p.id) === ownId)
+    const route = hit ? permitted(hit.rest) : undefined
+    // Another prefix of the path that is an app of the daemon would be read by the server as that app: not served here.
+    const ambiguous = prefixes.some(p => iso.canonical(p.id) !== ownId && iso.known(iso.canonical(p.id)))
+    if (!hit || !route || ambiguous || crossTarget !== null) return refuse(res, 403, "forbidden_isolated_route", "this origin serves the routes of its own app only")
+    const mine = ownOrigin(own.id, own.port)
+    const origin = req.headers.origin
+    if (route === "tool" && req.method !== "GET") {
+      // The browser sets `Origin` on a POST and a page cannot forge it. No proof of an operator is valid on this host (its name is not a loopback name).
+      if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a call to the routes of an app served on its own origin must come from that origin")
+    } else if (origin !== undefined && origin !== mine) {
+      return refuse(res, 403, "forbidden_origin", "this origin serves its own app only to itself")
+    } else if (route === "tool" && origin === undefined && req.headers["sec-fetch-site"] !== "same-origin") {
+      // A browser sends no `Origin` on a GET of the same origin; it says `Sec-Fetch-Site: same-origin` instead. Anything else is refused.
+      return refuse(res, 403, "forbidden_origin", "a read of the data of an app served on its own origin must come from that origin")
+    }
+    vetted.set(req, mine)
+    return false
+  }
+  const hits = prefixes.filter(p => isolatedIds.has(iso.canonical(p.id)))
+  if (hits.length === 0) {
+    if (crossIsolated) return refuse(res, 403, "forbidden_isolated_route", "an app served on its own origin is called from its own origin only")
+    return false
+  }
+  // A request addressed to a loopback socket under some other name is `validateHost`'s to refuse, not ours to serve or redirect.
+  if (isLoopbackDirect(req) && !usualHost(req)) return false
+  if (!isLoopbackDirect(req)) return refuse(res, 403, "app_isolated_not_here", "this app is served on its own origin, which is not available here")
+  // Under an isolated app: only what is explicitly permitted goes on, and only when no other reading of the path names another app.
+  const hit = hits[0]!
+  const route = hits.length === 1 ? permitted(hit.rest) : undefined
+  const ambiguous = prefixes.some(p => !isolatedIds.has(iso.canonical(p.id)) && iso.known(iso.canonical(p.id)))
+  if (!route || ambiguous) return refuse(res, 403, "forbidden_isolated_route", "this app is served on its own origin; this route is not available here")
+  const listed = iso.ids.find(id => iso.canonical(id) === iso.canonical(hit.id)) ?? hit.id
+  const port = req.socket.localPort!
+  const target = ownOrigin(listed, port)
+  if (route === "page") {
+    if (req.method !== "GET" && req.method !== "HEAD") return refuse(res, 405, "method_not_allowed", "the page of an app served on its own origin is read with GET")
+    res.writeHead(302, { location: `${target}${url.replace(/^\/apps\/[^?]*?(?=\/(ui|manifest\.webmanifest|icons)(\/|$))/, `/apps/${encodeURIComponent(listed)}`)}`, "cache-control": "no-store" })
+    res.end()
+    return true
+  }
+  const origin = req.headers.origin
+  if (typeof origin === "string" && origin !== "" && origin !== target) return refuse(res, 403, "forbidden_origin", "a call to the routes of an app served on its own origin must come from that origin")
+  if (origin === undefined || origin === "") {
+    // A GET has no body: the proof is judged now. A POST is judged by its route once the body is read (`operatorProofMissing`).
+    if (req.method === "GET" && currentCallerProof()?.kind !== "operator") return refuse(res, 403, "operator_proof_required", "this call needs an operator's proof")
+    if (req.method !== "GET") needsOperator.add(req)
+  }
   return false
 }
 
-/** R1/R2 for WebSocket: a sandbox host or a sandbox Origin never upgrades. */
-export function edgeRefusesUpgrade(req: IncomingMessage, mcpSandbox: McpAppSandbox): boolean {
-  return Boolean(mcpSandbox.classifyHost(req.headers.host)) || mcpSandbox.isSandboxRequest(req)
+/** R1/R2 for WebSocket: a sandbox host, a sandbox Origin or the host of an app served on its own origin never upgrades. */
+export function edgeRefusesUpgrade(req: IncomingMessage, mcpSandbox: McpAppSandbox, input: IsolationInput | undefined): boolean {
+  return Boolean(mcpSandbox.classifyHost(req.headers.host)) || mcpSandbox.isSandboxRequest(req) || hostApp(req, isolationOf(input)) !== undefined
+}
+
+/** The request was let through by step 4: it is for the app of its own host. `validateHost` and `guardBrowserOrigin` stand aside for this request only. */
+export const edgeVetted = (req: IncomingMessage): boolean => vetted.has(req)
+
+/** True when this request had to prove an operator and, now that its body was read, did not: the route answers 403 itself. */
+export function operatorProofMissing(req: IncomingMessage): boolean {
+  return needsOperator.has(req) && currentCallerProof()?.kind !== "operator"
+}
+
+/** A page served on its own origin may be framed by a proven editor webview only: none of the daemon's other origins, and no web origin. */
+export function frameAncestorsFor(req: IncomingMessage, ancestors: readonly string[]): readonly string[] {
+  return vetted.has(req) ? ancestors.filter(a => /^[a-z-]+:$/.test(a)) : ancestors
 }
