@@ -2519,7 +2519,7 @@ export function buildAppServiceEnsurer(
         startedAt: new Date().toISOString(),
       })
     }
-    const prepareBindingEnv = () => serviceStartEnvironment(input.bindings, input.appId, input.service.name, input.dir)
+    const prepareBindingEnv = () => serviceStartEnvironment(input.bindings, input.appId, input.service.name, input.dir, input.env)
     // `activation: on-demand`: the host takes the declared port and starts
     // the process on the first request (see app-service-on-demand.ts). Nothing
     // is spawned here.

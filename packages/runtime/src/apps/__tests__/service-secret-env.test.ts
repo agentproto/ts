@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { MemoryStore } from "@agentproto/auth"
-import { serviceStartEnvironment } from "../data-bindings.js"
+import { APP_DATA_BINDINGS_ENV, serviceStartEnvironment } from "../data-bindings.js"
 import {
   appSecretRef,
   createStoreAppSecretSource,
@@ -87,15 +87,44 @@ describe("secrets declared by an app reach its service", () => {
     expect(lines).toContainEqual(expect.objectContaining({ event: "app-secret.missing", slug: "SVC_KEY_B" }))
   })
 
-  it("the start environment carries the secrets next to the bindings, and a binding wins on a clash", async () => {
-    await writeApp(["SVC_KEY_A"])
-    await store.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+  it("a declared name found only in the daemon environment is audited as an environment read", async () => {
+    await writeApp(["SVC_KEY_ENV"])
+    process.env.SVC_KEY_ENV = STORED
+    try {
+      const out = await serviceSecretEnvironment({ source: source(), appId: APP_ID, appDir, serviceName: "api" })
+      expect(out.env).toEqual({ SVC_KEY_ENV: STORED })
+      const raw = await readFile(auditPath, "utf8")
+      expect(raw).not.toContain(STORED)
+      expect(JSON.parse(raw.trim())).toMatchObject({ event: "app-secret.resolve", slug: "SVC_KEY_ENV", source: "env" })
 
-    const none = await serviceStartEnvironment({}, APP_ID, "api", appDir, source())
-    expect(none.env).toEqual({ SVC_KEY_A: STORED })
+      // With the fallback off the environment is neither read nor audited as a hit.
+      const off = createStoreAppSecretSource({ store, auditPath, envFallback: () => false })
+      const none = await serviceSecretEnvironment({ source: off, appId: APP_ID, appDir, serviceName: "api" })
+      expect(none).toEqual({ env: {}, containsCredentials: false })
+    } finally {
+      delete process.env.SVC_KEY_ENV
+    }
+  })
+
+  it("never takes from a secret a name the host sets itself", async () => {
+    await writeApp(["SVC_HOST_KEY", "SVC_KEY_A"])
+    await store.write(appSecretRef(APP_ID, "SVC_HOST_KEY"), { value: STORED, kind: "pat" })
+    await store.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+    const out = await serviceStartEnvironment({}, APP_ID, "api", appDir, { SVC_HOST_KEY: "host-value" }, source())
+    expect(out.env).toEqual({ SVC_KEY_A: STORED })
+  })
+
+  it("the start environment carries the secrets next to the bindings, and a binding wins on a clash", async () => {
+    await writeApp(["SVC_KEY_A", APP_DATA_BINDINGS_ENV])
+    await store.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+    await store.write(appSecretRef(APP_ID, APP_DATA_BINDINGS_ENV), { value: STORED, kind: "pat" })
+
+    const none = await serviceStartEnvironment({}, APP_ID, "api", appDir, undefined, source())
+    expect(none.env).toEqual({ SVC_KEY_A: STORED, [APP_DATA_BINDINGS_ENV]: STORED })
     expect(none.containsCredentials).toBe(true)
 
-    const bound = await serviceStartEnvironment({ files: { kind: "files", path: "/x" } } as never, APP_ID, "api", appDir, source())
-    expect(Object.keys(bound.env).sort()).toEqual(["AGENTPROTO_APP_DATA_BINDINGS", "SVC_KEY_A"])
+    const bound = await serviceStartEnvironment({ files: { kind: "files", path: "/x" } }, APP_ID, "api", appDir, undefined, source())
+    expect(bound.env.SVC_KEY_A).toBe(STORED)
+    expect(JSON.parse(bound.env[APP_DATA_BINDINGS_ENV]!)).toEqual({ files: { kind: "files", path: "/x" } })
   })
 })

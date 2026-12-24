@@ -158,17 +158,19 @@ export function withToolBindings<A extends { driverCtx: { hostEnv?: Record<strin
 /**
  * Everything the host adds to a service's environment at start: its data
  * bindings and the stored values of the secrets its app declares under
- * `requires.secrets`. A binding wins over a secret of the same name.
+ * `requires.secrets`. A name the host sets itself (`hostEnv`) is never taken
+ * from a secret, and a binding wins over a secret of the same name.
  */
 export async function serviceStartEnvironment(
   bindings: AppBindContext,
   appId: string,
   serviceName: string,
   appDir: string,
+  hostEnv?: Readonly<Record<string, string>>,
   source: AppSecretSource = defaultAppSecretSource(),
 ): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
   const bound = await serviceBindingEnvironment(bindings, appId, serviceName, source)
-  const secrets = await serviceSecretEnvironment({ source, appId, appDir, serviceName })
+  const secrets = await serviceSecretEnvironment({ source, appId, appDir, serviceName, hostEnv })
   return {
     env: { ...secrets.env, ...bound.env },
     containsCredentials: bound.containsCredentials || secrets.containsCredentials,

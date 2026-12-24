@@ -120,41 +120,42 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
 }
 
 /**
- * Environment for an app service process: the stored value of every name the
- * app declares under `requires.secrets`, read from the same audited source the
- * embedded drivers use. A declared name with no stored value is skipped (the
- * service keeps what the daemon environment already gives it, and decides
- * whether it can run without), after one `app-secret.missing` audit line.
- * `containsCredentials` is true when at least one value was added, so the
- * caller keeps the child's output out of host logs. A value is never logged:
- * the audit line carries a truncated hash only.
+ * Environment for an app service process: the value of every name the app
+ * declares under `requires.secrets`, resolved exactly like a declared name for
+ * an embedded driver (`resolveAppToolSecrets`): the audited store first, then
+ * the daemon environment while the fallback is on, each with its audit line
+ * (a truncated hash, never the value) and the once-per-name warning for an
+ * environment read. A declared name with no value anywhere is skipped after
+ * its `app-secret.missing` line: the service starts without it and decides
+ * whether it can run. `containsCredentials` is true when at least one value
+ * was found, so the caller keeps the child's output out of host logs.
+ *
+ * Unlike a driver, a service child always inherits the daemon environment
+ * (that is how every service gets its `PATH`), so turning the fallback off
+ * stops this resolution from reading, auditing and passing an environment
+ * value, but it does not remove an inherited variable from the child.
  */
 export async function serviceSecretEnvironment(input: {
   source?: AppSecretSource | undefined
   appId: string
   appDir: string
   serviceName: string
+  /** Names the host sets itself for this service: a secret never replaces them. */
+  hostEnv?: Readonly<Record<string, string>> | undefined
 }): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
-  const declared = await readDeclaredAppSecrets(input.appDir)
+  const declared = [...new Set(await readDeclaredAppSecrets(input.appDir))].filter(slug => input.hostEnv?.[slug] === undefined)
   const source = input.source ?? defaultAppSecretSource()
   const env: Record<string, string> = {}
-  for (const slug of new Set(declared)) {
-    const value = await source.read(input.appId, slug)
-    const tool = `service:${input.serviceName}`
-    if (!value) {
-      await source.audit({ ts: new Date().toISOString(), event: "app-secret.missing", app: input.appId, slug, tool })
-      continue
-    }
-    await source.audit({
-      ts: new Date().toISOString(),
-      event: "app-secret.resolve",
-      app: input.appId,
-      slug,
-      tool,
-      source: "store",
-      fingerprint: fingerprintSecret(value),
-    })
-    env[slug] = value
+  for (const slug of declared) {
+    const found = await resolveAppToolSecrets({
+      source,
+      appId: input.appId,
+      toolId: `service:${input.serviceName}`,
+      declared: [slug],
+      requested: [slug],
+    }).catch(() => undefined)
+    const value = found?.[slug]
+    if (value) env[slug] = value
   }
   return { env, containsCredentials: Object.keys(env).length > 0 }
 }
