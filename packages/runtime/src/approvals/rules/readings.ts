@@ -38,6 +38,10 @@ interface ScanCommand {
   words: string[]
   /** The text of the here-documents given to this command as its input. */
   bodies: string[]
+  /** `time` and the options it took (`-p`, `--`), when the command was written after the reserved word `time`: the command itself starts after them. */
+  time?: string[]
+  /** `time` was seen and nothing but its options and `!` since: the next word still starts the command. */
+  timeOpen?: boolean
 }
 interface Scan {
   commands: ScanCommand[]
@@ -183,18 +187,26 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     }
     if (cmd.words.length === 0 && !wasQuoted) {
       if (PREFIX_WORDS.has(w) || CLOSING_WORDS.has(w)) {
+        if (w !== "!") cmd.timeOpen = false
         if (w === "esac" && cases > 0) cases -= 1
         coprocNamed = w === "coproc"
         return
       }
       if (w === "[[") { inTest = true; return }
     }
-    // `function NAME`: the name is not a command; what follows (`{ … }`) is read as the body.
-    if (w === "!" && !wasQuoted && cmd.words[0] === "time" && cmd.words.slice(1).every((x) => x.startsWith("-"))) return
-    // `coproc NAME { … }`: the name is not a command either.
+    // `coproc NAME { … }`: the name is not a command either, however it is written (`'p'`, `p'q'`, `\p`).
     if (coprocNamed && cmd.words.length === 0) {
       coprocNamed = false
-      if (!wasQuoted && compoundAt(text, i)) return
+      if (compoundAt(text, i)) return
+    }
+    // `time`, unquoted and at the start of a command, is a reserved word: after it, its options and `!`, the command starts over (a keyword, `coproc` or `function` is then read as one).
+    // The words are kept in front of the command it carries, so a rule written on `time` and a rule written on the command both play.
+    if (!wasQuoted && cmd.words.length === 0) {
+      if (w === "time") { cmd.time = [...(cmd.time ?? []), "time"]; cmd.timeOpen = true; return }
+      if (cmd.timeOpen === true) {
+        if (w === "-p" || w === "--") { cmd.time!.push(w); return }
+        cmd.timeOpen = false
+      }
     }
     if (cmd.words.length === 1 && cmd.words[0] === "function" && !wasQuoted) {
       cmd = { words: [], bodies: [] }
@@ -216,7 +228,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
   }
   const endCommand = (): void => {
     endWord()
-    if (cmd.words.length > 0) commands.push(cmd)
+    if (cmd.words.length > 0 || cmd.time !== undefined) commands.push(cmd.time !== undefined ? { words: [...cmd.time, ...cmd.words], bodies: cmd.bodies } : cmd)
     cmd = { words: [], bodies: [] }
     next = undefined
   }

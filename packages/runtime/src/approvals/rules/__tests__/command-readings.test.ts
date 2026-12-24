@@ -1066,6 +1066,56 @@ describe("a line that could not be read with certainty: the rule asks when the l
       })
     })
 
+    describe("time is a reserved word, and the name of a coproc is a name however it is written (each form run with bash 5)", () => {
+      const forms: Array<[string, string]> = [
+        ["time if zzcible x; then :; fi", "time if zzcible; then :; fi"],
+        ["time while zzcible x; do break; done", "time while zzcible; do break; done"],
+        ["time until zzcible x; do break; done", "time until zzcible; do break; done"],
+        ["time -p if zzcible x; then :; fi", "time -p if zzcible; then :; fi"],
+        ["time -- while zzcible x; do break; done", "time -- while zzcible; do break; done"],
+        ["time -p -- until zzcible x; do break; done", "time -p -- until zzcible; do break; done"],
+        ["time ! if zzcible x; then :; fi", "time ! if zzcible; then :; fi"],
+        ["! time if zzcible x; then :; fi", "! time if zzcible; then :; fi"],
+        ["time time if zzcible x; then :; fi", "time time if zzcible; then :; fi"],
+        ["time coproc zzcible x", "time coproc zzcible"],
+        ["time coproc p { zzcible x; }", "time coproc p { zzcible; }"],
+        ["time function f { zzcible x; }\nf", "time function f { zzcible; }\nf"],
+        ["coproc 'p' { zzcible x; }", "coproc 'p' { zzcible; }"],
+        ['coproc "p" if zzcible x; then :; fi', 'coproc "p" if zzcible; then :; fi'],
+        ["coproc p'q' { zzcible x; }", "coproc p'q' { zzcible; }"],
+        ["coproc \\p { zzcible x; }", "coproc \\p { zzcible; }"],
+        ["coproc $'p' { zzcible x; }", "coproc $'p' { zzcible; }"],
+        // what held before
+        ["time zzcible x", "time zzcible"],
+        ["time -p zzcible x", "time -p zzcible"],
+        ["/usr/bin/time zzcible x", "/usr/bin/time zzcible"],
+        ["'time' zzcible x", "'time' zzcible"],
+        ["\\time zzcible x", "\\time zzcible"],
+      ]
+      describe.each(forms)("%j", (withArg, alone) => {
+        it("depth 0", () => {
+          expect(run(star, withArg).verdict, withArg).toBe("deny")
+          expect(run(exact, alone).verdict, alone).toBe("deny")
+        })
+        it("inside bash -c", () => {
+          expect(run(star, nest(withArg, 1)).verdict).toBe("deny")
+          expect(run(exact, nest(alone, 1)).verdict).toBe("deny")
+        })
+      })
+      it("a rule written on time plays, and so does one on the command it carries", () => {
+        const onTime = sealed({ [`${SH}(time zzcible *)`]: DENY }, "allow")
+        expect(run(onTime, "time if zzcible x; then :; fi").verdict).toBe("deny")
+        const onTimeP = sealed({ [`${SH}(time -p zzcible *)`]: DENY }, "allow")
+        expect(run(onTimeP, "time -p while zzcible x; do break; done").verdict).toBe("deny")
+        const timed = sealed({ [`${SH}(time *)`]: { decision: "ask", exception: "none" } }, "allow")
+        expect(run(timed, "time if true; then :; fi").verdict).toBe("ask")
+      })
+      it("time that is not at the start of a command is a word like any other (witness)", () => {
+        expect(run(star, "echo time if zzcible x").verdict).toBe("allow")
+        expect(run(star, "FOO=1 time zzcible x").verdict).toBe("deny")
+      })
+    })
+
     describe("what is not a continuation is left as it is", () => {
       it("in a comment, the next line is a command of its own", () => {
         refuses(star, `# a note \\${"\n"}zzcible x`)
