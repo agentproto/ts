@@ -80,6 +80,8 @@ describe("a written deny also plays on the command a part really runs", () => {
     "cat <<EOF\n$(rm x)\nEOF",
     "bash <<'EOF'\nrm x\nEOF",
     "sudo bash <<EOF\nrm x\nEOF",
+    'bash <<< "rm x"',
+    "sudo sh <<< 'ls; rm x'",
   ])("%s", command => {
     const r = run(denyRm, command)
     expect(r.verdict, command).toBe("deny")
@@ -306,6 +308,15 @@ describe("what the tables cannot be made to fail on", () => {
     const r = commandReadings(deep, splitCompound(deep).parts)
     expect(Date.now() - t).toBeLessThan(500)
     expect(r.length).toBeLessThanOrEqual(READING_LIMITS.readings + READING_LIMITS.reserve)
+  })
+  it("a line that only repeats a launcher is read in a short time, whichever launcher", () => {
+    const repeated = ["eval ", "sudo ", "env -S ", "bash -c ", "xargs ", "env ", "sh -c '", "find . -exec "]
+    for (const unit of repeated) {
+      const line = unit.repeat(Math.floor(15_000 / unit.length)) + "x"
+      const t = Date.now()
+      commandReadings(line, splitCompound(line).parts)
+      expect(Date.now() - t, unit).toBeLessThan(150)
+    }
   })
   it("an unclosed substitution or heredoc is read leniently and is doubtful", () => {
     for (const command of ["echo $(rm x", "echo `rm x", "cat <<EOF\nrm x"]) {

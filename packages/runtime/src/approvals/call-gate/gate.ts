@@ -220,7 +220,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id, ...(approved.class === "exception" ? { exception: true as const } : {}) }
     const steps = stepsOf(resolution)
     const open: GateOpen = {
-      facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}) },
+      facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}), ...(resolution.reading !== undefined ? { reading: resolution.reading } : {}) },
       intake: {
         operationId, reuse: true, enforceRefusal: true,
         ...(subjects.length > 0 ? { subjects } : {}),
@@ -231,7 +231,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     // An agent the engine cannot name has its answer folded into one origin (`unidentified`): `reason` then says whether a rule or only the fallback spoke.
     const fromDefaults = resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
       && resolution.origins.every(o => (o.kind === "star" || o.kind === "declared-default" || o.kind === "unidentified") && o.copy === "sealed")
-    return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}), ...(resolution.reading !== undefined ? { reading: resolution.reading } : {}) }
+    return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}) }
   }
 
   function exception(refusalId: string, sessionId: string | undefined): ExceptionOpening {

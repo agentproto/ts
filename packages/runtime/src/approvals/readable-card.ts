@@ -139,7 +139,7 @@ const MAX_SECTION_CHARS = 600
 const NEWLINES = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 
 /** The titles the daemon keeps for itself, compared lower-case with single spaces. */
-const RESERVED = new Set(["type", "tool", "why", "on", "effect", "requested by", "control", "state", "not shown", "cut"])
+const RESERVED = new Set(["type", "tool", "why", "on", "effect", "read as", "requested by", "control", "state", "not shown", "cut"])
 
 /** Format characters (zero width, bidi marks and overrides) never reach the card from a caller. */
 const stripFormat = (t: string): string => t.replace(/\p{Cf}/gu, "")
@@ -217,6 +217,8 @@ export interface ReadableCardInput {
   category: ApprovalCategory
   categoryVerified: boolean
   reason?: ApprovalReason
+  /** The command a rule read in the call, already masked and cut (`readingText`). */
+  readAs?: string
   control?: ApprovalControl
   source?: ApprovalSource
   requester: ApprovalRequester
@@ -276,6 +278,7 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   if (toolName !== "") daemon("Tool", `${toolName}${from ? `, from ${from}${input.source!.verified ? "" : " (not verified)"}` : ""}`)
   if (input.reason === "declared-default") daemon("Why", `${from ?? "The tool"} asks for approval by default`)
   else daemon("Why", REASON_LABELS[input.reason ?? "unknown"])
+  daemon("Read as", input.readAs)
 
   const args = isRecord(input.args) ? input.args : undefined
   const notShown: string[] = []

@@ -49,7 +49,7 @@ export interface GateRefusal {
 }
 
 export interface GateOpen {
-  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders">
+  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders" | "reading">
   intake: RequestIntake
 }
 
@@ -61,6 +61,6 @@ export type GateDecision = { operationId: string; reports: RuleReport[]; /** Whi
   /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
   | { kind: "approved"; id: string; /** The approval is an exception that lifted a `deny`, not an ordinary yes. */ exception?: true }
   /** Open this request, wait for it. */
-  | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true; /** The rule that opened it played on another command than the one written: the one a part really runs. */ reading?: { text: string; doubtful: boolean; via: string } }
+  | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true}
   | { kind: "refuse"; refusal: GateRefusal }
 )

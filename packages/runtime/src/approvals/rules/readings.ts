@@ -18,7 +18,8 @@ export interface CommandReading {
 }
 
 /** Bounds: a longer line, a deeper nesting or more readings than this is read as doubtful, never skipped. */
-export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8 } as const
+/** `work`: the total text the readings of one line may produce, however they are reached; past it the rest is read leniently, once. */
+export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8, work: 131_072 } as const
 
 // ── A shell line read into its simple commands ──────────────────────────────────────────────────
 
@@ -53,7 +54,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
   let inWord = false
   let quoted = false
   /** What the next word is: the target of a redirection (`skip`), or the delimiter of a here-document. */
-  let next: "skip" | { strip: boolean } | undefined
+  let next: "skip" | "here" | { strip: boolean } | undefined
   const pending: { cmd: ScanCommand; delim: string; quoted: boolean; strip: boolean }[] = []
   let parens = 0
   let inTest = false
@@ -73,7 +74,8 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
     inWord = false
     quoted = false
     if (next !== undefined) {
-      if (next !== "skip") pending.push({ cmd, delim: w, quoted: wasQuoted, strip: next.strip })
+      if (next === "here") cmd.bodies.push(w)
+      else if (next !== "skip") pending.push({ cmd, delim: w, quoted: wasQuoted, strip: next.strip })
       next = undefined
       return
     }
@@ -156,7 +158,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
   }
   const redirect = (at: number, length: number): number => {
     const op = text.slice(at, at + length)
-    next = op === "<<" || op === "<<-" ? { strip: op === "<<-" } : "skip"
+    next = op === "<<<" ? "here" : op === "<<" || op === "<<-" ? { strip: op === "<<-" } : "skip"
     return at + length
   }
 
@@ -463,8 +465,11 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   let overflow = false
   // Past the bound the readings are not skipped: a reserve is kept for the lenient pass that reads what is left as doubtful.
   let limit: number = READING_LIMITS.readings
+  let work = 0
+  const spend = (n: number): boolean => { work += n; return work > READING_LIMITS.work }
   const add = (text: string, doubtful: boolean, via: string[]): void => {
     if (seen.has(text)) return
+    if (spend(text.length)) { overflow = true; return }
     if (out.length >= limit) { overflow = true; return }
     seen.add(text)
     out.push({ text, doubtful, via: via.join(" > ") })
@@ -482,17 +487,22 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     for (let i = 0; i < Math.min(words.length, READING_LIMITS.launchers * 2); i += 1) if (words[i] !== "" && !words[i]!.startsWith("-")) emit(words.slice(i), true, via)
   }
   /** A line that could not be followed: cut where a command may start, quotes ignored, and every command found is doubtful. */
-  const lenient = (text: string, via: string[], depth: number): void => {
+  const lenient = (text: string, via: string[], _depth: number): void => {
+    if (spend(text.length)) { overflow = true; return }
+    // Flat: the words are only looked at from each position on, nothing inside them is opened again.
+    const depth = READING_LIMITS.depth + 1
     for (const piece of text.split(/[;&|\n()`]|\$\(/)) {
       const words = piece.trim().split(/\s+/).map(w => w.replace(/['"\\]/g, "")).filter(w => w !== "")
       if (words.length > 0) peel(words, true, via, depth)
     }
   }
   const sub = (text: string, doubtful: boolean, via: string[], depth: number): void => {
+    if (spend(text.length)) { overflow = true; return }
     if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.chars) return lenient(text.slice(0, READING_LIMITS.chars), via, READING_LIMITS.depth)
     commands(text, doubtful, via, depth)
   }
   function commands(text: string, doubtful: boolean, via: string[], depth: number): void {
+    if (spend(text.length)) { overflow = true; return }
     const scan = scanShell(text, 0, undefined, 0)
     const uncertain = doubtful || scan.uncertain
     for (const c of scan.commands) {
@@ -556,7 +566,9 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     if (command.length > READING_LIMITS.chars) lenient(command, [], READING_LIMITS.depth)
     else commands(command, false, [], 0)
     if (overflow) {
+      // One last flat pass over the line itself, not charged to the budget: what was skipped is read as doubtful, never left out.
       limit = READING_LIMITS.readings + READING_LIMITS.reserve
+      work = 0
       lenient(command.slice(0, READING_LIMITS.chars), ["too many readings"], READING_LIMITS.depth)
     }
   } catch {

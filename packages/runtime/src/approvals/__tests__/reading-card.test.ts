@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest"
 
 import { createCallGate } from "../call-gate/gate.js"
-import { readingLine } from "../call-gate/harness.js"
+import { buildReadableCard } from "../readable-card.js"
+import { readingText } from "../reading-text.js"
 import { parseRulesBlock } from "../rules/parse.js"
 import type { RulesInput } from "../rules/types.js"
 
@@ -22,17 +23,24 @@ describe("the request opened by a rule on a read command", () => {
   it("carries the command that made the rule play", async () => {
     const d = await check("sudo -u ops deploy prod")
     expect(d.kind).toBe("ask")
-    expect(d.kind === "ask" ? d.reading : undefined).toEqual({ text: "deploy prod", doubtful: false, via: "sudo" })
+    expect(d.kind === "ask" ? d.open.facts.reading : undefined).toEqual({ text: "deploy prod", doubtful: false, via: "sudo" })
   })
   it("carries nothing when the rule played on the text as written", async () => {
     const d = await check("deploy prod")
-    expect(d.kind === "ask" ? d.reading : "no ask").toBeUndefined()
+    expect(d.kind === "ask" ? d.open.facts.reading : "no ask").toBeUndefined()
   })
-  it("the daemon line names the command, how it was reached and the doubt", () => {
-    expect(readingLine({ text: "deploy prod", doubtful: false, via: "sudo" })).toBe("[permission] a rule asked about the command read as `deploy prod` (through sudo)")
-    expect(readingLine({ text: "deploy prod", doubtful: true, via: "" })).toContain("could not be read with certainty, so a person decides")
+  it("the text names the command, how it was reached and the doubt", () => {
+    expect(readingText({ text: "deploy prod", doubtful: false, via: "sudo" })).toBe("`deploy prod` (through sudo)")
+    expect(readingText({ text: "deploy prod", doubtful: true, via: "" })).toContain("could not be read with certainty, so a person decides")
   })
-  it("a long command is cut", () => {
-    expect(readingLine({ text: `deploy ${"x".repeat(900)}`, doubtful: false, via: "" }).length).toBeLessThan(400)
+  it("a long command is cut and says its true length", () => {
+    const t = readingText({ text: `deploy ${"x".repeat(900)}`, doubtful: false, via: "" })
+    expect(t.length).toBeLessThan(300)
+    expect(t).toContain("(907 chars)")
+  })
+  it("the card shows it as one of the daemon's own lines", () => {
+    const card = buildReadableCard({ title: "Approve", category: "tool", categoryVerified: true, requester: { sessionId: "sess_x" }, readAs: readingText({ text: "deploy prod", doubtful: false, via: "sudo" }) })
+    expect(card.sections.find(s => s.title === "Read as")?.text).toBe("`deploy prod` (through sudo)")
+    expect(buildReadableCard({ title: "Approve", category: "tool", categoryVerified: true, requester: { sessionId: "sess_x" } }).sections.some(s => s.title === "Read as")).toBe(false)
   })
 })
