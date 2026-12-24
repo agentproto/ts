@@ -25,7 +25,9 @@ export const DEFAULT_STALE_AFTER_MIN = 90
 export const DEFAULT_PAGE = 20
 export const MAX_PAGE = 100
 /** Largest report accepted, in bytes: it travels as one command-line argument, and a single argument
- * is capped at 128 KiB on Linux, so the limit stays below that. */
+ * is capped at about 128 KiB on Linux, so the limit stays below that. Between this limit and
+ * the cap the error below is shown; a report above the cap fails at spawn (`E2BIG`), before this check can run; stdin
+ * support in the `cli` driver is the planned way past it. */
 export const MAX_REPORT_BYTES = 112 * 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 

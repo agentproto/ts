@@ -82,7 +82,7 @@ outputs:
 Writes the app's own data (`runs/<id>.json`, `runs/index.json`,
 `waiting.json`) and nothing else. Proposed agreement level: `auto`.
 
-The report is refused above 112 KiB (it travels as one command-line argument), with a message asking for fewer filed mails.
+The report travels as one command-line argument, so it is refused above 112 KiB with a message asking for fewer filed mails. Past the operating system cap of one argument (about 128 KiB on Linux) the launch fails before the script runs (`E2BIG`). Passing the report on stdin is planned for the `cli` driver; until then keep reports small.
 
 It checks only the minimal shape of the report; the workflow's output schema
 is what validates the content in depth. A report always replaces a failure

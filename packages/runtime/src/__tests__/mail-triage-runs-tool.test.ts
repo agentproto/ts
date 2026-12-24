@@ -101,8 +101,13 @@ describe("mailtriage.run.* through runBundledAppTool", () => {
   it("refuses a report over the size limit with a clear message", async () => {
     const dir = seededDataDir()
     const opened = await call("mailtriage.run.open", {}, dir)
+    // Over the limit, and safely under the 128 KiB per-argument cap of Linux (131072 bytes), so the script is reached on every platform.
+    const report = sizedReport(760)
+    const bytes = Buffer.byteLength(JSON.stringify(report))
+    expect(bytes).toBeGreaterThan(112 * 1024)
+    expect(bytes).toBeLessThan(125 * 1024)
     await expect(
-      runBundledAppTool(APP_DIR, "mailtriage.run.record", { run_id: opened.id, report: sizedReport(1200) }, dir, undefined, undefined, ctx),
+      runBundledAppTool(APP_DIR, "mailtriage.run.record", { run_id: opened.id, report }, dir, undefined, undefined, ctx),
     ).rejects.toThrow(/114688 byte limit.*fewer filed mails/)
     expect((await call("mailtriage.run.list", {}, dir)).runs[0].status).toBe("started")
   })
