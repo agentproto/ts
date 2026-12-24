@@ -905,7 +905,97 @@ describe("a line that could not be read with certainty: the rule asks when the l
     it("too many launchers", () => {
       expect(uncertainVia(`${"env ".repeat(READING_LIMITS.launchers + 1)}zzcible x`).some(v => v.endsWith("too many launchers"))).toBe(true)
     })
+    it("quotes that could not be read", () => {
+      expect(uncertainVia("echo 'abc; zzcible x").some(v => v.endsWith("quoting that could not be read"))).toBe(true)
+    })
     // `unreadable` is the net under the whole reading (an exception inside it): no line was found that makes it throw, so it has no test.
+  })
+
+  describe("a line continuation is removed before anything is recognised", () => {
+    const CONT = "\\\n"
+    const quoteOnce = (t: string): string => "'" + t.replace(/'/g, "'\\''") + "'"
+    const nest = (inner: string, levels: number): string => {
+      let line = inner
+      for (let k = 0; k < levels; k += 1) line = `bash -c ${quoteOnce(line)}`
+      return line
+    }
+    const filler = "a ".repeat(READING_LIMITS.hard / 2 + 10)
+    // Every command the scanner finds in the line, whatever the parts of the line are.
+    const found = (line: string): Set<string> => new Set(commandReadings(line, []).map(r => r.text))
+
+    it("the cases of the review: $ then a continuation then the quote, at depth 0, seven levels deep, and past 1 MiB", () => {
+      const written = `$${CONT}'zz\\x63ible' x`
+      asks(star, nest(written, 7))
+      asks(exact, nest(`$${CONT}'zz\\x63ible'`, 7))
+      asks(star, `${filler}; ${written}`)
+      asks(exact, `${filler}; $${CONT}'zz\\x63ible'`)
+      // depth 0: the line is read with certainty and the name is found
+      refuses(star, written)
+      refuses(exact, `$${CONT}'zz\\x63ible'`)
+    })
+
+    // Every sign, cut by a continuation, then `zzcible`; the same line with no cut gives the same commands.
+    const signs: Array<[string, string]> = [
+      ["$(", `echo $${CONT}(zzcible x)`],
+      ["$((", `echo $${CONT}((1+$(zzcible x)))`],
+      ["$(( cut inside", `echo $(${CONT}(1+$(zzcible x)))`],
+      ["${", `echo $${CONT}{a:-$(zzcible x)}`],
+      ["$'", `$${CONT}'zz\\x63ible' x`],
+      ['$"', `$${CONT}"zzcible" x`],
+      ["&&", `echo a &${CONT}& zzcible x`],
+      ["||", `false |${CONT}| zzcible x`],
+      ["|&", `echo a |${CONT}& zzcible x`],
+      [";;", `case a in a) echo ;${CONT}; esac; zzcible x`],
+      ["<<", `bash <${CONT}< EOF\nzzcible x\nEOF`],
+      ["<<-", `bash <<${CONT}- EOF\n\tzzcible x\n\tEOF`],
+      ["<(", `cat <${CONT}(zzcible x)`],
+      [">(", `tee >${CONT}(zzcible x)`],
+      ["&>", `echo a &${CONT}> f; zzcible x`],
+      ["a word", `zzci${CONT}ble x`],
+      ["a keyword", `i${CONT}f true; then zzcible x; fi`],
+      ["a keyword (then)", `if true; the${CONT}n zzcible x; fi`],
+      ["inside double quotes", `echo "$${CONT}(zzcible x)"`],
+      ["inside ${ }", `echo \${a:-$${CONT}(zzcible x)}`],
+    ]
+    it.each(signs)("%s: the same commands are found as without the cut", (_sign, cut) => {
+      const plain = cut.replaceAll(CONT, "")
+      const seen = new Set([...found(cut)].map(t => t.replaceAll(CONT, "")))
+      const lost = [...found(plain)].filter(t => !seen.has(t))
+      expect(lost, cut).toEqual([])
+      expect(run(star, cut).verdict, cut).toBe("deny")
+      expect(run(star, plain).verdict, plain).toBe("deny")
+    })
+
+    describe("inside double quotes, and where a double-quoted text is read, it is removed too (each form was run with bash)", () => {
+      // The name cut by a continuation, in the places a shell removes it; the rule is a pattern and an exact one.
+      const forms = [
+        `"zz${CONT}cible" x`, `$"zz${CONT}cible" x`, `"$(zz${CONT}cible x)"`, `echo "\${a:-$(zz${CONT}cible x)}"`, `echo "$(zzcible${CONT} x)"`,
+        `bash <<EOF\nzz${CONT}cible x\nEOF`, `echo "a" $(zz${CONT}cible x)`,
+      ]
+      it.each(forms)("%j", form => {
+        expect(run(star, form).verdict, form).toBe("deny")
+        expect(run(exact, form.replace(/ x(?=["\n)}]|$)/g, "")).verdict, form).toBe("deny")
+      })
+      it("not inside $'...' or '...': the name is not zzcible there (checked with bash: command not found)", () => {
+        expect(run(star, `$'zz${CONT}cible' x`).verdict).toBe("allow")
+        expect(run(star, `'zz${CONT}cible' x`).verdict).toBe("allow")
+      })
+    })
+
+    describe("what is not a continuation is left as it is", () => {
+      it("in a comment, the next line is a command of its own", () => {
+        refuses(star, `# a note \\${"\n"}zzcible x`)
+        refuses(star, `echo hi # a note \\${"\n"}zzcible x`)
+      })
+      it("between single quotes it is text, not a name", () => {
+        expect(run(star, `echo 'zz${CONT}cible' x`).verdict).toBe("allow")
+        expect(run(star, `echo 'a ${CONT}' b`).verdict).toBe("allow")
+      })
+      it("an escaped backslash before a newline is not one", () => {
+        expect(run(star, `echo \\\\${"\n"}zzcible x`).verdict).toBe("deny")
+        expect(run(star, `echo zz\\\\${"\n"}cible x`).verdict).toBe("allow")
+      })
+    })
   })
 
   describe("an option no table of the program knows, before its subcommand", () => {

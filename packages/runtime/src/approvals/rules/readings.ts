@@ -72,6 +72,24 @@ function ansiC(body: string): string {
   return out
 }
 
+/**
+ * The index of the next character at or after `k`: a backslash before a newline is a line continuation, and the shell removes it before it recognises anything (a sign, a word, a keyword),
+ * so it is no character. The one way the scanner moves on. Not applied inside single quotes or a comment, which are read to their own end.
+ */
+function nextAt(str: string, k: number): number {
+  while (str[k] === "\\" && (str[k + 1] === "\n" || (str[k + 1] === "\r" && str[k + 2] === "\n"))) k += str[k + 1] === "\n" ? 2 : 3
+  return k
+}
+/** The index after `token` when it is written at `k` with continuations allowed between its characters (`$\<newline>(`), or -1. */
+function tokenAt(str: string, k: number, token: string): number {
+  let at = nextAt(str, k)
+  for (const ch of token) {
+    if (str[at] !== ch) return -1
+    at = nextAt(str, at + 1)
+  }
+  return at
+}
+
 /** The simple commands of a line, with the ones inside substitutions and subshells. Linear in the length of the line: each character is read by one frame. */
 function scanShell(text: string, start: number, closer: ")" | undefined, depth: number): Scan {
   const commands: ScanCommand[] = []
@@ -192,32 +210,33 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
    * The end of an arithmetic expansion `$(( … ))` or command `(( … ))` whose body starts at `from`: the index of the first `)` of the closing `))`, or -1
    * when the first parenthesis left open is not followed by another one: `$((cmd) ; cmd2)` is then a subshell inside a substitution, read as commands.
    */
-  const arithmeticEnd = (str: string, from: number): number => {
+  const arithmeticEnd = (str: string, from: number): { end: number; after: number } | undefined => {
     let level = 0
     for (let k = from; k < str.length; k += 1) {
       // A search that does not end where it began is bounded for the whole line, so a line of open parentheses is not searched again from each one.
       arithLeft -= 1
-      if (arithLeft < 0) return -1
+      if (arithLeft < 0) return undefined
       const ch = str[k]!
       if (ch === "\\") k += 1
-      else if (ch === "'" || ch === "`") { const close = str.indexOf(ch, k + 1); if (close < 0) return -1; k = close }
+      else if (ch === "'" || ch === "`") { const close = str.indexOf(ch, k + 1); if (close < 0) return undefined; k = close }
       else if (ch === '"') { k = skipDouble(str, k + 1, depth + 1) - 1 }
       else if (ch === "(") level += 1
       else if (ch === ")") {
         if (level > 0) level -= 1
-        else return str[k + 1] === ")" ? k : -1
+        else { const after = tokenAt(str, k, "))"); return after >= 0 ? { end: k, after } : undefined }
       }
     }
-    return -1
+    return undefined
   }
   /** A `$(` at `open` of `str`: its commands are collected, and the index after it is returned. */
   const readSub = (str: string, open: number, d: number): number => {
     if (d > READING_LIMITS.depth) { uncertain = true; return str.length }
-    if (str.startsWith("$((", open)) {
-      const end = arithmeticEnd(str, open + 3)
-      if (end >= 0) { expansions(str.slice(open + 3, end), d + 1); return end + 2 }
+    const arith = tokenAt(str, open, "$((")
+    if (arith >= 0) {
+      const found = arithmeticEnd(str, arith)
+      if (found !== undefined) { expansions(str.slice(arith, found.end), d + 1); return found.after }
     }
-    return absorb(scanShell(str, open + 2, ")", d))
+    return absorb(scanShell(str, tokenAt(str, open, "$("), ")", d))
   }
   /**
    * The command in backticks that opens at `open` of `str`: inside, a backslash before a backtick, a `$` or another backslash only protects it from
@@ -241,15 +260,15 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
   /** The `${ … }` at `open` of `str` (the `$` is at `open`): the commands in it are collected, and the index after its `}` is returned. */
   const readBraced = (str: string, open: number, d: number): number => {
     let level = 1
-    let k = open + 2
+    let k = tokenAt(str, open, "${")
     while (k < str.length) {
       const ch = str[k]!
       if (ch === "\\") k += 2
       else if (ch === "'") { const close = str.indexOf("'", k + 1); if (close < 0) break; k = close + 1 }
       else if (ch === '"') k = skipDouble(str, k + 1, d + 1)
       else if (ch === "`") k = backtick(str, k, d + 1)
-      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d + 1)
-      else if (ch === "$" && str[k + 1] === "{") { level += 1; k += 2 }
+      else if (ch === "$" && tokenAt(str, k, "$(") >= 0) k = readSub(str, k, d + 1)
+      else if (ch === "$" && tokenAt(str, k, "${") >= 0) { level += 1; k = tokenAt(str, k, "${") }
       else if (ch === "}") { level -= 1; k += 1; if (level === 0) return k }
       else k += 1
     }
@@ -263,8 +282,8 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       const ch = str[k]!
       if (ch === '"') return k + 1
       if (ch === "\\") k += 2
-      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
-      else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (ch === "$" && tokenAt(str, k, "$(") >= 0) k = readSub(str, k, d)
+      else if (ch === "$" && tokenAt(str, k, "${") >= 0) k = readBraced(str, k, d)
       else if (ch === "`") k = backtick(str, k, d)
       else k += 1
     }
@@ -275,8 +294,8 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
   function expansions(str: string, d: number): void {
     for (let k = 0; k < str.length;) {
       if (str[k] === "\\") k += 2
-      else if (str[k] === "$" && str[k + 1] === "(") k = readSub(str, k, d)
-      else if (str[k] === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (str[k] === "$" && tokenAt(str, k, "$(") >= 0) k = readSub(str, k, d)
+      else if (str[k] === "$" && tokenAt(str, k, "${") >= 0) k = readBraced(str, k, d)
       else if (str[k] === "`") k = backtick(str, k, d)
       else k += 1
     }
@@ -290,10 +309,10 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       if (ch === "\\") k += 2
       else if (ch === "'") { const close = str.indexOf("'", k + 1); if (close < 0) break; k = close + 1 }
       else if (ch === '"') k = skipDouble(str, k + 1, d)
-      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
-      else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (ch === "$" && tokenAt(str, k, "$(") >= 0) k = readSub(str, k, d)
+      else if (ch === "$" && tokenAt(str, k, "${") >= 0) k = readBraced(str, k, d)
       else if (ch === "`") k = backtick(str, k, d)
-      else if ((ch === "<" || ch === ">") && str[k + 1] === "(") k = absorb(scanShell(str, k + 2, ")", d))
+      else if ((ch === "<" || ch === ">") && tokenAt(str, k, `${ch}(`) >= 0) k = absorb(scanShell(str, tokenAt(str, k, `${ch}(`), ")", d))
       else if (ch === "#" && (k === from || /\s/.test(str[k - 1]!))) { while (k < str.length && str[k] !== "\n") k += 1 }
       else k += 1
     }
@@ -306,13 +325,15 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     inWord = true
     return end
   }
-  const redirect = (at: number, length: number): number => {
-    const op = text.slice(at, at + length)
+  const redirect = (op: string, end: number): number => {
     next = op === "<<<" ? "here" : op === "<<" || op === "<<-" ? { strip: op === "<<-" } : "skip"
-    return at + length
+    return end
   }
 
   while (i < text.length) {
+    // A line continuation is removed before anything is recognised.
+    i = nextAt(text, i)
+    if (i >= text.length) break
     const c = text[i]!
     if (c === "\n") {
       endCommand()
@@ -355,10 +376,11 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
         if (d === "\\") {
           const n = text[i + 1]
           if (n === undefined) { i += 1; break }
+          if (nextAt(text, i) !== i) { i = nextAt(text, i); continue }
           cur += n === '"' || n === "\\" || n === "$" || n === "`" ? n : d + n
           i += 2
-        } else if (d === "$" && text[i + 1] === "(") i = substitution(i)
-        else if (d === "$" && text[i + 1] === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED }
+        } else if (d === "$" && tokenAt(text, i, "$(") >= 0) i = substitution(i)
+        else if (d === "$" && tokenAt(text, i, "${") >= 0) { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED }
         else if (d === "`") { i = backtick(text, i, depth + 1); cur += SUBSTITUTED }
         else { cur += d; i += 1 }
       }
@@ -366,15 +388,17 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       continue
     }
     if (c === "$") {
-      const n = text[i + 1]
-      if (n === "(") { i = substitution(i); continue }
-      if (n === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED; inWord = true; continue }
-      if (n === "'") {
+      if (tokenAt(text, i, "$(") >= 0) { i = substitution(i); continue }
+      if (tokenAt(text, i, "${") >= 0) { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED; inWord = true; continue }
+      // `$"…"` is the string between the quotes, translated: the `$` is not part of the word.
+      if (text[nextAt(text, i + 1)] === '"') { i = nextAt(text, i + 1); continue }
+      const ansi = tokenAt(text, i, "$'")
+      if (ansi >= 0) {
         // `$'…'`: the escapes are resolved the way the shell does, so the word is what it will be.
-        let k = i + 2
+        let k = ansi
         while (k < text.length && text[k] !== "'") k += text[k] === "\\" ? 2 : 1
         if (k >= text.length) uncertain = true
-        cur += ansiC(text.slice(i + 2, k))
+        cur += ansiC(text.slice(ansi, k))
         inWord = true
         quoted = true
         i = k + 1
@@ -408,7 +432,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       if (c === "(" || c === ")" || c === "&" || c === "|" || c === "<" || c === ">") {
         const before = inTest
         // A `<(` or `>(` is a process substitution, read where it stands.
-        if ((c === "<" || c === ">") && text[i + 1] === "(") { endWord(); i = absorb(scanShell(text, i + 2, ")", depth + 1)); cur += SUBSTITUTED; inWord = true; continue }
+        if ((c === "<" || c === ">") && tokenAt(text, i, `${c}(`) >= 0) { endWord(); i = absorb(scanShell(text, tokenAt(text, i, `${c}(`), ")", depth + 1)); cur += SUBSTITUTED; inWord = true; continue }
         endWord()
         // What ended the test itself is then read as after any command.
         if (before && !inTest) continue
@@ -422,42 +446,46 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     }
     if (c === ";") {
       endCommand()
-      i += 1
+      i = nextAt(text, i + 1)
       if (cases > 0 && (text[i] === ";" || text[i] === "&")) {
-        i += text[i] === ";" && text[i + 1] === "&" ? 2 : 1
+        const joined = tokenAt(text, i, ";&")
+        i = text[i] === ";" && joined >= 0 ? joined : nextAt(text, i + 1)
         inPattern = true
       }
       continue
     }
     if (c === "&") {
-      if (text[i + 1] === ">") {
+      const both = tokenAt(text, i, "&>")
+      if (both >= 0) {
         endWord()
-        i = redirect(i, text[i + 2] === ">" ? 3 : 2)
+        const append = tokenAt(text, i, "&>>")
+        i = redirect(append >= 0 ? "&>>" : "&>", append >= 0 ? append : both)
         continue
       }
       endCommand()
-      i += text[i + 1] === "&" ? 2 : 1
+      const and = tokenAt(text, i, "&&")
+      i = and >= 0 ? and : nextAt(text, i + 1)
       continue
     }
     if (c === "|") {
       if (inPattern && !endsCase()) { i += 1; continue }
       endCommand()
-      i += text[i + 1] === "|" || text[i + 1] === "&" ? 2 : 1
+      const pair = Math.max(tokenAt(text, i, "||"), tokenAt(text, i, "|&"))
+      i = pair >= 0 ? pair : nextAt(text, i + 1)
       continue
     }
     if (c === "<" || c === ">") {
       // A number right before the operator is the file descriptor, not a word.
       if (inWord && !quoted && /^\d+$/.test(cur)) { cur = ""; inWord = false } else endWord()
-      if (text[i + 1] === "(") {
-        i = absorb(scanShell(text, i + 2, ")", depth + 1))
+      if (tokenAt(text, i, `${c}(`) >= 0) {
+        i = absorb(scanShell(text, tokenAt(text, i, `${c}(`), ")", depth + 1))
         cur += SUBSTITUTED
         inWord = true
         continue
       }
-      const three = text.slice(i, i + 3)
-      const two = text.slice(i, i + 2)
-      const length = three === "<<-" || three === "<<<" ? 3 : two === "<<" || two === ">>" || two === ">&" || two === "<&" || two === ">|" || two === "<>" ? 2 : 1
-      i = redirect(i, length)
+      // The longest operator written here, continuations allowed inside it.
+      const op = ["<<-", "<<<", "<<", ">>", ">&", "<&", ">|", "<>"].find(o => tokenAt(text, i, o) >= 0) ?? c
+      i = redirect(op, op === c ? nextAt(text, i + 1) : tokenAt(text, i, op))
       continue
     }
     if (c === "(") {
@@ -465,9 +493,10 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       if (inPattern) { i += 1; continue }
       // `(( … ))` at the start of a command is arithmetic: nothing runs, but the substitutions in it do.
       const forLoop = cmd.words.length === 1 && cmd.words[0] === "for"
-      if (text[i + 1] === "(" && (cmd.words.length === 0 || forLoop)) {
-        const end = arithmeticEnd(text, i + 2)
-        if (end >= 0) { expansions(text.slice(i + 2, end), depth + 1); if (forLoop) cmd = { words: [], bodies: [] }; i = end + 2; continue }
+      const arithOpen = tokenAt(text, i, "((")
+      if (arithOpen >= 0 && (cmd.words.length === 0 || forLoop)) {
+        const found = arithmeticEnd(text, arithOpen)
+        if (found !== undefined) { expansions(text.slice(arithOpen, found.end), depth + 1); if (forLoop) cmd = { words: [], bodies: [] }; i = found.after; continue }
       }
       // `name=( … )`, `declare -a name=( … )`: the elements of an array are values, not commands; the substitutions in them are read.
       const last = cmd.words[cmd.words.length - 1]
@@ -1037,6 +1066,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   let uncertainParts = 0
   /** Why the flat pass is being made, for the part it makes uncertain (it always reads past the depth). */
   let lenientWhy = "nesting too deep"
+  /** The text a rule searches in and whether it holds an ANSI-C opening, for the last line an uncertain part was kept for (a line gives many parts: it is worked out once). */
+  let plainOf = { raw: "\u0000none", text: "", hidden: false }
   const seen = new Set<string>([...parts, command, command.trim()])
   let overflow = false
   // Past the bound the readings are not skipped: a reserve is kept for the lenient pass that reads what is left as doubtful.
@@ -1070,15 +1101,18 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     for (let i = 0; i < Math.min(words.length, READING_LIMITS.launchers * 2); i += 1) if (words[i] !== "" && !words[i]!.startsWith("-")) emit(words.slice(i), true, via)
   }
   /** A line that could not be followed: cut where a command may start, quotes ignored, and every command found is doubtful. */
-  const lenient = (text: string, via: string[], _depth: number, why = "nesting too deep"): void => {
+  const lenient = (text: string, via: string[], _depth: number, why: string): void => {
+    const before = lenientWhy
     lenientWhy = why
     // Flat: the words are only looked at from each position on, nothing inside them is opened again.
     const depth = READING_LIMITS.depth + 1
-    // A backslash before a newline joins the lines, as the shell does: a name written across it is one word.
-    for (const piece of text.slice(0, READING_LIMITS.hard).replace(/\\\r?\n/g, "").split(/[;&|\n()`]|\$\(/)) {
-      const words = piece.trim().split(/\s+/).map(w => w.replace(/['"\\]/g, "")).filter(w => w !== "")
-      if (words.length > 0) { lineText = piece; peel(words, true, via, depth) }
-    }
+    try {
+      for (const piece of text.slice(0, READING_LIMITS.hard).split(/[;&|\n()`]|\$\(/)) {
+        const words = piece.trim().split(/\s+/).map(w => w.replace(/['"\\]/g, "")).filter(w => w !== "")
+        // Each piece keeps the whole text as the line it was met in: a name or a `$'` that straddles two pieces is seen in it.
+        if (words.length > 0) { lineText = text; peel(words, true, via, depth) }
+      }
+    } finally { lenientWhy = before }
   }
   const sub = (text: string, doubtful: boolean, via: string[], depth: number): void => {
     if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.hard) return lenient(text, via, READING_LIMITS.depth, depth > READING_LIMITS.depth ? "nesting too deep" : "line too long")
@@ -1096,7 +1130,7 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
         if (reads !== "no") for (const b of c.bodies) sub(b, uncertain || reads === "maybe", [...via, "here-document"], depth + 1)
       }
     }
-    if (scan.uncertain) lenient(text, via, depth)
+    if (scan.uncertain) lenient(text, via, depth, "quoting that could not be read")
   }
   /** A part that could not be read with certainty: kept as written and as words, whatever was found in it (set once, in `peel`, on every way out). */
   const keepUncertain = (words: string[], via: string[], raw: string, why: string): void => {
@@ -1104,9 +1138,9 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     uncertainParts += 1
     const joined = words.join(" ")
     // What a rule searches in: the words, and the line as written with its continuations (backslash, newline) and then its quotes and backslashes removed, as a shell would join the name.
-    const plain = raw.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "")
+    if (raw !== plainOf.raw) { const joinedLines = raw.replace(/\\\r?\n/g, ""); plainOf = { raw, text: joinedLines.replace(/['"\\]/g, ""), hidden: ANSI_C_OPENING.test(joinedLines) } }
     // A name written as `$'...'` is not decoded when a bound stopped the careful reading: it cannot be ruled out, whatever the words say. Said once, here.
-    out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: `${joined}\n${plain}`, nameHidden: ANSI_C_OPENING.test(raw) } })
+    out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: `${joined}\n${plainOf.text}`, nameHidden: plainOf.hidden } })
   }
   function peel(given: string[], doubtful: boolean, via: string[], depth: number): void {
     // The line this part was met in: reading it can read other lines (`-c`), which replace `lineText`.
