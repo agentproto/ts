@@ -8,7 +8,7 @@
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { writeFileAtomic } from "./automation/atomic-write.js"
-import { mkdir, readFile, realpath } from "node:fs/promises"
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import type {
@@ -283,6 +283,30 @@ export async function loadUserPresets(): Promise<UserPresetsFile> {
   }
 }
 
+/** Where an atomic write must land. A symlink is followed so the link stays
+ *  and its target is replaced. Only a path that really does not exist falls
+ *  back to itself; a symlink whose target is missing is refused (renaming
+ *  over it would swap the link for a regular file), and any other failure
+ *  (access denied, loop) propagates. */
+async function resolveWriteTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch (err) {
+    if (!isMissing(err)) throw err
+  }
+  try {
+    if ((await lstat(path)).isSymbolicLink()) {
+      throw new Error(
+        `cannot update ${path}: it is a symbolic link whose target does not exist. ` +
+          `Nothing was written. Create the target file or remove the link, then retry.`,
+      )
+    }
+  } catch (err) {
+    if (!isMissing(err)) throw err
+  }
+  return path
+}
+
 /** Replace the file in one atomic rename, so a concurrent reader sees the
  *  previous complete file or the new one, never an empty or partial one. If
  *  the path is a symlink, the file it points to is replaced and the link
@@ -290,7 +314,7 @@ export async function loadUserPresets(): Promise<UserPresetsFile> {
 async function writeUserPresets(file: UserPresetsFile): Promise<void> {
   const path = userPresetsPath()
   await mkdir(agentprotoHome(), { recursive: true })
-  const target = await realpath(path).catch(() => path)
+  const target = await resolveWriteTarget(path)
   await writeFileAtomic(target, JSON.stringify(file, null, 2) + "\n", 0o600)
 }
 

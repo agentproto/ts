@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, readlink, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
@@ -93,8 +93,43 @@ describe("user presets: atomic writes", () => {
     await saveUserPreset({ id: "a", label: "A" })
     expect((await stat(real)).isFile()).toBe(true)
     expect(JSON.parse(await readFile(real, "utf8")).presets).toHaveLength(1)
-    const { lstat } = await import("node:fs/promises")
     expect((await lstat(userPresetsPath())).isSymbolicLink()).toBe(true)
+  })
+})
+
+describe("user presets: symlink whose target is missing", () => {
+  it("refuses to save, keeps the link and creates nothing", async () => {
+    const missing = join(home, "not-there.json")
+    await mkdir(dirname(userPresetsPath()), { recursive: true })
+    await symlink(missing, userPresetsPath())
+    await expect(saveUserPreset({ id: "a", label: "A" })).rejects.toThrow(/symbolic link whose target does not exist/)
+    await expect(saveUserPreset({ id: "a", label: "A" })).rejects.toThrow(userPresetsPath())
+    expect((await lstat(userPresetsPath())).isSymbolicLink()).toBe(true)
+    expect(await readlink(userPresetsPath())).toBe(missing)
+    await expect(stat(missing)).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(listUserPresets()).resolves.toEqual([])
+    await expect(touchUserPreset("a")).resolves.toBeUndefined()
+    await expect(deleteUserPreset("a")).resolves.toBe(false)
+  })
+})
+
+describe("user presets: a rejected mutation does not block the queue", () => {
+  it("lets the saves after a refused one run", async () => {
+    await plant('{"version":1,"presets":[{"id":"keep"')
+    const refused = saveUserPreset({ id: "first", label: "First" })
+    const refusedDelete = deleteUserPreset("keep")
+    const refusedAssertion = Promise.all([
+      expect(refused).rejects.toBeInstanceOf(UserPresetsFileError),
+      expect(refusedDelete).rejects.toBeInstanceOf(UserPresetsFileError),
+    ])
+    // Queued behind the refused ones; the file is repaired in between.
+    const later = (async () => {
+      await refusedAssertion
+      await writeFile(userPresetsPath(), JSON.stringify({ version: 1, presets: [] }))
+      await Promise.all([saveUserPreset({ id: "second", label: "Second" }), saveUserPreset({ id: "third", label: "Third" })])
+    })()
+    await later
+    expect((await listUserPresets()).map(p => p.id).sort()).toEqual(["second", "third"])
   })
 })
 

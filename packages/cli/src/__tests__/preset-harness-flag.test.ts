@@ -4,10 +4,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { getUserPreset } from "@agentproto/runtime/user-presets"
+import { getUserPreset, userPresetsPath } from "@agentproto/runtime/user-presets"
 import { runPreset } from "../commands/preset.js"
 
 const DEPRECATION =
@@ -44,5 +44,19 @@ describe("agentproto preset add --harness", () => {
     expect(await runPreset(["add", "fast", "--label", "Fast", "--adapter", "hermes"])).toBe(0)
     expect((await getUserPreset("fast"))?.harness).toBe("hermes")
     expect(stderr.join("")).toContain(DEPRECATION)
+  })
+})
+
+describe("agentproto preset delete on an unreadable presets file", () => {
+  it("prints the error on stderr, exits 2 and leaves the file unchanged", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    const damaged = '{"version":1,"presets":[{"id":"keep"'
+    await writeFile(userPresetsPath(), damaged)
+    expect(await runPreset(["delete", "keep"])).toBe(2)
+    const err = stderr.join("")
+    expect(err).toContain("agentproto preset delete:")
+    expect(err).toContain(userPresetsPath())
+    expect(err).toContain("Nothing was written")
+    expect(await readFile(userPresetsPath(), "utf8")).toBe(damaged)
   })
 })
