@@ -52,6 +52,15 @@ describe("matchEntry", () => {
     expect(matchEntry(rules, entry({ toolName: "Read" }))).not.toBeNull()
   })
 
+  it("an empty name is not a name: `*` never approves it, and a refusal on `*` does not read it as one", () => {
+    const allow = compileRulesFromFlags({ allow: ["*"], deny: [] })
+    expect(matchEntry(allow, entry({ toolName: "Write new.txt", resolvedToolName: "" }))).toBeNull()
+    expect(matchEntry(allow, entry({ toolName: "", resolvedToolName: "" }))).toBeNull()
+    const deny = compileRulesFromFlags({ allow: [], deny: ["*"] })
+    expect(matchEntry(deny, entry({ toolName: "", resolvedToolName: "" }))).toBeNull()
+    expect(matchEntry(deny, entry({ toolName: "Write new.txt", resolvedToolName: "" }))?.decision).toBe("deny")
+  })
+
   it("rule sessionId matches the entry's sessionId or its label; mismatch → null", () => {
     const rules = compileRulesFromFlags({ allow: ["*"], deny: [], session: "worker-1" })
     expect(

@@ -201,6 +201,34 @@ describe("agentproto permissions watch", () => {
     expect(stderrChunks.join("")).toContain("already resolved or session gone")
   })
 
+  it("a request that carries only a title stays parked under `--allow-tool \"*\"`, but a refusal on the title still acts", async () => {
+    const titled = { ...inboxEntry({ id: "perm_title", toolName: "rm -f zz" }) }
+    delete (titled as Partial<InboxEntry>).resolvedToolName
+    httpGetJson.mockResolvedValue({ permissions: [titled] })
+    expect(await runPermissions(["watch", "--allow-tool", "*", "--once"])).toBe(0)
+    expect(httpPostJson).not.toHaveBeenCalled()
+    expect(await runPermissions(["watch", "--deny-tool", "rm*", "--once"])).toBe(0)
+    expect(httpPostJson).toHaveBeenCalledTimes(1)
+    expect(httpPostJson.mock.calls[0]![0]).toContain("/permissions/perm_title")
+    expect(httpPostJson.mock.calls[0]![1]).toMatchObject({ decision: "deny" })
+  })
+
+  it("an empty resolved name is not a name: `--allow-tool \"*\"` leaves the request parked", async () => {
+    httpGetJson.mockResolvedValue({ permissions: [{ ...inboxEntry({ id: "perm_empty", toolName: "Write new.txt" }), resolvedToolName: "" }] })
+    expect(await runPermissions(["watch", "--allow-tool", "*", "--once"])).toBe(0)
+    expect(httpPostJson).not.toHaveBeenCalled()
+  })
+
+  it("the --json event and the dry-run line carry the resolved name next to the title", async () => {
+    httpGetJson.mockResolvedValue({ permissions: [inboxEntry({ toolName: "Write new.txt", resolvedToolName: "Write" })] })
+    await runPermissions(["watch", "--allow-tool", "Write", "--json", "--once"])
+    const approved = JSON.parse(stdoutChunks.join("").trimEnd().split("\n")[0]!)
+    expect(approved).toMatchObject({ event: "approved", toolName: "Write new.txt", resolvedToolName: "Write" })
+    stdoutChunks.length = 0
+    await runPermissions(["watch", "--allow-tool", "Write", "--json", "--dry-run", "--once"])
+    expect(JSON.parse(stdoutChunks.join("").trimEnd().split("\n")[0]!)).toMatchObject({ event: "dry-run", toolName: "Write new.txt", resolvedToolName: "Write" })
+  })
+
   it("--dry-run never POSTs and reports what it would have done", async () => {
     httpGetJson.mockResolvedValue({ permissions: [inboxEntry()] })
 

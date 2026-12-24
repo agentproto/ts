@@ -80,10 +80,14 @@ perm_1      ses_abc123      Write               12s    Allow "Write"?
 perm_2      ses_def456      Bash                3s     Allow "Bash"?
 ```
 
-`--json` emits the full records (id, sessionId, toolCallId, toolName, text,
+`--json` emits the full records (id, sessionId, toolCallId, toolName, resolvedToolName, text,
 options, requestedAt, plus the AIP-45 typed fields `request`
 (`tool-permission` \| `question` \| `plan-approval`), `question` and
 `planApproval` when present, the owning session's adapter/title and age).
+`toolName` is the title the harness displays (`Write new.txt`, the command itself): not an identity.
+`resolvedToolName` is the tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), present only when the
+harness established it. The TOOL column shows the title, so to find the name to use in an `--allow-tool`
+pattern, read `resolvedToolName` in `ls --json`.
 The tool's raw input (e.g. the Bash command string) is included as `rawInput`
 and rendered as a truncated preview in the text table. `--session <id>` filters to one session.
 
