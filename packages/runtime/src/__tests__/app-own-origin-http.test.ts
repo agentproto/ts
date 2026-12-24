@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { request, createServer } from "node:http"
 import { connect, type AddressInfo } from "node:net"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -56,6 +57,7 @@ afterEach(async () => {
 
 let approvals: ApprovalsEngine | undefined
 let approvalsWebOrigins: string[] | undefined
+let appRegistryOverride: ReturnType<typeof createAppRegistry> | undefined
 let fakeCron: Record<string, unknown> | undefined
 let fakeRegistrar: Record<string, unknown> | undefined
 let fakeRunner: Record<string, unknown> | undefined
@@ -66,8 +68,8 @@ interface Init { method?: string; host?: string; headers?: Record<string, string
 
 async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Rig) => Promise<T>, installed: string[] = [RULES, OTHER]): Promise<T> {
   await writeFile(join(dir, "ui.html"), "<!doctype html><html><head></head><body>page</body></html>")
-  const appRegistry = createAppRegistry()
-  for (const appId of installed) appRegistry.upsertApp({ appId, dir, agents: [], workflows: appId === RULES ? [{ id: "wf-rules" }] as never : [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_tool_call", "app_call", "app_data_read", "bureau_screenshot", "workflow_start"] } })
+  const appRegistry = appRegistryOverride ?? createAppRegistry()
+  for (const appId of appRegistryOverride ? [] : installed) appRegistry.upsertApp({ appId, dir, agents: [], workflows: appId === RULES ? [{ id: "wf-rules" }] as never : [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_tool_call", "app_call", "app_data_read", "bureau_screenshot", "workflow_start"] } })
   const registry = createSessionsRegistry({ persist: false, spawnPty: () => ({ pid: 1, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }) })
   const port = await freePort()
   const http = await startHttpServer({
@@ -939,5 +941,63 @@ describe("the reads a required panel declares are the only thing served on its h
       const other = (JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>).find(i => i.id === ids.other)!
       expect(other.approval.title).toBe("SECRET-TITLE")
     })
+  })
+})
+
+describe("an app recorded under the id of the approvals panel before it existed", () => {
+  const PANEL_ID = "@agentproto/approvals"
+  const enc2 = encodeURIComponent(PANEL_ID)
+  const record = (appId: string, uiPath: string) => ({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: uiPath, tools: ["app_data_read"] } })
+  it("is not loaded: the page of the panel is served, none of the old app's files, tools or icons, and its record stays in the file, writes included", async () => {
+    const uiPath = join(dir, "old-ui.html")
+    await writeFile(uiPath, "<!doctype html><html><head></head><body>OLD-APP-PAGE</body></html>")
+    const persistPath = join(dir, "apps-before.json")
+    const before = createAppRegistry({ persistPath })
+    before.upsertApp(record(PANEL_ID, uiPath))
+    before.upsertApp(record(OTHER, uiPath))
+    const lines: string[] = []
+    const warn = console.warn
+    console.warn = (l: unknown) => { lines.push(String(l)) }
+    let reopened: ReturnType<typeof createAppRegistry>
+    try { reopened = createAppRegistry({ persistPath }) } finally { console.warn = warn }
+    expect(reopened.getApp(PANEL_ID)).toBeUndefined()
+    expect(reopened.listApps().map(a => a.appId)).toEqual([OTHER])
+    expect(lines.join("\n")).toMatch(/built-in panel/)
+    // A write of the reopened registry (another app installed) must not lose the record that was set aside.
+    reopened.upsertApp(record("@acme/third-desk", uiPath))
+    const file = readFileSync(persistPath, "utf8")
+    expect(file).toContain(PANEL_ID)
+    expect(file).toContain("@acme/third-desk")
+    expect(createAppRegistry({ persistPath, persist: false }).getApp(PANEL_ID)).toBeUndefined()
+    appRegistryOverride = reopened
+    const dispatched: string[] = []
+    dispatchOverride = async (tool, args) => { dispatched.push(`${tool} ${String(args.appId)}`); return { ran: tool } }
+    try {
+      await withServer(undefined, async rig => {
+        const same = { "sec-fetch-site": "same-origin" }
+        // The panel's own page, not the old app's.
+        const page = await rig.call(`/apps/${enc2}/ui`, { host: rig.label(PANEL_ID), headers: same })
+        expect(page.status, page.body).toBe(200)
+        expect(page.body).toContain("<title>agentproto approvals</title>")
+        expect(page.body).not.toContain("OLD-APP-PAGE")
+        // A well-formed call of a tool the old app declared: proven to reach an installed app on its own host...
+        const call = (id: string, host: string) => rig.call(`/apps/${encodeURIComponent(id)}/tool-call`, { method: "POST", host, body: JSON.stringify({ tool: "app_data_read", args: { appId: id, path: "x" } }), headers: { origin: `http://${host}` } })
+        await call(OTHER, rig.label(OTHER))
+        expect(dispatched, "the same call reaches an installed app").toEqual([`app_data_read ${OTHER}`])
+        // ...and never reaches the one that was set aside, whatever the status says.
+        const a = await call(PANEL_ID, rig.label(PANEL_ID))
+        const b = await call(PANEL_ID, `127.0.0.1:${rig.port}`)
+        for (const r of [a, b]) {
+          expect(r.body).not.toMatch(/"ran":"app_data_read"/)
+          if (r.status === 200) expect(r.body).toMatch(/isError|error/)
+        }
+        expect(dispatched).toEqual([`app_data_read ${OTHER}`])
+        for (const p of [`/apps/${enc2}/ui/assets/x.js`, `/apps/${enc2}/icons/a.png`, `/apps/${enc2}/manifest.webmanifest`]) {
+          const r = await rig.call(p, { host: rig.label(PANEL_ID), headers: same })
+          expect(r.body, p).not.toContain("OLD-APP-PAGE")
+          expect(r.status === 200 && p.includes("icons"), p).toBe(false)
+        }
+      }, [])
+    } finally { appRegistryOverride = undefined; dispatchOverride = undefined }
   })
 })

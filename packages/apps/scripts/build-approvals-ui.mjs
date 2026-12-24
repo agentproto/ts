@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Builds the approvals's Vite app (src/approvals/ui/**) into a
+ * Builds the approvals panel's Vite app (src/approvals/ui/**) into a
  * single-file HTML document (vite-plugin-singlefile) and writes it into the
  * generated module src/approvals/panel.generated.ts, which panel.ts
- * re-exports as `REVIEW_PANEL_HTML` — see that file's docblock. That module
+ * re-exports as `APPROVALS_PANEL_HTML` — see that file's docblock. That module
  * is a gitignored build artifact, never committed: `generate:ui` (this
- * script plus the work-board, review and store twins) runs it before anything reads
- * it — through turbo's cached `generate:ui` task (../turbo.json) ahead of
+ * script plus the work-board, review-panel and store twins) runs it before anything
+ * reads it — through turbo's cached `generate:ui` task (../turbo.json) ahead of
  * build/check-types/test, or through scripts/ensure-ui-generated.mjs's
  * existence fallback from the pre* hooks when turbo isn't in the loop.
  * Mirrors scripts/build-work-board-ui.mjs exactly — see that file's comments

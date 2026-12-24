@@ -44,12 +44,12 @@ export function whenOf(iso: string | undefined): string {
 
 /** WHERE to answer. The panel itself never decides, and links nothing that does. */
 export function whereOf(e: InboxEntry): string {
-  if (e.state !== undefined && e.state !== "pending") return "Already answered."
+  if (e.state !== "pending") return "Nothing left to answer."
   if (e.approval?.withheld !== undefined) return "In the app it belongs to."
   if (e.source === "harness-permission" || e.source === "question") {
     return e.sessionId !== undefined ? `In the session ${cleanText(e.sessionId, 80)}.` : "In the session that asked."
   }
-  return "From the message you received (Telegram) or its View page. This panel does not decide."
+  return "Where the request was sent to you (a message, or its View page). This panel does not decide."
 }
 
 export function decidedByText(e: InboxEntry): string | undefined {
@@ -70,7 +70,8 @@ export function renderEntry(e: InboxEntry, tab: Tab): string {
   if (withheld && e.approval?.appId !== undefined) rows.push(["App", cleanText(e.approval.appId, 120)])
   const by = decidedByText(e)
   if (by !== undefined) rows.push(["Decided by", by])
-  rows.push(["Where to answer", whereOf(e)])
+  // Only what still waits has somewhere to be answered.
+  if (e.state === "pending") rows.push(["Where to answer", whereOf(e)])
   const dl = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
   return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl></article>`
 }
@@ -92,5 +93,8 @@ export function problemText(kind: "too-old" | "forbidden" | "error" | "unreadabl
     default: return `The list could not be read${status ? ` (HTTP ${status})` : ""}. Try again.`
   }
 }
+
+/** Said when the daemon has more entries than were read: the list is never given as complete. */
+export const MORE_NOTE = "More entries remain than were read. Load more to see the rest."
 
 export const HISTORY_NOTE = "Decided requests, newest opened first. The order is the opening date, not the date of the decision. Held prompts and questions keep no history."

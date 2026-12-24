@@ -33,6 +33,7 @@ describe("the approvals panel render", () => {
     for (const label of ["Why", "Opened", "Where to answer"]) expect(html).toContain(`<dt>${label}</dt>`)
     expect(html).toContain("In the session sess_9.")
     expect(html).toContain("This panel does not decide.")
+    expect(html).toContain("a message, or its View page")
     expect(html).not.toMatch(/<button|<a |href=|onclick/i)
   })
   it("the questions tab holds the questions only, the waiting tab everything else that waits", () => {
@@ -46,7 +47,14 @@ describe("the approvals panel render", () => {
     expect(renderEntry(first!, "pending")).not.toContain("<b>")
     expect(esc('<a href="x">')).toBe("&lt;a href=&quot;x&quot;&gt;")
     expect(decidedByText(decided!)).toBe("the owner (telegram)")
-    expect(whereOf(decided!)).toBe("Already answered.")
+    expect(whereOf(decided!)).toBe("Nothing left to answer.")
+    // Only what still waits has somewhere to be answered; an expired or cancelled request has none, and nothing says it was "answered".
+    for (const state of ["denied", "expired", "cancelled", "granted"]) {
+      const html = renderEntry({ ...decided!, state }, "history")
+      expect(html, state).not.toContain("Where to answer")
+      expect(html, state).not.toMatch(/Already answered/)
+    }
+    expect(renderEntry(first!, "pending")).not.toMatch(/Telegram/)
   })
   it("a failure is never an empty list: an old daemon, a refusal and a network error each have their own words", () => {
     expect(problemText("too-old")).toMatch(/too old/)
