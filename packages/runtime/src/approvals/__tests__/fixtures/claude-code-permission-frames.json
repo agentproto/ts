@@ -1,0 +1,271 @@
+{
+  "_source": "Recorded from @agentclientprotocol/claude-agent-acp 0.119.2 (Claude Code 2.1.355) driven against a local stand-in for the API; temporary paths and the session id replaced by neutral ones. Each entry: the `tool_call` announcement the wrapper sends, then the `session/request_permission` it asks.",
+  "write": {
+    "announcement": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "sess-1",
+        "update": {
+          "_meta": {
+            "claudeCode": {
+              "toolName": "Write"
+            }
+          },
+          "toolCallId": "toolu_61jb9vszi9",
+          "sessionUpdate": "tool_call",
+          "name": "Write",
+          "rawInput": {},
+          "status": "pending",
+          "title": "Preparing file\u2026",
+          "kind": "edit",
+          "content": [],
+          "locations": []
+        }
+      }
+    },
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 0,
+      "method": "session/request_permission",
+      "params": {
+        "toolCall": {
+          "toolCallId": "toolu_61jb9vszi9",
+          "name": "Write",
+          "status": "pending",
+          "rawInput": {
+            "file_path": "/work/new.txt",
+            "content": "x"
+          },
+          "title": "Write new.txt",
+          "kind": "edit",
+          "content": [
+            {
+              "type": "diff",
+              "path": "/work/new.txt",
+              "oldText": null,
+              "newText": "x"
+            }
+          ],
+          "locations": [
+            {
+              "path": "/work/new.txt"
+            }
+          ]
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow-with-updates",
+            "name": "Yes, allow all edits during this session",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ],
+        "sessionId": "sess-1"
+      }
+    }
+  },
+  "bash-rm": {
+    "announcement": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "sess-1",
+        "update": {
+          "_meta": {
+            "claudeCode": {
+              "toolName": "Bash"
+            }
+          },
+          "toolCallId": "toolu_x4owe229bj",
+          "sessionUpdate": "tool_call",
+          "name": "Bash",
+          "rawInput": {},
+          "status": "pending",
+          "title": "Terminal",
+          "kind": "execute",
+          "content": []
+        }
+      }
+    },
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 0,
+      "method": "session/request_permission",
+      "params": {
+        "toolCall": {
+          "toolCallId": "toolu_x4owe229bj",
+          "name": "Bash",
+          "status": "pending",
+          "rawInput": {
+            "command": "rm -f zz"
+          },
+          "title": "rm -f zz",
+          "kind": "execute",
+          "content": [],
+          "locations": [
+            {
+              "path": "/work/zz"
+            }
+          ]
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ],
+        "sessionId": "sess-1"
+      }
+    }
+  },
+  "mcp-own": {
+    "announcement": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "sess-1",
+        "update": {
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__srv__ok"
+            }
+          },
+          "toolCallId": "toolu_ozttrdkaw5",
+          "sessionUpdate": "tool_call",
+          "name": "mcp__srv__ok",
+          "rawInput": {},
+          "status": "pending",
+          "title": "srv: ok",
+          "kind": "other",
+          "content": []
+        }
+      }
+    },
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 0,
+      "method": "session/request_permission",
+      "params": {
+        "toolCall": {
+          "toolCallId": "toolu_ozttrdkaw5",
+          "name": "mcp__srv__ok",
+          "status": "pending",
+          "rawInput": {},
+          "title": "srv: ok",
+          "kind": "other",
+          "content": [],
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__srv__ok",
+              "mcpServer": {
+                "name": "srv",
+                "source": "dynamic"
+              }
+            }
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow-with-updates",
+            "name": "Yes, and don't ask again for Ok commands",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ],
+        "sessionId": "sess-1"
+      }
+    }
+  },
+  "mcp-daemon": {
+    "announcement": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "sess-1",
+        "update": {
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__agentproto__session_list"
+            }
+          },
+          "toolCallId": "toolu_5lr4akufcz",
+          "sessionUpdate": "tool_call",
+          "name": "mcp__agentproto__session_list",
+          "rawInput": {},
+          "status": "pending",
+          "title": "agentproto: session_list",
+          "kind": "other",
+          "content": []
+        }
+      }
+    },
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 0,
+      "method": "session/request_permission",
+      "params": {
+        "toolCall": {
+          "toolCallId": "toolu_5lr4akufcz",
+          "name": "mcp__agentproto__session_list",
+          "status": "pending",
+          "rawInput": {},
+          "title": "agentproto: session_list",
+          "kind": "other",
+          "content": [],
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__agentproto__session_list",
+              "mcpServer": {
+                "name": "agentproto",
+                "source": "dynamic"
+              }
+            }
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow-with-updates",
+            "name": "Yes, and don't ask again for Session List commands",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ],
+        "sessionId": "sess-1"
+      }
+    }
+  }
+}

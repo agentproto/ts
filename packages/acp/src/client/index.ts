@@ -208,6 +208,12 @@ export interface AcpClientOptions {
    * `respondPermission(requestId, { answers })`.
    */
   permissionHold?: boolean
+  /**
+   * The tool's own name for a permission request (a title such as "Write new.txt" is not a name). It rides on the
+   * held request's `agent-prompt` event as `resolvedToolName`; `undefined` (or no function): the event carries
+   * `toolName` (the title) alone.
+   */
+  permissionToolName?: (params: unknown) => string | undefined
   /** Protocol version to negotiate. Defaults to the SDK's current. */
   protocolVersion?: number
   /**
@@ -739,6 +745,7 @@ export async function createAcpClient(
   const connection: ClientConnection = buildClientApp(
     buildClientHandlers(options.handlers ?? {}, sessions, options.onActivity, {
       permissionHold: options.permissionHold ?? false,
+      ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
       pendingPermissions,
       nextRequestId: () => `perm_${++permissionSeq}`,
     }),
@@ -1602,6 +1609,7 @@ function flush(state: SessionState) {
 
 interface PermissionHoldContext {
   permissionHold: boolean
+  permissionToolName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
   nextRequestId: () => string
 }
@@ -1662,6 +1670,7 @@ function holdPermissionRequest(
     : "The agent is requesting permission to run a tool."
   const rawInput = params.toolCall?.rawInput
   const meta = params.toolCall?._meta
+  const resolvedToolName = ctx.permissionToolName?.(rawParams)
 
   const state = sessions.get(sessionId)
   if (state) {
@@ -1675,6 +1684,7 @@ function holdPermissionRequest(
       options,
       text,
       ...(toolName ? { toolName } : {}),
+      ...(resolvedToolName ? { resolvedToolName } : {}),
       ...(rawInput !== undefined ? { rawInput } : {}),
       ...(meta !== undefined ? { _meta: meta } : {}),
     })

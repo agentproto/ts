@@ -33,7 +33,7 @@ export async function parkHeld(
     sessionId: `acp-${requestId}`,
     pid: 4242,
     async *send() {
-      yield { kind: "agent-prompt", toolCallId: requestId, toolName: input.toolName, text: input.text ?? `Allow "${input.toolName}"?`, options, ...(input.promptExtra ?? {}), ...(input.rawInput !== undefined ? { rawInput: input.rawInput } : {}) }
+      yield { kind: "agent-prompt", toolCallId: requestId, toolName: input.toolName, resolvedToolName: input.toolName, text: input.text ?? `Allow "${input.toolName}"?`, options, ...(input.promptExtra ?? {}), ...(input.rawInput !== undefined ? { rawInput: input.rawInput } : {}) }
       await new Promise<void>(r => { release = r })
       yield { kind: "turn-end", reason: "completed" }
     },
