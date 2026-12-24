@@ -40,8 +40,8 @@ export function createDaemonRoutineRegistrar(
 ): { registrar: RoutineRegistrar; stop: () => void } {
   const { workspace } = deps
   // Assigned below: the reader is built before the registrar it feeds back into.
-  let reconcileNow: () => Promise<unknown> = async () => undefined
-  const cardWatcher = createCardWatcher({ workspace, reconcile: () => reconcileNow(), ...deps.cardWatch })
+  let reconcileOnCardChange: () => Promise<unknown> = async () => undefined
+  const cardWatcher = createCardWatcher({ workspace, reconcile: () => reconcileOnCardChange(), ...deps.cardWatch })
   const readAgentRoutines = createAgentRoutineReader({
     workspace,
     apps: () => deps.appRegistry().listApps().map(app => ({ appId: app.appId, appDir: app.dir, workflows: app.workflows, agents: app.agents })),
@@ -88,11 +88,12 @@ export function createDaemonRoutineRegistrar(
       deps.onMissing(ids)
     },
   })
-  // `skipOnReconciled`: a periodic heal or a card change must not re-run the
-  // heavy install-time side effects on every quiet pass.
-  reconcileNow = () => registrar.reconcile({ skipOnReconciled: true })
+  // A card change runs the full reconcile: `onReconciled` rescans the cards' `on:` bindings.
+  reconcileOnCardChange = () => registrar.reconcile()
   const timer = setInterval(() => {
-    void reconcileNow().catch(err => {
+    // `skipOnReconciled`: a periodic heal must not re-run the heavy
+    // install-time side effects on every quiet pass.
+    void registrar.reconcile({ skipOnReconciled: true }).catch(err => {
       console.warn(`[routine-registrar] periodic reconcile failed: ${err instanceof Error ? err.message : String(err)}`)
     })
   }, ROUTINE_RECONCILE_INTERVAL_MS)

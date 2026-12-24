@@ -4,7 +4,9 @@
  * exists. A change schedules ONE reconcile after a debounce delay; a folder
  * that does not exist yet is caught by the periodic pass, which stays.
  *
- * Watching is not recursive (recursive watching depends on the platform), and
+ * Watching is not recursive (recursive watching depends on the platform), so an
+ * edit to a routine file that lives outside its card's folder, or the creation
+ * of `.agents/` itself, waits for the periodic pass. The
  * the watch function and the clock are injectable so tests use doubles.
  */
 
