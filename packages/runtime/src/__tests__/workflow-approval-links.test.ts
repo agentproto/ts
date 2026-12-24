@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { RuntimeWorkflow } from "@agentproto/workflow-runtime"
@@ -84,7 +84,40 @@ const inRootTmpBase = join(
 
 const APP_ID = "@test/approval-app"
 let tmpDir: string
-afterEach(() => { if (tmpDir) rmSync(tmpDir, { recursive: true, force: true }) })
+
+/** Every file under a folder with its size and mtime: two equal snapshots in a row mean nothing is writing there any more. */
+function snapshot(dir: string): string {
+  const out: string[] = []
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name)
+      const st = statSync(p, { throwIfNoEntry: false })
+      if (!st) continue
+      out.push(`${p}:${st.size}:${st.mtimeMs}`)
+      if (st.isDirectory()) walk(p)
+    }
+  }
+  try { walk(dir) } catch { /* a folder removed under us is quiet enough */ }
+  return out.join("\n")
+}
+
+/** The engine and the runner write after the assertion that ends a test (a request closed, a ledger line). Wait until they stopped. */
+async function quiet(dir: string): Promise<void> {
+  let last = snapshot(dir)
+  for (let still = 0, i = 0; still < 4 && i < 200; i++) {
+    await new Promise(res => setTimeout(res, 25))
+    const now = snapshot(dir)
+    still = now === last ? still + 1 : 0
+    last = now
+  }
+}
+
+// `maxRetries` is only the safety net: the wait above is what makes the removal quiet.
+afterEach(async () => {
+  if (!tmpDir) return
+  await quiet(tmpDir)
+  rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
 
 const approvalStep = (id: string, timeoutMs?: number) => ({
   kind: "approval" as const, id, prompt: () => `Approve ${id}?`, approvers: [] as string[], ...(timeoutMs !== undefined ? { timeoutMs } : {}),
