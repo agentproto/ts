@@ -22,7 +22,8 @@ describe("search page", () => {
     const { doc } = mount(handlers([]), "/inbox")
     await settle()
     expect(doc.querySelector("#view a[href='#/search']")).not.toBeNull()
-    expect(all(doc, ".tabbar a, nav.tabbar a, [role=navigation] a[href='#/search']")).toHaveLength(0)
+    expect(all(doc, ".as-tabbar .as-tab")).toHaveLength(4)
+    expect(all(doc, ".as-tabbar a[href='#/search'], .nav a[href='#/search']")).toHaveLength(0)
   })
 
   it("searches the chosen mailbox and links each result to its thread", async () => {

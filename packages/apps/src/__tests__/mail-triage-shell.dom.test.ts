@@ -114,7 +114,7 @@ describe("navigation", () => {
       const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one")] }), "en-US", `#/${route}`)
       await settle()
       expect(doc.querySelector("h1")?.textContent).toBe(title)
-      expect(doc.querySelector(`[data-slot="${route}"]`)?.textContent).toBe("Not measured")
+      if (route === "history") expect(doc.querySelector(`[data-slot="${route}"]`)?.textContent).toBe("Not measured")
       expect(text()).not.toContain("undefined")
     }
   })

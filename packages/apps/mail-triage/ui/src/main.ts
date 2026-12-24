@@ -22,9 +22,11 @@ let rulesState: RulesState = { kind: "loading" }
 let threadState: ThreadState = { kind: "loading" }
 let searchState: SearchState = { kind: "idle" }
 
-/** Pages that read through the mailbox wait for it; the others read the app's own data. */
+/** A mailbox or bridge problem takes over every page except Settings, which is where it gets fixed. */
 function renderPage(id: string): string {
   if (id === "more") return renderSettings(settingsState)
+  const blocked = state.kind === "bridge-error" || state.kind === "no-mailbox" || state.kind === "unreachable"
+  if (blocked) return renderBody(id, state)
   if (id === "inbox") return renderInbox(inboxState)
   if (id === "rules") return renderRules(rulesState)
   if (id === "thread" || id === "search") {
