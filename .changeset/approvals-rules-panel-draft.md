@@ -1,0 +1,5 @@
+---
+"@agentproto/apps": minor
+---
+
+The Rules tab of the approvals panel can prepare a change to the sealed rules, send it for confirmation, and follow it. A form (or a rule's "Prepare the removal" button, or a waiting request's "Prepare: always allow / always refuse / hand it to…" buttons) prepares a draft: the change in words, what changes in the rules, what the real gate says before and after, what is not judged, what the configuration's copy would lose, and the block that would be sealed. The screen says that sending writes nothing, and that the change is confirmed on the phone or at the terminal: when only the terminal can answer, it gives the full `agentproto approvals confirm <id>` command. A list or block that is cut says so, and that the whole change is read when it is confirmed. The request is followed every five seconds while it waits and the tab is in view; the result is told in the command's words, and never as "nothing was written" unless the daemon says so. Everything received is shown as text, and the form refuses by itself what the daemon would refuse before sending it.

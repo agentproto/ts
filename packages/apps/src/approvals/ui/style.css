@@ -49,6 +49,11 @@ body { margin: 0; background: var(--ap-bg); color: var(--ap-ink); font: 14px/1.4
 .verdict-allow { color: var(--ap-allow); }
 #preview-form { display: grid; gap: 6px; margin-top: 16px; }
 #preview-form label { display: grid; gap: 2px; font-size: 12px; color: var(--ap-muted); }
-#preview-form input { font: inherit; padding: 4px 8px; border: 1px solid var(--ap-border); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
+#preview-form input, #draft-form input, #draft-form select, #draft-form textarea { font: inherit; padding: 4px 8px; border: 1px solid var(--ap-border); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
 #preview-form button { justify-self: start; }
 .decision { font-weight: 600; margin: 4px 0; }
+#draft-form { display: grid; gap: 6px; max-width: 520px; margin: 12px 0; }
+#draft-form label { display: grid; gap: 2px; font-size: 13px; }
+#draft-out .block { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+#draft-out .problem, #draft-out .warn { margin: 8px 0; }
+.prepare { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

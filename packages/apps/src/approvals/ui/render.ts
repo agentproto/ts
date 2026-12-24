@@ -73,7 +73,21 @@ export function renderEntry(e: InboxEntry, tab: Tab): string {
   // Only what still waits has somewhere to be answered.
   if (e.state === "pending") rows.push(["Where to answer", whereOf(e)])
   const dl = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
-  return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl></article>`
+  return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl>${cardButtons(e)}</article>`
+}
+
+/** The tool a waiting request names, when it names one: a rule for it is prepared from the Rules tab, never sent from here. */
+export function cardTarget(e: InboxEntry): string | undefined {
+  const t = e.state === "pending" && e.approval?.withheld === undefined && !e.unreadableContent ? e.approval?.target : undefined
+  return t !== undefined && t.trim() !== "" && t.length <= 200 ? t : undefined
+}
+
+/** Three buttons that open the Rules tab's form with the tool filled in. They prepare a draft for reading: no rule is written, and nothing is sent. */
+function cardButtons(e: InboxEntry): string {
+  const t = cardTarget(e)
+  if (t === undefined) return ""
+  const b = (v: string, label: string): string => `<button type="button" class="tbtn prepare-rule" data-verdict="${v}" data-target="${esc(t)}">${esc(label)}</button>`
+  return `<div class="prepare"><span class="note">Prepare a rule for this tool (writes nothing; you read it first):</span> ${b("allow", "Prepare: always allow")}${b("deny", "Prepare: always refuse")}${b("ask", "Prepare: hand it to…")}</div>`
 }
 
 export function emptyText(tab: Tab): string {

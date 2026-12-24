@@ -6,6 +6,7 @@
  *   - Reads are made one after the other. The preview waits for the rules read that may carry the code, so it always finds the token.
  *   - A refusal ends the grant: the token is dropped, and every later read says why without asking the daemon again.
  */
+import { readDraftAnswer, readRequestAnswer, readState, type DraftPage, type PanelState, type RequestPage } from "./draft-read.js"
 import { readPreview, readRules, type PreviewPage, type RulesPage } from "./rules-read.js"
 
 export const GRANT_CODE_HEADER = "x-approvals-code"
@@ -27,8 +28,14 @@ export type Problem =
   | "unreadable"
   /** The preview was refused for what was typed; `message` says what. */
   | "bad-input"
+  /** The daemon refused a draft call and said why (`code`, `message`): nothing changed. Never a reason to end the grant. */
+  | "refused"
 
-export type Result<T> = { ok: true; page: T } | { ok: false; problem: Problem; message?: string }
+export type Result<T> = { ok: true; page: T } | { ok: false; problem: Problem; message?: string; code?: string }
+
+/** The most a draft answer may weigh before it is read at all (the block of a draft is at most 256 KiB, and shown pretty-printed). */
+export const DRAFT_ANSWER_MAX = 600 * 1024
+const DRAFT_PATH = "/approvals/rules/draft"
 
 const BY_ERROR: Record<string, Problem> = {
   grant_required: "required", grant_code_used: "code-used", grant_code_expired: "code-expired", grant_code_invalid: "code-invalid", grant_expired: "ended", grant_invalid: "invalid",
@@ -54,9 +61,17 @@ export interface RulesClient {
   hasCode(): boolean
   rules(): Promise<Result<RulesPage>>
   preview(q: { agent: string; target: string; category?: string }): Promise<Result<PreviewPage>>
+  /** Where the draft and its request stand for this grant. */
+  draftState(): Promise<Result<PanelState>>
+  /** Prepares a draft from a gesture. Writes nothing, anywhere. */
+  prepare(gesture: unknown): Promise<Result<DraftPage>>
+  /** Sends the draft to be confirmed on the phone or at the terminal. Writes no rule. */
+  send(): Promise<Result<RequestPage>>
+  /** Cancels the request this grant sent. */
+  cancel(): Promise<Result<RequestPage>>
 }
 
-export type FetchLike = (path: string, init: { headers: Record<string, string>; cache: "no-store" }) => Promise<{ status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>
+export type FetchLike = (path: string, init: { headers: Record<string, string>; cache: "no-store"; method?: "POST"; body?: string }) => Promise<{ status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>
 
 export function createRulesClient(fetchImpl: FetchLike, code: string | undefined, now: () => number = Date.now): RulesClient {
   let pendingCode = code
@@ -72,9 +87,11 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
   }
   const end = (problem: Problem): void => { token = undefined; pendingCode = undefined; ended = problem }
 
-  async function call<T>(path: string, read: (body: unknown) => T | undefined): Promise<Result<T>> {
+  async function call<T>(path: string, read: (body: unknown) => T | undefined, post?: { body?: string }): Promise<Result<T>> {
+    const draftCall = path.startsWith(DRAFT_PATH)
     if (token !== undefined && now() >= expiresAt) end("ended")
     const headers: Record<string, string> = { accept: "application/json" }
+    if (post?.body !== undefined) headers["content-type"] = "application/json"
     let presentedCode = false
     if (token !== undefined) headers[GRANT_HEADER] = token
     else if (pendingCode !== undefined && path === "/approvals/rules") {
@@ -85,13 +102,21 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
     } else return { ok: false, problem: ended ?? "required" }
     let res: Awaited<ReturnType<FetchLike>>
     try {
-      res = await fetchImpl(path, { headers, cache: "no-store" })
+      res = await fetchImpl(path, { headers, cache: "no-store", ...(post !== undefined ? { method: "POST" as const, ...(post.body !== undefined ? { body: post.body } : {}) } : {}) })
     } catch {
       if (presentedCode) { end("code-lost"); return { ok: false, problem: "code-lost" } }
       return { ok: false, problem: "error" }
     }
     let body: unknown
+    const length = Number(res.headers.get("content-length"))
+    if (draftCall && Number.isFinite(length) && length > DRAFT_ANSWER_MAX) return { ok: false, problem: "unreadable" }
     try { body = await res.json() } catch { body = undefined }
+    // A draft call that the daemon refused for a reason of its own says which: the grant is untouched, and nothing was changed.
+    const code = typeof (body as { error?: unknown } | undefined)?.error === "string" ? (body as { error: string }).error : ""
+    if (draftCall && [400, 404, 409, 413, 429].includes(res.status) && /^[a-z_]{1,40}$/.test(code)) {
+      const m = (body as { message?: unknown }).message
+      return { ok: false, problem: "refused", code, ...(typeof m === "string" ? { message: m.slice(0, 400) } : {}) }
+    }
     if (res.status === 403 || res.status === 401) {
       const err = typeof (body as { error?: unknown } | undefined)?.error === "string" ? (body as { error: string }).error : ""
       const problem = BY_ERROR[err] ?? "invalid"
@@ -132,5 +157,9 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
       if (q.category !== undefined && q.category !== "") params.set("category", q.category)
       return call(`/approvals/rules/preview?${params.toString()}`, readPreview)
     }),
+    draftState: () => serial(() => call(DRAFT_PATH, readState)),
+    prepare: gesture => serial(() => call(DRAFT_PATH, readDraftAnswer, { body: JSON.stringify(gesture) })),
+    send: () => serial(() => call(`${DRAFT_PATH}/send`, readRequestAnswer, { body: "{}" })),
+    cancel: () => serial(() => call(`${DRAFT_PATH}/cancel`, readRequestAnswer, { body: "{}" })),
   }
 }
