@@ -356,17 +356,17 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
   return (await loadUserPresets()).presets.find(preset => preset.id === id)
 }
 
-/** Add or replace a preset by id. Throws `UserPresetsFileError` (and writes
- * nothing) when the presets file exists but cannot be read or parsed. The parser makes this the single validation
- * boundary for CLI, MCP and editor callers. An edit that doesn't name its own
- * `lastUsedAt` keeps the existing preset's stamp rather than wiping it — a
- * rename/retune of a favorite must not erase its recency. */
 /** Write-path only: the stored schema stays lenient so a hand-edited value
  *  never makes the whole presets file unreadable. */
 function isIsoDateOrDatetime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}(T[\w:.+-]+)?$/.test(value) && !Number.isNaN(Date.parse(value))
 }
 
+/** Add or replace a preset by id. Throws `UserPresetsFileError` (and writes
+ * nothing) when the presets file exists but cannot be read or parsed. The parser makes this the single validation
+ * boundary for CLI, MCP and editor callers. An edit that doesn't name its own
+ * `lastUsedAt` keeps the existing preset's stamp rather than wiping it — a
+ * rename/retune of a favorite must not erase its recency. */
 export async function saveUserPreset(preset: UserPreset): Promise<void> {
   const validated = normalizeUserPreset(userPresetSchema.parse(preset))
   if (validated.notedAt !== undefined && !isIsoDateOrDatetime(validated.notedAt)) {
