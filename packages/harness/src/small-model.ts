@@ -43,7 +43,7 @@ function ancestors(cwd: string): string[] {
  * false hit only means we leave the CLI's own default alone, which is the
  * behaviour before this pin existed.
  */
-function userConfigFiles(
+export function userConfigFiles(
   decl: NonNullable<AgentCliSmallModel["userConfig"]>,
   cwd: string,
   env: Record<string, string | undefined>,

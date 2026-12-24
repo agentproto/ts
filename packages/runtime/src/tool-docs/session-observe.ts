@@ -229,8 +229,11 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Slash commands, modes and posture, model and effort, mounted MCP servers (name, transport, ref only), resolved skills, permission-hold state and the derived `interception`.",
         },
       ],
-      returns: "One object; credentials are never included.",
-      pitfalls: ["`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it."],
+      returns: "One object; credentials are never included. A session the rules touch also has `nativeLines`: the ask lines its harness was given, who holds its questions, `onlyIfAsked` (rules no line can make the harness ask about), `linesStale`, and for OpenCode an `adapter` block.",
+      pitfalls: [
+        "`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it.",
+        "OpenCode coverage (`nativeLines`). Lines are written by name for `shell`, `write`, `edit` and `webfetch`, one line per tool: a rule on a command, a path or an address asks its whole tool (a wrapper such as `timeout` escapes an OpenCode pattern), and any other tool name, or a server's tools, asks every tool. A key the operator's own OpenCode `deny` holds is not written (`adapter.keptByOperatorDeny`): that `deny` stays. When an OpenCode config file cannot be read as strict JSON (a comment or a trailing comma), NO line is written and `adapter.limit` says so, naming the file: its rules then apply only when OpenCode itself asks (`onlyIfAsked`, reason `config_unreadable`). `adapter.notRead` lists what is never read: agents defined as markdown files, and a tool or plugin that adds its own permissions. `execute`, `worktree_*` and `automation.*` go through no rule (an `execute` fetch is judged as a `webfetch`). In a session started with `permissionHold`, every call of a tool a line was written for waits for a person, even when no rule speaks about it. An `allow` rule does not yet apply to OpenCode: its tool names are not proved, so OpenCode's own question stays.",
+      ],
     },
     session_commands: {
       effect: "read",

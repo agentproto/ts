@@ -26,6 +26,9 @@ import {
   mergeOpencodePermission,
   OPENCODE_SPAWN_ENFORCED_POSTURES,
   opencodePermissionForPosture,
+  readOpencodeConfigs,
+  withOpencodeAskLines,
+  type OpencodeAskReport,
 } from "./opencode-permission.js"
 import { CODEX_CONFIG_ENV, codexGuardedPathConfig } from "./codex-shell-path.js"
 import { applySessionSkills, readSessionSkillsMetadata } from "./session-skills.js"
@@ -670,6 +673,15 @@ export function createAgentCliRuntime(
           opencodePermission,
           "OPENCODE_CONFIG_CONTENT",
         )
+      }
+      // The daemon's ask lines for an OpenCode session, written into the same inline config, after the posture, so they are the last layer. No line: the value is
+      // not touched. The report rides on the session so its fiche can say what was written, what a `deny` kept out, and what could not be done.
+      let nativeLinesReport: OpencodeAskReport | undefined
+      const askKeys = definition.id === "opencode" ? opts?.nativeSettings?.permissions.ask : undefined
+      if (askKeys && askKeys.length > 0) {
+        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env))
+        if (done.env !== undefined) env.OPENCODE_CONFIG_CONTENT = done.env
+        nativeLinesReport = done.report
       }
       // After ALL env layers (ambient, mode/option patches, billing-auth,
       // opts.env) so the append lands on the final PATH — see the helper's
@@ -1356,7 +1368,7 @@ export function createAgentCliRuntime(
             ...(opts?.onActivity ? { onActivity: opts.onActivity } : {}),
             ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
             ...(opts?.permissionHold ? { permissionHold: true } : {}),
-            ...(opts?.nativeSettings ? { nativeSettings: opts.nativeSettings } : {}),
+            ...(opts?.nativeSettings && definition.id !== "opencode" ? { nativeSettings: opts.nativeSettings } : {}),
           }),
           "the protocol handshake",
         )
@@ -1529,6 +1541,7 @@ export function createAgentCliRuntime(
               },
             }
           : {}),
+        ...(nativeLinesReport ? { nativeLinesReport } : {}),
         async close() {
           try {
             await arm.close()

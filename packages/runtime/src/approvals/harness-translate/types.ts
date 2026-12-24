@@ -14,6 +14,8 @@ export interface NativeLine {
   verdict: "ask"
   /** The rule this line comes from, as shown next to the approval requests: `<layer>:<pattern>`. */
   ruleId: string
+  /** The tool patterns of the rules this line stands for (`*` every tool, `name`, `prefix*`): what the rules speak about, whatever the spelling of the line. */
+  speaks?: string[]
   /** What the written rule said: a `deny` is asked here, and the daemon refuses it with its reason and the exception it admits. */
   from: "ask" | "deny"
 }
@@ -29,6 +31,10 @@ export type UntranslatableReason =
   | "agent_not_identified"
   | "launcher_not_identified"
   | "daemon_door"
+  | "config_unreadable"
+  | "inline_config_not_json"
+  | "key_not_verified"
+  | "kept_by_operator_deny"
   | "ask_not_applied"
   | "deny_not_applied"
 

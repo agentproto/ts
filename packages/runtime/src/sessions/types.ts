@@ -499,6 +499,8 @@ export interface PendingPermission {
    * and is not an identity: decide on this one. Absent: the name is unknown.
    */
   resolvedToolName?: string
+  /** The name the request itself declares (OpenCode), declared and NOT proved: for display and for rules that hold or refuse. Nothing is approved on it: approvals read `resolvedToolName`. */
+  declaredToolName?: string
   /** Human-readable "Allow X?" line. */
   text: string
   /** Options the agent offered (ACP `requestPermission` shape). */

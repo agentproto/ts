@@ -30,6 +30,9 @@
  * still re-introduce a prompt; `read-only` denies opencode's own mutating tools
  * (`edit`/`write`/`apply_patch`, `bash`) but not an MCP server's tools.
  */
+import { existsSync, readFileSync } from "node:fs"
+import { userConfigFiles } from "./small-model.js"
+import type { AgentCliSmallModel } from "./types.js"
 
 /** opencode's well-known permission keys (1.18.x `PermissionConfig`). */
 const OPENCODE_PERMISSION_KEYS = [
@@ -131,4 +134,154 @@ export function mergeOpencodePermission(
     merged[key] = action
   }
   return JSON.stringify({ ...inline, permission: merged })
+}
+
+/** The tool names the daemon's ask lines may carry for OpenCode: the keys verified on 2.6.7 (see the runtime's `harness-translate/opencode.ts`) and `*`. */
+const ASK_KEYS = new Set(["*", "shell", "write", "edit", "webfetch", "read", "glob", "grep", "websearch"])
+
+/**
+ * Names OpenCode answers as ONE permission (measured on 2.6.7: `bash: deny` then `shell: ask` asks, and the reverse; `edit: deny` then `write: ask` asks,
+ * and the reverse; a pattern `deny` under `bash` is overridden by a later `shell: ask`). A deny on any member holds the whole family. `read`, `glob` and
+ * `grep` are not one family: a deny on one left the others alone.
+ */
+const FAMILIES: ReadonlyArray<readonly string[]> = [["shell", "bash"], ["write", "edit", "apply_patch"]]
+const familyOf = (key: string): readonly string[] => FAMILIES.find(f => f.includes(key)) ?? [key]
+
+/** What `withOpencodeAskLines` did, for the session's fiche: which lines went in, which a `deny` of the operator kept out, and what it could not do. */
+export interface OpencodeAskReport {
+  /** Keys written as `ask` in the session's inline config. */
+  written: string[]
+  /** Keys the operator's own `deny` keeps: the line is not written, the `deny` stays. */
+  keptDeny: string[]
+  /** Keys that are not verified names: not written. */
+  unknownKeys: string[]
+  /** Agents whose own `permission` block got our lines (they are merged after the config-level block). */
+  agents: string[]
+  /** Why nothing was written, when that is so: a config file that is not strict JSON (comments?) hides a possible `deny`; the inline value is not a JSON object. */
+  limit?: { kind: "config-unreadable"; files: string[] } | { kind: "inline-not-json" }
+}
+
+type Block = Record<string, unknown>
+const isObject = (v: unknown): v is Block => typeof v === "object" && v !== null && !Array.isArray(v)
+const asBlock = (v: unknown): Block => (typeof v === "string" ? { "*": v } : isObject(v) ? { ...v } : {})
+const isDeny = (v: unknown): boolean => v === "deny" || (isObject(v) && Object.values(v).includes("deny"))
+
+/** What each of the config files holds, read as strict JSON. A file that exists and is not a JSON object is `unreadable` (JSONC with comments, for one). */
+export type OpencodeConfigRead = { file: string; value: Block } | { file: string; unreadable: true }
+
+/** The operator's own `deny` holds this key: on a member of its family, in a pattern, or by `*` when no member of the family is named. */
+function denied(existing: Block, key: string): boolean {
+  const named = familyOf(key).filter(m => existing[m] !== undefined)
+  return named.length > 0 ? named.some(m => isDeny(existing[m])) : isDeny(existing["*"])
+}
+
+/**
+ * The entries to write so that `keys` ask, over the `existing` permission block: a key the operator denies stays denied (the `deny` is kept, never
+ * softened), a `*` is followed by every `deny` already there (the later key wins, so they are put back after it).
+ */
+function overlay(existing: Block, keys: readonly string[], keptDeny: Set<string>): Block {
+  const out: Block = {}
+  for (const key of keys) {
+    if (key === "*") {
+      if (isDeny(existing["*"])) { keptDeny.add("*"); continue }
+      out["*"] = "ask"
+      for (const [k, v] of Object.entries(existing)) if (k !== "*" && isDeny(v)) { out[k] = v; keptDeny.add(k) }
+    } else if (denied(existing, key)) keptDeny.add(key)
+    else out[key] = "ask"
+  }
+  return out
+}
+
+/**
+ * Layer the daemon's ask lines into an inline opencode config (`OPENCODE_CONFIG_CONTENT`'s current value) and return the new JSON with a report. No line:
+ * the value is returned as it is, byte for byte. The effective `permission` is read from the config files and from the inline value; a key the operator
+ * denies is not written (never softened), and an agent whose own `permission` block would answer after ours gets the same line. When a file cannot be
+ * read as strict JSON, nothing is written: it may hold a `deny` we could not see, and a line over it would soften it.
+ */
+export function withOpencodeAskLines(
+  prior: string | undefined,
+  keys: readonly string[],
+  files: readonly OpencodeConfigRead[],
+): { env: string | undefined; report: OpencodeAskReport } {
+  const report: OpencodeAskReport = { written: [], keptDeny: [], unknownKeys: [], agents: [] }
+  if (keys.length === 0) return { env: prior, report }
+  const known = keys.filter(k => ASK_KEYS.has(k))
+  report.unknownKeys = keys.filter(k => !ASK_KEYS.has(k))
+  if (known.length === 0) return { env: prior, report }
+  const unreadable = files.flatMap(f => ("unreadable" in f ? [f.file] : []))
+  if (unreadable.length > 0) return { env: prior, report: { ...report, limit: { kind: "config-unreadable", files: unreadable } } }
+  let inline: Block = {}
+  if (prior !== undefined && prior !== "") {
+    let parsed: unknown
+    try { parsed = JSON.parse(prior) } catch { parsed = undefined }
+    if (!isObject(parsed)) return { env: prior, report: { ...report, limit: { kind: "inline-not-json" } } }
+    inline = parsed
+  }
+  // The effective view: the files in order, the inline value on top (a deeper key of a later layer replaces the earlier one).
+  const layers = [...files.flatMap(f => ("value" in f ? [f.value] : [])), inline]
+  const effective: Block = {}
+  const effectiveAgents = new Map<string, Block>()
+  for (const layer of layers) {
+    if (layer.permission !== undefined) Object.assign(effective, asBlock(layer.permission))
+    if (isObject(layer.agent)) {
+      for (const [name, def] of Object.entries(layer.agent)) {
+        if (isObject(def) && def.permission !== undefined) effectiveAgents.set(name, { ...(effectiveAgents.get(name) ?? {}), ...asBlock(def.permission) })
+      }
+    }
+  }
+  const kept = new Set<string>()
+  const ours = overlay(effective, known, kept)
+  // Nothing to write (every key is held by an operator's deny): the value stays as it is, byte for byte.
+  const keptAll = (): { env: string | undefined; report: OpencodeAskReport } => ({ env: prior, report: { ...report, keptDeny: [...kept].sort() } })
+  const block = asBlock(inline.permission)
+  for (const [k, v] of Object.entries(ours)) { delete block[k]; block[k] = v }
+  const next: Block = { ...inline, permission: block }
+  for (const [name, perm] of effectiveAgents) {
+    const reached = known.filter(k => k === "*" || familyOf(k).some(m => perm[m] !== undefined) || perm["*"] !== undefined)
+    if (reached.length === 0) continue
+    const mine = overlay(perm, reached, new Set())
+    if (Object.keys(mine).length === 0) continue
+    const agents: Block = isObject(next.agent) ? { ...next.agent } : {}
+    const def: Block = isObject(agents[name]) ? { ...(agents[name] as Block) } : {}
+    const agentBlock = asBlock(def.permission)
+    for (const [k, v] of Object.entries(mine)) { delete agentBlock[k]; agentBlock[k] = v }
+    agents[name] = { ...def, permission: agentBlock }
+    next.agent = agents
+    report.agents.push(name)
+  }
+  if (Object.keys(ours).length === 0 && report.agents.length === 0) return keptAll()
+  report.written = Object.keys(ours).filter(k => ours[k] === "ask")
+  report.keptDeny = [...kept].sort()
+  return { env: JSON.stringify(next), report }
+}
+
+/**
+ * The config files opencode may read, each as strict JSON (the same list the small-model pin walks). A file that is not there is skipped; one that is
+ * there and is not a JSON object (comments, trailing commas) is `unreadable`: the lines are then not written, and that is reported. No home-made parser.
+ */
+export function readOpencodeConfigs(
+  decl: NonNullable<AgentCliSmallModel["userConfig"]> | undefined,
+  cwd: string,
+  env: Record<string, string | undefined>,
+): OpencodeConfigRead[] {
+  if (decl === undefined) return []
+  const out: OpencodeConfigRead[] = []
+  for (const file of new Set(userConfigFiles(decl, cwd, env))) {
+    let text: string
+    try {
+      if (!existsSync(file)) continue
+      text = readFileSync(file, "utf8")
+    } catch {
+      out.push({ file, unreadable: true })
+      continue
+    }
+    if (text.trim() === "") continue
+    try {
+      const parsed: unknown = JSON.parse(text)
+      out.push(isObject(parsed) ? { file, value: parsed } : { file, unreadable: true })
+    } catch {
+      out.push({ file, unreadable: true })
+    }
+  }
+  return out
 }

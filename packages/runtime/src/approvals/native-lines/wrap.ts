@@ -11,8 +11,8 @@ import { SESSION_ID_ENV } from "../../sessions/env.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import { installedNativeLines } from "./installed.js"
-import { NATIVE_HARNESS, nativeLinesFor, rulesLookFor } from "./calc.js"
-import { appliedFrom, appliedWithoutLines, recordAppliedLines } from "./applied.js"
+import { NATIVE_HARNESSES, nativeLinesFor, rulesLookFor } from "./calc.js"
+import { appliedFrom, appliedFromAdapter, appliedWithoutLines, recordAppliedLines, type AdapterLinesReport } from "./applied.js"
 
 type StartOptions = Parameters<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>["startSession"]>[0]
 
@@ -27,7 +27,7 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
   return async slug => {
     const adapter = await resolve(slug)
     if (adapter === null) return adapter
-    if (slug !== NATIVE_HARNESS) return { ...adapter, startSession: opts => adapter.startSession(withoutLaunchIdentity(opts)) }
+    if (!NATIVE_HARNESSES.includes(slug)) return { ...adapter, startSession: opts => adapter.startSession(withoutLaunchIdentity(opts)) }
     return {
       ...adapter,
       async startSession(given) {
@@ -42,7 +42,7 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         }
         let lines
         try {
-          lines = await nativeLinesFor(reader, sessionId, given.launchIdentity)
+          lines = await nativeLinesFor(reader, sessionId, given.launchIdentity, slug)
         } catch (err) {
           // Not read: the session starts as it did before, and says why.
           log(`[native-lines] ${sessionId}: the rules could not be turned into lines (${err instanceof Error ? err.message : String(err)}); the session starts without them`)
@@ -66,10 +66,12 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         const session = await adapter.startSession({
           ...opts,
           ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
-          ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId) }),
+          ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId, slug, reader) }),
         })
         // Recorded once the harness has started: a start that failed leaves the previous record as it was.
-        recordAppliedLines(sessionId, appliedFrom(lines, held ? "operator" : "rules"))
+        const heldBy = held ? "operator" : "rules"
+        const report = (session as { nativeLinesReport?: AdapterLinesReport }).nativeLinesReport
+        recordAppliedLines(sessionId, report !== undefined ? appliedFromAdapter(slug, lines, heldBy, report) : { ...appliedFrom(lines, heldBy), harness: slug })
         return held ? session : Object.assign(session, { heldByRules: true })
       },
     }

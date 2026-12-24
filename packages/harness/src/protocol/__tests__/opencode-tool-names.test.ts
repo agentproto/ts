@@ -4,7 +4,7 @@ import { opencodeToolNames } from "../opencode-tool-names.js"
 import { createToolCallAnnouncements, resolvePermissionToolName } from "../permission-tool-name.js"
 
 type Frame = { announcement: { sessionId: string; update: Record<string, unknown> }; request: { sessionId: string; toolCall: Record<string, unknown> } }
-const FRAMES = JSON.parse(readFileSync(new URL("../../../../runtime/src/approvals/__tests__/fixtures/opencode-permission-frames.json", import.meta.url), "utf8")) as Record<string, Frame>
+const FRAMES = JSON.parse(readFileSync(new URL("./fixtures/opencode-permission-frames.json", import.meta.url), "utf8")) as Record<string, Frame>
 const TOOLS = ["shell", "write", "edit", "webfetch", "srv_ok"] as const
 
 /** The proved name of a request, the way the arm reads it. */

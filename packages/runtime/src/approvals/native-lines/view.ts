@@ -29,8 +29,18 @@ export interface NativeLinesView {
   retentionNotYetApplied?: true
   /** The session has a look that no rule needs any more: harmless. */
   retentionNoLongerNeeded?: true
+  /** OpenCode: what its adapter did with the lines, said plainly (a limit hides a rule's line; an operator's `deny` is kept). */
+  adapter?: { keptByOperatorDeny: string[]; agentsTouched: string[]; limit?: string; notRead: string[] }
   note?: string
 }
+
+/** What the OpenCode adapter does not read when it writes the lines: said for every session that has lines, with or without a limit. */
+const OPENCODE_NOT_READ = ["agents defined as markdown files", "a tool or plugin that adds its own permissions"]
+
+const limitText = (a: NonNullable<AppliedLines["adapter"]>): string | undefined =>
+  a.limit === undefined ? undefined
+  : a.limit.kind === "config-unreadable" ? `no line was written: an OpenCode config file could not be read as strict JSON (a comment or a trailing comma?): ${a.limit.files.join(", ")}; the rules apply only when OpenCode asks`
+  : "no line was written: the inline OpenCode config is not a JSON object"
 
 const has = (set: ReadonlySet<string>, line: string): boolean => set.has(line)
 
@@ -46,16 +56,17 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
   let comparable = was.rules === "read" && reader !== undefined
   if (comparable) {
     try {
-      const now = await nativeLinesFor(reader!, sessionId)
+      const now = await nativeLinesFor(reader!, sessionId, undefined, was.harness)
       if (now.note !== undefined) {
         comparable = false
         notes.push(`${now.note} now: nothing is said about whether its lines are current`)
       } else {
-        const thenSet = new Set(was.lines)
+        const asked = was.requested ?? was.lines
+        const thenSet = new Set(asked)
         const nowLines = now.settings?.permissions.ask ?? []
         const nowSet = new Set(nowLines)
         notYet = nowLines.filter(l => !has(thenSet, l))
-        noMore = was.lines.filter(l => !has(nowSet, l))
+        noMore = asked.filter(l => !has(nowSet, l))
         // A look is given when there is a line or a rule only the daemon judges; the operator's hold covers everything already.
         if (was.heldBy !== "operator") {
           const looksNow = nowLines.length > 0 || now.retained
@@ -85,6 +96,9 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
       ...(noMore.length > 0 ? { noLongerNeeded: noMore } : {}),
       ...(retention === "not-yet" ? { retentionNotYetApplied: true as const } : {}),
       ...(retention === "no-longer" ? { retentionNoLongerNeeded: true as const } : {}),
+      ...(was.adapter !== undefined
+        ? { adapter: { keptByOperatorDeny: [...was.adapter.keptDeny], agentsTouched: [...was.adapter.agents], ...(limitText(was.adapter) !== undefined ? { limit: limitText(was.adapter)! } : {}), notRead: OPENCODE_NOT_READ } }
+        : {}),
       ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },
   }

@@ -157,6 +157,7 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         sessionId: ev.sessionId,
         ...(ev.toolName ? { toolName: ev.toolName } : {}),
         ...(ev.resolvedToolName ? { resolvedToolName: ev.resolvedToolName } : {}),
+        ...(ev.declaredToolName ? { declaredToolName: ev.declaredToolName } : {}),
       })
     }),
     bus.on("session:permission-resolved", ev => {

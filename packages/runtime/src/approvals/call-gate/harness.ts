@@ -32,6 +32,8 @@ export interface HarnessPrompt {
    * for. Required: a caller that forgets it does not compile, so a title is never given a right by omission.
    */
   nameProved: boolean
+  /** The call is an OpenCode `execute`, judged as a `webfetch`: its card says the address is not known. */
+  viaExecute?: boolean | undefined
   /** The shell command line, when the tool runs one. */
   command: string | undefined
   /** The exact input of the call. Only its digest is kept: it binds an exception to this content, whatever the tool. */
@@ -48,14 +50,19 @@ export interface HarnessPrompt {
   hookGate?: boolean
 }
 
+const EXECUTE_FETCH_AS = "webfetch"
+
 /**
  * The name a held prompt is judged under: the tool's own name when the harness proved it (`resolvedToolName`); else the name the request
  * itself declares (`declaredToolName`, OpenCode's `toolCall.name`), not proved; else only the title (`toolName`, not proved). A name that is
  * not proved can make a rule `ask` or refuse, never give a right. The declared name comes before the title because a title is whatever the
  * harness shows a person (OpenCode's `shell` is titled with its command), so a rule written for the tool would otherwise never see the call.
+ * An OpenCode `execute` is judged as `webfetch` (`viaExecute`): its fetch follows `webfetch` (measured on 2.6.7: the request arrives named `execute`,
+ * its input is the program, the address is inside it), so a rule on `webfetch` must still ask or refuse it. It is never read as a shell call.
  */
-export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined; declaredToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
+export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined; declaredToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean; viaExecute?: true } {
   if (evt.resolvedToolName !== undefined && evt.resolvedToolName !== "") return { toolName: evt.resolvedToolName, nameProved: true }
+  if (evt.declaredToolName === "execute") return { toolName: EXECUTE_FETCH_AS, nameProved: false, viaExecute: true }
   if (evt.declaredToolName !== undefined && evt.declaredToolName !== "") return { toolName: evt.declaredToolName, nameProved: false }
   return { toolName: evt.toolName, nameProved: false }
 }
@@ -109,7 +116,8 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       io.say(`[permission] refused: ${message}`)
       const sent = await io.answer("deny", message)
       // The reason is given back to the agent only when the "no" really reached the harness.
-      if ((sent as { ok?: boolean } | undefined)?.ok !== false) {
+      // An `execute` fetch gives no reminder: the model asked for a program, not for the address the rule refused.
+      if ((sent as { ok?: boolean } | undefined)?.ok !== false && p.viaExecute !== true) {
         installedRefusalReminder()?.note({ sessionId: p.sessionId, harness: p.harness, toolCallId: p.toolCallId!, tool: p.toolName, reason: message, cause: "refused-by-rule" })
       }
     }
@@ -141,7 +149,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
           : { state: "unknown" })
         // The request of the same prompt: two doors to one answer (`harness-requests/requests.ts`).
         installedHarnessRequests()?.open({
-          sessionId: p.sessionId, permissionId: p.toolCallId!, harness: p.harness ?? "unknown", toolName: p.toolName!, payload,
+          sessionId: p.sessionId, permissionId: p.toolCallId!, harness: p.harness ?? "unknown", toolName: p.toolName!, payload, ...(p.viaExecute ? { viaExecute: true } : {}),
           ...(input !== undefined ? { input } : {}), open: d.open, options: p.options ?? [], parked: io.parked, say: io.say, again: () => gateHarnessPrompt(gate, p, io),
           transmit: async a => {
             const r = await io.answer(a.decision, undefined, a.optionId)
@@ -155,7 +163,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       if (d.kind === "refuse") return await refuse(d.refusal.message)
       if ((d.kind === "approved" || d.kind === "pass") && !p.nameProved) {
         // Named by a title only: a right is not given for it. The request keeps the path it had.
-        if (io.parked()) io.say(`[permission] a rule gives a right for ${p.toolName}, but the tool's own name could not be established (only its title): the request stays held`)
+        if (io.parked()) io.say(`[permission] a rule gives a right for ${p.toolName}, but the tool's name could not be proved: the request stays held`)
         return
       }
       if (d.kind === "approved") {
