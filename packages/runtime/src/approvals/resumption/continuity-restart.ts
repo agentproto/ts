@@ -17,6 +17,7 @@
 import { isRetired } from "../../automation/session-retirement.js"
 import { hasRevivableEnd } from "./revivable.js"
 import { hasNativeConversation, restoresConversation } from "../../lifecycle/resume-strategies.js"
+import { ContinuityLostError } from "./continuity-error.js"
 import { restartPreferInPlace } from "../../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import type { SessionsRegistry } from "../../sessions/contract.js"
@@ -47,20 +48,20 @@ export function continuityRefusal(
 export async function reviveWithContinuity(deps: ContinuityRestartDeps, id: string): Promise<string> {
   const prev = deps.sessions.get(id)
   const refusal = continuityRefusal(prev)
-  if (refusal !== undefined || !prev) throw new Error(`session ${id} not revived: ${refusal}`)
-  if (!deps.resolveAgentAdapter) throw new Error(`session ${id} not revived: agent restart is not enabled`)
+  if (refusal !== undefined || !prev) throw new ContinuityLostError(`session ${id} not revived: ${refusal}`)
+  if (!deps.resolveAgentAdapter) throw new ContinuityLostError(`session ${id} not revived: agent restart is not enabled`)
   const restarted = await restartPreferInPlace(deps.sessions, deps.resolveAgentAdapter, prev, {
     forceAgentResume: true,
     allowDeliberateEnd: false,
     ...(deps.daemonMcpUrl ? { daemonMcpUrl: deps.daemonMcpUrl } : {}),
   })
   if (!restarted.sameId && restarted.resumeFallback) {
-    throw new Error(`session ${id} restarted as ${restarted.desc.id} without its conversation; nothing sent to it`)
+    throw new ContinuityLostError(`session ${id} restarted as ${restarted.desc.id} without its conversation; nothing sent to it`, true)
   }
   // The row is checked before the launch; this is the same fact read once more on what came back. An adapter
   // that cannot load the conversation starts blank under the old id, which `sameId` alone does not show.
-  if (restarted.desc.resumable === false && !restoresConversation(restarted.desc)) {
-    throw new Error(`session ${id} restarted without its conversation; nothing sent to it`)
+  if (!restoresConversation(restarted.desc)) {
+    throw new ContinuityLostError(`session ${id} restarted without its conversation; nothing sent to it`, true)
   }
   return restarted.desc.id
 }

@@ -17,8 +17,10 @@ import { createSessionMessage, type SessionMessage } from "../messaging/session-
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalLateWakeTarget, ApprovalRecord } from "./types.js"
-import { settleApprovalWaitJobs } from "./wait-adapter.js"
+import { openApprovalWaitSessions, settleApprovalWaitJobs } from "./wait-adapter.js"
 import type { ContinuityRestartDeps } from "./resumption/continuity-restart.js"
+import { createResumptionDelivery, type DeliveryEngine, type ResumptionDelivery } from "./resumption/delivery.js"
+import { installResumption } from "./resumption/installed.js"
 import { hasRevivableEnd } from "./resumption/revivable.js"
 import { approvalNoticeText as noticeText, isDelegatedCancel } from "./resumption/notice.js"
 
@@ -87,6 +89,19 @@ export function wireApprovalWake(opts: {
   isOwner?: (channel: string, actorId: string | undefined) => boolean
   /** Where a notice that could not be sent is reported. Default: the daemon's warning log. */
   log?: (line: string) => void
+  /**
+   * Durable delivery for the requests that carry a `resume` contract: the answer is written to disk before the
+   * first send, replayed after a restart, and tracked as decided / delivered / resumed (`resumption/delivery.ts`).
+   * Without it, those requests fall back to the one-shot notice. A record without `resume` never uses it.
+   */
+  resumption?: {
+    engine: DeliveryEngine
+    holdMs?: number
+    retry?: { baseMs: number; maxMs: number; maxAttempts: number }
+    sweepGapMs?: number
+    /** Delay before the start-up replay. Default 3 s: the registry is loaded and the daemon settled. */
+    sweepDelayMs?: number
+  }
 }): () => void {
   const { registry, sessionEvents, getApproval, getLateWake } = opts
   const log = opts.log ?? ((line: string) => console.warn(line))
@@ -107,6 +122,38 @@ export function wireApprovalWake(opts: {
       }
     : undefined
 
+  const delivery: ResumptionDelivery | undefined = opts.resumption
+    ? createResumptionDelivery({
+        engine: opts.resumption.engine,
+        registry,
+        sessionEvents,
+        resolveTarget: originId => resolveWakeCandidate(registry, { sessionId: originId }),
+        ...(restartSession ? { restartSession } : {}),
+        ...(opts.revive
+          ? { continuityRefusal: async (desc: SessionDescriptor) => (await import("./resumption/continuity-restart.js")).continuityRefusal(desc) }
+          : {}),
+        notice: { ...(opts.isOwner ? { isOwner: opts.isOwner } : {}) },
+        log,
+        sameConversation: (a, b) => sameConversation(a, b),
+        ...(opts.resumption.holdMs !== undefined ? { holdMs: opts.resumption.holdMs } : {}),
+        ...(opts.resumption.retry ? { retry: opts.resumption.retry } : {}),
+        ...(opts.resumption.sweepGapMs !== undefined ? { sweepGapMs: opts.resumption.sweepGapMs } : {}),
+      })
+    : undefined
+  installResumption(delivery)
+  // Start-up replay: what a restart left undone (a decision with no delivery written, a delivery not yet accepted).
+  const sweepTimer = delivery
+    ? setTimeout(() => void delivery.sweep().catch((err: unknown) => log(`[approval-wake] replay failed: ${err instanceof Error ? err.message : String(err)}`)), opts.resumption!.sweepDelayMs ?? 3_000)
+    : undefined
+  sweepTimer?.unref?.()
+  /** Both ids lead to the same conversation: the durable delivery of the origin already covers a late target on it. */
+  const sameConversation = (a: string, b: string): boolean =>
+    a === b || (() => {
+      const x = resolveWakeCandidate(registry, { sessionId: a })
+      const y = resolveWakeCandidate(registry, { sessionId: b })
+      return x !== undefined && y !== undefined && x.session.id === y.session.id
+    })()
+
   /**
    * One terminal event: the targets are `wake` plus the late targets, resolved
    * to live sessions and deduplicated, so a session gets one prompt. A session
@@ -115,7 +162,15 @@ export function wireApprovalWake(opts: {
   const onTerminal = (approvalId: string): void => {
     const record = getApproval(approvalId)
     if (!record || record.status === "pending") return
-    const reported = settleApprovalWaitJobs(record)
+    // The conversation that asked goes through the durable delivery when the record carries its contract. It
+    // runs BEFORE the jobs are settled, so the report of a detached wait shows the state it just recorded.
+    const origin = delivery && record.resume ? record.resume.origin.sessionId : undefined
+    if (delivery && origin !== undefined) {
+      const openJobs = openApprovalWaitSessions(record.id)
+      if ([...openJobs].some(s => sameConversation(s, origin))) delivery.settledByJob(record)
+      else delivery.deliver(record)
+    }
+    const reported = settleApprovalWaitJobs(record, getApproval)
     const targets = new Map<string, { target: SessionDescriptor; late: boolean; revive: boolean }>()
     const add = (wake: NonNullable<ApprovalRecord["wake"]>, late: boolean): void => {
       const found = resolveWakeCandidate(registry, wake)
@@ -133,9 +188,10 @@ export function wireApprovalWake(opts: {
       if (!target || (record.cancelledBySession !== undefined && (target.id === record.cancelledBySession || wake.sessionId === record.cancelledBySession))) return
       if (!targets.has(target.id)) targets.set(target.id, { target, late, revive: found!.revive })
     }
-    if (record.wake && !isDelegatedCancel(record)) add(record.wake, false)
+    if (record.wake && origin === undefined && !isDelegatedCancel(record)) add(record.wake, false)
     for (const late of getLateWake?.(approvalId) ?? []) {
       if (reported.has(late.sessionId)) continue
+      if (origin !== undefined && sameConversation(late.sessionId, origin)) continue
       add({ sessionId: late.sessionId }, true)
     }
     for (const id of reported) targets.delete(id)
@@ -167,6 +223,9 @@ export function wireApprovalWake(opts: {
   ]
   return () => {
     for (const off of offs) off()
+    if (sweepTimer) clearTimeout(sweepTimer)
+    delivery?.dispose()
+    if (delivery) installResumption(undefined)
   }
 }
 

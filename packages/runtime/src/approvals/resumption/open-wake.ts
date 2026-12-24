@@ -12,7 +12,7 @@
  */
 
 import { SHARED_CLAUDE_DESKTOP_ID } from "../../messaging/session-message.js"
-import type { ApprovalRequester, ApprovalWakeTarget } from "../types.js"
+import type { ApprovalRequester, ApprovalResumeContract, ApprovalWakeTarget } from "../types.js"
 
 /** The requester's own session when it is a proven conversation, else undefined. */
 export function provenOriginOf(requester: ApprovalRequester): string | undefined {
@@ -33,4 +33,27 @@ export function openWakeFor(
   if (own !== undefined) return { sessionId: own }
   if ("sessionId" in requester) return undefined
   return requested
+}
+
+/** The durable-delivery contract for a request that opens with this wake target, or undefined for none. */
+export function resumeContractFor(
+  requester: ApprovalRequester,
+  wake: ApprovalWakeTarget | undefined,
+  approvalId: string,
+  now: string,
+): ApprovalResumeContract | undefined {
+  const own = provenOriginOf(requester)
+  if (own === undefined || wake?.sessionId !== own) return undefined
+  return { origin: { sessionId: own }, deliveryId: `apv:${approvalId}`, openedAt: now }
+}
+
+/** The record fields for a request that opens with this wake: `{ resume }` for a proven session, else nothing. */
+export function resumeFieldFor(
+  requester: ApprovalRequester,
+  wake: ApprovalWakeTarget | undefined,
+  approvalId: string,
+  now: string,
+): { resume?: ApprovalResumeContract } {
+  const resume = resumeContractFor(requester, wake, approvalId, now)
+  return resume ? { resume } : {}
 }

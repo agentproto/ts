@@ -961,6 +961,25 @@ describe("Bureau approval bridge robustness", () => {
     expect(engine.list()).toHaveLength(2)
   })
 
+  it("a pending request found again by another proven session tells that session too, as a late target", async () => {
+    const { engine, bus } = newEngine(tmpHome())
+    const bridge = createBureauApprovalBridge({ engine, sessionEvents: bus, resolveImport, fetch: scriptedFetch([json(200, {})]).fetch, log: () => {} })
+    cleanups.push(() => bridge.dispose())
+    const first = await requestApproval(bridge, "req_shared")
+    expect(engine.get(first.approvalId)?.wake).toEqual({ sessionId: "sess_robust" })
+    const again = (await bridge.handleToolResult({
+      alias: IMPORT_ALIAS,
+      toolName: "linkedin_react",
+      result: bureauError("req_shared"),
+      context: { callerSessionId: "sess_second" },
+    })) as Record<string, any>
+    expect(JSON.parse(again.content.find((c: any) => c.type === "text").text).approvalId).toBe(first.approvalId)
+    expect(engine.getLateWake(first.approvalId).map(t => t.sessionId)).toEqual(["sess_second"])
+    // The session that opened it is not added again, and the request still has the one wake it opened with.
+    await requestApproval(bridge, "req_shared")
+    expect(engine.getLateWake(first.approvalId).map(t => t.sessionId)).toEqual(["sess_second"])
+  })
+
   it("echoes approvalId and waitWith into structuredContent when the details came from there", async () => {
     const { engine, bus } = newEngine(tmpHome())
     const bridge = createBureauApprovalBridge({

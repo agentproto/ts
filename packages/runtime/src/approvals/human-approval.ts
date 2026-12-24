@@ -26,6 +26,8 @@ export interface HumanApprovalEngine {
   armWake?(id: string, sessionId: string): boolean
   /** Takes back a wake that an earlier, abandoned wait armed, because this wait now carries the answer. */
   disarmWake?(id: string, sessionId: string): boolean
+  /** Reads a request back, to learn what a wait that stopped did not see. */
+  get?(id: string): { id: string; status: ApprovalStatus } | undefined
 }
 
 /** One wait never blocks longer than this; the loop re-checks. */
@@ -64,8 +66,14 @@ export async function requestHumanApproval(
   // The wait ended and the request stays open: a late answer must reach the session that asked.
   // A retried waiting call that reuses a request an aborted wait armed takes that wake back above, so the
   // answer comes once; this stop arms it again.
-  const stopped = <T extends HumanApprovalOutcome>(outcome: T): T => {
-    if ("sessionId" in requester) engine.armWake?.(record.id, requester.sessionId)
+  const stopped = (outcome: HumanApprovalOutcome): HumanApprovalOutcome => {
+    if (!("sessionId" in requester)) return outcome
+    if (engine.armWake?.(record.id, requester.sessionId) === false) {
+      // Refused: the request is no longer pending (or was already armed). The answer may have fallen in the very
+      // instant the wait stopped: read it back and hand the caller the real answer, not "expired".
+      const now = engine.get?.(record.id)
+      if (now && now.status !== "pending") return { outcome: "decided", status: now.status, id: now.id }
+    }
     return outcome
   }
   while (current.status === "pending") {

@@ -1,11 +1,13 @@
 /**
- * The engine's writes to a pending record's wake targets, kept out of the engine file: arming and disarming
- * the requester's wake, and adding, re-pointing and removing the late targets. Each rewrites a record the
- * engine owns, so the engine hands over its map, its expiry-aware read and its persistence.
+ * The engine's writes to a pending record's wake targets (arm, disarm, the late targets) and to its
+ * `resumption`, kept out of the engine file. They rewrite a record the engine owns, so
+ * the engine hands them its map, its expiry-aware read and its persistence.
  */
 
-import { openWakeFor } from "./open-wake.js"
-import type { ApprovalLateWakeTarget, ApprovalRecord } from "../types.js"
+import { openWakeFor, resumeContractFor } from "./open-wake.js"
+import type { ApprovalLateWakeTarget, ApprovalRecord, ApprovalResumption } from "../types.js"
+
+const ORDER = { decided: 0, delivered: 1, resumed: 2 } as const
 
 export function createResumptionOps(deps: {
   approvals: Map<string, ApprovalRecord>
@@ -14,30 +16,23 @@ export function createResumptionOps(deps: {
   /** Write the record to disk; throws when it cannot. */
   persist: (record: ApprovalRecord) => void
 }): {
-  addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
   armWake(id: string, sessionId: string): boolean
+  /** Undo `armWake` (its wake and its resume contract) when a retried in-process wait takes the request over. */
   disarmWake(id: string, sessionId: string): boolean
+  recordResumption(id: string, next: ApprovalResumption): boolean
+  /** The late wake targets of a pending record (see `ApprovalLateWakeTarget`): add, re-point, remove. */
+  addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
   moveLateWake(id: string, jobId: string, sessionId: string): boolean
   removeLateWake(id: string, jobId: string): boolean
 } {
   const { approvals, liveGet, persist } = deps
   return {
-    addLateWake(id, target) {
-      const existing = liveGet(id)
-      if (!existing || existing.status !== "pending") return false
-      const record: ApprovalRecord = {
-        ...existing,
-        lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
-      }
-      approvals.set(id, record)
-      persist(record)
-      return true
-    },
     armWake(id, sessionId) {
       const existing = liveGet(id)
       if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false
       if (!("sessionId" in existing.requestedBy) || existing.requestedBy.sessionId !== sessionId || openWakeFor(existing.requestedBy, undefined) === undefined) return false
-      const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true } }
+      const contract = resumeContractFor(existing.requestedBy, { sessionId }, id, new Date().toISOString())
+      const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true }, ...(contract ? { resume: contract } : {}) }
       approvals.set(id, record)
       persist(record)
       return true
@@ -45,7 +40,18 @@ export function createResumptionOps(deps: {
     disarmWake(id, sessionId) {
       const existing = liveGet(id)
       if (!existing || existing.status !== "pending" || !existing.wake?.armedByWait || existing.wake.sessionId !== sessionId) return false
-      const { wake: _armed, ...record } = existing
+      const { wake: _wake, resume: _resume, ...record } = existing
+      approvals.set(id, record)
+      persist(record)
+      return true
+    },
+    addLateWake(id, target) {
+      const existing = liveGet(id)
+      if (!existing || existing.status !== "pending") return false
+      const record: ApprovalRecord = {
+        ...existing,
+        lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
+      }
       approvals.set(id, record)
       persist(record)
       return true
@@ -63,13 +69,32 @@ export function createResumptionOps(deps: {
       persist(record)
       return true
     },
-    // Reads the map, not `liveGet`: a target is removed from a record in any state.
     removeLateWake(id, jobId) {
       const existing = approvals.get(id)
       if (!existing || !existing.lateWake?.some(t => t.jobId === jobId)) return false
       const rest = existing.lateWake.filter(t => t.jobId !== jobId)
       const { lateWake: _dropped, ...without } = existing
       const record: ApprovalRecord = rest.length > 0 ? { ...existing, lateWake: rest } : without
+      approvals.set(id, record)
+      persist(record)
+      return true
+    },
+    recordResumption(id, next) {
+      const existing = liveGet(id)
+      if (!existing || existing.status === "pending" || !existing.resume) return false
+      const cur = existing.resumption
+      const forward = cur === undefined || ORDER[next.state] > ORDER[cur.state]
+      const becomesManual = next.manual === true && next.state === "decided" && cur?.manual !== true && (cur === undefined || cur.state === "decided")
+      if (!forward && !becomesManual) return false
+      const record: ApprovalRecord = {
+        ...existing,
+        resumption: {
+          state: next.state,
+          ...(next.manual ? { manual: true } : {}),
+          ...(next.reason ? { reason: next.reason } : {}),
+          deliveryId: next.deliveryId ?? existing.resume.deliveryId,
+        },
+      }
       approvals.set(id, record)
       persist(record)
       return true

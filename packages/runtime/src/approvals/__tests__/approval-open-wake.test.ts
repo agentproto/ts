@@ -146,3 +146,37 @@ describe("requestHumanApproval: no second message while it waits; a late answer 
     expect(engine.get(id)?.wake).toBeUndefined()
   })
 })
+
+describe("requestHumanApproval: the wait stops at the instant the answer falls", () => {
+  const fake = (over: { armed: boolean; later: "approved" | "pending" }) => {
+    const calls: string[] = []
+    const engine = {
+      request: () => ({ id: "apr_x", status: "pending" as const }),
+      wait: async () => undefined, // the record vanished from the wait, or the wait was cut
+      consume: () => undefined,
+      armWake: () => {
+        calls.push("arm")
+        return over.armed
+      },
+      get: () => ({ id: "apr_x", status: over.later }),
+    }
+    return { engine, calls }
+  }
+  const input = { kind: "k", title: "t", preview: {}, payload: {}, expiresAt: new Date(Date.now() + 60_000).toISOString() }
+
+  it("armWake refused because the request is no longer pending: the caller gets the real answer, not a stop", async () => {
+    const { engine } = fake({ armed: false, later: "approved" })
+    expect(await requestHumanApproval(engine as never, input, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000 })).toEqual({ outcome: "decided", status: "approved", id: "apr_x" })
+  })
+
+  it("armWake accepted: the stop stands and a late answer will wake", async () => {
+    const { engine, calls } = fake({ armed: true, later: "pending" })
+    expect(await requestHumanApproval(engine as never, input, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000 })).toEqual({ outcome: "disappeared" })
+    expect(calls).toEqual(["arm"])
+  })
+
+  it("armWake refused but the request is still pending (already armed): the stop stands", async () => {
+    const { engine } = fake({ armed: false, later: "pending" })
+    expect(await requestHumanApproval(engine as never, input, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000 })).toEqual({ outcome: "disappeared" })
+  })
+})

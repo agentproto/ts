@@ -9,6 +9,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const restart = vi.fn()
 vi.mock("../../lifecycle/restart-core.js", () => ({ restartPreferInPlace: (...args: unknown[]) => restart(...args) }))
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ContinuityLostError } from "../resumption/continuity-error.js"
 import { continuityRefusal, reviveWithContinuity } from "../resumption/continuity-restart.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
 
@@ -57,6 +61,17 @@ describe("a full descriptor (cwd set, eligible in place) with no conversation to
   it("the same descriptor with a restorable conversation is revived in place", async () => {
     restart.mockResolvedValue({ desc: row({ status: "running" }), sameId: true, resumedFrom: "sess_a", resumeVia: "in-place" })
     expect(await reviveWithContinuity(deps([row()]), "sess_a")).toBe("sess_a")
+  })
+
+  it("a private home lost during the launch is refused even though `resumable` stays true, with the typed error", async () => {
+    restart.mockResolvedValue({ desc: row({ status: "running", adapterSlug: "hermes", resumable: true, adapterConfigDir: undefined }), sameId: true, resumedFrom: "sess_a", resumeVia: "in-place" })
+    const dir = mkdtempSync(join(tmpdir(), "hermes-home-"))
+    writeFileSync(join(dir, ".agentproto-hermes-home.json"), "")
+    const ok = row({ adapterSlug: "hermes", adapterConfigDir: dir })
+    const err = await reviveWithContinuity(deps([ok]), "sess_a").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ContinuityLostError)
+    expect((err as ContinuityLostError).launched).toBe(true)
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("a launch that comes back blank under the old id is refused after the fact", async () => {

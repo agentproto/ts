@@ -25,6 +25,7 @@ import { ApprovalError, type ApprovalApprover, type ResponderStepRecord } from "
 import { personalFromCaller, refuseDaemonOnlyFields } from "./request-intake/caller-fields.js"
 import { newOperationId } from "./request-intake/operation-id.js"
 import { installedCallGate } from "./call-gate/installed.js"
+import { installedResumption } from "./resumption/installed.js"
 import { cappedExpiresAt, describeRequestableTarget } from "./requestable-targets.js"
 import { loadConfig } from "../config/config.js"
 import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
@@ -328,7 +329,11 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       if (!engine) return notAvailable
       const record = engine.get(input.id)
       if (!record) return jsonContent({ error: "approval_not_found" })
-      return jsonContent(withPayload(engine, record))
+      // The conversation that asked reading its answer back is how it acknowledges: only that conversation, and
+      // only after this decision was delivered to it (a page, an operator or another session counts for nothing).
+      // Read again afterwards: the answer shows the state this very call just recorded.
+      if (record.status !== "pending") installedResumption()?.acknowledge(record.id, callerSessionId)
+      return jsonContent(withPayload(engine, engine.get(input.id) ?? record))
     },
   )
 
@@ -348,11 +353,19 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     async (input, extra) => {
       if (!engine) return notAvailable
       const timeoutMs = Math.min(input.timeoutMs ?? 45_000, 45_000)
-      const record = await engine.wait(input.id, timeoutMs, extra?.signal)
+      // While this call blocks, its return is how the origin learns the answer: no wake message on top of it.
+      const endBlocking = callerSessionId ? installedResumption()?.beginBlockingWait(input.id, callerSessionId) : undefined
+      let record: ApprovalRecord | undefined
+      try {
+        record = await engine.wait(input.id, timeoutMs, extra?.signal)
+      } finally {
+        endBlocking?.()
+      }
+      if (callerSessionId && record && record.status !== "pending") installedResumption()?.waitReturned(input.id, callerSessionId, { interrupted: extra?.signal?.aborted === true && !isWaitRelease(extra.signal) })
       // Released at the detach threshold: a record that already left pending is a real
       // result and is returned; a still pending one has nothing to return.
       if (isWaitRelease(extra?.signal) && record?.status === "pending") throw extra.signal.reason
-      return waitResult(record)
+      return waitResult(record && record.status !== "pending" ? engine.get(input.id) ?? record : record)
     },
   )
 
