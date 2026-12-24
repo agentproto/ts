@@ -15,7 +15,7 @@
 import { harnessTarget } from "../../permissions/target-id.js"
 import { onlyAllowOnce, refusalOption } from "../call-gate/option-effect.js"
 import { maskedPreview } from "../masked-preview.js"
-import { requestHumanApproval, type HumanApprovalEngine } from "../human-approval.js"
+import { requestHumanApproval, type HumanApprovalEngine, type HumanApprovalRequest } from "../human-approval.js"
 import type { GateOpen } from "../call-gate/types.js"
 import type { ApprovalCancelOptions } from "../engine.js"
 import type { ApprovalRecord, ApprovalRequester } from "../types.js"
@@ -46,6 +46,8 @@ export interface HarnessRequestInput {
   transmit(answer: { decision: "approve" | "deny"; optionId?: string }): Promise<TransmitResult> | TransmitResult
   /** The prompt is still parked. */
   parked(): boolean
+  /** Reads the rules for this prompt again and applies them (the gate's own path). Used when an identical prompt held the request until now. */
+  again?(): Promise<void>
   say(line: string): void
 }
 
@@ -61,8 +63,14 @@ interface Link {
 }
 
 export interface HarnessRequests {
-  /** Opens the request for a held prompt a rule said `ask` about. Never throws; the prompt stays held when nothing could be opened. */
-  open(input: HarnessRequestInput): void
+  /**
+   * Opens the request for a held prompt a rule said `ask` about, and says whether one exists for it now. Never throws; the prompt stays
+   * held when nothing could be opened. An identical prompt (same session, tool and input) waits for the request of the one before it to
+   * close, then reads the rules again and gets its own: one yes is for one call.
+   */
+  open(input: HarnessRequestInput): boolean
+  /** A request is open for this prompt (a prompt waiting behind an identical one has none yet). */
+  has(permissionId: string): boolean
   /** The engine approvals linked to a held harness permission, for a delegated answer to withdraw. */
   linkedApprovalIds(subject: { kind: string; id: string }): readonly string[]
   /** The permission was resolved by some route. A request the daemon did not answer itself closes. */
@@ -71,13 +79,24 @@ export interface HarnessRequests {
   sweepLeftovers(): Promise<number>
 }
 
-const DEFAULT_TTL_MS = 10 * 60_000
-
-export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log?: (line: string) => void; ttlMs?: number }): HarnessRequests {
+export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log?: (line: string) => void }): HarnessRequests {
   const { engine } = deps
   const log = deps.log ?? ((line: string) => console.warn(line))
   const byPermission = new Map<string, Link>()
   const byApproval = new Map<string, Link>()
+  /** Prompts waiting behind an identical one, by the request that identical prompt holds. */
+  const queued = new Map<string, HarnessRequestInput[]>()
+
+  /** The request of this link is over: the next identical prompt, if it is still held, reads the rules again and gets its own. */
+  const release = (link: Link, approvalId: string | undefined): void => {
+    forget(link)
+    if (approvalId === undefined) return
+    const next = queued.get(approvalId)?.shift()
+    if (queued.get(approvalId)?.length === 0) queued.delete(approvalId)
+    if (next === undefined) return
+    if (!next.parked() || next.again === undefined) return
+    void next.again().catch(err => next.say(`[permission] the request for ${next.toolName} could not be opened (${err instanceof Error ? err.message : String(err)}); the prompt stays held`))
+  }
 
   const forget = (link: Link): void => {
     byPermission.delete(link.permissionId)
@@ -95,52 +114,51 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
     }
   }
 
-  async function run(i: HarnessRequestInput, link: Link): Promise<void> {
+  /** The request a prompt opens. It names no `expiresAt`: the engine's own default lifetime applies, as for any request. */
+  const inputOf = (i: HarnessRequestInput): HumanApprovalRequest => {
     const target = harnessTarget(i.harness, i.toolName)
-    const requester: ApprovalRequester = { sessionId: i.sessionId }
-    const ttl = deps.ttlMs ?? DEFAULT_TTL_MS
-    const tap: HumanApprovalEngine = {
-      request: (input, who) => {
-        const record = engine.request(input, who)
-        if (byApproval.has(record.id) && byApproval.get(record.id) !== link) throw new Error(`an identical request (${record.id}) is already waiting for another prompt`)
-        link.approvalId = record.id
-        byApproval.set(record.id, link)
-        return record
-      },
-      wait: (id, ms) => engine.wait(id, ms),
-      consume: (id, who, payload) => engine.consume(id, who, payload),
-      ...(engine.get ? { get: id => engine.get(id) } : {}),
-    }
-    const outcome = await requestHumanApproval(tap, {
+    return {
       kind: `tool:${target}`, target, title: `Approve ${i.toolName}`,
       facts: { attested: true, source: { type: "harness", id: i.harness, verified: true }, control: "harness", ...i.open.facts },
       intake: i.open.intake,
       card: { tool: { name: i.toolName }, args: i.input ?? {} },
       preview: { target, args: maskedPreview(i.input ?? {}) },
       payload: i.payload,
-      expiresAt: new Date(Date.now() + ttl).toISOString(),
-    }, requester, { deadline: Date.now() + ttl + 1_000 })
+    }
+  }
+
+  async function run(i: HarnessRequestInput, link: Link, record: ApprovalRecord): Promise<void> {
+    const requester: ApprovalRequester = { sessionId: i.sessionId }
+    // The request is already open (the caller needs to know it exists); the shared wait takes it from here. It lasts as long as the engine lets any request last:
+    // the prompt of the harness waits without a limit, so no shorter clock of ours may take the card away.
+    const tap: HumanApprovalEngine = {
+      request: () => record,
+      wait: (id, ms) => engine.wait(id, ms),
+      consume: (id, who, payload) => engine.consume(id, who, payload),
+      get: id => engine.get(id),
+    }
+    const outcome = await requestHumanApproval(tap, inputOf(i), requester, { deadline: Number.POSITIVE_INFINITY })
     if (link.state === "done") return
     if (outcome.outcome !== "decided") {
       i.say(`[permission] the request for ${i.toolName} ended (${outcome.outcome}); the prompt stays held for the owner`)
-      return void forget(link)
+      return void release(link, link.approvalId)
     }
     const id = outcome.id
     // Only a yes or a no is answered. A request that lapsed or was withdrawn leaves the prompt held for the owner.
     if (outcome.status !== "approved" && outcome.status !== "denied") {
       i.say(`[permission] the request for ${i.toolName} ended (${outcome.status}); the prompt stays held for the owner`)
-      return void forget(link)
+      return void release(link, link.approvalId)
     }
     // The answer is for the prompt as it was: a lapsed or already-answered one is never answered now.
     const fresh = engine.get(id)
     if (outcome.status === "approved" && (fresh === undefined || (fresh.expiresAt !== undefined && Date.parse(fresh.expiresAt) <= Date.now()))) {
       engine.recordApplied(id, "not_applied", "expired")
       i.say(`[permission] the approval for ${i.toolName} lapsed before it could be sent; the prompt stays held`)
-      return void forget(link)
+      return void release(link, link.approvalId)
     }
     if (!i.parked()) {
       if (outcome.status === "approved") engine.recordApplied(id, "not_applied", "already_resolved")
-      return void forget(link)
+      return void release(link, link.approvalId)
     }
     link.state = "transmitting"
     try {
@@ -171,31 +189,53 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
       }
     } finally {
       link.state = "done"
-      forget(link)
+      release(link, id)
     }
   }
 
   return {
     open(i) {
-      if (byPermission.has(i.permissionId)) return
-      const link: Link = { permissionId: i.permissionId, sessionId: i.sessionId, approvalId: undefined, state: "open" }
-      byPermission.set(i.permissionId, link)
-      void run(i, link).catch(err => {
-        forget(link)
+      if (byPermission.has(i.permissionId)) return true
+      let record: ApprovalRecord
+      try {
+        // Opened here, not inside the wait: the caller learns at once whether a request exists for this prompt.
+        record = engine.request({ ...inputOf(i), wake: false }, { sessionId: i.sessionId }) as ApprovalRecord
+      } catch (err) {
         i.say(`[permission] no request could be opened for ${i.toolName} (${err instanceof Error ? err.message : String(err)}); the prompt stays held`)
+        return false
+      }
+      if (byApproval.has(record.id)) {
+        // An identical prompt holds this very request. One yes is for one call: this prompt waits for that one to close.
+        queued.set(record.id, [...(queued.get(record.id) ?? []), i])
+        i.say(`[permission] an identical request for ${i.toolName} is already waiting; this prompt gets its own when that one is closed`)
+        return false
+      }
+      const link: Link = { permissionId: i.permissionId, sessionId: i.sessionId, approvalId: record.id, state: "open" }
+      byPermission.set(i.permissionId, link)
+      byApproval.set(record.id, link)
+      void run(i, link, record).catch(err => {
+        release(link, record.id)
+        i.say(`[permission] the request for ${i.toolName} stopped (${err instanceof Error ? err.message : String(err)}); the prompt stays held`)
       })
+      return true
     },
+    has: permissionId => byPermission.has(permissionId),
     linkedApprovalIds(subject) {
       if (subject.kind !== "harness-permission") return []
       const id = byPermission.get(subject.id)?.approvalId
       return id === undefined ? [] : [id]
     },
     resolved(permissionId, how) {
+      for (const [approvalId, waiting] of queued) {
+        const rest = waiting.filter(w => w.permissionId !== permissionId)
+        if (rest.length === 0) queued.delete(approvalId)
+        else queued.set(approvalId, rest)
+      }
       const link = byPermission.get(permissionId)
       if (!link || link.state !== "open") return
       link.state = "done"
       // Let a delegated answer that follows write its own, more exact, closing first.
-      const timer = setTimeout(() => void close(link, how === "cancelled" ? "session_gone" : "answered_elsewhere").finally(() => forget(link)), 0)
+      const timer = setTimeout(() => void close(link, how === "cancelled" ? "session_gone" : "answered_elsewhere").finally(() => release(link, link.approvalId)), 0)
       timer.unref?.()
     },
     async sweepLeftovers() {

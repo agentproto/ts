@@ -3,7 +3,7 @@
  * approvals engine and journal, real call gate. The prompt and its request are two doors to ONE answer; the approval
  * is used up only once the answer really reached the harness.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -20,6 +20,10 @@ import { watchResolutions } from "../approvals/harness-requests/wire.js"
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { parkHeld } from "./helpers/held-permission.js"
+import { createReachRouter } from "../reach/index.js"
+import { noteDelegatedAnswer } from "../approvals/delegated.js"
+import type { ReachAdapter, ReachMessage } from "@agentproto/reach"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 
 const OWNER = { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" }
 const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block), unsealed: { state: "absent" } })
@@ -256,5 +260,178 @@ describe("no request is opened", () => {
     await noFiche()
     expect(registry.listPendingPermissions({ sessionId: desc.id })).toHaveLength(0)
     expect(answered).toEqual([])
+  })
+})
+
+describe("the wait is as long as the harness prompt's own", () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it("an answer after more than ten minutes still reaches the harness; the wait keeps no timer that holds the process", async () => {
+    const held = await park()
+    await until(() => ficheOf() !== undefined, "the request")
+    const fiche = ficheOf()!
+    // The request names no lifetime of its own: it lives as long as any request does on this engine.
+    expect(Date.parse(fiche.expiresAt!) - Date.parse(fiche.requestedAt)).toBeGreaterThan(24 * 3600_000)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    await vi.advanceTimersByTimeAsync(31 * 60_000)
+    expect(engine.get(fiche.id)?.status).toBe("pending")
+    expect(registry.listPendingPermissions({ sessionId: held.sessionId })).toHaveLength(1)
+    await engine.decideByChannel(fiche.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await vi.advanceTimersByTimeAsync(50)
+    vi.useRealTimers()
+    await expect(held.outcome).resolves.toEqual({ decision: "approve", optionId: "allow_once" })
+    expect(engine.get(fiche.id)).toMatchObject({ status: "consumed", applied: "transmitted" })
+  })
+
+  it("if the request lapses anyway, the prompt stays answerable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+    const held = await park()
+    await until(() => ficheOf() !== undefined, "the request")
+    const fiche = ficheOf()!
+    await vi.advanceTimersByTimeAsync(8 * 24 * 3600_000)
+    expect(engine.get(fiche.id)?.status).toBe("expired")
+    vi.useRealTimers()
+    expect(registry.listPendingPermissions({ sessionId: held.sessionId })).toHaveLength(1)
+    await registry.respondPermission(held.pending.id, { decision: "approve" })
+    await expect(held.outcome).resolves.toMatchObject({ decision: "approve" })
+  })
+})
+
+/** One session whose agent asks twice at once for the same tool with the same input (two sub-agents). */
+function twins() {
+  const responded: Array<{ id: string; optionId?: string }> = []
+  const waiting = new Set<() => void>()
+  const options = [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }]
+  const session: AgentSessionLike = {
+    sessionId: "acp-twins", pid: 1,
+    async *send() {
+      for (const id of ["twin-1", "twin-2"]) yield { kind: "agent-prompt", toolCallId: id, toolName: "Write", text: "?", options, rawInput: { path: "a.txt", content: "A" } }
+      await new Promise<void>(r => waiting.add(r))
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    respondPermission(id, resolution) { responded.push({ id, ...("optionId" in resolution ? { optionId: resolution.optionId } : {}) }); return true },
+    async cancel() {}, async close() { for (const r of waiting) r() },
+  }
+  return { session, responded }
+}
+
+describe("two identical prompts at once", () => {
+  const start = async () => {
+    const t = twins()
+    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, harness: "claude", adapterSlug: "claude-code", agentSession: t.session, permissionHold: true })
+    void registry.sendPrompt(desc.id, "go").catch(() => {})
+    await until(() => registry.listPendingPermissions({ sessionId: desc.id }).length === 2, "both prompts held")
+    await until(() => engine.list().filter(r => r.target === "harness:claude/Write").length >= 1, "the first request")
+    return { ...t, sessionId: desc.id }
+  }
+  const fiches = () => engine.list().filter(r => r.target === "harness:claude/Write")
+  const pendingFiche = () => fiches().find(r => r.status === "pending")
+
+  it("yes then yes: each call gets its own request and its own yes; one yes never answers both", async () => {
+    const t = await start()
+    expect(fiches()).toHaveLength(1)
+    const first = pendingFiche()!
+    await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 1, "the first answer")
+    expect(t.responded).toEqual([{ id: "twin-1", optionId: "allow_once" }])
+    await until(() => pendingFiche() !== undefined && pendingFiche()!.id !== first.id, "the second request")
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    await engine.decideByChannel(pendingFiche()!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "the second answer")
+    expect(t.responded[1]).toEqual({ id: "twin-2", optionId: "allow_once" })
+    await until(() => fiches().every(r => r.status === "consumed"), "both approvals used")
+  })
+
+  it("yes then no: the second call is refused, not approved by the first yes", async () => {
+    const t = await start()
+    const first = pendingFiche()!
+    await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => pendingFiche() !== undefined && pendingFiche()!.id !== first.id, "the second request")
+    await engine.decideByChannel(pendingFiche()!.id, "deny", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "both answered")
+    expect(t.responded).toEqual([{ id: "twin-1", optionId: "allow_once" }, { id: "twin-2", optionId: "reject_once" }])
+  })
+
+  it("the second prompt answered directly while it waits: it never gets a request, the first still works", async () => {
+    const t = await start()
+    const first = pendingFiche()!
+    await registry.respondPermission("twin-2", { decision: "deny" })
+    await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "both answered")
+    expect(t.responded.map(r => r.id).sort()).toEqual(["twin-1", "twin-2"])
+    await new Promise(r => setTimeout(r, 100))
+    expect(fiches()).toHaveLength(1)
+  })
+
+  it("the first request closed without a yes (answered at the prompt): the second prompt gets its own", async () => {
+    const t = await start()
+    const first = pendingFiche()!
+    await registry.respondPermission("twin-1", { decision: "deny" })
+    await until(() => pendingFiche() !== undefined && pendingFiche()!.id !== first.id, "the second request")
+    expect(engine.get(first.id)?.status).toBe("cancelled")
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+  })
+})
+
+describe("one card for one question (the real router)", () => {
+  let sent: ReachMessage[]
+  let router: ReturnType<typeof createReachRouter>
+  const adapter: ReachAdapter = {
+    id: "fake", kind: "webhook",
+    capabilities: { maxChars: 100000, actions: 4, files: false, link: false, defers: false, retracts: false, identity: false },
+    send: async m => { sent.push(m); return { status: "delivered", adapterId: "fake", at: new Date().toISOString() } as never },
+  }
+  const cards = (): string[] => sent.map(m => m.dedupeKey.split(":")[0]!).sort()
+  beforeEach(() => {
+    sent = []
+    router = createReachRouter({
+      events: bus, engine, route: [adapter], log: () => {},
+      permissions: { listPendingPermissions: () => registry.listPendingPermissions(), tools: ["Write"] },
+    })
+    router.start()
+  })
+  afterEach(() => router.stop())
+
+  it("a listed tool under an `ask`: the request announces itself, the prompt does not", async () => {
+    await park()
+    await until(() => sent.length >= 1, "an announcement")
+    await new Promise(r => setTimeout(r, 150))
+    expect(cards()).toEqual(["approval"])
+  })
+
+  it("a listed tool with no rule: the prompt is announced, once", async () => {
+    rules = none
+    await park()
+    await until(() => sent.length >= 1, "an announcement")
+    await new Promise(r => setTimeout(r, 150))
+    expect(cards()).toEqual(["permission"])
+  })
+
+  it("a request that cannot be opened: the prompt is announced as before, once", async () => {
+    const real = engine as unknown as HarnessRequestsEngine
+    engineFor = () => ({ ...real, request: () => { throw new Error("no room") }, wait: (id, ms) => real.wait(id, ms), consume: (id, r, p) => real.consume(id, r, p), get: id => real.get(id), list: f => real.list(f), cancel: (id, r, o) => real.cancel(id, r, o), recordApplied: (id, a, why) => real.recordApplied(id, a, why) })
+    install()
+    await park()
+    await until(() => sent.length >= 1, "an announcement")
+    await new Promise(r => setTimeout(r, 150))
+    expect(cards()).toEqual(["permission"])
+  })
+})
+
+describe("a delegated answer is written before the request is closed", () => {
+  it("even when the driver is slow to answer, the delegate's own closing and audit line win", async () => {
+    const held = await park()
+    await until(() => ficheOf() !== undefined, "the request")
+    const fiche = ficheOf()!
+    // A driver that takes several turns of the loop to accept the answer.
+    const slow = registry.listPendingPermissions({ sessionId: held.sessionId })[0]!
+    expect(slow.id).toBe(held.pending.id)
+    const origRespond = registry.respondPermission
+    registry.respondPermission = async (id, input) => { await new Promise(r => setTimeout(r, 40)); return origRespond(id, input) }
+    const result = await registry.respondPermission(held.pending.id, { decision: "approve" })
+    expect(result.ok).toBe(true)
+    // What the tool does right after the answer: the audit of the delegate, through the default link.
+    await noteDelegatedAnswer({ approvals: engine }, { kind: "delegate", sessionId: "sess_boss" }, { kind: "harness-permission", id: held.pending.id, sessionId: held.sessionId }, "approve")
+    expect(engine.get(fiche.id)).toMatchObject({ status: "cancelled", cancelReason: "delegated", delegatedAnswer: true })
   })
 })

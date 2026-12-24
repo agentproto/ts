@@ -406,6 +406,11 @@ a card).
   `not_applied` approval can never be consumed. A refusal is sent as the reject option. When the session ends the request
   is withdrawn (`session_gone`). A daemon that restarts closes what it left: the harness question no longer exists, so a
   pending request is cancelled (`restart`) and an approval never sent is marked `not_applied`; nothing is answered later.
+  The request lives as long as any request does on this engine (the default lifetime); if it lapses anyway the prompt stays
+  held and answerable, as the harness's own wait has no limit. Only the request announces itself on the owner's channels: the
+  prompt's own card is sent only when no request exists for it (no rule, or a request that could not be opened). Two identical
+  prompts at once (same session, tool and input) each get their own request, one after the other: the second reads the rules
+  again once the first is closed, and one yes is never taken for both.
   No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny` or an `allow`, or when no rules block
   exists: those behave as before. `permission:<id>` keeps answering the prompt.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may

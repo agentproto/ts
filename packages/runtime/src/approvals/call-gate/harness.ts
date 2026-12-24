@@ -110,7 +110,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         // The request of the same prompt: two doors to one answer (`harness-requests/requests.ts`).
         installedHarnessRequests()?.open({
           sessionId: p.sessionId, permissionId: p.toolCallId!, harness: p.harness ?? "unknown", toolName: p.toolName!, payload,
-          ...(input !== undefined ? { input } : {}), open: d.open, options: p.options ?? [], parked: io.parked, say: io.say,
+          ...(input !== undefined ? { input } : {}), open: d.open, options: p.options ?? [], parked: io.parked, say: io.say, again: () => gateHarnessPrompt(gate, p, io),
           transmit: async a => {
             const r = await io.answer(a.decision, undefined, a.optionId)
             const res = r as { ok?: boolean; error?: string } | undefined
