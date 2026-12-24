@@ -408,6 +408,8 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
         continue
       }
       if (c !== ";") { cur += c; inWord = true; i += 1; continue }
+      // A `;` ends the word before it (the `]]` that closes the test, if it is that) and, in a test that is left open, the test.
+      endWord()
       inTest = false
     }
     if (c === ";") {
@@ -678,6 +680,20 @@ function shellInvocation(shell: string, args: string[]): ShellInvocation {
   return { ...base, scriptFile: rest[0]!, readsInput: false }
 }
 
+/** The options of `xargs` whose value is optional (`-l`, `-i`, `-e`, `--max-lines`, `--replace`, `--eof`): the manual of findutils says so, but another `xargs` may take the next word. */
+const XARGS_OPTIONAL: ReadonlySet<string> = new Set(["-l", "-i", "-e", "--max-lines", "--replace", "--eof"])
+
+/** The words of an `xargs` line without each lone number that follows one of its options with an optional value, or `undefined` when there is none: a program called `2` does not exist, so the line is also read without it. */
+function withoutOptionalNumbers(words: string[]): string[] | undefined {
+  const out: string[] = [words[0]!]
+  let found = false
+  for (let i = 1; i < words.length; i += 1) {
+    out.push(words[i]!)
+    if (XARGS_OPTIONAL.has(words[i]!) && /^\d+$/.test(words[i + 1] ?? "")) { found = true; i += 1 }
+  }
+  return found ? out : undefined
+}
+
 const ENV_ESCAPES: Readonly<Record<string, string>> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "#": "#", $: "$", '"': '"', "'": "'", "\\": "\\" }
 
 /**
@@ -772,6 +788,8 @@ interface Chain {
     | { kind: "none" }
   /** Whether what is given to the chain as input reaches the program it ends in (`xargs` keeps it for itself). */
   inputReaches: boolean
+  /** Other ways the same words may be read: the line as it is without a number that may be the optional value of an option (`xargs --max-lines 2 rm x`). */
+  alts: string[][]
   /** Command lines a launcher carried that could not be spliced in front of the command: read as lines of their own. */
   lines: string[]
   /** A launcher gave a value that was not read with certainty (`env -S` with a quote left open): what is found is doubtful. */
@@ -784,24 +802,29 @@ function resolveChain(given: string[]): Chain {
   const via: string[] = []
   let inputReaches = true
   let doubt = false
+  const alts: string[][] = []
   let words = given
   for (let step = 0; step < READING_LIMITS.launchers; step += 1) {
     let i = 0
     while (i < words.length && ASSIGNMENT.test(words[i]!)) i += 1
     words = words.slice(i)
-    if (words.length === 0) return { levels, end: { kind: "none" }, inputReaches, lines, doubt }
+    if (words.length === 0) return { levels, end: { kind: "none" }, inputReaches, lines, doubt, alts }
     // A program that expands is not a name: its value is unknown.
-    if (expands(baseName(words[0]!))) return { levels, end: { kind: "expands", words, via: [...via] }, inputReaches, lines, doubt }
+    if (expands(baseName(words[0]!))) return { levels, end: { kind: "expands", words, via: [...via] }, inputReaches, lines, doubt, alts }
     levels.push({ words, via: [...via] })
     const name = baseName(words[0]!)
     const spec = LAUNCHERS.get(name)
-    if (spec === undefined) return { levels, end: { kind: "program", words, via: [...via] }, inputReaches, lines, doubt }
+    if (spec === undefined) return { levels, end: { kind: "program", words, via: [...via] }, inputReaches, lines, doubt, alts }
     const taken = consumeLauncher(words.slice(1), spec)
     via.push(name)
-    if (taken === "unknown") return { levels, end: { kind: "unknown", words: words.slice(1), via: [...via] }, inputReaches, lines, doubt }
-    if (taken.lookup === true) return { levels, end: { kind: "none" }, inputReaches, lines, doubt }
-    if (name === "xargs") inputReaches = false
-    if (taken.shell !== undefined) return { levels, end: { kind: "line", text: taken.shell, via: [...via] }, inputReaches, lines, doubt }
+    if (taken === "unknown") return { levels, end: { kind: "unknown", words: words.slice(1), via: [...via] }, inputReaches, lines, doubt, alts }
+    if (taken.lookup === true) return { levels, end: { kind: "none" }, inputReaches, lines, doubt, alts }
+    if (name === "xargs") {
+      inputReaches = false
+      const alt = withoutOptionalNumbers(words)
+      if (alt !== undefined) alts.push(alt)
+    }
+    if (taken.shell !== undefined) return { levels, end: { kind: "line", text: taken.shell, via: [...via] }, inputReaches, lines, doubt, alts }
     if (taken.split !== undefined) {
       // `env -S 'cmd args'`: split as `env` splits it, the words stand after `env` as if they had been written there (they may be options, assignments, a launcher or the command).
       const split = envSplit(taken.split)
@@ -812,7 +835,7 @@ function resolveChain(given: string[]): Chain {
     words = taken.rest
   }
   // Launchers all the way down: past the bound, whatever follows may be the command.
-  return { levels, end: { kind: "deep", words, via: [...via] }, inputReaches, lines, doubt }
+  return { levels, end: { kind: "deep", words, via: [...via] }, inputReaches, lines, doubt, alts }
 }
 
 /**
@@ -933,6 +956,7 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     if (depth > READING_LIMITS.depth) return anywhere(given, via)
     const chain = resolveChain(given)
     if (chain.doubt) doubtful = true
+    for (const alt of chain.alts) peel(alt, doubtful, via, depth + 1)
     for (const level of chain.levels) emit(level.words, doubtful, [...via, ...level.via])
     for (const line of chain.lines) sub(line, doubtful, via, depth + 1)
     const end = chain.end

@@ -585,3 +585,47 @@ describe("the options of a shell and the string of env -S are read as the progra
     expect(r.reading, command).toBeUndefined()
   })
 })
+
+describe("the exact readings of a line, nothing more", () => {
+  const read = (c: string) => commandReadings(c, splitCompound(c).parts).map(r => `${r.via === "" ? "" : `${r.via}: `}${r.text}`)
+  it.each<[string, string[]]>([
+    ["[[ a ]]", []],
+    ["[[ a ]];", []],
+    ["[[ a ]]&&rm x", []],
+    ["[[ a ]]; rm x", []],
+    ["[[ a ]] && sudo rm x", ["sudo: rm x"]],
+    ["[[ a ]]|sudo rm x", ["sudo: rm x"]],
+    ["[[ a ]]\nsudo rm x", ["sudo: rm x"]],
+    ["[[ a == b ]]; sudo rm x", ["sudo: rm x"]],
+    ["[[ (a) ]]; sudo rm x", ["sudo rm x", "sudo: rm x"]],
+    ["[[ a ]]>>f; sudo rm x", ["sudo rm x", "sudo: rm x"]],
+    ["([[ a ]]); sudo rm x", ["sudo rm x", "sudo: rm x"]],
+    ["while [[ a ]]; do sudo rm x; done", ["sudo rm x", "sudo: rm x"]],
+    ["if [[ a ]]; then rm x; fi", ["rm x"]],
+    ["(( 1 )); sudo rm x", ["sudo rm x", "sudo: rm x"]],
+    ["a=(1 2); sudo rm x", ["sudo rm x", "sudo: rm x"]],
+    ["echo 'a'; sudo rm x", ["echo a", "sudo: rm x"]],
+  ])("%j", (command, expected) => {
+    expect(read(command)).toEqual(expected)
+  })
+})
+
+describe("xargs: an option whose value is optional may be followed by a number that is not its value", () => {
+  // findutils (xargs(1)): `-l[max-lines]`, `--max-lines[=max-lines]`, `-i[replace-str]`, `--replace[=replace-str]`, `-e[eof-str]`, `--eof[=eof-str]` take their value only attached.
+  it.each([
+    "xargs --max-lines 2 rm x",
+    "xargs --max-lines=2 rm x",
+    "xargs -l 2 rm x",
+    "xargs -l2 rm x",
+    "xargs -i 3 rm x",
+    "xargs --replace 3 rm x",
+    "xargs -e 3 rm x",
+    "xargs --eof 3 rm x",
+    "xargs -n 2 --max-lines 2 rm x",
+  ])("found: %j", command => {
+    expect(run(denyRm, command).verdict, command).toBe("deny")
+  })
+  it("a word that is not a number after such an option is the command, as before", () => {
+    expect(run(denyRmAllow, "xargs --max-lines echo rm x").verdict).toBe("allow")
+  })
+})

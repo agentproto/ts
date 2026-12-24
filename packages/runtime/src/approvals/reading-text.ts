@@ -13,14 +13,28 @@ export interface ReadingFact {
 
 /** The longest command shown. */
 export const READING_SHOWN_CHARS = 200
-/** How much of a longer command is cleaned and scanned for secrets before it is cut: what is cut away is never shown. */
-const SCAN_CHARS = 2_000
+/** How many visible characters of a longer command are scanned for secrets: far past what is shown, so a secret that starts in what is shown is seen whole. */
+const SCAN_CHARS = 4_000
+/** The most of the raw text that is ever looked at, however much of it is invisible or blank: the work stays bounded on a line of 1 MiB. */
+const RAW_CHARS = 1_048_576
 
-/** The command as shown, on one line: control, format and direction characters are removed first, then secret-shaped spans are hidden, then it is cut with its true length. */
+/**
+ * The command as shown, on one line: control, format and direction characters are removed first (invisible and blank characters do not use up the
+ * scan), then the text is cut at the scan limit, then secret-shaped spans are hidden, then it is cut to what is shown, with its true length.
+ * The last word of a text cut at the scan limit is dropped before anything else: a fragment cut there is never shown.
+ */
 export function shownCommand(text: string): string {
-  const flat = oneLine(text.slice(0, SCAN_CHARS), Number.POSITIVE_INFINITY)
-  const masked = maskSecrets(flat)
-  if (text.length <= SCAN_CHARS && masked.length <= READING_SHOWN_CHARS) return masked
+  let end = Math.min(text.length, SCAN_CHARS * 2)
+  let flat = oneLine(text.slice(0, end), Number.POSITIVE_INFINITY)
+  while (flat.length <= SCAN_CHARS && end < Math.min(text.length, RAW_CHARS)) {
+    end = Math.min(end * 4, RAW_CHARS, text.length)
+    flat = oneLine(text.slice(0, end), Number.POSITIVE_INFINITY)
+  }
+  const cutShort = flat.length > SCAN_CHARS || end < text.length
+  const head = flat.slice(0, SCAN_CHARS)
+  const scanned = cutShort ? head.slice(0, Math.max(0, head.lastIndexOf(" "))) : flat
+  const masked = maskSecrets(scanned)
+  if (!cutShort && masked.length <= READING_SHOWN_CHARS) return masked
   return `${masked.slice(0, READING_SHOWN_CHARS)}... (${text.length} chars)`
 }
 

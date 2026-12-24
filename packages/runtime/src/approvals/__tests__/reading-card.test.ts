@@ -65,6 +65,32 @@ describe("the request opened by a rule on a read command", () => {
     })
   })
 
+  describe("a secret pushed to the edge of what is scanned is not shown in part", () => {
+    const token = "tok_abcdef1234567890SECRETVALUE"
+    const secret = `Bearer ${token}`
+    it.each([
+      ["invisible characters", "\u200B"],
+      ["spaces", " "],
+      ["newlines", "\n"],
+    ])("padded with %s", (_name, pad) => {
+      for (const n of [1_990, 2_000, 2_010, 4_000, 10_000]) {
+        const shown = readingText({ text: `deploy ${pad.repeat(n)}-H "Authorization: ${secret}"`, doubtful: false, via: "" })
+        expect(shown, `${n}`).not.toContain(token.slice(0, 8))
+        expect(shown, `${n}`).not.toContain("Bearer tok")
+      }
+    })
+    it("a secret that starts in what is shown and runs on past the scan is hidden whole", () => {
+      const shown = readingText({ text: `deploy Bearer ${"a".repeat(6_000)}`, doubtful: false, via: "" })
+      expect(shown).not.toContain("aaaaaaaa")
+    })
+    it("a line of 1 MiB of invisible characters is cleaned in bounded time", () => {
+      const start = Date.now()
+      const shown = readingText({ text: `deploy ${"\u200B".repeat(1_048_576)} ${secret}`, doubtful: false, via: "" })
+      expect(Date.now() - start).toBeLessThan(2_000)
+      expect(shown).not.toContain(token)
+    })
+  })
+
   describe("a secret in the command is hidden before anything is shown or cut", () => {
     const token = "tok_abcdef1234567890SECRETVALUE"
     const line = `deploy prod -H "Authorization: Bearer ${token}"`
