@@ -437,6 +437,20 @@ describe("joint groups", () => {
     expect((await e.decideByChannel(r.id, "deny", WEB_CLICK_CHANNEL, OWNER)).status).toBe("denied")
   })
 
+  it("the owner's no on a group step keeps the reason, masked; an approve with a reason keeps none", async () => {
+    const e = boot()
+    const r = open(e, [{ all: ["owner", "operator://editor"] }])
+    expect(e.get(r.id)?.pendingResponders).toBeDefined()
+    const denied = await e.decideByChannel(r.id, "deny", WEB_CLICK_CHANNEL, { ...OWNER, reason: "not now sk-live-0123456789abcdef" })
+    expect(denied.status).toBe("denied")
+    expect(denied.decision?.reason).toBe("not now [redacted]")
+    expect(boot().get(r.id)?.decision?.reason).toBe("not now [redacted]")
+    const other = open(e, [{ all: ["owner", "operator://editor"] }])
+    await e.decideByChannel(other.id, "approve", WEB_CLICK_CHANNEL, { ...OWNER, reason: "fine" })
+    expect(e.get(other.id)?.consents?.map(c => c.who)).toEqual(["owner"])
+    expect(e.get(other.id)?.decision?.reason).toBeUndefined()
+  })
+
   it("in a restart between two consents the first stays counted", async () => {
     const first = boot()
     const r = open(first, group)
