@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { walkAgentCards } from "../agent-card-walk.js"
+import { agentCardKey, walkAgentCards } from "../agent-card-walk.js"
 
 const dirs: string[] = []
 function tmp(): string {
@@ -65,7 +65,7 @@ describe("walkAgentCards", () => {
     expect(walk.conflicts).toEqual([])
   })
 
-  it("gives no winner when two apps ship the same id, and reports it", async () => {
+  it("keeps both cards when two different apps ship the same id", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
     const b = writeCard(tmp(), "coach", "coach")
@@ -76,17 +76,25 @@ describe("walkAgentCards", () => {
         { appId: "second", agents: [{ id: "coach", path: b }] },
       ],
     })
-    expect(walk.cards).toEqual([])
+    expect(walk.cards.map(c => c.key)).toEqual(["app/first/coach", "app/second/coach"])
     expect(walk.readable.map(c => c.path)).toEqual([a, b])
-    expect(walk.conflicts).toHaveLength(1)
-    expect(walk.conflicts[0]).toMatchObject({
-      agentId: "coach",
-      kind: "app-duplicate",
-      origins: [
-        { kind: "app", appId: "first" },
-        { kind: "app", appId: "second" },
-      ],
+    expect(walk.conflicts).toEqual([])
+  })
+
+  it("gives each card a unique key: the id for a workspace card, app/<appId>/<id> for an app card", async () => {
+    const ws = tmp()
+    writeCard(join(ws, ".agents"), "coach", "coach")
+    const appPath = writeCard(tmp(), "researcher", "researcher")
+    const walk = await walkAgentCards({
+      workspace: ws,
+      apps: [{ appId: "notes", agents: [{ id: "researcher", path: appPath }] }],
     })
+    expect(walk.cards.map(c => [c.agentId, c.key])).toEqual([
+      ["coach", "coach"],
+      ["researcher", "app/notes/researcher"],
+    ])
+    expect(agentCardKey({ kind: "app", appId: "x" }, "y")).toBe("app/x/y")
+    expect(agentCardKey({ kind: "workspace" }, "y")).toBe("y")
   })
 
   it("reports a folder without AGENT.md as missing, not as a card", async () => {
@@ -142,7 +150,7 @@ describe("walkAgentCards", () => {
     expect(walk.unreadable).toHaveLength(1)
   })
 
-  it("says so when one app ships the same id twice", async () => {
+  it("keeps the first card when one app lists the same id twice, and reports the others", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
     const b = writeCard(tmp(), "coach", "coach")
@@ -158,8 +166,14 @@ describe("walkAgentCards", () => {
         },
       ],
     })
-    expect(walk.cards).toEqual([])
-    expect(walk.conflicts[0]?.error).toContain("more than once by notes")
+    expect(walk.cards.map(c => c.path)).toEqual([a])
+    expect(walk.readable.map(c => c.path)).toEqual([a])
+    expect(walk.conflicts).toHaveLength(1)
+    expect(walk.conflicts[0]).toMatchObject({
+      key: "app/notes/coach",
+      kind: "app-duplicate",
+      error: "duplicate agent id",
+    })
     expect(walk.conflicts[0]?.cards.map(c => c.path)).toEqual([a, b])
   })
 

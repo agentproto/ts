@@ -101,27 +101,18 @@ export function createAgentOnScanner(opts: {
         }
 
         const bindings: ResolvedEventBinding[] = []
-        // Only a duplicate in the workspace is refused. Two apps shipping one id both bind under their own `app/<appId>/...` source.
-        const errors: AgentOnScanError[] = walk.conflicts
-          .filter(conflict => conflict.kind === "workspace-duplicate")
-          .map(conflict => ({ agentId: conflict.agentId, error: conflict.error }))
+        // A duplicate key (two workspace folders, or one app listing an id twice) keeps its first card; the others are refused.
+        const errors: AgentOnScanError[] = walk.conflicts.map(conflict => ({
+          agentId: conflict.key,
+          error: conflict.error,
+        }))
         const appById = new Map(apps.map(app => [app.appId, app]))
 
         // Workspace agents: binding source `<agentId>/on/<event>/<index>`.
         // Agents bundled in installed apps: `app/<appId>/<agentId>/<index>`.
         // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
-        // The same app listing one agent id more than once binds only the first card (same binding ids otherwise); the others are refused, as a workspace duplicate is.
-        const seenInApp = new Set<string>()
         for (const card of walk.readable) {
           const { agentId, handle, origin } = card
-          if (origin.kind === "app") {
-            const source = `app/${origin.appId}/${agentId}`
-            if (seenInApp.has(source)) {
-              if (hasEntries(handle.on)) errors.push({ agentId: source, error: "duplicate agent id" })
-              continue
-            }
-            seenInApp.add(source)
-          }
           if (!hasEntries(handle.on)) continue
           const app = origin.kind === "app" ? appById.get(origin.appId) : undefined
           try {

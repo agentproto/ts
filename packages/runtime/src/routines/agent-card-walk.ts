@@ -3,9 +3,17 @@
  * the workspace and the cards shipped by installed apps. Consumers (the `on`
  * scanner today) share it instead of each re-listing the same places.
  *
- * One card wins per agent id. A workspace card wins over an app card. Two
- * cards with the same id in the workspace: the first folder (sorted) wins.
- * Two apps shipping the same id: neither is kept and the conflict is reported.
+ * Agents are keyed per origin: `agentCardKey` is the bare agent id for a
+ * workspace card and `app/<appId>/<agentId>` for an app card, so two different
+ * apps shipping the same agent id are two distinct agents and both are in
+ * `cards`. One card wins per key: for two workspace folders with the same id
+ * the first (sorted) wins; for one app listing the same id more than once
+ * (or the same app listed twice) the first in walk order wins. The others are
+ * reported in `conflicts` and left out of `readable`.
+ *
+ * A workspace card also wins over an app card whose bare agent id is the same:
+ * that app card goes to `shadowed` instead of `cards`, and so does an app card
+ * whose id equals the folder name of an unreadable workspace card.
  *
  * A consumer tells three states apart for an agent id:
  *   - gone: the id is in neither `cards` nor `unreadable` (a card that no
@@ -40,8 +48,15 @@ export interface AgentCardApp {
   readonly agents: readonly { readonly id: string; readonly path: string }[]
 }
 
+/** The unique key of a card: the agent id for a workspace card, `app/<appId>/<agentId>` for an app card. */
+export function agentCardKey(origin: AgentCardOrigin, agentId: string): string {
+  return origin.kind === "app" ? `app/${origin.appId}/${agentId}` : agentId
+}
+
 export interface WalkedAgentCard {
   readonly agentId: string
+  /** Unique per card: see `agentCardKey`. */
+  readonly key: string
   readonly origin: AgentCardOrigin
   readonly path: string
   readonly handle: AgentCardHandle
@@ -59,29 +74,29 @@ export interface UnreadableAgentCard {
 
 export interface AgentCardConflict {
   readonly agentId: string
-  /** `workspace-duplicate`: the first folder is kept, the other rejected. `app-duplicate`: no card is a winner (every card stays in `readable`). */
+  /** The key of the duplicated card (`agentCardKey`). */
+  readonly key: string
+  /** `workspace-duplicate`: two workspace folders with one id. `app-duplicate`: one app listing one id more than once. The first card is kept, the others rejected. */
   readonly kind: "workspace-duplicate" | "app-duplicate"
   readonly origins: readonly AgentCardOrigin[]
-  /** Every card involved (for a workspace duplicate: the kept one first, then the rejected one). */
+  /** Every card involved (the kept one first, then the rejected ones). */
   readonly cards: readonly WalkedAgentCard[]
   readonly error: string
 }
 
 export interface AgentCardWalk {
-  /** The one winner per agent id: workspace cards first, then app cards. An id shipped by several apps has no winner. */
+  /** The one winner per key: workspace cards first, then app cards. Two apps shipping one agent id are both here. */
   readonly cards: readonly WalkedAgentCard[]
   /** App cards that lost to a workspace card with the same id (not winners; kept for consumers that still read them). */
   readonly shadowed: readonly WalkedAgentCard[]
   /**
    * Every card that loaded, in walk order: workspace folders sorted, then apps
    * in order, then each app's `agents` order. It includes `shadowed` cards and
-   * the cards of an `app-duplicate` conflict; it leaves out only the rejected
-   * second card of a workspace duplicate. Readers that key by `(appId, agentId)`
-   * (the `on` scanner) use it; readers that need one agent per id use `cards`.
+   * leaves out only the rejected cards of a duplicate.
    */
   readonly readable: readonly WalkedAgentCard[]
   readonly unreadable: readonly UnreadableAgentCard[]
-  /** Ids with no winner (`app-duplicate`) or a rejected duplicate (`workspace-duplicate`). */
+  /** One entry per duplicated key; the first card is kept. */
   readonly conflicts: readonly AgentCardConflict[]
 }
 
@@ -132,7 +147,8 @@ export async function walkAgentCards(opts: {
   ): Promise<WalkedAgentCard | undefined> => {
     try {
       const { handle } = await load(path, { workspace: opts.workspace })
-      return { agentId: stripOwner(handle.id), origin, path, handle }
+      const agentId = stripOwner(handle.id)
+      return { agentId, key: agentCardKey(origin, agentId), origin, path, handle }
     } catch (err) {
       unreadable.push({
         listedId,
@@ -155,6 +171,7 @@ export async function walkAgentCards(opts: {
       rejected.add(card)
       conflicts.push({
         agentId: card.agentId,
+        key: card.key,
         kind: "workspace-duplicate",
         origins: [card.origin],
         cards: [workspaceCards.get(card.agentId)!, card],
@@ -176,35 +193,30 @@ export async function walkAgentCards(opts: {
     for (const ref of app.agents) {
       const card = await read(ref.path, ref.id, { kind: "app", appId: app.appId })
       if (!card) continue
-      const list = appCards.get(card.agentId) ?? []
+      const list = appCards.get(card.key) ?? []
       list.push(card)
       order.push(card)
-      appCards.set(card.agentId, list)
+      appCards.set(card.key, list)
     }
   }
 
   const cards: WalkedAgentCard[] = [...workspaceCards.values()]
   const shadowed: WalkedAgentCard[] = []
-  for (const [agentId, list] of appCards) {
-    if (workspaceCards.has(agentId) || reserved.has(agentId)) {
-      shadowed.push(...list)
-    } else if (list.length === 1) {
-      cards.push(list[0]!)
-    } else {
-      const appIds = [
-        ...new Set(list.map(card => (card.origin.kind === "app" ? card.origin.appId : ""))),
-      ]
+  for (const [key, list] of appCards) {
+    const winner = list[0]!
+    if (list.length > 1) {
+      for (const extra of list.slice(1)) rejected.add(extra)
       conflicts.push({
-        agentId,
+        agentId: winner.agentId,
+        key,
         kind: "app-duplicate",
-        origins: list.map(card => card.origin),
+        origins: [winner.origin],
         cards: list,
-        error:
-          appIds.length === 1
-            ? `agent id shipped more than once by ${appIds[0]}: no single winner`
-            : `agent id shipped by several apps (${appIds.join(", ")}): no single winner`,
+        error: "duplicate agent id",
       })
     }
+    if (workspaceCards.has(winner.agentId) || reserved.has(winner.agentId)) shadowed.push(winner)
+    else cards.push(winner)
   }
 
   return { cards, shadowed, readable: order.filter(card => !rejected.has(card)), unreadable, conflicts }

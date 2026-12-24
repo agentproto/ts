@@ -82,6 +82,25 @@ describe("createAgentOnScanner with apps", () => {
     expect(result.errors).toEqual([{ agentId: "app/notes/coach", error: "duplicate agent id" }])
   })
 
+  it("reports a same-app duplicate even when the cards have no `on`", async () => {
+    const ws = tmp()
+    const a = writeCard(tmp(), "coach", "coach")
+    const b = writeCard(tmp(), "coach", "coach")
+    const scanner = createAgentOnScanner({
+      workspace: ws,
+      apps: () => [
+        app("notes", [
+          { id: "coach", path: a },
+          { id: "coach", path: b },
+        ]),
+      ],
+      log: () => {},
+    })
+    const result = await scanner.rescan()
+    expect(result.bindings).toEqual([])
+    expect(result.errors).toEqual([{ agentId: "app/notes/coach", error: "duplicate agent id" }])
+  })
+
   it("binds nothing and reports nothing for two apps with the same id when neither has `on`", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
