@@ -88,7 +88,7 @@ export async function loadMailboxes(preferred?: string): Promise<MailboxState> {
   if (!settings.connection) return { kind: "no-mailbox", ...link }
   let mailboxes: Mailbox[]
   try {
-    mailboxes = parseMailboxes(await callMail(connection, "mailbox_list"))
+    mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
   } catch {
     return { kind: "unreachable" }
   }
@@ -140,7 +140,7 @@ export async function loadSettingsModel(): Promise<SettingsModel> {
   if (!settings.connection) return { ...base, mailboxes: { kind: "no-connection" } }
   let mailboxes: Mailbox[]
   try {
-    mailboxes = parseMailboxes(await callMail(connection, "mailbox_list"))
+    mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
   } catch {
     return { ...base, mailboxes: { kind: "unreachable" } }
   }

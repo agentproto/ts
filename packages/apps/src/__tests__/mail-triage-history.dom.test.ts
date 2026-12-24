@@ -246,9 +246,11 @@ describe("pass detail and undo", () => {
   const applies = (calls: Call[]) => calls.filter(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_triage_apply")
   const plansOf = (calls: Call[]) => calls.filter(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_triage_plan")
 
-  it("lists the filed mails by family", async () => {
-    const { doc } = mount(handlers(), "#/run/run-a")
+  it("lists the filed mails by family, after reading the mailbox on the configured connection", async () => {
+    const { doc, calls } = mount(handlers(), "#/run/run-a")
     await settle()
+    const list = calls.find(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_list")
+    expect(list?.args.alias).toBe("conn-a")
     expect(all(doc, "[data-family=promotions] [data-mail]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
     expect(all(doc, "[data-family=old] [data-mail]").length).toBe(1)
   })
