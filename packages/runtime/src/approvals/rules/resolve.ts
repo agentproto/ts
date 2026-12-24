@@ -11,7 +11,9 @@
  * human, see `seal.ts`) decides. An UNSEALED block (anything else: a
  * `config_set`, a file edit, an anonymous call) is only allowed to make a
  * call STRICTER: it is resolved too, and kept only when its verdict is
- * strictly stricter than the sealed one for this call. It never picks a
+ * stricter than the sealed one for this call, or of the same rank when the
+ * sealed answer is only the implied default (`ask` with no rule and no
+ * written `"*"`) and the unsealed one is a written rule. It never picks a
  * responder, an exception or a timeout (the owner answers), and it only
  * counts through a rule that names the call: its `"*"`, its declared-default
  * fallback and a lone `*` pattern are never read.
@@ -90,6 +92,8 @@ interface Answer {
 
 const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
 const rankOf = (a: Answer): number => RANK[a.verdict]
+/** `next` replaces `chosen` when it is stricter, or, at the same rank, when `chosen` is only the implied default of AIP-7 and `next` is written. Between two written answers the first (the nearest) stays. */
+const supersedes = (next: Answer, chosen: Answer): boolean => rankOf(next) > rankOf(chosen) || (rankOf(next) === rankOf(chosen) && chosen.implied === true && next.implied !== true)
 
 function inherited<K extends "approver" | "exception">(chain: Layer[], from: number, key: K): Layer[K] {
   for (let i = from; i < chain.length; i += 1) {
@@ -240,7 +244,7 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
     if (floor) candidates.push(floor)
   }
   if (candidates.length === 0) return undefined
-  const top = candidates.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
+  const top = candidates.reduce((a, b) => (supersedes(b, a) ? b : a))
   const { exception: _e, ...rest } = top
   return {
     ...rest, origin: { kind: "unidentified" }, delegable: false, responders: top.verdict === "allow" ? [] : OWNER,
@@ -248,7 +252,7 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   }
 }
 
-/** One copy of the rules, one subject, the agent and its launchers: the strictest link wins, the nearest on a tie. */
+/** One copy of the rules, one subject, the agent and its launchers: the strictest link wins; on a tie the nearest, except that a written answer wins over one that is only the implied default. */
 function answerForCopy(rules: ParsedRules, ids: AgentIdentity[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"]): Answer | undefined {
   let chosen: Answer | undefined
   for (let i = 0; i < ids.length; i += 1) {
@@ -264,7 +268,7 @@ function answerForCopy(rules: ParsedRules, ids: AgentIdentity[], subject: Policy
       }
       answer = stepsThreeToFive(layerChain(rules, key), subject, input, match, mode, deps, agentLayerKey(ids[i]!.operator), ids[i]!.unproved === true)
     }
-    if (answer && (chosen === undefined || rankOf(answer) > rankOf(chosen))) chosen = answer
+    if (answer && (chosen === undefined || supersedes(answer, chosen))) chosen = answer
   }
   return chosen
 }
@@ -291,7 +295,7 @@ function answerForSubject(
     }
     const loose = untilReadable(unsealed)
     const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob }, p.deps) : undefined
-    if (over !== undefined && over.verdict !== "allow" && (base === undefined || RANK[over.verdict] > RANK[base.verdict])) return over
+    if (over !== undefined && over.verdict !== "allow" && (base === undefined || supersedes(over, base))) return over
     return base
   }
   const answer = run(false)
@@ -306,7 +310,8 @@ function answerForSubject(
 function combine(answers: Answer[]): Answer {
   const top = Math.max(...answers.map(rankOf))
   const tied = answers.filter(a => rankOf(a) === top)
-  const first = tied[0]!
+  // A written answer speaks for the tie before an implied one.
+  const first = tied.find(a => a.implied !== true) ?? tied[0]!
   if (top === 0) return first
   const same = tied.every(a => JSON.stringify([a.responders, a.timeoutMs, a.exception]) === JSON.stringify([first.responders, first.timeoutMs, first.exception]))
   if (same) return first
@@ -370,7 +375,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     return { ...base, verdict: undefined, source: "current-path", final: false, reason: "unknown", origin: { kind: "none", copy: "none" }, origins: [{ kind: "none", copy: "none" }], step: undefined, responders: [], delegable: true, doubt }
   }
   const chosen = combine(answers)
-  const retained = chosen.verdict === "allow" ? answers : answers.filter(a => rankOf(a) === rankOf(chosen))
+  const retained = (chosen.verdict === "allow" ? answers : answers.filter(a => rankOf(a) === rankOf(chosen))).slice().sort((a, b) => Number(a.implied === true) - Number(b.implied === true))
   const ruleIds = [...new Set(retained.flatMap(a => (a.ruleId !== undefined ? [a.ruleId] : [])))]
   const ignoredOwnAllow = [...new Set(answers.flatMap(a => a.ignoredOwnAllow ?? []))]
   // Independent of the order of the subjects: sealed when any retained answer is sealed (the sealed rules
