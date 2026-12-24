@@ -65,7 +65,7 @@ describe("walkAgentCards", () => {
     expect(walk.conflicts).toEqual([])
   })
 
-  it("keeps neither card when two apps ship the same id, and reports it", async () => {
+  it("gives no winner when two apps ship the same id, and reports it", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
     const b = writeCard(tmp(), "coach", "coach")
@@ -77,9 +77,11 @@ describe("walkAgentCards", () => {
       ],
     })
     expect(walk.cards).toEqual([])
+    expect(walk.readable.map(c => c.path)).toEqual([a, b])
     expect(walk.conflicts).toHaveLength(1)
     expect(walk.conflicts[0]).toMatchObject({
       agentId: "coach",
+      kind: "app-duplicate",
       origins: [
         { kind: "app", appId: "first" },
         { kind: "app", appId: "second" },
@@ -167,6 +169,8 @@ describe("walkAgentCards", () => {
     const second = writeCard(join(ws, ".agents"), "b-second", "dup")
     const walk = await walkAgentCards({ workspace: ws })
     expect(walk.conflicts[0]?.cards.map(c => c.path)).toEqual([first, second])
+    expect(walk.conflicts[0]?.origins).toEqual([{ kind: "workspace" }])
+    expect(walk.readable.map(c => c.path)).toEqual([first])
   })
 
   it("lets an app card win over an empty workspace folder of the same name", async () => {

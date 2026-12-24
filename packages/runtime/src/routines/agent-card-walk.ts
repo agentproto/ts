@@ -59,7 +59,7 @@ export interface UnreadableAgentCard {
 
 export interface AgentCardConflict {
   readonly agentId: string
-  /** `workspace-duplicate`: the first folder is kept, the other rejected. `app-duplicate`: no card is kept. */
+  /** `workspace-duplicate`: the first folder is kept, the other rejected. `app-duplicate`: no card is a winner (every card stays in `readable`). */
   readonly kind: "workspace-duplicate" | "app-duplicate"
   readonly origins: readonly AgentCardOrigin[]
   /** Every card involved (for a workspace duplicate: the kept one first, then the rejected one). */
@@ -68,14 +68,20 @@ export interface AgentCardConflict {
 }
 
 export interface AgentCardWalk {
-  /** The winning card per agent id: workspace cards first, then app cards. */
+  /** The one winner per agent id: workspace cards first, then app cards. An id shipped by several apps has no winner. */
   readonly cards: readonly WalkedAgentCard[]
   /** App cards that lost to a workspace card with the same id (not winners; kept for consumers that still read them). */
   readonly shadowed: readonly WalkedAgentCard[]
-  /** `cards` and `shadowed` together in walk order: workspace folders sorted, then apps in order, then each app's `agents` order. */
+  /**
+   * Every card that loaded, in walk order: workspace folders sorted, then apps
+   * in order, then each app's `agents` order. It includes `shadowed` cards and
+   * the cards of an `app-duplicate` conflict; it leaves out only the rejected
+   * second card of a workspace duplicate. Readers that key by `(appId, agentId)`
+   * (the `on` scanner) use it; readers that need one agent per id use `cards`.
+   */
   readonly readable: readonly WalkedAgentCard[]
   readonly unreadable: readonly UnreadableAgentCard[]
-  /** Ids with no winner (two apps) or a rejected duplicate (two workspace folders). */
+  /** Ids with no winner (`app-duplicate`) or a rejected duplicate (`workspace-duplicate`). */
   readonly conflicts: readonly AgentCardConflict[]
 }
 
@@ -141,14 +147,16 @@ export async function walkAgentCards(opts: {
 
   const workspaceCards = new Map<string, WalkedAgentCard>()
   const order: WalkedAgentCard[] = []
+  const rejected = new Set<WalkedAgentCard>()
   for (const name of names) {
     const card = await read(join(agentsDir, name, "AGENT.md"), name, { kind: "workspace" })
     if (!card) continue
     if (workspaceCards.has(card.agentId)) {
+      rejected.add(card)
       conflicts.push({
         agentId: card.agentId,
         kind: "workspace-duplicate",
-        origins: [card.origin, card.origin],
+        origins: [card.origin],
         cards: [workspaceCards.get(card.agentId)!, card],
         error: "duplicate agent id",
       })
@@ -158,7 +166,7 @@ export async function walkAgentCards(opts: {
     order.push(card)
   }
   // A workspace card that exists but fails to load still holds its folder name for this
-  // walk, so an app card with that id cannot win and flap with the parse state. A `missing` card (no AGENT.md) means the agent is gone and reserves nothing.
+  // walk, so an app card with that id cannot win and flap with the parse state. The match is by folder name, a deliberate heuristic: an unreadable card has no manifest id. A `missing` card (no AGENT.md) means the agent is gone and reserves nothing.
   const reserved = new Set(
     unreadable.filter(entry => entry.state === "unreadable").map(entry => entry.listedId),
   )
@@ -193,12 +201,11 @@ export async function walkAgentCards(opts: {
         cards: list,
         error:
           appIds.length === 1
-            ? `agent id shipped more than once by ${appIds[0]}: none is kept`
-            : `agent id shipped by several apps (${appIds.join(", ")}): none is kept`,
+            ? `agent id shipped more than once by ${appIds[0]}: no single winner`
+            : `agent id shipped by several apps (${appIds.join(", ")}): no single winner`,
       })
     }
   }
 
-  const kept = new Set<WalkedAgentCard>([...cards, ...shadowed])
-  return { cards, shadowed, readable: order.filter(card => kept.has(card)), unreadable, conflicts }
+  return { cards, shadowed, readable: order.filter(card => !rejected.has(card)), unreadable, conflicts }
 }

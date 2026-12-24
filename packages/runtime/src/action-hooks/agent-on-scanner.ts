@@ -101,13 +101,9 @@ export function createAgentOnScanner(opts: {
         }
 
         const bindings: ResolvedEventBinding[] = []
-        // A duplicate in the workspace was always reported; an app duplicate only matters when a card has `on` entries.
+        // Only a duplicate in the workspace is refused. Two apps shipping one id both bind under their own `app/<appId>/...` source.
         const errors: AgentOnScanError[] = walk.conflicts
-          .filter(
-            conflict =>
-              conflict.kind === "workspace-duplicate" ||
-              conflict.cards.some(card => hasEntries(card.handle.on)),
-          )
+          .filter(conflict => conflict.kind === "workspace-duplicate")
           .map(conflict => ({ agentId: conflict.agentId, error: conflict.error }))
         const appById = new Map(apps.map(app => [app.appId, app]))
 

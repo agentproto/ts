@@ -44,7 +44,7 @@ function app(appId: string, agents: { id: string; path: string }[]): ScannedApp 
 }
 
 describe("createAgentOnScanner with apps", () => {
-  it("keeps neither of two apps' cards with the same id, and reports one error", async () => {
+  it("binds both of two apps' cards with the same id under their own app source, with no error", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach", ARCHIVE_ON)
     const b = writeCard(tmp(), "coach", "coach", ARCHIVE_ON)
@@ -54,12 +54,14 @@ describe("createAgentOnScanner with apps", () => {
       log: () => {},
     })
     const result = await scanner.rescan()
-    expect(result.bindings).toEqual([])
-    expect(result.errors).toHaveLength(1)
-    expect(result.errors[0]?.agentId).toBe("coach")
+    expect(result.errors).toEqual([])
+    expect(result.bindings.map(binding => binding.bindingId)).toEqual([
+      "app/first/coach/agentproto:session-completed/0",
+      "app/second/coach/agentproto:session-completed/0",
+    ])
   })
 
-  it("reports no error for two apps with the same id when neither has `on`", async () => {
+  it("binds nothing and reports nothing for two apps with the same id when neither has `on`", async () => {
     const ws = tmp()
     const a = writeCard(tmp(), "coach", "coach")
     const b = writeCard(tmp(), "coach", "coach")
