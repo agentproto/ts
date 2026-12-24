@@ -925,6 +925,7 @@ describe("resolveSandboxCheckpointConfig", () => {
       onTeardown: true,
       onInterval: true,
       refPrefix: CHECKPOINT_BRANCH_PREFIX,
+      push: "private-only",
       minIntervalMs: DEFAULT_CHECKPOINT_INTERVAL_MS,
       intervalMs: DEFAULT_CHECKPOINT_INTERVAL_MS,
       timeoutMs: DEFAULT_CHECKPOINT_DEADLINE_MS,
@@ -1425,6 +1426,8 @@ describe("teardown delivery honours the configured push policy", () => {
       outDir,
       config: resolveSandboxCheckpointConfig({ push, on: ["teardown"] }, undefined),
       baseRef: "origin/main",
+      // The hook only runs the delivery when a recorder is attached.
+      onDelivery: () => undefined,
     })
     await opts.onBeforeTeardown()
     await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
