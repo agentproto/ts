@@ -72,6 +72,7 @@ import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/eng
 import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor } from "./resumption/open-wake.js"
+import { createResumptionOps } from "./resumption/engine-ops.js"
 import {
   defaultApprovalsHomeDir,
   loadAllApprovals,
@@ -828,61 +829,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     })
   }
 
-  const addLateWake = (id: string, target: ApprovalLateWakeTarget): boolean => {
-    const existing = liveGet(id)
-    if (!existing || existing.status !== "pending") return false
-    const record: ApprovalRecord = {
-      ...existing,
-      lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
-    }
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return true
-  }
-
-  const armWake = (id: string, sessionId: string): boolean => {
-    const existing = liveGet(id)
-    if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false
-    if (!("sessionId" in existing.requestedBy) || existing.requestedBy.sessionId !== sessionId || openWakeFor(existing.requestedBy, undefined) === undefined) return false
-    const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true } }
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return true
-  }
-
-  const disarmWake = (id: string, sessionId: string): boolean => {
-    const existing = liveGet(id)
-    if (!existing || existing.status !== "pending" || !existing.wake?.armedByWait || existing.wake.sessionId !== sessionId) return false
-    const { wake: _armed, ...record } = existing
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return true
-  }
-
-  const moveLateWake = (id: string, jobId: string, sessionId: string): boolean => {
-    const existing = liveGet(id)
-    if (!existing || existing.status !== "pending") return false
-    const current = existing.lateWake?.find(t => t.jobId === jobId)
-    if (!current) return false
-    const record: ApprovalRecord = {
-      ...existing,
-      lateWake: [...(existing.lateWake ?? []).filter(t => t.jobId !== jobId && t.sessionId !== sessionId), { ...current, sessionId }],
-    }
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return true
-  }
-
-  const removeLateWake = (id: string, jobId: string): boolean => {
-    const existing = approvals.get(id)
-    if (!existing || !existing.lateWake?.some(t => t.jobId === jobId)) return false
-    const rest = existing.lateWake.filter(t => t.jobId !== jobId)
-    const { lateWake: _dropped, ...without } = existing
-    const record: ApprovalRecord = rest.length > 0 ? { ...existing, lateWake: rest } : without
-    approvals.set(id, record)
-    writeApprovalRecord(homeDir, record)
-    return true
-  }
+  const { addLateWake, armWake, disarmWake, moveLateWake, removeLateWake } = createResumptionOps({ approvals, liveGet, persist: record => writeApprovalRecord(homeDir, record) })
 
   /** The synchronous half of a decide: validate + mutate + persist, with
    *  NO await in this function — see the module doc. Returns the mutated
