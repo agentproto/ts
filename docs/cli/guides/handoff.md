@@ -133,6 +133,20 @@ Two limits worth knowing:
 - **The old session is not stopped**, and its working tree is shared — see
   step 3.
 
+**Cold-wake guard (opt-in).** A prompt that reaches a session after a long
+idle stretch replays its whole history on a cold provider prompt cache. With
+`coldWakeGuard.mode: "auto"`, a prompt reaching an idle session whose context
+is at or above `atPct` (default 50) and which has been idle for more than
+`idleMinutes` (default 60) makes the daemon checkpoint the session and run the
+prompt on a fresh continuation (same harness, same label and parent) instead.
+The rapid-continuation cap applies: when it refuses, the prompt runs on the
+session as it is, and the guard stops trying on that session. A busy session
+is never continued by the guard. Default `mode: "off"`.
+
+```bash
+agentproto config set defaults.contextSettings '{"coldWakeGuard": {"mode": "auto"}}'
+```
+
 ## When agentproto suggests a handoff
 
 agentproto tells you when a handoff is worth it; you decide. There are three

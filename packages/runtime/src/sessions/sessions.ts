@@ -47,6 +47,8 @@ import {
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
+import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
+import { createColdWakeGuard } from "./cold-wake.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
@@ -243,7 +245,6 @@ import {
   computeContextPct,
   contextContinuityNextAction,
   contextContinuityStateForPct,
-  resolveColdWakeGuard,
   hasOtherContextInteraction,
   isContextContinuityHardStopped,
   shouldAskContextQuestion,
@@ -983,68 +984,6 @@ const INTERRUPT_CALLER_LABELS: Record<string, string> = {
   enqueuePrompt: "a prompt sent with interrupt: true",
   sendPrompt: "a prompt sent with interrupt: true",
   deliverQueuedPrompt: "a queue deliver-now (session_queue_deliver)",
-}
-
-/** Stamp the derived `desc.alive` liveness signal (§SessionDescriptor.alive):
- *  true iff the row's status counts as alive — the same "running" or
- *  "starting" test `validateAgentTurn` (and every internal isAlive check)
- *  uses. Mutates `desc` in place; called at read time, never persisted. */
-function stampAlive(desc: SessionDescriptor): void {
-  desc.alive = desc.status === "running" || desc.status === "starting"
-}
-
-/** Read-time liveness projection for BOTH planes: the local OS process
- *  (`stampProcessAlive`, which also stamps the status-derived `alive`
- *  above) and, for remote sandbox sessions, the box's provider-liveness
- *  ledger verdict (`stampSandboxLiveness`). A pass over many rows passes ONE
- *  `sandboxLedgerLookup()` so the ledger file is read once, not per row. */
-function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup = sandboxLedgerLookup()): void {
-  stampProcessAlive(desc)
-  stampSandboxLiveness(desc, ledger)
-}
-
-/** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
- *  "signal 0" check — `process.kill(pid, 0)` throws `ESRCH` (or
- *  `EPERM`, treated as "exists but not ours") when the process is
- *  dead, and is a no-op (no actual signal delivered) when it succeeds.
- *  Mutates `desc` in place; called at read time (list()/get()) rather
- *  than persisted, since it's a live OS query that goes stale the
- *  instant it's written to disk. Also stamps the status-derived
- *  `alive` signal, so every read path that refreshes processAlive
- *  refreshes liveness too. */
-function stampProcessAlive(desc: SessionDescriptor): void {
-  stampAlive(desc)
-  if (desc.pid === null || desc.pid === undefined) {
-    delete desc.processAlive
-    return
-  }
-  try {
-    process.kill(desc.pid, 0)
-    desc.processAlive = true
-  } catch {
-    desc.processAlive = false
-  }
-}
-
-/** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,
- *  stamped by `GET /sandboxes/:id/alive`, `sandbox list`'s probe, or a reconnect
- *  that hit not-found) onto a REMOTE row at read time: ephemeral like
- *  `stampProcessAlive`, the only box-death signal of a row with no local PID.
- *  Fields deleted for local rows and never-probed boxes (absent is not "alive"). */
-function stampSandboxLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup): void {
-  if (!desc.sandboxId) {
-    delete desc.sandboxAlive
-    delete desc.sandboxCheckedAt
-    return
-  }
-  const row = ledger(desc.sandboxId)
-  if (!row || row.sandboxAlive === undefined) {
-    delete desc.sandboxAlive
-    delete desc.sandboxCheckedAt
-    return
-  }
-  desc.sandboxAlive = row.sandboxAlive
-  desc.sandboxCheckedAt = row.sandboxCheckedAt
 }
 
 /** SIGTERM/SIGKILL a session's OS child, but ONLY if it actually
@@ -5379,9 +5318,7 @@ export function createSessionsRegistry(opts?: {
         `[context] continue-fresh failed: ${err instanceof Error ? err.message : String(err)}`,
         "stderr",
       )
-      // The cold-wake guard only chooses where a prompt runs: a refusal (the
-      // rapid-continuation cap included) leaves the session alive and the
-      // prompt on it, instead of ending it.
+      // Cold wake: a refusal leaves the session alive and the prompt on it.
       if (opts?.keepOnFailure) return undefined
       // A chain of rapid continuations is a loop, not a long task: stop THIS
       // link (hard stop, no further successor) and tell the parent, instead
@@ -5395,46 +5332,25 @@ export function createSessionsRegistry(opts?: {
     }
   }
 
-  /**
-   * Cold-wake guard (`contextContinuity.coldWakeGuard`). A prompt reaching an
-   * idle session whose context is large and whose provider prompt cache has
-   * gone cold would replay the whole history at full price: checkpoint and
-   * continue fresh instead, and return the continuation's id so the caller
-   * delivers the prompt there. Undefined = the prompt stays on `rt`.
-   */
-  async function maybeColdWakeContinue(
-    rt: SessionRuntime,
-    message: unknown,
-    source: string | undefined,
-  ): Promise<string | undefined> {
-    const guard = resolveColdWakeGuard(rt.desc.contextContinuity)
-    if (guard.mode !== "auto") return undefined
-    if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return undefined
-    if (rt.busy || holdsPrompts(rt) || rt.contextRescue) return undefined
-    if (typeof message !== "string" || isCompactPrompt(message)) return undefined
-    // The runtime's own prompts (compaction, resume, handoff) never wake a session.
-    if (source?.startsWith("runtime:") || source === HANDOFF_PROMPT_SOURCE) return undefined
-    const lastTurn = Date.parse(rt.desc.lastTurnEndedAt ?? rt.desc.lastActivityAt ?? "")
-    if (!Number.isFinite(lastTurn)) return undefined
-    if (coldWakeNowMs() - lastTurn <= guard.idleMinutes * 60_000) return undefined
-    const pct = contextPctNow(rt)
-    if (pct === null || !Number.isFinite(pct) || pct < guard.atPct) return undefined
-    // A reply to a parked question is an answer, not a wake-up.
-    if (matchStructuredQuestionAnswer(rt, message)) return undefined
-    appendLine(
-      rt,
-      `[context] cold wake: idle ${Math.round((coldWakeNowMs() - lastTurn) / 60_000)} min at ${pct}% context; continuing fresh before delivering the prompt`,
-      "stdout",
-    )
-    const held = performContextContinueFresh(rt, { keepOnFailure: true })
-    rt.contextRescue = held.then(() => undefined)
-    try {
-      return await held
-    } finally {
-      rt.contextRescue = undefined
-      if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
-    }
-  }
+  // Cold-wake guard (see cold-wake.ts). The rescue hold parks prompts racing the continuation.
+  const coldWake = createColdWakeGuard<SessionRuntime>({
+    nowMs: coldWakeNowMs,
+    isBusy: rt => rt.busy || holdsPrompts(rt) || !!rt.contextRescue,
+    contextPct: contextPctNow,
+    keepsSession: (rt, message, source) =>
+      isCompactPrompt(message) || source === HANDOFF_PROMPT_SOURCE || !!matchStructuredQuestionAnswer(rt, message),
+    log: (rt, line) => appendLine(rt, line, "stdout"),
+    continueFresh: async rt => {
+      const held = performContextContinueFresh(rt, { keepOnFailure: true })
+      rt.contextRescue = held.then(() => undefined)
+      try {
+        return await held
+      } finally {
+        rt.contextRescue = undefined
+        if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+      }
+    },
+  })
 
   /** Signal the parent that a continuation chain was cut (typed `blocker`
    *  message, delivered after its current turn — never an interrupt). */
@@ -8830,12 +8746,13 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
-      if (rtPre) {
-        const continuedTo = await maybeColdWakeContinue(rtPre, message, opts?.source)
-        if (continuedTo) {
-          await registry.enqueuePrompt(continuedTo, message, { ...opts, queue: true, interrupt: false })
-          return
-        }
+      // Cold wake: wait for this prompt's own turn on the continuation (queued behind its checkpoint turn).
+      const coldTo = rtPre ? await coldWake.maybeContinue(rtPre, message, opts?.source) : undefined
+      const coldRt = coldTo ? sessions.get(coldTo) : undefined
+      if (coldRt) {
+        const done = park(coldRt)
+        dispatchQueuedPrompt(coldRt)
+        return done
       }
       const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
       const structuredAnswer = isChildPromptSource(opts?.source)
@@ -9031,10 +8948,9 @@ export function createSessionsRegistry(opts?: {
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
-      if (!envelope && typeof message === "string") {
-        const continuedTo = await maybeColdWakeContinue(rtPre, message, opts?.source)
-        if (continuedTo) return registry.enqueuePrompt(continuedTo, message, { ...opts, interrupt: false })
-      }
+      // Cold wake: queued on the continuation, which is mid-turn on its checkpoint prompt.
+      const coldTo = envelope ? undefined : await coldWake.maybeContinue(rtPre, message, opts?.source)
+      if (coldTo) return registry.enqueuePrompt(coldTo, message, { ...opts, queue: true, interrupt: false })
       const rt = validateAgentTurn(id, "enqueuePrompt", { compaction: isCompactPrompt(message) })
       // Admission succeeded: record the key before any turn is launched, and
       // before the structured-answer branch.

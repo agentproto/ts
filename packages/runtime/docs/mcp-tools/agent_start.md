@@ -894,7 +894,8 @@ context is at or above `atPct` (default 50) and which has been idle for more
 than `idleMinutes` (default 60) makes the daemon checkpoint the session and
 deliver the prompt to a fresh continuation (the continue-fresh path: label,
 parent, posture, agent identity carry over, and the same rapid-continuation
-cap applies; when the cap refuses, the prompt stays on the session). Never
+cap applies; when the cap refuses, the prompt stays on the session and the
+guard stops trying on it). Never
 applied to a busy session. Default `mode: "off"`.
 
 ## contextSettings

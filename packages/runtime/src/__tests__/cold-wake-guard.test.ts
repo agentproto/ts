@@ -45,15 +45,17 @@ describe("cold-wake guard", () => {
   let nowMs: number
   let fresh: Harness[]
   let freshUsed = 1
+  let freshGate: Promise<void> | undefined
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "cold-wake-"))
     fresh = []
     freshUsed = 1
+    freshGate = undefined
     nowMs = Date.now()
     const resolveAgentAdapter: AgentAdapterResolver = async () => ({
       startSession: async () => {
-        const f = harness(freshUsed)
+        const f = harness(freshUsed, 100, freshGate)
         fresh.push(f)
         return f
       },
@@ -183,5 +185,76 @@ describe("cold-wake guard", () => {
     release()
     await running
     expect(reg.get(id)?.status).toBe("running")
+  })
+
+  it("enqueuePrompt without queue: the prompt is queued on the continuation, never lost", async () => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    const res = await reg.enqueuePrompt(id, "wake up")
+    expect(res.delivery).not.toBe("duplicate")
+    const old = reg.get(id)
+    expect(old?.status).toBe("killed")
+    expect(old?.continuedTo).toBeDefined()
+    await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
+    expect(h.prompts).toEqual(["first"])
+  })
+
+  it("enqueuePrompt with queue: false behaves the same", async () => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.enqueuePrompt(id, "wake up", { queue: false })
+    await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
+  })
+
+  it("sendPrompt awaits the prompt's own turn on the continuation", async () => {
+    let release!: () => void
+    freshGate = new Promise<void>(r => (release = r))
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    let settled = false
+    const sent = reg.sendPrompt(id, "wake up").then(() => {
+      settled = true
+    })
+    await vi.waitFor(() => expect(fresh).toHaveLength(1), { timeout: 5_000 })
+    // The continuation is held in its checkpoint turn: the wake prompt has not run yet.
+    await new Promise(r => setTimeout(r, 50))
+    expect(settled).toBe(false)
+    release()
+    await sent
+    // Resolved only once the wake turn itself ran on the continuation.
+    expect(fresh[0]!.prompts).toContain("wake up")
+  })
+
+  it("after a refusal the guard stops trying on that session", async () => {
+    // No adapter resolver: every continuation is refused.
+    const bare = createSessionsRegistry({ persist: false, transcriptDir: tmp, coldWakeNowMs: () => nowMs })
+    try {
+      const h = harness(70)
+      const { id } = bare.spawnAgent({
+        workspaceSlug: "default",
+        cwd: tmp,
+        agentSession: h,
+        adapterSlug: "fake",
+        contextContinuity: { ...CONTEXT_CONTINUITY_DEFAULTS, mode: "manual", autoCompactAtTokens: 0, coldWakeGuard: AUTO },
+      })
+      await bare.sendPrompt(id, "first")
+      for (const prompt of ["second", "third"]) {
+        nowMs += 61 * MIN
+        await bare.sendPrompt(id, prompt)
+      }
+      expect(h.prompts).toEqual(["first", "second", "third"])
+      expect(bare.get(id)?.status).toBe("running")
+      const wakes = bare.readOutputTail(id, 200).filter(line => line.includes("cold wake"))
+      expect(wakes).toHaveLength(1)
+    } finally {
+      bare.shutdown()
+      await bare.settlePendingWrites()
+    }
   })
 })
