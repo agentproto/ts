@@ -58,7 +58,7 @@ async function waitFor<T>(read: () => T | undefined): Promise<T> {
 interface Seen {
   proof: string | undefined
   /** What the daemon would conclude: the origin the proof was signed with, or undefined when absent or wrong. */
-  verdict: { kind: "paired"; origin: string } | undefined
+  verdict: ReturnType<typeof checkOperatorProof>
   forwarding: string | undefined
 }
 

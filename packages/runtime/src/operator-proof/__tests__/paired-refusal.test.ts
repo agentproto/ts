@@ -49,7 +49,14 @@ describe("paired calls", () => {
   it("over HTTP: a paired call to a closed act is served and counted as paired; a bare one is refused; `local` and `foo` labels are invalid", async () => {
     writeFileSync(join(home, "config.json"), JSON.stringify({ defaults: { identity: { anonymousOperator: { refuse: [...REFUSABLE_ACT_IDS] } } } }))
     const seen: string[] = []
-    const server = createServer(withRequestProof((req, res) => { req.resume(); req.on("end", () => { seen.push(currentCallerProof()?.kind ?? "none"); res.writeHead(200); res.end("{}") }) }))
+    // Written like a real route: an async handler reads the body with `for await`, then asks for the proof. An event callback ("end") does not
+    // inherit the context the proof runs under on every Node version, and no real reader asks for the proof from one.
+    const server = createServer(withRequestProof(async (req, res) => {
+      for await (const _chunk of req) { /* the body is read before the proof is asked for */ }
+      seen.push(currentCallerProof()?.kind ?? "none")
+      res.writeHead(200)
+      res.end("{}")
+    }))
     await new Promise<void>(r => server.listen(0, "127.0.0.1", r))
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/permissions/p`
