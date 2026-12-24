@@ -14,7 +14,7 @@
 export interface ImageModelDefinition {
   id: string
   name: string
-  /** Replicate model ID (e.g. "google/nano-banana-pro") */
+  /** Provider-side model ID (e.g. "google/nano-banana-pro" on Replicate, "openai/gpt-image-2.6-sunburst" on OpenRouter) */
   providerId: string
   provider: string
   capabilities: {
@@ -24,8 +24,13 @@ export interface ImageModelDefinition {
   }
   referenceImages: {
     supported: boolean
-    /** Replicate input field name for reference images */
-    fieldName: "image_input" | "input_images" | "input_image" | "none"
+    /** Provider request field name for reference images */
+    fieldName:
+      | "image_input"
+      | "input_images"
+      | "input_image"
+      | "input_references"
+      | "none"
     maxCount: number
     /** true for models that accept a single URI string (not array) */
     singular: boolean
@@ -452,8 +457,6 @@ export const IMAGE_MODEL_CATALOG: Record<string, ImageModelDefinition> = {
   // Limits and formats: https://openrouter.ai/api/v1/images/models (read
   // 2026-12-24) — input_references 0..16; aspect_ratio enum minus "auto",
   // which is not a ratio.
-  // `fieldName`: the closed union has no `input_references`; "input_images" is
-  // the closest (plural array). It is not the real request field name.
   // `baseCost` is a rough per-image reference, not what is billed: real billing
   // is per token (see OPENROUTER_IMAGE_PRICING["openai/gpt-image-2.6-sunburst"]).
   // Derivation: output image token price $0.00003 (OpenRouter endpoints page
@@ -469,7 +472,7 @@ export const IMAGE_MODEL_CATALOG: Record<string, ImageModelDefinition> = {
     capabilities: { generate: true, edit: true },
     referenceImages: {
       supported: true,
-      fieldName: "input_images",
+      fieldName: "input_references",
       maxCount: 16,
       singular: false,
     },

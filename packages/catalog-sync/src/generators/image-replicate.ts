@@ -93,7 +93,12 @@ interface ImageModelCapabilities {
 
 interface ImageModelReferenceImages {
   supported: boolean
-  fieldName: "image_input" | "input_images" | "input_image" | "none"
+  fieldName:
+    | "image_input"
+    | "input_images"
+    | "input_image"
+    | "input_references"
+    | "none"
   maxCount: number
   singular: boolean
 }
