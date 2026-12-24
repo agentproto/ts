@@ -364,7 +364,7 @@ import { registerJuryTools } from "./orchestration/jury-tools.js"
 import { createSeatHost } from "./conversations/conversation-seat-host.js"
 import { createConversationRunner, defaultConversationStateDir } from "./conversations/conversation-runner.js"
 import { registerConversationTools } from "./conversations/conversation-tools.js"
-import { withDeferredTools } from "./tools/deferred-tools.js"
+import { deferredAllow, withDeferredTools } from "./tools/deferred-tools.js"
 export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./tools/deferred-tools.js"
 import {
   resolveToolProfileAllowSet,
@@ -4905,14 +4905,11 @@ export async function createGateway(
     // first `tools/list`, not have to go hunting for it. A deny-role's mount
     // still loses them — the `denyTools` exclusion below wraps outermost.
     const deferredActive = deferredOverride ?? opts.deferredTools !== undefined
-    let server = deferredActive
-      ? withDeferredTools(gatedServer, {
-          alwaysOn: new Set([
-            ...(opts.deferredTools?.alwaysOn ?? DEFAULT_ALWAYS_ON_TOOLS),
-            ...DELEGATION_TOOL_NAMES,
-          ]),
-        })
-      : gatedServer
+    const alwaysOn = new Set([
+      ...(opts.deferredTools?.alwaysOn ?? DEFAULT_ALWAYS_ON_TOOLS),
+      ...DELEGATION_TOOL_NAMES,
+    ])
+    let server = deferredActive ? withDeferredTools(gatedServer, { alwaysOn, allowTools, denyTools }) : gatedServer
     // Named surface profiles (`?profile=` / `defaults.mcp.profile`, see
     // tool-profiles.ts). Applied before the deny/allow gates so `denyTools`
     // still wins outright and a workflow step's `allowTools` intersects the
@@ -4934,7 +4931,7 @@ export async function createGateway(
     // mount, scoped to its AGENT.md `tools:` (sessions-registry-agent-host.ts
     // `agentStepMcpServers`). Only the named tools register at all.
     if (allowTools) {
-      server = withToolSubset(server, allowTools, { prune: true })
+      server = withToolSubset(server, deferredActive ? deferredAllow(allowTools, alwaysOn) : allowTools, { prune: true })
     }
     // App state ledger write gate (app-state.ts's access rule): a request
     // identified as coming from a daemon-spawned agent session

@@ -29,6 +29,9 @@ function isAllowedBySubset(subset: ReadonlySet<string>, name: string): boolean {
 }
 
 /** The per-request `?denyTools=` / `?allowTools=` lists of a `/mcp` mount. */
+/** Matches no tool name: an allowlist nothing survives must not read as "no allowlist". */
+export const NO_TOOL = "\u0000no-tool-admitted"
+
 export interface ToolLists {
   readonly denyTools?: ReadonlySet<string> | undefined
   readonly allowTools?: ReadonlySet<string> | undefined

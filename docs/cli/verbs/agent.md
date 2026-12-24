@@ -17,8 +17,10 @@ verb needs a running daemon.
 `renderAgentManifest` the `app emit` path and the daemon's `create_agent`
 tool use, so a hand-created manifest is byte-identical to an emitted one.
 The frontmatter carries `schema: agent/v1`, `id: <slug>`, a `description`,
-a `model`, and empty `tools` / `skills` / `workflows` / `routines` sets; the
-body is empty. With `--grant`, it also carries `actions.granted`.
+a `model`, and empty `skills` / `workflows` / `routines` sets; the body is
+empty. It writes no `tools` key, so the agent gets the default daemon gateway:
+a `tools` key is a declaration whatever its value, and `tools: []` would give
+the session no daemon tool. With `--grant`, it also carries `actions.granted`.
 
 | Flag | Default | Description |
 |------|---------|-------------|

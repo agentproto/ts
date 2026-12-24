@@ -81,7 +81,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
-import { TOOL_CALL_LISTING, unwrapToolCall } from "./tool-call-by-name.js"
+import { NO_TOOL } from "./tool-subset.js"
+import { TOOL_CALL_LISTING, TOOL_CALL_NAME, unwrapToolCall } from "./tool-call-by-name.js"
 
 interface CatalogEntry {
   description?: string
@@ -95,6 +96,19 @@ export interface DeferredToolGatewayOptions {
    *  — see module docs) but excluded from `tools/list` until
    *  `tool_search`ed. */
   alwaysOn: ReadonlySet<string>
+  /** The request's allow and deny lists. The listing, `tool_search` and `tool_call` follow them: a tool they leave out is neither listed, found nor reachable by name, and `tool_search` / `tool_call` themselves are offered only when an allowed tool needs them (see {@link deferredAllow}). */
+  allowTools?: ReadonlySet<string> | undefined
+  denyTools?: ReadonlySet<string> | undefined
+}
+
+/** Whether a request's allowlist needs `tool_search` / `tool_call`: no allowlist, or an allowed name `tools/list` hides. An empty list (or the one that stands for it) needs neither. */
+function metaOpen(allow: ReadonlySet<string> | undefined, alwaysOn: ReadonlySet<string>): boolean {
+  return allow === undefined || [...allow].some(n => n !== NO_TOOL && n !== TOOL_SEARCH_NAME && n !== TOOL_CALL_NAME && !alwaysOn.has(n))
+}
+
+/** `allow` plus `tool_search` when the deferred gateway must keep it, so an allowlist's pruning leaves it registered. */
+export function deferredAllow(allow: ReadonlySet<string>, alwaysOn: ReadonlySet<string>): ReadonlySet<string> {
+  return allow.size > 0 && metaOpen(allow, alwaysOn) ? new Set([...allow, TOOL_SEARCH_NAME]) : allow
 }
 
 /**
@@ -181,6 +195,11 @@ export function withDeferredTools(
   opts: DeferredToolGatewayOptions,
 ): McpServer {
   const alwaysOn = new Set([...opts.alwaysOn, TOOL_SEARCH_NAME])
+  const metaAllowed = metaOpen(opts.allowTools, alwaysOn)
+  /** Whether the request's lists let this name through; a deny wins, `tool_search` / `tool_call` follow {@link metaOpen}. */
+  const admits = (name: string): boolean =>
+    !(opts.denyTools?.has(name) ?? false) &&
+    (name === TOOL_SEARCH_NAME || name === TOOL_CALL_NAME ? metaAllowed : (opts.allowTools?.has(name) ?? true))
   // Every tool that passes through the proxy, always-on or not — the
   // `tools/list` override reads the always-on subset of this; `tool_search`
   // reads everything else.
@@ -249,7 +268,7 @@ export function withDeferredTools(
     },
     async input => {
       const max = input.maxResults ?? 5
-      const candidates = Array.from(registry.entries()).filter(([name]) => !alwaysOn.has(name))
+      const candidates = Array.from(registry.entries()).filter(([name]) => !alwaysOn.has(name) && admits(name))
       let hits: Array<[string, CatalogEntry]>
 
       if (input.query.startsWith("select:")) {
@@ -322,8 +341,8 @@ export function withDeferredTools(
   // `Server.setRequestHandler` documents itself as a replace, not an
   // add — see @modelcontextprotocol/sdk shared/protocol.js.
   server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: [TOOL_CALL_LISTING, ...Array.from(registry.entries())
-      .filter(([name]) => alwaysOn.has(name))
+    tools: [...(admits(TOOL_CALL_NAME) ? [TOOL_CALL_LISTING] : []), ...Array.from(registry.entries())
+      .filter(([name]) => alwaysOn.has(name) && admits(name))
       .map(([name, entry]) => ({
         name,
         description: entry.description,
@@ -339,6 +358,10 @@ export function withDeferredTools(
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { params, error } = unwrapToolCall(request.params)
     if (error) return { isError: true, content: [{ type: "text", text: `tool_call: ${error}` }] }
+    // Only a name the request's lists let through is reached by name; `tool_call` itself follows them too.
+    if (request.params.name === TOOL_CALL_NAME && (!admits(TOOL_CALL_NAME) || !admits(String(params.name)))) {
+      return { isError: true, content: [{ type: "text", text: `tool_call: tool "${String(params.name)}" is not available to this session.` }] }
+    }
     return sdkCall({ ...request, params }, extra)
   })
 

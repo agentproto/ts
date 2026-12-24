@@ -28,8 +28,11 @@
  *    none (no session-skill delivery, no `skills` option) is warned about.
  *  - `model` → the spawn model (a caller-pinned model wins).
  *
- * Pure (no I/O): the caller loads the AGENT.md and supplies the adapter's
- * capability flags from its resolver entry. Shared by `app_run` and
+ * Pure except for one read: the caller loads the AGENT.md and supplies the
+ * adapter's capability flags from its resolver entry; `withToolsDeclared` reads
+ * the file's frontmatter once more, because the loaded handle cannot tell a
+ * missing `tools` key from `tools: []` (the loader defaults the key and does
+ * not hand the raw frontmatter back). That read fails closed. Shared by `app_run` and
  * workflow agent refs (`resolveAgentRefsForWorkflow`) so the two paths
  * cannot diverge again.
  */

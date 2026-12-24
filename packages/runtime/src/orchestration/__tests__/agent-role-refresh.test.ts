@@ -58,6 +58,15 @@ describe("fingerprintAgentRole", () => {
     expect(a.toolsHash).toBe(b.toolsHash)
   })
 
+  it("tools hash tells no list (default gateway) from a declared empty list (no daemon tool)", () => {
+    const none = fingerprintAgentRole({})
+    const empty = fingerprintAgentRole({ tools: [] })
+    expect(empty.toolsHash).not.toBe(none.toolsHash)
+    expect(fingerprintAgentRole({ tools: ["a_tool"] }).toolsHash).not.toBe(empty.toolsHash)
+    // A session recorded before the empty list was a state keeps the hash it had for "no list".
+    expect(none.toolsHash).toBe(fingerprintAgentRole({ tools: undefined }).toolsHash)
+  })
+
   it("tools hash changes when the tool set changes", () => {
     const a = fingerprintAgentRole({ tools: ["a_tool"] })
     const b = fingerprintAgentRole({ tools: ["a_tool", "b_tool"] })

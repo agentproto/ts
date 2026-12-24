@@ -104,6 +104,66 @@ describe("the tools a /mcp mount lists", () => {
   })
 })
 
+describe("deferred loading follows the allow and deny lists", () => {
+  const session = async <T>(query: string, use: (c: Client) => Promise<T>): Promise<T> => {
+    const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${query}`)))
+    try {
+      return await use(client)
+    } finally {
+      await client.close()
+    }
+  }
+  const names = (query: string) => session(query, async c => (await c.listTools()).tools.map(t => t.name).sort())
+  const text = (r: unknown): string => JSON.stringify(r)
+
+  it("no list: the discovery tools are offered, as before", async () => {
+    const out = await names("?deferred=1")
+    expect(out).toContain("tool_search")
+    expect(out).toContain("tool_call")
+  })
+
+  it("`?allowTools=` present but empty lists no tool, `tool_search` and `tool_call` included, and nothing is reachable", async () => {
+    expect(await names("?deferred=1&allowTools=")).toEqual([])
+    await session("?deferred=1&allowTools=", async c => {
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).toBe(true)
+      expect((await c.callTool({ name: "tool_search", arguments: { query: "role" } })).isError).toBe(true)
+    })
+  })
+
+  it("a list naming one hidden tool keeps `tool_search` and `tool_call`, and they reach that tool only", async () => {
+    expect(await names("?deferred=1&allowTools=role_list")).toEqual(["tool_call", "tool_search"])
+    await session("?deferred=1&allowTools=role_list", async c => {
+      const found = text(await c.callTool({ name: "tool_search", arguments: { query: "select:role_list,workflow_list" } }))
+      expect(found).toContain("role_list")
+      expect(found).not.toContain("workflow_list")
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).not.toBe(true)
+      const other = await c.callTool({ name: "tool_call", arguments: { name: "workflow_list", arguments: {} } })
+      expect(other.isError).toBe(true)
+      expect(text(other)).not.toContain('"workflows"')
+      expect((await c.callTool({ name: "workflow_list", arguments: {} })).isError).toBe(true)
+    })
+  })
+
+  it("a list naming only an always-on tool offers neither discovery tool", async () => {
+    expect(await names("?deferred=1&allowTools=daemon_health")).toEqual(["daemon_health"])
+  })
+
+  it("a denied tool is neither found nor reachable; a denied discovery tool is not offered or served", async () => {
+    await session("?deferred=1&denyTools=role_list", async c => {
+      expect(text(await c.callTool({ name: "tool_search", arguments: { query: "select:role_list" } }))).not.toContain('"name":"role_list"')
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).toBe(true)
+    })
+    const out = await names("?deferred=1&denyTools=tool_call,tool_search")
+    expect(out).not.toContain("tool_call")
+    expect(out).not.toContain("tool_search")
+    expect(out).toContain("daemon_health")
+    await session("?deferred=1&denyTools=tool_call", async c => {
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).toBe(true)
+    })
+  })
+})
+
 function fakeSession(reply = "done"): AgentSessionLike {
   return {
     sessionId: "acp_test",
