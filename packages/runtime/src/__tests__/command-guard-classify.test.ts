@@ -19,6 +19,50 @@ const c = commandGuardClassifier(fs, path)
 const NO_REPO = tmpdir()
 const kind = (name: string, ...argv: string[]): string => c.classify(name, argv, NO_REPO).kind
 
+describe("heavy packages", () => {
+  const heavy = (...argv: string[]) => c.classify("pnpm", argv, NO_REPO, { heavyPackages: ["@acme/big"] })
+
+  it.each([
+    [["--filter=@acme/big", "check-types"], "check-types"],
+    [["-F", "@acme/big", "run", "typecheck"], "typecheck"],
+    [["--filter", "@acme/big", "exec", "tsc", "--noEmit"], "tsc"],
+    [["--filter", "@acme/big", "tsc", "-p", "."], "tsc"],
+    [["--filter=@acme/small", "--filter=@acme/big", "check-types"], "check-types"],
+  ])("a filtered type check of a heavy package is heavy: %j", (argv, expected) => {
+    expect(heavy(...argv)).toMatchObject({ kind: expected })
+    expect(heavy(...argv).broad).toBeUndefined()
+  })
+
+  it.each([
+    [["--filter=@acme/small", "check-types"]],
+    [["--filter=@acme/big", "test"]],
+    [["--filter=@acme/big", "build"]],
+    [["--filter=./packages/big", "check-types"]],
+    [["--filter=@acme/big", "exec", "tsc", "--watch"]],
+    [["--filter=@acme/big", "check-types", "--watch"]],
+    [["--filter=@acme/big", "check-types", "-w"]],
+    [["--filter=@acme/big", "check-types", "--watch=true"]],
+    [["--filter=@acme/big", "exec", "tsc", "src/a.ts"]],
+  ])("anything else stays targeted: %j", argv => {
+    expect(heavy(...argv).kind).toBe("targeted")
+  })
+
+  it("no list: every filtered type check stays targeted", () => {
+    expect(kind("pnpm", "--filter=@acme/big", "check-types")).toBe("targeted")
+  })
+
+  it("is not broad from a workspace root", () => {
+    const ws = mkdtempSync(join(tmpdir(), "cg-heavy-"))
+    try {
+      writeFileSync(join(ws, "pnpm-workspace.yaml"), "packages: []\n")
+      const r = c.classify("pnpm", ["--filter=@acme/big", "check-types"], ws, { heavyPackages: ["@acme/big"] })
+      expect(r).toEqual({ kind: "check-types", verb: "check-types" })
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("commandGuardClassifier", () => {
   it.each([
     ["pnpm", ["build"], "build"],

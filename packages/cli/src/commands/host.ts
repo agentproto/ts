@@ -78,6 +78,7 @@ below it ("below" rows). Defaults, each overridable by the flag shown:
   swap          >=${D.warnSwapPercent}% used   (never CRIT alone) --warn-swap <%>
   mem pressure  -           swap >=${D.critSwapPercent}% AND ram <=${D.critMemAvailablePercent}% avail   --crit-swap <%>  --crit-mem <%>
   daemon        up <${D.warnDaemonUptimeSec}s      unreachable --warn-uptime <s>     (unreachable = CRIT)
+  daemon mem    >=${D.warnDaemonMemGb} GB     (never CRIT)  --warn-daemon-mem <GB>
   sessions      >=${D.warnSessions} live     >=${D.critSessions} live     --warn-sessions <n>  --crit-sessions <n>
   busy          >=${D.warnBusySessions} mid-turn >=${D.critBusySessions} mid-turn --warn-busy <n>  --crit-busy <n>
   orphans       >=${D.warnOrphans}          >=${D.critOrphans}          --warn-orphans <n>  --crit-orphans <n>
@@ -366,8 +367,8 @@ export async function gatherHealthInput(o: { local: boolean; budgetMs?: number }
 
   let daemon: DaemonProbe
   try {
-    const h = await withTimeout(httpGetJson<{ uptimeMs?: unknown }>(`${found.url}/health`), HEALTH_PROBE_TIMEOUT_MS, "the daemon")
-    daemon = { reachable: true, ...(typeof h.uptimeMs === "number" ? { uptimeMs: h.uptimeMs } : {}) }
+    const h = await withTimeout(httpGetJson<{ uptimeMs?: unknown; pid?: unknown }>(`${found.url}/health`), HEALTH_PROBE_TIMEOUT_MS, "the daemon")
+    daemon = { reachable: true, ...(typeof h.uptimeMs === "number" ? { uptimeMs: h.uptimeMs } : {}), ...(typeof h.pid === "number" ? { pid: h.pid } : {}) }
   } catch (err) {
     daemon = { reachable: false, error: errText(err) }
   }

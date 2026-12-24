@@ -69,10 +69,10 @@ const HEALTHY: HostLoadReport = {
   topByMemory: [],
   warnings: [],
   sessions: [],
-  processes: [],
+  processes: [{ ...orphan(77), memoryBytes: GB, owner: { kind: "daemon" } }],
 }
 
-const UP = { reachable: true, uptimeMs: 3 * 86_400_000 }
+const UP = { reachable: true, uptimeMs: 3 * 86_400_000, pid: 77 }
 const input = (over: Partial<HostHealthInput> = {}): HostHealthInput => ({
   report: HEALTHY,
   daemon: UP,
@@ -95,6 +95,7 @@ describe("computeHostHealth", () => {
       "swap",
       "memory-pressure",
       "daemon",
+      "daemon-memory",
       "sessions",
       "busy",
       "orphans",
@@ -348,6 +349,7 @@ describe("renderHostHealth", () => {
         "swap          OK      10.0% used      >=50%   -",
         "mem pressure  OK      ok              -       -",
         "daemon        OK      up 3d           <60s    -",
+        "daemon mem    SKIP    n/a             -       -",
         "sessions      OK      5 live          >=30    >=60",
         "busy          OK      2 busy          >=8     >=16",
         "orphans       WARN    11              >=10    >=30",
@@ -500,5 +502,36 @@ describe("runHost health", () => {
     expect(out).toContain("--warn-load <x>")
     expect(out).toContain(`>=${D.warnLoadPerCore}x/core`)
     expect(out).toContain("0 = OK, 1 = WARN, 2 = CRIT")
+  })
+})
+
+describe("daemon memory check", () => {
+  const daemon = (gb: number): HostProcess => ({ ...orphan(77), memoryBytes: gb * GB, owner: { kind: "daemon" } })
+
+  it("warns from 3 GB, never CRIT, and names the process", () => {
+    const under = computeHostHealth(withReport({ processes: [daemon(2.9)] }))
+    expect(check(under, "daemon-memory").status).toBe("OK")
+    expect(under.verdict).toBe("OK")
+    const over = computeHostHealth(withReport({ processes: [daemon(3)] }))
+    expect(over.verdict).toBe("WARN")
+    expect(over.reasons.join()).toContain("pid 77")
+    expect(computeHostHealth(withReport({ processes: [daemon(40)] })).verdict).toBe("WARN")
+  })
+
+  it("matches the pid the daemon reports, not a bigger child nor a local sample's own process", () => {
+    const child: HostProcess = { ...orphan(78), memoryBytes: 9 * GB, owner: { kind: "daemon" } }
+    const h = computeHostHealth(withReport({ processes: [child, daemon(1)] }))
+    expect(check(h, "daemon-memory")).toMatchObject({ status: "OK", value: 1 })
+    for (const probe of [undefined, { reachable: false }, { reachable: true }]) {
+      const { daemon: _up, ...rest } = withReport({ processes: [child] })
+      expect(check(computeHostHealth({ ...rest, ...(probe ? { daemon: probe } : {}) }), "daemon-memory").status).toBe("SKIP")
+    }
+  })
+
+  it("skips when the daemon is not in the sample, and follows --warn-daemon-mem", () => {
+    expect(check(computeHostHealth(withReport({ processes: [] })), "daemon-memory").status).toBe("SKIP")
+    const r = resolveThresholds({ "warn-daemon-mem": "5" })
+    if ("error" in r) throw new Error(r.error)
+    expect(check(computeHostHealth(withReport({ processes: [daemon(4)] }), r.thresholds), "daemon-memory").status).toBe("OK")
   })
 })

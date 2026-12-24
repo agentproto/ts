@@ -1138,3 +1138,23 @@ describe("injection coverage", () => {
     expect(src).toMatch(/env: (await )?withSessionCommandGuardEnv\(|return withSessionCommandGuardEnv\(/)
   })
 })
+
+describe("heavy packages", () => {
+  const BUSY = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_LOAD: "100,10", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "0" }
+  const types = (pkg: string, env: Record<string, string> = {}) => run("pnpm", [`--filter=${pkg}`, "check-types"], { ...BUSY, ...env })
+
+  it("a filtered type check of @agentproto/runtime is held on a saturated host, others pass", () => {
+    expect(types("@agentproto/runtime")).toMatchObject({ status: 75, ran: false })
+    expect(types("@agentproto/cli")).toMatchObject({ status: 0, ran: true })
+  })
+
+  it("reads the list from the env, then the heavy-packages file; none clears it", () => {
+    expect(types("@acme/a", { AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES: "@acme/b, @acme/a" }).ran).toBe(false)
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "heavy-packages"), "@acme/a\n")
+    expect(types("@acme/a").ran).toBe(false)
+    expect(types("@agentproto/runtime").ran).toBe(true)
+    writeFileSync(join(home, "command-guard", "heavy-packages"), "none\n")
+    expect(types("@agentproto/runtime").ran).toBe(true)
+  })
+})

@@ -83,6 +83,10 @@
  *   - broad commands: `AGENTPROTO_COMMAND_GUARD_BROAD` / `broad` /
  *     {@link COMMAND_GUARD_DEFAULT_BROAD} (`deny` refuses at once, `queue`
  *     treats them like any other heavy command)
+ *   - heavy packages: `AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES` / `heavy-packages` /
+ *     {@link COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES} (names separated by commas or
+ *     spaces; `none` for no package): their type checks take a slot even when
+ *     scoped by a `--filter`
  *
  * Limits (by design): an absolute path, `corepack`, an alias, or a tool that a
  * package script resolves from `node_modules/.bin` is not seen by the shim;
@@ -99,6 +103,7 @@ import { commandGuardClassifier } from "./command-guard/classify.js"
 import {
   COMMAND_GUARD_ADMITTED_ENV,
   COMMAND_GUARD_BROAD_ENV,
+  COMMAND_GUARD_HEAVY_PACKAGES_ENV,
   COMMAND_GUARD_CALLER_ENV,
   COMMAND_GUARD_HOME_ENV,
   COMMAND_GUARD_MAX_WAIT_ENV,
@@ -147,6 +152,8 @@ export const COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC = 20
 export type CommandGuardBroadPolicy = "deny" | "queue"
 /** Workspace-wide builds and suites run on CI: refused at once by default. */
 export const COMMAND_GUARD_DEFAULT_BROAD: CommandGuardBroadPolicy = "deny"
+/** Packages whose type check alone weighs as much as a build. */
+export const COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES: readonly string[] = ["@agentproto/runtime"]
 /** Poll interval in ms while waiting (tests, tuning). */
 export const COMMAND_GUARD_POLL_MS_ENV = "AGENTPROTO_COMMAND_GUARD_POLL_MS"
 /** Journal size (bytes) past which the shim rotates to `<file>.1`. */
@@ -202,6 +209,8 @@ const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
 const POLL_MS_ENV = ${JSON.stringify(COMMAND_GUARD_POLL_MS_ENV)}
 const BROAD_ENV = ${JSON.stringify(COMMAND_GUARD_BROAD_ENV)}
 const DEFAULT_BROAD = ${JSON.stringify(COMMAND_GUARD_DEFAULT_BROAD)}
+const HEAVY_PACKAGES_ENV = ${JSON.stringify(COMMAND_GUARD_HEAVY_PACKAGES_ENV)}
+const DEFAULT_HEAVY_PACKAGES = ${JSON.stringify(COMMAND_GUARD_DEFAULT_HEAVY_PACKAGES)}
 const MAX_BYTES_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_BYTES_ENV)}
 const DEFAULT_MAX_BYTES = ${COMMAND_GUARD_DEFAULT_MAX_BYTES}
 const LOAD_PER_CORE = ${COMMAND_GUARD_LOAD_PER_CORE}
@@ -404,6 +413,14 @@ function intSetting(envName, file, def, min) {
   return def
 }
 
+function heavyPackages() {
+  for (const raw of [process.env[HEAVY_PACKAGES_ENV], readSetting("heavy-packages")]) {
+    const names = String(raw == null ? "" : raw).split(/[\s,]+/).filter(Boolean)
+    if (names.length > 0) return names[0] === "none" ? [] : names
+  }
+  return DEFAULT_HEAVY_PACKAGES
+}
+
 function broadPolicy() {
   for (const raw of [process.env[BROAD_ENV], readSetting("broad")]) {
     const v = String(raw == null ? "" : raw).trim().toLowerCase()
@@ -572,6 +589,7 @@ async function admitAndRun() {
     const queuedAt = elapsedMs()
     c = classifier.classify(NAME, args, process.cwd(), {
       watchDefault: Boolean(process.stdout.isTTY && process.stdin.isTTY) && !process.env.CI,
+      heavyPackages: heavyPackages(),
     })
     if (c.kind === "targeted") {
       // Never held: no memory probe, no ps, two appended lines.
