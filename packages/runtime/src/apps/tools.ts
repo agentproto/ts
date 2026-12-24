@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor, exposedImportRefusalFor } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -68,7 +68,7 @@ import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
-import type { AppReadGrantResolver } from "./read-grants.js"
+import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "../git/identity.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
@@ -812,7 +812,7 @@ async function dispatchAllowlistedAppTool(
   installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const denied = gatewayToolRefusal(input.tool, { denyTools: deps.toolLists?.denyTools })
-  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`)
+  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`) ?? exposedImportRefusalFor(deps.caller, installed, input.tool)
   if (refused) return errorResult(refused)
 
   let args: Record<string, unknown>
@@ -926,12 +926,12 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
-    const result = await deps.dispatchTool(input.tool, dispatchArgs)
+    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap
@@ -1110,7 +1110,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -1552,7 +1552,7 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
-  denyTools?: ReadonlySet<string> // the mount's denied names, the session's record included
+  denyTools?: ReadonlySet<string>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4118,7 +4118,7 @@ export function registerAppTools(
         approvalTimeoutMs: opts.approvalTimeoutMs,
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
-        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(opts.callerDenyGrants ? { denyGrants: opts.callerDenyGrants } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
       }),
