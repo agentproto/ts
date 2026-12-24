@@ -446,7 +446,8 @@ export function createRoutineRegistrar(opts: {
           declared.set(entry.name, entry.owner); see(entry.name, entry.owner)
           const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry }
           item.fingerprint = agentFingerprintOf(item)
-          parsed.push(item)        }
+          parsed.push(item)
+        }
       } catch (err) {
         agentsUnreadable = true
         errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
