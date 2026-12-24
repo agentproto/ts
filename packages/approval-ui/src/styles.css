@@ -117,6 +117,10 @@
 .apui-error { color: var(--apui-no); font-weight: var(--weight-medium, 500); }
 .apui-note { margin: var(--space-1, 4px) 0 0; color: var(--apui-warn); font-size: var(--text-sm, 12px); }
 
+.apui-reason { display: flex; flex-direction: column; gap: var(--space-1, 4px); }
+.apui-input { font: inherit; min-height: 44px; width: 100%; box-sizing: border-box; padding: 0 var(--space-2, 8px); color: var(--apui-fg); background: var(--apui-bg); border: 1px solid var(--apui-border); border-radius: var(--apui-radius); }
+.apui-reason p { margin: 0; font-size: var(--text-sm, 12px); }
+
 .apui-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
 .apui-actions[hidden] { display: none; }
 .apui-button {

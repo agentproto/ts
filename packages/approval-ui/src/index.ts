@@ -14,5 +14,7 @@ export type {
   ApprovalItem,
   ApprovalRequester,
   ApprovalSourceView,
+  DecideOptions,
   DecideResult,
 } from "./types.js"
+export { DENY_REASON_MAX } from "./types.js"

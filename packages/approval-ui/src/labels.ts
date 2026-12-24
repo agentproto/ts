@@ -94,6 +94,8 @@ export const DEFAULT_LABELS = {
   "decision.elsewhere": "This request was already decided elsewhere.",
   "decision.retry": "Could not send your answer. Try again.",
   "decision.group": "Your answer",
+  "decision.reasonLabel": "Reason for denying (optional)",
+  "decision.reasonHint": "Sent only if you deny. Leave empty to deny without a reason.",
 
   // Preview.
   "preview.empty": "No details were given.",

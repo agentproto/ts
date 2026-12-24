@@ -15,7 +15,7 @@ import { cleanText } from "./text.js"
 import type { ApprovalFilter, ApprovalItem } from "./types.js"
 
 export interface ApprovalListProps
-  extends Pick<ApprovalRequestProps, "labels" | "locale" | "onDecide" | "onRefresh" | "onOpen" | "extraActions"> {
+  extends Pick<ApprovalRequestProps, "labels" | "locale" | "onDecide" | "denyReason" | "onRefresh" | "onOpen" | "extraActions"> {
   approvals: readonly ApprovalItem[]
   filter?: ApprovalFilter
   defaultFilter?: ApprovalFilter
