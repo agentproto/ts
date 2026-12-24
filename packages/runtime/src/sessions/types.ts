@@ -520,30 +520,7 @@ export interface PendingPermission {
   question?: AgentPromptQuestion
   /** AIP-45 `planApproval` payload from the `agent-prompt` event, unchanged. */
   planApproval?: unknown
-  /** Set on a permission the DAEMON raised itself (`requestToolPermission`,
-   *  e.g. the per-call gate on an imported MCP tool) rather than one an agent
-   *  driver parked. It has no driver RPC behind it: resolving it resumes the
-   *  daemon-side caller. Absent on every ACP-originated request. */
-  origin?: "daemon-gate"
 }
-
-/** Input to `SessionsRegistry.requestToolPermission`. */
-export interface ToolPermissionRequest {
-  /** Session the gated call is made on behalf of, when known. Absent for a
-   *  call with no session context (the permission is then attributed to the
-   *  pseudo-session `"daemon"`). */
-  sessionId?: string
-  toolName: string
-  text: string
-  rawInput?: unknown
-  /** Fail closed after this long with no human answer. Default 10 minutes. */
-  timeoutMs?: number
-}
-
-export type ToolPermissionOutcome =
-  | { decision: "approve"; optionId: string; feedback?: string }
-  | { decision: "deny"; optionId: string; feedback?: string }
-  | { decision: "cancelled"; reason: "timeout" | "session-ended" | "shutdown" }
 
 /** How a caller resolves a pending permission — an explicit `optionId` wins
  *  over the `decision`→option mapping (approve → an allow-flavored option,

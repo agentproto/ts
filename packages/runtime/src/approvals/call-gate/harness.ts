@@ -2,8 +2,8 @@
  * The harness's own permission prompt (an `agent-prompt` event of a session). The daemon can answer it only when the
  * session HOLDS its permission requests (`permissionHold`): otherwise the ACP client answers by itself before the daemon
  * looks, so a rule cannot apply and the daemon says so instead of pretending. On a held prompt a rule `allow` approves it,
- * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the wait it already has (the full card and the
- * translation into each harness are not enforced yet) and remembers who the rule named, so a delegate cannot answer for the owner.
+ * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the prompt held and opens the request that goes
+ * with it (`harness-requests/`), and remembers who the rule named, so a delegate cannot answer for the owner. The translation into each harness is not enforced yet.
  * A tool the daemon serves itself (`mcp__agentproto__*`) is treated like any other here: a rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it, and the daemon's own site then decides for its own target. An error never approves: the prompt stays held.
  */
 
@@ -14,6 +14,7 @@ import { forgetRuledPermission, markRuledPermission } from "./ruled-permissions.
 import type { CallGate } from "./gate.js"
 import type { GateDecision } from "./types.js"
 import { awaitHookGate } from "./hook-gate.js"
+import { installedHarnessRequests } from "../harness-requests/installed.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -24,6 +25,8 @@ export interface HarnessPrompt {
   command: string | undefined
   /** The exact input of the call. Only its digest is kept: it binds an exception to this content, whatever the tool. */
   rawInput: unknown
+  /** The options the harness offered with the prompt. */
+  options?: ReadonlyArray<{ optionId: string; kind?: string }>
   /** The session holds its permission requests: only then can the daemon answer before the harness does. */
   held: boolean
   /** The `deny` rule of hooks.json that matched this prompt, if one did. */
@@ -36,7 +39,7 @@ export interface HarnessIo {
   /** The prompt is parked, waiting for an answer. */
   parked: () => boolean
   park: () => void
-  answer: (decision: "approve" | "deny", feedback?: string) => void | Promise<unknown>
+  answer: (decision: "approve" | "deny", feedback?: string, optionId?: string) => void | Promise<unknown>
   say: (line: string) => void
 }
 
@@ -104,6 +107,16 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         markRuledPermission(p.toolCallId!, d.open.facts.responders !== undefined
           ? { state: "ruled", responders: d.open.facts.responders, target, ...(d.open.facts.policyRuleId !== undefined ? { rule: d.open.facts.policyRuleId } : {}) }
           : { state: "unknown" })
+        // The request of the same prompt: two doors to one answer (`harness-requests/requests.ts`).
+        installedHarnessRequests()?.open({
+          sessionId: p.sessionId, permissionId: p.toolCallId!, harness: p.harness ?? "unknown", toolName: p.toolName!, payload,
+          ...(input !== undefined ? { input } : {}), open: d.open, options: p.options ?? [], parked: io.parked, say: io.say, again: () => gateHarnessPrompt(gate, p, io),
+          transmit: async a => {
+            const r = await io.answer(a.decision, undefined, a.optionId)
+            const res = r as { ok?: boolean; error?: string } | undefined
+            return res?.ok === false ? { ok: false, error: res.error ?? "not_delivered" } : { ok: true }
+          },
+        })
       } else {
         forgetRuledPermission(p.toolCallId!)
       }

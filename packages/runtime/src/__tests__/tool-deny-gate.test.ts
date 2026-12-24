@@ -177,8 +177,7 @@ describe("the imported-call guard refuses a denied <server>/<name>", () => {
     const proxy = new McpProxyRegistry()
     const registry = {
       get: (id: string) => descriptors[id],
-      requestToolPermission: vi.fn(),
-    }
+      }
     proxy.setCallGuard(createImportedCallGuard({ registry: registry as never, workspace }))
     const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({

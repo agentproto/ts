@@ -3,12 +3,10 @@
  * `.agentproto/hooks.json` rule (`{"match":{"tool":"send_message"},"action":"hold"}`).
  *
  * Two layers under test:
- *   - `registry.requestToolPermission` - a daemon-originated permission that
- *     lives in the SAME pending-permissions inbox as an ACP
- *     `session/request_permission` (permissions_list / permissions_respond,
- *     `session:permission-request` on the bus), but has no driver RPC behind
- *     it: resolving it resumes the daemon-side caller. The registry keeps the
- *     seam; the imported-call guard no longer opens one.
+ *   - a held harness permission - the pending-permissions inbox an ACP
+ *     `session/request_permission` lands in (permissions_list / permissions_respond,
+ *     `session:permission-request` on the bus), now the only way a permission
+ *     is parked; the imported-call guard never opens one.
  *   - `createImportedCallGuard` + `McpProxyRegistry.setCallGuard` - the seam
  *     every imported-MCP call goes through (mcp_imported_call, the
  *     /mcp/imported/<id> passthrough, transmit_message, app_tool_call).
@@ -32,6 +30,7 @@ import { join } from "node:path"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { parkHeld } from "./helpers/held-permission.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
@@ -59,7 +58,7 @@ async function waitForPending(registry: SessionsRegistry, n = 1): Promise<void> 
   throw new Error("no pending permission appeared")
 }
 
-describe("registry.requestToolPermission", () => {
+describe("a held harness permission (the shared pending inbox)", () => {
   let tmp: string
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "tool-perm-"))
@@ -68,112 +67,63 @@ describe("registry.requestToolPermission", () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  it("parks a daemon-originated permission in the shared inbox and announces it on the bus", async () => {
+  it("parks in the inbox and announces itself on the bus; an answer resolves the held prompt", async () => {
     const bus = createSessionEventBus()
     const events: SessionEvent[] = []
     bus.onAny(e => events.push(e))
     const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s"), sessionEvents: bus })
 
-    const outcome = registry.requestToolPermission({
-      toolName: "send_message",
-      text: 'Allow "send_message" on agentpush?',
-      rawInput: { to: "x", text: "hi" },
-    })
-    await waitForPending(registry)
-
-    const [pending] = registry.listPendingPermissions()
+    const { pending, outcome } = await parkHeld(registry, { cwd: tmp, toolName: "send_message", text: 'Allow "send_message" on agentpush?', rawInput: { to: "x", text: "hi" } })
     expect(pending).toMatchObject({ toolName: "send_message", rawInput: { to: "x", text: "hi" } })
-    expect(pending!.options.map(o => o.kind)).toEqual(["allow_once", "reject_once"])
-    expect(events.find(e => e.type === "session:permission-request")).toMatchObject({
-      permissionId: pending!.id,
-      toolName: "send_message",
-    })
+    expect(pending.options.map(o => o.kind)).toEqual(["allow_once", "reject_once"])
+    expect(events.find(e => e.type === "session:permission-request")).toMatchObject({ permissionId: pending.id, toolName: "send_message" })
 
-    const res = await registry.respondPermission(pending!.id, { decision: "approve" })
+    const res = await registry.respondPermission(pending.id, { decision: "approve" })
     expect(res).toMatchObject({ ok: true, decision: "approve", optionId: "allow_once" })
     await expect(outcome).resolves.toMatchObject({ decision: "approve" })
     expect(registry.listPendingPermissions()).toHaveLength(0)
-    expect(events.find(e => e.type === "session:permission-resolved")).toMatchObject({
-      permissionId: pending!.id,
-      decision: "approve",
-    })
+    expect(events.find(e => e.type === "session:permission-resolved")).toMatchObject({ permissionId: pending.id, decision: "approve" })
     registry.shutdown()
   })
 
   it("resolves as deny on reject_once", async () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s") })
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?" })
-    await waitForPending(registry)
-    const [pending] = registry.listPendingPermissions()
-    await registry.respondPermission(pending!.id, { decision: "deny" })
+    const { pending, outcome } = await parkHeld(registry, { cwd: tmp, toolName: "send_message" })
+    await registry.respondPermission(pending.id, { decision: "deny" })
     await expect(outcome).resolves.toMatchObject({ decision: "deny" })
     registry.shutdown()
   })
 
-  it("never turns allow-always into a standing grant: scope:always still resolves allow_once", async () => {
+  it("never turns allow-always into a standing grant: scope:always still resolves allow_once when only that is offered", async () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s") })
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?" })
-    await waitForPending(registry)
-    const [pending] = registry.listPendingPermissions()
-    const res = await registry.respondPermission(pending!.id, { decision: "approve", scope: "always" })
+    const { pending, outcome } = await parkHeld(registry, { cwd: tmp, toolName: "send_message" })
+    const res = await registry.respondPermission(pending.id, { decision: "approve", scope: "always" })
     expect(res).toMatchObject({ ok: true, optionId: "allow_once" })
     await outcome
     registry.shutdown()
   })
 
-  it("fails closed on timeout and clears the inbox entry", async () => {
-    const bus = createSessionEventBus()
-    const events: SessionEvent[] = []
-    bus.onAny(e => events.push(e))
-    const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s"), sessionEvents: bus })
-    const outcome = await registry.requestToolPermission({ toolName: "send_message", text: "?", timeoutMs: 30 })
-    expect(outcome).toMatchObject({ decision: "cancelled", reason: "timeout" })
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-    expect(events.find(e => e.type === "session:permission-resolved")).toMatchObject({ decision: "cancelled" })
-    registry.shutdown()
-  })
-
-  it("persists the cleared awaitingPermission flag when a gate times out", async () => {
+  it("clears and persists the awaitingPermission flag once answered", async () => {
     const persistPath = join(tmp, "sessions.json")
     const registry = createSessionsRegistry({ persistPath, transcriptDir: join(tmp, "s") })
-    const fake: AgentSessionLike = {
-      sessionId: "acp-t",
-      pid: 1,
-      async *send() {
-        yield { kind: "turn-end", reason: "completed" }
-      },
-      async cancel() {},
-      async close() {},
-    }
-    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: tmp, agentSession: fake, adapterSlug: "claude-code" })
-    const outcome = await registry.requestToolPermission({ sessionId: desc.id, toolName: "send_message", text: "?", timeoutMs: 1800 })
-    expect(outcome).toMatchObject({ decision: "cancelled", reason: "timeout" })
-    expect(registry.get(desc.id)?.awaitingPermission).toBeFalsy()
-
+    const { pending, outcome, sessionId } = await parkHeld(registry, { cwd: tmp, toolName: "send_message" })
+    expect(registry.get(sessionId)?.awaitingPermission).toBe(true)
+    await registry.respondPermission(pending.id, { decision: "deny" })
+    await outcome
+    expect(registry.get(sessionId)?.awaitingPermission).toBeFalsy()
     await new Promise(r => setTimeout(r, 1900))
     const onDisk = JSON.parse(readFileSync(persistPath, "utf8")) as { sessions: Array<{ id: string; awaitingPermission?: boolean }> }
-    expect(onDisk.sessions.find(s => s.id === desc.id)?.awaitingPermission).toBeFalsy()
+    expect(onDisk.sessions.find(s => s.id === sessionId)?.awaitingPermission).toBeFalsy()
     registry.shutdown()
   })
 
   it("cancels (fails closed) when its owning session dies, and flags the session while parked", async () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s") })
-    const fake: AgentSessionLike = {
-      sessionId: "acp-x",
-      pid: 1,
-      async *send() {
-        yield { kind: "turn-end", reason: "completed" }
-      },
-      async cancel() {},
-      async close() {},
-    }
-    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: tmp, agentSession: fake, adapterSlug: "claude-code" })
-    const outcome = registry.requestToolPermission({ sessionId: desc.id, toolName: "send_message", text: "?" })
-    await waitForPending(registry)
-    expect(registry.get(desc.id)?.awaitingPermission).toBe(true)
-    expect(registry.listPendingPermissions({ sessionId: desc.id })).toHaveLength(1)
+    const { outcome, sessionId } = await parkHeld(registry, { cwd: tmp, toolName: "send_message" })
+    expect(registry.get(sessionId)?.awaitingPermission).toBe(true)
+    expect(registry.listPendingPermissions({ sessionId })).toHaveLength(1)
 
-    registry.kill(desc.id)
+    registry.kill(sessionId)
     await expect(outcome).resolves.toMatchObject({ decision: "cancelled" })
     expect(registry.listPendingPermissions()).toHaveLength(0)
     registry.shutdown()

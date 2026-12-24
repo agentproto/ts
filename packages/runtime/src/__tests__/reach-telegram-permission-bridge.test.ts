@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { parkHeld } from "./helpers/held-permission.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
@@ -92,7 +93,7 @@ describe("createPermissionTelegramBridge", () => {
   it("sends a plain-text message with Allow/Reject buttons for a parked send_message", async () => {
     const bridge = makeBridge()
     bridge.start()
-    void registry.requestToolPermission({
+    void parkHeld(registry, { cwd: tmp,
       toolName: "send_message",
       text: 'Allow "send_message" on agentpush?',
       rawInput: { alias: "agentpush", toolName: "send_message", args: { to: "marie", text: "Bonjour Marie" } },
@@ -116,7 +117,7 @@ describe("createPermissionTelegramBridge", () => {
     const bridge = makeBridge()
     bridge.start()
     const text = `${"Bonjour ".repeat(187)}Fin.`
-    void registry.requestToolPermission({
+    void parkHeld(registry, { cwd: tmp,
       toolName: "send_message",
       text: "?",
       rawInput: { alias: "agentpush", toolName: "send_message", args: { to: "marie", text } },
@@ -132,11 +133,11 @@ describe("createPermissionTelegramBridge", () => {
   it("truncates a 6000-character message under 4096 characters, closing line included", async () => {
     const bridge = makeBridge()
     bridge.start()
-    const outcome = registry.requestToolPermission({
+    const outcome = (await parkHeld(registry, { cwd: tmp,
       toolName: "send_message",
       text: "?",
       rawInput: { alias: "agentpush", toolName: "send_message", args: { to: "marie", text: "x".repeat(6000) } },
-    })
+    })).outcome
     await until(() => tg.calls.length > 0)
     const sent = String(tg.calls[0]!.body.text)
     expect(sent).toContain("(truncated)")
@@ -155,7 +156,7 @@ describe("createPermissionTelegramBridge", () => {
   it("does not message for tools outside the configured list", async () => {
     const bridge = makeBridge()
     bridge.start()
-    void registry.requestToolPermission({ toolName: "upload_media", text: "?" })
+    void parkHeld(registry, { cwd: tmp, toolName: "upload_media", text: "?" })
     await new Promise(r => setTimeout(r, 40))
     expect(tg.calls).toHaveLength(0)
     bridge.stop()
@@ -164,7 +165,7 @@ describe("createPermissionTelegramBridge", () => {
   it("routes an Allow tap from the allowed user to approve, then closes the buttons", async () => {
     const bridge = makeBridge()
     bridge.start()
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    const outcome = (await parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })).outcome
     await until(() => tg.calls.length > 0)
     const allow = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> })
       .inline_keyboard.flat()[0]!
@@ -182,7 +183,7 @@ describe("createPermissionTelegramBridge", () => {
   it("routes a Reject tap to deny", async () => {
     const bridge = makeBridge()
     bridge.start()
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    const outcome = (await parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })).outcome
     await until(() => tg.calls.length > 0)
     const reject = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> })
       .inline_keyboard.flat()[1]!
@@ -194,7 +195,7 @@ describe("createPermissionTelegramBridge", () => {
   it("refuses a tap from a user outside allowedUserIds and leaves the permission pending", async () => {
     const bridge = makeBridge()
     bridge.start()
-    void registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    void parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })
     await until(() => tg.calls.length > 0)
     const allow = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> })
       .inline_keyboard.flat()[0]!
@@ -208,7 +209,7 @@ describe("createPermissionTelegramBridge", () => {
   it("refuses a tap that comes from another chat", async () => {
     const bridge = makeBridge()
     bridge.start()
-    void registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    void parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })
     await until(() => tg.calls.length > 0)
     const allow = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> })
       .inline_keyboard.flat()[0]!
@@ -220,7 +221,7 @@ describe("createPermissionTelegramBridge", () => {
   it("survives a double tap and an unknown token without throwing", async () => {
     const bridge = makeBridge()
     bridge.start()
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    const outcome = (await parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })).outcome
     await until(() => tg.calls.length > 0)
     const allow = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> })
       .inline_keyboard.flat()[0]!
@@ -240,7 +241,7 @@ describe("createPermissionTelegramBridge", () => {
   it("strips the buttons when the permission is resolved elsewhere (CLI / permissions_respond)", async () => {
     const bridge = makeBridge()
     bridge.start()
-    void registry.requestToolPermission({ toolName: "send_message", text: "?" })
+    void parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })
     await until(() => tg.calls.length > 0)
     const [pending] = registry.listPendingPermissions()
     await registry.respondPermission(pending!.id, { decision: "deny" })
@@ -249,11 +250,14 @@ describe("createPermissionTelegramBridge", () => {
     bridge.stop()
   })
 
-  it("does not throw and keeps the permission pending when Telegram is unreachable", async () => {
+  it("does not throw and keeps the permission pending and answerable when Telegram is unreachable", async () => {
     const bridge = makeBridge({ fetchImpl: (async () => { throw new Error("network down") }) as typeof fetch })
     bridge.start()
-    const outcome = registry.requestToolPermission({ toolName: "send_message", text: "?", timeoutMs: 60 })
-    await expect(outcome).resolves.toMatchObject({ decision: "cancelled", reason: "timeout" })
+    const held = await parkHeld(registry, { cwd: tmp, toolName: "send_message", text: "?" })
+    expect(registry.listPendingPermissions()).toHaveLength(1)
+    // The ask stays answerable from the CLI: nothing about a broken Telegram closes it.
+    await registry.respondPermission(held.pending.id, { decision: "approve" })
+    await expect(held.outcome).resolves.toMatchObject({ decision: "approve" })
     bridge.stop()
   })
 

@@ -22,13 +22,50 @@ export type RuledPermission =
 const MAX = 1000
 const ruled = new Map<string, RuledPermission>()
 
+/** Who waits for a prompt to stop being `checking`. */
+const settling = new Map<string, Array<() => void>>()
+const settle = (permissionId: string): void => {
+  const waiting = settling.get(permissionId)
+  if (!waiting) return
+  settling.delete(permissionId)
+  for (const resume of waiting) resume()
+}
+
 export function markRuledPermission(permissionId: string, info: RuledPermission): void {
   if (!ruled.has(permissionId) && ruled.size >= MAX) ruled.delete(ruled.keys().next().value as string)
   ruled.set(permissionId, info)
+  if (info.state !== "checking") settle(permissionId)
 }
 
 export const ruledPermissionOf = (permissionId: string): RuledPermission | undefined => ruled.get(permissionId)
-export const forgetRuledPermission = (permissionId: string): void => void ruled.delete(permissionId)
+export function forgetRuledPermission(permissionId: string): void {
+  ruled.delete(permissionId)
+  settle(permissionId)
+}
+
+/**
+ * Resolves once the rules have been read for this prompt: at once when they are not being read. A site that announces the
+ * prompt waits here, so what it announces agrees with what the rules said. `maxMs` is only a net for a reading that never
+ * ends: the prompt is then announced as it always was, never left unseen.
+ */
+export function whenRulesRead(permissionId: string, maxMs = 120_000): Promise<void> {
+  if (ruled.get(permissionId)?.state !== "checking") return Promise.resolve()
+  return new Promise<void>(resolve => {
+    const done = (): void => { clearTimeout(timer); resolve() }
+    // The net firing leaves only this wait: others on the same prompt are woken by the reading, as before.
+    const timer = setTimeout(() => {
+      const rest = (settling.get(permissionId) ?? []).filter(w => w !== done)
+      if (rest.length > 0) settling.set(permissionId, rest)
+      else settling.delete(permissionId)
+      done()
+    }, maxMs)
+    timer.unref?.()
+    settling.set(permissionId, [...(settling.get(permissionId) ?? []), done])
+  })
+}
+
+/** How many sites still wait for this prompt's rules to be read. */
+export const rulesWaitersOf = (permissionId: string): number => settling.get(permissionId)?.length ?? 0
 
 export interface DelegateContext {
   /** The answering session's attested operator. */

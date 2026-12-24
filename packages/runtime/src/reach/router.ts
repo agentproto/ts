@@ -49,6 +49,8 @@
 import { isAcknowledged, type ReachAdapter, type ReachCloseOutcome, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
+import { whenRulesRead } from "../approvals/call-gate/ruled-permissions.js"
+import { installedHarnessRequests } from "../approvals/harness-requests/installed.js"
 import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalRecord, type ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
@@ -553,8 +555,20 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   async function routePermission(permissionId: string): Promise<void> {
     const parked = opts.permissions
     if (!parked || routedPermissions.has(permissionId)) return
+    const first = parked.listPendingPermissions().find(p => p.id === permissionId)
+    if (!first || !first.toolName || !parked.tools.includes(first.toolName)) return
+    // The event leaves before the rules are read. A prompt a rule asks about has its own request, which announces itself: wait for the reading
+    // (the prompt is marked `checking` from the start), then announce the prompt only if no request exists for it.
+    // A prompt that waits behind an identical one is not announced meanwhile: when its turn comes it either has its own request (which
+    // announces itself) or none, and then it is announced as it always was. Never zero, never two.
+    for (;;) {
+      await whenRulesRead(permissionId)
+      const requests = installedHarnessRequests()
+      if (requests === undefined || !requests.waiting(permissionId)) break
+      await requests.whenQueueLeft(permissionId)
+    }
     const pending = parked.listPendingPermissions().find(p => p.id === permissionId)
-    if (!pending || !pending.toolName || !parked.tools.includes(pending.toolName)) return
+    if (!pending || installedHarnessRequests()?.has(permissionId)) return
     const message = buildPermissionReachMessage(pending)
     if (!message) return
     routedPermissions.add(permissionId)

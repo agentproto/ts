@@ -206,6 +206,8 @@ export interface ApprovalRecord {
   voluntary?: true
   /** For a harness or workflow target: whether the answer reached it. Read by the state; written by the producer of that answer. */
   applied?: "transmitted" | "not_applied"
+  /** Why an approved answer did not reach the harness (`session_gone`, `expired`, `already_resolved`, `no_allow_option`, `restart`). */
+  appliedReason?: string
   /** How the answer reaches the conversation that asked. Read by the state. */
   resumption?: ApprovalResumption
   /** Created by the daemon when a call enters it; a caller cannot choose it. Read by the state. */

@@ -12,8 +12,29 @@ export type OptionEffect = "refuse" | "grant" | "grant-always"
 type Option = { optionId: string; kind?: string }
 type Input = { decision: "approve" | "deny"; optionId?: string; scope?: "once" | "always" }
 
-const refusing = (kind: string | undefined): boolean => typeof kind === "string" && (kind.startsWith("reject") || kind.startsWith("deny"))
+const refusing = (kind: string | undefined): boolean => typeof kind === "string" && readOption({ optionId: "", kind }) === "refuse"
 const granting = (kind: string | undefined): boolean => typeof kind === "string" && kind.startsWith("allow")
+
+/** What one offered option says. The only reader: `kind` first, the id only when there is no kind, and anything else is `unclear`. */
+export type OptionReading = "allow_once" | "allow_always" | "refuse" | "unclear"
+
+export function readOption(option: { optionId: string; kind?: string }): OptionReading {
+  const kind = option.kind ?? option.optionId
+  if (kind.startsWith("allow_always")) return "allow_always"
+  if (kind.startsWith("allow")) return "allow_once"
+  if (kind.startsWith("reject") || kind.startsWith("deny")) return "refuse"
+  return "unclear"
+}
+
+/** The option that says yes once, and only that one: an `unclear` option and an `always` one are never an agreement. */
+export function onlyAllowOnce(options: ReadonlyArray<Option>): Option | undefined {
+  return options.find(o => readOption(o) === "allow_once")
+}
+
+/** The option that says no, if one is offered. */
+export function refusalOption(options: ReadonlyArray<Option>): Option | undefined {
+  return options.find(o => o.kind === "reject_once") ?? options.find(o => readOption(o) === "refuse")
+}
 
 /** The effect of the option `selectPermissionOptionId` would pick. A choice no offered option matches is a grant for the checks (the answer then fails by itself). */
 export function optionEffect(options: ReadonlyArray<Option>, input: Input): OptionEffect {

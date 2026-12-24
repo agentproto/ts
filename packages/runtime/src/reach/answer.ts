@@ -26,6 +26,7 @@ import type { ReachAnswer } from "@agentproto/reach"
 import type { ApprovalDecideEvidence, ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalNotPendingError } from "../approvals/types.js"
 import type { PendingPermission } from "../sessions/types.js"
+import { readOption } from "../approvals/call-gate/option-effect.js"
 import { APPROVAL_ASK_OPTIONS, permissionDedupeKey } from "./message.js"
 
 export { permissionDedupeKey }
@@ -110,10 +111,9 @@ function evidenceOf(answer: ReachAnswer): ApprovalDecideEvidence {
 /** The decision a permission option stands for, from the option the ask
  *  offered. Anything unrecognized is `undefined` — fail closed. */
 function decisionOfOption(option: { optionId: string; kind?: string }): "approve" | "deny" | undefined {
-  const kind = option.kind ?? option.optionId
-  if (kind.startsWith("allow")) return "approve"
-  if (kind.startsWith("reject")) return "deny"
-  return undefined
+  const reading = readOption(option)
+  // An unclear option is never an agreement: the answer fails closed.
+  return reading === "allow_once" || reading === "allow_always" ? "approve" : reading === "refuse" ? "deny" : undefined
 }
 
 /**

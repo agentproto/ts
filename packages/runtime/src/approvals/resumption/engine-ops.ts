@@ -20,6 +20,8 @@ export function createResumptionOps(deps: {
   /** Undo `armWake` (its wake and its resume contract) when a retried in-process wait takes the request over. */
   disarmWake(id: string, sessionId: string): boolean
   recordResumption(id: string, next: ApprovalResumption): boolean
+  /** What became of an approved answer for a harness: it reached the harness, or it did not and why. Written once, on an approved record not yet used. */
+  recordApplied(id: string, applied: "transmitted" | "not_applied", reason?: string): boolean
   /** The late wake targets of a pending record (see `ApprovalLateWakeTarget`): add, re-point, remove. */
   addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
   moveLateWake(id: string, jobId: string, sessionId: string): boolean
@@ -75,6 +77,14 @@ export function createResumptionOps(deps: {
       const rest = existing.lateWake.filter(t => t.jobId !== jobId)
       const { lateWake: _dropped, ...without } = existing
       const record: ApprovalRecord = rest.length > 0 ? { ...existing, lateWake: rest } : without
+      approvals.set(id, record)
+      persist(record)
+      return true
+    },
+    recordApplied(id, applied, reason) {
+      const existing = liveGet(id)
+      if (!existing || existing.status !== "approved" || existing.applied !== undefined) return false
+      const record: ApprovalRecord = { ...existing, applied, ...(reason ? { appliedReason: reason.slice(0, 120) } : {}) }
       approvals.set(id, record)
       persist(record)
       return true

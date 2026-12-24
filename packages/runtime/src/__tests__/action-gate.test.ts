@@ -42,7 +42,7 @@ const fakeServer = () => {
 
 const guardFor = (gate: ActionGate) =>
   createImportedCallGuard({
-    registry: { get: () => undefined, requestToolPermission: vi.fn() } as never,
+    registry: { get: () => undefined } as never,
     workspace: tmpdir(),
     actionGate: gate,
   })
@@ -183,7 +183,7 @@ describe("the three sites share the decision", () => {
   it("imported: the cached readOnlyHint lets a read tool through in enforce", async () => {
     const { gate } = memoryGate("enforce")
     const guard = createImportedCallGuard({
-      registry: { get: () => undefined, requestToolPermission: vi.fn() } as never,
+      registry: { get: () => undefined } as never,
       workspace: tmpdir(),
       actionGate: gate,
       readOnlyHint: (_a, t) => (t === "list" ? true : undefined),

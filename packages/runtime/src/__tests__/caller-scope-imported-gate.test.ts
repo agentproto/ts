@@ -39,7 +39,6 @@ function proxyWith(
   const proxy = new McpProxyRegistry()
   const registry = {
     get: (id: string) => fx.sessions.get(id),
-    requestToolPermission: vi.fn(),
   }
   proxy.setCallGuard(
     createImportedCallGuard({

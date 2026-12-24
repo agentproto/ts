@@ -387,8 +387,8 @@ a card).
   session says so (`rules could not apply … does not hold its permission requests`);
   nothing is parked and nothing is called refused. On a held prompt a rule `allow`
   approves it, a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps
-  the wait it already has (the full card and the translation into each harness are not
-  enforced yet). An exception is bound to the exact input of the call by its digest, never
+  the prompt held and opens the request that goes with it (see below); the translation into
+  each harness is not enforced yet. An exception is bound to the exact input of the call by its digest, never
   stored in clear: the same tool with other content is refused again. An error while
   checking never approves: the prompt stays held and the error is written in the
   session. A tool the daemon serves itself (`mcp__agentproto__*`) is looked at here like any
@@ -396,6 +396,30 @@ a card).
   rule's responders) or refuses it, with a refusal id for an exception. The daemon's own site then decides for its own
   target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
   `/mcp` with no session are not gated yet.
+- **The request of a held prompt.** A held prompt a rule says `ask` about opens one request on the approvals engine
+  (target `harness:<harness>/<tool>`, control `harness`, the call's content frozen by its digest, secrets masked in the
+  preview). The prompt and the request are two doors to one answer: whichever is answered first wins, and the other
+  closes without effect (`answered_elsewhere`, or `delegated` when an orchestrator answered). An approved request is sent
+  to the harness as the plain "allow once" option only, never an "always" option and never an option whose meaning is unclear;
+  the approval is used up only once the harness really received it. Its state says what became of it: `transmitted`, or
+  `not_applied` with a reason (`session_gone`, `expired`, `already_resolved`, `no_allow_option`, `restart`), and a
+  `not_applied` approval can never be consumed. A refusal is sent as the reject option. When the session ends the request
+  is withdrawn (`session_gone`). A daemon that restarts closes what it left: the harness question no longer exists, so a
+  pending request is cancelled (`restart`) and an approval never sent is marked `not_applied`; nothing is answered later.
+  The request lives as long as any request does on this engine (the default lifetime); if it lapses anyway the prompt stays
+  held and answerable, as the harness's own wait has no limit. Only the request announces itself on the owner's channels: the
+  prompt's own card is sent only when no request exists for it (no rule, or a request that could not be opened). Two identical
+  prompts at once (same session, tool and input) each get their own request, one after the other: the second reads the rules
+  again once the first is closed, and one yes is never taken for both.
+  The yes of such a request answers its own prompt and no other call: a repeat of the call never finds it (not at the door, not
+  by reuse), so it opens a request of its own, even while the first yes is still being sent. A request still open is found, as
+  are voluntary requests and exceptions, which are unchanged.
+  A prompt that waits behind an identical one has no request yet and is not announced meanwhile. When its turn comes the rules are
+  read again: if its request opens, the request announces itself; if it cannot open, or no rule asks any more but the prompt stays
+  held, the prompt is announced as it always was. Never two cards for one question, never none; a prompt answered while it waits is
+  never announced.
+  No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny` or an `allow`, or when no rules block
+  exists: those behave as before. `permission:<id>` keeps answering the prompt.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
   harden a rule, never loosen one. One rule covers every case: while a `gate` command runs, the prompt is marked
   `checking` from the start to the end of the command, whatever the rules say, so a delegate answering through

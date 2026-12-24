@@ -12,6 +12,7 @@
  */
 
 import type { ApprovalsEngine, DelegatedAnswerInput } from "./engine.js"
+import { installedHarnessRequests } from "./harness-requests/installed.js"
 
 /** The calling context a tool is mounted with. */
 export interface AnswerCaller {
@@ -97,7 +98,7 @@ export async function noteDelegatedAnswer(
       ...(authority.kind === "delegate" ? { delegateSessionId: authority.sessionId } : {}),
       subject,
       outcome,
-      approvalIds: deps.linkedApprovalIds?.(subject) ?? [],
+      approvalIds: (deps.linkedApprovalIds ?? installedHarnessRequests()?.linkedApprovalIds)?.(subject) ?? [],
     })
     return {}
   } catch (err) {
