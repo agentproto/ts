@@ -252,11 +252,13 @@ export function createInboundWatcher(opts: {
       count: number
     },
   ): string =>
-    template
-      .replaceAll("{{source}}", vars.source)
-      .replaceAll("{{contact_ref}}", vars.contact_ref)
-      .replaceAll("{{messages_json}}", vars.messages_json)
-      .replaceAll("{{count}}", String(vars.count))
+    // One pass with a replacer function: an inserted value is printed as it
+    // is, never re-expanded by a later tag and never read as a `$&` pattern.
+    // An unknown tag is left as written.
+    template.replace(
+      /\{\{(source|contact_ref|messages_json|count)\}\}/g,
+      (_tag, key: keyof typeof vars) => String(vars[key]),
+    )
 
   // ── Agent spawn ───────────────────────────────────────────────────
 
