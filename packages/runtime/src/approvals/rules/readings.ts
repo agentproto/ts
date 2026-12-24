@@ -90,6 +90,36 @@ function tokenAt(str: string, k: number, token: string): number {
   return at
 }
 
+/** The index of the next sign after blanks (spaces, tabs) and line continuations, however many; a real newline is not crossed. */
+function afterBlanks(str: string, k: number): number {
+  for (;;) {
+    k = nextAt(str, k)
+    if (str[k] === " " || str[k] === "\t") k += 1
+    else return k
+  }
+}
+/** The index of the character before `k`, line continuations skipped backwards (a backslash before a newline, the backslash not itself escaped). */
+function prevAt(str: string, k: number): number {
+  let j = k - 1
+  while (j >= 1 && str[j] === "\n") {
+    let n = 0
+    while (j - 1 - n >= 0 && str[j - 1 - n] === "\\") n += 1
+    if (n % 2 === 1) j -= 2
+    else break
+  }
+  return j
+}
+/** Words that start a compound command, after the name of a `coproc` (`{`, `(`, `((` and `[[` are read by their signs). */
+const COMPOUND_WORDS: readonly string[] = ["if", "while", "until", "for", "select", "case"]
+/** Whether a compound command starts at the next sign after `k` (blanks and continuations skipped, no real newline crossed): then the word before it was the name of a `coproc`. */
+function compoundAt(str: string, k: number): boolean {
+  const at = afterBlanks(str, k)
+  if (str[at] === "(" || tokenAt(str, at, "[[") >= 0) return true
+  const brace = tokenAt(str, at, "{")
+  if (brace >= 0) return str[brace] === " " || str[brace] === "\t" || str[brace] === "\n"
+  return COMPOUND_WORDS.some(w => { const e = tokenAt(str, at, w); return e >= 0 && (e >= str.length || /[ \t\n;&|()<>]/.test(str[e]!)) })
+}
+
 /** Whether a line ends with an odd number of backslashes: the last one escapes the newline that follows. */
 function oddBackslashes(line: string): boolean {
   let n = 0
@@ -164,7 +194,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     // `coproc NAME { … }`: the name is not a command either.
     if (coprocNamed && cmd.words.length === 0) {
       coprocNamed = false
-      if (!wasQuoted && /^\s*\{/.test(text.slice(i, i + 20))) return
+      if (!wasQuoted && compoundAt(text, i)) return
     }
     if (cmd.words.length === 1 && cmd.words[0] === "function" && !wasQuoted) {
       cmd = { words: [], bodies: [] }
@@ -328,7 +358,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       else if (ch === "$" && tokenAt(str, k, "${") >= 0) k = readBraced(str, k, d)
       else if (ch === "`") k = backtick(str, k, d)
       else if ((ch === "<" || ch === ">") && tokenAt(str, k, `${ch}(`) >= 0) k = absorb(scanShell(str, tokenAt(str, k, `${ch}(`), ")", d))
-      else if (ch === "#" && (k === from || /\s/.test(str[k - 1]!))) { while (k < str.length && str[k] !== "\n") k += 1 }
+      else if (ch === "#" && (k === from || /\s/.test(str[prevAt(str, k)] ?? ""))) { while (k < str.length && str[k] !== "\n") k += 1 }
       else k += 1
     }
     uncertain = true
@@ -515,13 +545,13 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       }
       // `name=( … )`, `declare -a name=( … )`: the elements of an array are values, not commands; the substitutions in them are read.
       const last = cmd.words[cmd.words.length - 1]
-      if (last !== undefined && text[i - 1] === "=" && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$/.test(last) && cmd.words.slice(0, -1).every((w) => DECLARERS.has(w) || w.startsWith("-") || w.includes("="))) {
+      if (last !== undefined && text[prevAt(text, i)] === "=" && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$/.test(last) && cmd.words.slice(0, -1).every((w) => DECLARERS.has(w) || w.startsWith("-") || w.includes("="))) {
         i = arrayEnd(text, i + 1, depth + 1)
         continue
       }
       // `name() {`: a function being defined runs nothing.
-      const defined = cmd.words.length === 1 && /^\s*\)/.exec(text.slice(i + 1, i + 40))
-      if (defined) { cmd = { words: [], bodies: [] }; i += 1 + defined[0].length; continue }
+      const closing = cmd.words.length === 1 ? afterBlanks(text, i + 1) : -1
+      if (closing >= 0 && text[closing] === ")") { cmd = { words: [], bodies: [] }; i = closing + 1; continue }
       endCommand()
       parens += 1
       i += 1

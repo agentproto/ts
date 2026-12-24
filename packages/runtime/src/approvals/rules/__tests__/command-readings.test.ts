@@ -1016,6 +1016,56 @@ describe("a line that could not be read with certainty: the rule asks when the l
       })
     })
 
+    describe("coproc, function definitions and arrays are read by the next sign, however far it is (each form run with bash 5)", () => {
+      const spaces = " ".repeat(45)
+      // [form with an argument, the same with the command alone]: bash runs zzcible, at depth 0 and inside bash -c.
+      const runs: Array<[string, string, string]> = [
+        ["a continuation between the name and the brace", "coproc p \\\n{ zzcible x; }", "coproc p \\\n{ zzcible; }"],
+        ["more than 30 blanks between the name and the brace", `coproc p${spaces}{ zzcible x; }`, `coproc p${spaces}{ zzcible; }`],
+        ["the name is the command when a real newline separates it from the brace", "coproc zzcible\n{ echo x; }", "coproc zzcible\n{ echo x; }"],
+        ["blanks around that newline", "coproc zzcible  \n  { echo x; }", "coproc zzcible  \n  { echo x; }"],
+        ["a name, then if", "coproc p if zzcible x; then :; fi", "coproc p if zzcible; then :; fi"],
+        ["a name, then while", "coproc p while zzcible x; do break; done", "coproc p while zzcible; do break; done"],
+        ["a name, then until", "coproc p until zzcible x; do break; done", "coproc p until zzcible; do break; done"],
+        ["a name, then for", "coproc p for i in 1; do zzcible x; done", "coproc p for i in 1; do zzcible; done"],
+        ["a name, then select", "coproc p select i in a; do zzcible x; break; done </dev/null", "coproc p select i in a; do zzcible; break; done </dev/null"],
+        ["a name, then case", "coproc p case a in a) zzcible x;; esac", "coproc p case a in a) zzcible;; esac"],
+        ["a name, then a keyword cut by a continuation", "coproc p i\\\nf zzcible x; then :; fi", "coproc p i\\\nf zzcible; then :; fi"],
+        // the cases that already held
+        ["witness: a name and a brace", "coproc p { zzcible x; }", "coproc p { zzcible; }"],
+        ["witness: no name", "coproc { zzcible x; }", "coproc { zzcible; }"],
+        ["witness: a name and a subshell", "coproc p ( zzcible x )", "coproc p ( zzcible )"],
+        ["witness: time is the command", "coproc time zzcible x", "coproc time zzcible"],
+        ["witness: the command itself", "coproc zzcible x", "coproc zzcible"],
+        ["witness: function, a newline, the brace", "function f\n{ zzcible x; }", "function f\n{ zzcible; }"],
+      ]
+      describe.each(runs)("%s", (_name, withArg, alone) => {
+        it("depth 0", () => {
+          expect(run(star, withArg).verdict, withArg).toBe("deny")
+          expect(run(exact, alone).verdict, alone).toBe("deny")
+        })
+        it("inside bash -c", () => {
+          expect(run(star, nest(withArg, 1)).verdict).toBe("deny")
+          expect(run(exact, nest(alone, 1)).verdict).toBe("deny")
+        })
+      })
+      // Read as a command when it is not one: a function being defined, the values of an array.
+      const zzf = sealed({ [`${SH}(zzf *)`]: DENY, [`${SH}(zzf)`]: DENY }, "allow")
+      it.each([
+        "zzf(\\\n) { echo hi; }", `zzf(${spaces}) { echo hi; }`, "zzf() { echo hi; }", "zzf(\t) { echo hi; }",
+        "zzf=\\\n(a b)", "zzf+=\\\n(a b)", "zzf=(a b)",
+      ])("%j is not a command", form => {
+        expect(run(zzf, form).verdict, form).toBe("allow")
+        expect(run(zzf, nest(form, 1)).verdict).toBe("allow")
+      })
+      it.each(["arr=\\\n(zzcible x)", "arr+=\\\n(zzcible x)"])("%j: the elements are values, not commands", form => {
+        expect(run(star, form).verdict, form).toBe("allow")
+      })
+      it("a comment starts after a continuation only when a blank is before it", () => {
+        expect(run(star, "a=( x \\\n#c\n zzcible)").verdict).toBe("allow")
+      })
+    })
+
     describe("what is not a continuation is left as it is", () => {
       it("in a comment, the next line is a command of its own", () => {
         refuses(star, `# a note \\${"\n"}zzcible x`)
