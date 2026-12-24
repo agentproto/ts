@@ -202,8 +202,10 @@ describe("a question and a deep input", () => {
   it("bounds the width of a question and of an input, and hides a secret in a name", async () => {
     const choices = Array.from({ length: 80 }, (_, i) => ({ optionId: `o${i}`, label: `L${i}` }))
     const input = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [i === 3 ? `key-${TOKEN}` : `k${i}`, "v"]))
-    held = [prompt("perm_q", { request: "question", question: { prompt: "?", choices, allowFreeText: false } as never, rawInput: input })]
+    held = [prompt("perm_q", { request: "question", question: { prompt: "?", choices, allowFreeText: false } as never, rawInput: input, options: choices.map(c => ({ optionId: c.optionId, name: c.label })) })]
     const p = ((await get("/approvals/inbox")).json.items as any[])[0].permission
+    expect(p.options).toHaveLength(50)
+    expect(p.moreOptions).toBe(30)
     expect(p.question.choices).toHaveLength(50)
     expect(p.question.more).toBe(30)
     expect(Object.keys(p.input)).toHaveLength(50)
