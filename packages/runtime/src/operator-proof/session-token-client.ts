@@ -38,7 +38,7 @@ function headerClaims(headers: unknown): string[] {
     if (typeof v === "string") out.push(v)
   } else if (Array.isArray(headers)) {
     for (const e of headers as unknown[]) {
-      if (Array.isArray(e) && typeof e[0] === "string" && e[0].toLowerCase() === CALLER_HEADER) out.push(String(e[1]))
+      if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string" && e[0].toLowerCase() === CALLER_HEADER) out.push(e[1])
     }
   } else {
     for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === CALLER_HEADER) out.push(String(v))

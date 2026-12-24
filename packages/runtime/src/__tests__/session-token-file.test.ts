@@ -354,6 +354,8 @@ describe("the client", () => {
     expect(sessionTokenHeaders({ url: `http://example.com:${DAEMON_PORT}/x`, env })).toEqual({})
     expect(sessionTokenHeaders({ url: url(DAEMON_PORT, "/mcp?callerSessionId=sess_other"), env })).toEqual({})
     expect(sessionTokenHeaders({ url: url(DAEMON_PORT, "/mcp/caller/sess_other"), env })).toEqual({})
+    // A malformed pair carries no claim: skipped, not read as the string "undefined".
+    expect(Object.keys(sessionTokenHeaders({ url: url(), headers: [["x-agentproto-caller-session-id"]], env }))).toEqual([TOKEN_HEADER])
     expect(sessionTokenHeaders({ url: url(), headers: new Headers({ "X-AgentProto-Caller-Session-Id": "sess_other" }), env })).toEqual({})
   })
 
