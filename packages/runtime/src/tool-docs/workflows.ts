@@ -200,7 +200,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         {
           label: "Approve a parked approval step",
           args: { runId: "run_0196a1b2", approvalId: "appr_0196c3d4", approved: true, who: "human", note: "Checked the diff" },
-          outcome: "The run resumes on the step's approve branch and the decision is ledgered.",
+          outcome: "The run resumes on the step's approve branch and the decision is ledgered. The approvals engine holds a request for the same step: it is closed without effect once this answer lands, and an answer on it closes this one. With several approval steps parked at once, `approvalId` is required (`approval_id_required` otherwise).",
         },
         {
           label: "Resume a suspend step with a payload",

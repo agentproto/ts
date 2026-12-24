@@ -104,6 +104,8 @@ import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
+import { createApproveHook, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
+import type { WorkflowRequests } from "../approvals/workflow-requests/requests.js"
 
 export type {
   RoutinePolicy,
@@ -230,7 +232,7 @@ export interface WorkflowRunner {
   resolveApproval(
     runId: string,
     input: { approvalId?: string; approved: boolean; who: string; note?: string },
-  ): { ok: true } | { ok: false; error: "run_not_found" | "not_awaiting_approval" | "approval_id_mismatch"; message: string }
+  ): { ok: true } | { ok: false; error: "run_not_found" | "not_awaiting_approval" | "approval_id_mismatch" | "approval_id_required"; message: string }
 
   /** Resolve a parked `kind: "suspend"` step OR an AIP-58 §3(a)
    *  `run.requestInput` suspend (AIP-15 rule 7 / AIP-58 §3). Works both for
@@ -373,18 +375,14 @@ interface RunState {
    */
   pendingResolve?: { stageIndex: number; stepIndex: number; resolver: (response: string) => void }
   /**
-   * Set while a `kind: "approval"` step is parked (run.status ===
-   * "awaiting-approval"), waiting for a human decision through
-   * `WorkflowRunner.resolveApproval()`. `approvalId` ties the parked entry
-   * to the run's `awaitingApproval` record across a daemon restart.
+   * The `kind: "approval"` steps parked right now (run.status ===
+   * "awaiting-approval"), by `approvalId`, each waiting for a decision through
+   * `WorkflowRunner.resolveApproval()`. The oldest is mirrored by the run's
+   * durable `awaitingApproval` record across a daemon restart.
    */
-  pendingApproval?: {
-    approvalId: string
-    resolve: (decision: ApprovalDecision) => void
-    /** Set only on an approval re-registered after a restart: `sweep()` calls
-     *  it once the approval is older than the configured TTL. */
-    expire?: () => void
-  }
+  pendingApprovals?: Map<string, PendingApproval>
+  /** The approvals engine's view of parked steps (see `workflow-approvals/hook.ts`). */
+  approvalRequests?: WorkflowRequests
   /**
    * Set while a `kind: "suspend"` step is parked (run.status ===
    * "awaiting-input"), waiting for an external event through
@@ -1513,77 +1511,15 @@ async function executeRunWorkflowBody(
       // `resolveApproval` (wired to `workflow_escalation_resolve`'s approval
       // form); the decision lands on the app ledger (`kind: "approval"`,
       // `by: "human"`) per the trame rule.
-      approve: (req) =>
-        new Promise<boolean | ApprovalDecision>((resolve) => {
-          const approvalId = `wfappr_${randomUUID()}`
-          const requestedAt = new Date().toISOString()
-          state.run.status = "awaiting-approval"
-          state.run.awaitingApproval = {
-            approvalId,
-            stepId: req.stepId,
-            prompt: req.prompt,
-            since: requestedAt,
-          }
-          persist?.()
-          sessionEvents.emit({
-            type: "workflow:approval-requested",
-            runId: state.run.runId,
-            approvalId,
-            stepId: req.stepId,
-            prompt: req.prompt,
-            approvers: [...req.approvers],
-            ...(req.artifacts !== undefined ? { artifacts: [...req.artifacts] } : {}),
-            requestedAt,
-            ts: requestedAt,
-          })
-
-          let timer: ReturnType<typeof setTimeout> | undefined
-          const onAbort = (): void => {
-            finish({ approved: false, who: "cancelled" })
-          }
-          const finish = (decision: ApprovalDecision): void => {
-            if (timer !== undefined) clearTimeout(timer)
-            signal.removeEventListener("abort", onAbort)
-            state.pendingApproval = undefined
-            if (state.run.awaitingApproval?.approvalId === approvalId) {
-              state.run.awaitingApproval = undefined
-            }
-            if (state.run.status === "awaiting-approval") state.run.status = "running"
-            persist?.()
-            const ts = new Date().toISOString()
-            sessionEvents.emit({
-              type: "workflow:approval-resolved",
-              runId: state.run.runId,
-              approvalId,
-              stepId: req.stepId,
-              approved: decision.approved,
-              who: decision.who,
-              ...(decision.note !== undefined ? { note: decision.note } : {}),
-              ts,
-            })
-            // The trame rule: the human decision writes the approval onto the ledger;
-            // daemon verdicts carry `by: "system"`, a delegated answer `by: "delegated"`.
-            ledgerAppend?.({
-              stage: req.stepId,
-              kind: "approval",
-              by: ledgerActorOf(decision.who),
-              payload: {
-                approved: decision.approved,
-                who: decision.who,
-                ...(decision.note !== undefined ? { note: decision.note } : {}),
-                runId: state.run.runId,
-              },
-            })
-            resolve(decision)
-          }
-          if (req.timeoutMs !== undefined) {
-            timer = setTimeout(() => {
-              finish({ approved: false, who: "timeout" })
-            }, req.timeoutMs)
-          }
-          signal.addEventListener("abort", onAbort, { once: true })
-          state.pendingApproval = { approvalId, resolve: finish }
-        }),
+      approve: createApproveHook({
+        state,
+        signal,
+        sessionEvents,
+        ...(persist ? { persist } : {}),
+        ...(ledgerAppend ? { ledgerAppend } : {}),
+        ...(state.approvalRequests ? { requests: state.approvalRequests } : {}),
+        requester: state.run.callerSessionId !== undefined ? { sessionId: state.run.callerSessionId } : { operator: true },
+      }),
 
       // AIP-15 rule 7 — durable suspend points: a `kind: "suspend"` step
       // parks the run as "awaiting-input" with a durable `awaitingSuspend`
@@ -2251,6 +2187,8 @@ export function createWorkflowRunner(opts: {
   summaryMaxAgeMs?: number
   /** Expire a parked approval older than this (ms) after a restart. 0 = never. */
   approvalTtlMs?: number
+  /** The approvals engine's view of parked approval steps (a request the same answer can come through). Absent: the tool door only. */
+  approvalRequests?: WorkflowRequests
   /** Finished runs kept fully resident (count / age) before demotion. */
   hotTerminalMax?: number
   hotTerminalAgeMs?: number
@@ -2676,8 +2614,7 @@ export function createWorkflowRunner(opts: {
       const settle = (decision: ApprovalDecision, expired: boolean): void => {
         // Only the FIRST decision wins — the pending entry is cleared before
         // anything else runs.
-        if (state.pendingApproval?.approvalId !== aa.approvalId) return
-        state.pendingApproval = undefined
+        if (!state.pendingApprovals?.delete(aa.approvalId)) return
         ensureFull(state)
         const run = state.run
         if (expired) {
@@ -2733,11 +2670,14 @@ export function createWorkflowRunner(opts: {
         }
       }
       state.eventLog = state.eventLog ?? newEventLog(state.run.runId)
-      state.pendingApproval = {
+      state.pendingApprovals = new Map([[aa.approvalId, {
         approvalId: aa.approvalId,
-        resolve: decision => settle(decision, false),
+        stepId: aa.stepId,
+        prompt: aa.prompt,
+        since: aa.since,
+        resolve: (decision: ApprovalDecision) => settle(decision, false),
         expire: () => settle({ approved: false, who: "timeout", note: "approval expired" }, true),
-      }
+      }]])
     }
   }
   reRegisterReloadedApprovals()
@@ -2986,6 +2926,7 @@ export function createWorkflowRunner(opts: {
         : journal?.cache
       const effectiveCacheKey = input.cacheKey ?? journal?.cacheKey
 
+      state.approvalRequests = opts.approvalRequests
       void executeRunWorkflow(state, workflow, agents, abort.signal, sessionEvents, cache, effectiveCacheKey, undefined, persist, opts.appRegistry, eventLog, leaseOpts, workspace).then(() => {
         for (const [sid, binding] of sessionToRun) {
           if (binding.runId === runId) sessionToRun.delete(sid)
@@ -3178,6 +3119,7 @@ export function createWorkflowRunner(opts: {
         const effectiveCacheKey = args.cacheKey ?? journal?.cacheKey
         const execWorkflow = journal && args.cacheKey === undefined ? forceCacheableWorkflow(workflow) : workflow
 
+        state.approvalRequests = opts.approvalRequests
         return executeRunWorkflow(
           state,
           execWorkflow,
@@ -3273,10 +3215,11 @@ export function createWorkflowRunner(opts: {
       const expiredApprovals: string[] = []
       if (approvalTtlMs > 0) {
         for (const state of [...runs.values()]) {
-          if (!state.pendingApproval?.expire || state.run.status !== "awaiting-approval") continue
+          const expire = pendingOf(state)[0]?.expire
+          if (!expire || state.run.status !== "awaiting-approval") continue
           if (nowMs - approvalRequestedMs(state.run) <= approvalTtlMs) continue
           expiredApprovals.push(state.run.runId)
-          state.pendingApproval.expire()
+          expire()
         }
       }
       for (const state of runs.values()) {
@@ -3331,19 +3274,28 @@ export function createWorkflowRunner(opts: {
           message: `no workflow run "${runId}"`,
         }
       }
-      const pa = state.pendingApproval
-      if (!pa) {
+      const parked = pendingOf(state)
+      if (parked.length === 0) {
         return {
           ok: false,
           error: "not_awaiting_approval",
           message: `run "${runId}" is not awaiting an approval (status: ${state.run.status})`,
         }
       }
-      if (input.approvalId !== undefined && input.approvalId !== pa.approvalId) {
+      // Several steps parked at once: an answer must say which one it is for.
+      if (input.approvalId === undefined && parked.length > 1) {
+        return {
+          ok: false,
+          error: "approval_id_required",
+          message: `run "${runId}" is awaiting ${parked.length} approvals (${parked.map(p => `"${p.approvalId}" at step "${p.stepId}"`).join(", ")}): pass the approvalId`,
+        }
+      }
+      const pa = input.approvalId === undefined ? parked[0] : state.pendingApprovals?.get(input.approvalId)
+      if (!pa) {
         return {
           ok: false,
           error: "approval_id_mismatch",
-          message: `run "${runId}" is awaiting approval "${pa.approvalId}", not "${input.approvalId}"`,
+          message: `run "${runId}" is awaiting ${parked.map(p => `"${p.approvalId}"`).join(", ")}, not "${input.approvalId}"`,
         }
       }
       pa.resolve({
@@ -3627,6 +3579,7 @@ export function createWorkflowRunner(opts: {
         )
         state.agents = agents
 
+        state.approvalRequests = opts.approvalRequests
         return executeRunWorkflow(
           state,
           execWorkflow,

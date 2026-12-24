@@ -189,7 +189,7 @@ export function registerWorkflowEscalationResolveTool(
       "session asked for human input (policy=escalate), OR resolve a " +
       "workflow run's parked human APPROVAL (`kind: \"approval\"` step): " +
       "pass `approvalId` (from `workflow_status`'s `awaitingApproval`) plus " +
-      "`approved` + `who` (+ optional `note`), the run resumes on the " +
+      "`approved` + `who` (+ optional `note`; `approvalId` is required when several approvals are parked), the run resumes on the " +
       "approve/reject branch and the decision is ledgered. OR resume a run " +
       "parked at a `kind: \"suspend\"` step: pass `payload` (from " +
       "`workflow_status`'s `awaitingSuspend`).",

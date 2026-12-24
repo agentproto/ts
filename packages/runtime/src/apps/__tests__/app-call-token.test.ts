@@ -47,7 +47,8 @@ async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string;
     'var fs = require("fs");',
     `var d = ${JSON.stringify(dir)};`,
     `var t = process.env.${APP_CALL_TOKEN_ENV} || null;`,
-    'fs.writeFileSync(d + "/token.txt", t || "none");',
+    // Atomic: written aside then renamed, so a reader never sees the file created and still empty.
+    'fs.writeFileSync(d + "/token.tmp", t || "none"); fs.renameSync(d + "/token.tmp", d + "/token.txt");',
     'var iv = setInterval(function () {',
     '  if (!fs.existsSync(d + "/go")) return;',
     '  clearInterval(iv);',
@@ -76,7 +77,7 @@ async function until<T>(fn: () => T | undefined, ms = 8000): Promise<T> {
     await new Promise(r => setTimeout(r, 15))
   }
 }
-const seenToken = () => until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") : undefined))
+const seenToken = () => until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") || undefined : undefined))
 const release = () => writeFileSync(join(dir, "go"), "")
 
 const run = (extra: { callerSessionId?: string; signal?: AbortSignal } = {}) =>

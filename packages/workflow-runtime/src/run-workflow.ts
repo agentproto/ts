@@ -204,6 +204,8 @@ interface RunState {
 
 interface RunCtx {
   readonly state: RunState
+  /** The workflow this context runs the steps of (the child's own id inside a subworkflow). */
+  readonly workflowId: string
   readonly approve?: RunWorkflowArgs["approve"]
   readonly resume?: RunWorkflowArgs["resume"]
   readonly onInputRequired?: RunWorkflowArgs["onInputRequired"]
@@ -1643,6 +1645,7 @@ async function execStepBody(
       const approvers = step.approvers ?? []
       const raw = ctx.approve
         ? await ctx.approve({
+            workflowId: ctx.workflowId,
             stepId: step.id,
             prompt,
             approvers,
@@ -1948,6 +1951,7 @@ async function runWorkflowInner(
   const ownsScope = hooks.spawned === undefined
   const ctx: RunCtx = {
     state,
+    workflowId: workflow.id,
     ...hooks,
     ...(ownsScope ? { spawned: [], usedArtifactNames: new Set<string>() } : {}),
   }

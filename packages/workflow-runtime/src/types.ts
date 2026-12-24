@@ -809,6 +809,8 @@ export interface ApprovalDecision {
 }
 
 export interface ApprovalRequest {
+  /** The workflow that CONTAINS the step: a subworkflow's step names the child, never the parent. */
+  workflowId: string
   stepId: string
   prompt: string
   approvers: readonly string[]

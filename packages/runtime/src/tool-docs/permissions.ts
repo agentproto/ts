@@ -17,7 +17,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `permissions_list` (optionally with `sessionId`); an empty list means nothing is waiting.",
-    "Read the request: `toolName`, `rawInput`, `options`, `question`. Decide with the operator when the effect is not obvious.",
+    "Read the request: `resolvedToolName` (the tool's own name, when the harness established it), `toolName` (the title shown to a person, such as `Write new.txt`: not an identity), `rawInput`, `options`, `question`. Decide with the operator when the effect is not obvious.",
     "Call `permissions_respond` with the request `id` and `decision`, or `answers` for a question.",
     "Use `permissions_explain` to understand a refusal elsewhere; it never changes anything.",
   ],
@@ -36,7 +36,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
         {
           label: "Everything waiting",
           args: {},
-          outcome: "Returns `{ permissions }`; each has `id`, `sessionId`, `adapter`, `toolName`, `rawInput`, `options`, `ageMs`.",
+          outcome: "Returns `{ permissions }`; each has `id`, `sessionId`, `adapter`, `toolName` (a title), `resolvedToolName` (when established), `rawInput`, `options`, `ageMs`.",
         },
         {
           label: "One session, full rows",

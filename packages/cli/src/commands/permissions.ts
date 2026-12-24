@@ -87,14 +87,15 @@ Usage:
 
 watch:
   --allow-tool/--deny-tool take an exact tool name or a \`*\` glob
-  (\`mcp__*\`). Patterns match the TOOL column \`permissions ls\` shows —
-  adapters surface the request's human-readable title there, which is not
-  always the internal tool identifier (claude-code's plan-mode exit
-  arrives as "Ready to code?", not ExitPlanMode). Check \`ls\` or rehearse
-  with --dry-run before trusting a pattern. Deny rules are checked BEFORE
-  allow rules; use --rules-json for explicit ordering. A request with no
-  tool name never matches a tool pattern (even \`*\`) — only a session-only
-  --rules-json rule can catch it.
+  (\`mcp__*\`). An approval matches the tool's own name (resolvedToolName:
+  Write, Bash, mcp__srv__tool), never the title shown in the TOOL column of
+  \`permissions ls\`. A request whose name is unknown (a harness that gives
+  none, or a daemon older than this field) is never approved
+  automatically, even by \`*\`: it stays parked. A refusal still matches
+  the name or the title. Rehearse with --dry-run before trusting a pattern. Deny rules are checked BEFORE
+  allow rules; use --rules-json for explicit ordering. A request with
+  neither a tool name nor a title never matches a tool pattern (even \`*\`) —
+  only a session-only --rules-json rule can catch it.
   --session scopes every flag rule to one session (id or label, exact).
   --always makes approvals pick the allow-always option when offered.
   --rules-json <json|@file> takes a full rule array and is mutually
@@ -117,6 +118,7 @@ interface PermissionEntry {
   sessionId: string
   toolCallId: string
   toolName?: string
+  resolvedToolName?: string
   text: string
   options: Array<{ optionId: string; name?: string; kind?: string }>
   requestedAt: string
@@ -616,7 +618,7 @@ async function runWatch(args: readonly string[]): Promise<number> {
           handled.add(p.id)
           counters[rule.decision === "approve" ? "approved" : "denied"]++
           emit(
-            { event: "dry-run", decision: rule.decision, id: p.id, sessionId: p.sessionId, toolName: p.toolName, rule: ruleLabel },
+            { event: "dry-run", decision: rule.decision, id: p.id, sessionId: p.sessionId, toolName: p.toolName, resolvedToolName: p.resolvedToolName, rule: ruleLabel },
             `permissions watch: would have ${verb} ${entryLabel(p)} [${ruleLabel}]`,
           )
           continue
@@ -636,7 +638,7 @@ async function runWatch(args: readonly string[]): Promise<number> {
           handled.add(p.id)
           counters[rule.decision === "approve" ? "approved" : "denied"]++
           emit(
-            { event: verb, id: p.id, sessionId: p.sessionId, toolName: p.toolName, optionId: result.optionId, rule: ruleLabel },
+            { event: verb, id: p.id, sessionId: p.sessionId, toolName: p.toolName, resolvedToolName: p.resolvedToolName, optionId: result.optionId, rule: ruleLabel },
             `permissions watch: ${verb} ${entryLabel(p)}` +
               `${result.optionId ? ` → ${result.optionId}` : ""} [${ruleLabel}]`,
           )

@@ -56,7 +56,8 @@ async function buildApp(): Promise<void> {
     'var fs = require("fs");',
     `var d = ${JSON.stringify(dir)};`,
     `var t = process.env.${APP_CALL_TOKEN_ENV} || null;`,
-    'fs.writeFileSync(d + "/token.txt", t || "none");',
+    // Atomic: written aside then renamed, so a reader never sees the file created and still empty.
+    'fs.writeFileSync(d + "/token.tmp", t || "none"); fs.renameSync(d + "/token.tmp", d + "/token.txt");',
     'var iv = setInterval(function () {',
     '  if (!fs.existsSync(d + "/go")) return;',
     '  clearInterval(iv);',
@@ -147,7 +148,7 @@ async function callAndAskProof(base: string, claim: string, headers: Record<stri
   const client = new Client({ name: "c", version: "0" })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?callerSessionId=${claim}`), { requestInit: { headers } }))
   const pending = client.callTool({ name: "app_tool_call", arguments: { appId: APP, tool: "send", args: {} } })
-  const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") : undefined))
+  const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") || undefined : undefined))
   expect(token).toMatch(/^apct_/)
   const res = ask === "proof"
     ? await fetch(`${base}/apps/call-proof`, { method: "POST", headers: { "content-type": "application/json", [APP_CALL_TOKEN_HEADER]: token }, body: "{}" })
@@ -212,7 +213,7 @@ async function inCall<T>(base: string, claim: string, headers: Record<string, st
   const client = new Client({ name: "c", version: "0" })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?callerSessionId=${claim}`), { requestInit: { headers } }))
   const pending = client.callTool({ name: "app_tool_call", arguments: { appId: APP, tool: "send", args: {} } })
-  const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") : undefined))
+  const token = await until(() => (existsSync(join(dir, "token.txt")) ? readFileSync(join(dir, "token.txt"), "utf8") || undefined : undefined))
   try {
     return await fn(token)
   } finally {

@@ -494,6 +494,11 @@ export interface PendingPermission {
   toolCallId: string
   /** Tool title/kind the agent is asking permission for, when known. */
   toolName?: string
+  /**
+   * The tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`) when the harness established it. `toolName` above is the title shown to a person
+   * and is not an identity: decide on this one. Absent: the name is unknown.
+   */
+  resolvedToolName?: string
   /** Human-readable "Allow X?" line. */
   text: string
   /** Options the agent offered (ACP `requestPermission` shape). */

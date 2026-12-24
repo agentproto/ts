@@ -10,9 +10,9 @@
  *
  * Pattern syntax is deliberately tiny: an exact tool name, or `*` as a
  * wildcard (`mcp__*`). No regex, no `?`, no character classes. An entry with
- * no `toolName` at all never matches a tool pattern — even `*` — so the only
- * way to auto-resolve a nameless request is an explicit session-only rule
- * from `--rules-json`.
+ * neither a tool name nor a title (an empty string is neither) never matches a
+ * tool pattern — even `*` — so the only way to auto-resolve it is an explicit
+ * session-only rule from `--rules-json`.
  */
 
 /** The slice of a `GET /permissions` entry the matcher looks at. Kept local
@@ -21,7 +21,10 @@ export interface MatchableEntry {
   id: string
   sessionId: string
   sessionLabel?: string
+  /** The title the harness displays (`Write new.txt`): not an identity. */
   toolName?: string
+  /** The tool's own name (`Write`), when the harness established it. */
+  resolvedToolName?: string
 }
 
 export interface PermissionRule {
@@ -159,8 +162,13 @@ export function matchEntry(
     if (rule.toolNameRe !== null) {
       // A nameless request never matches a tool pattern — even `*`. Only an
       // explicit session-only rule may auto-resolve it.
-      if (entry.toolName === undefined) continue
-      if (!rule.toolNameRe.test(entry.toolName)) continue
+      //
+      // An approval is given on the tool's own name only: a title (`Write new.txt`,
+      // the command itself) is not an identity, so a rule never approves on it. A
+      // refusal may still match the title as well: refusing on a title is the safe side.
+      const names = rule.decision === "approve" ? [entry.resolvedToolName] : [entry.resolvedToolName, entry.toolName]
+      // An empty string is not a name (as for the daemon): it matches nothing, not even `*`.
+      if (!names.some(n => n !== undefined && n !== "" && rule.toolNameRe!.test(n))) continue
     }
     return rule
   }

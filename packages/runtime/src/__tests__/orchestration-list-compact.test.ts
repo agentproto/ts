@@ -146,6 +146,7 @@ describe("permissions_list (tool-transformer migration)", () => {
     const def = parse(await c.callTool({ name: "permissions_list", arguments: {} }))
     expect(def.permissions).toHaveLength(1)
     expect(def.permissions[0]).toMatchObject({ id: "perm-1", sessionId: "sess-1", toolName: "Write" })
+    expect(def.permissions[0]).not.toHaveProperty("resolvedToolName")
     // compact: bulky echo fields dropped
     expect(def.permissions[0].text).toBeUndefined()
     expect(def.permissions[0]._meta).toBeUndefined()
@@ -156,6 +157,18 @@ describe("permissions_list (tool-transformer migration)", () => {
     expect(full.permissions[0]._meta).toEqual(PERMISSION._meta)
     expect(full.permissions[0].toolCallId).toBe(PERMISSION.toolCallId)
     expect(JSON.stringify(full).length).toBeGreaterThan(JSON.stringify(def).length * 1.5)
+    await c.close()
+  })
+
+  it("compact rows keep the resolved name next to the title", async () => {
+    const registry = {
+      listPendingPermissions: () => [{ ...PERMISSION, toolName: "Write new.txt", resolvedToolName: "Write" }],
+      get: () => ({ adapterSlug: "claude-code" }),
+      list: () => [],
+    } as unknown as SessionsRegistry
+    const c = await client({ registry })
+    const def = parse(await c.callTool({ name: "permissions_list", arguments: {} }))
+    expect(def.permissions[0]).toMatchObject({ toolName: "Write new.txt", resolvedToolName: "Write" })
     await c.close()
   })
 
