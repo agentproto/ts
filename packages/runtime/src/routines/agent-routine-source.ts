@@ -8,7 +8,8 @@
  * the card's folder, any other relative path at the root of the card's origin:
  * the workspace, or the app's folder; neither may leave it), an inline routine
  * (`inline`, `id` mandatory, `schema` and `description` filled when absent),
- * and a registry reference, reported as `routine_ref_unresolvable`.
+ * and a registry reference, reported as `routine_ref_unresolvable`. A `ref`
+ * that starts with `./` is a path, read as `file` is (same confinement).
  *
  * Routines are named `agent:<cardKey>/<routineId>` and owned by
  * `agent:<cardKey>`. Reading only lists them: consent (switching one on) lives in `agent-routine-consent.ts`.
@@ -78,6 +79,15 @@ const inside = (base: string, target: string): boolean => {
 /** Thrown for an entry that is invalid (its routine gets no cron), as opposed to one that could not be read. */
 class EntryError extends Error {}
 
+type EntrySpec = { ref?: unknown; file?: unknown; inline?: unknown }
+
+/** An entry of `routines` or `workflows` as an object: a bare string is a `file` (a `ref` when it starts with `@`), and a `ref` starting with `./` is a path, read as `file`. */
+function entrySpec(item: unknown): EntrySpec | undefined {
+  const spec: EntrySpec | undefined =
+    typeof item === "string" ? (item.startsWith("@") ? { ref: item } : { file: item }) : item && typeof item === "object" ? (item as EntrySpec) : undefined
+  return spec && spec.file === undefined && typeof spec.ref === "string" && spec.ref.startsWith("./") ? { ...spec, file: spec.ref } : spec
+}
+
 async function resolveEntryFile(ref: string, cardDir: string, root: string, manifest = "ROUTINE.md"): Promise<string> {
   const what = manifest === "ROUTINE.md" ? "routine" : "workflow"
   if (isAbsolute(ref)) throw new EntryError(`${what} path '${ref}' must be relative`)
@@ -114,8 +124,7 @@ async function resolveCardWorkflows(
   for (const [index, item] of list.entries()) {
     const where = `agent '${card.key}' workflows[${index}]`
     try {
-      const spec: { ref?: unknown; file?: unknown; inline?: unknown } | undefined =
-        typeof item === "string" ? { ...(item.startsWith("@") ? { ref: item } : { file: item }) } : item && typeof item === "object" ? item : undefined
+      const spec = entrySpec(item)
       if (!spec) throw new EntryError("entry must be a string or an object")
       if (spec.inline !== undefined) throw new EntryError("an inline workflow is not supported here (nothing on disk to run); declare a file")
       if (typeof spec.file === "string" && spec.file !== "") {
@@ -220,8 +229,7 @@ export function createAgentRoutineReader(opts: {
         try {
           let file = card.path
           let frontmatter: RoutineFrontmatter
-          const spec: { ref?: unknown; file?: unknown; inline?: unknown } | undefined =
-            typeof item === "string" ? { ...(item.startsWith("@") ? { ref: item } : { file: item }) } : item && typeof item === "object" ? item : undefined
+          const spec = entrySpec(item)
           if (!spec) throw new EntryError("entry must be a string or an object")
           if (spec.inline !== undefined) {
             const inline = spec.inline as Record<string, unknown> | null
