@@ -206,6 +206,8 @@ export interface OpencodeAskReport {
    * when `*` was written. A key not listed here may have been asked before our line: its questions stay held.
    */
   releasable: string[]
+  /** Why `releasable` is empty although lines were written, when it is for a reason beyond the config: a markdown agent file is present, and its own questions are not read. */
+  releaseHeldBy?: "markdown-agents"
   /** Keys the operator's own `deny` keeps: the line is not written, the `deny` stays. */
   keptDeny: string[]
   /** Keys that are not verified names: not written. */
@@ -519,7 +521,9 @@ export function withOpencodeAskLines(
     if (disabled.get(name) === true) continue
     scopes.push({ blocks: [...permLayers, ...(agentLayers.get(name) ?? [])], base: table[name] !== undefined ? [OPENCODE_DEFAULTS, table[name]!] : [] })
   }
-  report.releasable = report.written.includes("*") ? [] : report.written.filter(k => k !== "read" && scopes.every(sc => quiet(sc.blocks, k, sc.base)))
+  // A markdown agent may carry a question of its own (`permission: shell: ask`), and its header is not read: with one present, nothing is released.
+  if (markdownAgents.size > 0) report.releaseHeldBy = "markdown-agents"
+  report.releasable = report.written.includes("*") || markdownAgents.size > 0 ? [] : report.written.filter(k => k !== "read" && scopes.every(sc => quiet(sc.blocks, k, sc.base)))
   report.keptDeny = [...kept].sort()
   report.coveredDeny = [...coveredKeys].sort()
   return { env: JSON.stringify(next), report }

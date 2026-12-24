@@ -145,6 +145,14 @@ describe("an OpenCode launch with ask lines", () => {
     expect(view.onlyIfAsked.map(r => r.reason)).toEqual(["builtin_agents_unknown"])
   })
 
+  it("a markdown agent file present: the fiche says that nothing is released", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: ["shell"], releasable: [], releaseHeldBy: "markdown-agents", keptDeny: [], unknownKeys: [], agents: [] }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.adapter?.releaseHeldByMarkdownAgents).toBe(true)
+  })
+
   it("a markdown file named like a built-in agent: no line, the limit names the agent and the file", async () => {
     rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
     report = { written: [], keptDeny: [], unknownKeys: [], agents: [], limit: { kind: "builtin-agent-overridden", agents: ["explore"], files: ["/p/.opencode/agents/explore.md"] } }

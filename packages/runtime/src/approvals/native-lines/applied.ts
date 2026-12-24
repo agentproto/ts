@@ -37,6 +37,8 @@ export interface AdapterLinesReport {
   /** The keys written in each agent's own block; a line may be written there only. */
   agentLines?: Readonly<Record<string, readonly string[]>>
   /** The keys put back in an agent's own block because the agent refused them before our general line. */
+  /** A markdown agent file is present: no question is released under `permissionHold`. */
+  releaseHeldBy?: "markdown-agents"
   restoredDeny?: Readonly<Record<string, readonly string[]>>
   /** Agents defined or overridden by a markdown file: no block of ours was written for them. */
   agentsNotWritten?: readonly string[]

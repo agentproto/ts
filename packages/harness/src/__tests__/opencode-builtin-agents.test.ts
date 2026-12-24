@@ -182,6 +182,28 @@ describe("which written questions only our line raised, with the built-in agents
   })
 })
 
+describe("a markdown agent may carry a question of its own, which is not read: nothing is released", () => {
+  const md = (...names: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-md-rel-"))
+    mkdirSync(join(dir, ".opencode", "agents"), { recursive: true })
+    for (const n of names) writeFileSync(join(dir, ".opencode", "agents", `${n}.md`), "---\ndescription: mine\n---\nbody\n")
+    return readOpencodeConfigs({ projectFiles: ["opencode.json", ".opencode/opencode.json"] } as never, dir, {})
+  }
+  it("a built-in name and a name of no built-in: the line is written, releasable is empty, and the report says why", () => {
+    for (const name of ["explore", "zzmine"]) {
+      const { report } = ask(undefined, ["shell"], md(name))
+      expect(report.written).toEqual(["shell"])
+      expect(report.releasable).toEqual([])
+      expect(report.releaseHeldBy).toBe("markdown-agents")
+    }
+  })
+  it("the witness, with no markdown file: unchanged", () => {
+    const { report } = ask(undefined, ["shell"], md())
+    expect(report.releasable).toEqual(["shell"])
+    expect(report.releaseHeldBy).toBeUndefined()
+  })
+})
+
 
 // Each case is a synchronous walk that can take several seconds on a loaded CI machine (the first one fills the shared memos): the default 5 s is too short.
 describe("crossing built-in agents, keys, operator layers and our lines, against an independent reader", { timeout: 60_000 }, () => {
