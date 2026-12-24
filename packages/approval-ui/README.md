@@ -23,7 +23,7 @@ const approvals = readApprovalList(await (await fetch("/approvals?status=pending
 
 ## The unified list
 
-`readInbox(body)` reads `GET /approvals/inbox` (approvals, held harness permissions and questions in one list) into `InboxPage`: each entry keeps the answer route the daemon named, its reason and state, and an approval is given back as an `ApprovalItem` (`approvalsOfInbox`) for the list component. An entry of a source it does not know is kept, a malformed one never throws, and `inboxUnavailable(status)` tells a daemon too old to have the list (404) from a refusal (403). It reads only; nothing here decides.
+`readInbox(body)` reads `GET /approvals/inbox` (approvals, held harness permissions and questions in one list) into `InboxPage`: each entry keeps the answer route the daemon named, its reason and state, and an approval is given back as an `ApprovalItem` (`approvalsOfInbox`) for the list component. An entry of a source it does not know is kept and `decidedBy` is read as the object the daemon sends (`kind`, optional `operator` and `channel`). Nothing here throws, and an unreadable list is never shown as an empty one: a body that is not a list gives `malformed: true`, entries that could not be read are counted in `unreadable`, and options without an id are added to `moreOptions` (each field is absent when all read well). Also, and `inboxUnavailable(status)` tells a daemon too old to have the list (404) from a refusal (403). It reads only; nothing here decides.
 
 ## What is on screen
 

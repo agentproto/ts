@@ -23,11 +23,18 @@ export interface InboxPrompt {
   title?: string
   text?: string
   options: InboxOption[]
-  /** How many options the daemon left out of the list (too many, or an id too long to show whole). */
+  /** How many options are not in the list: the ones the daemon left out (too many, or an id too long to show whole) and the ones this reader could not read (no id). Absent when none. */
   moreOptions?: number
   question?: Record<string, unknown>
   planApproval?: Record<string, unknown>
   input?: unknown
+}
+
+/** Who decided, as the daemon proved it. `kind` is any text (`owner`, `delegate`, `unknown`, or one added later). */
+export interface InboxDecidedBy {
+  kind: string
+  operator?: string
+  channel?: string
 }
 
 /** One entry of the list. `source` is any string: a source added later is listed, never dropped. */
@@ -40,8 +47,8 @@ export interface InboxEntry {
   openedAt?: string
   /** The route that answers it, as the daemon named it. The page never builds one. */
   answer?: { method: string; path: string }
-  /** Who decided, when it was decided: `owner`, `delegate` or `unknown`. */
-  decidedBy?: string
+  /** Who decided, when it was decided. Absent while it waits. */
+  decidedBy?: InboxDecidedBy
   /** The held prompt an approval answers, when the daemon opened it for one. */
   answersPermission?: string
   sessionId?: string
@@ -57,20 +64,36 @@ export interface InboxPage {
   history?: string
   limit?: number
   nextCursor?: string
+  /** True when the body was not a list at all: the page then says nothing, which is not "nothing waits". Absent when it was one. */
+  malformed?: true
+  /** How many entries could not be read and are not in `items`. Absent when none. */
+  unreadable?: number
 }
 
-function readOptions(v: unknown): InboxOption[] {
-  if (!Array.isArray(v)) return []
+function readDecidedBy(v: unknown): InboxDecidedBy | undefined {
+  if (!isRecord(v)) return undefined
+  const kind = str(v.kind)
+  if (kind === undefined || kind === "") return undefined
+  const operator = str(v.operator)
+  const channel = str(v.channel)
+  return { kind, ...(operator !== undefined ? { operator } : {}), ...(channel !== undefined ? { channel } : {}) }
+}
+
+function readOptions(v: unknown): { options: InboxOption[]; dropped: number } {
+  if (!Array.isArray(v)) return { options: [], dropped: 0 }
   const out: InboxOption[] = []
+  let dropped = 0
   for (const o of v) {
-    if (!isRecord(o)) continue
-    const optionId = str(o.optionId)
-    if (optionId === undefined || optionId === "") continue
+    const optionId = isRecord(o) ? str(o.optionId) : undefined
+    if (!isRecord(o) || optionId === undefined || optionId === "") {
+      dropped++
+      continue
+    }
     const name = str(o.name)
     const kind = str(o.kind)
     out.push({ optionId, ...(name !== undefined ? { name } : {}), ...(kind !== undefined ? { kind } : {}) })
   }
-  return out
+  return { options: out, dropped }
 }
 
 function readPrompt(p: unknown): InboxPrompt | undefined {
@@ -78,12 +101,14 @@ function readPrompt(p: unknown): InboxPrompt | undefined {
   const toolName = str(p.toolName)
   const title = str(p.title)
   const text = str(p.text)
+  const { options, dropped } = readOptions(p.options)
+  const more = (typeof p.moreOptions === "number" ? p.moreOptions : 0) + dropped
   return {
     ...(toolName !== undefined ? { toolName } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(text !== undefined ? { text } : {}),
-    options: readOptions(p.options),
-    ...(typeof p.moreOptions === "number" ? { moreOptions: p.moreOptions } : {}),
+    options,
+    ...(more > 0 ? { moreOptions: more } : {}),
     ...(isRecord(p.question) ? { question: p.question } : {}),
     ...(isRecord(p.planApproval) ? { planApproval: p.planApproval } : {}),
     ...(p.input !== undefined ? { input: p.input } : {}),
@@ -99,7 +124,7 @@ export function readInboxEntry(raw: unknown): InboxEntry | undefined {
   const reason = str(raw.reason)
   const state = str(raw.state)
   const openedAt = str(raw.openedAt)
-  const decidedBy = str(raw.decidedBy)
+  const decidedBy = readDecidedBy(raw.decidedBy)
   const answersPermission = str(raw.answersPermission)
   const sessionId = str(raw.sessionId)
   const answer = isRecord(raw.answer) && str(raw.answer.method) !== undefined && str(raw.answer.path) !== undefined ? { method: str(raw.answer.method)!, path: str(raw.answer.path)! } : undefined
@@ -112,7 +137,7 @@ export function readInboxEntry(raw: unknown): InboxEntry | undefined {
     ...(state !== undefined ? { state } : {}),
     ...(openedAt !== undefined ? { openedAt } : {}),
     ...(answer ? { answer } : {}),
-    ...(decidedBy !== undefined ? { decidedBy } : {}),
+    ...(decidedBy ? { decidedBy } : {}),
     ...(answersPermission !== undefined ? { answersPermission } : {}),
     ...(sessionId !== undefined ? { sessionId } : {}),
     ...(approval ? { approval } : {}),
@@ -120,14 +145,15 @@ export function readInboxEntry(raw: unknown): InboxEntry | undefined {
   }
 }
 
-/** The body of `GET /approvals/inbox`. Anything that is not a list of entries reads as an empty page. */
+/** The body of `GET /approvals/inbox`. A body that is not a list reads as `malformed`, never as an empty list; entries it cannot read are counted in `unreadable`. */
 export function readInbox(body: unknown): InboxPage {
-  if (!isRecord(body)) return { items: [] }
+  if (!isRecord(body) || !Array.isArray(body.items)) return { items: [], malformed: true }
   const items: InboxEntry[] = []
-  for (const raw of Array.isArray(body.items) ? body.items : []) {
+  for (const raw of body.items) {
     const entry = readInboxEntry(raw)
     if (entry) items.push(entry)
   }
+  const unreadable = body.items.length - items.length
   const history = str(body.history)
   const nextCursor = str(body.nextCursor)
   return {
@@ -135,6 +161,7 @@ export function readInbox(body: unknown): InboxPage {
     ...(history !== undefined ? { history } : {}),
     ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
     ...(nextCursor !== undefined ? { nextCursor } : {}),
+    ...(unreadable > 0 ? { unreadable } : {}),
   }
 }
 

@@ -1,68 +1,85 @@
 import { describe, expect, it } from "vitest"
 
 import { approvalsOfInbox, inboxUnavailable, readInbox } from "../index.js"
+import { REAL_INBOX } from "./fixtures-inbox.js"
 
-// A body as `GET /approvals/inbox` serves it (every value invented).
-const body = {
-  items: [
-    {
-      source: "approval", id: "apr_1", reason: "agent-rule", state: "pending", openedAt: "2026-12-24T10:00:00.000Z",
-      answer: { method: "POST", path: "/approvals/apr_1/decision" }, decidedBy: "owner",
-      approval: { id: "apr_1", title: "Send the invoice", requestedAt: "2026-12-24T10:00:00.000Z", view: { category: "send", state: "pending", control: "owner", reason: "agent-rule", source: { type: "app", id: "crm", verified: true } } },
-    },
-    {
-      source: "harness-permission", id: "perm_1", sessionId: "sess_1", reason: "harness-prompt", state: "pending", openedAt: "2026-12-24T10:01:00.000Z",
-      answer: { method: "POST", path: "/permissions/perm_1" },
-      permission: { toolName: "Bash", text: "Allow Bash?", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { name: "no id" }], moreOptions: 2, input: { command: "ls" } },
-    },
-    {
-      source: "question", id: "perm_2", sessionId: "sess_1", reason: "agent-question", state: "pending", openedAt: "2026-12-24T10:02:00.000Z",
-      answer: { method: "POST", path: "/permissions/perm_2" },
-      permission: { options: [], question: { prompt: "Which one?", choices: [{ optionId: "a", label: "A" }] } },
-    },
-  ],
-  history: "approvals-only",
-  limit: 50,
-  nextCursor: "abc",
-}
+const real = readInbox(REAL_INBOX)
+const byId = (id: string) => real.items.find(i => i.id === id)!
 
-describe("readInbox", () => {
-  it("reads every source, keeps the answer route the daemon named, and shows an approval as the list component takes it", () => {
-    const page = readInbox(body)
-    expect(page.items.map(i => [i.source, i.id])).toEqual([["approval", "apr_1"], ["harness-permission", "perm_1"], ["question", "perm_2"]])
-    expect(page).toMatchObject({ history: "approvals-only", limit: 50, nextCursor: "abc" })
-    expect(page.items[0]).toMatchObject({ reason: "agent-rule", decidedBy: "owner", answer: { method: "POST", path: "/approvals/apr_1/decision" } })
-    const approvals = approvalsOfInbox(page)
-    expect(approvals).toHaveLength(1)
-    expect(approvals[0]).toMatchObject({ id: "apr_1", category: "send", state: "pending", source: { type: "app", id: "crm", verified: true } })
+describe("readInbox on what the daemon really serves", () => {
+  it("reads every entry, each with the answer route the daemon named, and nothing is flagged", () => {
+    expect(real.items.map(i => [i.source, i.id.slice(0, 6)])).toEqual([["question", "perm_q"], ["harness-permission", "perm_t"], ["approval", "apr_f2"], ["approval", "apr_36"]])
+    expect(real.malformed).toBeUndefined()
+    expect(real.unreadable).toBeUndefined()
+    expect(real).toMatchObject({ history: expect.any(String), limit: expect.any(Number) })
+    expect(byId("perm_q").answer).toEqual({ method: "POST", path: "/permissions/perm_q" })
   })
 
-  it("reads a held prompt's options by their id, drops an option without one, and carries the count the daemon left out", () => {
-    const tool = readInbox(body).items[1]!
-    expect(tool.sessionId).toBe("sess_1")
-    expect(tool.prompt).toMatchObject({ toolName: "Bash", text: "Allow Bash?", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }], moreOptions: 2, input: { command: "ls" } })
-    expect(readInbox(body).items[2]!.prompt?.question).toMatchObject({ prompt: "Which one?" })
+  it("reads a pending approval with no decidedBy, and a delegate's decision with its operator and channel and no answer", () => {
+    const pending = real.items[2]!
+    expect(pending.state).toBe("pending")
+    expect(pending.decidedBy).toBeUndefined()
+    expect(pending.answer?.path).toBe(`/approvals/${pending.id}/decision`)
+    const decided = real.items[3]!
+    expect(decided.decidedBy).toEqual({ kind: "delegate", operator: "operator:editor", channel: "delegate" })
+    expect(decided.answer).toBeUndefined()
+    expect(approvalsOfInbox(real)).toHaveLength(2)
   })
 
-  it("keeps an entry of a source it does not know, and an entry with no reason reads as having none", () => {
-    const page = readInbox({ items: [{ source: "future-source", id: "x_1", state: "pending" }] })
-    expect(page.items).toEqual([{ source: "future-source", id: "x_1", state: "pending" }])
-    expect(page.items[0]!.reason).toBeUndefined()
+  it("keeps a question as the daemon bounded it: choices, more, free text and fields", () => {
+    const q = byId("perm_q").prompt?.question as Record<string, unknown>
+    expect(q).toMatchObject({ prompt: "Which one?", more: 3, allowFreeText: true, freeTextOptionId: "free" })
+    expect(q.choices).toHaveLength(50)
+    expect(q.fields).toHaveLength(1)
+    expect(byId("perm_q").prompt?.options).toEqual([{ optionId: "allow", name: "Allow once", kind: "allow_once" }])
+    expect(byId("perm_q").prompt?.moreOptions).toBeUndefined()
   })
 
-  it("never throws, and drops only what has no id or no source", () => {
-    for (const bad of [undefined, null, 3, "x", [], {}, { items: "x" }, { items: [null, 3, "x", [], {}, { id: "a" }, { source: "approval" }] }]) {
-      expect(readInbox(bad).items).toEqual([])
+  it("reads a held tool prompt by its option ids", () => {
+    expect(byId("perm_tool").prompt).toMatchObject({ text: "Allow Bash?", input: { command: "ls" }, options: [{ optionId: "allow" }] })
+  })
+})
+
+describe("readInbox on a body it cannot trust", () => {
+  it("never throws, and a body that is not a list is malformed, never an empty list", () => {
+    for (const bad of [undefined, null, 3, "x", [], {}, { items: "x" }, { items: {} }]) {
+      expect(readInbox(bad)).toEqual({ items: [], malformed: true })
     }
-    const page = readInbox({ items: [{ source: "approval", id: "a1", answer: { method: "POST" }, approval: "not a record" }, { source: "question", id: "q1", permission: 5 }] })
+  })
+
+  it("an empty list is an empty list, not malformed", () => {
+    expect(readInbox({ items: [], history: "approvals-only", limit: 50 })).toEqual({ items: [], history: "approvals-only", limit: 50 })
+  })
+
+  it("counts the entries it dropped, and keeps the rest", () => {
+    const page = readInbox({ items: [null, 3, "x", [], {}, { id: "a" }, { source: "approval" }, { source: "approval", id: "ok" }] })
+    expect(page.items.map(i => i.id)).toEqual(["ok"])
+    expect(page.unreadable).toBe(7)
+    expect(page.malformed).toBeUndefined()
+  })
+
+  it("adds the options it could not read to those the daemon left out, and says nothing when all read", () => {
+    const entry = (permission: unknown) => readInbox({ items: [{ source: "harness-permission", id: "p1", permission }] }).items[0]!.prompt
+    expect(entry({ options: [{ optionId: "a" }, { name: "no id" }, null, { optionId: "" }], moreOptions: 2 })).toMatchObject({ options: [{ optionId: "a" }], moreOptions: 5 })
+    expect(entry({ options: [{ name: "no id" }] })?.moreOptions).toBe(1)
+    expect(entry({ options: [{ optionId: "a" }] })?.moreOptions).toBeUndefined()
+    expect(entry({ options: [{ optionId: "a" }], moreOptions: 2 })?.moreOptions).toBe(2)
+  })
+
+  it("reads decidedBy as an object with a required kind; anything else is absent", () => {
+    const by = (decidedBy: unknown) => readInbox({ items: [{ source: "approval", id: "a1", decidedBy }] }).items[0]!.decidedBy
+    expect(by({ kind: "later-kind" })).toEqual({ kind: "later-kind" })
+    for (const bad of ["owner", 3, null, {}, { kind: "" }, { kind: 3 }, []]) expect(by(bad)).toBeUndefined()
+    expect(by({ kind: "owner", operator: 3, channel: "web" })).toEqual({ kind: "owner", channel: "web" })
+  })
+
+  it("keeps an entry of a source it does not know, and tolerates malformed members", () => {
+    expect(readInbox({ items: [{ source: "future-source", id: "x_1", state: "pending" }] }).items).toEqual([{ source: "future-source", id: "x_1", state: "pending" }])
+    const page = readInbox({ items: [{ source: "approval", id: "a1", answer: { method: "POST" }, approval: "no" }, { source: "question", id: "q1", permission: 5 }] })
     expect(page.items.map(i => i.id)).toEqual(["a1", "q1"])
     expect(page.items[0]!.answer).toBeUndefined()
-    expect(page.items[0]!.approval).toBeUndefined()
     expect(page.items[1]!.prompt).toBeUndefined()
-  })
-
-  it("reads an empty page", () => {
-    expect(readInbox({ items: [], history: "approvals-only", limit: 50 })).toEqual({ items: [], history: "approvals-only", limit: 50 })
+    expect(page.unreadable).toBeUndefined()
   })
 })
 
