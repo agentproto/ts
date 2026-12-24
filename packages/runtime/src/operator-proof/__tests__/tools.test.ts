@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { DAEMON_TOOL_NAMES } from "../../tools/daemon-tool-names.generated.js"
@@ -96,6 +96,8 @@ describe("reserved acts on a real gateway", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     })
     await bad.text()
+    // The counters are read on the server's `finish` event, which can land after the client has the body: wait for it.
+    await vi.waitFor(() => expect(reservedActsReport().callerProofs.invalid).toBeGreaterThanOrEqual(1))
     const act = reservedActsReport().reservedActs.permission_answer!
     expect(act.byProof.anonymous).toBeGreaterThanOrEqual(1)
     expect(act.byProof.operator).toBeGreaterThanOrEqual(1)

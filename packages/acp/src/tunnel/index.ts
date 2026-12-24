@@ -128,6 +128,7 @@ export {
   DEFAULT_WS_DIAL_TIMEOUT_MS,
   DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
   type TunnelServer,
+  type HttpInjectHeaders,
   type TunnelHttpLogEntry,
   type TunnelServerOptions,
   type PtyProcess,

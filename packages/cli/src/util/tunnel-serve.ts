@@ -13,9 +13,12 @@
 
 import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
+import { pairingCode } from "@agentproto/pairing-host"
+import { operatorCredentialHeaders, ORIGIN_SHAPE, PROXY_FORWARDING_HEADERS } from "@agentproto/runtime/operator-credential"
 import {
   DEFAULT_WS_DIAL_TIMEOUT_MS,
   DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
+  type HttpInjectHeaders,
   type TunnelHttpLogEntry,
   type TunnelServerOptions,
 } from "@agentproto/acp/tunnel"
@@ -75,6 +78,53 @@ export interface BuildTunnelServerOptionsInput {
    * and the gateway ignores any value it did not sign.
    */
   publicBase?: string
+  /**
+   * Present a paired-device proof, signed on the daemon side, for the traffic of this channel, labelled with
+   * this origin (`paired:<short code>`). Only the channel of an ordinary pairing
+   * sets it: a `host` pairing and the `serve --connect` tunnel never do, and
+   * their traffic stays without proof. The proof is computed for each request at
+   * the moment it is sent (it is bound to its method, target and body), HTTP and
+   * WebSocket, and read from the operator's file then; a file that cannot be
+   * read means the request goes out without it. Whatever proof header the far end
+   * put in a frame is dropped by the tunnel server in every case.
+   *
+   * The daemon reads it as `paired`, never `operator`: it says the call went
+   * through this paired device's channel, not that the operator wanted it, and
+   * not that the owner is present in person. It never seals rules, never proves
+   * an operator identity at launch and never changes the anonymous-operator
+   * setting.
+   */
+  pairedProofOrigin?: string
+}
+
+/** Same host and port, whatever the scheme (`ws://h:p` against `http://h:p`). */
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    const x = new URL(a)
+    const y = new URL(b)
+    const port = (u: URL): string => u.port || (u.protocol === "https:" || u.protocol === "wss:" ? "443" : "80")
+    return x.hostname === y.hostname && port(x) === port(y)
+  } catch {
+    return false
+  }
+}
+
+/** The origin label of a paired channel: `paired:` and the short code of its fingerprint. */
+export function pairedOriginOf(fingerprint: string): string | undefined {
+  const label = `paired:${pairingCode(fingerprint).toLowerCase()}`
+  return ORIGIN_SHAPE.test(label) ? label : undefined
+}
+
+/**
+ * Headers to put on a request that goes out signed: the proof, and the removal
+ * of the proxy-forwarding family a far end may have sent (the hop to the daemon
+ * is a direct loopback hop whatever the far end claims; a leftover would make
+ * the daemon treat the request as forwarded and the proof as invalid).
+ */
+function signedRequestHeaders(origin: string, method: string, url: string, body: Uint8Array | undefined): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  for (const h of PROXY_FORWARDING_HEADERS) out[h] = null
+  return { ...out, ...operatorCredentialHeaders({ url, method, body, origin }) }
 }
 
 /**
@@ -116,7 +166,7 @@ export function tunnelHttpLogLine(
 export function buildDaemonTunnelServerOptions(
   input: BuildTunnelServerOptionsInput,
 ): CommonTunnelServerOptions {
-  const { gateway, label, spawnPty, announcedTools, injectAuthToken, pairingScope, pairingFingerprint, publicBase } = input
+  const { gateway, label, spawnPty, announcedTools, injectAuthToken, pairingScope, pairingFingerprint, publicBase, pairedProofOrigin } = input
   const childLabelPrefix = input.childLabelPrefix ?? "pair"
   const injectHeaders: Record<string, string> = {
     ...(injectAuthToken ? { authorization: `Bearer ${injectAuthToken}` } : {}),
@@ -133,7 +183,11 @@ export function buildDaemonTunnelServerOptions(
     // Generic HTTP-relay upstream for `http_request` frames — the daemon's own
     // gateway, where /mcp, /sessions, /events, /permissions live.
     httpUpstream: gateway.url,
-    ...(Object.keys(injectHeaders).length > 0 ? { httpInjectHeaders: injectHeaders } : {}),
+    ...(pairedProofOrigin !== undefined
+      ? { httpInjectHeaders: ((r) => ({ ...injectHeaders, ...signedRequestHeaders(pairedProofOrigin, r.method, r.url, r.body) })) satisfies HttpInjectHeaders }
+      : Object.keys(injectHeaders).length > 0
+        ? { httpInjectHeaders: injectHeaders }
+        : {}),
     httpForwardTimeoutMs: DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
     wsDialTimeoutMs: DEFAULT_WS_DIAL_TIMEOUT_MS,
     httpStreamIdleTimeoutMs: 120_000,
@@ -151,6 +205,12 @@ export function buildDaemonTunnelServerOptions(
       // (no browser in the path) sets a loopback Origin matching the URL.
       const upstreamHeaders: Record<string, string> = {
         ...(headers as Record<string, string> | undefined),
+      }
+      // Signed only for the daemon's own gateway (same host and port as `gateway.url`), never for a named
+      // upstream (an imported service's origin): that one is somebody else's server.
+      if (pairedProofOrigin !== undefined && sameOrigin(url, gateway.url)) {
+        for (const name of Object.keys(upstreamHeaders)) if (PROXY_FORWARDING_HEADERS.includes(name.toLowerCase())) delete upstreamHeaders[name]
+        Object.assign(upstreamHeaders, operatorCredentialHeaders({ url: url.replace(/^ws(s?):/, "http$1:"), method: "GET", origin: pairedProofOrigin }))
       }
       if (!upstreamHeaders["origin"] && !upstreamHeaders["Origin"]) {
         try {

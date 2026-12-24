@@ -57,13 +57,13 @@ async function boot(): Promise<GatewayHandle> {
   return gw
 }
 
-async function connect(url: string, signed: boolean, query = ""): Promise<Client> {
+async function connect(url: string, signed: boolean | string, query = ""): Promise<Client> {
   const client = new Client({ name: "op-refuse", version: "0" })
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`${url}/mcp${query}`), {
       fetch: (input, init) => {
         if (!signed) return fetch(input, init)
-        const extra = operatorCredentialHeaders({ url: String(input), method: init?.method ?? "GET", body: init?.body as string | undefined, env: {} })
+        const extra = operatorCredentialHeaders({ url: String(input), method: init?.method ?? "GET", body: init?.body as string | undefined, env: {}, ...(typeof signed === "string" ? { origin: signed } : {}) })
         const headers = new Headers(init?.headers)
         for (const [k, v] of Object.entries(extra)) headers.set(k, v)
         return fetch(input, { ...init, headers })
@@ -138,6 +138,19 @@ describe("who may change the setting", () => {
     await bare.close()
     const raw = await readFile(join(home, "config.json"), "utf8").catch(() => "")
     expect(raw).not.toContain("anonymousOperator")
+  })
+
+  it("a call that comes through a paired device cannot change it, and is not refused for the closed acts", async () => {
+    const g = await boot()
+    const paired = await connect(g.url, "paired:01234567")
+    for (const args of [{ key: KEY, value: "allow" }, { key: KEY, value: { refuse: ["permission_answer"] } }, { key: KEY, unset: true }, { key: "defaults.identity", value: {} }]) {
+      expect(failed(await set(paired, args).catch(e => ({ isError: true, content: [{ type: "text", text: String(e) }] })))).toBe(true)
+    }
+    const raw = await readFile(join(home, "config.json"), "utf8").catch(() => "")
+    expect(raw).not.toContain("anonymousOperator")
+    await setting({ refuse: ["permission_answer"] })
+    expect(refused(await paired.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(false)
+    await paired.close()
   })
 
   it("a call with the operator proof writes it, and it is hot: the next bare call is refused", async () => {

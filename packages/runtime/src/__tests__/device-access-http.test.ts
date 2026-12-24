@@ -465,6 +465,20 @@ describe("device pairing over HTTP", () => {
       }, deps())
     })
 
+    it("a host that supplies exposedToolsMode `all` through appToolCallDeps does not open exposes.tools to a device", async () => {
+      const base = deps()
+      await withServer(async url => {
+        const { token } = await connect(url, ["acme/exposer"])
+        for (const tool of ["imported:svc/peek", "imported:svc/mutate"]) {
+          expect(await refused(await callTool(url, "acme/exposer", tool, { authorization: `Bearer ${token}` }))).toBe(true)
+        }
+        expect(imported).toEqual([])
+        // the same host setting still applies to a local call
+        const local = await callTool(url, "acme/exposer", "imported:svc/peek", { authorization: `Bearer ${DAEMON_BEARER}` })
+        expect(await local.text()).toContain("exposed result")
+      }, { appToolCallDeps: { ...base.appToolCallDeps!, exposedToolsMode: "all" } })
+    })
+
     it("a tool in ui.tools is still served to a device, and a local call (daemon bearer) still reaches the exposed read tool", async () => {
       await withServer(async base => {
         const { token } = await connect(base, ["acme/exposer"])

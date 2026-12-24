@@ -12,11 +12,13 @@
 import { statSync } from "node:fs"
 
 import { ensureOperatorCredentialFile, operatorCredentialPath, readOperatorCredential } from "./client.js"
-import { keyOfSecret, verifyOperatorProof, type ProofBinding } from "./proof.js"
+import { checkOperatorProof, keyOfSecret, type ProofBinding, type ProofCheck } from "./proof.js"
 
 export interface OperatorCredentialStore {
   /** Is `proof` a valid, fresh proof of this exact request? */
   verifyProof(proof: string, binding: ProofBinding, nowMs?: number): boolean
+  /** Same check, saying what the proof is: the operator's own tool, or a paired device's channel. */
+  checkProof(proof: string, binding: ProofBinding, nowMs?: number): ProofCheck | undefined
   /** Is a valid secret on file? */
   configured(): boolean
 }
@@ -41,9 +43,12 @@ export function createOperatorCredentialStore(path: string = operatorCredentialP
   }
   return {
     verifyProof(proof, binding, nowMs) {
-      if (proof.length === 0 || proof.length > 256) return false
+      return this.checkProof(proof, binding, nowMs)?.kind === "operator"
+    },
+    checkProof(proof, binding, nowMs) {
+      if (proof.length === 0 || proof.length > 256) return undefined
       refresh()
-      return key !== undefined && verifyOperatorProof(key, proof, binding, nowMs)
+      return key === undefined ? undefined : checkOperatorProof(key, proof, binding, nowMs)
     },
     configured() {
       refresh()
