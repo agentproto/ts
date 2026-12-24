@@ -23,7 +23,6 @@ inputs:
           description: An http(s) address, a path on the host such as /connections, or empty for none.
         caps:
           type: object
-          required: [default]
           properties:
             default: { type: integer, minimum: 1, maximum: 1000 }
           additionalProperties: false
