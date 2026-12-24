@@ -1,9 +1,13 @@
 import "./style.css"
 import { applyKit, initialKit, renderShell, renderTopbar, renderTabbar, escapeHtml } from "@agentproto/app-shell"
 import { connect, openLink } from "./bridge.js"
-import { loadMailboxes, loadSettingsModel, saveSettings } from "./mail.js"
+import { loadMailboxes, loadRules, loadSettingsModel, loadThread, loadWaiting, saveSettings, searchMail } from "./mail.js"
+import { renderInbox, type InboxState } from "./pages/inbox.js"
+import { renderRules, type RulesState } from "./pages/rules.js"
+import { renderSearch, type SearchState } from "./pages/search.js"
 import { renderSettings, type SettingsState } from "./pages/settings.js"
-import { ROUTES, routeFromHash } from "./routes.js"
+import { renderThread, type ThreadState } from "./pages/thread.js"
+import { ROUTES, routeFromHash, routeParam } from "./routes.js"
 import { pickLocale, setLocale, t } from "./strings/index.js"
 import { renderBody, renderMailboxPicker, type ScreenState } from "./view.js"
 
@@ -13,6 +17,22 @@ let root: HTMLElement
 let state: ScreenState = { kind: "loading" }
 let chosenMailbox: string | undefined
 let settingsState: SettingsState = { kind: "loading" }
+let inboxState: InboxState = { kind: "loading" }
+let rulesState: RulesState = { kind: "loading" }
+let threadState: ThreadState = { kind: "loading" }
+let searchState: SearchState = { kind: "idle" }
+
+/** Pages that read through the mailbox wait for it; the others read the app's own data. */
+function renderPage(id: string): string {
+  if (id === "more") return renderSettings(settingsState)
+  if (id === "inbox") return renderInbox(inboxState)
+  if (id === "rules") return renderRules(rulesState)
+  if (id === "thread" || id === "search") {
+    if (state.kind !== "ready") return renderBody(id, state)
+    return id === "thread" ? renderThread(threadState) : renderSearch(searchState)
+  }
+  return renderBody(id, state)
+}
 
 function paint(): void {
   const route = routeFromHash(window.location.hash)
@@ -33,7 +53,7 @@ function paint(): void {
   const kit = topbar.querySelector<HTMLSelectElement>(".kit-switch")
   if (kit) kit.value = initialKit(window.location.search, KIT_KEY)
   const view = root.querySelector("#view") as HTMLElement
-  view.innerHTML = `<div class="page-head"><h2>${escapeHtml(t(route.title))}</h2></div>${route.id === "more" ? renderSettings(settingsState) : renderBody(route.id, state)}`
+  view.innerHTML = `<div class="page-head"><h2>${escapeHtml(t(route.title))}</h2><a class="tiny" href="#/search" data-action="go-search">${escapeHtml(t("nav.search"))}</a></div>${renderPage(route.id)}`
 }
 
 async function refresh(saveFailed = false): Promise<void> {
@@ -46,6 +66,54 @@ async function refresh(saveFailed = false): Promise<void> {
   }
   paint()
   if (routeFromHash(window.location.hash).id === "more") await refreshSettings(saveFailed)
+  else await loadRoute()
+}
+
+async function loadRoute(): Promise<void> {
+  const id = routeFromHash(window.location.hash).id
+  if (id === "inbox") {
+    inboxState = { kind: "loading" }
+    paint()
+    try {
+      inboxState = { kind: "ready", waiting: await loadWaiting() }
+    } catch {
+      inboxState = { kind: "error" }
+    }
+    paint()
+  } else if (id === "rules") {
+    rulesState = { kind: "loading" }
+    paint()
+    try {
+      rulesState = { kind: "ready", rules: await loadRules() }
+    } catch {
+      rulesState = { kind: "error" }
+    }
+    paint()
+  } else if (id === "thread" && state.kind === "ready") {
+    const threadId = routeParam(window.location.hash)
+    const mailbox = state.current
+    threadState = { kind: "loading" }
+    paint()
+    try {
+      if (!threadId) throw new Error("no thread")
+      threadState = { kind: "ready", thread: await loadThread(state, threadId), mailbox }
+    } catch {
+      threadState = { kind: "error" }
+    }
+    paint()
+  }
+}
+
+async function runSearch(query: string): Promise<void> {
+  if (state.kind !== "ready" || query.trim() === "") return
+  searchState = { kind: "loading", query }
+  paint()
+  try {
+    searchState = { kind: "ready", query, result: await searchMail(state, query) }
+  } catch {
+    searchState = { kind: "error", query }
+  }
+  paint()
 }
 
 async function refreshSettings(saveFailed = false): Promise<void> {
@@ -73,6 +141,7 @@ async function save(patch: { connection?: string | null; mailbox?: string | null
 function onRoute(): void {
   paint()
   if (routeFromHash(window.location.hash).id === "more") void refreshSettings()
+  else void loadRoute()
 }
 
 function bind(): void {
@@ -97,6 +166,13 @@ function bind(): void {
       const href = el.getAttribute("href")
       if (href) openLink(href)
     }
+  })
+
+  root.addEventListener("submit", event => {
+    const form = event.target as HTMLFormElement
+    if (!form.matches("[data-action=search]")) return
+    event.preventDefault()
+    void runSearch((form.elements.namedItem("q") as HTMLInputElement).value)
   })
 
   window.addEventListener("hashchange", onRoute)

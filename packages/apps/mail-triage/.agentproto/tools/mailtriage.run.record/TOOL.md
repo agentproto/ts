@@ -59,6 +59,7 @@ inputs:
               from: { type: string }
               subject: { type: string }
               reason: { type: string }
+              received_at: { type: string, description: ISO date the mail arrived }
         errors:
           type: array
           items:

@@ -90,6 +90,12 @@ describe("recording a pass", () => {
     await expect(R.recordRun(dir, id, report())).rejects.toThrow(/already has a report/)
   })
 
+  it("keeps the arrival date of a waiting mail, and refuses a bad one", async () => {
+    await pass(NOW, report({ waiting: [{ from: "a@example.com", subject: "Quote", reason: "needs a human", received_at: "2026-12-20T08:00:00.000Z" }] }))
+    expect((await R.readWaiting(dir))!.items[0]!.received_at).toBe("2026-12-20T08:00:00.000Z")
+    await expect(pass(NOW, report({ waiting: [{ from: "a@example.com", subject: "s", reason: "r", received_at: "not a date" }] }))).rejects.toThrow(/received_at/)
+  })
+
   it("keeps the waiting list of the latest recorded pass", async () => {
     await pass(NOW - 2 * MIN, report({ waiting: [{ from: "a@example.com", subject: "Quote", reason: "needs a human" }] }))
     expect((await R.readWaiting(dir))!.items.map(i => i.reason)).toEqual(["needs a human"])

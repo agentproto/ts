@@ -6,7 +6,7 @@ import { APP_ID, BridgeError, callApp } from "./bridge.js"
 import { safeHostUrl, safeHttpUrl } from "./url.js"
 
 /** Every mailbox tool the screen may call. Pages extend this list. */
-export const MAIL_TOOLS = ["mailbox_list"] as const
+export const MAIL_TOOLS = ["mailbox_list", "mailbox_search", "mailbox_get_thread"] as const
 export type MailTool = (typeof MAIL_TOOLS)[number]
 
 export interface Rights {
@@ -27,7 +27,7 @@ export interface Mailbox {
 export type MailboxState =
   | { kind: "no-mailbox"; connectionsUrl?: string }
   | { kind: "unreachable" }
-  | { kind: "ready"; mailboxes: Mailbox[]; current: Mailbox; connectionsUrl?: string }
+  | { kind: "ready"; connection: string; mailboxes: Mailbox[]; current: Mailbox; connectionsUrl?: string }
 
 interface Settings {
   connection: string | null
@@ -95,7 +95,7 @@ export async function loadMailboxes(preferred?: string): Promise<MailboxState> {
   if (mailboxes.length === 0) return { kind: "no-mailbox", ...link }
   const wanted = preferred ?? settings.mailbox
   const current = mailboxes.find(m => m.id === wanted) ?? mailboxes[0]!
-  return { kind: "ready", mailboxes, current, ...link }
+  return { kind: "ready", connection: settings.connection, mailboxes, current, ...link }
 }
 
 /** Link to the mailbox's own web page, on the right account. */
@@ -146,4 +146,155 @@ export async function loadSettingsModel(): Promise<SettingsModel> {
   }
   if (mailboxes.length === 0) return { ...base, mailboxes: { kind: "none" } }
   return { ...base, mailboxes: { kind: "ready", mailboxes, current: mailboxes.find(m => m.id === settings.mailbox) ?? mailboxes[0] } }
+}
+
+/* ------------------------------------------------------------ waiting list */
+
+export interface WaitingItem {
+  id: string | null
+  from: string
+  subject: string
+  reason: string
+  receivedAt?: string
+}
+
+export interface WaitingList {
+  updatedAt?: string
+  items: WaitingItem[]
+}
+
+const text = (v: unknown): string => (typeof v === "string" ? v : "")
+
+/** The list the latest recorded pass left, or null when no pass was recorded. */
+export async function loadWaiting(): Promise<WaitingList | null> {
+  const res = (await callApp("app_data_read", { appId: APP_ID, path: "waiting.json" })) as { exists?: boolean; content?: unknown }
+  const c = res?.content as { updated_at?: unknown; items?: unknown } | undefined
+  if (res?.exists === false || !c || typeof c !== "object") return null
+  const items = Array.isArray(c.items) ? c.items : []
+  return {
+    ...(typeof c.updated_at === "string" ? { updatedAt: c.updated_at } : {}),
+    items: items.flatMap(raw => {
+      const w = raw as Record<string, unknown>
+      if (!w || typeof w !== "object") return []
+      return [
+        {
+          id: typeof w.id === "string" && w.id !== "" ? w.id : null,
+          from: text(w.from),
+          subject: text(w.subject),
+          reason: text(w.reason),
+          ...(typeof w.received_at === "string" && !Number.isNaN(Date.parse(w.received_at)) ? { receivedAt: w.received_at } : {}),
+        },
+      ]
+    }),
+  }
+}
+
+/* ------------------------------------------------------------------ rules */
+
+export interface RuleFamily {
+  id: string
+  name: string
+  enabled: boolean
+  action: string
+  labelName: string | null
+  query: string | null
+  cap: number
+}
+
+export interface RulesView {
+  guard: string
+  neverFile: string[]
+  families: RuleFamily[]
+}
+
+/** Exactly what `mailtriage.rules.get` returned: same order, nothing recomposed. */
+export async function loadRules(): Promise<RulesView> {
+  const raw = (await callApp("mailtriage.rules.get")) as Record<string, unknown>
+  if (!raw || typeof raw.guard !== "string" || !Array.isArray(raw.families)) throw new BridgeError("unexpected rules answer")
+  return {
+    guard: raw.guard,
+    neverFile: Array.isArray(raw.never_file) ? raw.never_file.filter((v): v is string => typeof v === "string") : [],
+    families: raw.families.map(item => {
+      const f = item as Record<string, unknown>
+      return {
+        id: text(f.id),
+        name: text(f.name) || text(f.id),
+        enabled: f.enabled !== false,
+        action: text(f.action),
+        labelName: typeof f.label_name === "string" ? f.label_name : null,
+        query: typeof f.query === "string" ? f.query : null,
+        cap: typeof f.cap === "number" ? f.cap : 0,
+      }
+    }),
+  }
+}
+
+/* ----------------------------------------------------------- thread, search */
+
+export interface ThreadMessage {
+  id: string
+  from: string
+  to: string
+  subject: string
+  body: string
+  at: string
+}
+
+export interface ThreadView {
+  id: string
+  messages: ThreadMessage[]
+  /** The connector's own web address for the thread; never guessed. */
+  webUrl?: string
+}
+
+export async function loadThread(state: { connection: string; current: Mailbox }, threadId: string): Promise<ThreadView> {
+  const raw = (await callMail(state.connection, "mailbox_get_thread", { mailbox: state.current.id, thread_id: threadId })) as {
+    thread?: { id?: unknown; webUrl?: unknown; messages?: unknown }
+  }
+  const th = raw?.thread
+  if (!th || !Array.isArray(th.messages)) throw new BridgeError("unexpected thread answer")
+  const webUrl = safeHttpUrl(th.webUrl)
+  return {
+    id: typeof th.id === "string" ? th.id : threadId,
+    messages: th.messages.map(item => {
+      const m = item as Record<string, unknown>
+      return { id: text(m.id), from: text(m.from), to: text(m.to), subject: text(m.subject), body: text(m.text) || text(m.snippet), at: text(m.timestamp) }
+    }),
+    ...(webUrl ? { webUrl } : {}),
+  }
+}
+
+/** Link to open a thread on the mailbox's own web page: the thread's address, else the chosen mailbox's. */
+export function threadLink(thread: ThreadView, mailbox: Mailbox): string | undefined {
+  return thread.webUrl ?? safeHttpUrl(mailbox.webUrl)
+}
+
+export interface SearchHit {
+  id: string
+  threadId: string
+  from: string
+  subject: string
+  snippet: string
+  at: string
+}
+
+export interface SearchResult {
+  hits: SearchHit[]
+  more: boolean
+}
+
+export async function searchMail(state: { connection: string; current: Mailbox }, query: string): Promise<SearchResult> {
+  const raw = (await callMail(state.connection, "mailbox_search", { mailbox: state.current.id, query, limit: 20 })) as {
+    items?: unknown
+    truncated?: unknown
+  }
+  const items = Array.isArray(raw?.items) ? raw.items : []
+  return {
+    hits: items.flatMap(item => {
+      const m = item as Record<string, unknown>
+      if (!m || typeof m.id !== "string") return []
+      return [{ id: m.id, threadId: text(m.threadId) || m.id, from: text(m.from), subject: text(m.subject), snippet: text(m.snippet), at: text(m.timestamp) }]
+    }),
+    more: raw?.truncated === true,
+  }
 }
