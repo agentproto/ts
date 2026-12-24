@@ -142,7 +142,20 @@ describe("preset note", () => {
   })
 
   it("rejects a notedAt that is not ISO 8601", async () => {
-    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "yesterday" })).rejects.toThrow()
+    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "yesterday" })).rejects.toMatchObject({
+      name: "UserPresetValidationError",
+      code: "invalid_noted_at",
+    })
+    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "2026-02-30" })).rejects.toBeInstanceOf(
+      UserPresetValidationError,
+    )
+  })
+
+  it("accepts a real calendar date and a datetime with an offset", async () => {
+    await saveUserPreset({ id: "a", label: "A", notedAt: "2026-02-28" })
+    await saveUserPreset({ id: "b", label: "B", notedAt: "2026-12-24T10:00:00+01:00" })
+    expect((await getUserPreset("a"))?.notedAt).toBe("2026-02-28")
+    expect((await getUserPreset("b"))?.notedAt).toBe("2026-12-24T10:00:00+01:00")
   })
 })
 

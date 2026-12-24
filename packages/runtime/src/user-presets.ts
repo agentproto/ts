@@ -359,7 +359,12 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
 /** Write-path only: the stored schema stays lenient so a hand-edited value
  *  never makes the whole presets file unreadable. */
 function isIsoDateOrDatetime(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}(T[\w:.+-]+)?$/.test(value) && !Number.isNaN(Date.parse(value))
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T[\w:.+-]+)?$/.exec(value)
+  if (!m || Number.isNaN(Date.parse(value))) return false
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const cal = new Date(Date.UTC(y, mo - 1, d))
+  // Date.parse rolls 2026-02-30 over to March; require the parts to round-trip.
+  return cal.getUTCFullYear() === y && cal.getUTCMonth() === mo - 1 && cal.getUTCDate() === d
 }
 
 /** Add or replace a preset by id. Throws `UserPresetsFileError` (and writes
