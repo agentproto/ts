@@ -295,6 +295,7 @@ export function makeProviderFinalCheckpoint(deps: Pick<SpawnAgentSessionDeps, "r
       mode: "checkpoint",
       snapshotUncommitted: true,
       refPrefix: config.refPrefix,
+      checkpointPush: config.push,
       deadlineMs: config.timeoutMs,
     })
   }

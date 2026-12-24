@@ -110,7 +110,7 @@ describe("navigation", () => {
   })
 
   it("gives every page its title and a not-measured slot", async () => {
-    for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"], ["more", "More"]] as const) {
+    for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"]] as const) {
       const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one")] }), "en-US", `#/${route}`)
       await settle()
       expect(doc.querySelector("h1")?.textContent).toBe(title)

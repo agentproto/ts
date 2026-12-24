@@ -105,6 +105,60 @@ describe("touchUserPreset", () => {
   })
 })
 
+describe("preset note", () => {
+  it("round-trips note and notedAt through the list", async () => {
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes", note: "Use for cheap runs", notedAt: "2026-12-24" })
+    const [preset] = await listUserPresets()
+    expect(preset).toMatchObject({ note: "Use for cheap runs", notedAt: "2026-12-24" })
+  })
+
+  it("loads a presets file without the fields", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      userPresetsPath(),
+      JSON.stringify({ version: 1, presets: [{ id: "old", label: "Old", harness: "hermes" }] }),
+    )
+    const [preset] = await listUserPresets()
+    expect(preset?.id).toBe("old")
+    expect(preset?.note).toBeUndefined()
+  })
+
+  it("loads a file whose notedAt is not ISO 8601", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      userPresetsPath(),
+      JSON.stringify({ version: 1, presets: [{ id: "odd", label: "Odd", notedAt: "yesterday" }, { id: "ok", label: "Ok" }] }),
+    )
+    const presets = await listUserPresets()
+    expect(presets.map(p => p.id)).toEqual(["odd", "ok"])
+  })
+
+  it("re-saving without note removes it", async () => {
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes", note: "x", notedAt: "2026-12-24T10:00:00Z" })
+    await saveUserPreset({ id: "n", label: "N", harness: "hermes" })
+    const preset = await getUserPreset("n")
+    expect(preset?.note).toBeUndefined()
+    expect(preset?.notedAt).toBeUndefined()
+  })
+
+  it("rejects a notedAt that is not ISO 8601", async () => {
+    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "yesterday" })).rejects.toMatchObject({
+      name: "UserPresetValidationError",
+      code: "invalid_noted_at",
+    })
+    await expect(saveUserPreset({ id: "n", label: "N", notedAt: "2026-02-30" })).rejects.toBeInstanceOf(
+      UserPresetValidationError,
+    )
+  })
+
+  it("accepts a real calendar date and a datetime with an offset", async () => {
+    await saveUserPreset({ id: "a", label: "A", notedAt: "2026-02-28" })
+    await saveUserPreset({ id: "b", label: "B", notedAt: "2026-12-24T10:00:00+01:00" })
+    expect((await getUserPreset("a"))?.notedAt).toBe("2026-02-28")
+    expect((await getUserPreset("b"))?.notedAt).toBe("2026-12-24T10:00:00+01:00")
+  })
+})
+
 describe("deriveRecentSpawnConfigs", () => {
   /** A minimal agent-cli row — override per case. Mirrors crash-reaper.test.ts's
    *  own `row()` fixture helper. */

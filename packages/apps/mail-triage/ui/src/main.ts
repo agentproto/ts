@@ -1,7 +1,8 @@
 import "./style.css"
 import { applyKit, initialKit, renderShell, renderTopbar, renderTabbar, escapeHtml } from "@agentproto/app-shell"
 import { connect, openLink } from "./bridge.js"
-import { loadMailboxes } from "./mail.js"
+import { loadMailboxes, loadSettingsModel, saveSettings } from "./mail.js"
+import { renderSettings, type SettingsState } from "./pages/settings.js"
 import { ROUTES, routeFromHash } from "./routes.js"
 import { pickLocale, setLocale, t } from "./strings/index.js"
 import { renderBody, renderMailboxPicker, type ScreenState } from "./view.js"
@@ -11,6 +12,7 @@ let root: HTMLElement
 
 let state: ScreenState = { kind: "loading" }
 let chosenMailbox: string | undefined
+let settingsState: SettingsState = { kind: "loading" }
 
 function paint(): void {
   const route = routeFromHash(window.location.hash)
@@ -31,10 +33,10 @@ function paint(): void {
   const kit = topbar.querySelector<HTMLSelectElement>(".kit-switch")
   if (kit) kit.value = initialKit(window.location.search, KIT_KEY)
   const view = root.querySelector("#view") as HTMLElement
-  view.innerHTML = `<div class="page-head"><h2>${escapeHtml(t(route.title))}</h2></div>${renderBody(route.id, state)}`
+  view.innerHTML = `<div class="page-head"><h2>${escapeHtml(t(route.title))}</h2></div>${route.id === "more" ? renderSettings(settingsState) : renderBody(route.id, state)}`
 }
 
-async function refresh(): Promise<void> {
+async function refresh(saveFailed = false): Promise<void> {
   state = { kind: "loading" }
   paint()
   try {
@@ -43,6 +45,34 @@ async function refresh(): Promise<void> {
     state = { kind: "bridge-error" }
   }
   paint()
+  if (routeFromHash(window.location.hash).id === "more") await refreshSettings(saveFailed)
+}
+
+async function refreshSettings(saveFailed = false): Promise<void> {
+  try {
+    settingsState = { kind: "ready", model: await loadSettingsModel(), ...(saveFailed ? { saveFailed } : {}) }
+  } catch {
+    settingsState = { kind: "error" }
+  }
+  paint()
+}
+
+async function save(patch: { connection?: string | null; mailbox?: string | null }): Promise<void> {
+  if (settingsState.kind === "ready") settingsState = { ...settingsState, saving: true }
+  paint()
+  let failed = false
+  try {
+    await saveSettings(patch)
+  } catch {
+    failed = true
+  }
+  chosenMailbox = undefined
+  await refresh(failed)
+}
+
+function onRoute(): void {
+  paint()
+  if (routeFromHash(window.location.hash).id === "more") void refreshSettings()
 }
 
 function bind(): void {
@@ -53,12 +83,15 @@ function bind(): void {
       chosenMailbox = target.value
       void refresh()
     }
+    if (target.matches("[data-action=connection]")) void save({ connection: target.value || null, mailbox: null })
+    if (target.matches("[data-action=settings-mailbox]")) void save({ mailbox: target.value || null })
   })
 
   root.addEventListener("click", event => {
     const el = (event.target as HTMLElement).closest<HTMLElement>("[data-action]")
     if (!el) return
     if (el.dataset.action === "retry") void refresh()
+    if (el.dataset.action === "go-sort") window.location.hash = "#/inbox"
     if (el.dataset.action === "open-connections" || el.dataset.action === "open-mailbox") {
       event.preventDefault()
       const href = el.getAttribute("href")
@@ -66,7 +99,7 @@ function bind(): void {
     }
   })
 
-  window.addEventListener("hashchange", paint)
+  window.addEventListener("hashchange", onRoute)
 }
 
 function start(): void {
@@ -82,7 +115,7 @@ function boot(): void {
   applyKit(initialKit(window.location.search, KIT_KEY), KIT_KEY)
   paint()
   connect()
-    .then(refresh)
+    .then(() => refresh())
     .catch(() => {
       state = { kind: "bridge-error" }
       paint()

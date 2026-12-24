@@ -106,3 +106,44 @@ export function mailboxLink(mailbox: Mailbox): string | undefined {
   }
   return undefined
 }
+
+/** A connection the host has imported; only its alias is used. */
+export async function listConnections(): Promise<string[]> {
+  const res = (await callApp("mcp_imported_list", {})) as { imports?: Array<{ alias?: unknown }> }
+  const list = Array.isArray(res?.imports) ? res.imports : []
+  return list.flatMap(i => (typeof i?.alias === "string" && i.alias !== "" ? [i.alias] : []))
+}
+
+/** Writes some settings through the app's own tool. */
+export async function saveSettings(patch: { connection?: string | null; mailbox?: string | null }): Promise<void> {
+  await callApp("mailtriage.settings.set", { patch })
+}
+
+export type MailboxesOf =
+  | { kind: "no-connection" }
+  | { kind: "none" }
+  | { kind: "unreachable" }
+  | { kind: "ready"; mailboxes: Mailbox[]; current: Mailbox | undefined }
+
+export interface SettingsModel {
+  connections: string[]
+  connection: string | null
+  mailbox: string | null
+  connectionsUrl?: string
+  mailboxes: MailboxesOf
+}
+
+/** Everything the Settings page shows. A bridge failure rejects. */
+export async function loadSettingsModel(): Promise<SettingsModel> {
+  const [settings, connections] = await Promise.all([readSettings(), listConnections()])
+  const base = { connections, connection: settings.connection, mailbox: settings.mailbox, ...(settings.connectionsUrl ? { connectionsUrl: settings.connectionsUrl } : {}) }
+  if (!settings.connection) return { ...base, mailboxes: { kind: "no-connection" } }
+  let mailboxes: Mailbox[]
+  try {
+    mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
+  } catch {
+    return { ...base, mailboxes: { kind: "unreachable" } }
+  }
+  if (mailboxes.length === 0) return { ...base, mailboxes: { kind: "none" } }
+  return { ...base, mailboxes: { kind: "ready", mailboxes, current: mailboxes.find(m => m.id === settings.mailbox) ?? mailboxes[0] } }
+}

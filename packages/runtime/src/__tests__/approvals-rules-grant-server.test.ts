@@ -254,9 +254,9 @@ describe("the rules reads of the panel, with and without a grant", () => {
 
   it("refuses a late code and a late token with a code of their own, and a made-up one as invalid", async () => {
     await withServer(async rig => {
-      const real = Date.now()
       // The clock is moved for one call at a time and put back before the next code is made: a late code is swept with every other that is late.
-      const at = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(real + ms)
+      // It is read when it is moved, after the code or the token exists, so the moved clock always passes the real expiry.
+      const at = (ms: number) => { const base = Date.now(); return vi.spyOn(Date, "now").mockReturnValue(base + ms) }
       const late = await rig.mint()
       let now = at(GRANT_CODE_TTL_MS + 1)
       const a = await rig.call(RULES, withCode(late))

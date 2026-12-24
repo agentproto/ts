@@ -140,6 +140,7 @@ export const presetsToolDoc = defineToolFamilyDoc({
       returns: "`preset`.",
       pitfalls: [
         "`id` is lowercase kebab-case; saving an existing id replaces it but keeps its `lastUsedAt` unless you set one.",
+        "Saving replaces the whole preset: re-saving without `note`/`notedAt` removes them. `note` is free text, `notedAt` an ISO 8601 date or datetime.",
         "A missing `extends` target, a cycle, or a second preset with the same `defaultFor` is rejected.",
         "`adapter` is a deprecated alias of `harness`; the flat fields win over the nested `config` form.",
         "Explicit fields on the spawn call always win over the preset's.",
