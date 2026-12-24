@@ -173,3 +173,16 @@ describe("resolveWorkflowRef", () => {
     expect(() => resolveWorkflowRef("@acme/wf", {})).toThrow(/routine_ref_unresolvable/)
   })
 })
+
+describe("workflows declared on an agent card: a file that cannot be read", () => {
+  it("reports an unparseable WORKFLOW.md as an invalid entry without blocking the card's other workflows", async () => {
+    const f = setup({ workflows: ["./bad", "./good"], routines: [{ inline: routine("daily", "good") }] })
+    mkdirSync(join(f.cardDir, "bad"), { recursive: true })
+    writeFileSync(join(f.cardDir, "bad/WORKFLOW.md"), "---\n: [unclosed\n---\n")
+    wfFile(join(f.cardDir, "good/WORKFLOW.md"), "good")
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("workflows[0]") && e.error.includes("not valid"))).toBe(true)
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    expect(f.cron.list()).toHaveLength(1)
+  })
+})

@@ -120,12 +120,18 @@ async function resolveCardWorkflows(
       if (spec.inline !== undefined) continue // nothing on disk to resolve
       if (typeof spec.file === "string" && spec.file !== "") {
         const path = await resolveEntryFile(spec.file, dirname(card.path), root, "WORKFLOW.md")
-        let id: unknown
+        let source: string
         try {
-          id = (matter(await readFile(path, "utf8")).data as { id?: unknown }).id
+          source = await readFile(path, "utf8")
         } catch (err) {
           if (isMissing(err)) throw new EntryError(`workflow file '${spec.file}' does not exist`)
-          throw err instanceof EntryError ? err : new EntryError(`workflow file '${spec.file}' is not readable: ${msg(err)}`)
+          throw err // not an invalid entry: the owner's jobs are kept
+        }
+        let id: unknown
+        try {
+          id = (matter(source).data as { id?: unknown }).id
+        } catch (err) {
+          throw new EntryError(`workflow file '${spec.file}' is not valid: ${msg(err)}`)
         }
         if (typeof id !== "string" || id === "") throw new EntryError(`workflow file '${spec.file}' has no id`)
         if (out.some(w => w.id === id)) throw new EntryError(`workflow id '${id}' is declared more than once; the first one is kept`)
