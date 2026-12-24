@@ -124,10 +124,14 @@ describe("createAcpClient — release under permissionHold (permissionRelease)",
     const requestPermission = vi.fn().mockResolvedValue(answer)
     const release = vi.fn().mockResolvedValue(true)
     const client = await createAcpClient({ ...fakeStreams(), permissionHold: true, permissionRelease: release, handlers: { requestPermission } as never })
-    await client.newSession({ cwd: "/tmp" })
+    const session = await client.newSession({ cwd: "/tmp" })
+    // An open prompt stream: an agent-prompt event, if one were emitted, would be the next thing it yields.
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const next = iter.next()
     expect(await capturedHandlersFactory!().requestPermission(PERM_PARAMS)).toEqual(answer)
     expect(release).toHaveBeenCalledWith(PERM_PARAMS)
     expect(requestPermission).toHaveBeenCalledTimes(1)
+    expect(await Promise.race([next, new Promise<string>(r => setTimeout(() => r("no event"), 50))])).toBe("no event")
   })
 
   it.each([

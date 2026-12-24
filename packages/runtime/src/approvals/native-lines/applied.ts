@@ -37,9 +37,9 @@ export interface AdapterLinesReport {
   /** The keys written in each agent's own block; a line may be written there only. */
   agentLines?: Readonly<Record<string, readonly string[]>>
   /** The keys put back in an agent's own block because the agent refused them before our general line. */
+  restoredDeny?: Readonly<Record<string, readonly string[]>>
   /** A markdown agent file is present: no question is released under `permissionHold`. */
   releaseHeldBy?: "markdown-agents"
-  restoredDeny?: Readonly<Record<string, readonly string[]>>
   /** Agents defined or overridden by a markdown file: no block of ours was written for them. */
   agentsNotWritten?: readonly string[]
   limit?: { kind: "config-unreadable"; files: readonly string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: readonly string[] } | { kind: "builtin-agent-overridden"; agents: readonly string[]; files: readonly string[] } | { kind: "builtin-agents-unknown"; reason: "version" | "home" | "platform"; version?: string }

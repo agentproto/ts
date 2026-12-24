@@ -1,5 +1,5 @@
 ---
-"@agentproto/acp": patch
+"@agentproto/acp": minor
 "@agentproto/harness": minor
 "@agentproto/runtime": minor
 ---
