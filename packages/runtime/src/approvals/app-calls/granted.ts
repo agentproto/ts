@@ -25,6 +25,8 @@ export interface GrantedLink {
 }
 
 const NAME = "approvalId"
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
+const hasOwn = (v: unknown, key: string): boolean => isRecord(v) && Object.prototype.hasOwnProperty.call(v, key)
 
 /**
  * Does the tool declare `approvalId` as a top-level input, in its zod `inputSchema` or its JSON Schema `inputs`?
@@ -34,12 +36,16 @@ const NAME = "approvalId"
  */
 export function declaresApprovalInput(tool: Pick<ToolHandle, "inputSchema" | "inputs">): boolean {
   try {
-    const zod = tool.inputSchema as unknown as { shape?: unknown; _def?: { shape?: unknown } } | undefined
-    const shape = zod === undefined ? undefined : typeof zod._def?.shape === "function" ? (zod._def.shape as () => unknown)() : zod.shape ?? zod._def?.shape
-    if (typeof shape === "object" && shape !== null && Object.prototype.hasOwnProperty.call(shape, NAME)) return true
-    const json = tool.inputs as { type?: unknown; properties?: unknown } | undefined
-    if (json === undefined || (json.type !== undefined && json.type !== "object")) return false
-    return typeof json.properties === "object" && json.properties !== null && Object.prototype.hasOwnProperty.call(json.properties, NAME)
+    const zod: unknown = tool.inputSchema
+    if (isRecord(zod)) {
+      const def = zod._def
+      const lazy = isRecord(def) ? def.shape : undefined
+      const shape = typeof lazy === "function" ? Reflect.apply(lazy, def, []) : zod.shape ?? lazy
+      if (hasOwn(shape, NAME)) return true
+    }
+    const json: unknown = tool.inputs
+    if (!isRecord(json) || (json.type !== undefined && json.type !== "object")) return false
+    return hasOwn(json.properties, NAME)
   } catch {
     return false
   }
