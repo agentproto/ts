@@ -585,6 +585,7 @@ describe("the text of an approval step, which a person reads", () => {
     expect(JSON.stringify(b.events), token).not.toContain(token)
     expect(JSON.stringify(b.events)).toContain("Ship the build with [redacted] now")
     expect(JSON.stringify(status), token).not.toContain(token)
+    await b.runner.flush()
     expect(filesText(tmpDir), token).not.toContain(token)
     b.engine.dispose()
   })
@@ -600,6 +601,7 @@ describe("the text of an approval step, which a person reads", () => {
 
   it("the request is bound to the run and the step, not to the text: the payload is the same whether a token was hidden or not, and two texts differing only by a token are two requests", async () => {
     const one = await park("Ship it with sk-live-0123456789abcdef now")
+    const firstDir = tmpDir
     const two = await park("Ship it with sk-live-fedcba9876543210 now")
     for (const { b, request } of [one, two]) {
       const payload = b.engine.getPayload(request.id) as Record<string, unknown>
@@ -609,5 +611,7 @@ describe("the text of an approval step, which a person reads", () => {
     expect(one.request.id).not.toBe(two.request.id)
     expect(one.request.payloadHash).not.toBe(two.request.payloadHash)
     one.b.engine.dispose(); two.b.engine.dispose()
+    await quiet(firstDir)
+    rmSync(firstDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 })

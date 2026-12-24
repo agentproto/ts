@@ -50,7 +50,7 @@ export interface ApproveHookDeps {
 /** The parked entries of a run, oldest first. */
 export const pendingOf = (state: { pendingApprovals?: Map<string, PendingApproval> }): PendingApproval[] => [...(state.pendingApprovals?.values() ?? [])]
 
-/** A run read back from its file, with the text of its parked step masked: a record written before the text was masked shows it masked from the first read. */
+/** A run read back from its file, with the text of its parked step masked: a record written before the text was masked shows it masked from the first read, whatever the state of the run. The text is masked when it is read: the file of such a run is rewritten only by its next save, never at start. */
 export function maskedAwaiting<R extends WorkflowRun | undefined>(run: R): R {
   const aa = run?.awaitingApproval
   if (run && aa && typeof aa.prompt === "string") run.awaitingApproval = { ...aa, prompt: maskSecrets(aa.prompt) }

@@ -545,6 +545,20 @@ describe("stale approvals", () => {
     expect(makeRunner(approvalWorkflow).status(second.runId)!.awaitingApproval?.prompt).toBe("Approve?")
   })
 
+  it("a finished run that still carries the text of a parked step shows it masked in the list and the status", async () => {
+    const { runId } = await parkApproval()
+    const file = runFilePath(runStoreDir(persistPath), runId)!
+    const token = "sk-live-0123456789abcdef"
+    const old = readFileSync(file, "utf8").replaceAll('"prompt":"Approve?"', `"prompt":"Ship it with ${token} now"`).replaceAll('"status":"awaiting-approval"', '"status":"failed"')
+    writeFileSync(file, old)
+    const runner = makeRunner(approvalWorkflow)
+    const shown = runner.status(runId)!
+    expect(shown.status).toBe("failed")
+    expect(shown.awaitingApproval?.prompt).toBe("Ship it with [redacted] now")
+    expect(JSON.stringify(runner.list())).not.toContain(token)
+    expect(JSON.stringify(shown)).not.toContain(token)
+  })
+
   it("a parked record from an older version with no text for the step is read as it is, and the other runs are still read", async () => {
     const first = await parkApproval()
     const second = await parkApproval()

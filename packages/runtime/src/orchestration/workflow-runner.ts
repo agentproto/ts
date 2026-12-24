@@ -1051,7 +1051,7 @@ function loadStore(args: {
     if (isActiveStatus(run.status)) {
       runs.set(run.runId, { run: maskedAwaiting(run), cancelled: false, abort: new AbortController(), stages: [], envelope: true })
     } else {
-      loaded.push(run)
+      loaded.push(maskedAwaiting(run))
     }
   }
   // A lease sidecar means nothing to a fresh process: no run is `running`
