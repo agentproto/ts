@@ -197,6 +197,8 @@ export const APPS_PROFILE_TOOLS: readonly string[] = [
   "app_run",
   "app_session_events",
   "app_session_tree",
+  "app_setup_run",
+  "app_setup_status",
   "app_skill_get",
   "app_state_append",
   "app_state_get",
