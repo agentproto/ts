@@ -45,4 +45,12 @@ describe("rules page", () => {
     await settle()
     expect(doc.querySelector("[data-state='rules.error.title']")).not.toBeNull()
   })
+
+  it("stays readable under a banner when no mailbox is connected", async () => {
+    const handlers = { ...base({ "mailtriage.rules.get": () => ok(RULES) }), app_data_read: () => ok({ exists: true, content: { connection: null, mailbox: null } }) }
+    const { doc } = mount(handlers, "/rules")
+    await settle()
+    expect(doc.querySelector("[data-state='state.noMailbox.title']")).not.toBeNull()
+    expect(all(doc, "[data-family]")).toHaveLength(3)
+  })
 })

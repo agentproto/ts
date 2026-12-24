@@ -65,6 +65,24 @@ describe("to-answer page", () => {
   })
 })
 
+describe("to-answer page, mailbox problems", () => {
+  it("covers the page with the no-mailbox state", async () => {
+    const handlers = { ...withWaiting([]), app_data_read: () => ok({ exists: true, content: { connection: null, mailbox: null } }) }
+    const { doc } = mount(handlers, "/inbox")
+    await settle()
+    expect(doc.querySelector("[data-state='state.noMailbox.title']")).not.toBeNull()
+    expect(doc.querySelector("[data-slot=inbox]")).toBeNull()
+  })
+
+  it("covers the page with the unreachable state, with a retry", async () => {
+    const handlers = { ...withWaiting([]), mcp_imported_call: () => ({ content: [{ type: "text", text: "down" }], isError: true }) }
+    const { doc } = mount(handlers, "/inbox")
+    await settle()
+    expect(doc.querySelector("[data-state='state.unreachable.title']")).not.toBeNull()
+    expect(doc.querySelector("[data-action=retry]")).not.toBeNull()
+  })
+})
+
 describe("thread page", () => {
   const thread = (extra: Record<string, unknown> = {}) => ({
     thread: { id: "t-1", messages: [{ id: "m1", from: "maya@example.org", to: "box-one@example.com", subject: "Lunch?", text: "Noon works?", timestamp: "2026-12-22T09:00:00.000Z" }], ...extra },

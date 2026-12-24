@@ -22,13 +22,20 @@ let rulesState: RulesState = { kind: "loading" }
 let threadState: ThreadState = { kind: "loading" }
 let searchState: SearchState = { kind: "idle" }
 
-/** A mailbox or bridge problem takes over every page except Settings, which is where it gets fixed. */
+/**
+ * The global state comes first. A bridge failure replaces every page, so none
+ * stays on a skeleton. A missing or silent mailbox replaces "To answer" (it
+ * depends on the mailbox) and tops "Rules" as a banner (it reads the app's own
+ * data). Settings is where a missing mailbox gets fixed, so it keeps its own
+ * states.
+ */
 function renderPage(id: string): string {
-  if (id === "more") return renderSettings(settingsState)
-  const blocked = state.kind === "bridge-error" || state.kind === "no-mailbox" || state.kind === "unreachable"
-  if (blocked) return renderBody(id, state)
-  if (id === "inbox") return renderInbox(inboxState)
-  if (id === "rules") return renderRules(rulesState)
+  const broken = state.kind === "bridge-error"
+  const mailboxProblem = state.kind === "no-mailbox" || state.kind === "unreachable"
+  if (id === "more") return broken ? renderBody(id, state) : renderSettings(settingsState)
+  if (broken) return renderBody(id, state)
+  if (id === "inbox") return mailboxProblem ? renderBody(id, state) : renderInbox(inboxState)
+  if (id === "rules") return `${mailboxProblem ? renderBody(id, state) : ""}${renderRules(rulesState)}`
   if (id === "thread" || id === "search") {
     if (state.kind !== "ready") return renderBody(id, state)
     return id === "thread" ? renderThread(threadState) : renderSearch(searchState)
