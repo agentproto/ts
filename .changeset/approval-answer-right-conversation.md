@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 ---
 
 The answer to an approval request now reaches the conversation that asked, and only that one.

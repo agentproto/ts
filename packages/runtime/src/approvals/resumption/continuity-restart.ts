@@ -16,7 +16,6 @@
 
 import { isRetired } from "../../automation/session-retirement.js"
 import { hasRevivableEnd } from "./revivable.js"
-import { restartInPlaceEligible } from "../../sessions/restart-in-place.js"
 import { hasNativeConversation, restoresConversation } from "../../lifecycle/resume-strategies.js"
 import { restartPreferInPlace } from "../../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
@@ -36,7 +35,9 @@ export function continuityRefusal(
   if (desc.kind === "external") return "an external session has no process the daemon can restart"
   if (isRetired(desc)) return "the session is retired"
   if (!hasRevivableEnd(desc)) return `the session was stopped for a limit or a policy (${desc.endedReason})`
-  if (restartInPlaceEligible(desc)) return undefined
+  // In place or under a new id, the conversation must be loadable again. An in-place resume of an adapter that
+  // cannot restore it (`resumable: false`, a provider home that is gone) starts blank under the old id and
+  // announces it itself ("resumed WITHOUT prior context"): same id is not proof of the conversation.
   if (!desc.adapterSessionId) return "no stored conversation to load"
   if (!restoresConversation(desc) || !hasNativeConversation(desc)) return "the adapter cannot load this conversation again"
   return undefined

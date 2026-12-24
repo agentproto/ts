@@ -59,6 +59,9 @@ export async function requestHumanApproval(
   const record = await engine.request({ ...input, wake: false }, requester)
   let current = record
   // The wait ended and the request stays open: a late answer must reach the session that asked.
+  // Known, accepted: a retried waiting call that reuses a request whose wake an earlier, aborted wait already
+  // armed gets the answer from its own wait AND the wake notice. The notice says to read the approval again
+  // and to do nothing if it was already acted on, and a consumed approval re-triggers nothing.
   const stopped = <T extends HumanApprovalOutcome>(outcome: T): T => {
     if ("sessionId" in requester) engine.armWake?.(record.id, requester.sessionId)
     return outcome

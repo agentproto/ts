@@ -13,7 +13,7 @@ import { continuityRefusal, reviveWithContinuity } from "../resumption/continuit
 import type { SessionDescriptor } from "../../sessions/types.js"
 
 const row = (over: Partial<SessionDescriptor> = {}): SessionDescriptor =>
-  ({ id: "sess_a", kind: "agent-cli", status: "exited", adapterSlug: "claude-code", adapterSessionId: "conv_1", resumable: true, ...over }) as SessionDescriptor
+  ({ id: "sess_a", kind: "agent-cli", status: "exited", adapterSlug: "claude-code", adapterSessionId: "conv_1", resumable: true, cwd: "/work", ...over }) as SessionDescriptor
 
 const deps = (rows: SessionDescriptor[]) => ({
   sessions: { get: (id: string) => rows.find(r => r.id === id) } as never,
@@ -32,7 +32,8 @@ describe("continuityRefusal (before anything launches)", () => {
     ["stopped by a spent budget", row({ endedReason: "cost-cap-exceeded" }), "limit or a policy"],
     ["stopped by a full context window", row({ endedReason: "context-hard-stop" }), "limit or a policy"],
     ["no stored conversation", row({ adapterSessionId: undefined }), "no stored conversation"],
-    ["adapter cannot load it again", row({ resumable: false }), "cannot load"],
+    // In place the row would start blank under its old id: the same id proves nothing about the conversation.
+    ["adapter cannot load it again, though the row is eligible in place", row({ resumable: false }), "cannot load"],
   ])("%s is refused", (_name, desc, why) => {
     expect(continuityRefusal(desc)).toContain(why)
   })
