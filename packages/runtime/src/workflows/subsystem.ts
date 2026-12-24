@@ -21,6 +21,7 @@ import {
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
+import { createLazyWorkflowRequests } from "../approvals/workflow-requests/requests.js"
 import { createWorkflowRunner, type WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createDaemonRoutineRegistrar } from "../routines/reconcile-supervisor.js"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
@@ -168,7 +169,10 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
   if (!resolveAgentAdapter) return undefined
   const getAppRegistry = deps.getAppRegistry
   const getApprovalsEngine = deps.getApprovalsEngine
+  // The approvals engine's view of each parked approval step: a second door to the same answer.
+  const approvalRequests = createLazyWorkflowRequests(getApprovalsEngine)
   return createWorkflowRunner({
+    approvalRequests,
     registry: deps.sessions,
     sessionEvents: deps.sessionEvents,
     resolveAgentAdapter,
