@@ -68,7 +68,6 @@ import {
   ApprovalNotPendingError,
   type ApprovalChannel,
   type ApprovalRecord,
-  type ApprovalReachOption,
   type ApprovalRequester,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
