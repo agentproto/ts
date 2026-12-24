@@ -730,7 +730,9 @@ export async function c21Interrupt(ctx) {
   // (see `interruptRetryable`): a durable defect fails both attempts.
   let outcome
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const s = await startSession(ctx, { label: "interrupt" })
+    // A distinct label per attempt: the daemon dedupes a spawn on label + cwd
+    // and would hand back the session the previous attempt just killed.
+    const s = await startSession(ctx, { label: attempt === 1 ? "interrupt" : `interrupt-retry${attempt}` })
     try {
       outcome = await interruptOn(ctx, s)
     } finally {
