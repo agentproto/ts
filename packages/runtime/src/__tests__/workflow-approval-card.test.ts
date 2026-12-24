@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
@@ -560,5 +560,58 @@ describe("a template around a long value is cut once, with the value's true leng
   })
   it("a short value in a short template is shown whole, as before", async () => {
     expect((await templated("Note: {value}", "all good")).text).toBe("Note: all good")
+  })
+})
+
+describe("the text of an approval step, which a person reads", () => {
+  const TOKENS = ["Bearer abcdef0123456789abcdef", "sk-live-0123456789abcdef", "ghp_0123456789abcdefABCDEF", "token=abcdef012345", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl"]
+  const filesText = (dir: string): string => readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile() && e.name !== "WORKFLOW.md") // the author's own file says what the author wrote
+    .map(e => { try { return readFileSync(join(e.parentPath, e.name), "utf8") } catch { return "" } })
+    .join("\n")
+  const park = async (prompt: string) => {
+    const b = boot(wf("card-wf", "", STEP("review", prompt)))
+    const started = await b.runner.startFromFile({ path: b.path, input: {} })
+    await until(() => b.requestOf("review") !== undefined, "the request")
+    return { b, started, request: b.requestOf("review")! }
+  }
+
+  it.each(TOKENS)("a credential-shaped span (%#) is hidden, in place, in the card, the preview, the run status, the event and every file; the rest of the text is as written", async token => {
+    const { b, started, request } = await park(`Ship the build with ${token} now`)
+    const status = b.runner.status(started.runId)!
+    expect(status.awaitingApproval?.prompt).toBe("Ship the build with [redacted] now")
+    expect(JSON.stringify(request), token).not.toContain(token)
+    expect(JSON.stringify(request)).toContain("Ship the build with [redacted] now")
+    expect(JSON.stringify(b.events), token).not.toContain(token)
+    expect(JSON.stringify(b.events)).toContain("Ship the build with [redacted] now")
+    expect(JSON.stringify(status), token).not.toContain(token)
+    await b.runner.flush()
+    expect(filesText(tmpDir), token).not.toContain(token)
+    b.engine.dispose()
+  })
+
+  it("a text with no credential-shaped span is shown exactly as written, everywhere", async () => {
+    const prompt = "Approve the release to staging, then wait for QA (build 4.2)."
+    const { b, started, request } = await park(prompt)
+    expect(b.runner.status(started.runId)!.awaitingApproval?.prompt).toBe(prompt)
+    expect(JSON.stringify(request)).toContain(prompt)
+    expect(JSON.stringify(b.events)).toContain(prompt)
+    expect(JSON.stringify(request)).not.toContain("[redacted]")
+  })
+
+  it("the request is bound to the run and the step, not to the text: the payload is the same whether a token was hidden or not, and two texts differing only by a token are two requests", async () => {
+    const one = await park("Ship it with sk-live-0123456789abcdef now")
+    const firstDir = tmpDir
+    const two = await park("Ship it with sk-live-fedcba9876543210 now")
+    for (const { b, request } of [one, two]) {
+      const payload = b.engine.getPayload(request.id) as Record<string, unknown>
+      expect(Object.keys(payload).sort()).toEqual(["approvalId", "runId", "stepId", "workflowId"])
+      expect(request.payloadHash).toBe(payloadSha256(payload))
+    }
+    expect(one.request.id).not.toBe(two.request.id)
+    expect(one.request.payloadHash).not.toBe(two.request.payloadHash)
+    one.b.engine.dispose(); two.b.engine.dispose()
+    await quiet(firstDir)
+    rmSync(firstDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 })

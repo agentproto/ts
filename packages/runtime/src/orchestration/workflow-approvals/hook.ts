@@ -18,6 +18,7 @@ import type { ApprovalRequester } from "../../approvals/types.js"
 import type { StepRuling } from "../../approvals/workflow-requests/ruling.js"
 import type { WorkflowRequests } from "../../approvals/workflow-requests/requests.js"
 import { forgetRuledPermission, markRuledPermission } from "../../approvals/call-gate/ruled-permissions.js"
+import { maskSecrets } from "../../approvals/mask-secrets.js"
 import { workflowTarget } from "../../permissions/target-id.js"
 import { ledgerActorOf } from "../../approvals/delegated.js"
 import type { AppStateEventInput } from "../../apps/state.js"
@@ -49,6 +50,13 @@ export interface ApproveHookDeps {
 /** The parked entries of a run, oldest first. */
 export const pendingOf = (state: { pendingApprovals?: Map<string, PendingApproval> }): PendingApproval[] => [...(state.pendingApprovals?.values() ?? [])]
 
+/** A run read back from its file, with the text of its parked step masked: a record written before the text was masked shows it masked from the first read, whatever the state of the run. The text is masked when it is read: the file of such a run is rewritten only by its next save, never at start. */
+export function maskedAwaiting<R extends WorkflowRun | undefined>(run: R): R {
+  const aa = run?.awaitingApproval
+  if (run && aa && typeof aa.prompt === "string") run.awaitingApproval = { ...aa, prompt: maskSecrets(aa.prompt) }
+  return run
+}
+
 /** Points the run's durable record at the oldest entry still parked, and the status at what is true. */
 export function syncAwaiting(state: { run: WorkflowRun; pendingApprovals?: Map<string, PendingApproval> }): void {
   const first = pendingOf(state)[0]
@@ -68,6 +76,8 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
       const requestedAt = new Date().toISOString()
       const pending = state.pendingApprovals ?? (state.pendingApprovals = new Map())
       state.run.status = "awaiting-approval"
+      // Everything that shows the step's text (the run record, `workflow_status`, the event, the message to the caller) shows it with credential-shaped spans hidden; the request masks its own copy.
+      const shownPrompt = maskSecrets(req.prompt)
 
       let timer: ReturnType<typeof setTimeout> | undefined
       const onAbort = (): void => finish({ approved: false, who: "cancelled" }, "run_ended")
@@ -106,7 +116,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         })
         resolve(decision)
       }
-      pending.set(approvalId, { approvalId, stepId: req.stepId, prompt: req.prompt, since: requestedAt, resolve: (d: ApprovalDecision) => finish(d) })
+      pending.set(approvalId, { approvalId, stepId: req.stepId, prompt: shownPrompt, since: requestedAt, resolve: (d: ApprovalDecision) => finish(d) })
       syncAwaiting(state)
       persist?.()
       sessionEvents.emit({
@@ -114,7 +124,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         runId: state.run.runId,
         approvalId,
         stepId: req.stepId,
-        prompt: req.prompt,
+        prompt: shownPrompt,
         approvers: [...req.approvers],
         ...(req.artifacts !== undefined ? { artifacts: [...req.artifacts] } : {}),
         requestedAt,
