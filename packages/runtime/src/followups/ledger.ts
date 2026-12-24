@@ -175,9 +175,9 @@ export interface FollowupLedger {
   /** The approval was used: close the host's own act-on-yes commitment
    *  `kept`, with the approval as verified evidence. */
   keepActOnYes(approvalId: string): FollowUp | undefined
-  /** Replace the titles this ledger copied from an approval (its wait and its act-on-yes commitment, closed ones too) by a neutral one.
-   *  Returns whether anything changed. */
-  neutralizeApprovalTitles(approvalId: string): boolean
+  /** Replace the titles this ledger copied from these approvals (their waits and act-on-yes commitments, closed ones too) by a neutral one,
+   *  with one write. Returns whether anything changed. */
+  neutralizeApprovalTitles(approvalIds: readonly string[]): boolean
 
   // ── host only: re-presentation (never reachable from an agent surface) ──
   /** Record one more presentation of an open wait. `via: "schedule"` uses a
@@ -624,15 +624,14 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return undefined
   }
 
-  const neutralizeApprovalTitles: FollowupLedger["neutralizeApprovalTitles"] = approvalId => {
-    const key = actOnYesKey(approvalId)
+  const neutralizeApprovalTitles: FollowupLedger["neutralizeApprovalTitles"] = approvalIds => {
+    const ids = new Set(approvalIds)
     let changed = false
     for (const f of byId.values()) {
-      const isWait = f.kind === "wait" && f.subject?.kind === "approval" && f.subject.ref === approvalId
-      const isYes = f.kind === "commitment" && f.openedBy === "host" && f.dedupeKey === key
-      if (!isWait && !isYes) continue
-      const title = isWait ? `approval ${approvalId}` : `Act on the yes to: approval ${approvalId}`.slice(0, limits.titleMax)
-      if (f.title === title) continue
+      const waitRef = f.kind === "wait" && f.subject?.kind === "approval" && ids.has(f.subject.ref) ? f.subject.ref : undefined
+      const yesRef = f.kind === "commitment" && f.openedBy === "host" ? [...ids].find(id => f.dedupeKey === actOnYesKey(id)) : undefined
+      const title = waitRef !== undefined ? `approval ${waitRef}` : yesRef !== undefined ? `Act on the yes to: approval ${yesRef}`.slice(0, limits.titleMax) : undefined
+      if (title === undefined || f.title === title) continue
       f.title = title
       changed = true
     }

@@ -139,7 +139,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
 
   const reconcile = (): void => {
     // Lines written before their app was served on its own origin keep no title either.
-    for (const record of approvals.list({})) if (keepsTitleOff(record)) ledger.neutralizeApprovalTitles(record.id)
+    ledger.neutralizeApprovalTitles(approvals.list({}).filter(keepsTitleOff).map(r => r.id))
     // Reading each pending one lets the engine flip an elapsed request first.
     for (const record of approvals.list({ status: "pending" })) sync(record.id)
     // Anything still open in the ledger is re-read against its approval.
