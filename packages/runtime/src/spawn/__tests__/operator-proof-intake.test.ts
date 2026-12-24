@@ -4,8 +4,6 @@ import { resolveSpawnIntake } from "../session-spawn/spawn-steps-intake.js"
 import type { SpawnContext } from "../session-spawn/spawn-context.js"
 import { runWithProof } from "../../operator-proof/context.js"
 import type { CallerProof } from "../../operator-proof/caller.js"
-import { compactSessionItem } from "../../session-tools/helpers.js"
-import type { SessionDescriptor } from "../../sessions/descriptor.js"
 
 const OP = "operator:cto"
 const rows: Record<string, { kind: string; operator?: string; operatorProved?: boolean }> = {
@@ -55,15 +53,5 @@ describe("resolveSpawnIntake: who proves the operator of a launch", () => {
     const { ctx } = intake({}, {}, { kind: "operator" })
     expect(ctx.recordedOperator).toBeUndefined()
     expect(ctx.recordedOperatorProved).toBeUndefined()
-  })
-})
-
-describe("compactSessionItem", () => {
-  const row = (extra: Record<string, unknown>) => compactSessionItem({ id: "s", status: "running", ...extra } as unknown as SessionDescriptor)
-  it("shows operatorProved beside the operator, false unless the row says true", () => {
-    expect(row({ operator: OP, operatorProved: true })).toMatchObject({ operator: OP, operatorProved: true })
-    expect(row({ operator: OP, operatorProved: false })).toMatchObject({ operatorProved: false })
-    expect(row({ operator: OP })).toMatchObject({ operatorProved: false })
-    expect(row({})).not.toHaveProperty("operatorProved")
   })
 })

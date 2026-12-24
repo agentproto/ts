@@ -63,3 +63,13 @@ describe("compactSessionItem launchedBy", () => {
     expect(row).not.toHaveProperty("adapterSessionId")
   })
 })
+
+describe("compactSessionItem operatorProved", () => {
+  const row = (extra: Record<string, unknown>) => compactSessionItem({ ...base, ...extra } as SessionDescriptor)
+  it("shows operatorProved beside the operator, false unless the row says true, and nothing without an operator", () => {
+    expect(row({ operator: "operator:cto", operatorProved: true })).toMatchObject({ operator: "operator:cto", operatorProved: true })
+    expect(row({ operator: "operator:cto", operatorProved: false })).toMatchObject({ operatorProved: false })
+    expect(row({ operator: "operator:cto" })).toMatchObject({ operatorProved: false })
+    expect(row({})).not.toHaveProperty("operatorProved")
+  })
+})
