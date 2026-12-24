@@ -71,6 +71,10 @@ export interface HarnessRequests {
   open(input: HarnessRequestInput): boolean
   /** A request is open for this prompt (a prompt waiting behind an identical one has none yet). */
   has(permissionId: string): boolean
+  /** The prompt waits behind an identical one: it is not announced meanwhile. */
+  waiting(permissionId: string): boolean
+  /** Resolves once the prompt has left the queue (its turn came and the rules were read again, or it was answered): at once when it is not queued. */
+  whenQueueLeft(permissionId: string): Promise<void>
   /** The engine approvals linked to a held harness permission, for a delegated answer to withdraw. */
   linkedApprovalIds(subject: { kind: string; id: string }): readonly string[]
   /** The permission was resolved by some route. A request the daemon did not answer itself closes. */
@@ -87,6 +91,14 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
   /** Prompts waiting behind an identical one, by the request that identical prompt holds. */
   const queued = new Map<string, HarnessRequestInput[]>()
 
+  const leaving = new Map<string, Array<() => void>>()
+  const left = (permissionId: string): void => {
+    const waiters = leaving.get(permissionId)
+    leaving.delete(permissionId)
+    for (const resume of waiters ?? []) resume()
+  }
+  const isWaiting = (permissionId: string): boolean => [...queued.values()].some(list => list.some(w => w.permissionId === permissionId))
+
   /** The request of this link is over: the next identical prompt, if it is still held, reads the rules again and gets its own. */
   const release = (link: Link, approvalId: string | undefined): void => {
     forget(link)
@@ -94,8 +106,11 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
     const next = queued.get(approvalId)?.shift()
     if (queued.get(approvalId)?.length === 0) queued.delete(approvalId)
     if (next === undefined) return
-    if (!next.parked() || next.again === undefined) return
-    void next.again().catch(err => next.say(`[permission] the request for ${next.toolName} could not be opened (${err instanceof Error ? err.message : String(err)}); the prompt stays held`))
+    if (!next.parked() || next.again === undefined) return left(next.permissionId)
+    // The prompt leaves the queue once its rules were read again and its request, if any, is open: only then is it announced, as the request or as itself.
+    void next.again()
+      .catch(err => next.say(`[permission] the request for ${next.toolName} could not be opened (${err instanceof Error ? err.message : String(err)}); the prompt stays held`))
+      .finally(() => left(next.permissionId))
   }
 
   const forget = (link: Link): void => {
@@ -220,6 +235,8 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
       return true
     },
     has: permissionId => byPermission.has(permissionId),
+    waiting: isWaiting,
+    whenQueueLeft: permissionId => isWaiting(permissionId) ? new Promise<void>(resolve => { leaving.set(permissionId, [...(leaving.get(permissionId) ?? []), resolve]) }) : Promise.resolve(),
     linkedApprovalIds(subject) {
       if (subject.kind !== "harness-permission") return []
       const id = byPermission.get(subject.id)?.approvalId
@@ -231,6 +248,7 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
         if (rest.length === 0) queued.delete(approvalId)
         else queued.set(approvalId, rest)
       }
+      left(permissionId)
       const link = byPermission.get(permissionId)
       if (!link || link.state !== "open") return
       link.state = "done"

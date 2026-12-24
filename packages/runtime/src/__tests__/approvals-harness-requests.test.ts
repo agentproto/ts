@@ -552,3 +552,76 @@ describe("a yes of the harness answers its own prompt and no other call", () => 
     expect(again.state.answers.map(a => a[0])).toEqual(["deny"])
   })
 })
+
+describe("a prompt that waits behind an identical one (the real router)", () => {
+  let sent: Array<{ dedupeKey: string }>
+  let router: ReturnType<typeof createReachRouter>
+  const adapter = {
+    id: "fake", kind: "webhook",
+    capabilities: { maxChars: 100000, actions: 4, files: false, link: false, defers: false, retracts: false, identity: false },
+    send: async (m: { dedupeKey: string }) => { sent.push(m); return { status: "delivered", adapterId: "fake", at: new Date().toISOString() } },
+  }
+  const kinds = (): string[] => sent.map(m => m.dedupeKey.split(":")[0]!)
+  const fiches = () => engine.list().filter(r => r.target === "harness:claude/Write")
+  const settle = () => new Promise(r => setTimeout(r, 150))
+  beforeEach(() => {
+    sent = []
+    router = createReachRouter({ events: bus, engine, route: [adapter as never], log: () => {}, permissions: { listPendingPermissions: () => registry.listPendingPermissions(), tools: ["Write"] } })
+    router.start()
+  })
+  afterEach(() => router.stop())
+  const start = async () => {
+    const t = twins()
+    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, harness: "claude", adapterSlug: "claude-code", agentSession: t.session, permissionHold: true })
+    void registry.sendPrompt(desc.id, "go").catch(() => {})
+    await until(() => registry.listPendingPermissions({ sessionId: desc.id }).length === 2, "both prompts held")
+    await until(() => sent.length >= 1, "the first announcement")
+    await settle()
+    return { ...t, sessionId: desc.id }
+  }
+
+  it("queued, then its request opens: exactly one announcement for the second, the request's", async () => {
+    const t = await start()
+    expect(kinds()).toEqual(["approval"])
+    await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 1 && fiches().length === 2, "the second request")
+    await settle()
+    expect(kinds()).toEqual(["approval", "approval"])
+  })
+
+  it("queued, then its request cannot be opened: exactly one announcement for the second, the prompt's own", async () => {
+    // The engine takes the first prompt's request and the queued prompt's reuse of it, then refuses: the second prompt's own turn meets a refusal.
+    const real = engine as unknown as HarnessRequestsEngine
+    let calls = 0
+    engineFor = () => ({ ...real, request: (i, r) => { if (++calls > 2) throw new Error("no room"); return real.request(i, r) }, wait: (id, ms) => real.wait(id, ms), consume: (id, r, p) => real.consume(id, r, p), get: id => real.get(id), list: f => real.list(f), cancel: (id, r, o) => real.cancel(id, r, o), recordApplied: (id, a, why) => real.recordApplied(id, a, why) })
+    install()
+    const t = await start()
+    expect(kinds()).toEqual(["approval"])
+    await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 1, "the first answered")
+    await until(() => kinds().length === 2, "the second announcement")
+    await settle()
+    expect(kinds()).toEqual(["approval", "permission"])
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    expect(fiches()).toHaveLength(1)
+  })
+
+  it("queued, then the rule no longer asks but the prompt stays held: announced once, as itself", async () => {
+    const t = await start()
+    rules = none
+    await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 1, "the first answered")
+    await settle()
+    expect(kinds()).toEqual(["approval", "permission"])
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+  })
+
+  it("queued, then answered while it waits: never announced", async () => {
+    const t = await start()
+    await registry.respondPermission("twin-2", { decision: "deny" })
+    await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "both answered")
+    await settle()
+    expect(kinds()).toEqual(["approval"])
+  })
+})

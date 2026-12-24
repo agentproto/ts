@@ -414,8 +414,10 @@ a card).
   The yes of such a request answers its own prompt and no other call: a repeat of the call never finds it (not at the door, not
   by reuse), so it opens a request of its own, even while the first yes is still being sent. A request still open is found, as
   are voluntary requests and exceptions, which are unchanged.
-  A prompt that waits behind an identical one has no request yet: until the first closes it is announced the way it always was
-  (its own card, if its tool is listed), and when its request opens that request announces itself too.
+  A prompt that waits behind an identical one has no request yet and is not announced meanwhile. When its turn comes the rules are
+  read again: if its request opens, the request announces itself; if it cannot open, or no rule asks any more but the prompt stays
+  held, the prompt is announced as it always was. Never two cards for one question, never none; a prompt answered while it waits is
+  never announced.
   No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny` or an `allow`, or when no rules block
   exists: those behave as before. `permission:<id>` keeps answering the prompt.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
