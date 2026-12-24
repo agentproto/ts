@@ -84,7 +84,7 @@ export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
  * in the path) the edge lets through for it (`http/edge.ts`). Nothing else is served there, and no write. The list of an id that is not in
  * `OWN_ORIGIN_PANEL_APPS` is never read.
  */
-export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox"] }
+export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview"] }
 
 export interface BuiltinPanelAppsOps {
   listSessions(filter?: "running" | "all"): SessionDescriptor[]

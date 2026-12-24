@@ -100,6 +100,8 @@ interface Isolation {
 const built = new WeakMap<object, Isolation>()
 /** Requests the edge let through to an app's own routes on its own host. */
 const vetted = new WeakMap<IncomingMessage, string>()
+/** The subset of `vetted` that is a declared panel read (exact path, GET, same origin) on the host of its panel. */
+const vettedReads = new WeakSet<IncomingMessage>()
 /** Requests on the usual host with no `Origin` that must prove an operator once their body is read. */
 const needsOperator = new WeakSet<IncomingMessage>()
 
@@ -266,6 +268,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       // A browser sends no `Origin` on a GET of the same origin; it says `Sec-Fetch-Site: same-origin`. A foreign `Origin`, or neither, is refused.
       if (origin !== undefined ? origin !== mine : req.headers["sec-fetch-site"] !== "same-origin") return refuse(res, 403, "forbidden_origin", "a read of the panel of this origin must come from that origin")
       vetted.set(req, mine)
+      vettedReads.add(req)
       return false
     }
     if (!hit || !route || ambiguous || crossTarget !== null) return refuse(res, 403, "forbidden_isolated_route", "this origin serves the routes of its own app only")
@@ -321,6 +324,8 @@ export function edgeUpgradeRefusal(req: IncomingMessage, mcpSandbox: McpAppSandb
 
 /** The request was let through by step 4: it is for the app of its own host. `validateHost` and `guardBrowserOrigin` stand aside for this request only. */
 export const edgeVetted = (req: IncomingMessage): boolean => vetted.has(req)
+/** The edge let this request through as a read its panel declared, on that panel's own host. True for no other request. */
+export const edgeVettedRead = (req: IncomingMessage): boolean => vettedReads.has(req)
 
 /** True when this request had to prove an operator and, now that its body was read, did not: the route answers 403 itself. */
 export function operatorProofMissing(req: IncomingMessage): boolean {

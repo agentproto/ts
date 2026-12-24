@@ -27,9 +27,9 @@ function ask(host: string, path: string, headers: Record<string, string> = {}, m
 }
 
 describe("the approvals panel", () => {
-  it("is the one required panel, with exactly one declared read, and every declared read belongs to a required panel", () => {
+  it("is the one required panel, with exactly its three declared reads, and every declared read belongs to a required panel", () => {
     expect(OWN_ORIGIN_PANEL_APPS).toEqual([ID])
-    expect(OWN_ORIGIN_PANEL_READS).toEqual({ [ID]: ["/approvals/inbox"] })
+    expect(OWN_ORIGIN_PANEL_READS).toEqual({ [ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview"] })
     for (const [id, paths] of Object.entries(OWN_ORIGIN_PANEL_READS)) {
       expect(OWN_ORIGIN_PANEL_APPS).toContain(id)
       for (const p of paths) expect(p).toMatch(/^\/[a-z0-9/_-]+$/)
@@ -53,15 +53,18 @@ describe("the approvals panel", () => {
       expect(installRefusal(ID, "/x", "/x")).toMatch(/app_isolated/)
     }
   })
-  it("reads the inbox on its own host with the real defaults, and nothing else", () => {
+  it("reads the inbox and the two rules reads on its own host with the real defaults, and nothing else (the code route is not one)", () => {
     const host = `${labelOfApp(ID)}.localhost:${PORT}`
     const same = { "sec-fetch-site": "same-origin" }
     expect(ask(host, "/approvals/inbox?limit=5", same)).toEqual({ served: false })
-    for (const p of ["/approvals", "/approvals/rules", "/approvals/inbox/", "/sessions", "/mcp"]) {
+    // The edge lets the rules reads through for the handler to judge: without a grant it answers 403 itself (`rules-read-grant.test.ts`).
+    for (const p of ["/approvals/rules", "/approvals/rules/preview?agent=a&target=b"]) expect(ask(host, p, same), p).toEqual({ served: false })
+    for (const p of ["/approvals", "/approvals/rules/", "/approvals/rules/preview/", "/approvals/rules/grant", "/approvals/rules/x", "/approvals/Rules", "/approvals/inbox/", "/sessions", "/mcp"]) {
       expect(ask(host, p, same), p).toMatchObject({ served: true, status: 403 })
     }
     expect(ask(host, "/approvals/inbox", {})).toMatchObject({ served: true, status: 403 })
     expect(ask(host, "/approvals/inbox", same, "POST")).toMatchObject({ served: true, status: 403 })
+    for (const p of ["/approvals/rules", "/approvals/rules/preview", "/approvals/rules/grant"]) expect(ask(host, p, same, "POST"), `POST ${p}`).toMatchObject({ served: true, status: 403 })
     // The usual host is not changed by the panel: the inbox read is not the edge's to answer there.
     expect(ask(`127.0.0.1:${PORT}`, "/approvals/inbox", same)).toEqual({ served: false })
   })
