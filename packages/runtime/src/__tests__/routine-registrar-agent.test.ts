@@ -120,7 +120,9 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
       expect(x.source).toBe("agent")
       expect(x.enabled).toBe(false)
     }
-    expect(listed.find(x => x.id.endsWith("/bare-inline"))!.description).toContain("bare-inline")
+    const bare = listed.find(x => x.id.endsWith("/bare-inline"))!
+    expect(bare.description).toContain("bare-inline")
+    expect(bare.schema).toBe("routine/v1")
   })
 
   it("starts a path without ./ at the root of the card's origin", async () => {
@@ -136,6 +138,8 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
       { inline: { schedule: { kind: "cron", cron: "0 4 * * *" }, target: { tool: "ping" } } },
       "@acme/shared-routine",
       "./../outside.md",
+      "../root-outside.md",
+      join(tmpdir(), "absolute-routine.md"),
       { inline: cronFm("ticker", { schedule: { kind: "interval", every: "5m" } }) },
       "./good.md",
     ])
@@ -147,6 +151,8 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
     expect(text).toContain("an inline routine needs an id")
     expect(text).toContain("routine_ref_unresolvable")
     expect(text).toContain("leaves the card's folder")
+    expect(text).toContain("leaves its root")
+    expect(text).toContain("must be relative")
     expect(text).toContain("only 'cron' is scheduled")
   })
 
@@ -205,6 +211,66 @@ describe("agent routines: one file, one source", () => {
     expect(f.registrar.list().map(x => x.id)).toEqual(["dup", "agent:coach/own"])
     expect(r.errors.map(e => e.error).join("\n")).toContain("already declared by another source")
     expect(f.cron.list().map(j => j.label)).toEqual(["routine:dup"])
+  })
+})
+
+/** The cleanup core: what happens to a job an agent owner holds, by the state of its card. */
+describe("agent routines: cleanup by card state", () => {
+  const job = (cron: CronScheduler, label: string) =>
+    cron.create({ label: `routine:${label}`, schedule: "0 4 * * *", recurring: true, action: { kind: "tool", tool: "ping", inputs: {} }, createdBy: { kind: "system" } })
+
+  /** A workspace card `coach`, a live workspace routine and a live app routine, and a seeded agent job owned by `owner`. */
+  async function seeded(name: string, owner: string, extra: { appAgent?: boolean } = {}) {
+    const workspace = tmp()
+    const appDir = tmp()
+    const cardPath = write(join(workspace, ".agents/coach/AGENT.md"), card("coach", [{ inline: cronFm("x") }]))
+    write(join(workspace, ".routines/ws/ROUTINE.md"), cronFm("ws"))
+    const appFile = write(join(appDir, "routines/nightly/ROUTINE.md"), cronFm("nightly"))
+    const appCard = write(join(appDir, "agents/coach/AGENT.md"), card("coach", [{ inline: cronFm("x") }]))
+    const cron = fakeCron()
+    const reader = createAgentRoutineReader({
+      workspace,
+      apps: () => [{ appId: "notes", appDir, workflows: [], agents: extra.appAgent ? [{ id: "coach", path: appCard }] : [] }],
+    })
+    const base = {
+      workspace,
+      cronScheduler: cron,
+      dispatchTool: async () => ({}),
+      agentRoutines: reader,
+      appRoutines: () => [{ appId: "notes", id: "nightly", file: appFile, appDir, workflows: [] }],
+      appRoutineEnabled: () => true,
+    }
+    await createRoutineRegistrar(base).reconcile() // primes the reader, registers the workspace and app jobs
+    await job(cron, name)
+    const statePath = join(tmp(), "state.json")
+    writeFileSync(statePath, JSON.stringify({ registered: [name], owners: { [name]: owner } }))
+    return { workspace, cardPath, cron, registrar: createRoutineRegistrar({ ...base, statePath }) }
+  }
+  const labels = (cron: CronScheduler) => cron.list().map(j => j.label).sort()
+
+  it.each(["the card folder", "only AGENT.md"])("deletes the job when %s is removed, and leaves the other sources' jobs", async removal => {
+    const f = await seeded("agent:coach/x", "agent:coach")
+    if (removal === "the card folder") rmSync(join(f.cardPath, ".."), { recursive: true })
+    else rmSync(f.cardPath)
+    const r = await f.registrar.reconcile()
+    expect(r.removed).toHaveLength(1)
+    expect(labels(f.cron)).toEqual(["routine:notes/nightly", "routine:ws"])
+  })
+
+  it("keeps the job when the card cannot be read, and reports it", async () => {
+    const f = await seeded("agent:coach/x", "agent:coach")
+    writeFileSync(f.cardPath, "---\nid: [unclosed\n---\n")
+    const r = await f.registrar.reconcile()
+    expect(r.removed).toEqual([])
+    expect(r.errors.some(e => e.file === f.cardPath)).toBe(true)
+    expect(labels(f.cron)).toEqual(["routine:agent:coach/x", "routine:notes/nightly", "routine:ws"])
+  })
+
+  it("deletes an app agent's job when a workspace card with the same id shadows it", async () => {
+    const f = await seeded("agent:app/notes/coach/x", "agent:app/notes/coach", { appAgent: true })
+    const r = await f.registrar.reconcile()
+    expect(r.removed).toHaveLength(1)
+    expect(labels(f.cron)).toEqual(["routine:notes/nightly", "routine:ws"])
   })
 })
 

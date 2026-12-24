@@ -24,7 +24,7 @@
  */
 
 import { readFile, realpath, stat } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { loadAgent } from "@agentproto/agent"
 import { parseRoutineManifest, routineFrontmatterSchema, type RoutineFrontmatter } from "@agentproto/routine"
 import { agentOwner } from "../automation/routine-owners/owner-state.js"
@@ -69,7 +69,7 @@ const msg = (err: unknown): string => (err instanceof Error ? err.message : Stri
 const isMissing = (err: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")
 const inside = (base: string, target: string): boolean => {
   const rel = relative(base, target)
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 /** Thrown for an entry that is invalid (its routine gets no cron), as opposed to one that could not be read. */
