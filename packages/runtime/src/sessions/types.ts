@@ -816,6 +816,8 @@ export interface SpawnAgentInput {
    *  attach it to any parent. Recorded on
    *  {@link SessionDescriptor.detached} — see that field's doc. */
   detached?: boolean
+  /** The trusted caller that started the spawn (see {@link SessionDescriptor.launchedBySessionId}); daemon-set, never taken from a request. */
+  launchedBySessionId?: string
   /** Free-form spawn-time hints, recorded verbatim onto
    *  {@link SessionDescriptor.meta} (e.g. `agent_start.boardId` →
    *  `meta.boardId`). See that field's doc for the contract. */
@@ -907,6 +909,8 @@ export interface SpawnAgentInput {
   /** The AGENT manifest's tool deny grants, recorded verbatim onto
    *  {@link SessionDescriptor.toolDenyGrants}. Computed by the spawn core. */
   toolDenyGrants?: readonly Grant[]
+  /** The refusals the launchers of this spawn inherited, when the caller knows them (an agent step of a run): kept as the session's inherited copy, inert unless `tools.inheritDeny` is `on`. */
+  inheritedToolDenyGrants?: readonly Grant[]
   /** The AGENT manifest's opt-in names, recorded onto {@link SessionDescriptor.exposedToolOptIn}. */
   exposedToolOptIn?: readonly string[]
   /** The tool restrictions the spawn decided, recorded onto {@link SessionDescriptor.toolRestrictions}. */

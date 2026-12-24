@@ -74,7 +74,8 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import { readInheritDenyModeFor, refusalsOf } from "../sessions/launcher-grants.js"
+import { grantsForCall, inheritedFor } from "../tools/inherit-deny.js"
 import { importedTarget } from "./target-id.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
@@ -197,10 +198,9 @@ function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>
   return async call => {
     const launchers = call.context?.callerSessionId === undefined ? currentRunLaunchers() : undefined
     if (launchers === undefined || launchers.length === 0) return inner(call)
-    const tool = `${call.alias}/${call.toolName}`
+    await readInheritDenyModeFor(launchers, registry) // what a launcher inherited applies only when the setting is `on`
     for (const l of launchers) {
-      const own = registry.get(l.sessionId)?.toolDenyGrants
-      const refusal = namesOf(exposedNames, call.alias, call.toolName).map(n => toolDenyRefusal([...snapshotGrantsOf(l), ...(own ?? [])], n, l.sessionId)).find(r => r !== undefined)
+      const refusal = namesOf(exposedNames, call.alias, call.toolName).map(n => toolDenyRefusal(refusalsOf(l, registry, n), n, l.sessionId)).find(r => r !== undefined)
       if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
     }
     const live = launchers.filter(l => registry.get(l.sessionId) !== undefined)
@@ -226,7 +226,8 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     const callerSessionId = context?.callerSessionId ?? forLauncher
     const caller = callerSessionId ? opts.registry.get(callerSessionId) : undefined
     // `<alias>/<tool>` and every exposed name an installed app gives the tool: a refusal written on either is read.
-    const refusal = namesOf(opts.exposedNames, alias, toolName).map(n => toolDenyRefusal(caller?.toolDenyGrants, n, callerSessionId)).find(r => r !== undefined)
+    const inherited = callerSessionId !== undefined ? inheritedFor(opts.registry, callerSessionId) : undefined
+    const refusal = (await Promise.all(namesOf(opts.exposedNames, alias, toolName).map(async n => toolDenyRefusal(await grantsForCall({ own: caller?.toolDenyGrants ?? [], inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId)))).find(r => r !== undefined)
     const action = opts.actionGate?.decide({
       site: "imported",
       tool: `${alias}/${toolName}`,

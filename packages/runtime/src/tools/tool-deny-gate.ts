@@ -21,6 +21,8 @@ import { decide, type Decision } from "../permissions/permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
 import { isAnswerTool, installedCallGate, logPass, refusalResult, type GateCall } from "../approvals/call-gate/index.js"
 import { nativeTarget } from "../permissions/target-id.js"
+import { grantsForCall, type InheritedRefusals } from "./inherit-deny.js"
+export { denyGrantsWithInherited, inheritedFor } from "./inherit-deny.js"
 
 export interface ToolDenyRefusal {
   /** The qualified `<server>/<name>` that was refused. */
@@ -178,6 +180,8 @@ export function withToolDenyGate(
   grants: readonly Grant[],
   callerSessionId: string | undefined,
   actionGate?: ActionGate,
+  /** What the session inherits from the sessions that launched it (read at each call, see inherit-deny.ts). */
+  inherited?: InheritedRefusals,
 ): McpServer {
   return new Proxy(server, {
     get(target, prop, receiver) {
@@ -189,8 +193,15 @@ export function withToolDenyGate(
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
               const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
-              const answer = gateDaemonCall({ name, input, grants, sessionId: callerSessionId, actionGate, readOnlyHint })
               const run = (): unknown => (handler as (...a: unknown[]) => unknown)(...args)
+              // A session that inherits nothing (the usual case) is judged exactly as before, with no await.
+              if (inherited !== undefined && inherited.grants().length > 0) {
+                return grantsForCall({ own: grants, inherited, tool: name, sessionId: callerSessionId }).then(g => {
+                  const a = gateDaemonCall({ name, input, grants: g, sessionId: callerSessionId, actionGate, readOnlyHint })
+                  return Promise.resolve(a).then(r => (r === undefined ? run() : r))
+                })
+              }
+              const answer = gateDaemonCall({ name, input, grants, sessionId: callerSessionId, actionGate, readOnlyHint })
               if (answer instanceof Promise) return answer.then(a => (a === undefined ? run() : a))
               return answer === undefined ? run() : answer
             }

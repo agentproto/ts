@@ -565,6 +565,140 @@ describe("the call token of a step when a launcher goes away", () => {
   })
 })
 
+describe("a session started by another session inherits its explicit refusals", () => {
+  const setMode = async (mode: "report" | "on" | undefined) => {
+    const file = join(process.env.AGENTPROTO_HOME as string, "config.json")
+    await mkdir(join(file, ".."), { recursive: true })
+    await writeFile(file, JSON.stringify(mode === undefined ? {} : { tools: { inheritDeny: mode } }), "utf8")
+  }
+  const lines = (spy: ReturnType<typeof vi.spyOn>) => spy.mock.calls.map(c => String(c[0])).filter(l => l.includes("[inherit-deny]"))
+  afterEach(() => vi.restoreAllMocks())
+
+  it("report (the default) blocks nothing and says once, with no arguments, what would have been refused", async () => {
+    const { resetInheritDenyReport } = await import("../tools/inherit-deny.js")
+    resetInheritDenyReport()
+    await setMode(undefined)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const child = spawnCaller({ parentSessionId: parent })
+    const first = await call(child, "daemon_health")
+    expect(first.isError, first.text).toBe(false)
+    await call(child, "daemon_health")
+    expect(lines(warn)).toHaveLength(1)
+    expect(lines(warn)[0]).toContain(`session ${child}`)
+    expect(lines(warn)[0]).toContain("daemon_health")
+  })
+
+  it("on: the child and the grandchild are refused; a session outside the lineage is not", async () => {
+    await setMode("on")
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const child = spawnCaller({ parentSessionId: parent })
+    const grandchild = spawnCaller({ parentSessionId: child })
+    const outside = spawnCaller()
+    for (const id of [child, grandchild]) {
+      const r = await call(id, "daemon_health")
+      expect(r.isError, r.text).toBe(true)
+      expect(r.text).toContain("tool_denied")
+    }
+    expect((await call(outside, "daemon_health")).isError).toBe(false)
+    expect((await call(parent, "daemon_health")).isError).toBe(true)
+  })
+
+  it("on: the copy taken when the child started keeps applying once the launcher no longer carries the refusal", async () => {
+    await setMode("on")
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const child = spawnCaller({ parentSessionId: parent })
+    expect(gateway.sessions.get(child)?.inheritedToolDenyGrants).toHaveLength(1)
+    gateway.sessions.setToolDenyGrants(parent, undefined)
+    expect((await call(child, "daemon_health")).isError).toBe(true)
+  })
+
+  it("on: an app tool reached by its exposed name is refused to the child as well", async () => {
+    await setMode("on")
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const parent = spawnCaller({ toolDenyGrants: [DENY("crm_list")] })
+    const child = spawnCaller({ parentSessionId: parent })
+    const r = await call(child, "crm_list", { q: "x" })
+    expect(r.isError, r.text).toBe(true)
+    expect(r.text).toContain("tool_denied")
+    expect((await call(spawnCaller(), "crm_list", { q: "x" })).isError).toBe(false)
+  })
+
+  it("on: an imported tool is refused to the child; report lets it through", async () => {
+    const { createImportedCallGuard } = await import("../permissions/imported-call-gate.js")
+    const parent = spawnCaller({ toolDenyGrants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "crm/send" }] }] })
+    const child = spawnCaller({ parentSessionId: parent })
+    const guard = createImportedCallGuard({ registry: gateway.sessions, workspace } as never)
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    await setMode(undefined)
+    expect((await guard({ alias: "crm", toolName: "send", args: {}, context: { callerSessionId: child } })).allow).toBe(true)
+    await setMode("on")
+    const refused = await guard({ alias: "crm", toolName: "send", args: {}, context: { callerSessionId: child } })
+    expect(refused.allow).toBe(false)
+  })
+
+  it("a session cannot change the setting; the control is a session with no launcher refusing nothing", async () => {
+    const s = spawnCaller()
+    for (const args of [{ key: "tools.inheritDeny", value: "report" }, { key: "tools.inheritDeny", unset: true }, { key: "tools", unset: true }]) {
+      const r = await call(s, "config_set", args)
+      expect(r.text, JSON.stringify(args)).toContain("operator_only")
+    }
+  })
+
+  it("restart and continue-fresh carry the copy", async () => {
+    const { carryRestartedFields } = await import("../lifecycle/restart-carry.js")
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const prev = spawnCaller({ parentSessionId: parent })
+    const next = spawnCaller()
+    carryRestartedFields(gateway.sessions, gateway.sessions.get(prev)!, next)
+    expect(gateway.sessions.get(next)?.inheritedToolDenyGrants).toEqual(gateway.sessions.get(prev)?.inheritedToolDenyGrants)
+  })
+
+  it("a run started by a child carries what the child inherited apart from its own: report lets a step through, on refuses it, and so does an agent step", async () => {
+    const { resetInheritDenyReport, resetInheritDenyMode } = await import("../tools/inherit-deny.js")
+    const { launcherOf } = await import("../orchestration/run-launchers.js")
+    const { launcherRefusal } = await import("../tools/launcher-gate.js")
+    const { launcherRefusedTool, refreshedLauncher } = await import("../sessions/launcher-grants.js")
+    resetInheritDenyReport(); resetInheritDenyMode()
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health"), DENY("agent_start")] })
+    const child = spawnCaller({ parentSessionId: parent })
+    const l = launcherOf(gateway.sessions, child)
+    // kept apart: nothing is the child's own, the refusals are the ones it inherited
+    expect(l.denyGrants).toBeUndefined()
+    expect(l.inheritedDenyGrants).toHaveLength(2)
+    const step = () => launcherRefusal({ tool: "daemon_health", args: {}, launchers: [l], sessions: gateway.sessions })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await setMode("report")
+    expect(await step()).toBeUndefined()
+    expect(lines(warn).length).toBe(1)
+    await setMode("on")
+    expect(await step()).toMatch(/daemon_health/)
+    // the agent step asks the same question, on the launcher as the run sees it now
+    const now = refreshedLauncher(l, gateway.sessions)
+    expect(launcherRefusedTool([now], "agent_start")?.sessionId).toBe(child)
+    await setMode("report")
+    await launcherRefusal({ tool: "daemon_health", args: {}, launchers: [l], sessions: gateway.sessions }) // reads the setting again
+    expect(launcherRefusedTool([now], "agent_start")).toBeUndefined()
+  })
+
+  it("a restart of an old row, with no copy of its own, keeps the copy the new row was just given", async () => {
+    const { carryRestartedFields } = await import("../lifecycle/restart-carry.js")
+    const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const old = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] }) // a row from before the field: it has no copy
+    const next = spawnCaller({ parentSessionId: parent })
+    expect(gateway.sessions.get(old)?.inheritedToolDenyGrants).toBeUndefined()
+    const given = gateway.sessions.get(next)?.inheritedToolDenyGrants
+    expect(given).toHaveLength(1)
+    carryRestartedFields(gateway.sessions, gateway.sessions.get(old)!, next)
+    expect(gateway.sessions.get(next)?.inheritedToolDenyGrants).toEqual(given)
+    // carrying a row that has a copy adds to it once
+    const withCopy = spawnCaller({ parentSessionId: parent, toolDenyGrants: [DENY("daemon_health")] })
+    carryRestartedFields(gateway.sessions, gateway.sessions.get(withCopy)!, next)
+    expect(gateway.sessions.get(next)?.inheritedToolDenyGrants).toEqual(given)
+  })
+})
+
 describe("a tool refused by its exposed name is refused through every door", () => {
   const withUi = async () => {
     const dir = await buildApp({ id: "@test/crm", prefix: "crm" })

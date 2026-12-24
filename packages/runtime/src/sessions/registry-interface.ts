@@ -891,9 +891,10 @@ export interface SessionsRegistry {
    *  carry-forward copies them from the source row. No request path calls it. */
   setOperator(id: string, operator: string | undefined, operatorDigest?: string, operatorProved?: boolean): SessionDescriptor
   /** Stamp (or clear, with `undefined` or an empty list) the descriptor's
-   *  `toolDenyGrants`. Daemon-internal: the restart / continue-fresh
+   *  `toolDenyGrants`, and with `inherited` (when given and not empty) ADD it to the
+   *  `inheritedToolDenyGrants` the row already has (a union, never a replacement). Daemon-internal: the restart / continue-fresh
    *  carry-forward copies them from the source row. No request path calls it. */
-  setToolDenyGrants(id: string, grants: readonly Grant[] | undefined): SessionDescriptor
+  setToolDenyGrants(id: string, grants: readonly Grant[] | undefined, inherited?: readonly Grant[]): SessionDescriptor
   /** Stamp (or clear) the descriptor's `exposedToolOptIn`. Daemon-internal,
    *  same carry-forward role as {@link setToolDenyGrants}. */
   setExposedToolOptIn(id: string, optIn: readonly string[] | undefined): SessionDescriptor

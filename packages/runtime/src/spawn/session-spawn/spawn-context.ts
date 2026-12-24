@@ -92,6 +92,8 @@ export interface SpawnContext {
   bundleSkillsUnion: Set<string>
   explicitDaemonMount: boolean | undefined
   parentSessionId: string | undefined
+  /** The trusted caller (scope owner, auto-parent or transport caller), kept apart from the parent. */
+  launchedBySessionId: string | undefined
   /** Who the session is for the rules, once: read by the native lines before the descriptor exists and written on it by `spawnAgent`. */
   launchIdentity: LaunchIdentity
   presetBrowser: SpawnBrowserMode | undefined

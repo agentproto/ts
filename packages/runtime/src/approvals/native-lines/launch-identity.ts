@@ -12,12 +12,15 @@ export interface LaunchIdentity {
   operatorProved?: boolean
   /** The session that launches this one: its own identity is read from the registry. */
   parentSessionId?: string
+  /** The session the daemon attested started this one, kept apart from the lineage (a detached spawn has no parent). */
+  launchedBySessionId?: string
 }
 
 /** The identity fields of a launch, in the one shape both the descriptor and the native lines are written from. */
-export function launchIdentityOf(src: { operator?: string | undefined; operatorProved?: unknown; parentSessionId?: string | undefined }): LaunchIdentity {
+export function launchIdentityOf(src: { operator?: string | undefined; operatorProved?: unknown; parentSessionId?: string | undefined; launchedBySessionId?: string | undefined }): LaunchIdentity {
   return {
     ...(src.operator ? { operator: src.operator, operatorProved: src.operatorProved === true } : {}),
     ...(src.parentSessionId ? { parentSessionId: src.parentSessionId } : {}),
+    ...(src.launchedBySessionId ? { launchedBySessionId: src.launchedBySessionId } : {}),
   }
 }

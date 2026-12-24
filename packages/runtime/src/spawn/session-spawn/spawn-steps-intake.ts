@@ -1,4 +1,5 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
+import { spawnGateCallerId } from "../../permissions/proof-gate.js"
 import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
 import { inheritedDenyGrants, mergeDenyGrants } from "../../sessions/launcher-grants.js"
 import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
@@ -974,7 +975,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const parentHint = attachDecision.parent
   const parentSessionId = callerScope?.ownerSessionId ?? parentHint
   ctx.parentSessionId = parentSessionId
-  ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId })
+  ctx.launchedBySessionId = spawnGateCallerId(callerScope, ctx.input)
+  ctx.launchIdentity = launchIdentityOf({ operator: ctx.recordedOperator, operatorProved: ctx.recordedOperatorProved, parentSessionId, launchedBySessionId: ctx.launchedBySessionId })
   // Recorded lineage depth. For a scope-attributed spawn this is the gating
   // depth (`callerScope.depth + 1`, computed above). For a hint-attributed
   // root spawn — which carries no scope and therefore no gating depth — derive

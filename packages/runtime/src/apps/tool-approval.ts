@@ -12,8 +12,8 @@
 import type { ToolHandle } from "@agentproto/tool"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
 import type { Grant } from "@agentproto/policy"
+import { grantsJudgedFor, readInheritDenyModeFor } from "../sessions/launcher-grants.js"
 import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
@@ -92,8 +92,9 @@ export async function authorizeAppTool(tool: ToolHandle, appId: string, args: Re
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // The names an explicit refusal may use: the tool's real exposed name when the caller knows the installed app (then only it counts).
   const names = opts.reachable ?? reachableNames(undefined, tool.id, appId)
+  await readInheritDenyModeFor(launchers)
   for (const l of launchers) {
-    const refusal = names.map(n => toolDenyRefusal(snapshotGrantsOf(l), n, l.sessionId)).find(r => r !== undefined)
+    const refusal = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n), n, l.sessionId)).find(r => r !== undefined)
     if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
   }
   const units: Array<string | undefined> = launchers.filter(l => l.gone !== true).map(l => l.sessionId)
