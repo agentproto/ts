@@ -24,19 +24,21 @@
  *   - conversations/ — user-readable chat history
  *   - .agents/ — user-authored manifests
  *
- * The `.agentproto/` dir is safe to gitignore. The `runtime.json`
- * file contains a per-boot bearer token used to gate mutating HTTP
- * routes (POST /sessions/*, WS /sessions/:id/pty). The token lives
- * in RAM + on disk only — never logged. File mode 0600 below; only
- * processes running as the workspace user (and the daemon itself)
- * can read it. A browser-loaded localhost page CAN'T read this file,
- * which is what defends against the localhost-DNS-rebinding drive-by
- * spawn vector.
+ * The `.agentproto/` dir is safe to gitignore. The per-boot bearer token
+ * (gating mutating HTTP routes: POST /sessions/*, WS /sessions/:id/pty)
+ * is kept in the daemon's own home only: `daemons/<port>.json` under
+ * `agentprotoHome()`, and `runtime.json` when the daemon's workspace IS
+ * that same directory. The `runtime.json` of any other workspace carries
+ * no token. The token lives in RAM + on disk only, never logged; files are
+ * mode 0600 in a 0700 directory, so only processes running as the daemon's
+ * user can read it. A browser-loaded localhost page CAN'T read it, which is
+ * what defends against the localhost-DNS-rebinding drive-by spawn vector.
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, realpath, stat, unlink } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { writeFileAtomic } from "./automation/atomic-write.js"
 
 export interface RuntimeMeta {
   /** Absolute path to the workspace root the gateway is bound to. */
@@ -62,37 +64,57 @@ export interface RuntimeMeta {
   token: string
 }
 
+/** True when `a` and `b` are the same directory, a link to it included. */
+async function sameDirectory(a: string, b: string): Promise<boolean> {
+  const real = async (p: string): Promise<string> => realpath(p).catch(() => resolve(p))
+  return (await real(a)) === (await real(b))
+}
+
 /**
- * Create `<workspace>/.agentproto/` (idempotent) and write the
- * `runtime.json` snapshot. Errors are logged but non-fatal — losing
- * the meta file shouldn't crash the gateway, the runtime is still
- * fully functional without it.
+ * Publish the daemon's meta. The registry entry (`<home>/daemons/<port>.json`)
+ * is written FIRST and carries the per-boot token; then the workspace's
+ * `runtime.json` is written WITHOUT it, unless that workspace's `.agentproto`
+ * is the daemon's own home (compared by real path, so a link to it counts),
+ * where the file is the home's own and keeps the token. A failure of the
+ * registry write is recorded (`daemonRegistryHealth()`) and logged, never
+ * thrown: the daemon keeps running, degraded. The workspace file never gets
+ * the token to make up for it. Both files are written atomically.
  */
 export async function writeRuntimeMeta(
   workspace: string,
   meta: RuntimeMeta,
 ): Promise<void> {
+  await writeDaemonRegistryEntry(meta)
   const dir = join(workspace, ".agentproto")
   try {
     await mkdir(dir, { recursive: true })
-    // mode 0600 so other local users can't read the bearer token.
-    await writeFile(
-      join(dir, "runtime.json"),
-      JSON.stringify(meta, null, 2) + "\n",
-      { encoding: "utf8", mode: 0o600 },
-    )
+    const keepsToken = await sameDirectory(dir, agentprotoHome())
+    const { token: _token, ...tokenless } = meta
+    await writeFileAtomic(join(dir, "runtime.json"), JSON.stringify(keepsToken ? meta : tokenless, null, 2) + "\n", 0o600)
   } catch (err) {
     console.error("[runtime] failed to write .agentproto/runtime.json:", err)
   }
-  // Also publish to the central daemon registry so the CLI can discover
-  // this daemon WITHOUT its workspace being registered in
-  // workspaces.json. A daemon launched from an arbitrary cwd (the common
-  // case: `agentproto serve` from a repo checkout, or tunnel mode) lands
-  // its workspace runtime.json somewhere discovery never walks; the
-  // central entry closes that gap. Keyed by port so multiple daemons
-  // coexist. Best-effort — the workspace file above is the source of
-  // truth; this is purely an additional discovery hint.
-  await writeDaemonRegistryEntry(meta)
+}
+
+type RegistryWrite = { ok: true } | { ok: false; code: string }
+let lastRegistryWrite: RegistryWrite | undefined
+
+/**
+ * What `/health` and `daemon_health` say of the registry entry: nothing before the first write, `{ ok: true }`
+ * after a good one, `{ ok: false, code }` (the error code only: no path, no content) after a failed one, in which
+ * case `status` is `"degraded"`: the daemon runs, but clients that find it through its registry entry will not.
+ */
+export function daemonRegistryHealth(): Record<string, unknown> {
+  if (lastRegistryWrite === undefined) return {}
+  if (lastRegistryWrite.ok) return { daemonRegistry: { ok: true } }
+  return {
+    status: "degraded",
+    daemonRegistry: {
+      ok: false,
+      code: lastRegistryWrite.code,
+      message: "The daemon's registry entry could not be written, so clients that look a daemon up there will not find it.",
+    },
+  }
 }
 
 /** `~/.agentproto/daemons/` — the central, workspace-independent daemon
@@ -106,29 +128,37 @@ function daemonRegistryPath(port: number): string {
 }
 
 /**
- * Write `<registry>/<port>.json` (mode 0600 — holds the bearer token).
- * Best-effort; failure here never gates the gateway. Mirrors the
- * per-workspace runtime.json so the same `RuntimeMeta` shape is readable
- * from either location.
+ * Write `<registry>/<port>.json` atomically (a reader never sees it empty or half written), mode 0600 in a 0700
+ * directory (holds the bearer token). Never throws: a failure is logged and recorded for `daemonRegistryHealth()`.
  */
 export async function writeDaemonRegistryEntry(meta: RuntimeMeta): Promise<void> {
   try {
-    await mkdir(daemonRegistryDir(), { recursive: true })
-    await writeFile(
-      daemonRegistryPath(meta.port),
-      JSON.stringify(meta, null, 2) + "\n",
-      { encoding: "utf8", mode: 0o600 },
-    )
+    const dir = daemonRegistryDir()
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await chmod(dir, 0o700).catch(() => undefined)
+    await writeFileAtomic(daemonRegistryPath(meta.port), JSON.stringify(meta, null, 2) + "\n", 0o600)
+    lastRegistryWrite = { ok: true }
   } catch (err) {
+    lastRegistryWrite = { ok: false, code: (err as NodeJS.ErrnoException).code ?? "unknown" }
     console.error("[runtime] failed to write daemons/<port>.json:", err)
   }
 }
 
-/** Remove a daemon's central registry entry. Best-effort; missing is a
- *  no-op. Called from graceful shutdown alongside unlinkRuntimeMeta. */
-export async function unlinkDaemonRegistryEntry(port: number): Promise<void> {
+/** True when the file at `path` is a meta published by the process `pid`. A file that is missing, empty or unreadable is not. */
+async function publishedBy(path: string, pid: number): Promise<boolean> {
   try {
-    await unlink(daemonRegistryPath(port))
+    return (JSON.parse(await readFile(path, "utf8")) as { pid?: unknown }).pid === pid
+  } catch {
+    return false
+  }
+}
+
+/** Remove a daemon's central registry entry, only when it was published by `pid` (this process by default): after a
+ *  restart on the same port the entry is the new daemon's. Best-effort; missing is a no-op. */
+export async function unlinkDaemonRegistryEntry(port: number, pid: number = process.pid): Promise<void> {
+  try {
+    const path = daemonRegistryPath(port)
+    if (await publishedBy(path, pid)) await unlink(path)
   } catch {
     // ENOENT / permission — not worth surfacing on shutdown.
   }
@@ -143,30 +173,44 @@ export async function unlinkDaemonRegistryEntry(port: number): Promise<void> {
 export async function readDaemonRegistry(): Promise<
   Array<{ meta: Partial<RuntimeMeta> & Record<string, unknown>; path: string; mtime: Date }>
 > {
+  return (await scanDaemonRegistry()).entries
+}
+
+type RegistryEntry = { meta: Partial<RuntimeMeta> & Record<string, unknown>; path: string; mtime: Date }
+
+/** The entries of the registry, newest first, and the paths it holds that could not be read as one (empty, malformed). */
+async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreadable: Array<{ path: string; mtime: Date | undefined }>; leftovers: string[] }> {
   let names: string[]
   try {
     names = await readdir(daemonRegistryDir())
   } catch {
-    return [] // registry dir doesn't exist yet — no daemons published.
+    return { entries: [], unreadable: [], leftovers: [] } // registry dir doesn't exist yet — no daemons published.
   }
-  const out: Array<{
-    meta: Partial<RuntimeMeta> & Record<string, unknown>
-    path: string
-    mtime: Date
-  }> = []
+  const entries: RegistryEntry[] = []
+  const unreadable: Array<{ path: string; mtime: Date | undefined }> = []
+  const leftovers: string[] = []
   for (const name of names) {
-    if (!name.endsWith(".json")) continue
     const path = join(daemonRegistryDir(), name)
+    if (name.endsWith(".tmp")) {
+      leftovers.push(path)
+      continue
+    }
+    if (!name.endsWith(".json")) continue
+    const mtime = await stat(path).then(st => st.mtime, () => undefined)
     try {
-      const [raw, st] = await Promise.all([readFile(path, "utf8"), stat(path)])
-      out.push({ meta: JSON.parse(raw) as Record<string, unknown>, path, mtime: st.mtime })
+      const raw = await readFile(path, "utf8")
+      if (mtime === undefined) throw new Error("gone")
+      entries.push({ meta: JSON.parse(raw) as Record<string, unknown>, path, mtime })
     } catch {
-      // skip malformed / unreadable
+      unreadable.push({ path, mtime })
     }
   }
   // Newest daemon first — discovery prefers the most recently booted.
-  return out.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())
+  return { entries: entries.sort((a, b) => b.mtime.getTime() - a.mtime.getTime()), unreadable, leftovers }
 }
+
+/** A file a writer could still be finishing is left alone for this long. */
+const REGISTRY_SETTLE_MS = 60_000
 
 /**
  * Delete central registry entries whose PID is dead (kill -9, crash,
@@ -176,7 +220,12 @@ export async function readDaemonRegistry(): Promise<
  */
 export async function sweepStaleDaemonRegistry(currentPort: number): Promise<string[]> {
   const cleaned: string[] = []
-  for (const entry of await readDaemonRegistry()) {
+  const dir = daemonRegistryDir()
+  const { entries, unreadable, leftovers } = await scanDaemonRegistry()
+  if (entries.length + unreadable.length + leftovers.length > 0) await chmod(dir, 0o700).catch(() => undefined)
+  for (const entry of entries) {
+    // An entry written by an older daemon may have been created with looser permissions.
+    await chmod(entry.path, 0o600).catch(() => undefined)
     if (entry.meta.port === currentPort) continue
     const pid = entry.meta.pid
     if (typeof pid === "number" && !isPidAlive(pid)) {
@@ -187,6 +236,14 @@ export async function sweepStaleDaemonRegistry(currentPort: number): Promise<str
         // ignore — best-effort
       }
     }
+  }
+  // An entry nobody can read is reported, and removed once no writer can still be finishing it.
+  const now = Date.now()
+  for (const { path, mtime } of [...unreadable, ...leftovers.map(path => ({ path, mtime: undefined }))]) {
+    const settled = mtime !== undefined ? now - mtime.getTime() > REGISTRY_SETTLE_MS : (await stat(path).then(st => now - st.mtime.getTime() > REGISTRY_SETTLE_MS, () => false))
+    if (!settled) continue
+    console.warn(`[runtime] removed an unreadable entry of the daemon registry: ${path.split(/[\\/]/).pop()}`)
+    await unlink(path).then(() => cleaned.push(path), () => undefined)
   }
   return cleaned
 }
@@ -216,23 +273,25 @@ export async function bucketsServedByOtherLiveDaemons(
 }
 
 /**
- * Delete `<workspace>/.agentproto/runtime.json`. Best-effort — called
- * from the daemon's graceful shutdown path so a CLI looking for the
- * live daemon doesn't pick up a stale token after this process exits.
- * Missing file is a no-op (the daemon may never have written one).
+ * Delete `<workspace>/.agentproto/runtime.json` and the registry entry of `port`, each only when it was published
+ * by `pid` (this process by default): a daemon that stops after a new one took over its port or its workspace
+ * leaves the new daemon's files alone. Best-effort — called from the graceful shutdown path. A missing file is a
+ * no-op.
  */
 export async function unlinkRuntimeMeta(
   workspace: string,
   port?: number,
+  pid: number = process.pid,
 ): Promise<void> {
   try {
-    await unlink(join(workspace, ".agentproto", "runtime.json"))
+    const path = join(workspace, ".agentproto", "runtime.json")
+    if (await publishedBy(path, pid)) await unlink(path)
   } catch {
     // ENOENT / permission — not worth surfacing on shutdown.
   }
   // Tear down the matching central registry entry too (when the caller
   // knows the port) so discovery doesn't pick up a dead daemon.
-  if (typeof port === "number") await unlinkDaemonRegistryEntry(port)
+  if (typeof port === "number") await unlinkDaemonRegistryEntry(port, pid)
 }
 
 /**

@@ -13,6 +13,7 @@
  * a thrown/failed tool call, not as a `false` field in the response.
  */
 
+import { daemonRegistryHealth } from "./agentproto-dir.js"
 import type { AppBackupStatus } from "./apps/backup.js"
 import type { DeliverySupervisionHealth } from "./messaging/delivery-supervision-wiring.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -187,6 +188,7 @@ export function registerDaemonHealthTools(
         ...(input.appPageCalls === true && opts.appPageCalls
           ? { appPageCalls: opts.appPageCallsRefused === true ? { refused: "an app call is not served the page-call counts" } : await opts.appPageCalls().catch(() => ({ unreadable: true })) }
           : {}),
+        ...daemonRegistryHealth(),
       })
     },
   )

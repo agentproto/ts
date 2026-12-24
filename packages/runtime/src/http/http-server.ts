@@ -757,7 +757,7 @@ export async function startHttpServer(
             "endpoint exposes shell + filesystem tools; a web page cannot " +
             "drive it. Add the origin to the daemon's allowlist " +
             "(`agentproto config set daemon.allowedOrigins <url>`) or present " +
-            "the bearer token from <workspace>/.agentproto/runtime.json.",
+            "the bearer token from the daemon's registry entry (daemons/<port>.json in its home).",
         }),
       )
       return false
@@ -901,8 +901,8 @@ export async function startHttpServer(
   }
 
   const SESSIONS_TOKEN_HINT =
-    `The expected token is the "token" field of <workspace>/.agentproto/runtime.json ` +
-    `(the workspace the daemon was started in; rewritten on every boot). ` +
+    `The expected token is the "token" field of the daemon's registry entry ` +
+    `(daemons/<port>.json in its home; rewritten on every boot). ` +
     `The agentproto CLI reads it on its own; any other HTTP client must send it as ` +
     `\`Authorization: Bearer <token>\`.`
 
