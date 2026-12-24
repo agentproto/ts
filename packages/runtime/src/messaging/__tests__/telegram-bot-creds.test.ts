@@ -247,7 +247,7 @@ describe("telegram_bot_token_status verify", () => {
     vi.stubGlobal("fetch", f)
     const r = await call({ verify: true }, undefined, false)
     expect(f).not.toHaveBeenCalled()
-    expect(r).toMatchObject({ configured: false, verified: false })
+    expect(r).toMatchObject({ configured: false, verified: false, reason: "telegram_token_not_configured" })
   })
 
   it("network failure whose message echoes the URL never leaks the token", async () => {
@@ -262,5 +262,43 @@ describe("telegram_bot_token_status verify", () => {
     ))
     const r = await call({ verify: true }, 50)
     expect(r).toMatchObject({ verified: false, reason: "timeout" })
+  })
+
+  it("a non-JSON reply maps to telegram_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>bad gateway</html>", { status: 200 })))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "telegram_error", http_status: 200 })
+  })
+
+  it("ok:false with HTTP 200 maps to telegram_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, description: "Something odd" }), { status: 200 }),
+    ))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "telegram_error", http_status: 200, telegram_error: "Something odd" })
+  })
+
+  it("a 5xx reply maps to telegram_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, description: "Bad Gateway" }), { status: 502 }),
+    ))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "telegram_error", http_status: 502 })
+  })
+
+  it("an abort while reading the body maps to timeout", async () => {
+    const res = new Response("{}", { status: 200 })
+    vi.spyOn(res, "json").mockRejectedValue(new DOMException("The operation was aborted", "TimeoutError"))
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(res))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "timeout" })
+  })
+
+  it("another body read failure stays telegram_error", async () => {
+    const res = new Response("{}", { status: 200 })
+    vi.spyOn(res, "json").mockRejectedValue(new TypeError("terminated"))
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(res))
+    const r = await call({ verify: true })
+    expect(r).toMatchObject({ verified: false, reason: "telegram_error", http_status: 200 })
   })
 })

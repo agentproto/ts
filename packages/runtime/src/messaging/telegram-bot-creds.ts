@@ -57,9 +57,16 @@ export interface RegisterTelegramBotToolsOptions {
   verifyTimeoutMs?: number
 }
 
+export type TelegramTokenVerificationReason =
+  | "token_rejected"
+  | "telegram_error"
+  | "timeout"
+  | "network_error"
+  | "telegram_token_not_configured"
+
 export type TelegramTokenVerification =
   | { verified: true; bot: { id: number; username?: string; name?: string } }
-  | { verified: false; reason: string; telegram_error?: string; http_status?: number }
+  | { verified: false; reason: TelegramTokenVerificationReason; telegram_error?: string; http_status?: number }
 
 /**
  * Ask Telegram who owns `token` (`getMe`). The request URL carries the token,
@@ -74,10 +81,20 @@ async function verifyTelegramToken(token: string, timeoutMs: number): Promise<Te
     const name = err instanceof Error ? err.name : ""
     return { verified: false, reason: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network_error" }
   }
-  const body = (await res.json().catch(() => ({}))) as {
+  type GetMeBody = {
     ok?: unknown
     description?: unknown
     result?: { id?: unknown; username?: unknown; first_name?: unknown }
+  }
+  let body: GetMeBody
+  try {
+    body = (await res.json()) as GetMeBody
+  } catch (err) {
+    // The timeout signal stays attached to the body stream: an abort while
+    // reading is a timeout, any other unreadable body is a Telegram error.
+    const name = err instanceof Error ? err.name : ""
+    if (name === "TimeoutError" || name === "AbortError") return { verified: false, reason: "timeout" }
+    body = {}
   }
   if (!res.ok || body.ok !== true || typeof body.result?.id !== "number") {
     const description = typeof body.description === "string" ? body.description.split(token).join("[redacted]") : undefined
