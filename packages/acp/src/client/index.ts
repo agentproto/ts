@@ -1670,7 +1670,13 @@ function holdPermissionRequest(
     : "The agent is requesting permission to run a tool."
   const rawInput = params.toolCall?.rawInput
   const meta = params.toolCall?._meta
-  const resolvedToolName = ctx.permissionToolName?.(rawParams)
+  // A resolver that throws gives no name: the request is still parked and judged under its title alone.
+  let resolvedToolName: string | undefined
+  try {
+    resolvedToolName = ctx.permissionToolName?.(rawParams)
+  } catch {
+    resolvedToolName = undefined
+  }
 
   const state = sessions.get(sessionId)
   if (state) {

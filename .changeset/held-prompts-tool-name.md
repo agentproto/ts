@@ -1,7 +1,7 @@
 ---
-"@agentproto/acp": patch
+"@agentproto/acp": minor
 "@agentproto/harness": patch
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 ---
 
 A held Claude Code permission prompt is now judged under the tool's own name, not under its title.

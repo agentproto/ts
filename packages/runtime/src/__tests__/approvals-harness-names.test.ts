@@ -99,7 +99,7 @@ async function replay(name: string, over: { announce?: boolean; title?: string; 
       await arm.send("t1", { type: "text", text: "go" })
       yield* (arm.events() as AsyncIterable<never>)
     },
-    respondPermission: (id: string, resolution: unknown) => arm.respondPermission(id, resolution as never),
+    respondPermission: (id: string, resolution: Parameters<NonNullable<typeof arm.respondPermission>>[1]) => arm.respondPermission?.(id, resolution) ?? false,
     async cancel() {},
     async close() { await arm.close() },
   } as never
@@ -252,5 +252,7 @@ describe("promptName", () => {
     expect(promptName({ toolName: "Write new.txt", resolvedToolName: "Write" })).toEqual({ toolName: "Write", nameProved: true })
     expect(promptName({ toolName: "Write new.txt" })).toEqual({ toolName: "Write new.txt", nameProved: false })
     expect(promptName({})).toEqual({ toolName: undefined, nameProved: false })
+    // An empty string is not a name: the title stays the name, and it is not proved.
+    expect(promptName({ toolName: "Write new.txt", resolvedToolName: "" })).toEqual({ toolName: "Write new.txt", nameProved: false })
   })
 })

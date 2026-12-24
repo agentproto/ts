@@ -84,6 +84,12 @@ describe("a held permission request carries the tool's own name next to its titl
     expect("resolvedToolName" in evt).toBe(false)
   })
 
+  it("a resolver that throws gives no name: the request is still held, with its title alone", async () => {
+    const evt = await firstPrompt({ permissionToolName: () => { throw new Error("boom") } })
+    expect(evt.toolName).toBe("Write new.txt")
+    expect("resolvedToolName" in evt).toBe(false)
+  })
+
   it("no resolver (every other host): the event is what it was", async () => {
     const evt = await firstPrompt({})
     expect(evt.toolName).toBe("Write new.txt")

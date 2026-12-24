@@ -52,7 +52,8 @@ export interface HarnessPrompt {
  * only the title (`toolName`, not proved: it can make a rule `ask` or refuse, never give a right).
  */
 export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
-  return { toolName: evt.resolvedToolName ?? evt.toolName, nameProved: evt.resolvedToolName !== undefined }
+  const proved = evt.resolvedToolName !== undefined && evt.resolvedToolName !== ""
+  return { toolName: proved ? evt.resolvedToolName : evt.toolName, nameProved: proved }
 }
 
 export interface HarnessIo {
