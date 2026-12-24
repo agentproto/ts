@@ -109,12 +109,6 @@ export interface AppUiBuildConfig {
   readonly sources?: readonly string[]
 }
 
-/**
- * A single HTML surface an app ships alongside its agents — the artifact a
- * host renders (e.g. an embedded panel). `html` is the full document; `emit`
- * writes it to `.agentproto/ui/index.html` rather than inlining it into the
- * APP.md frontmatter.
- */
 /** One entry of `ui.crossApp`: another app and the tools of it a screen may call. */
 export interface AppCrossAppDeclaration {
   /** The other app's id (`@scope/name`, or a bare name), as in `requires.apps`. */
@@ -123,6 +117,12 @@ export interface AppCrossAppDeclaration {
   readonly tools: readonly string[]
 }
 
+/**
+ * A single HTML surface an app ships alongside its agents — the artifact a
+ * host renders (e.g. an embedded panel). `html` is the full document; `emit`
+ * writes it to `.agentproto/ui/index.html` rather than inlining it into the
+ * APP.md frontmatter.
+ */
 export interface AppUiDefinition {
   readonly html: string
   readonly title?: string
@@ -171,10 +171,11 @@ export interface AppUiDefinition {
    * `window.McpApp`'s `callAppTool(appId, tool, args)`. Distinct from
    * `requires.apps`: it names tools, never workflows, and gives the app's
    * agent nothing. The target must also expose each tool in its own
-   * `exposes.tools`, and a `write` / `approve` tool must additionally be in
-   * the target's own `ui.tools`. The daemon decides on the route's app id,
-   * which a page declares but does not prove; this is not a sandbox between
-   * local pages. Absent = a screen cannot target another app.
+   * `exposes.tools`, and a `write` tool must additionally be in the target's
+   * own `ui.tools`; an `approve` tool is refused across apps in this
+   * version. The daemon decides on the route's app id, which a page declares
+   * but does not prove; this is not a sandbox between local pages. Absent =
+   * a screen cannot target another app.
    */
   readonly crossApp?: readonly AppCrossAppDeclaration[]
   readonly csp?: {

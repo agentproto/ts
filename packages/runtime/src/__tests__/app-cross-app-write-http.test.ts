@@ -17,6 +17,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
+import type { IncomingMessage } from "node:http"
+import { crossAppCallRefusal, crossAppCallRoute } from "../http/routes/cross-app-call.js"
 import { exposedToolGrantsFor } from "../tools/exposed-tools-policy.js"
 import { APP_AGENT_META_KEY } from "../sessions/contract.js"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -292,6 +294,30 @@ describe("a screen calls a tool of another app (callAppTool)", () => {
           expect([401, 403]).toContain(other.status)
           expect(page.imported).not.toHaveBeenCalled()
         })
+      })
+    })
+
+    it("a device token: the route helper flags it, the refusal says so and journals it, and the HTTP route dispatches nothing", async () => {
+      await run(async page => {
+        const req = (headers: Record<string, string>) => ({ url: `/apps/x/tool-call?crossApp=${encodeURIComponent(LEDGER)}`, headers }) as unknown as IncomingMessage
+        const served = (id: string) => id
+        const viaHeader = crossAppCallRoute(req({ authorization: "Bearer dvt_abc123" }), FRONT, served)
+        const viaCookie = crossAppCallRoute(req({ cookie: "agentproto_device=dvt_abc123" }), FRONT, served)
+        const none = crossAppCallRoute(req({}), FRONT, served)
+        expect(viaHeader.crossCall).toEqual({ originAppId: FRONT, targetAppId: LEDGER, tokenPresented: true })
+        expect(viaCookie.crossCall?.tokenPresented).toBe(true)
+        expect(none.crossCall?.tokenPresented).toBe(false)
+        expect(viaHeader.routeAppId).toBe(LEDGER)
+        // Even a declared, exposed read tool is refused when a device token rode on the request.
+        expect(crossAppCallRefusal(page.registry, viaHeader.crossCall!, tid("list_entries"))).toMatchObject({ code: "link_or_device_token" })
+        expect(crossAppCallRefusal(page.registry, none.crossCall!, tid("list_entries"))).toBeUndefined()
+        expect(page.journal()).toEqual([
+          `app_cross_call: originRouteApp=${FRONT} targetApp=${LEDGER} tool=${tid("list_entries")} result=refused:link_or_device_token`,
+        ])
+        // On the wire an unknown device token is answered by the device gate before the decision: nothing runs.
+        const res = await page.cross(FRONT, LEDGER, tid("list_entries"), {}, { authorization: "Bearer dvt_unknowntoken" })
+        expect(res.status).toBe(401)
+        expect(page.imported).not.toHaveBeenCalled()
       })
     })
 

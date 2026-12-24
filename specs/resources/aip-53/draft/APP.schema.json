@@ -184,7 +184,7 @@
         },
         "crossApp": {
           "type": "array",
-          "description": "Tools of other installed apps this screen may call through the bridge's callAppTool. The target must expose each tool in exposes.tools; a write or approve tool must also be in the target's ui.tools. Gives the app's agent nothing.",
+          "description": "Tools of other installed apps this screen may call through the bridge's callAppTool. The target must expose each tool in exposes.tools; a write tool must also be in the target's ui.tools; an approve tool is refused across apps in this version. Gives the app's agent nothing.",
           "items": {
             "type": "object",
             "additionalProperties": false,

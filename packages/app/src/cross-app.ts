@@ -44,5 +44,6 @@ export function crossAppError(value: unknown): string | undefined {
       if (tooled.has(tool)) return `${where}.tools lists '${tool}' twice.`
       tooled.add(tool)
     }
-  }  return undefined
+  }
+  return undefined
 }
