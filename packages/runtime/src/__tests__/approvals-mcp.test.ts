@@ -73,6 +73,23 @@ function parse(result: unknown): Record<string, unknown> {
 }
 
 describe("Approvals MCP: model-visible tools", () => {
+  it("the published schema no longer requires `payload` (an exception request sends none)", async () => {
+    client = await connectClient()
+    const { tools } = await client.listTools()
+    const schema = tools.find(t => t.name === "approval_request")?.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
+    expect(schema.properties).toHaveProperty("payload")
+    expect(schema.required ?? []).not.toContain("payload")
+  })
+
+  it("a free request without `payload` is refused by name and opens nothing; an explicit null keeps opening one", async () => {
+    client = await connectClient()
+    const missing = parse(await client.callTool({ name: "approval_request", arguments: { kind: "send", title: "Send invoice", preview: { to: "a" } } }))
+    expect(missing.error).toBe("payload_required")
+    expect(missing.id).toBeUndefined()
+    const nulled = parse(await client.callTool({ name: "approval_request", arguments: { kind: "send", title: "Send invoice", preview: { to: "a" }, payload: null } }))
+    expect(nulled.status).toBe("pending")
+  })
+
   it("approval_request -> approval_get -> approval_consume, end to end (operator caller)", async () => {
     client = await connectClient()
 
