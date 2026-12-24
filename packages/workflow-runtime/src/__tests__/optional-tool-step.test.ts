@@ -1,5 +1,5 @@
 /** An `optional` tool step: only the tool's absence is tolerated, checked as the step starts. */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { z } from "zod"
 import { defineTool } from "@agentproto/tool"
 import { defineDriver, implementTool } from "@agentproto/driver"
@@ -223,6 +223,43 @@ describe("optional tool step", () => {
     const transformLike = { id: "t", kind: "map", over: "$input.qs", optional: true, steps: [{ id: "x", kind: "tool", tool: "demo.echo", inputs: { v: 1 } }] }
     const wf = { name: "Bad", id: "bad-compile", description: "Invalid.", version: "0.1.0", inputs: {}, outputs: {}, steps: [transformLike] }
     expect(() => compileWorkflow(wf as never, { tools, candidates: [driver as never] })).toThrow(/optional/)
+  })
+
+  it("the question and the tool call share one time limit (simulated clock)", async () => {
+    vi.useFakeTimers()
+    try {
+      const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+      const slow = defineTool({ id: "demo.slow", description: "Slow.", inputSchema: z.object({}), outputSchema: z.any() })
+      const driver = defineDriver({
+        id: "slow-driver", name: "Slow", description: "Slow.", kind: "builtin",
+        implements: [{ tool: "demo.slow", version: "0.1.0" }],
+        implementations: [
+          implementTool(slow, ({ signal }: { signal: AbortSignal }) =>
+            new Promise((resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+              void wait(60).then(() => resolve({ done: true }))
+            }),
+          ),
+        ],
+      })
+      const wf = defineWorkflow({
+        name: "Optional", id: "optional-budget", description: "One limit.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "opt", kind: "tool", tool: "demo.slow", inputs: {}, optional: true, timeout_ms: 100 }],
+      } as never)
+      const compiled = compileWorkflow(wf, { tools: { "demo.slow": slow }, candidates: [driver as never], isToolRegistered: async () => { await wait(60); return true } })
+      const run = runWorkflow({ workflow: compiled, input: {} })
+      const settled = expect(run).rejects.toThrow(/timed out after 100ms/)
+      await vi.advanceTimersByTimeAsync(200)
+      await settled
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("refuses `optional` on a non-tool step even when it is an already-built runtime step", () => {
+    const built = { kind: "transform", id: "t", compute: () => 1, optional: { isRegistered: async () => true } }
+    const { driver } = setup(() => ({ hit: "x" }))
+    expect(() => compileWorkflow({ name: "Bad", id: "bad-built", description: "Invalid.", version: "0.1.0", inputs: {}, outputs: {}, steps: [built] } as never, { tools, candidates: [driver as never] })).toThrow(/optional/)
   })
 
   it("rejects a non-boolean `optional` and `optional` on another step kind", () => {
