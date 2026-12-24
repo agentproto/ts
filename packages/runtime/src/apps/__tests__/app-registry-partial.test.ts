@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile, readFile, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
@@ -14,7 +14,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../registry.js"
 import { initDataRoot } from "../data-markers.js"
-import { repairIncompleteApps, resolveAgentRefsForWorkflow } from "../tools.js"
+import { performInstall, repairIncompleteApps, resolveAgentRefsForWorkflow, resyncStaleLocalApps } from "../tools.js"
 
 let root: string
 let persistPath: string
@@ -145,6 +145,63 @@ describe("app registry: partial / malformed records", () => {
     const reg = createAppRegistry({ persistPath })
     expect(await repairIncompleteApps(reg, async () => [])).toEqual([])
     expect(reg.listIssues().map(i => i.kind)).toEqual(["incomplete", "dir-missing"])
+  })
+})
+
+describe("app registry: local install whose APP.md changed in place", () => {
+  async function installed(): Promise<{ reg: ReturnType<typeof createAppRegistry>; dir: string; appMd: string }> {
+    initDataRoot(root)
+    const dir = join(root, "app")
+    await emitApp("@t/fx", dir, "first")
+    const reg = createAppRegistry({ persistPath })
+    const res = await performInstall(dir, reg, async () => [], undefined, {
+      skipDaemonChecks: true,
+      dataDir: join(root, "custom-data"),
+    })
+    expect(res.ok).toBe(true)
+    return { reg, dir, appMd: join(dir, ".agentproto", "APP.md") }
+  }
+  const future = () => new Date(Date.now() + 60_000)
+
+  it("re-installs from the same dir when APP.md is newer than the record, keeping dataDir", async () => {
+    const { reg, dir, appMd } = await installed()
+    await emitApp("@t/fx", dir, "second")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, async () => [])).toEqual(["@t/fx"])
+    const app = reg.getApp("@t/fx")!
+    expect(app.workflows.map(w => w.id)).toEqual(["second"])
+    expect(app.dataDir).toBe(join(root, "custom-data"))
+    expect(app.dir).toBe(dir)
+  })
+
+  it("leaves a record alone when APP.md is not newer", async () => {
+    const { reg, dir, appMd } = await installed()
+    await emitApp("@t/fx", dir, "second")
+    await utimes(appMd, new Date(0), new Date(0))
+    expect(await resyncStaleLocalApps(reg, async () => [])).toEqual([])
+    expect(reg.getApp("@t/fx")!.workflows.map(w => w.id)).toEqual(["first"])
+  })
+
+  it("keeps the previous record when the newer APP.md no longer loads or names another id", async () => {
+    const { reg, dir, appMd } = await installed()
+    const before = JSON.stringify(reg.getApp("@t/fx"))
+    await writeFile(appMd, "---\nschema: app/v1\nid: \"@t/fx\"\nagents: [unterminated\n---\n")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, async () => [])).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+
+    // Readable id, but a referenced file is missing: the install fails.
+    await emitApp("@t/fx", dir, "second")
+    await rm(join(dir, ".agentproto", "workflows", "second"), { recursive: true, force: true })
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, async () => [])).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+
+    await emitApp("@t/renamed", dir, "second")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, async () => [])).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+    expect(reg.getApp("@t/renamed")).toBeUndefined()
   })
 })
 

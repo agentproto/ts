@@ -338,14 +338,29 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     }
   })
 
-  it("app_resync: local installs and unknown apps are errors; {dir} installs carry no source", async () => {
+  it("app_resync: a local install re-reads its own dir; unknown apps are errors; {dir} installs carry no source", async () => {
     const dir = join(root, "local-app")
     await emitFixture(dir)
     const rec = parse(await call("app_install", { dir }))
     expect(rec.source).toBeUndefined()
-    const local = await call("app_resync", { appId: rec.appId })
-    expect(isError(local)).toBe(true)
-    expect(errText(local)).toContain("local dir")
+    const same = await call("app_resync", { appId: rec.appId })
+    expect(isError(same)).toBe(false)
+    expect(parse(same)).toMatchObject({ appId: rec.appId, changed: false })
+
+    // The manifest changes in place (a merged PR, a pull): resync follows it.
+    const appMd = join(dir, ".agentproto", "APP.md")
+    const fm = matter(await readFile(appMd, "utf8"))
+    await writeFile(appMd, matter.stringify(fm.content, { ...fm.data, version: "0.2.0" }))
+    const moved = parse(await call("app_resync", { appId: rec.appId }))
+    expect(moved).toMatchObject({ appId: rec.appId, changed: true, version: "0.2.0" })
+    expect(moved.dir).toBe(dir)
+
+    // A manifest that now declares another id is refused, record untouched.
+    await writeFile(appMd, matter.stringify(fm.content, { ...fm.data, id: "@test/other" }))
+    const renamed = await call("app_resync", { appId: rec.appId })
+    expect(isError(renamed)).toBe(true)
+    expect(errText(renamed)).toContain("@test/other")
+
     expect(isError(await call("app_resync", { appId: "nope" }))).toBe(true)
   })
 
