@@ -10,13 +10,12 @@
  * short explicit list, and a test below proves each entry is read-only here.
  */
 
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
-import { dirname, join, relative } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join, relative } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
+import { agentprotoHome, agentprotoHomeFor, expandHomePath } from "../agentproto-home.js"
 import { configuredWorktreesRoot, resolveMaintainRepos } from "../git/maintain-repos.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import { traceFs, type FsTouch, type FsTrace } from "./helpers/fs-trace.js"
@@ -97,6 +96,12 @@ describe("AGENTPROTO_HOME resolution", () => {
     expect(agentprotoHome()).toBe(join(defaultHome, ".agentproto"))
     delete process.env.AGENTPROTO_HOME
     expect(agentprotoHome()).toBe(join(defaultHome, ".agentproto"))
+  })
+
+  it("decides the same way for an environment and a home that are given", () => {
+    expect(agentprotoHomeFor({ AGENTPROTO_HOME: "/srv/ap" }, "/home/u")).toBe("/srv/ap")
+    expect(agentprotoHomeFor({ AGENTPROTO_HOME: "   " }, "/home/u")).toBe(join("/home/u", ".agentproto"))
+    expect(agentprotoHomeFor({}, "/home/u")).toBe(join("/home/u", ".agentproto"))
   })
 
   it("expands ~/.agentproto/... to the daemon home but other ~/ paths to the user home", () => {
@@ -197,29 +202,9 @@ describe("a daemon with its own AGENTPROTO_HOME leaves the default home alone", 
   })
 })
 
-describe("no new hard-coded default home", () => {
-  /** Files that keep `~/.agentproto` on purpose: the OS service definitions (launchd, systemd, Task Scheduler) and the interactive onboarding wizard describe the machine's own install, not a daemon's state. */
-  const ON_PURPOSE = [/^cli\/src\/commands\/daemon(\/|\.ts$)/, /^cli\/src\/onboarding\//, /^runtime\/src\/agentproto-home\.ts$/]
-  const PACKAGES = ["runtime", "cli", "auth", "providers-store", "inference-endpoint", "worktree", "provider-kit", "sentinel"]
-
-  it("no source derives a state path from homedir() without AGENTPROTO_HOME", async () => {
-    const packagesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
-    const offenders: string[] = []
-    for (const pkg of PACKAGES) {
-      const files = (await walk(join(packagesDir, pkg, "src"))).filter((f) => f.endsWith(".ts") && !/__tests__|__fixtures__|\.test\.ts$|\.d\.ts$/.test(f))
-      for (const f of files) {
-        const rel = relative(packagesDir, f)
-        if (ON_PURPOSE.some((re) => re.test(rel))) continue
-        const lines = (await readFile(f, "utf8")).split("\n")
-        lines.forEach((line, i) => {
-          if (/^\s*(\/\/|\*|\/\*)/.test(line)) return
-          if (/homedir\(\)[^\n]{0,60}["']\.agentproto["']/.test(line) && !/AGENTPROTO_HOME/.test(line)) offenders.push(`${rel}:${i + 1}: ${line.trim()}`)
-        })
-      }
-    }
-    expect(offenders).toEqual([])
-  })
-
+describe("the shared-home list", () => {
+  // No source may derive a state path from `homedir()` without `AGENTPROTO_HOME`: that check reads the sources of several packages,
+  // so it is a repository gate (`scripts/check-home-paths.mjs`) and runs on every pull request.
   it("every shared-home entry is outside the daemon home and is only ever read", () => {
     for (const re of SHARED_WITH_THE_USER_HOME) expect(re.test(".agentproto")).toBe(false)
     for (const re of SHARED_WITH_THE_USER_HOME) expect(re.test(".agentproto/sessions.json")).toBe(false)
