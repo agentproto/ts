@@ -39,6 +39,7 @@ export async function parkHeld(
     },
     respondPermission(_id, resolution) {
       if ("cancelled" in resolution) settle({ decision: "cancelled", reason: "session-ended" })
+      else if (!("optionId" in resolution)) return false // an answer to a question with fields: not a permission option
       else settle({ decision: options.find(o => o.optionId === resolution.optionId)?.kind?.startsWith("allow") ? "approve" : "deny", optionId: resolution.optionId })
       release?.()
       return true
