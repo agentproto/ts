@@ -5,7 +5,7 @@
  * - The explicit refusals a session carried when it started the run are applied for as long as the run lives, even if the session
  *   is gone since.
  * - The written rules are asked for the session while it exists; a session that is gone is an unidentified caller (the rule
- *   that asks the owner applies), never the operator.
+ *   that asks the owner applies), never the operator. `listsRefusal`, asked first, already refuses a step whose session is gone.
  */
 
 import type { RunLauncher } from "@agentproto/run"
@@ -47,29 +47,18 @@ export async function launcherRefusal(input: {
 }
 
 /**
- * A session may be limited on purpose to start a workflow whose steps use other tools, so a tool outside its surface lists
- * (`allowTools`, `denyTools`, a profile) does not refuse the step; the step is only reported. Returns the line to report, if any.
+ * A workflow tool step (a daemon tool or a tool an app bundles) outside the recorded lists (allowTools, denyTools, profile) of a
+ * session that started the run is refused, as the same session calling the tool through `createGuardedToolCall` would be. A tool
+ * reachable under several names (`names`) is admitted when one of them is. A session that is gone is refused too; with no starting
+ * session at all, nothing is refused.
  */
-export function surfaceNote(input: { tool: string; /** The names the tool is reachable under; the step is reported only when none of them is admitted. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
-  for (const l of input.launchers ?? []) {
-    const r = input.sessions.get(l.sessionId)?.toolRestrictions
-    if (r === undefined) continue
-    const lists = { ...(r.allowTools ? { allowTools: new Set(r.allowTools) } : {}), ...(r.denyTools ? { denyTools: new Set(r.denyTools) } : {}) }
-    if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is outside the tool lists of the session that started this run (${l.sessionId}); the step runs, because only explicit refusals refuse a step`
-  }
-  return undefined
-}
-
-/**
- * A daemon tool step outside the recorded lists (allowTools, denyTools, profile) of a session that started the run is refused, as
- * the same session calling the tool through `createGuardedToolCall` would be. A session that is gone is refused too; with no starting session at all, nothing is refused.
- */
-export function listsRefusal(input: { tool: string; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
+export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
   for (const l of input.launchers ?? []) {
     const row = input.sessions.get(l.sessionId)
     // A session that is gone has no recorded lists to apply: refused, as a cron created by it is.
     if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
-    if (!toolListsAdmit(input.tool, effectiveToolLists({}, row.toolRestrictions))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
+    const lists = effectiveToolLists({}, row.toolRestrictions)
+    if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined
 }
