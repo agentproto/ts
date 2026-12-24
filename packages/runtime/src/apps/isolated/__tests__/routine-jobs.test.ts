@@ -103,6 +103,16 @@ describe("a routine an app declares fires with no request, and acts for that app
       expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
     } finally { scheduler.shutdown() }
   })
+  it("the registrar's lookups work when taken off the object (no `this`): the answer is the same as called on it", async () => {
+    const { scheduler, registrar, job } = await rig()
+    try {
+      const { appsOfJob, appsOfRoutine, routineOfJob } = registrar
+      expect(routineOfJob(job.id)).toBe(`${RULES}/nightly`)
+      expect(appsOfRoutine(`${RULES}/nightly`)).toEqual(registrar.appsOfRoutine(`${RULES}/nightly`))
+      expect(appsOfJob(job.id)).toEqual([RULES])
+      expect(appsOfJob(job.id)).toEqual(registrar.appsOfJob(job.id))
+    } finally { scheduler.shutdown() }
+  })
   it("a reconcile does not arm again a job the operator paused", async () => {
     const { scheduler, registrar, job } = await rig()
     try {

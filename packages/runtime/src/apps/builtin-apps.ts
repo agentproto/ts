@@ -77,6 +77,13 @@ export const STORE_PANEL_APP_ID = storeApp.id ?? "@agentproto/store"
  */
 export const OWN_ORIGIN_PANEL_APPS: readonly string[] = []
 
+/**
+ * The reads a panel of `OWN_ORIGIN_PANEL_APPS` may make on its own host outside `/apps/<id>/…`: its app id, then the EXACT paths (GET, no query
+ * in the path) the edge lets through for it (`http/edge.ts`). Nothing else is served there, and no write. The list of an id that is not in
+ * `OWN_ORIGIN_PANEL_APPS` is never read.
+ */
+export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = {}
+
 export interface BuiltinPanelAppsOps {
   listSessions(filter?: "running" | "all"): SessionDescriptor[]
   /** The daemon's own HTTP origin, e.g. "http://127.0.0.1:18790" — the
