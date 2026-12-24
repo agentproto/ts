@@ -164,16 +164,81 @@ describe("the proof under a written allow rule", () => {
 })
 
 describe("nothing leaks", () => {
-  it("scrubs a token from text, nested values and errors", () => {
-    const { token } = mint()
-    expect(JSON.stringify(scrubCallTokens({ a: `x ${token} y`, b: [token], [token]: 1 }))).not.toContain(token)
-    const err = Object.assign(new Error(`env dump: ${token}`), { code: "boom" })
-    const clean = scrubCallTokenError(err) as Error & { code?: string }
-    expect(clean.message).not.toContain(token)
+  const tok = () => mint().token
+
+  it("scrubs a token from text, nested values and keys", () => {
+    const token = tok()
+    const clean = scrubCallTokens({ a: `x ${token} y`, b: [token], [token]: 1 })
+    expect(JSON.stringify(clean)).not.toContain(token)
+  })
+
+  it("returns a value that holds no token as the same object", () => {
+    const v = { a: ["plain"], when: new Date(0) }
+    expect(scrubCallTokens(v)).toBe(v)
+  })
+
+  it("examines a value however deep it is nested", () => {
+    const token = tok()
+    let deep: unknown = token
+    for (let i = 0; i < 50_000; i++) deep = [deep]
+    let out: unknown = scrubCallTokens(deep)
+    let depth = 0
+    while (Array.isArray(out)) { out = out[0]; depth++ }
+    expect(depth).toBe(50_000)
+    expect(out).toBe("[app-call-token]")
+  })
+
+  it("follows a cycle once", () => {
+    const token = tok()
+    const a: Record<string, unknown> = { t: token }
+    a.self = a
+    const clean = scrubCallTokens(a) as Record<string, unknown>
+    expect(clean.t).toBe("[app-call-token]")
+    expect(clean.self).toBe(clean)
+  })
+
+  it("masks what an error carries beyond its message: cause, stderr, stdout, stack, members", () => {
+    const token = tok()
+    const cause = new Error(`inner ${token}`)
+    const err = Object.assign(new Error("failed", { cause }), { code: "boom", stderr: `env ${token}`, stdout: Buffer.from(`out ${token}`) })
+    const agg = new AggregateError([new Error(`m ${token}`)], "many")
+    for (const e of [err, agg]) {
+      const clean = scrubCallTokenError(e) as Error & { code?: string; stderr?: string; cause?: Error }
+      expect(clean).toBeInstanceOf(Error)
+      expect(JSON.stringify(Object.getOwnPropertyNames(clean).map(n => String((clean as unknown as Record<string, unknown>)[n])))).not.toContain(token)
+      expect(String(clean.stack)).not.toContain(token)
+    }
+    const clean = scrubCallTokenError(err) as Error & { code?: string; stderr?: string; cause?: Error; stdout?: Buffer }
     expect(clean.code).toBe("boom")
-    expect(clean.stack ?? "").not.toContain(token)
+    expect(clean.stderr).not.toContain(token)
+    expect(clean.cause?.message).not.toContain(token)
+    expect(clean.stdout?.toString()).not.toContain(token)
     const other = new Error("plain")
     expect(scrubCallTokenError(other)).toBe(other)
+  })
+
+  it("keeps a Date, a Buffer, a Map and a Set a Date, a Buffer, a Map and a Set", () => {
+    const token = tok()
+    const when = new Date(5)
+    const bytes = Buffer.from("no secret here")
+    const clean = scrubCallTokens({ when, bytes, map: new Map([["k", `v ${token}`]]), set: new Set([1, `s ${token}`]) })
+    expect(clean.when).toBe(when)
+    expect(clean.bytes).toBe(bytes)
+    expect(clean.map).toBeInstanceOf(Map)
+    expect(clean.map.get("k")).toBe("v [app-call-token]")
+    expect(clean.set).toBeInstanceOf(Set)
+    expect([...clean.set]).toEqual([1, "s [app-call-token]"])
+    const masked = scrubCallTokens({ bytes: Buffer.from(`a ${token} b`) })
+    expect(Buffer.isBuffer(masked.bytes)).toBe(true)
+    expect(masked.bytes.toString()).toBe("a [app-call-token] b")
+  })
+
+  it("keeps a class instance's type and masks its fields", () => {
+    const token = tok()
+    class Note { constructor(public text: string) {} }
+    const clean = scrubCallTokens(new Note(`n ${token}`))
+    expect(clean).toBeInstanceOf(Note)
+    expect(clean.text).toBe("n [app-call-token]")
   })
 })
 

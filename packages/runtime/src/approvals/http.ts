@@ -43,6 +43,7 @@
  */
 
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
+export { APP_CALL_PROOF_PATH } from "./app-calls/proof.js"
 import { createReadStream } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -756,5 +757,3 @@ export async function handleApprovals(
   }
   return false
 }
-
-export { APP_CALL_PROOF_PATH }
