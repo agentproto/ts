@@ -19,7 +19,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 import type { GatewayHandle } from "../../../index.js"
 import type { AgentSessionLike } from "../../../sessions/sessions.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../../../sessions/credentials.js"
-import { valueOf } from "../outcome.js"
+import { answerOf, valueOf } from "../outcome.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -113,11 +113,12 @@ async function writeManifest(dir: string, kind: "tools" | "drivers", id: string,
   await writeFile(target, matter.stringify("", data), "utf8")
 }
 
-/** An installable app exposing `crm_list` (read) and `crm_leads_upsert` (write). */
+/** An installable app exposing `crm_list` (read), `crm_leads_upsert` (write) and `crm_leads_purge` (approve). */
 async function installCrm(): Promise<void> {
   const dir = await mkdtemp(join(home, "app-"))
   const listId = "crm.list"
   const upsertId = "crm.leads.upsert"
+  const purgeId = "crm.leads.purge"
   await defineApp({
     id: "@test/crm",
     name: "crm",
@@ -131,10 +132,11 @@ async function installCrm(): Promise<void> {
     "  tools:",
     `    - { id: ${listId}, access: read, description: "List the leads." }`,
     `    - { id: ${upsertId}, access: write, description: "Create or update a lead." }`,
+    `    - { id: ${purgeId}, access: approve, description: "Delete every lead." }`,
   ].join("\n")
   await writeFile(appMd, (await readFile(appMd, "utf8")).replace(/^---\n/, `---\n${exposesYaml}\n`), "utf8")
-  for (const [id, label] of [[listId, "listed"], [upsertId, "upserted"]] as const) {
-    await writeManifest(dir, "tools", id, "TOOL.md", { schema: "agentproto/tool/v1", id, name: id, description: `Tool ${id}.`, version: "1.0.0", inputs: { type: "object", properties: { q: { type: "string" } } }, outputs: { type: "object", properties: {} }, ...(id === upsertId ? { tags: ["mutator"] } : {}) })
+  for (const [id, label] of [[listId, "listed"], [upsertId, "upserted"], [purgeId, "purged"]] as const) {
+    await writeManifest(dir, "tools", id, "TOOL.md", { schema: "agentproto/tool/v1", id, name: id, description: `Tool ${id}.`, version: "1.0.0", inputs: { type: "object", properties: { q: { type: "string" } } }, outputs: { type: "object", properties: {} }, ...(id !== listId ? { tags: ["mutator"] } : {}) })
     await writeManifest(dir, "drivers", `${id}-cli`, "DRIVER.md", {
       schema: "agentproto/driver/v1", id: `${id}-cli`, name: `${id} driver`, description: "node -e driver.", version: "1.0.0", kind: "cli",
       implements: [{ tool: id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ${label}: true, q: process.argv[1] }))`, "${input.q}"], outputFormat: "json" } } }],
@@ -276,6 +278,26 @@ describe("who may call, row by row", () => {
     await installCrm()
     await setMode("all")
     expect((await rest("POST", "/tools/crm_leads_upsert", { body: { q: "b" } })).json.result).toEqual({ upserted: true, q: "b" })
+  })
+
+  it("lists an app tool with the access its exposes.tools line declares, approve included", async () => {
+    await installCrm()
+    await setMode("all")
+    const tools = (await listed()).json.tools as Array<{ name: string; access: string }>
+    const access = Object.fromEntries(tools.filter(t => t.name.startsWith("crm_")).map(t => [t.name, t.access]))
+    expect(access).toEqual({ crm_list: "read", crm_leads_upsert: "write", crm_leads_purge: "approve" })
+  })
+
+  it("reads an approval not yet given as a 403 refusal, not a failure", () => {
+    const out = answerOf({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "approval_required", message: "ask first", request: { kind: "created_tool_call" } }) }] })
+    expect(out.status).toBe(403)
+    expect(out.body).toMatchObject({ error: "approval_required", request: { kind: "created_tool_call" } })
+  })
+
+  it("answers 400 for a tool name that is not valid percent-encoding", async () => {
+    const out = await rest("POST", "/tools/%E0%A4%A", { body: {} })
+    expect(out.status).toBe(400)
+    expect(out.json.error).toBe("invalid_input")
   })
 
   it("a device or widget credential is refused on /tools", async () => {

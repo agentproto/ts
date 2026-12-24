@@ -12,7 +12,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../../permissions/default-action-declarations.js"
+import type { AppRegistry } from "../../apps/registry.js"
 import { NATIVE_TOOL_DECLARATIONS } from "../native-exposure/declarations.js"
+import { planExposedTools } from "../exposed-tools-policy.js"
 import { decideToolsCaller, type ToolsCaller, type ToolsCallerInput } from "./caller.js"
 import { answerOf, type McpToolResult, type ToolsAnswer } from "./outcome.js"
 import { unknownFields } from "./strict-input.js"
@@ -24,6 +26,8 @@ export interface ToolsRouteDeps extends ToolsCallerInput {
   foreignCredential: string | undefined
   /** The `/mcp` factory, with the resolved caller and deferred loading off. */
   buildServer: (caller: Extract<ToolsCaller, { ok: true }>) => Promise<McpServer>
+  /** The installed apps: an app tool's access is the one its `exposes.tools` line declares. */
+  appRegistry?: AppRegistry | undefined
 }
 
 export interface ListedTool {
@@ -36,9 +40,19 @@ export interface ListedTool {
 const DECLARED = new Map(NATIVE_TOOL_DECLARATIONS.map(d => [d.name, d.access]))
 const READ_ONLY = new Set<string>(READ_ONLY_NATIVE_TOOLS)
 
-/** The declared access of a native tool, else `read` for a tool annotated or listed read-only, else `write` (the cautious reading). */
-function accessOf(tool: { name: string; annotations?: { readOnlyHint?: boolean } }): ListedTool["access"] {
-  return DECLARED.get(tool.name) ?? (tool.annotations?.readOnlyHint === true || READ_ONLY.has(tool.name) ? "read" : "write")
+/**
+ * The declared access of a native tool, else the one an app's `exposes.tools` line declares (`approve` included, which no MCP annotation
+ * carries), else `read` for a tool annotated or listed read-only, else `write` (the cautious reading).
+ */
+function accessOf(tool: { name: string; annotations?: { readOnlyHint?: boolean } }, appAccess: ReadonlyMap<string, ListedTool["access"]>): ListedTool["access"] {
+  return DECLARED.get(tool.name) ?? appAccess.get(tool.name) ?? (tool.annotations?.readOnlyHint === true || READ_ONLY.has(tool.name) ? "read" : "write")
+}
+
+/** The MCP name of each installed app tool and the access its app declares; empty without a registry. */
+async function appAccessOf(registry: AppRegistry | undefined): Promise<ReadonlyMap<string, ListedTool["access"]>> {
+  if (!registry) return new Map()
+  const { tools } = await planExposedTools(registry)
+  return new Map(tools.map(t => [t.name, t.entry.access]))
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -74,6 +88,7 @@ async function withClient<T>(server: McpServer, fn: (client: Client) => Promise<
     return await fn(client)
   } finally {
     await client.close()
+    await server.close()
   }
 }
 
@@ -88,9 +103,24 @@ async function listAll(client: Client): Promise<Awaited<ReturnType<Client["listT
   return tools
 }
 
+/** The tool a `/tools/<name>` path names, undefined for `/tools`; not ok when the name is malformed percent-encoding. */
+function toolNameOf(path: string): { ok: true; name: string | undefined } | { ok: false } {
+  if (path === TOOLS_PATH) return { ok: true, name: undefined }
+  try {
+    return { ok: true, name: decodeURIComponent(path.slice(TOOLS_PATH.length + 1)) }
+  } catch {
+    return { ok: false }
+  }
+}
+
 /** Serves `/tools` and `/tools/<name>`. The caller has already passed the origin gate of `/mcp`. */
 export async function serveTools(req: IncomingMessage, res: ServerResponse, path: string, deps: ToolsRouteDeps): Promise<void> {
-  const name = path === TOOLS_PATH ? undefined : decodeURIComponent(path.slice(TOOLS_PATH.length + 1))
+  const decoded = toolNameOf(path)
+  if (!decoded.ok) {
+    send(res, 400, { error: "invalid_input", message: "the tool name in the path is not valid percent-encoding" })
+    return
+  }
+  const name = decoded.name
   if (name === undefined ? req.method !== "GET" : req.method !== "POST" || name === "" || name.includes("/")) {
     send(res, 405, { error: "method_not_allowed", message: "GET /tools lists the tools, POST /tools/<name> calls one" })
     return
@@ -120,7 +150,10 @@ export async function serveTools(req: IncomingMessage, res: ServerResponse, path
   })
   const answer = await withClient<ToolsAnswer | ListedTool[]>(server, async client => {
     const tools = await listAll(client)
-    if (name === undefined) return tools.map(t => ({ name: t.name, ...(t.description !== undefined ? { description: t.description } : {}), inputSchema: t.inputSchema, access: accessOf(t) }))
+    if (name === undefined) {
+      const appAccess = await appAccessOf(deps.appRegistry)
+      return tools.map(t => ({ name: t.name, ...(t.description !== undefined ? { description: t.description } : {}), inputSchema: t.inputSchema, access: accessOf(t, appAccess) }))
+    }
     const tool = tools.find(t => t.name === name)
     if (!tool) return { status: 404, body: { error: "tool_not_found", message: `no tool "${name}" is available to this caller` } }
     const unknown = unknownFields(tool.inputSchema, body)

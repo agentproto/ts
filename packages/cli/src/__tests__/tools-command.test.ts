@@ -7,9 +7,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createGateway, type GatewayHandle } from "@agentproto/runtime"
+import { createGateway, type AgentSessionLike, type GatewayHandle } from "@agentproto/runtime"
 
-import { runCall, runTools } from "../commands/tools.js"
+import { headersOf, runCall, runTools } from "../commands/tools.js"
 import { argumentsFromValues, describeInputs, optionsFromSchema } from "../lib/tool-schema-options.js"
 
 const freePort = (): Promise<number> =>
@@ -125,6 +125,29 @@ describe("agentproto call", () => {
   })
 })
 
+describe("inside a daemon-spawned session", () => {
+  /** A session whose harness receives no session token, denied `cron_list` by a grant. */
+  function spawnDenied(): string {
+    const agentSession = { sessionId: "acp", async *send() {}, async cancel() {}, async close() {} } as unknown as AgentSessionLike
+    const deny: Record<string, unknown> = { toolDenyGrants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/cron_list" }] }] }
+    return gw.sessions.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession, adapterSlug: "mock", ...deny }).id
+  }
+
+  it("names the session to the daemon, so the session's deny grant holds and the call never runs as the operator", async () => {
+    const id = spawnDenied()
+    expect((await run(runCall, ["cron_list", "--json"])).code).toBe(0)
+    process.env.AGENTPROTO_SESSION_ID = id
+    const denied = await run(runCall, ["cron_list", "--json"])
+    expect(denied.code).toBe(1)
+    expect(JSON.parse(denied.out).error).toBe("tool_denied")
+  })
+
+  it("sends the caller-session claim only when AGENTPROTO_SESSION_ID is set", () => {
+    expect(headersOf({ token: "t" }, true, { AGENTPROTO_SESSION_ID: "sess_a" })).toEqual({ authorization: "Bearer t", "x-agentproto-caller-session-id": "sess_a", "content-type": "application/json" })
+    expect(headersOf({}, false, {})).toEqual({})
+  })
+})
+
 describe("agentproto tools", () => {
   it("lists the tools as JSON and as a table", async () => {
     const json = await run(runTools, ["--json"])
@@ -157,5 +180,11 @@ describe("schema options", () => {
     expect(describeInputs(opts).join("\n")).toContain("nested: use --input @file.json")
     expect(argumentsFromValues(opts, { name: "x", limit: "3", all: true, tags: ["a", "b"] })).toEqual({ name: "x", limit: 3, all: true, tags: ["a", "b"] })
     expect(() => argumentsFromValues(opts, { limit: "1.5" })).toThrow(/integer/)
+  })
+  it("sends false for --no-<field> on a boolean, and refuses both forms at once", () => {
+    const opts = optionsFromSchema(schema)
+    expect(argumentsFromValues(opts, { "no-all": true })).toEqual({ all: false })
+    expect(() => argumentsFromValues(opts, { all: true, "no-all": true })).toThrow(/both/)
+    expect(describeInputs(opts).join("\n")).toContain("--all | --no-all")
   })
 })

@@ -1481,6 +1481,7 @@ export async function startHttpServer(
       claimClass: claimOnlyClassOf,
       foreignCredential: extractDeviceToken(req) ? "device" : requestEmbedToken(req) ? "widget" : presentsAppLinkSession(req, opts.appLinkKeyPath) ? "link" : undefined,
       buildServer: c => opts.mcpServerFactory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, requestHttpBaseUrl(req), appCallTokenOf(req), c.bareClaim),
+      appRegistry: opts.appRegistry,
     })
   }
 

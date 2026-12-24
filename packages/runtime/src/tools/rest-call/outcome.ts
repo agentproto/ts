@@ -14,6 +14,7 @@ const REFUSAL_CODES = new Set([
   "explicit_denial",
   "unknown_space",
   "refused_content",
+  "approval_required",
 ])
 
 export interface ToolsAnswer {

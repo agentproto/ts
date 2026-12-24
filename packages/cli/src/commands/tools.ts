@@ -58,8 +58,20 @@ async function daemonUrl(verb: string): Promise<{ url: string; token?: string } 
   return report.found
 }
 
-function headersOf(ep: { token?: string }, json: boolean): Record<string, string> {
-  return { ...(ep.token ? { authorization: `Bearer ${ep.token}` } : {}), ...(json ? { "content-type": "application/json" } : {}) }
+/**
+ * The bearer, and inside a daemon-spawned session the caller-session claim
+ * (`AGENTPROTO_SESSION_ID`), as other session-aware verbs send it. The daemon
+ * then answers as that session: refused when its harness receives a session
+ * token this call does not carry, else with the session's recorded refusals.
+ * Never the operator's rights.
+ */
+export function headersOf(ep: { token?: string }, json: boolean, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const self = env.AGENTPROTO_SESSION_ID?.trim()
+  return {
+    ...(ep.token ? { authorization: `Bearer ${ep.token}` } : {}),
+    ...(self ? { "x-agentproto-caller-session-id": self } : {}),
+    ...(json ? { "content-type": "application/json" } : {}),
+  }
 }
 
 async function fetchTools(ep: { url: string; token?: string }): Promise<{ ok: true; tools: ListedTool[] } | { ok: false; status: number; body: Record<string, unknown> }> {
@@ -135,6 +147,9 @@ export async function runCall(argv: string[]): Promise<number> {
   const parseOptions: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = { json: { type: "boolean" }, input: { type: "string" } }
   for (const f of schemaOptions.options as readonly FieldOption[]) {
     parseOptions[f.name] = f.kind === "boolean" ? { type: "boolean" } : { type: "string", multiple: f.kind.endsWith("[]") }
+  }
+  for (const f of schemaOptions.options as readonly FieldOption[]) {
+    if (f.kind === "boolean" && !(`no-${f.name}` in parseOptions)) parseOptions[`no-${f.name}`] = { type: "boolean" }
   }
   let body: Record<string, unknown>
   try {
