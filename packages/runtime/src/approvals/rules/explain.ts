@@ -4,6 +4,7 @@
  */
 
 import { attestedIdentityOf, type IdentityRow } from "../../sessions/attested-identity.js"
+import { shownCommand } from "../reading-text.js"
 import { resolvePolicy, type PolicyInput } from "./resolve.js"
 import type { AgentIdentity, PolicyCall, PolicyResolution, RulesInput } from "./types.js"
 
@@ -56,12 +57,14 @@ export function explainPolicy(input: PolicyInput): { policy: PolicyResolution; s
     ? ""
     : `; the \`allow\` written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`
   // A rule that played on another reading of the command: the explanation names the command that was read.
-  const read = policy.reading === undefined
+  // The command is masked and cut like everywhere a person reads it, in the explanation and in `policy.reading` alike.
+  const shown = policy.reading === undefined ? undefined : { ...policy.reading, text: shownCommand(policy.reading.text) }
+  const read = shown === undefined
     ? ""
-    : `; the rule played on the command read as \`${policy.reading.text}\`` +
-      (policy.reading.via !== "" ? ` (through ${policy.reading.via})` : "") +
-      (policy.reading.doubtful ? ", which could not be split with certainty, so it is a question for a person and not a refusal" : "")
-  return { policy, source: source + ignored + read }
+    : `; the rule played on the command read as \`${shown.text}\`` +
+      (shown.via !== "" ? ` (through ${shown.via})` : "") +
+      (shown.doubtful ? ", which could not be split with certainty, so it is a question for a person and not a refusal" : "")
+  return { policy: shown === undefined ? policy : { ...policy, reading: shown }, source: source + ignored + read }
 }
 
 export type { PolicyCall, RulesInput }

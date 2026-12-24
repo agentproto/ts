@@ -17,7 +17,8 @@
 
 import { createHmac, randomBytes } from "node:crypto"
 import type { ApprovalCardInput } from "@agentproto/workflow-runtime"
-import { PREVIEW_MAX_STRING, REDACTED } from "../masked-preview.js"
+import { maskSecrets } from "../mask-secrets.js"
+import { PREVIEW_MAX_STRING } from "../masked-preview.js"
 import { argumentTitle, humanizeKey, readToolCardDecl, TOOL_CARD_METADATA_KEY, type ToolCardField } from "../readable-card.js"
 
 /** Said next to a declared field whose reference did not resolve: the person must know what they are not seeing. */
@@ -35,19 +36,6 @@ const SCAN_CHARS = 600
 /** A key that lives and dies with this process: a request does not outlive it (the daemon closes it at start), so nothing needs to check the fingerprint later. */
 const PROCESS_KEY = randomBytes(32)
 
-/** What a token-shaped text looks like, whatever name it was given. The card hides these spans, in the card and in the preview. */
-const SECRET_SHAPES: readonly RegExp[] = [
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\bBasic\s+[A-Za-z0-9+/=]{12,}/gi,
-  /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{10,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{8,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-  /\b(?:api[-_ ]?key|token|secret|passw(?:or)?d|credential)s?\s*[:=]\s*\S{6,}/gi,
-]
-export const maskSecrets = (text: string): string => SECRET_SHAPES.reduce((t, re) => t.replace(re, REDACTED), text)
 
 export interface DeclaredCard {
   tool: { metadata: Record<string, unknown> }
