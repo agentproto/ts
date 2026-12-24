@@ -146,7 +146,22 @@ steps:
     branches:
       - { when: "$steps.lookup.unavailable == true", next: fallback }
     default: use
+    join: done
+  - id: use
+    kind: tool
+    tool: local_report
+    inputs: { hit: "$steps.lookup" }
+  - id: fallback
+    kind: tool
+    tool: local_report
+    inputs: { hit: "nothing found" }
+  - id: done
+    kind: tool
+    tool: local_report
+    inputs: { hit: "finished" }
 ```
+
+`other_app_read` and `local_report` are made-up tool names: use your own.
 
 - **At install**, a tool that is not registered and is cited only by optional
   steps no longer refuses `app_install`: the result carries a warning naming the

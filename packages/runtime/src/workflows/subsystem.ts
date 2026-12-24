@@ -251,7 +251,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
         onWarn: line => console.warn(`[workflow] ${line}`),
         hostEnv: toolHostEnv,
         // Asked as an `optional` tool step starts: an app that arrives or leaves between runs is seen. A daemon not ready throws, which fails the step.
-        isToolRegistered: async id => id in (appRegistryEntry?.tools ?? {}) || (await deps.listRegisteredToolIds()).includes(id),
+        isToolRegistered: async id => Object.hasOwn(appRegistryEntry?.tools ?? {}, id) || (await deps.listRegisteredToolIds()).includes(id),
         agentRefs: await resolveAgentRefsForWorkflow(
           appRegistry,
           handle.id,

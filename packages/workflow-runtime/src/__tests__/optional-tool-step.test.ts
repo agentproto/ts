@@ -150,6 +150,32 @@ describe("optional tool step", () => {
     expect(r.output).toEqual({ v: registered ? "used" : "fallback" })
   })
 
+  it.each([true, false])("the documented example runs both ways (tool registered: %s)", async registered => {
+    const { driver } = setup(q => ({ hit: q }))
+    const seen: unknown[] = []
+    const report = defineTool({ id: "local_report", description: "Report.", inputSchema: z.object({ hit: z.any() }), outputSchema: z.any() })
+    const reportDriver = defineDriver({
+      id: "report-driver", name: "Report", description: "Report.", kind: "builtin",
+      implements: [{ tool: "local_report", version: "0.1.0" }],
+      implementations: [implementTool(report, ({ input }) => { seen.push(input.hit); return input.hit })],
+    })
+    const wf = defineWorkflow({
+      name: "Documented", id: "optional-doc", description: "The example from the docs.", version: "0.1.0", inputs: {}, outputs: {},
+      steps: [
+        { id: "lookup", kind: "tool", tool: "demo.lookup", optional: true, inputs: { q: "$input.q" } },
+        { id: "gate", kind: "branch", branches: [{ when: "$steps.lookup.unavailable == true", next: "fallback" }], default: "use", join: "done" },
+        { id: "use", kind: "tool", tool: "local_report", inputs: { hit: "$steps.lookup" } },
+        { id: "fallback", kind: "tool", tool: "local_report", inputs: { hit: "nothing found" } },
+        { id: "done", kind: "tool", tool: "local_report", inputs: { hit: "finished" } },
+      ],
+    } as never)
+    await runWorkflow({
+      workflow: compileWorkflow(wf, { tools: { ...tools, local_report: report }, candidates: [driver as never, reportDriver as never], isToolRegistered: async () => registered }),
+      input: { q: "a" },
+    })
+    expect(seen).toEqual([registered ? { hit: "a" } : "nothing found", "finished"])
+  })
+
   it("rejects a non-boolean `optional` and `optional` on another step kind", () => {
     const base = { name: "Bad", id: "bad-optional", description: "Invalid.", version: "0.1.0", inputs: {}, outputs: {} }
     expect(() => defineWorkflow({ ...base, steps: [{ id: "a", kind: "tool", tool: "demo.lookup", optional: "yes" }] } as never)).toThrow(/optional/)
