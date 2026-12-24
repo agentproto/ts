@@ -64,6 +64,7 @@ import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consu
 import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
 import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
 import { readingText } from "./reading-text.js"
+import { refusalReason } from "./refusal-reason.js"
 import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
@@ -287,6 +288,8 @@ export interface ApprovalDecideEvidence {
   actorId?: string
   /** The surface showed the whole request (the approval page). A request that needs it cannot be approved without. */
   fullView?: true
+  /** Why the person refused. Read on a refusal only; anything but text is ignored, and the text is masked and bounded ({@link refusalReason}). */
+  reason?: string
 }
 
 export interface ApprovalsEngine {
@@ -866,6 +869,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     decision: ApprovalDecision,
     channel: ApprovalChannel,
     actorId?: string,
+    reason?: string,
   ): ApprovalRecord => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
@@ -884,6 +888,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         channel,
         decidedAt: new Date().toISOString(),
         ...(actorId ? { actorId } : {}),
+        ...(reason ? { reason } : {}),
       },
     }
     approvals.set(id, record)
@@ -939,7 +944,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
           entityType: "approval",
           entityId: payloadRelativePath(record.id),
           action: "approval.denied",
-          payload: { approvalId: record.id, channel: record.decision?.channel },
+          payload: { approvalId: record.id, channel: record.decision?.channel, ...(record.decision?.reason ? { reason: record.decision.reason } : {}) },
         })
       }
       let final = settledRecord(record, signaturePath)
@@ -999,7 +1004,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
       if (out) return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
     }
-    const record = decideCore(id, decision, channel, evidence.actorId)
+    const record = decideCore(id, decision, channel, evidence.actorId, decision === "deny" ? refusalReason(evidence.reason) : undefined)
     return finishDecide(record, evidence, signedUrlToken)
   }
 
