@@ -4,7 +4,7 @@
  * looks, so a rule cannot apply and the daemon says so instead of pretending. On a held prompt a rule `allow` approves it,
  * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the prompt held and opens the request that goes
  * with it (`harness-requests/`), and remembers who the rule named, so a delegate cannot answer for the owner. The translation into each harness is not enforced yet.
- * A tool the daemon serves itself (`mcp__agentproto__*`) is treated like any other here: a rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it, and the daemon's own site then decides for its own target. An error never approves: the prompt stays held.
+ * A rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it. A tool the daemon serves for the session (`daemon-served.ts`) whose own rule is written is asked once, by the daemon, at the call. An error never approves: the prompt stays held.
  */
 
 import { harnessTarget, nativeTarget } from "../../permissions/target-id.js"
