@@ -4708,12 +4708,10 @@ export async function startHttpServer(
             const isInvalid = err instanceof ZodError || err instanceof UserPresetValidationError
             const status = isInvalid ? 400 : 500
             res.writeHead(status, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: isInvalid ? "invalid_input" : "save_failed",
-                message: err instanceof Error ? err.message : String(err),
-              }),
-            )
+            res.end(JSON.stringify({
+              error: isInvalid ? "invalid_input" : "save_failed",
+              message: err instanceof Error ? err.message : String(err),
+            }))
           }
           return
         }
