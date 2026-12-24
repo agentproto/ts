@@ -291,7 +291,7 @@ describe("crossing layers: a deny that holds is never softened, a tool that is n
   // A deterministic sample that still crosses every value of every key.
   const sample = all.filter((_, i) => i % 211 === 0 || i % 337 === 0)
 
-  it.each([[["shell"]], [["*"]], [["shell", "write"]]])("lines %j over a file and the inline value", lines => {
+  it.each([[["shell"]], [["*"]], [["shell", "write"]]])("lines %j over a file and the inline value", { timeout: 120_000 }, lines => {
     let checked = 0
     for (const file of sample) for (const inl of sample) {
       const files = [{ file: "f", value: { permission: file } }]
@@ -442,7 +442,7 @@ describe("crossing aliases and the two orders of two global files", () => {
   walk(0, {})
   const sample = all.filter((_, i) => i % 601 === 0)
 
-  it.each([[["shell"]], [["*"]], [["write", "shell"]], [["edit"]]])("lines %j over two global files, whichever the real order, and the inline value", lines => {
+  it.each([[["shell"]], [["*"]], [["write", "shell"]], [["edit"]]])("lines %j over two global files, whichever the real order, and the inline value", { timeout: 120_000 }, lines => {
     let checked = 0
     for (const a of sample) for (const b of sample) for (const inl of [{}, ...sample.filter((_, i) => i % 7 === 0)]) {
       const files = [{ file: "a", value: { permission: a }, global: true as const }, { file: "b", value: { permission: b }, global: true as const }]

@@ -1,5 +1,6 @@
 import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { isAutomatedPromptSource } from "../../automation/session-retirement.js"
+import { PERSON_INBOUND_PROVIDERS } from "../../messaging/inbound-adapters.js"
 import type { RefusalReminder } from "./reminder.js"
 
 let installed: RefusalReminder | undefined
@@ -7,12 +8,11 @@ export function installRefusalReminder(reminder: RefusalReminder | undefined): v
 export const installedRefusalReminder = (): RefusalReminder | undefined => installed
 
 /**
- * The sources that are a person, and nothing else: a turn with no source (a prompt typed or sent by a person through a route that names none), `user`,
- * `http:chat` (the chat route's default) and the channel names a person writes through (`INBOUND_PROVIDERS`). A source that is not on this list is not
- * counted as a person, whoever wrote it: daemon-written sources (a notice, a background task, a sandbox, a role refresh, an alert) must never start the
- * count again, and a new one must not do it by default.
+ * The prompt sources that are a person, and nothing else: a turn with no source (a prompt typed or sent by a person through a route that names none), `user`,
+ * `http:chat` (the chat route's default) and the providers a person writes through (`PERSON_INBOUND_PROVIDERS`, classified next to the list of providers). A source that is not on this list is not counted as
+ * a person, whoever wrote it: daemon-written sources (a notice, a background task, a sandbox, a role refresh, an alert) must never start the count again.
  */
-export const HUMAN_PROMPT_SOURCES: ReadonlySet<string> = new Set(["user", "http:chat", "telegram", "whatsapp", "slack"])
+export const HUMAN_PROMPT_SOURCES: ReadonlySet<string> = new Set(["user", "http:chat", ...PERSON_INBOUND_PROVIDERS])
 
 /** The session events that feed the reminder: the end and the start of a turn, who writes to the session, and the end of the session. */
 export function watchForReminders(events: Pick<SessionEventBus, "on">, reminder: RefusalReminder): void {

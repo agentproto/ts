@@ -12,7 +12,7 @@ import { createSessionsRegistry, type AgentSessionLike } from "../../../sessions
 import { createRuntimeEvents } from "../../../events.js"
 import { createRefusalReminder, watchForReminders } from "../index.js"
 import { HUMAN_PROMPT_SOURCES } from "../installed.js"
-import { INBOUND_PROVIDERS } from "../../../messaging/inbound-adapters.js"
+import { PERSON_INBOUND_PROVIDERS } from "../../../messaging/inbound-adapters.js"
 
 const idle = (): AgentSessionLike => ({ sessionId: "x", async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} }) as never
 const freePort = (): Promise<number> => new Promise((resolve, reject) => {
@@ -118,9 +118,17 @@ describe("the chat route and every source the daemon knows", () => {
     } finally { registry.shutdown() }
   })
 
-  it("the channel names on the list of human sources are real inbound providers, and the list holds nothing else", () => {
-    const channels = [...HUMAN_PROMPT_SOURCES].filter(s => s !== "user" && s !== "http:chat")
-    for (const c of channels) expect(INBOUND_PROVIDERS).toContain(c)
-    expect([...HUMAN_PROMPT_SOURCES].sort()).toEqual(["http:chat", "slack", "telegram", "user", "whatsapp"])
+  it("the human sources are `user`, the chat route's, and the providers classified as a person where the providers are listed", () => {
+    expect([...HUMAN_PROMPT_SOURCES].sort()).toEqual(["http:chat", "user", ...PERSON_INBOUND_PROVIDERS].sort())
+  })
+
+  it("a channel added by configuration alone reaches the session with no prompt source: its turn is `unattributed`, and starts the count again", async () => {
+    const { sent, round, bus, child } = setup()
+    await round(); await round(); await round()
+    expect(sent).toHaveLength(2)
+    // what the session registry emits for a prompt routed from an inbound endpoint (the router passes no source)
+    bus.emit({ type: "session:turn-start", sessionId: child.id, ts: new Date().toISOString(), unattributed: true })
+    await round()
+    expect(sent).toHaveLength(3)
   })
 })

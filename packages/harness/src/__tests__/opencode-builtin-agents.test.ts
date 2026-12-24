@@ -151,6 +151,8 @@ describe("a built-in agent's refusal that held without our line holds with it", 
   it("a markdown file with the name of no built-in agent, or an agent disabled in JSON: nothing changes", () => {
     const { env, report } = ask(undefined, ["edit"], mdFiles("zzmine"))
     expect(report.limit).toBeUndefined()
+    // an agent known only by its markdown file is reported too
+    expect(report.agentsNotWritten).toEqual(["zzmine"])
     expect(parse(env).agent.explore).toBeDefined()
     expect(parse(ask(undefined, ["edit"], [f("g", { agent: { explore: { disable: true } } })]).env).agent.explore).toBeUndefined()
   })
@@ -193,8 +195,8 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
   const AGENTS = [...Object.keys(MEASURED), "mine"]
 
   // What the operator holds: general blocks and an agent's block, in a file and inline.
-  const generals: B[] = [{}, { edit: "allow" }, { edit: "deny" }, { "*": "allow" }, { shell: "allow" }, { "*": "deny" }, { question: "allow" }, { edit: { "/other/*": "allow" } }, { "sh*": "deny" }, { write: "allow", bash: "deny" }, { subagent: "allow" }, { "*": "ask" }]
-  const owns: B[] = [{}, { edit: "allow" }, { edit: "deny" }, { shell: "deny" }, { "*": "allow" }, { question: "allow" }, { "*": "deny", shell: "allow" }, { webfetch: "allow" }]
+  const generals: B[] = [{}, { edit: "allow" }, { edit: "deny" }, { "*": "allow" }, { shell: "allow" }, { "*": "deny" }, { question: "allow" }, { edit: { "/other/*": "allow" } }, { "sh*": "deny" }, { write: "allow", bash: "deny" }, { subagent: "allow" }, { "*": "ask" }, { "*": { "*.env": "deny" } }, { "*": { "*": "allow", "*.env": "deny" } }]
+  const owns: B[] = [{}, { edit: "allow" }, { edit: "deny" }, { shell: "deny" }, { "*": "allow" }, { question: "allow" }, { "*": "deny", shell: "allow" }, { webfetch: "allow" }, { "*": { "*.env": "deny" } }, { "*": { "*": "allow", "*.env": "deny" } }]
   const lineSets: string[][] = [["shell"], ["edit"], ["write"], ["*"], ["webfetch"], ["read"], ["shell", "write", "webfetch"], ["*", "edit"]]
 
   const run = (name: "global-pair" | "file-inline"): number => {
@@ -214,7 +216,7 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
       // A value `allow` of a key our lines ask is written nowhere: only the operator's own entries, as they were, may still say it.
       const mine = (blk: B | undefined, before: B | undefined): void => {
         for (const [k, v] of Object.entries(blk ?? {})) {
-          if (!hasAllow(v) || !(lines.includes("*") || lines.some(l => l === k || canon(l) === canon(k)))) continue
+          if (!hasAllow(v) || !(k === "*" || lines.includes("*") || lines.some(l => l === k || canon(l) === canon(k)))) continue
           if (before && JSON.stringify(before[k]) === JSON.stringify(v)) continue
           throw new Error(JSON.stringify({ allowWritten: k, v, agent, lines, produced, inlineBefore }))
         }

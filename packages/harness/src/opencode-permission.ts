@@ -219,6 +219,11 @@ const isObject = (v: unknown): v is Block => typeof v === "object" && v !== null
 const asBlock = (v: unknown): Block => (typeof v === "string" ? { "*": v } : isObject(v) ? { ...v } : {})
 /** An allow is asked where our lines ask the key: nothing is allowed behind our question. A deny stays, whatever it is nested in. */
 const asAsked = (v: unknown): unknown => (v === "allow" ? "ask" : isObject(v) ? Object.fromEntries(Object.entries(v).map(([p, a]) => [p, a === "allow" ? "ask" : a])) : v)
+/**
+ * The ONE place a value we write passes through: for a key our lines ask (the key itself, one it meets, or `*`, which covers every key), an `allow` is asked,
+ * at any depth of the value, so no `allow` of a key we ask is written in the general block, in an agent's block, by `overlay` or by `restore`. A deny stays.
+ */
+const forAsked = (asked: readonly string[], key: string, v: unknown): unknown => (key === "*" ? asked.length > 0 : asked.includes("*") || asked.some(a => meets(a, key))) ? asAsked(v) : v
 const isDeny = (v: unknown): boolean => v === "deny" || (isObject(v) && Object.values(v).includes("deny"))
 
 /** What each of the config files holds, read as strict JSON. A file that exists and is not a JSON object is `unreadable` (JSONC with comments, for one). */
@@ -336,7 +341,7 @@ function overlay(layers: readonly Block[], keys: readonly string[], keptDeny: Se
       const refused = denied(layers, k, strongest)
       const after = globs.some(g => meets(g, k))
       if (!refused && !after) continue
-      out[k] = asAsked(effective(layers, k))
+      out[k] = forAsked(keys, k, effective(layers, k))
       if (refused && !covered(layers, k, strongest)) keptDeny.add(k)
       else coveredKeys.add(k)
       if (refused && isGlob(k)) globs.push(k)
@@ -366,11 +371,11 @@ function restore(before: readonly Block[], after: readonly Block[], asked: reado
   const starBefore = effective(before, "*")
   const starAfter = effective(after, "*")
   const replay = isDeny(starBefore) && !sameValue(starBefore, starAfter)
-  if (replay) out["*"] = starBefore
+  if (replay) out["*"] = forAsked(asked, "*", starBefore)
   for (const name of names) {
     const was = effective(before, name)
     if (was === undefined) continue
-    const target = asked.includes("*") || asked.some(a => meets(a, name)) ? asAsked(was) : was
+    const target = forAsked(asked, name, was)
     // Only what the agent would not answer as before: what `*` and the keys written so far already give is not written again.
     const got = effective([...after, out], name)
     if (replay ? !sameValue(got, target) : isDeny(was) && !sameValue(got, target)) out[name] = target
@@ -489,6 +494,8 @@ export function withOpencodeAskLines(
     const back = Object.keys(restored).filter(k => isDeny(restored[k]))
     if (back.length > 0) report.restoredDeny[name] = back
   }
+  // An agent known only by its markdown file is reported too.
+  for (const n of markdownAgents) if (!report.agentsNotWritten.includes(n) && !overridden.includes(n)) report.agentsNotWritten.push(n)
   if (overridden.length > 0) return { env: prior, report: { ...report, agents: [], agentLines: {}, restoredDeny: {}, agentsNotWritten: [], limit: { kind: "builtin-agent-overridden", agents: overridden, files: overridden.flatMap(n => markdownFiles.get(n) ?? []) } } }
   if (Object.keys(ours).length === 0 && report.agents.length === 0) return keptAll()
   report.written = Object.keys(ours).filter(k => ours[k] === "ask")
