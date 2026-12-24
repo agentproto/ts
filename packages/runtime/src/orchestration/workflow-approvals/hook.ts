@@ -135,6 +135,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
             prompt: req.prompt,
             approvers: req.approvers,
             ...(req.artifacts !== undefined ? { artifacts: req.artifacts } : {}),
+            ...(req.card !== undefined ? { card: req.card } : {}),
             requester,
             ...(open !== undefined ? { open } : {}),
             // The request was answered: the run takes it, once, as the same answer the tool door would give.

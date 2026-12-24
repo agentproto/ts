@@ -165,6 +165,11 @@ function enumerate(items: readonly string[]): string {
 }
 
 /** "allowedAliases" / "rate_per_minute" → "Allowed aliases" / "Rate per minute". */
+/** The title a plain argument gets in the card: a plain name is humanised, any other shows as `Argument "<name>"`. */
+export function argumentTitle(name: string): string {
+  return PLAIN_NAME.test(name) ? humanizeKey(name) : `Argument "${oneLine(name)}"`
+}
+
 export function humanizeKey(key: string): string {
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").trim().toLowerCase()
   return words === "" ? key : words[0]!.toUpperCase() + words.slice(1)

@@ -22,6 +22,7 @@ import type {
   AgentStepAccess,
   AgentStepRetry,
   AgentTurnRetryRef,
+  ApprovalCardInput,
   ApprovalDecision,
   ArtifactEntry,
   ArtifactStep,
@@ -1643,6 +1644,11 @@ async function execStepBody(
     case "approval": {
       const prompt = step.prompt(b)
       const approvers = step.approvers ?? []
+      // A declared card is an addition: a card that cannot be rendered never stops the step, it is just not offered.
+      let card: ApprovalCardInput | undefined
+      if (step.card !== undefined) {
+        try { card = step.card(b) } catch { card = undefined }
+      }
       const raw = ctx.approve
         ? await ctx.approve({
             workflowId: ctx.workflowId,
@@ -1650,6 +1656,7 @@ async function execStepBody(
             prompt,
             approvers,
             ...(step.artifacts !== undefined ? { artifacts: step.artifacts } : {}),
+            ...(card !== undefined ? { card } : {}),
             ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
           })
         : true
