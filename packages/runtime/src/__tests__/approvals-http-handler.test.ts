@@ -72,6 +72,7 @@ function stubEngine() {
     wait: vi.fn(async (id: string, _timeoutMs: number) => (id === "a1" ? { id: "a1" } : undefined)),
     consume: vi.fn((id: string, _requester: unknown, _payload: unknown) => ({ id, status: "consumed" })),
     cancel: vi.fn(async (id: string, _requester: unknown, _opts?: unknown) => ({ id, status: "cancelled" })),
+    reopen: vi.fn(async (id: string, _channel: string, _meta: unknown) => ({ id, status: "denied", reopened: { at: "now" } })),
   }
 }
 
@@ -515,6 +516,23 @@ describe("link mode", () => {
       userAgent: "unknown",
       actorId: "42",
     })
+  })
+
+  it("reopens a refusal as the link channel with the verified actor, and nothing else", async () => {
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
+    const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision/telegram", body: { decision: "reopen", actorId: "7" } })
+    expect(out.status).toBe(200)
+    expect(engine.reopen).toHaveBeenCalledWith("a1", "telegram", { ipAddress: "127.0.0.1", userAgent: "unknown", actorId: "42" })
+    expect(engine.decideByChannel).not.toHaveBeenCalled()
+  })
+
+  it("a reopening the engine refuses (not the owner) is a 403, with no link channel it is refused before the engine", async () => {
+    engine.reopen.mockRejectedValueOnce(new ApprovalError("not_owner", "only the owner"))
+    const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
+    expect((await call(engine, auth, { method: "POST", url: "/approvals/a1/decision/telegram", body: { decision: "reopen" } })).out.status).toBe(403)
+    const none = { ...baseAuth, link: link("decide"), linkActorIds: ["42"] }
+    expect((await call(engine, none, { method: "POST", url: "/approvals/a1/decision/telegram", body: { decision: "reopen" } })).out.status).toBe(403)
+    expect(engine.reopen).toHaveBeenCalledTimes(1)
   })
 
   it("400s an invalid link decision", async () => {

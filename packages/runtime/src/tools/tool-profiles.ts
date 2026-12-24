@@ -382,6 +382,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "agentproto_store",
   "agentproto_work_board",
   "approval_cancel",
+  "approval_rules_propose",
   "approval_consume",
   "approval_get",
   "approval_request",

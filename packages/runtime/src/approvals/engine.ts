@@ -67,6 +67,9 @@ import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
+import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
+import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
+import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import {
   defaultApprovalsHomeDir,
@@ -162,6 +165,8 @@ export interface ApprovalRequestInput {
   /** One call, one request: the operation, subjects, repeat and refusal rules. Daemon code only;
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
+  /** Only the daemon's rules-proposal tool holds one; the kind `rules_change` opens with nothing else. */
+  ruleChangeMark?: RulesChangeMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -223,6 +228,8 @@ export interface ApprovalsEngineOptions {
   owner?: OwnerProof
   /** What to set so that the owner can be recognised, said in the refusal of a personal request. Written by the surface module that knows the channel. */
   ownerHint?: string
+  /** Applies an approved rules proposal and settles one a stop interrupted (`rules-change/engine-glue.ts`). */
+  rulesChange?: RulesChangeHooks
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -267,6 +274,8 @@ export interface ApprovalDecideEvidence {
    *  link's verified user, a chat adapter's verified member). Stored on the
    *  decision record and carried by `approval:decided`. */
   actorId?: string
+  /** The surface showed the whole request (the approval page). A request that needs it cannot be approved without. */
+  fullView?: true
 }
 
 export interface ApprovalsEngine {
@@ -602,6 +611,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     isDisposed: () => disposed,
   })
 
+  const rulesGlue = createRulesChangeGlue(opts.rulesChange)
+
   const openRequest = (
     input: ApprovalRequestInput,
     requester: ApprovalRequester,
@@ -609,6 +620,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
+    rulesGlue.assertMayOpen(input)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -932,6 +944,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         const consent = { who: "owner", step: final.responderStep?.index ?? 0, channel: record.decision.channel, decidedAt: record.decision.decidedAt, signaturePath }
         final = { ...final, consents: [...(final.consents ?? []), consent] }
       }
+      const rulesOutcome = signaturePath && record.decision ? await rulesGlue.afterApproval(final, getPayload(final.id), isOwnerDecision(record.decision.channel, record.decision.actorId)) : undefined
+      if (rulesOutcome) final = { ...(approvals.get(final.id) ?? final), rulesOutcome }
       approvals.set(final.id, final)
       writeApprovalRecord(homeDir, final)
       emit("approval:decided", final)
@@ -974,6 +988,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!needsTicket && proof) throw new CardTicketError("mismatch", "this channel does not accept decision tickets")
     const signedUrlToken = proof ? takeCardTicket(id, proof.ticket) : randomBytes(16).toString("hex")
     const pre = liveGet(id)
+    if (pre?.kind === RULES_CHANGE_KIND && decision === "approve" && !evidence.fullView) throw new ApprovalError("full_view_required", "this change is read and approved on the approval page, which shows all of it: open the link there")
     if (pre?.status === "pending" && pre.pendingResponders !== undefined && pre.channels.includes(channel)) {
       // A group step: the owner, if a member, brings its own consent only.
       const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
@@ -1397,6 +1412,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     request: (input, requester) => publicRecord(request(input, requester)),
     openRequest: (input, requester) => {
       const out = openRequest(input, requester)
+      rulesGlue.noteOpened(input, out.record)
       return { record: publicRecord(out.record), reused: out.reused }
     },
     findReusable: query => publicRecord(findReusable(liveRecords(), query)),
@@ -1448,6 +1464,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
   // Boot: a restored pending record gets its timer too. One that already lapsed fires on the
   // next tick; a host with subscribers wired later defers this to `armBootTimers`.
+  for (const settled of rulesGlue.settleAtStart([...approvals.values()], getPayload)) {
+    approvals.set(settled.id, settled)
+    writeApprovalRecord(homeDir, settled)
+  }
   if (!opts.deferBootTimers) armBootTimers()
   return engine
 }

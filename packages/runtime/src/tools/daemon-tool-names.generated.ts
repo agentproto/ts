@@ -68,6 +68,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "approval_get",
   "approval_request",
   "approval_routing_explain",
+  "approval_rules_propose",
   "approval_wait",
   "auth_discover_credentials",
   "auth_profile_create",

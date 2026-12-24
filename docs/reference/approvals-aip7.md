@@ -435,3 +435,44 @@ a card).
   names asks the owner (AIP-7, step 5: no declared default, then `"*"`, else `ask`); a `hooks.json` `allow` does not
   loosen it, because that file lives in the workspace and an agent can write it. Write a `"*"` or a rule to change
   this. A harness prompt that no *written* rule names keeps the path it has today (the harness already asks).
+
+### Writing and reopening (`approval_rules_propose`, reopening a refusal)
+
+- **Proposing rules.** A session whose operator the daemon attested calls `approval_rules_propose { rules }`
+  with the whole `approvals.rules` block (never a patch). It opens one request for the owner in person
+  (`personal`, category `authority`, never a delegate's, never covered by an `allow`); one identity has one
+  proposal open (`proposal_open`). No call an agent can make writes the seal.
+- **What the owner reads.** The request carries the exact block and what it loosens, tightens, or changes in
+  who answers, plus the lines that reach every agent or a group. A yes is taken only on a surface that shows all of
+  it (the approval page); a short card answers `full_view_required` and points to the page. A no can come from
+  anywhere. The page says what it showed: its decision carries `viewedPayloadHash`, the hash of the content it
+  displayed, and the daemon counts it as a full view only when it equals the request's own `payloadHash`. A page
+  that sends none, or another, gets `full_view_required`. No page in this repository does yet (the approval
+  components show a generic preview and say what they left out), so a proposal cannot be approved until a page that
+  shows `preview.block`, `changes` and `lostFromUnsealedCopy` in full sends the hash: this is on purpose. The names
+  and patterns in the summary come from the agent and are shown as escaped JSON strings (control characters,
+  invisible spaces and writing-direction marks written out), and the agent's `reason` travels as `agentText`,
+  marked as the agent's own unchecked words.
+- **Only the daemon opens it.** The kind `rules_change` is reserved, like the sudo kind: `approval_request` and
+  `POST /approvals` cannot open it, because it opens only with a mark in memory that no caller can send. The
+  engine also remembers which proposals it opened, so one that survived a restart writes nothing and says
+  `not_opened_by_daemon`: propose again.
+- **What the summary says.** Only a `deny` that is added, or a verdict raised in the same place, tightens. A new
+  `allow` or `ask` (an agent's `ask` under a common `deny` loosens it), a lowered verdict, or a removed `deny` or
+  `ask` loosens. A removed `allow`, or a changed `extends`, `approver` or `exception`, depends on the rest of the
+  block and is listed apart, as such. The unsealed rules in the configuration that the yes replaces are listed too,
+  and the request is bound to them: if that copy changes before the yes, nothing is written (`copy_changed`).
+- **What a yes writes.** The block comes from the pinned payload, never from the preview, and starts from the
+  hash of the seal the proposal saw: if the seal moved, nothing is written and the record says
+  `rulesOutcome: { applied: false, reason: "seal_changed" }`. Otherwise the seal is written, then the copy in the
+  configuration, so both say the same; a stop between the two leaves `rules-apply.json`, and the next read
+  finishes the copy only if it is still the one the owner saw (the marker holds its hash); a copy that already says
+  the same just drops the marker, and a copy someone changed since is left alone, reported, and the marker goes
+  (the seal decides; an unsealed copy can only tighten). The marker is also dropped when the seal never moved. A proposal approved but never applied before a
+  stop is settled at the next start, never applied late: `applied: true` when the seal already holds that block,
+  otherwise `applied: false, reason: "interrupted"`.
+- **Reopening.** The owner reopens a refusal from the approval page (`decision: "reopen"` on the link's decide
+  route, with the verified actor); the engine checks that actor is the owner. It lifts the refusal for that
+  content only: the rule still applies at the next call. A final refusal (action gate, `toolDenyGrants`,
+  AIP-38/42 `deny`) is not a request and cannot be reopened.
+- **Limit.** A messaging adapter's own button cannot reopen yet: its actor proof is bound to approve and deny only.

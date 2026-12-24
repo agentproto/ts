@@ -32,6 +32,9 @@ import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { registerDelegatedDecideTool } from "./delegate-tool.js"
+import { applyRulesChange, registerRulesProposeTool, settleRulesChange } from "./rules-change/index.js"
+import type { RulesChangeHooks } from "./rules-change/engine-glue.js"
+import { defaultApprovalsHomeDir } from "./store.js"
 import { createApprovalWaitAdapter } from "./wait-adapter.js"
 import { isWaitRelease, registerWaitAdapter } from "../tool-jobs/wait-adapters.js"
 import type { ApprovalRecord, ApprovalRequester, DelegateCaller } from "./types.js"
@@ -59,7 +62,17 @@ export interface RegisterApprovalToolsOptions {
   /** The approver pinned for a target in `tools.modes`, or `undefined` for a
    *  human. Defaults to reading the daemon configuration. Tests inject it. */
   approverOfTarget?: (target: string) => Promise<ApprovalApprover | undefined> | ApprovalApprover | undefined
+  /** The operator the daemon attested for a session. With it, `approval_rules_propose` is offered; without it the tool is not registered. */
+  operatorOf?: (sessionId: string) => string | undefined
+  /** The approvals state directory (where the seal lives). Defaults to the daemon's own. */
+  rulesStateDir?: string
 }
+
+/** What the engine runs for a rules proposal (`ApprovalsEngineOptions.rulesChange`): the application after the owner's yes, and the settling of one a stop interrupted. */
+export const rulesChangeApplier = (stateDir?: string): RulesChangeHooks => ({
+  apply: (record, payload, proof) => applyRulesChange({ stateDir: stateDir ?? defaultApprovalsHomeDir() }, record, payload, proof),
+  settle: (record, payload) => settleRulesChange({ stateDir: stateDir ?? defaultApprovalsHomeDir() }, record, payload),
+})
 
 /** `tools.modes[target]` by exact key: `approve` with approver `agent` or `any` hands the
  *  request to a delegate; absent, `auto` or `bypass` leaves it to a human. Never approves. */
@@ -386,6 +399,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       }
     },
   )
+  if (opts.operatorOf) {
+    registerRulesProposeTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), operatorOf: opts.operatorOf, stateDir: () => opts.rulesStateDir ?? defaultApprovalsHomeDir() })
+  }
   if (opts.delegate) {
     registerDelegatedDecideTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), ...(opts.credentialSessionId ? { credentialSessionId: opts.credentialSessionId } : {}), callerOf: opts.delegate })
   }
