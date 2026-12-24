@@ -125,3 +125,22 @@ describe("createAgentManifest grants (actions.granted)", () => {
     ).rejects.toThrow(/no authenticated caller identity/)
   })
 })
+
+describe("registerCreateAgentTool notification", () => {
+  it("notifies the card watcher of its workspace after writing a card", async () => {
+    const { registerCreateAgentTool } = await import("../create-agent-tool.js")
+    const { onAgentCreated } = await import("../routines/card-watch.js")
+    const workspace = await mktmp()
+    let handler: ((input: Record<string, unknown>) => Promise<{ isError?: boolean }>) | undefined
+    const server = { tool: (_n: string, _d: string, _s: unknown, h: typeof handler) => void (handler = h) }
+    registerCreateAgentTool(server as never, { workspace })
+    let calls = 0
+    const off = onAgentCreated(workspace, () => void calls++)
+    const result = await handler!({ id: "watched" })
+    expect(result.isError).toBeUndefined()
+    expect(calls).toBe(1)
+    await handler!({ id: "watched" }) // already exists: tool error, no notification
+    expect(calls).toBe(1)
+    off()
+  })
+})

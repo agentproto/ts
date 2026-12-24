@@ -4,24 +4,32 @@
  * exists. A change schedules ONE reconcile after a debounce delay; a folder
  * that does not exist yet is caught by the periodic pass, which stays.
  *
- * Watching is not recursive (recursive watching depends on the platform), so an
- * edit to a routine file that lives outside its card's folder, or the creation
- * of `.agents/` itself, waits for the periodic pass. The
- * the watch function and the clock are injectable so tests use doubles.
+ * Only what can change a card's routines wakes the watcher: `AGENT.md` in a
+ * card folder, the top-level entries of `.agents/`, and the resolved routine
+ * files of the cards (watched through their parent folder, by file name). Other
+ * writes in a card folder (notes, logs) are ignored. A burst is debounced, with
+ * a cap: the reconcile runs at most `maxWaitMs` after the first event of the
+ * burst, so a steady writer cannot starve it.
+ *
+ * Watching is not recursive (recursive watching depends on the platform), so
+ * the creation of `.agents/` itself waits for the periodic pass. The watch
+ * function and the clock are injectable so tests use doubles.
  */
 
 import { watch as fsWatch, existsSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 /** Same delay as the `session_role_watch` debounce. */
 export const CARD_WATCH_DEBOUNCE_MS = 400
+/** A reconcile runs at most this long after the first event of a burst. */
+export const CARD_WATCH_MAX_WAIT_MS = 2_000
 
 export interface CardWatchHandle {
   close(): void
 }
 
 /** `onError` is called when the watcher fails after it started. */
-export type CardWatchFn = (path: string, onChange: () => void, onError: (err: unknown) => void) => CardWatchHandle
+export type CardWatchFn = (path: string, onChange: (filename?: string | null) => void, onError: (err: unknown) => void) => CardWatchHandle
 
 export interface CardWatchClock {
   setTimeout(fn: () => void, ms: number): unknown
@@ -29,7 +37,7 @@ export interface CardWatchClock {
 }
 
 const defaultWatch: CardWatchFn = (path, onChange, onError) => {
-  const watcher = fsWatch(path, { persistent: false }, () => onChange())
+  const watcher = fsWatch(path, { persistent: false }, (_event, filename) => onChange(filename === null ? null : filename?.toString()))
   watcher.on("error", onError)
   return { close: () => watcher.close() }
 }
@@ -43,17 +51,22 @@ const defaultClock: CardWatchClock = {
   clearTimeout: handle => clearTimeout(handle as NodeJS.Timeout),
 }
 
-const listeners = new Set<() => void>()
+const listeners = new Map<string, Set<() => void>>()
 
-/** Subscribes to `create_agent` writes; returns the unsubscribe. */
-export function onAgentCreated(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => void listeners.delete(listener)
+/** Subscribes to `create_agent` writes in one workspace; returns the unsubscribe. */
+export function onAgentCreated(workspace: string, listener: () => void): () => void {
+  let set = listeners.get(workspace)
+  if (!set) listeners.set(workspace, (set = new Set()))
+  set.add(listener)
+  return () => {
+    set.delete(listener)
+    if (set.size === 0 && listeners.get(workspace) === set) listeners.delete(workspace)
+  }
 }
 
 /** Called by `create_agent` after it wrote a card. A listener that throws never fails the tool. */
-export function notifyAgentCreated(): void {
-  for (const listener of [...listeners]) {
+export function notifyAgentCreated(workspace: string): void {
+  for (const listener of [...(listeners.get(workspace) ?? [])]) {
     try {
       listener()
     } catch {
@@ -63,8 +76,11 @@ export function notifyAgentCreated(): void {
 }
 
 export interface CardWatcher {
-  /** Replaces the watched set with `.agents/` (when it exists) plus the folders of `cardPaths` (AGENT.md files). */
-  sync(cardPaths: Iterable<string>): void
+  /**
+   * Replaces the watched set with `.agents/` (when it exists), the folders of `cardPaths`
+   * (AGENT.md files) and the parent folders of `routineFiles` (resolved routine files).
+   */
+  sync(cardPaths: Iterable<string>, routineFiles?: Iterable<string>): void
   /** Schedules a reconcile after the debounce, as a change would. */
   trigger(): void
   close(): void
@@ -76,21 +92,27 @@ export function createCardWatcher(opts: {
   watch?: CardWatchFn
   clock?: CardWatchClock
   debounceMs?: number
+  maxWaitMs?: number
   exists?: (path: string) => boolean
   warn?: (message: string) => void
 }): CardWatcher {
   const watch = opts.watch ?? defaultWatch
   const clock = opts.clock ?? defaultClock
   const delay = opts.debounceMs ?? CARD_WATCH_DEBOUNCE_MS
+  const maxWait = opts.maxWaitMs ?? CARD_WATCH_MAX_WAIT_MS
   const exists = opts.exists ?? existsSync
   const warn = opts.warn ?? ((m: string) => console.warn(m))
   const handles = new Map<string, CardWatchHandle>()
+  /** Per watched folder: the file names that matter, or `null` for every name. */
+  const accepts = new Map<string, Set<string> | null>()
   let timer: unknown
+  let capTimer: unknown
   let closed = false
 
   const drop = (dir: string): void => {
     const handle = handles.get(dir)
     handles.delete(dir)
+    accepts.delete(dir)
     try {
       handle?.close()
     } catch {
@@ -98,34 +120,60 @@ export function createCardWatcher(opts: {
     }
   }
 
+  const clearTimers = (): void => {
+    if (timer !== undefined) clock.clearTimeout(timer)
+    if (capTimer !== undefined) clock.clearTimeout(capTimer)
+    timer = undefined
+    capTimer = undefined
+  }
+
+  const fire = (): void => {
+    clearTimers()
+    if (closed) return
+    void opts.reconcile().catch(err => warn(`[card-watch] reconcile failed: ${err instanceof Error ? err.message : String(err)}`))
+  }
+
   const trigger = (): void => {
     if (closed) return
     if (timer !== undefined) clock.clearTimeout(timer)
-    timer = clock.setTimeout(() => {
-      timer = undefined
-      if (closed) return
-      void opts.reconcile().catch(err => warn(`[card-watch] reconcile failed: ${err instanceof Error ? err.message : String(err)}`))
-    }, delay)
+    timer = clock.setTimeout(fire, delay)
+    if (capTimer === undefined) capTimer = clock.setTimeout(fire, maxWait)
   }
 
   return {
     trigger,
-    sync(cardPaths) {
+    sync(cardPaths, routineFiles = []) {
       if (closed) return
-      const wanted = new Set<string>()
+      const wanted = new Map<string, Set<string> | null>()
       const agentsDir = join(opts.workspace, ".agents")
-      if (exists(agentsDir)) wanted.add(agentsDir)
-      for (const path of cardPaths) wanted.add(dirname(path))
+      if (exists(agentsDir)) wanted.set(agentsDir, null)
+      const names = (dir: string): Set<string> => {
+        let set = wanted.get(dir)
+        if (!set) wanted.set(dir, (set = new Set()))
+        return set
+      }
+      for (const path of cardPaths) names(dirname(path)).add("AGENT.md")
+      for (const file of routineFiles) names(dirname(file)).add(basename(file))
       for (const dir of [...handles.keys()]) if (!wanted.has(dir)) drop(dir)
-      for (const dir of wanted) {
+      for (const [dir, accept] of wanted) {
+        accepts.set(dir, accept)
         if (handles.has(dir) || !exists(dir)) continue
         try {
           handles.set(
             dir,
-            watch(dir, trigger, err => {
-              warn(`[card-watch] watcher on ${dir} failed: ${err instanceof Error ? err.message : String(err)}`)
-              drop(dir)
-            }),
+            watch(
+              dir,
+              filename => {
+                const only = accepts.get(dir)
+                // An unknown file name (some platforms omit it) is treated as a match.
+                if (only && typeof filename === "string" && !only.has(filename)) return
+                trigger()
+              },
+              err => {
+                warn(`[card-watch] watcher on ${dir} failed: ${err instanceof Error ? err.message : String(err)}`)
+                drop(dir)
+              },
+            ),
           )
         } catch (err) {
           warn(`[card-watch] cannot watch ${dir}: ${err instanceof Error ? err.message : String(err)}`)
@@ -134,8 +182,7 @@ export function createCardWatcher(opts: {
     },
     close() {
       closed = true
-      if (timer !== undefined) clock.clearTimeout(timer)
-      timer = undefined
+      clearTimers()
       for (const dir of [...handles.keys()]) drop(dir)
     },
   }

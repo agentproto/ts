@@ -23,7 +23,7 @@ function harness(existing: Set<string>) {
       t.fn()
     }
   }
-  const watches = new Map<string, { onChange: () => void; onError: (e: unknown) => void; closed: boolean }>()
+  const watches = new Map<string, { onChange: (filename?: string | null) => void; onError: (e: unknown) => void; closed: boolean }>()
   const watch: CardWatchFn = (path, onChange, onError) => {
     const w = { onChange, onError, closed: false }
     watches.set(path, w)
@@ -39,7 +39,7 @@ describe("card watcher", () => {
   it("one change triggers one reconcile after the delay", () => {
     const h = harness(new Set(["/ws/.agents", "/ws/.agents/coach"]))
     h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
-    h.watches.get("/ws/.agents/coach")!.onChange()
+    h.watches.get("/ws/.agents/coach")!.onChange("AGENT.md")
     h.advance(399)
     expect(h.reconcile).not.toHaveBeenCalled()
     h.advance(1)
@@ -102,12 +102,66 @@ describe("card watcher", () => {
 
   it("create_agent's notification triggers a reconcile through the subscription", () => {
     const h = harness(new Set())
-    const off = onAgentCreated(() => h.watcher.trigger())
-    notifyAgentCreated()
+    const off = onAgentCreated("/ws", () => h.watcher.trigger())
+    notifyAgentCreated("/ws")
     h.advance(400)
     expect(h.reconcile).toHaveBeenCalledTimes(1)
     off()
-    notifyAgentCreated()
+    notifyAgentCreated("/ws")
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("a notification for another workspace is ignored", () => {
+    const listener = vi.fn()
+    const off = onAgentCreated("/ws", listener)
+    notifyAgentCreated("/other")
+    expect(listener).not.toHaveBeenCalled()
+    off()
+  })
+
+  it("unrelated file names trigger nothing", () => {
+    const h = harness(new Set(["/ws/.agents/coach"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    const w = h.watches.get("/ws/.agents/coach")!
+    w.onChange("notes.md")
+    w.onChange("log.txt")
+    h.advance(5000)
+    expect(h.reconcile).not.toHaveBeenCalled()
+  })
+
+  it("every top-level entry of .agents triggers", () => {
+    const h = harness(new Set(["/ws/.agents"]))
+    h.watcher.sync([])
+    h.watches.get("/ws/.agents")!.onChange("newcard")
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("continuous writes still trigger a reconcile within the cap", () => {
+    const h = harness(new Set(["/ws/.agents/coach"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    const w = h.watches.get("/ws/.agents/coach")!
+    for (let t = 0; t < 1900; t += 300) {
+      w.onChange("AGENT.md")
+      h.advance(300)
+    }
+    expect(h.reconcile).not.toHaveBeenCalled()
+    w.onChange("AGENT.md")
+    h.advance(200)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+    h.advance(5000)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("a routine file in a subfolder is watched through its parent folder, by name", () => {
+    const h = harness(new Set(["/ws/.agents/coach", "/ws/.agents/coach/routines"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"], ["/ws/.agents/coach/routines/ROUTINE.md"])
+    const w = h.watches.get("/ws/.agents/coach/routines")!
+    w.onChange("other.txt")
+    h.advance(1000)
+    expect(h.reconcile).not.toHaveBeenCalled()
+    w.onChange("ROUTINE.md")
     h.advance(400)
     expect(h.reconcile).toHaveBeenCalledTimes(1)
   })

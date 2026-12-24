@@ -163,7 +163,7 @@ export function registerCreateAgentTool(
           ...(opts.manifestPath !== undefined ? { callerAgentManifestPath: opts.manifestPath } : {}),
           ...(opts.sessionId !== undefined ? { callerSessionId: opts.sessionId } : {}),
         })
-        notifyAgentCreated()
+        notifyAgentCreated(opts.workspace)
         return {
           content: [
             { type: "text" as const, text: JSON.stringify({ id: created.id, path: created.path }) },

@@ -63,7 +63,7 @@ export function createDaemonRoutineRegistrar(
       ),
     agentRoutines: async read => {
       const result = await readAgentRoutines(read)
-      cardWatcher.sync(result.cardOwners.keys())
+      cardWatcher.sync(result.cardOwners.keys(), result.entries.map(entry => entry.file))
       return result
     },
     appRoutineEnabled: hostId => {
@@ -98,7 +98,7 @@ export function createDaemonRoutineRegistrar(
     })
   }, ROUTINE_RECONCILE_INTERVAL_MS)
   timer.unref?.()
-  const unsubscribe = onAgentCreated(() => cardWatcher.trigger())
+  const unsubscribe = onAgentCreated(workspace, () => cardWatcher.trigger())
   return {
     registrar,
     stop: () => {
