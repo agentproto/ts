@@ -20,7 +20,7 @@ function routineMd(id: string, cron = "0 4 * * *"): string {
   return [
     "---",
     "schema: routine/v1",
-    `id: ${id}`,
+    `id: "${id}"`,
     "description: test",
     "schedule:",
     "  kind: cron",
