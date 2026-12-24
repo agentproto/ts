@@ -79,13 +79,13 @@ function maskedDeep(value: unknown, depth = 0): unknown {
 const maskedInput = (raw: unknown): unknown => maskedDeep(maskedPreview(raw))
 
 /** Only the parts of a question the protocol names are shown, each as a masked text; anything else a harness added is left out. */
-function questionView(q: NonNullable<PendingPermission["question"]>): Record<string, unknown> {
+function questionView(q: unknown): Record<string, unknown> {
   const text = (v: unknown): string | undefined => (typeof v === "string" ? shownText(v) : undefined)
   const put = (k: string, v: unknown): Record<string, unknown> => (v === undefined ? {} : { [k]: v })
   const list = <T>(v: unknown, one: (x: Record<string, unknown>) => T): T[] =>
     Array.isArray(v) ? v.slice(0, INBOX_WIDTH_MAX).filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null).map(one) : []
   const more = (v: unknown): Record<string, unknown> => (Array.isArray(v) && v.length > INBOX_WIDTH_MAX ? { more: v.length - INBOX_WIDTH_MAX } : {})
-  const raw = q as unknown as Record<string, unknown>
+  const raw: Record<string, unknown> = typeof q === "object" && q !== null ? Object.fromEntries(Object.entries(q)) : {}
   return {
     ...put("prompt", text(raw.prompt)),
     choices: list(raw.choices, c => ({ ...put("optionId", text(c.optionId)), ...put("label", text(c.label)), ...put("description", text(c.description)) })),
