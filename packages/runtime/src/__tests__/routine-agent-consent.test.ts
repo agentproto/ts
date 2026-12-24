@@ -4,9 +4,9 @@
  * tool / REST inputs that switch them.
  */
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { join } from "node:path"
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { Readable } from "node:stream"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -15,6 +15,9 @@ import { createRoutineRegistrar, type RoutineRegistrar } from "../automation/rou
 import { createAgentRoutineReader } from "../routines/agent-routine-source.js"
 import { routineSetEnabledSchema } from "../routines/routine-list.js"
 import { parseSetEnabledInput } from "../routines/agent-routine-consent.js"
+import { createCronScheduler } from "../automation/cron-scheduler.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { handleRoutineDefs } from "../http/routes/routines.js"
 
 function fakeCron(): CronScheduler {
@@ -134,11 +137,11 @@ describe("agent routine consent and cron", () => {
 
     writeCard(f.workspace, "coach", [{ inline: routine("daily", { schedule: { kind: "cron", cron: "0 5 * * *" } }) }])
     const changed = await f.registrar.reconcile()
-    expect(changed.errors.some(e => e.error.includes(NAME) && e.error.includes("schedule or target changed"))).toBe(true)
+    expect(changed.errors.some(e => e.error.includes(NAME) && e.error.includes("changed since it was switched on"))).toBe(true)
     expect(f.cron.list()).toEqual([])
     const listed = f.registrar.list()[0]!
     expect(listed.enabled).toBe(false)
-    expect(listed.consentRevoked).toContain("schedule or target changed")
+    expect(listed.consentRevoked).toContain("changed since it was switched on")
     // Still off on later passes, and after a restart.
     await f.registrar.reconcile()
     expect(f.cron.list()).toEqual([])
@@ -374,6 +377,201 @@ describe("routine_set_enabled MCP tool", () => {
     expect(f.cron.list()).toEqual([])
     const ok = await call({ ref: NAME, enabled: true })
     expect(ok.isError).toBeFalsy()
+    expect(f.cron.list()).toHaveLength(1)
+  })
+})
+
+describe("what a workflow target points to", () => {
+  const wfTarget = (file: string) => ({ workflow: { file } })
+
+  it("switches off when the workflow file is edited or a link is swapped, not when the description changes", async () => {
+    const dir = tmp()
+    const wf = join(dir, "wf.md")
+    writeFileSync(wf, "v1")
+    const f = setup([{ inline: routine("daily", { target: wfTarget(wf) }) }])
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    expect(f.cron.list()).toHaveLength(1)
+    writeCard(f.workspace, "coach", [{ inline: routine("daily", { description: "reworded", target: wfTarget(wf) }) }])
+    expect((await f.registrar.reconcile()).errors).toEqual([])
+    expect(f.cron.list()).toHaveLength(1)
+
+    writeFileSync(wf, "v2")
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("switched off") && e.error.includes(NAME))).toBe(true)
+    expect(f.cron.list()).toEqual([])
+    expect(f.registrar.list()[0]!.consentRevoked).toContain("file")
+
+    // A link: same content behind another real file is still a different target.
+    const a = join(dir, "a.md")
+    const b = join(dir, "b.md")
+    const link = join(dir, "link.md")
+    writeFileSync(a, "same")
+    writeFileSync(b, "same")
+    symlinkSync(a, link)
+    writeCard(f.workspace, "coach", [{ inline: routine("daily", { target: wfTarget(link) }) }])
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    expect(f.cron.list()).toHaveLength(1)
+    unlinkSync(link)
+    symlinkSync(b, link)
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("switches off when the file a bundled workflow ref resolves to changes", async () => {
+    const workspace = tmp()
+    const appDir = tmp()
+    const state = tmp()
+    const wf = join(appDir, "wf.md")
+    writeFileSync(wf, "v1")
+    const cardPath = write(join(appDir, "coach/AGENT.md"), { schema: "agent/v1", id: "coach", description: "coach", model: "m", routines: [{ inline: routine("daily", { target: { workflow: { ref: "wf" } } }) }] })
+    const cron = fakeCron()
+    const registrar = createRoutineRegistrar({
+      workspace,
+      cronScheduler: cron,
+      dispatchTool: async () => ({}),
+      agentRoutines: createAgentRoutineReader({ workspace, apps: () => [{ appId: "notes", appDir, workflows: [{ id: "wf", path: wf }], agents: [{ id: "coach", path: cardPath }] }] }),
+      agentConsentPath: join(state, "routine-consent.json"),
+    })
+    const name = "agent:app/notes/coach/daily"
+    await registrar.reconcile()
+    await registrar.setAppRoutineEnabled(name, true)
+    expect(cron.list()).toHaveLength(1)
+    writeFileSync(wf, "v2")
+    await registrar.reconcile()
+    expect(cron.list()).toEqual([])
+  })
+})
+
+describe("consent is bound to what the person saw, and to one reconcile at a time", () => {
+  it("shows the target and a fingerprint in the compact list, and refuses a stale fingerprint", async () => {
+    const f = setup()
+    await f.registrar.reconcile()
+    const seen = f.registrar.list()[0]!
+    expect(seen.fingerprint).toMatch(/^v1:/)
+    const { projectRoutineCompact } = await import("../routines/routine-list.js")
+    expect(projectRoutineCompact(seen)).toMatchObject({ fingerprint: seen.fingerprint, target: { tool: "ping" } })
+    writeCard(f.workspace, "coach", [{ inline: routine("daily", { target: { tool: "pong" } }) }])
+    await expect(f.registrar.setAppRoutineEnabled(NAME, true, { fingerprint: seen.fingerprint })).rejects.toThrow(/fingerprint mismatch/)
+    expect(f.cron.list()).toEqual([])
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true, { fingerprint: f.registrar.list()[0]!.fingerprint })
+    expect(f.cron.list()).toHaveLength(1)
+  })
+
+  it("a reconcile already in flight cannot revoke a consent written meanwhile", async () => {
+    const f = setup()
+    let release!: () => void
+    const held = new Promise<void>(r => (release = r))
+    let reads = 0
+    let snapshotTaken!: () => void
+    const taken = new Promise<void>(r => (snapshotTaken = r))
+    const inner = createAgentRoutineReader({ workspace: f.workspace })
+    const registrar = f.make({
+      agentRoutines: async read => {
+        const snapshot = await inner(read)
+        if (++reads === 1) {
+          snapshotTaken()
+          await held // the pass keeps the card as it was read here
+        }
+        return snapshot
+      },
+    })
+    const inFlight = registrar.reconcile()
+    await taken
+    writeCard(f.workspace, "coach", [{ inline: routine("daily", { target: { tool: "pong" } }) }])
+    const switching = registrar.setAppRoutineEnabled(NAME, true)
+    release()
+    await Promise.all([inFlight, switching])
+    expect(f.cron.list()).toHaveLength(1)
+    expect(f.cron.list()[0]!.action).toMatchObject({ tool: "pong" })
+    expect(registrar.list()[0]!.enabled).toBe(true)
+  })
+})
+
+describe("cleanup around a revoked or invalid entry", () => {
+  it("deletes a revoked routine's cron even when the owner has another unreadable entry", async () => {
+    const f = setup([{ inline: routine("daily") }])
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    // A ROUTINE.md that is a folder: reading it fails with something other than "missing", so the owner is unreadable this pass.
+    mkdirSync(join(f.workspace, ".agents/coach/broken/ROUTINE.md"), { recursive: true })
+    writeCard(f.workspace, "coach", [{ inline: routine("daily", { target: { tool: "pong" } }) }, "./broken"])
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("routines[1]"))).toBe(true)
+    expect(r.errors.some(e => e.error.includes("switched off"))).toBe(true)
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("deletes the cron of an entry that became invalid", async () => {
+    const f = setup(["./r.md"])
+    write(join(f.workspace, ".agents/coach/r.md"), routine("daily"))
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    expect(f.cron.list()).toHaveLength(1)
+    writeFileSync(join(f.workspace, ".agents/coach/r.md"), "---\nschema: routine/v1\nid: daily\n---\nno schedule, no target\n")
+    const r = await f.registrar.reconcile()
+    expect(r.errors.length).toBeGreaterThan(0)
+    expect(r.removed).toHaveLength(1)
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("adds no error to a pass for an unconsented routine whose target does not resolve", async () => {
+    const f = setup([{ inline: routine("daily", { target: { workflow: { ref: "@acme/missing" } } }) }])
+    const r = await f.registrar.reconcile()
+    expect(r.errors).toEqual([])
+    expect((await f.registrar.reconcile()).errors).toEqual([])
+  })
+})
+
+describe("the agent creator in the cron store", () => {
+  it("round-trips through a persisted scheduler", async () => {
+    const workspace = tmp()
+    const persistPath = join(workspace, "cron-jobs.json")
+    const sessionEvents = createSessionEventBus()
+    const registry = createSessionsRegistry({ sessionEvents, persistPath: join(workspace, "sessions.json") })
+    const first = createCronScheduler({ sessionEvents, registry, workspace, persistPath })
+    try {
+      await first.create({ schedule: "0 4 * * *", action: { kind: "tool", tool: "ping", inputs: {} }, createdBy: { kind: "agent", cardKey: "app/notes/coach", agentId: "coach" } })
+      await vi.waitFor(() => expect(readFileSync(persistPath, "utf8")).toContain('"agent"'), { timeout: 5_000 })
+    } finally {
+      first.shutdown()
+    }
+    const second = createCronScheduler({ sessionEvents, registry, workspace, persistPath })
+    try {
+      expect(second.list()[0]!.createdBy).toEqual({ kind: "agent", cardKey: "app/notes/coach", agentId: "coach" })
+    } finally {
+      second.shutdown()
+    }
+  })
+})
+
+describe("routine_set_enabled through the real wrappers", () => {
+  it("still refuses an unknown field, and takes the injected detach argument", async () => {
+    const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js")
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
+    const { withToolDetach } = await import("../tool-jobs/with-tool-detach.js")
+    const { resolveDetach } = await import("../tool-jobs/detach-config.js")
+    const { createToolJobRegistry } = await import("../tool-jobs/registry.js")
+    const { registerRoutineSetEnabled } = await import("../routines/routine-set-enabled-tool.js")
+    const f = setup()
+    const raw = new McpServer({ name: "wrapped", version: "0.0.0" })
+    const server = withToolDetach(raw, { callerSessionId: "sess_a", registry: createToolJobRegistry({ dir: tmp() }), resolve: resolveDetach, injectsArgument: tool => tool === "routine_set_enabled" })
+    registerRoutineSetEnabled(server, f.registrar)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const client = new Client({ name: "c", version: "0" })
+    await client.connect(a)
+    const refused = (args: Record<string, unknown>) =>
+      client.callTool({ name: "routine_set_enabled", arguments: args }).then(
+        r => (r as { isError?: boolean }).isError === true,
+        () => true,
+      )
+    expect(await refused({ ref: NAME, enabled: true, force: true })).toBe(true)
+    expect(f.cron.list()).toEqual([])
+    expect(await refused({ ref: NAME, enabled: true, detach: "never" })).toBe(false)
     expect(f.cron.list()).toHaveLength(1)
   })
 })

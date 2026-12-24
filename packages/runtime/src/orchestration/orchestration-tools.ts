@@ -41,7 +41,8 @@ import type { TransmitterBindingStore } from "../messaging/transmitter-bindings.
 import type { InboundEndpointStore } from "../messaging/inbound-endpoints.js"
 import type { InboundEndpoint } from "../messaging/inbound-endpoints.js"
 import type { WatcherDescriptor } from "../messaging/inbound-watcher.js"
-import { ROUTINE_LIST_DESCRIPTION, ROUTINE_SET_ENABLED_DESCRIPTION, ROUTINE_TRIGGER_DESCRIPTION, routineSetEnabledSchema, projectRoutineCompact } from "../routines/routine-list.js"
+import { ROUTINE_LIST_DESCRIPTION, ROUTINE_TRIGGER_DESCRIPTION, projectRoutineCompact } from "../routines/routine-list.js"
+import { registerRoutineSetEnabled } from "../routines/routine-set-enabled-tool.js"
 import { type InboundProvider, INBOUND_PROVIDERS } from "../messaging/inbound-adapters.js"
 import {
   type OutboundProvider,
@@ -2025,21 +2026,7 @@ export function registerOrchestrationTools(
     // An app's own routines register disabled; this is how a person turns one on or off.
     // It installs or removes a host cron job, so like `routine_reconcile` it stays out of
     // DEFAULT_ORCHESTRATOR_TOOLS.
-    server.registerTool(
-      "routine_set_enabled",
-      { description: ROUTINE_SET_ENABLED_DESCRIPTION, inputSchema: routineSetEnabledSchema },
-      async input => {
-        try {
-          const result = await routineRegistrar.setAppRoutineEnabled(input.ref, input.enabled)
-          return { content: [{ type: "text", text: JSON.stringify({ ref: input.ref, enabled: input.enabled, ...result }) }] }
-        } catch (err) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }],
-            isError: true,
-          }
-        }
-      },
-    )
+    registerRoutineSetEnabled(server, routineRegistrar)
 
     // AIP-41 routine reconcile — re-runs the same scan `index.ts` does once
     // at boot, so a `.routines/<id>/ROUTINE.md` dropped (or edited, or

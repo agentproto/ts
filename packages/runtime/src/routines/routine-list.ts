@@ -9,7 +9,7 @@ export const ROUTINE_LIST_DESCRIPTION =
   "person turns it on (`routine_set_enabled`); an agent routine whose schedule or target changed in its card " +
   "is off again and carries `consentRevoked`. See `workflow_list` / `activities_list` " +
   "for run history. COMPACT BY DEFAULT: each entry is a slim projection " +
-  "(id/description/version/schedule/enabled/owner/source/consentRevoked/tags); pass `full: true` " +
+  "(id/description/version/schedule/enabled/owner/source/consentRevoked/tags; for an agent routine also its `target` and `fingerprint`); pass `full: true` " +
   "(or `compact: false`) for the complete frontmatter including " +
   "target/retry/on_failure/metadata."
 
@@ -21,6 +21,8 @@ export const projectRoutineCompact = (r: RoutineListEntry) => ({
   enabled: r.enabled,
   ...(r.owner !== undefined ? { owner: r.owner } : {}),
   ...(r.source !== undefined ? { source: r.source } : {}),
+  ...(r.source === "agent" ? { target: r.target } : {}),
+  ...(r.fingerprint !== undefined ? { fingerprint: r.fingerprint } : {}),
   ...(r.consentRevoked !== undefined ? { consentRevoked: r.consentRevoked } : {}),
   tags: r.tags,
 })
@@ -38,17 +40,23 @@ export const ROUTINE_SET_ENABLED_DESCRIPTION =
   "never split, so an id with `/` works). App and agent routines are registered disabled; " +
   "enabling one schedules its cron job, disabling removes it. An app routine's choice is kept " +
   "with the installed app. An agent routine's consent is kept by the daemon and bound to its " +
-  "schedule and target: if the card changes either, the routine goes back off (see " +
+  "schedule and target AND, for a workflow target, to the content of the workflow file it runs " +
+  "(a link swapped to another file counts): if any changes, the routine goes back off (see " +
   "`consentRevoked` in `routine_list`) and must be switched on again; a changed description " +
-  "does not matter, and a card that disappears and comes back unchanged is on again. The cron " +
+  "does not matter, and a card that disappears and comes back unchanged is on again. For an agent " +
+  "target, consent covers the target as written, not the files of another agent's card. Pass the " +
+  "`fingerprint` you saw in `routine_list` (with the target) to switch on exactly what you reviewed: " +
+  "a mismatch is refused. This tool is a reserved act (`host_exec_and_auth`): an operator that closed " +
+  "it refuses a caller without operator proof, as for `cron_create`. The cron " +
   "job carries the owning agent as its creator. Switching off also works for a routine whose card " +
   "is unreadable or gone (its cron job is removed, its consent cleared). Unknown fields are refused. " +
   "For an app routine, changing a schedule recreates the cron job (history reset, pause lost); " +
-  "for an agent routine, a changed schedule or target revokes consent and removes the cron job."
+  "for an agent routine, a change of schedule, target or workflow file revokes consent and removes the cron job."
 
 export const routineSetEnabledSchema = z
   .object({
     ref: z.string().min(1).describe("The routine's id as listed: `<appId>/<id>` or `agent:<cardKey>/<id>`."),
     enabled: z.boolean().describe("true to schedule it, false to remove its job."),
+    fingerprint: z.string().min(1).optional().describe("Agent routines: the `fingerprint` shown by `routine_list`; switching on is refused if it is no longer the current one."),
   })
   .strict()

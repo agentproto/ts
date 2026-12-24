@@ -30,7 +30,7 @@ export async function handleRoutinesListing(
  *   immediately, bypassing its schedule (mirrors POST /cron/:id/run).
  *   POST /routine-defs/:ref/enabled {enabled} → turn an installed app's routine, or an agent card's
  *   routine, on or off (`routine_set_enabled`; `:ref` is the URL-encoded `<appId>/<id>` or
- *   full `agent:<cardKey>/<id>` name; the body is `{ enabled }`, any other field is refused).
+ *   full `agent:<cardKey>/<id>` name; the body is `{ enabled, fingerprint? }`, any other field is refused).
  *   POST /routine-defs/reconcile → re-scan `.routines/*` and
  *   register/update/remove live cron jobs to match (the boot-time pass,
  *   callable on demand — see `routine_reconcile` in orchestration-tools.ts).
@@ -73,7 +73,7 @@ export async function handleRoutineDefs(
     const body = (await readJsonBody(req)) as Record<string, unknown> | null
     // The ref is the URL's: a `ref` in the body is an unknown field, like any other.
     const fields = body && typeof body === "object" && !Array.isArray(body) ? body : {}
-    const input = "ref" in fields ? { ok: false as const, message: "unknown field(s): ref; only enabled is accepted in the body" } : parseSetEnabledInput({ ...fields, ref })
+    const input = "ref" in fields ? { ok: false as const, message: "unknown field(s): ref; only enabled and fingerprint are accepted in the body" } : parseSetEnabledInput({ ...fields, ref })
     if (!input.ok) {
       json(400, { error: "invalid_enabled", message: input.message })
       return true
@@ -84,10 +84,10 @@ export async function handleRoutineDefs(
       return true
     }
     try {
-      json(200, { ref, enabled: input.enabled, ...(await registrar.setAppRoutineEnabled(ref, input.enabled)) })
+      json(200, { ref, enabled: input.enabled, ...(await registrar.setAppRoutineEnabled(ref, input.enabled, input.fingerprint !== undefined ? { fingerprint: input.fingerprint } : undefined)) })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      json(msg.includes("not found") ? 404 : 500, { error: "set_enabled_failed", message: msg })
+      json(msg.includes("not found") ? 404 : msg.includes("fingerprint mismatch") ? 409 : 500, { error: "set_enabled_failed", message: msg })
     }
     return true
   }

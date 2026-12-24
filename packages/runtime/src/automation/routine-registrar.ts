@@ -29,7 +29,7 @@ import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
-import { agentRoutineFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent } from "../routines/agent-routine-consent.js"
+import { agentRoutineFingerprint, compareFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
 
 const JOB_LABEL_PREFIX = "routine:"
 
@@ -179,6 +179,8 @@ interface ParsedRoutine {
   app?: AppRoutineSource
   /** Set for a routine an agent card declares; `frontmatter.id` is then the name `agent:<cardKey>/<id>`. */
   agent?: AgentRoutineEntry
+  /** For an agent routine: the fingerprint of what a person would consent to now (schedule, target, and the file a workflow target points to). */
+  fingerprint?: string
 }
 
 /** What `list()` returns: the definition with the source that declares it and its real state. */
@@ -188,6 +190,8 @@ export type RoutineListEntry = RoutineFrontmatter & {
   source?: "workspace" | "app" | "agent"
   /** An agent routine that was switched back off because its schedule or target changed in the card, with why. */
   consentRevoked?: string
+  /** An agent routine: what a person consents to now. Pass it back to `routine_set_enabled` to switch on exactly this version. */
+  fingerprint?: string
 }
 
 export interface ReconcileResult {
@@ -232,9 +236,10 @@ export interface RoutineRegistrar {
    * through `persistAppRoutineEnabled`, then reconciles so the cron job appears or goes away.
    * Also accepts an agent routine by its FULL name `agent:<cardKey>/<id>`: the person's consent
    * (bound to a fingerprint of its schedule and target) is stored, then the pass reconciles.
+   * With `opts.fingerprint` (agent routines only), switching ON is refused unless it is the routine's current fingerprint.
    * Throws `routine '<ref>' not found` for anything that is not one of those.
    */
-  setAppRoutineEnabled(ref: string, enabled: boolean): Promise<ReconcileResult>
+  setAppRoutineEnabled(ref: string, enabled: boolean, opts?: { fingerprint?: string }): Promise<ReconcileResult>
   /** Routines known from the last `reconcile()` (parse errors excluded), with owner and source;
    *  `enabled` is the real state (an app or agent routine's is the person's choice). */
   list(): RoutineListEntry[]
@@ -330,8 +335,17 @@ export function createRoutineRegistrar(opts: {
   let knownOwners = loaded.owners
   let knownCardOwners: ReadonlyMap<string, string> = loaded.cardOwners
   const consents = loadAgentRoutineConsent(opts.agentConsentPath)
-  const consented = (name: string, frontmatter: RoutineFrontmatter): boolean =>
-    consents.consent.get(name)?.fingerprint === agentRoutineFingerprint(frontmatter)
+  // One reconcile or consent write at a time: a pass already running cannot revoke a consent written meanwhile.
+  let exclusiveTail: Promise<unknown> = Promise.resolve()
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = exclusiveTail.then(fn, fn)
+    exclusiveTail = run.then(() => undefined, () => undefined)
+    return run
+  }
+  const consented = (p: ParsedRoutine): boolean => {
+    const given = consents.consent.get(p.frontmatter.id)
+    return given !== undefined && (p.fingerprint === undefined || compareFingerprint(given.fingerprint, p.fingerprint) !== "changed")
+  }
 
   const parseAll = async (): Promise<{
     parsed: ParsedRoutine[]
@@ -430,8 +444,9 @@ export function createRoutineRegistrar(opts: {
         appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
           declared.set(entry.name, entry.owner); see(entry.name, entry.owner)
-          parsed.push({ file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry })
-        }
+          const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry }
+          item.fingerprint = agentFingerprintOf(item)
+          parsed.push(item)        }
       } catch (err) {
         agentsUnreadable = true
         errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
@@ -469,12 +484,23 @@ export function createRoutineRegistrar(opts: {
     return [...new Set([...(made !== undefined ? [made] : []), ...(ref !== undefined ? appsOfRoutine(ref) : [])])]
   }
 
+  // Resolved exactly as the cron's target is: a workflow target is bound to the file it resolves to.
+  const agentFingerprintOf = (p: ParsedRoutine): string => {
+    let call: RoutineDispatchTool
+    try {
+      call = routineTargetToToolCall(p.frontmatter.target, p.frontmatter.id, targetOptions(p))
+    } catch {
+      return agentRoutineFingerprint(p.frontmatter, "unresolved")
+    }
+    const path = "workflow" in p.frontmatter.target && call.tool === "workflow_run_file" ? call.inputs.path : undefined
+    return agentRoutineFingerprint(p.frontmatter, typeof path === "string" ? workflowFileState(path) : undefined)
+  }
+
   return {
-    reconcile: createReconcileGate(async reconcileOpts => {
+    reconcile: createReconcileGate(reconcileOpts => exclusive(async () => {
       inFlight++
       passed = false
-      try {
-      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners } = await parseAll()
+      try {      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners } = await parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
@@ -512,21 +538,31 @@ export function createRoutineRegistrar(opts: {
         // so an unresolvable one is reported (and an existing cron kept) rather than skipped unseen.
         if (entry.agent) {
           const given = consents.consent.get(id)
-          if (given && given.fingerprint !== agentRoutineFingerprint(frontmatter)) {
-            const reason = "its schedule or target changed in the card since it was switched on"
+          if (given && entry.fingerprint !== undefined && compareFingerprint(given.fingerprint, entry.fingerprint) === "changed") {
+            const reason = "its schedule, its target or the file its target points to changed since it was switched on"
             consents.consent.delete(id)
             consents.revoked.set(id, { at: new Date().toISOString(), reason })
             consentChanged = true
             errors.push({ file, error: `agent routine '${id}' switched off: ${reason}; switch it on again to run the new version` })
+            // Deleted here, not left to the cleanup below: an unreadable entry elsewhere in the card keeps the owner's jobs.
+            const live = existingByRoutineId.get(id)
+            if (live) {
+              cronScheduler.delete(live.id)
+              removed.push(live.id)
+              existingByRoutineId.delete(id)
+            }
           }
-          try {
-            routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
-          } catch (err) {
-            errors.push({ file, error: `agent routine '${id}': target does not resolve${existingByRoutineId.has(id) ? " (the existing cron job is kept)" : ""}: ${err instanceof Error ? err.message : String(err)}` })
+          // Resolved for a routine that has consent or a live cron; an unconsented one adds no error to every pass.
+          if (consents.consent.has(id) || existingByRoutineId.has(id)) {
+            try {
+              routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+            } catch (err) {
+              errors.push({ file, error: `agent routine '${id}': target does not resolve${existingByRoutineId.has(id) ? " (the existing cron job is kept)" : ""}: ${err instanceof Error ? err.message : String(err)}` })
+            }
           }
         }
         // An app routine registers disabled whatever its file says: a person turns it on.
-        const enabled = entry.agent ? consented(id, frontmatter) : entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
+        const enabled = entry.agent ? consented(entry) : entry.app ? opts.appRoutineEnabled?.(id) === true : frontmatter.enabled
         if (!enabled) {
           skipped.push({ id, reason: entry.agent ? "agent routine, registered disabled" : entry.app ? "app routine, registered disabled" : "enabled: false" })
           continue
@@ -696,24 +732,30 @@ export function createRoutineRegistrar(opts: {
       passed = !(appsUnreadable || appAgentsUnreadable)
       return result
       } finally { inFlight-- }
-    }),
-
-    async setAppRoutineEnabled(ref, enabled) {
+    })),
+    async setAppRoutineEnabled(ref, enabled, setOpts) {
       if (ref.startsWith("agent:")) {
         // Looked up by the full name, never split: the routine id may contain `/`.
-        const { parsed } = await parseAll()
-        const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
-        // Withdrawing consent works even when the card is unreadable or gone (its cron is kept or its consent is
-        // kept for a comeback, so the person must be able to end both): only an unknown name is an error.
-        if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new Error(`routine '${ref}' not found: no agent card declares it`)
-        if (enabled && found) {
-          consents.consent.set(ref, { fingerprint: agentRoutineFingerprint(found.frontmatter), at: new Date().toISOString() })
-        } else {
-          consents.consent.delete(ref)
-          if (!found) for (const job of cronScheduler.list()) if (job.label === `${JOB_LABEL_PREFIX}${ref}`) cronScheduler.delete(job.id)
-        }
-        consents.revoked.delete(ref)
-        saveAgentRoutineConsent(opts.agentConsentPath, consents)
+        await exclusive(async () => {
+          const { parsed } = await parseAll()
+          const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
+          // Withdrawing consent works even when the card is unreadable or gone (its cron is kept or its consent is
+          // kept for a comeback, so the person must be able to end both): only an unknown name is an error.
+          if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new Error(`routine '${ref}' not found: no agent card declares it`)
+          if (enabled && found) {
+            const current = found.fingerprint!
+            if (setOpts?.fingerprint !== undefined && setOpts.fingerprint !== current) {
+              throw new Error(`fingerprint mismatch for '${ref}': the routine changed since you read it (now ${current}); read routine_list again and switch on the version you reviewed`)
+            }
+            if (current.endsWith(":unresolved")) throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+            consents.consent.set(ref, { fingerprint: current, at: new Date().toISOString() })
+          } else {
+            consents.consent.delete(ref)
+            if (!found) for (const job of cronScheduler.list()) if (job.label === `${JOB_LABEL_PREFIX}${ref}`) cronScheduler.delete(job.id)
+          }
+          consents.revoked.delete(ref)
+          saveAgentRoutineConsent(opts.agentConsentPath, consents)
+        })
         return this.reconcile()
       }
       const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
@@ -741,7 +783,7 @@ export function createRoutineRegistrar(opts: {
         )
       }
       // A trigger must not run an agent routine that is off, or whose card changed since it was switched on.
-      if (found.agent && !consented(routineId, found.frontmatter)) {
+      if (found.agent && !consented(found)) {
         throw new Error(`routine '${routineId}' is an agent routine that is switched off; switch it on with routine_set_enabled first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
@@ -755,9 +797,10 @@ export function createRoutineRegistrar(opts: {
     list() {
       return lastParsed.map(p => ({
         ...p.frontmatter,
-        enabled: p.agent ? consented(p.frontmatter.id, p.frontmatter) : p.app ? opts.appRoutineEnabled?.(p.frontmatter.id) === true : p.frontmatter.enabled,
+        enabled: p.agent ? consented(p) : p.app ? opts.appRoutineEnabled?.(p.frontmatter.id) === true : p.frontmatter.enabled,
         owner: p.owner,
         source: p.agent ? "agent" : p.app ? "app" : "workspace",
+        ...(p.agent && p.fingerprint !== undefined ? { fingerprint: p.fingerprint } : {}),
         ...(p.agent && consents.revoked.has(p.frontmatter.id) ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason } : {}),
       }))
     },
