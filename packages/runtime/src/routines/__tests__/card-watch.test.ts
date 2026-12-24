@@ -1,0 +1,114 @@
+import { describe, expect, it, vi } from "vitest"
+import { createCardWatcher, notifyAgentCreated, onAgentCreated, type CardWatchFn } from "../card-watch.js"
+
+function harness(existing: Set<string>) {
+  let now = 0
+  const timers: Array<{ at: number; fn: () => void; id: number }> = []
+  let seq = 0
+  const clock = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const id = ++seq
+      timers.push({ at: now + ms, fn, id })
+      return id
+    },
+    clearTimeout: (id: unknown) => {
+      const i = timers.findIndex(t => t.id === id)
+      if (i >= 0) timers.splice(i, 1)
+    },
+  }
+  const advance = (ms: number) => {
+    now += ms
+    for (const t of timers.filter(t => t.at <= now)) {
+      timers.splice(timers.indexOf(t), 1)
+      t.fn()
+    }
+  }
+  const watches = new Map<string, { onChange: () => void; onError: (e: unknown) => void; closed: boolean }>()
+  const watch: CardWatchFn = (path, onChange, onError) => {
+    const w = { onChange, onError, closed: false }
+    watches.set(path, w)
+    return { close: () => void (w.closed = true) }
+  }
+  const reconcile = vi.fn(async () => undefined)
+  const warn = vi.fn()
+  const watcher = createCardWatcher({ workspace: "/ws", reconcile, watch, clock, exists: p => existing.has(p), warn })
+  return { watcher, watches, advance, reconcile, warn }
+}
+
+describe("card watcher", () => {
+  it("one change triggers one reconcile after the delay", () => {
+    const h = harness(new Set(["/ws/.agents", "/ws/.agents/coach"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    h.watches.get("/ws/.agents/coach")!.onChange()
+    h.advance(399)
+    expect(h.reconcile).not.toHaveBeenCalled()
+    h.advance(1)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("ten close changes trigger one reconcile", () => {
+    const h = harness(new Set(["/ws/.agents"]))
+    h.watcher.sync([])
+    for (let i = 0; i < 10; i++) {
+      h.watches.get("/ws/.agents")!.onChange()
+      h.advance(100)
+    }
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("a missing .agents folder raises no error", () => {
+    const h = harness(new Set())
+    expect(() => h.watcher.sync([])).not.toThrow()
+    expect(h.watches.size).toBe(0)
+  })
+
+  it("a card added is watched after the next pass, a removed one is closed", () => {
+    const h = harness(new Set(["/ws/.agents", "/ws/.agents/coach", "/ws/.agents/researcher"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    expect(h.watches.has("/ws/.agents/researcher")).toBe(false)
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md", "/ws/.agents/researcher/AGENT.md"])
+    expect(h.watches.get("/ws/.agents/researcher")!.closed).toBe(false)
+    h.watcher.sync(["/ws/.agents/researcher/AGENT.md"])
+    expect(h.watches.get("/ws/.agents/coach")!.closed).toBe(true)
+  })
+
+  it("close closes every watcher and cancels a pending reconcile", () => {
+    const h = harness(new Set(["/ws/.agents", "/ws/.agents/coach"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    h.watches.get("/ws/.agents")!.onChange()
+    h.watcher.close()
+    h.advance(1000)
+    expect([...h.watches.values()].every(w => w.closed)).toBe(true)
+    expect(h.reconcile).not.toHaveBeenCalled()
+  })
+
+  it("a watcher error does not throw and the watch is retried on the next pass", () => {
+    const h = harness(new Set(["/ws/.agents"]))
+    h.watcher.sync([])
+    expect(() => h.watches.get("/ws/.agents")!.onError(new Error("boom"))).not.toThrow()
+    expect(h.warn).toHaveBeenCalled()
+    expect(h.watches.get("/ws/.agents")!.closed).toBe(true)
+    h.watcher.sync([])
+    expect(h.watches.get("/ws/.agents")!.closed).toBe(false)
+  })
+
+  it("a watch function that throws is reported, not raised", () => {
+    const warn = vi.fn()
+    const watcher = createCardWatcher({ workspace: "/ws", reconcile: async () => undefined, exists: () => true, warn, watch: () => { throw new Error("EMFILE") } })
+    expect(() => watcher.sync([])).not.toThrow()
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it("create_agent's notification triggers a reconcile through the subscription", () => {
+    const h = harness(new Set())
+    const off = onAgentCreated(() => h.watcher.trigger())
+    notifyAgentCreated()
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+    off()
+    notifyAgentCreated()
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+})
