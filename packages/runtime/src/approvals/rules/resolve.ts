@@ -35,7 +35,8 @@
 import { comparePrecision, isUnknownSpace, isUnnameable, patternMatches, type PatternSubject } from "./pattern.js"
 import { stricterUnderDoubt } from "./guard.js"
 import { agentLayerKey, layerChain } from "./parse.js"
-import { commandReadings, splitCompound } from "./shell.js"
+import { commandReadings } from "./readings.js"
+import { splitCompound } from "./shell.js"
 import type {
   AgentIdentity,
   DeclaredDefault,
@@ -361,7 +362,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     if (s.shell === true && s.matchString !== undefined) {
       const split = splitCompound(s.matchString)
       for (const part of split.parts) subjects.push({ subject: s, match: part, doubt: split.doubt })
-      for (const r of commandReadings(s.matchString, split)) readings.push({ subject: s, ...r })
+      for (const r of commandReadings(s.matchString, split.parts)) readings.push({ subject: s, ...r })
     } else {
       subjects.push({ subject: s, match: s.matchString, doubt: false })
     }

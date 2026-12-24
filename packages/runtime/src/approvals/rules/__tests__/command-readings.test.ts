@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest"
 import { explainPolicy } from "../explain.js"
 import { parseRulesBlock } from "../parse.js"
 import { resolvePolicy } from "../resolve.js"
-import { commandReadings, READING_LIMITS, shellWords, splitCompound } from "../shell.js"
+import { commandReadings, READING_LIMITS } from "../readings.js"
+import { splitCompound } from "../shell.js"
 import type { PolicyCall, RulesInput } from "../types.js"
 
 const SH = "agentproto/shell"
@@ -19,6 +20,7 @@ const run = (rules: RulesInput, command: string) => resolvePolicy({ agent: draft
 const DENY = { decision: "deny", exception: "none" }
 const denyRm = sealed({ [`${SH}(rm *)`]: DENY })
 // No `"*"` written: what no rule names is the implied `ask` of the spec, so a written answer is told apart from it.
+const denyRmAllow = sealed({ [`${SH}(rm *)`]: DENY }, "allow")
 const denyRmOnly: RulesInput = { sealed: parseRulesBlock({ defaults: { rules: { [`${SH}(rm *)`]: DENY } } }), unsealed: { state: "absent" } }
 
 describe("a written deny also plays on the command a part really runs", () => {
@@ -54,6 +56,30 @@ describe("a written deny also plays on the command a part really runs", () => {
     "find . -name a -execdir rm {} +",
     "ls | xargs rm",
     "ls && sudo rm x",
+    "ls; rm x > out",
+    "ls && rm x 2>/dev/null",
+    "echo $(rm x)",
+    "(rm x)",
+    "echo `rm x`",
+    "$HOME/bin/rm x",
+    "~/bin/rm x",
+    "bash -euo pipefail -c 'rm x'",
+    "bash -e -o pipefail -c 'rm x'",
+    "bash -o pipefail -c 'rm x'",
+    "bash --norc -c 'rm x'",
+    "for f in a b; do rm $f; done",
+    "if true; then rm x; fi",
+    "if false; then ls; else rm x; fi",
+    "while true; do rm x; done",
+    "until false; do rm x; done",
+    "! rm x",
+    "{ rm x; }",
+    "f() { rm x; }; f",
+    "case $a in a) rm x;; esac",
+    "ls <(rm x)",
+    "cat <<EOF\n$(rm x)\nEOF",
+    "bash <<'EOF'\nrm x\nEOF",
+    "sudo bash <<EOF\nrm x\nEOF",
   ])("%s", command => {
     const r = run(denyRm, command)
     expect(r.verdict, command).toBe("deny")
@@ -70,12 +96,7 @@ describe("a written deny also plays on the command a part really runs", () => {
 
 describe("a reading that is not certain asks a person and never refuses", () => {
   it.each([
-    "ls; rm x > out",
-    "ls && rm x 2>/dev/null",
-    "echo $(rm x)",
-    "(rm x)",
-    "echo `rm x`",
-    "$HOME/bin/rm x",
+    "echo 'unclosed; rm x",
     "$TOOL rm x",
     "sudo --unknown-option rm x",
     "sudo -Z rm x",
@@ -178,15 +199,10 @@ describe("everyday commands that only mention a name keep their answer", () => {
 })
 
 describe("the readings themselves", () => {
-  const readings = (command: string) => commandReadings(command, splitCompound(command))
+  const readings = (command: string) => commandReadings(command, splitCompound(command).parts)
   it("a plain command has none besides the bare form", () => {
     expect(readings("git status -s")).toEqual([])
     expect(readings("ls").map(r => r.text)).toEqual(["ls "])
-  })
-  it("words are read as a POSIX shell reads them, or not at all", () => {
-    expect(shellWords("a 'b c' \"d e\" f\\ g h''i")).toEqual(["a", "b c", "d e", "f g", "hi"])
-    expect(shellWords("a 'b")).toBeUndefined()
-    expect(shellWords("a \\")).toBeUndefined()
   })
   it("a quoted argument cannot forge the words that follow a program", () => {
     expect(readings('env git "rm -rf x"').map(r => r.text)).toContain("git 'rm -rf x'")
@@ -208,8 +224,94 @@ describe("the readings themselves", () => {
     const hostile = `${"sudo -u a ".repeat(2000)}rm x ${"'".repeat(5000)}`
     const many = Array.from({ length: 5000 }, (_, i) => `env c${i}`).join("; ")
     const t = Date.now()
-    commandReadings(hostile, splitCompound(hostile))
-    commandReadings(many, splitCompound(many))
+    commandReadings(hostile, splitCompound(hostile).parts)
+    commandReadings(many, splitCompound(many).parts)
     expect(Date.now() - t).toBeLessThan(2000)
+  })
+})
+
+describe("the line is read as a shell reads it, so a name inside quotes or text is not a command", () => {
+  const rules = denyRmAllow
+  it.each([
+    'grep -E "foo|rm" x 2>/dev/null',
+    'echo "a; rm b" > out.txt',
+    "echo 'a && rm b' >> out.txt",
+    'cat > f <<\'EOF\'\nrm x\nEOF',
+    'git commit -m "$(cat <<\'EOF\'\nfix: rm x\n\nsudo rm y\nEOF\n)"',
+    "cat <<EOF\nrm x; rm y\nEOF",
+    "cat <<-EOF\n\trm x\n\tEOF",
+    "echo hi # rm x",
+    "echo $((1 + 2))",
+    "command -v rm",
+    "command -V rm",
+    "command -pv rm",
+    "sudo -l",
+    "sudo -v",
+    "sudo -V",
+    "sudo -k",
+    "sudo -K",
+    "sudo -l rm",
+    "sudo --list",
+    "[[ $x =~ (rm|ls) ]] && echo yes",
+    "case $x in rm) echo no;; ls|cd) echo ok;; esac",
+    "rm() { :; }",
+    "echo 2>&1",
+    "ls > /dev/null 2>&1 && echo ok",
+    "(cd dir; ls)",
+    "x=$(date) ; echo $x",
+    "for f in rm sudo; do echo $f; done",
+  ])("%s", command => {
+    const r = run(rules, command)
+    expect(r.verdict, command).toBe("allow")
+    expect(r.reading, command).toBeUndefined()
+  })
+  it("the same forms stay questions when the rule is an ask, and the heredoc body that a shell reads is read", () => {
+    const askRm = sealed({ [`${SH}(rm *)`]: "ask" }, "allow")
+    expect(run(askRm, "cat <<EOF\nrm x\nEOF").verdict).toBe("allow")
+    expect(run(askRm, "bash <<EOF\nrm x\nEOF").verdict).toBe("ask")
+  })
+})
+
+describe("options before the subcommand do not hide it", () => {
+  const rules = sealed({ [`${SH}(git push *)`]: DENY, [`${SH}(git reset *)`]: "ask" }, "allow")
+  it.each([
+    "git push origin main",
+    "git -C /repo push origin main",
+    "git -c core.x=1 push origin main",
+    "git --no-pager -C /repo push origin main",
+    "git --git-dir=/r/.git --work-tree=/r push origin main",
+    "git -C/repo push origin main",
+    "sudo git -C /repo push origin main",
+  ])("%s", command => expect(run(rules, command).verdict, command).toBe("deny"))
+  it("an option that is not known leaves the line a question, not a refusal", () => {
+    const r = run(rules, "git --some-new-option push origin main")
+    expect(r.verdict).toBe("ask")
+    expect(r.reading?.doubtful).toBe(true)
+  })
+  it("another subcommand is left alone", () => {
+    expect(run(rules, "git -C /repo status").verdict).toBe("allow")
+    expect(run(rules, "git -C /repo reset --hard").verdict).toBe("ask")
+  })
+})
+
+describe("what the tables cannot be made to fail on", () => {
+  it.each(["constructor -x", "toString", "__proto__ x", "hasOwnProperty -a", "sudo constructor", "env __proto__", "valueOf --x y"])("a program named like an object member: %s", command => {
+    expect(() => commandReadings(command, splitCompound(command).parts)).not.toThrow()
+    expect(run(denyRmAllow, command).verdict).toBe("allow")
+  })
+  it("nested find -exec is bounded, not quadratic", () => {
+    const deep = "find . -exec ".repeat(1200) + "rm x"
+    expect(deep.length).toBeLessThanOrEqual(READING_LIMITS.chars)
+    const t = Date.now()
+    const r = commandReadings(deep, splitCompound(deep).parts)
+    expect(Date.now() - t).toBeLessThan(500)
+    expect(r.length).toBeLessThanOrEqual(READING_LIMITS.readings + READING_LIMITS.reserve)
+  })
+  it("an unclosed substitution or heredoc is read leniently and is doubtful", () => {
+    for (const command of ["echo $(rm x", "echo `rm x", "cat <<EOF\nrm x"]) {
+      const r = run(denyRmOnly, command)
+      expect(["ask", "allow"], command).toContain(r.verdict)
+      expect(r.verdict === "deny", command).toBe(false)
+    }
   })
 })

@@ -231,7 +231,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     // An agent the engine cannot name has its answer folded into one origin (`unidentified`): `reason` then says whether a rule or only the fallback spoke.
     const fromDefaults = resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
       && resolution.origins.every(o => (o.kind === "star" || o.kind === "declared-default" || o.kind === "unidentified") && o.copy === "sealed")
-    return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}) }
+    return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}), ...(resolution.reading !== undefined ? { reading: resolution.reading } : {}) }
   }
 
   function exception(refusalId: string, sessionId: string | undefined): ExceptionOpening {

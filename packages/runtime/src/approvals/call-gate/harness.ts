@@ -18,6 +18,7 @@ import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
 import { isAnswerTool } from "./exempt.js"
 import { onlyAllowOnce } from "./option-effect.js"
+import { maskedPreview } from "../masked-preview.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -54,6 +55,12 @@ export interface HarnessPrompt {
 export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
   const proved = evt.resolvedToolName !== undefined && evt.resolvedToolName !== ""
   return { toolName: proved ? evt.resolvedToolName : evt.toolName, nameProved: proved }
+}
+
+/** What the daemon says when a rule asked about the command a part really runs and not the one written: the command, masked like any preview, and why it is a question. */
+export function readingLine(reading: { text: string; doubtful: boolean; via: string }): string {
+  const shown = String(maskedPreview(reading.text.length > 200 ? `${reading.text.slice(0, 200)}…` : reading.text))
+  return `[permission] a rule asked about the command read as \`${shown}\`${reading.via !== "" ? ` (through ${reading.via})` : ""}${reading.doubtful ? "; the line could not be read with certainty, so a person decides" : ""}`
 }
 
 export interface HarnessIo {
@@ -126,6 +133,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         forgetRuledPermission(p.toolCallId!)
         return
       }
+      if (d.kind === "ask" && io.parked() && d.reading !== undefined) io.say(readingLine(d.reading))
       if (d.kind === "ask" && io.parked()) {
         // An `ask` that names nobody is for the owner alone.
         markRuledPermission(p.toolCallId!, d.open.facts.responders !== undefined
