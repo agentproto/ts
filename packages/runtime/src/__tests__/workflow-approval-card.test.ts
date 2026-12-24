@@ -551,6 +551,13 @@ describe("a template around a long value is cut once, with the value's true leng
     expect(text).toContain("[redacted]")
     expect(text.length).toBeLessThanOrEqual(500)
   })
+  it("a template with no place for the value, or with {count} alone, does not make the value disappear: it is not used and the card says so", async () => {
+    for (const tpl of ["Always this text", "{count} item"]) {
+      const { text } = await templated(tpl, "the-actual-value")
+      expect(text, tpl).toContain("the-actual-value")
+      expect(text, tpl).toContain("(template not used)")
+    }
+  })
   it("a short value in a short template is shown whole, as before", async () => {
     expect((await templated("Note: {value}", "all good")).text).toBe("Note: all good")
   })

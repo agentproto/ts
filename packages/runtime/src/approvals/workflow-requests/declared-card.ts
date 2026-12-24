@@ -91,9 +91,8 @@ function filled(template: string, value: string): string {
   const room = places === 0 ? 0 : Math.floor((PREVIEW_MAX_STRING - fixed) / places)
   const text = places === 0 ? "" : shown(value, Math.min(SHOWN_CHARS, room))
   const out = cut.replace(PLACE, (_m, k: string) => (k === "count" ? "1" : text))
-  // A template that leaves no room for the value (or says nothing of it) is dropped: the value alone, and the card says so.
-  if (places === 0) return maskSecrets(out)
-  if (room < 24 || out.length > PREVIEW_MAX_STRING) return `${shown(value, PREVIEW_MAX_STRING - 40)} (template not used)`
+  // A template that names no place for the value (or only `{count}`) would make the value disappear: it is not used, and the card says so.
+  if (places === 0 || room < 24 || out.length > PREVIEW_MAX_STRING) return `${shown(value, PREVIEW_MAX_STRING - 40)} (template not used)`
   return maskSecrets(out)
 }
 
