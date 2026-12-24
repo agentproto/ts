@@ -771,7 +771,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // hold on any request that names it, whichever mount (or none) it came through.
   ctx.toolRestrictions = sessionRestrictionsFor({
     delegationDenied,
-    allowTools: allowToolsNotApplied ? ctx.input.carriedAllowTools : allowTools,
+    allowTools: (allowToolsNotApplied ? undefined : allowTools) ?? ctx.input.carriedAllowTools,
     profile: toolProfile,
   })
   if (
