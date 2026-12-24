@@ -7,6 +7,8 @@ import {
   readRuntimeMeta,
   sweepStaleRuntimeMetas,
   daemonRegistryHealth,
+  REGISTRY_RETRY_MS,
+  stopRegistryRetry,
   readDaemonRegistry,
   sweepStaleDaemonRegistry,
   unlinkRuntimeMeta,
@@ -288,5 +290,86 @@ describe("entries that parse but are not an entry, and entries that cannot be op
     } finally {
       await chmod(closed, 0o600)
     }
+  })
+})
+
+describe("a registry that could not be written is tried again", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const blockRegistry = async (): Promise<void> => {
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, "daemons"), "not a directory")
+  }
+  const unblockRegistry = (): Promise<void> => rm(join(home, "daemons"), { force: true })
+
+  it("writes the entry with the current token after a minute, and the health is ok again; nothing is left scheduled", async () => {
+    await blockRegistry()
+    await writeRuntimeMeta(workspace, meta())
+    expect(daemonRegistryHealth()).toMatchObject({ status: "degraded" })
+    await unblockRegistry()
+    await vi.advanceTimersByTimeAsync(REGISTRY_RETRY_MS - 1)
+    expect(daemonRegistryHealth()).toMatchObject({ status: "degraded" })
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(async () => expect((await readDaemonRegistry())[0]?.meta.token).toBe(TOKEN))
+    expect(daemonRegistryHealth()).toEqual({ daemonRegistry: { ok: true } })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(JSON.parse(await readFile(join(workspace, ".agentproto", "runtime.json"), "utf8"))).not.toHaveProperty("token")
+  })
+
+  it("keeps trying, a minute apart, while it still fails", async () => {
+    await blockRegistry()
+    await writeRuntimeMeta(workspace, meta())
+    await vi.advanceTimersByTimeAsync(REGISTRY_RETRY_MS)
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+    expect(daemonRegistryHealth()).toMatchObject({ status: "degraded" })
+    await unblockRegistry()
+    await vi.advanceTimersByTimeAsync(REGISTRY_RETRY_MS)
+    await vi.waitFor(async () => expect(await readDaemonRegistry()).toHaveLength(1))
+  })
+
+  it("writes nothing once the daemon began to stop, and starts no new timer", async () => {
+    await blockRegistry()
+    await writeRuntimeMeta(workspace, meta())
+    await unblockRegistry()
+    await stopRegistryRetry(18790)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(REGISTRY_RETRY_MS * 3)
+    expect(await readDaemonRegistry()).toEqual([])
+  })
+
+  it("removes the entry a write in flight at the start of the stop leaves", async () => {
+    await blockRegistry()
+    await writeRuntimeMeta(workspace, meta())
+    await unblockRegistry()
+    vi.advanceTimersByTime(REGISTRY_RETRY_MS) // the attempt begins and is writing
+    await stopRegistryRetry(18790)
+    expect(await readDaemonRegistry()).toEqual([])
+  })
+
+  it("lets a daemon started again on the same port retry afresh", async () => {
+    await blockRegistry()
+    await writeRuntimeMeta(workspace, meta())
+    await stopRegistryRetry(18790)
+    await writeRuntimeMeta(workspace, meta({ pid: 4_000_009 }))
+    expect(vi.getTimerCount()).toBe(1)
+    await unblockRegistry()
+    await vi.advanceTimersByTimeAsync(REGISTRY_RETRY_MS)
+    await vi.waitFor(async () => expect((await readDaemonRegistry())[0]?.meta.pid).toBe(4_000_009))
+  })
+})
+
+describe.skipIf(!posix || process.getuid?.() === 0)("the sweep says it removed an entry only when it did", () => {
+  it("says nothing, and lists nothing, for an unreadable entry it could not remove", async () => {
+    await mkdir(daemonRegistryDir(), { recursive: true })
+    const stuck = join(daemonRegistryDir(), "18805.json")
+    await mkdir(stuck) // cannot be read as a file, nor unlinked
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+    await utimes(stuck, longAgo, longAgo)
+    expect(await sweepStaleDaemonRegistry(18790)).toEqual([])
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("removed"))
   })
 })

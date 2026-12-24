@@ -206,6 +206,20 @@ describe("daemon", () => {
     expect(byId(bare, "daemon.health").fix).toBe("agentproto daemon install")
   })
 
+  it("a daemon that could not write its registry entry gets a check of its own, and daemon.health stays ok", async () => {
+    const degraded = await daemonStep.detect(
+      createFakeContext({ health: { version: "1.0.0", status: "degraded", daemonRegistry: { ok: false, code: "EACCES", message: "x" } } }),
+    )
+    expect(byId(degraded, "daemon.registry")).toMatchObject({ status: "warn", data: { code: "EACCES" } })
+    expect(byId(degraded, "daemon.registry").detail).toContain("EACCES")
+    expect(byId(degraded, "daemon.health").status).toBe("ok")
+
+    const good = await daemonStep.detect(createFakeContext({ health: { version: "1.0.0", daemonRegistry: { ok: true } } }))
+    expect(good.some(c => c.id === "daemon.registry")).toBe(false)
+    const older = await daemonStep.detect(createFakeContext({ health: { version: "1.0.0" } }))
+    expect(older.some(c => c.id === "daemon.registry")).toBe(false)
+  })
+
   it("daemon version != CLI version warns", async () => {
     const checks = await daemonStep.detect(createFakeContext({ health: { version: "0.9.0" } }))
     expect(byId(checks, "daemon.health").status).toBe("warn")

@@ -175,6 +175,24 @@ function pushWakeWarnings(checks: StepCheck[], info: DaemonHealthInfo): void {
 }
 
 /**
+ * A daemon whose registry entry could not be written still answers /health (status "degraded", `daemonRegistry.ok === false`), but
+ * clients that look a daemon up by its entry will not find it. Reported as a check of its own, with the error code: `daemon.health`
+ * stays "ok", because the installers take anything else for an absent daemon and install it again.
+ */
+function pushRegistryWarning(checks: StepCheck[], info: DaemonHealthInfo): void {
+  if (info.daemonRegistry?.ok !== false) return
+  const code = info.daemonRegistry.code ?? "unknown"
+  checks.push({
+    id: "daemon.registry",
+    title: "Daemon registry entry",
+    status: "warn",
+    detail: `the daemon could not write its registry entry (${code}); clients that look it up there will not find it`,
+    fix: "agentproto daemon restart",
+    data: { code },
+  })
+}
+
+/**
  * F4 — node/adapter mismatch. Global `@agentproto/adapter-*` packages resolve
  * relative to the CLI's own install (`registry/manifest-loader.ts`'s
  * `createRequire(import.meta.url)`), which lives under whichever Node
@@ -386,6 +404,7 @@ async function detectLinux(ctx: StepContext): Promise<StepCheck[]> {
   }
   if (health.info) {
     pushWakeWarnings(checks, health.info)
+    pushRegistryWarning(checks, health.info)
     const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
     if (mismatch) checks.push(mismatch)
   }
@@ -435,6 +454,7 @@ export const daemonStep: OnboardingStep = {
       const checks = [health.check, task]
       if (health.info) {
         pushWakeWarnings(checks, health.info)
+        pushRegistryWarning(checks, health.info)
         const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
         if (mismatch) checks.push(mismatch)
       }
@@ -460,6 +480,7 @@ export const daemonStep: OnboardingStep = {
       ]
       if (health.info) {
         pushWakeWarnings(checks, health.info)
+        pushRegistryWarning(checks, health.info)
         const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
         if (mismatch) checks.push(mismatch)
       }
@@ -474,6 +495,7 @@ export const daemonStep: OnboardingStep = {
     if (plistXml !== null) checks.push(await checkPlistPath(ctx, plistXml))
     if (health.info) {
       pushWakeWarnings(checks, health.info)
+      pushRegistryWarning(checks, health.info)
       const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
       if (mismatch) checks.push(mismatch)
     }

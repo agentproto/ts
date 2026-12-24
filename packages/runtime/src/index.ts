@@ -31,7 +31,7 @@ import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 import type { DoctypeSpec } from "@agentproto/manifest"
-import { writeRuntimeMeta } from "./agentproto-dir.js"
+import { stopRegistryRetry, writeRuntimeMeta } from "./agentproto-dir.js"
 import { registerCommandTools } from "./command-tools.js"
 import { loadAllowlistEntries } from "./command-allowlist.js"
 import { fileConversationStore } from "./conversations/conversations.js"
@@ -6819,7 +6819,7 @@ export async function createGateway(
     async stop() {
       // Work started in the background at boot must finish (or be aborted)
       // before stop() resolves, or it keeps writing under $HOME afterwards.
-      await Promise.all([stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
+      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
       heartbeat.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).

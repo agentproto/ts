@@ -84,7 +84,8 @@ export async function writeRuntimeMeta(
   workspace: string,
   meta: RuntimeMeta,
 ): Promise<void> {
-  await writeDaemonRegistryEntry(meta)
+  retries.delete(meta.port)
+  if (!(await tryWriteRegistryEntry(meta))) scheduleRegistryRetry(meta)
   const dir = join(workspace, ".agentproto")
   try {
     await mkdir(dir, { recursive: true })
@@ -127,21 +128,79 @@ function daemonRegistryPath(port: number): string {
   return join(daemonRegistryDir(), `${port}.json`)
 }
 
-/**
- * Write `<registry>/<port>.json` atomically (a reader never sees it empty or half written), mode 0600 in a 0700
- * directory (holds the bearer token). Never throws: a failure is logged and recorded for `daemonRegistryHealth()`.
- */
-export async function writeDaemonRegistryEntry(meta: RuntimeMeta): Promise<void> {
+/** Writes the entry and records the outcome for `daemonRegistryHealth()`. True when it was written. Never throws. */
+async function tryWriteRegistryEntry(meta: RuntimeMeta): Promise<boolean> {
   try {
     const dir = daemonRegistryDir()
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await chmod(dir, 0o700).catch(() => undefined)
     await writeFileAtomic(daemonRegistryPath(meta.port), JSON.stringify(meta, null, 2) + "\n", 0o600)
     lastRegistryWrite = { ok: true }
+    return true
   } catch (err) {
     lastRegistryWrite = { ok: false, code: (err as NodeJS.ErrnoException).code ?? "unknown" }
     console.error("[runtime] failed to write daemons/<port>.json:", err)
+    return false
   }
+}
+
+/**
+ * Write `<registry>/<port>.json` atomically (a reader never sees it empty or half written), mode 0600 in a 0700
+ * directory (holds the bearer token). Never throws: a failure is logged and recorded for `daemonRegistryHealth()`.
+ */
+export async function writeDaemonRegistryEntry(meta: RuntimeMeta): Promise<void> {
+  await tryWriteRegistryEntry(meta)
+}
+
+/** How long a daemon whose registry entry could not be written waits before it tries again. */
+export const REGISTRY_RETRY_MS = 60_000
+
+interface RegistryRetry {
+  meta: RuntimeMeta
+  stopped: boolean
+  timer?: NodeJS.Timeout
+  attempt?: Promise<void>
+}
+const retries = new Map<number, RegistryRetry>()
+
+/** Tries again in a minute, and again after each failure, until one write succeeds or the daemon stops. */
+function scheduleRegistryRetry(meta: RuntimeMeta): void {
+  const existing = retries.get(meta.port)
+  if (existing?.stopped) return // the daemon is stopping: nothing is written any more
+  const state: RegistryRetry = existing ?? { meta, stopped: false }
+  state.meta = meta
+  retries.set(meta.port, state)
+  if (state.timer !== undefined) return
+  state.timer = setTimeout(() => {
+    state.timer = undefined
+    state.attempt = (async () => {
+      if (state.stopped) return
+      const written = await tryWriteRegistryEntry(state.meta)
+      if (written) {
+        retries.delete(state.meta.port)
+        // The daemon began to stop while the write was in flight: the entry would outlive it.
+        if (state.stopped) await unlinkDaemonRegistryEntry(state.meta.port, state.meta.pid)
+      } else if (!state.stopped) {
+        scheduleRegistryRetry(state.meta)
+      }
+    })().finally(() => {
+      state.attempt = undefined
+    })
+  }, REGISTRY_RETRY_MS)
+  state.timer.unref()
+}
+
+/**
+ * Called when the daemon on `port` begins to stop: no retry runs or starts after this (a write already in flight is
+ * awaited, and its entry removed). A later start on the same port begins afresh.
+ */
+export async function stopRegistryRetry(port: number): Promise<void> {
+  const state = retries.get(port) ?? ({ stopped: true } as RegistryRetry)
+  state.stopped = true
+  retries.set(port, state)
+  if (state.timer !== undefined) clearTimeout(state.timer)
+  state.timer = undefined
+  await state.attempt
 }
 
 /** True when the file at `path` is a meta published by the process `pid`. A file that is missing, empty or unreadable is not. */
@@ -250,8 +309,10 @@ export async function sweepStaleDaemonRegistry(currentPort: number): Promise<str
   for (const { path, mtime } of [...unreadable, ...leftovers.map(path => ({ path, mtime: undefined }))]) {
     const settled = mtime !== undefined ? now - mtime.getTime() > REGISTRY_SETTLE_MS : (await stat(path).then(st => now - st.mtime.getTime() > REGISTRY_SETTLE_MS, () => false))
     if (!settled) continue
+    const removed = await unlink(path).then(() => true, () => false)
+    if (!removed) continue
+    cleaned.push(path)
     console.warn(`[runtime] removed an unreadable entry of the daemon registry: ${path.split(/[\\/]/).pop()}`)
-    await unlink(path).then(() => cleaned.push(path), () => undefined)
   }
   return cleaned
 }
