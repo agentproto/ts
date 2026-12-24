@@ -366,12 +366,15 @@ describe("a session that holds only what a rule speaks about, on the real frames
     }
   })
 
-  it("an `execute` is held, parked for a person with no card, when the rule names an address it cannot read", async () => {
-    rules = rulesOf({ "harness:opencode/webfetch[url=http://x.test/]": "ask" })
+  it.each(["ask", "deny"] as const)("an `execute` under a `%s` on an address it cannot read opens an ordinary question with its card, and is never refused for it", async verdict => {
+    rules = rulesOf({ "harness:opencode/webfetch[url=http://x.test/]": verdict })
     const f = await replay("execute", { look: true })
-    await until(() => pendingOf(f.sessionId).length === 1, "the prompt parked")
+    await until(() => cards().filter(c => c.status === "pending").length === 1, "the request")
+    expect(cards()[0]!.title).toContain("the address is not known")
     expect(await stays(f)).toBe(true)
-    expect(cards()).toHaveLength(0)
+    // a yes lets this call through, once: the plain allow-once option, and nothing beyond it
+    await engine.decideByChannel(cards()[0]!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
+    await expect(f.answered).resolves.toEqual({ optionId: "once" })
   })
 
   it("an `execute` is held when the rules cannot be read (in doubt, nothing goes alone)", async () => {
