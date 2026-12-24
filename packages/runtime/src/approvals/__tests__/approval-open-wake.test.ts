@@ -60,7 +60,7 @@ describe("armWake", () => {
     expect(opened.wake).toBeUndefined()
     expect(engine.armWake(opened.id, "sess_b")).toBe(false)
     expect(engine.armWake(opened.id, "sess_a")).toBe(true)
-    expect(engine.get(opened.id)?.wake).toEqual({ sessionId: "sess_a" })
+    expect(engine.get(opened.id)?.wake).toEqual({ sessionId: "sess_a", armedByWait: true })
     expect(engine.armWake(opened.id, "sess_a")).toBe(false)
     expect(engine.armWake("missing", "sess_a")).toBe(false)
   })
@@ -96,7 +96,44 @@ describe("requestHumanApproval: no second message while it waits; a late answer 
     const id = engine.list({ status: "pending" })[0]!.id
     abort.abort()
     expect(await pending).toEqual({ outcome: "cancelled" })
-    expect(engine.get(id)).toMatchObject({ status: "pending", wake: { sessionId: "sess_a" } })
+    expect(engine.get(id)).toMatchObject({ status: "pending", wake: { sessionId: "sess_a", armedByWait: true } })
+  })
+
+  it("abandon, retry, decide: one answer. A wake the caller asked for is never taken back", async () => {
+    const req = { kind: "k", target: "action:demo:send", title: "t", preview: {}, payload: { n: 9 }, expiresAt: new Date(Date.now() + 60_000).toISOString(), intake: { operationId: "op_wake_1", reuse: true as const, enforceRefusal: true as const } }
+    const abort = new AbortController()
+    const first = requestHumanApproval(engine as never, req, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000, signal: abort.signal, waitSliceMs: 50 })
+    await new Promise(r => setTimeout(r, 20))
+    const id = engine.list({ status: "pending" })[0]!.id
+    abort.abort()
+    await first
+    expect(engine.get(id)?.wake).toEqual({ sessionId: "sess_a", armedByWait: true })
+    const second = requestHumanApproval(engine as never, req, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000, waitSliceMs: 50 })
+    await new Promise(r => setTimeout(r, 20))
+    expect(engine.get(id)?.wake).toBeUndefined()
+    await engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, evidence)
+    expect(await second).toMatchObject({ outcome: "decided", status: "approved" })
+    expect(engine.get(id)?.wake).toBeUndefined()
+  })
+
+  it("the retried wait that stops again arms the wake again", async () => {
+    const req = { kind: "k", target: "action:demo:send", title: "t", preview: {}, payload: { n: 10 }, expiresAt: new Date(Date.now() + 60_000).toISOString(), intake: { operationId: "op_wake_2", reuse: true as const, enforceRefusal: true as const } }
+    for (let i = 0; i < 2; i++) {
+      const abort = new AbortController()
+      const p = requestHumanApproval(engine as never, req, { sessionId: "sess_a" }, { deadline: Date.now() + 5_000, signal: abort.signal, waitSliceMs: 50 })
+      await new Promise(r => setTimeout(r, 20))
+      abort.abort()
+      await p
+    }
+    const id = engine.list({ status: "pending" })[0]!.id
+    expect(engine.get(id)?.wake).toEqual({ sessionId: "sess_a", armedByWait: true })
+  })
+
+  it("disarmWake leaves a wake the caller asked for", () => {
+    const asked = open({ sessionId: "sess_a" })
+    expect(engine.get(asked.id)?.wake).toEqual({ sessionId: "sess_a" })
+    expect(engine.disarmWake(asked.id, "sess_a")).toBe(false)
+    expect(engine.get(asked.id)?.wake).toEqual({ sessionId: "sess_a" })
   })
 
   it("an operator caller has nobody to wake, aborted or not", async () => {

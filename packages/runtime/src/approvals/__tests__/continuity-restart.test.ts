@@ -43,6 +43,28 @@ describe("continuityRefusal (before anything launches)", () => {
   })
 })
 
+describe("a full descriptor (cwd set, eligible in place) with no conversation to load: no launch, no message", () => {
+  it.each([
+    ["resumable: false", row({ resumable: false }), /cannot load/],
+    ["a private-home adapter whose home is missing", row({ adapterSlug: "hermes", resumable: false, adapterConfigDir: undefined }), /cannot load/],
+    ["no stored conversation id", row({ adapterSessionId: undefined }), /no stored conversation/],
+  ])("%s", async (_name, desc, why) => {
+    expect(desc.cwd).toBe("/work")
+    await expect(reviveWithContinuity(deps([desc]), "sess_a")).rejects.toThrow(why)
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it("the same descriptor with a restorable conversation is revived in place", async () => {
+    restart.mockResolvedValue({ desc: row({ status: "running" }), sameId: true, resumedFrom: "sess_a", resumeVia: "in-place" })
+    expect(await reviveWithContinuity(deps([row()]), "sess_a")).toBe("sess_a")
+  })
+
+  it("a launch that comes back blank under the old id is refused after the fact", async () => {
+    restart.mockResolvedValue({ desc: row({ status: "running", resumable: false }), sameId: true, resumedFrom: "sess_a", resumeVia: "in-place" })
+    await expect(reviveWithContinuity(deps([row()]), "sess_a")).rejects.toThrow(/without its conversation/)
+  })
+})
+
 describe("reviveWithContinuity", () => {
   it("restarts in place: the same id, one launch", async () => {
     restart.mockResolvedValue({ desc: row({ status: "running" }), sameId: true, resumedFrom: "sess_a", resumeVia: "in-place" })

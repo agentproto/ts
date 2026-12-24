@@ -57,5 +57,10 @@ export async function reviveWithContinuity(deps: ContinuityRestartDeps, id: stri
   if (!restarted.sameId && restarted.resumeFallback) {
     throw new Error(`session ${id} restarted as ${restarted.desc.id} without its conversation; nothing sent to it`)
   }
+  // The row is checked before the launch; this is the same fact read once more on what came back. An adapter
+  // that cannot load the conversation starts blank under the old id, which `sameId` alone does not show.
+  if (restarted.desc.resumable === false && !restoresConversation(restarted.desc)) {
+    throw new Error(`session ${id} restarted without its conversation; nothing sent to it`)
+  }
   return restarted.desc.id
 }

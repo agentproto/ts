@@ -24,6 +24,8 @@ export interface HumanApprovalEngine {
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
   /** Arms the wake of a request that is still pending (a wait that stopped before the answer). */
   armWake?(id: string, sessionId: string): boolean
+  /** Takes back a wake that an earlier, abandoned wait armed, because this wait now carries the answer. */
+  disarmWake?(id: string, sessionId: string): boolean
 }
 
 /** One wait never blocks longer than this; the loop re-checks. */
@@ -57,11 +59,11 @@ export async function requestHumanApproval(
 ): Promise<HumanApprovalOutcome> {
   // The caller waits here and learns the answer itself: no second message while it waits.
   const record = await engine.request({ ...input, wake: false }, requester)
+  if ("sessionId" in requester) engine.disarmWake?.(record.id, requester.sessionId)
   let current = record
   // The wait ended and the request stays open: a late answer must reach the session that asked.
-  // Known, accepted: a retried waiting call that reuses a request whose wake an earlier, aborted wait already
-  // armed gets the answer from its own wait AND the wake notice. The notice says to read the approval again
-  // and to do nothing if it was already acted on, and a consumed approval re-triggers nothing.
+  // A retried waiting call that reuses a request an aborted wait armed takes that wake back above, so the
+  // answer comes once; this stop arms it again.
   const stopped = <T extends HumanApprovalOutcome>(outcome: T): T => {
     if ("sessionId" in requester) engine.armWake?.(record.id, requester.sessionId)
     return outcome

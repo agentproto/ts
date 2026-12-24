@@ -62,6 +62,9 @@ export type ApprovalRequester = { sessionId: string; agentId?: string } | { oper
 export interface ApprovalWakeTarget {
   sessionId?: string
   agent?: string
+  /** Set only when `armWake` put this target on a record whose in-process wait stopped. `disarmWake` removes
+   *  a target carrying it and never one the caller asked for. */
+  armedByWait?: true
 }
 
 /** A session that joined a pending approval after it was requested, through a

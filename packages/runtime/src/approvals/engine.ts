@@ -334,6 +334,8 @@ export interface ApprovalsEngine {
    *  false, changing nothing, when the record is missing, not pending, already carries a wake, or was
    *  not opened by that session. */
   armWake(id: string, sessionId: string): boolean
+  /** Undo `armWake` when a new in-process wait takes the request over; never removes a requested wake. */
+  disarmWake(id: string, sessionId: string): boolean
   /** Add a wake target to an existing PENDING record, next to `wake` (which is
    *  never touched). One per session: adding again for the same session
    *  replaces it. Returns false, changing nothing, when the record is missing
@@ -830,7 +832,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const existing = liveGet(id)
     if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false
     if (!("sessionId" in existing.requestedBy) || existing.requestedBy.sessionId !== sessionId || openWakeFor(existing.requestedBy, undefined) === undefined) return false
-    const record: ApprovalRecord = { ...existing, wake: { sessionId } }
+    const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true } }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const disarmWake = (id: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending" || !existing.wake?.armedByWait || existing.wake.sessionId !== sessionId) return false
+    const { wake: _armed, ...record } = existing
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
     return true
@@ -1444,6 +1455,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
     armWake,
+    disarmWake,
     isOwnerDecision,
     moveLateWake,
     removeLateWake,
