@@ -8949,7 +8949,7 @@ export function createSessionsRegistry(opts?: {
         return duplicateResult()
       }
       // Cold wake: queued on the continuation, which is mid-turn on its checkpoint prompt.
-      const coldTo = envelope ? undefined : await coldWake.maybeContinue(rtPre, message, opts?.source)
+      const coldTo = envelope || opts?.coldWakeGuard === false ? undefined : await coldWake.maybeContinue(rtPre, message, opts?.source)
       if (coldTo) return registry.enqueuePrompt(coldTo, message, { ...opts, queue: true, interrupt: false })
       const rt = validateAgentTurn(id, "enqueuePrompt", { compaction: isCompactPrompt(message) })
       // Admission succeeded: record the key before any turn is launched, and

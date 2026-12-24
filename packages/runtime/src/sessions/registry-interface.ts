@@ -317,6 +317,11 @@ export interface SessionsRegistry {
        *  would otherwise be refused on (`session_superseded` /
        *  `session_retired`). Operator override; never set by automation. */
       forceResume?: boolean
+      /** `false`: never redirect this prompt to a cold-wake continuation
+       *  (`contextContinuity.coldWakeGuard`), for a caller that keeps state
+       *  bound to this session id (`agent_prompt`: its result, `agent_output`,
+       *  its MCP task). Unset: the guard decides from the prompt source. */
+      coldWakeGuard?: false
       /** On the queue arm, inject this prompt into the target's RUNNING turn
        *  at the next safe point (ACP steering) instead of waiting for the
        *  turn to end — when the agent advertises steering. FIFO among steered

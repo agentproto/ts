@@ -19,12 +19,23 @@
  *   arrays): an envelope carries a sender trace and an inbox copy bound to the
  *   recipient id, and a content block may not be text at all. Both run on the
  *   session as it is.
- * - Workflow prompts (`workflow:*` sources): the workflow host binds the
- *   session id for the whole run (turn-end wait, cost, release at run end), so
- *   moving the step to another session would fail the step and leave the
- *   continuation untracked.
+ * - Every automated prompt source (`isAutomatedPromptSource`: workflows,
+ *   cron, supervisor policies, `agent_prompt` and other session senders,
+ *   daemon wake-ups, tool jobs...) and the runtime's own prompts
+ *   (`runtime:*`). Those callers keep state bound to the session id (a
+ *   workflow run's turn-end wait and release, an MCP task, a supervisor's
+ *   fan-in set), so moving the prompt to another session would strand it.
+ *   The guarded prompts are the ones from outside the daemon: the HTTP
+ *   prompt route (no source), the chat route (`http:chat`), channels; their
+ *   callers follow `continuedTo` themselves.
  */
 
+/** True for a prompt source the guard may redirect (see the module doc). */
+export function isColdWakeGuardableSource(source: string | undefined): boolean {
+  return !isAutomatedPromptSource(source) && !source?.startsWith("runtime:")
+}
+
+import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 import { resolveColdWakeGuard, type ContextContinuityColdWakeGuard } from "../lifecycle/context-continuity.js"
 
 /** The descriptor fields the guard reads. */
@@ -71,9 +82,8 @@ export function createColdWakeGuard<RT extends ColdWakeSession>(deps: ColdWakeGu
       if (guard.mode !== "auto" || refused.has(rt.desc.id)) return undefined
       if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return undefined
       if (typeof message !== "string" || deps.isBusy(rt)) return undefined
-      // The runtime's own prompts (compaction, resume, handoff) never wake a
-      // session; a workflow step stays on the session its run tracks.
-      if (source?.startsWith("runtime:") || source?.startsWith("workflow")) return undefined
+      // Only a prompt from outside the daemon is guarded (see the module doc).
+      if (!isColdWakeGuardableSource(source)) return undefined
       const lastTurn = Date.parse(rt.desc.lastTurnEndedAt ?? rt.desc.lastActivityAt ?? "")
       if (!Number.isFinite(lastTurn)) return undefined
       const idleMs = deps.nowMs() - lastTurn

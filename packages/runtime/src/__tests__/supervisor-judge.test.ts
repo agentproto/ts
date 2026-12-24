@@ -216,7 +216,7 @@ describe("CompletionPolicySupervisor — WP7 judge-gate", () => {
     await waitFor(() =>
       vi.mocked(registry.sendPrompt).mock.calls.some(c => c[0] === "sess_test"),
     )
-    expect(registry.sendPrompt).toHaveBeenCalledWith("sess_test", "fix it (1)")
+    expect(registry.sendPrompt).toHaveBeenCalledWith("sess_test", "fix it (1)", { source: "policy:supervisor-nudge" })
     await waitFor(() => supervisor.getStatus(state.policyId)?.status === "watching")
     expect(supervisor.getStatus(state.policyId)?.retries).toBe(1)
     expect(registry.kill).toHaveBeenCalledWith(JUDGE_ID, undefined, "policy-cleanup")

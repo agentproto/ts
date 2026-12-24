@@ -266,13 +266,43 @@ describe("cold-wake guard", () => {
     }
   })
 
-  it("a workflow step's prompt stays on the session its run tracks", async () => {
+  // The HTTP prompt route stamps no source; the chat route stamps `http:chat`.
+  it.each([undefined, "http:chat"])("a prompt from outside the daemon (source %s) is guarded", async source => {
     const h = harness(70)
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    await reg.sendPrompt(id, "step", { source: "workflow:agent-step" })
-    expect(h.prompts).toEqual(["first", "step"])
+    await reg.enqueuePrompt(id, "wake up", { origin: "user", ...(source ? { source } : {}) })
+    expect(reg.get(id)?.continuedTo).toBeDefined()
+    await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
+  })
+
+  it.each([
+    "agent:sess_parent", // agent_prompt from a session
+    "policy:supervisor-nudge",
+    "policy:supervisor-judge",
+    "workflow:agent-step",
+    "cron",
+    "daemon:task-idle",
+    "child:sess_child",
+  ])("an automated prompt (source %s) stays on the session", async source => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.sendPrompt(id, "automated", { source })
+    expect(h.prompts).toEqual(["first", "automated"])
+    expect(fresh).toHaveLength(0)
+    expect(reg.get(id)?.status).toBe("running")
+  })
+
+  it("coldWakeGuard: false keeps a source-less prompt on the session (agent_prompt from an operator)", async () => {
+    const h = harness(70)
+    const { id } = spawn(h, AUTO)
+    await reg.sendPrompt(id, "first")
+    nowMs += 61 * MIN
+    await reg.enqueuePrompt(id, "from agent_prompt", { queue: true, coldWakeGuard: false })
+    await vi.waitFor(() => expect(h.prompts).toEqual(["first", "from agent_prompt"]), { timeout: 5_000 })
     expect(fresh).toHaveLength(0)
     expect(reg.get(id)?.status).toBe("running")
   })

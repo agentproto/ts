@@ -1332,11 +1332,11 @@ export function registerAgentTools(
         const result = await registry.enqueuePrompt(sessionId, input.prompt, {
           ...(taskReservation ? { promptId: taskReservation.promptId } : {}),
           interrupt: effectiveInterrupt,
-          // Queue by default: a mid-turn session holds the prompt in its
-          // FIFO queue and dispatches it at turn end, so callers never
-          // lose a prompt to the busy rejection. Explicit `queue: false`
-          // restores the old reject-when-busy behavior.
+          // Queue by default (no prompt lost to the busy rejection); an
+          // explicit `queue: false` restores the reject-when-busy behavior.
           queue: input.queue ?? true,
+          // The result, agent_output and the MCP task stay on this id: never cold-woken.
+          coldWakeGuard: false,
           steer: input.steer ?? true,
           ...(input.deliverWithin !== undefined
             ? {

@@ -896,8 +896,10 @@ deliver the prompt to a fresh continuation (the continue-fresh path: label,
 parent, posture, agent identity carry over, and the same rapid-continuation
 cap applies; when the cap refuses, the prompt stays on the session and the
 guard stops trying on it). Never
-applied to a busy session, a typed session message, a content-block prompt or
-a workflow step. Default `mode: "off"`.
+applied to a busy session, nor to anything but a plain-text prompt from outside
+the daemon (the HTTP prompt route, the chat route, channels): `agent_prompt`,
+workflows, cron, supervisor policies, typed session messages and content-block
+prompts always run on the session as it is. Default `mode: "off"`.
 
 ## contextSettings
 

@@ -142,9 +142,14 @@ prompt on a fresh continuation (same harness, same label and parent) instead.
 The rapid-continuation cap applies: when it refuses, the prompt runs on the
 session as it is, the refusal is written to the session's transcript (the
 parent is not notified, nothing is blocked), and the guard stops trying on
-that session. A busy session is never continued by the guard. Only plain-text
-prompts are guarded: typed session messages (`message_send`), content-block
-prompts and workflow steps always run on the session as it is. Default
+that session. A busy session is never continued by the guard. Only a
+plain-text prompt from outside the daemon is guarded: the HTTP prompt route
+(`POST /sessions/:id/prompt`), the chat route and channels. Automated prompts
+(`agent_prompt`, workflows, cron, supervisor policies, daemon wake-ups and
+other session senders), typed session messages (`message_send`) and
+content-block prompts always run on the session as it is, because their
+callers keep state bound to the session id. A caller of the HTTP route follows
+the old session's `continuedTo` to reach the continuation. Default
 `mode: "off"`.
 
 ```bash
