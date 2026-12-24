@@ -396,4 +396,13 @@ describe("parseToolResult", () => {
     })
     expect(parseToolResult({})).toEqual({})
   })
+
+  it("throws McpResultTruncatedError for the over-cap marker, as an error or as a success", () => {
+    const marker = JSON.stringify({ truncated: true, totalBytes: 9, hint: "page smaller" })
+    expect(() => parseToolResult({ isError: true, content: [text(marker)] })).toThrow(McpResultTruncatedError)
+    expect(() => parseToolResult({ content: [text(marker)] })).toThrow(McpResultTruncatedError)
+    expect(() => parseToolResult({ content: [text(marker)] }, { toolName: "app_list", mode: "host" })).toThrow(
+      /app_list/,
+    )
+  })
 })

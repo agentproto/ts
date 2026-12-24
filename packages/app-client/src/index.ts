@@ -289,11 +289,26 @@ function errorMessageFromText(text: string | undefined): string {
  *    or throws. Text that is not JSON is returned as a string.
  * 5. An object with no text block (no `content`, `content: []`, only
  *    non-text blocks) is returned unchanged, never `undefined`.
+ *
+ * The daemon's over-cap marker ({@link McpTruncatedMarker}), sent either as
+ * the text of an `isError` result or as a successful JSON text, throws
+ * {@link McpResultTruncatedError} like `callTool`, never data. `context`
+ * only names the tool and mode in that error's message; the defaults are
+ * `"tools/call"` and `"standalone"` (no host involved).
  */
-export function parseToolResult(result: unknown): unknown {
+export function parseToolResult(
+  result: unknown,
+  context: { toolName?: string; mode?: McpConnectionMode } = {},
+): unknown {
   if (!isRecord(result)) return result
   const text = firstTextBlock(result.content)
-  if (result.isError === true) throw new Error(errorMessageFromText(text))
+  const truncated = (marker: McpTruncatedMarker) =>
+    new McpResultTruncatedError(context.toolName ?? "tools/call", context.mode ?? "standalone", marker)
+  if (result.isError === true) {
+    const marker = parseTruncatedMarker(text)
+    if (marker) throw truncated(marker)
+    throw new Error(errorMessageFromText(text))
+  }
   if (isRecord(result.structuredContent)) return result.structuredContent
   if (text === undefined) return result
   let parsed: unknown
@@ -302,8 +317,10 @@ export function parseToolResult(result: unknown): unknown {
   } catch {
     return text
   }
+  const marker = parseTruncatedMarker(parsed)
+  if (marker) throw truncated(marker)
   // Outside the try: an inner failed envelope must throw, not read as text.
-  return parseToolResult(parsed)
+  return parseToolResult(parsed, context)
 }
 
 /** Concatenate every text content block's `text`, for an error's `detail`. */
