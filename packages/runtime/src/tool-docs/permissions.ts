@@ -109,7 +109,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
         {
           label: "What would the gate say for this agent?",
           args: { target: "app:crm/send_mail", agent: "drafter" },
-          outcome: "Returns `{ ok, target, preview }`: the gate's own answer (`pass`, `refuse`, `ask` or `path`) for the agent named, read as proved and launched by nobody, with `assumed`, `notForeseen` and, `noOwnRule` (`true`, `false`, or `\"unknown\"` when the rules could not be read in full) and, only when it is known that no rule names the agent, a note. It reads the configuration, the seal and the journal the way the daemon's gate does: a corrupt or vanished seal, or an unreadable configuration, gives `ask`, as it does for a call. Nothing is opened, remembered, counted or written.",
+          outcome: "Returns `{ ok, target, preview }`: the gate's own answer (`pass`, `refuse`, `ask` or `path`) for the agent named, read as proved and launched by nobody, with `assumed`, `notForeseen` and `noOwnRule` (`true`, `false`, or `\"unknown\"` when the rules could not be read in full). A note that the answer is the common one is added only when it is known that no rule names the agent. It reads the configuration, the seal and the journal the way the daemon's gate does: a corrupt or vanished seal, or an unreadable configuration, gives `ask`, as it does for a call. Nothing is opened, remembered, counted or written.",
         },
         {
           label: "Read the sealed rules",

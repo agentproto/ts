@@ -21,7 +21,7 @@ import { agentChainOf, describePolicy, explainPolicy } from "../approvals/rules/
 import { resolveLoaded } from "../approvals/call-gate/gate.js"
 import { operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
 import { readRulesSeal } from "../approvals/rules/seal.js"
-import { readRulesSnapshot, type RulesSnapshot } from "../approvals/call-gate/rules-read.js"
+import { readRulesNow, readRulesSnapshot, type RulesSnapshot } from "../approvals/call-gate/rules-read.js"
 import { CONFIG_FILE_PATH } from "../config/config.js"
 import { attestedIdentityOf } from "../sessions/attested-identity.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
@@ -109,14 +109,16 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     rulesStateDir,
     credentialSessionId,
   } = opts
-  // What the gate loads for a call, read without writing and the seal read once with it: the same reading the daemon's gate uses.
+  // What the gate loads for a call, read without writing: the same reading the daemon's gate uses. The seal is read once, with the rules.
   const stateOf = stateDir ?? rulesStateDir ?? defaultApprovalsHomeDir()
+  const loadedNow = async (): Promise<RulesSnapshot["loaded"]> =>
+    rulesInput ? { input: await rulesInput(), sealMissing: false } : readRulesNow(configPath ?? CONFIG_FILE_PATH(), stateOf)
+  // The view also shows the seal itself. With the rules from the test seam, the seal is read apart (only here, for the view); otherwise it is the one read of the rules.
   const snapshotNow = async (): Promise<RulesSnapshot> => {
-    if (rulesInput) return { loaded: { input: await rulesInput(), sealMissing: false }, seal: rulesSeal ? rulesSeal() : readRulesSeal(stateOf) }
+    if (rulesInput) return { loaded: await loadedNow(), seal: rulesSeal ? rulesSeal() : readRulesSeal(stateOf) }
     const snap = await readRulesSnapshot(configPath ?? CONFIG_FILE_PATH(), stateOf)
     return rulesSeal ? { ...snap, seal: rulesSeal() } : snap
   }
-  const loadedNow = async (): Promise<RulesSnapshot["loaded"]> => (await snapshotNow()).loaded
 
   server.tool(
     "permissions_explain",
@@ -179,7 +181,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
         }
         if (input.agent !== undefined) {
           if (input.target === undefined) return refuse("invalid_input", "`agent` previews a target: give `target` too")
-          const extra = (["action", "sessionId", "asSessionId", "profile", "tool"] as const).filter(k => input[k] !== undefined)
+          const extra = (["action", "sessionId", "asSessionId", "profile", "tool", "rules"] as const).filter(k => input[k] !== undefined)
           if (extra.length > 0) return refuse("invalid_input", `\`agent\` previews a target: give no ${extra.map(k => `\`${k}\``).join(", ")} with it`)
           const operator = operatorOfAgentName(input.agent)
           if (operator === undefined) return refuse("invalid_agent", `"${input.agent}" does not name an agent (an agent key such as "drafter", or "operator:drafter")`)

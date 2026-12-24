@@ -302,7 +302,7 @@ describe("review: one reading, no silent extras, the real effect, the agent name
     const withRules: Record<string, unknown> = { action: "session.message", target: "x", agent: "lead", matchString: "m", shell: true, category: "c", toolInput: {}, sessionId: "s", asSessionId: "lead", profile: "p", tool: "agent_prompt" }
     for (const [k, v] of Object.entries(withRules)) expect(await call(h, { rules: true, [k]: v }), k).toMatchObject({ ok: false, error: "invalid_input" })
     expect((await call(h, { rules: true })).ok).toBe(true)
-    const withAgent: Record<string, unknown> = { action: "session.message", sessionId: "s", asSessionId: "lead", profile: "p", tool: "agent_prompt" }
+    const withAgent: Record<string, unknown> = { rules: false, action: "session.message", sessionId: "s", asSessionId: "lead", profile: "p", tool: "agent_prompt" }
     for (const [k, v] of Object.entries(withAgent)) expect(await call(h, { target: "app:crm/read_all", agent: "lead", [k]: v }), k).toMatchObject({ ok: false, error: "invalid_input" })
     expect((await call(h, { target: "app:crm/read_all", agent: "lead", matchString: "m", shell: true })).ok).toBe(true)
   })
@@ -431,5 +431,17 @@ describe("`noOwnRule` over the states of the rules (real files)", () => {
       const b = await ask(setup, "ghost")
       expect(b.preview.noOwnRule, JSON.stringify(setup)).toBe("unknown"); expect(b.preview.note).toBeUndefined()
     }
+  })
+})
+
+describe("the test seam of the rules does not read the real folder", () => {
+  it("with the rules given by the seam, a preview or an explanation reads no seal; only the view does", async () => {
+    sealReads.n = 0
+    const h = tool()
+    await call(h, { target: "app:crm/read_all", agent: "lead" })
+    await call(h, { target: "app:crm/read_all" })
+    expect(sealReads.n).toBe(0)
+    await call(tool({ rulesSeal: undefined }), { rules: true })
+    expect(sealReads.n).toBe(1)
   })
 })
