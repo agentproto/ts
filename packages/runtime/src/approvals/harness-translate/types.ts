@@ -7,7 +7,7 @@ import type { AgentIdentity, RulesInput } from "../rules/types.js"
 
 export type NativeVerdict = "deny" | "ask" | "allow"
 
-/** One line of the harness's own permission settings, in the harness's syntax (`Bash(git push *)`, `mcp__srv__tool`, `mcp__*`). */
+/** One line of the harness's own permission settings, in the harness's syntax (`Bash(git push *)`, `mcp__srv__tool`, `mcp__*`, `*`). */
 export interface NativeLine {
   tool: string
   spec?: string
@@ -25,6 +25,7 @@ export type UntranslatableReason =
   | "glob_not_expressible"
   | "star_fallback"
   | "broader_rule_wins"
+  | "tool_family"
   | "unproved_allow"
   | "unsealed_or_unreadable"
   | "agent_not_identified"
@@ -33,7 +34,18 @@ export type UntranslatableReason =
   | "ask_not_applied"
   | "existing_native_rule_wins"
 
-export interface Untranslatable { ruleId: string; pattern: string; reason: UntranslatableReason }
+export interface Untranslatable {
+  ruleId: string
+  pattern: string
+  reason: UntranslatableReason
+  /**
+   * The rule only applies if the harness asks the question: no line can make it ask (a category, a tool name the harness cannot spell, a harness
+   * whose form is not verified). The session fiche must show it, never hide it. `false`: either nothing is needed, or `coveredBy` asks instead.
+   */
+  onlyIfAsked: boolean
+  /** The `ask` line that stands in for the rule (wider than it): the question reaches the daemon, which decides. */
+  coveredBy?: string
+}
 
 export interface Translation {
   entries: NativeLine[]
