@@ -9,17 +9,17 @@
 
 import type { Grant } from "@agentproto/policy"
 import { installedActionGate } from "../permissions/action-gate.js"
-import { gateDaemonCall, toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { exposedNamesOf } from "./reachable-names.js"
+import { gateDaemonCall } from "../tools/tool-deny-gate.js"
 
 /** The refusal to hand back as the call's answer, or undefined when the call may go on. */
 export async function daemonToolRefusalFor(
   caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
   tool: string,
   args: Record<string, unknown>,
+  readOnlyHint?: boolean | undefined,
 ): Promise<string | undefined> {
   if (caller?.sessionId === undefined) return undefined
-  const answer = await gateDaemonCall({ name: tool, input: args, grants: caller.denyGrants, sessionId: caller.sessionId, actionGate: installedActionGate() })
+  const answer = await gateDaemonCall({ name: tool, input: args, grants: caller.denyGrants, sessionId: caller.sessionId, actionGate: installedActionGate(), readOnlyHint })
   return answer === undefined ? undefined : String(answer.content[0]?.text ?? "tool_denied")
 }
 
@@ -33,25 +33,9 @@ export async function dispatchDaemonToolFor(
   tool: string,
   args: Record<string, unknown>,
 ): Promise<unknown> {
-  const refusal = await daemonToolRefusalFor(caller, tool, args)
+  // the hint the tool was registered with, read from the same place `/mcp` reads it (the dispatcher carries it); only for a session's call
+  const hint = caller?.sessionId === undefined ? undefined : await (dispatch as { readOnlyHintOf?: (name: string) => Promise<boolean | undefined> }).readOnlyHintOf?.(tool)
+  const refusal = await daemonToolRefusalFor(caller, tool, args, hint)
   if (refusal !== undefined) throw new Error(refusal)
   return dispatch(tool, args)
-}
-
-/**
- * An imported tool an app exposes by name (`<prefix>_<name>`) and also lists in `ui.tools`: a session refused that name is refused
- * here too, before the import guard, which only judges `<alias>/<tool>`. A tool the app exposes under no name, a call with no
- * session and a session with no refusal are not judged here.
- */
-export function exposedImportRefusalFor(
-  caller: { sessionId?: string | undefined; denyGrants?: readonly Grant[] | undefined } | undefined,
-  installed: Parameters<typeof exposedNamesOf>[0],
-  tool: string,
-): string | undefined {
-  if (caller?.sessionId === undefined || !tool.startsWith("imported:") || !caller.denyGrants?.length) return undefined
-  for (const name of exposedNamesOf(installed, tool)) {
-    const refusal = toolDenyRefusal(caller.denyGrants, name, caller.sessionId)
-    if (refusal) return `${refusal.reason}; tool was not executed`
-  }
-  return undefined
 }

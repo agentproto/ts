@@ -119,4 +119,35 @@ describe("an imported call made by a step", () => {
     expect(stepped).toEqual(plain)
     expect(seen).toEqual([undefined, undefined])
   })
+  describe("a refusal written on the exposed name of an imported tool", () => {
+    const DENY = (name: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${name}` }] })
+    const NAMES: Record<string, string[]> = { "payments/list": ["pay_list"], "payments/create_transfer": ["pay_transfer"] }
+    const guardWith = (installed: boolean) => createImportedCallGuard({ registry, workspace, timeoutMs: 5_000, approvals: engine, exposedNames: (a, t) => (installed ? NAMES[`${a}/${t}`] ?? [] : []) })
+    const refusedSession = (name: string): string =>
+      registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: ({ sessionId: "acp", async *send() {}, async cancel() {}, async close() {} }) as AgentSessionLike, adapterSlug: "mock", toolDenyGrants: [DENY(name)] as never }).id
+    const direct = (g: ReturnType<typeof guardWith>, sessionId?: string) => g({ alias: "payments", toolName: "list", args: {}, ...(sessionId ? { context: { callerSessionId: sessionId } } : {}) } as never)
+    // The text a session reads, word for word.
+    const REFUSAL = (name: string) => `an explicit deny (policy input 0, grant 0) refuses agentproto/${name}; nothing was sent.`
+
+    it("is read when the general imported-call tool is called directly by the session", async () => {
+      const refused = refusedSession("pay_list")
+      expect(await direct(guardWith(true), refused)).toEqual({ allow: false, reason: REFUSAL("pay_list") })
+    })
+    it("is read when a step of a run the session started calls it, and the call is not sent", async () => {
+      const refused = refusedSession("pay_list")
+      proxy.setCallGuard(guardWith(true))
+      const res = await asStep([refused], () => proxy.callTool("payments", "list", {}))
+      expect(res.ok).toBe(false)
+      expect(JSON.stringify(res)).toContain(REFUSAL("pay_list"))
+      expect(upstream).not.toHaveBeenCalled()
+    })
+    it("controls: a refusal for another tool, no session, and an app that is not installed change nothing", async () => {
+      expect((await direct(guardWith(true), refusedSession("pay_other"))).allow).toBe(true)
+      expect((await direct(guardWith(true))).allow).toBe(true)
+      expect((await direct(guardWith(false), refusedSession("pay_list"))).allow).toBe(true)
+      proxy.setCallGuard(guardWith(true))
+      const res = await asStep([refusedSession("pay_other")], () => proxy.callTool("payments", "list", {}))
+      expect(res.ok).toBe(true)
+    })
+  })
 })
