@@ -22,7 +22,6 @@ import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessi
 import { parkHeld } from "./helpers/held-permission.js"
 import { createReachRouter } from "../reach/index.js"
 import { noteDelegatedAnswer } from "../approvals/delegated.js"
-import type { ReachAdapter, ReachMessage } from "@agentproto/reach"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 const OWNER = { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" }
@@ -374,18 +373,18 @@ describe("two identical prompts at once", () => {
 })
 
 describe("one card for one question (the real router)", () => {
-  let sent: ReachMessage[]
+  let sent: Array<{ dedupeKey: string }>
   let router: ReturnType<typeof createReachRouter>
-  const adapter: ReachAdapter = {
+  const adapter = {
     id: "fake", kind: "webhook",
     capabilities: { maxChars: 100000, actions: 4, files: false, link: false, defers: false, retracts: false, identity: false },
-    send: async m => { sent.push(m); return { status: "delivered", adapterId: "fake", at: new Date().toISOString() } as never },
+    send: async (m: { dedupeKey: string }) => { sent.push(m); return { status: "delivered", adapterId: "fake", at: new Date().toISOString() } },
   }
   const cards = (): string[] => sent.map(m => m.dedupeKey.split(":")[0]!).sort()
   beforeEach(() => {
     sent = []
     router = createReachRouter({
-      events: bus, engine, route: [adapter], log: () => {},
+      events: bus, engine, route: [adapter as never], log: () => {},
       permissions: { listPendingPermissions: () => registry.listPendingPermissions(), tools: ["Write"] },
     })
     router.start()
