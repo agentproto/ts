@@ -239,7 +239,7 @@ export function composeSpawn(
   ) {
     append.push(
       ...handle.models.bin_args_template.map(token =>
-        token.replace("{model}", requestedModel)
+        token.replace("{model}", () => requestedModel)
       )
     )
   }
@@ -382,12 +382,12 @@ function renderOptionPatch(
   return {
     prepend: option.bin_args_prepend
       ? option.bin_args_prepend.map(token =>
-          token.replace(/\{value\}/g, stringValue)
+          token.replace(/\{value\}/g, () => stringValue)
         )
       : [],
     append: option.bin_args_template
       ? option.bin_args_template.map(token =>
-          token.replace(/\{value\}/g, stringValue)
+          token.replace(/\{value\}/g, () => stringValue)
         )
       : [],
     env: option.env ? interpolateEnv(option.env, stringValue) : {},
@@ -401,7 +401,7 @@ function interpolateEnv(
 ): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env)) {
-    out[k] = v.replace(/\{value\}/g, value)
+    out[k] = v.replace(/\{value\}/g, () => value)
   }
   return out
 }
