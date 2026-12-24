@@ -101,16 +101,20 @@ export function createAgentOnScanner(opts: {
         }
 
         const bindings: ResolvedEventBinding[] = []
-        const errors: AgentOnScanError[] = walk.conflicts.map(conflict => ({
-          agentId: conflict.agentId,
-          error: conflict.error,
-        }))
+        // A duplicate in the workspace was always reported; an app duplicate only matters when a card has `on` entries.
+        const errors: AgentOnScanError[] = walk.conflicts
+          .filter(
+            conflict =>
+              conflict.kind === "workspace-duplicate" ||
+              conflict.cards.some(card => hasEntries(card.handle.on)),
+          )
+          .map(conflict => ({ agentId: conflict.agentId, error: conflict.error }))
         const appById = new Map(apps.map(app => [app.appId, app]))
 
         // Workspace agents: binding source `<agentId>/on/<event>/<index>`.
         // Agents bundled in installed apps: `app/<appId>/<agentId>/<index>`.
         // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
-        for (const card of [...walk.cards, ...walk.shadowed]) {
+        for (const card of walk.readable) {
           const { agentId, handle, origin } = card
           if (!hasEntries(handle.on)) continue
           const app = origin.kind === "app" ? appById.get(origin.appId) : undefined

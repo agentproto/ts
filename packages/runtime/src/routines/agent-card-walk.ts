@@ -14,6 +14,13 @@
  *   - unreadable: listed in `unreadable` with `state: "unreadable"` (syntax
  *     error, mid-write): keep what was derived from it before;
  *   - readable: listed in `cards`.
+ *
+ * An unreadable entry carries `listedId` (folder name or app-listed id), not
+ * the real agent id, which is unknown without a parse. Consumers match
+ * unreadable entries by `path`, never by agent id.
+ *
+ * A workspace folder that is a symlink is skipped (`Dirent.isDirectory()` is
+ * false for it, as before), so consumers see that agent as absent.
  */
 
 import { access, readdir } from "node:fs/promises"
@@ -41,8 +48,8 @@ export interface WalkedAgentCard {
 }
 
 export interface UnreadableAgentCard {
-  /** The folder name (workspace) or the id the app declared (app): the real id is unknown without a parse. */
-  readonly agentId: string
+  /** Folder name (workspace) or app-listed id (app); the real id is unknown without a parse. Match unreadable entries by `path`, not by agent id. */
+  readonly listedId: string
   readonly origin: AgentCardOrigin
   readonly path: string
   /** `missing`: the file no longer exists (agent gone). `unreadable`: it exists but cannot be read or parsed. */
@@ -52,7 +59,11 @@ export interface UnreadableAgentCard {
 
 export interface AgentCardConflict {
   readonly agentId: string
+  /** `workspace-duplicate`: the first folder is kept, the other rejected. `app-duplicate`: no card is kept. */
+  readonly kind: "workspace-duplicate" | "app-duplicate"
   readonly origins: readonly AgentCardOrigin[]
+  /** Every card involved (for a workspace duplicate: the kept one first, then the rejected one). */
+  readonly cards: readonly WalkedAgentCard[]
   readonly error: string
 }
 
@@ -61,6 +72,8 @@ export interface AgentCardWalk {
   readonly cards: readonly WalkedAgentCard[]
   /** App cards that lost to a workspace card with the same id (not winners; kept for consumers that still read them). */
   readonly shadowed: readonly WalkedAgentCard[]
+  /** `cards` and `shadowed` together in walk order: workspace folders sorted, then apps in order, then each app's `agents` order. */
+  readonly readable: readonly WalkedAgentCard[]
   readonly unreadable: readonly UnreadableAgentCard[]
   /** Ids with no winner (two apps) or a rejected duplicate (two workspace folders). */
   readonly conflicts: readonly AgentCardConflict[]
@@ -116,7 +129,7 @@ export async function walkAgentCards(opts: {
       return { agentId: stripOwner(handle.id), origin, path, handle }
     } catch (err) {
       unreadable.push({
-        agentId: listedId,
+        listedId,
         origin,
         path,
         state: (await exists(path)) ? "unreadable" : "missing",
@@ -127,15 +140,26 @@ export async function walkAgentCards(opts: {
   }
 
   const workspaceCards = new Map<string, WalkedAgentCard>()
+  const order: WalkedAgentCard[] = []
   for (const name of names) {
     const card = await read(join(agentsDir, name, "AGENT.md"), name, { kind: "workspace" })
     if (!card) continue
     if (workspaceCards.has(card.agentId)) {
-      conflicts.push({ agentId: card.agentId, origins: [card.origin], error: "duplicate agent id" })
+      conflicts.push({
+        agentId: card.agentId,
+        kind: "workspace-duplicate",
+        origins: [card.origin, card.origin],
+        cards: [workspaceCards.get(card.agentId)!, card],
+        error: "duplicate agent id",
+      })
       continue
     }
     workspaceCards.set(card.agentId, card)
+    order.push(card)
   }
+  // A workspace card that fails to load still holds its folder name for this
+  // walk, so an app card with that id cannot win and flap with the parse state.
+  const reserved = new Set(unreadable.map(entry => entry.listedId))
 
   const appCards = new Map<string, WalkedAgentCard[]>()
   for (const app of opts.apps ?? []) {
@@ -144,6 +168,7 @@ export async function walkAgentCards(opts: {
       if (!card) continue
       const list = appCards.get(card.agentId) ?? []
       list.push(card)
+      order.push(card)
       appCards.set(card.agentId, list)
     }
   }
@@ -151,20 +176,27 @@ export async function walkAgentCards(opts: {
   const cards: WalkedAgentCard[] = [...workspaceCards.values()]
   const shadowed: WalkedAgentCard[] = []
   for (const [agentId, list] of appCards) {
-    if (workspaceCards.has(agentId)) {
+    if (workspaceCards.has(agentId) || reserved.has(agentId)) {
       shadowed.push(...list)
     } else if (list.length === 1) {
       cards.push(list[0]!)
     } else {
+      const appIds = [
+        ...new Set(list.map(card => (card.origin.kind === "app" ? card.origin.appId : ""))),
+      ]
       conflicts.push({
         agentId,
+        kind: "app-duplicate",
         origins: list.map(card => card.origin),
-        error: `agent id shipped by several apps (${list
-          .map(card => (card.origin.kind === "app" ? card.origin.appId : "workspace"))
-          .join(", ")}): none is kept`,
+        cards: list,
+        error:
+          appIds.length === 1
+            ? `agent id shipped more than once by ${appIds[0]}: none is kept`
+            : `agent id shipped by several apps (${appIds.join(", ")}): none is kept`,
       })
     }
   }
 
-  return { cards, shadowed, unreadable, conflicts }
+  const kept = new Set<WalkedAgentCard>([...cards, ...shadowed])
+  return { cards, shadowed, readable: order.filter(card => kept.has(card)), unreadable, conflicts }
 }

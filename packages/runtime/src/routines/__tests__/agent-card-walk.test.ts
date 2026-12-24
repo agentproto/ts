@@ -92,7 +92,7 @@ describe("walkAgentCards", () => {
     mkdirSync(join(ws, ".agents", "ghost"), { recursive: true })
     const walk = await walkAgentCards({ workspace: ws })
     expect(walk.cards).toEqual([])
-    expect(walk.unreadable.map(u => [u.agentId, u.state])).toEqual([["ghost", "missing"]])
+    expect(walk.unreadable.map(u => [u.listedId, u.state])).toEqual([["ghost", "missing"]])
   })
 
   it("reports an unparsable card as unreadable with its id", async () => {
@@ -102,7 +102,7 @@ describe("walkAgentCards", () => {
     const walk = await walkAgentCards({ workspace: ws })
     expect(walk.cards).toEqual([])
     expect(walk.unreadable).toHaveLength(1)
-    expect(walk.unreadable[0]).toMatchObject({ agentId: "broken", state: "unreadable" })
+    expect(walk.unreadable[0]).toMatchObject({ listedId: "broken", state: "unreadable" })
     expect(walk.unreadable[0]?.error).not.toBe("")
   })
 
