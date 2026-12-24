@@ -36,7 +36,11 @@ export interface AdapterLinesReport {
   agents: readonly string[]
   /** The keys written in each agent's own block; a line may be written there only. */
   agentLines?: Readonly<Record<string, readonly string[]>>
-  limit?: { kind: "config-unreadable"; files: readonly string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: readonly string[] }
+  /** The keys put back in an agent's own block because the agent refused them before our general line. */
+  restoredDeny?: Readonly<Record<string, readonly string[]>>
+  /** Agents defined or overridden by a markdown file: no block of ours was written for them. */
+  agentsNotWritten?: readonly string[]
+  limit?: { kind: "config-unreadable"; files: readonly string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: readonly string[] } | { kind: "builtin-agents-unknown"; reason: "version" | "home" | "platform"; version?: string }
 }
 
 /** The lines the adapter wrote, and for each other line why not: a rule whose line was not written applies only if the harness asks (unless an operator's `deny` already refuses it there). */
@@ -47,6 +51,7 @@ export function appliedFromAdapter(harness: string, lines: NativeLines, heldBy: 
     report.limit?.kind === "config-unreadable" ? { reason: "config_unreadable", onlyIfAsked: true }
     : report.limit?.kind === "inline-not-json" ? { reason: "inline_config_not_json", onlyIfAsked: true }
     : report.limit?.kind === "config-order-unknown" ? { reason: "config_order_unknown", onlyIfAsked: true }
+    : report.limit?.kind === "builtin-agents-unknown" ? { reason: "builtin_agents_unknown", onlyIfAsked: true }
     : report.keptDeny.includes(text) ? { reason: "kept_by_operator_deny", onlyIfAsked: false }
     : (report.coveredDeny ?? []).includes(text) ? { reason: "layer_deny_covered", onlyIfAsked: true }
     : { reason: "key_not_verified", onlyIfAsked: true }

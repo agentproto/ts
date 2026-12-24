@@ -25,6 +25,7 @@ import { resolveSmallModelEnv } from "./small-model.js"
 import {
   mergeOpencodePermission,
   OPENCODE_SPAWN_ENFORCED_POSTURES,
+  opencodeBuiltinAgents,
   opencodePermissionForPosture,
   readOpencodeConfigs,
   withOpencodeAskLines,
@@ -679,7 +680,7 @@ export function createAgentCliRuntime(
       let nativeLinesReport: OpencodeAskReport | undefined
       const askKeys = definition.id === "opencode" ? opts?.nativeSettings?.permissions.ask : undefined
       if (askKeys && askKeys.length > 0) {
-        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env))
+        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env), opencodeBuiltinAgents(composed.binArgs, env))
         if (done.env !== undefined) env.OPENCODE_CONFIG_CONTENT = done.env
         nativeLinesReport = done.report
       }

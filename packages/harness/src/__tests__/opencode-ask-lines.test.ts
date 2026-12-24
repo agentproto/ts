@@ -2,10 +2,12 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { readOpencodeConfigs, withOpencodeAskLines } from "../opencode-permission.js"
+import { readOpencodeConfigs, withOpencodeAskLines as withLines, type OpencodeConfigRead } from "../opencode-permission.js"
 import { userConfigFiles } from "../small-model.js"
 
 const parse = (s: string | undefined) => JSON.parse(s ?? "{}")
+/** The mechanics of the layers, with no built-in agent in play (the built-in agents have their own file). */
+const withOpencodeAskLines = (prior: string | undefined, keys: readonly string[], files: readonly OpencodeConfigRead[]) => withLines(prior, keys, files, { agents: {} })
 
 describe("ask lines in the inline config of an OpenCode session", () => {
   it("no line: the value is returned as it is, byte for byte", () => {
@@ -386,5 +388,73 @@ describe("the places of the config files, in the order measured on OpenCode 2.6.
     // one global file, or two that do not carry the family: the line is written
     expect(withOpencodeAskLines(undefined, ["shell"], [g("a", { bash: "allow" })]).report.written).toEqual(["shell"])
     expect(withOpencodeAskLines(undefined, ["shell"], [g("a", { bash: "allow" }), g("b", { read: "deny" })]).report.written).toEqual(["shell"])
+  })
+})
+
+describe("one matching function for the global files and for a key: aliases, globs and families meet the same way", () => {
+  const g = (file: string, permission: unknown) => ({ file, value: { permission }, global: true as const })
+  const limited = (keys: string[], files: ReturnType<typeof g>[]) => withOpencodeAskLines(undefined, keys, files).report.limit
+
+  it.each([
+    ["bash", "shell"], ["shell", "bash"], ["write", "edit"], ["edit", "apply_patch"], ["apply_patch", "write"], ["sh*", "bash"], ["w*", "edit"], ["bash", "sh*"], ["edit", "w*"],
+  ])("under a star line, two global files that carry %s and %s leave an order that is not known: no line is written", (a, b) => {
+    expect(limited(["*"], [g("a", { [a]: "deny" }), g("b", { [b]: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+  })
+
+  it("two global files about unrelated tools do not", () => {
+    expect(limited(["*"], [g("a", { bash: "deny" }), g("b", { webfetch: "allow" })])).toBeUndefined()
+    expect(limited(["*"], [g("a", { "ba*": "deny" }), g("b", { shell: "allow" })])).toBeUndefined()
+  })
+
+  it("a denied glob that meets an alias: the later allow of the alias is put back after the glob", () => {
+    const one = (permission: unknown) => withOpencodeAskLines(undefined, ["*"], [{ file: "a", value: { permission } }])
+    expect(Object.entries(parse(one({ "sh*": "deny", bash: "allow" }).env).permission)).toEqual([["*", "ask"], ["sh*", "deny"], ["bash", "allow"]])
+    expect(Object.entries(parse(one({ "w*": "deny", edit: "allow" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["edit", "allow"]])
+    expect(Object.entries(parse(one({ "w*": "deny", apply_patch: "allow" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["apply_patch", "allow"]])
+  })
+})
+
+describe("crossing aliases and the two orders of two global files", () => {
+  const canon = (tool: string): string[] => (tool === "shell" || tool === "bash" ? ["shell", "bash"] : ["write", "edit", "apply_patch"].includes(tool) ? ["write", "edit", "apply_patch"] : [tool])
+  const matches = (key: string, tool: string): boolean => {
+    if (key === "*" || canon(tool).includes(key)) return true
+    if (!/[*?]/.test(key)) return false
+    const re = new RegExp("^" + key.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$")
+    return (tool === "bash" ? ["shell"] : canon(tool)).some(n => re.test(n))
+  }
+  type B = Record<string, unknown>
+  function refused(blocks: B[], tool: string): boolean {
+    let list: Array<[string, unknown]> = []
+    for (const b of blocks) for (const [k, v] of Object.entries(b)) {
+      if (!matches(k, tool)) continue
+      if (typeof v === "string") { list = [["*", v]]; continue }
+      for (const [pat, act] of Object.entries(v as B)) { if (pat === "*") { list = [["*", act]]; continue } list = list.filter(([p]) => p !== pat); list.push([pat, act]) }
+    }
+    return list.some(([, a]) => a === "deny")
+  }
+  const keys = ["bash", "shell", "edit", "apply_patch", "*", "sh*", "w*"]
+  const values: unknown[] = [undefined, "deny", "allow", "ask", { "zzcible *": "deny" }]
+  const all: B[] = []
+  const walk = (i: number, blk: B): void => {
+    if (i === keys.length) { all.push(blk); return }
+    for (const v of values) if (!(/[*?]/.test(keys[i]!) && keys[i] !== "*" && typeof v === "object" && v !== null)) walk(i + 1, v === undefined ? blk : { ...blk, [keys[i]!]: v })
+  }
+  walk(0, {})
+  const sample = all.filter((_, i) => i % 601 === 0)
+
+  it.each([[["shell"]], [["*"]], [["write", "shell"]], [["edit"]]])("lines %j over two global files, whichever the real order, and the inline value", lines => {
+    let checked = 0
+    for (const a of sample) for (const b of sample) for (const inl of [{}, ...sample.filter((_, i) => i % 7 === 0)]) {
+      const files = [{ file: "a", value: { permission: a }, global: true as const }, { file: "b", value: { permission: b }, global: true as const }]
+      const { env } = withOpencodeAskLines(JSON.stringify({ permission: inl }), lines, files)
+      const out = (parse(env).permission ?? {}) as B
+      for (const order of [[a, b], [b, a]]) for (const tool of ["shell", "bash", "write", "edit", "apply_patch"]) {
+        const was = refused([...order, inl], tool)
+        const now = refused([...order, out], tool)
+        if (was !== now) throw new Error(JSON.stringify({ a, b, inl, lines, tool, was, now, out }))
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(5000)
   })
 })

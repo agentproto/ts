@@ -11,6 +11,8 @@ import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../../../sessions/sessions.js"
 import { createRuntimeEvents } from "../../../events.js"
 import { createRefusalReminder, watchForReminders } from "../index.js"
+import { HUMAN_PROMPT_SOURCES } from "../installed.js"
+import { INBOUND_PROVIDERS } from "../../../messaging/inbound-adapters.js"
 
 const idle = (): AgentSessionLike => ({ sessionId: "x", async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} }) as never
 const freePort = (): Promise<number> => new Promise((resolve, reject) => {
@@ -100,7 +102,9 @@ describe("the chat route and every source the daemon knows", () => {
   })
 
   it.each([
-    ["http:chat", true], ["user", true], ["telegram", true], ["whatsapp", true], ["an unknown surface", true],
+    ["http:chat", true], ["user", true], ["telegram", true], ["whatsapp", true], ["slack", true],
+    // A source nobody listed is not a person: only the known human sources start the count again.
+    ["zz-invented-source", false], ["an unknown surface", false], ["sandbox:sb_1", false], ["agent-role-refresh", false], ["ingress-alert", false],
     ["approval-refusal", false], ["background-task", false], ["autonomous", false], ["runtime:auto-compact", false], ["runtime:context-rescue", false],
     ["daemon:turn-retry", false], ["cron", false], ["session-follow", false], ["workflow:agent-step", false], ["tool-job:tj_1", false], ["child:legacy", false],
   ] as const)("a turn whose source is %s %s the count", async (source, resets) => {
@@ -112,5 +116,11 @@ describe("the chat route and every source the daemon knows", () => {
       // After a reset the next refusal is reminded again; without one the cap of two holds.
       expect(sent).toHaveLength(resets ? 3 : 2)
     } finally { registry.shutdown() }
+  })
+
+  it("the channel names on the list of human sources are real inbound providers, and the list holds nothing else", () => {
+    const channels = [...HUMAN_PROMPT_SOURCES].filter(s => s !== "user" && s !== "http:chat")
+    for (const c of channels) expect(INBOUND_PROVIDERS).toContain(c)
+    expect([...HUMAN_PROMPT_SOURCES].sort()).toEqual(["http:chat", "slack", "telegram", "user", "whatsapp"])
   })
 })

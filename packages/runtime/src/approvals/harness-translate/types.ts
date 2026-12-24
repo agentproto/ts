@@ -37,6 +37,7 @@ export type UntranslatableReason =
   | "kept_by_operator_deny"
   | "layer_deny_covered"
   | "config_order_unknown"
+  | "builtin_agents_unknown"
   | "ask_not_applied"
   | "deny_not_applied"
 

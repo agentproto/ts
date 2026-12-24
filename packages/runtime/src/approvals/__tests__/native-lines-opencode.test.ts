@@ -135,6 +135,24 @@ describe("an OpenCode launch with ask lines", () => {
     expect(view.adapter?.keptByOperatorDeny).toEqual(["shell"])
   })
 
+  it("an unknown list of built-in agents: no line, the limit named with the version, the rule applies only when OpenCode asks", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: [], keptDeny: [], unknownKeys: [], agents: [], limit: { kind: "builtin-agents-unknown", reason: "version", version: "2.7.0" } }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.lines).toEqual([])
+    expect(view.adapter?.limit).toContain("2.7.0")
+    expect(view.onlyIfAsked.map(r => r.reason)).toEqual(["builtin_agents_unknown"])
+  })
+
+  it("what was put back in an agent's block, and the agents a markdown file defines, are said", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: ["shell"], keptDeny: [], unknownKeys: [], agents: ["explore"], restoredDeny: { explore: ["shell"] }, agentsNotWritten: ["plan"] }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.adapter).toMatchObject({ restoredInAgents: { explore: ["shell"] }, agentsNotWritten: ["plan"] })
+  })
+
   it("a key with no line because a layer denies it and a stronger one does not: said to be not asked, never as a deny that refuses", async () => {
     rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
     report = { written: [], keptDeny: [], coveredDeny: ["shell"], unknownKeys: [], agents: [] }

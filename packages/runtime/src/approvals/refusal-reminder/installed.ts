@@ -7,10 +7,12 @@ export function installRefusalReminder(reminder: RefusalReminder | undefined): v
 export const installedRefusalReminder = (): RefusalReminder | undefined => installed
 
 /**
- * Sources the daemon writes to a session by itself and that `isAutomatedPromptSource` does not class (its other callers revive, reap and suppress on it, so it
- * is left as it is): the reminder's own notice, a background-task notification, an autonomous turn and the runtime's compaction prompts. None is a person.
+ * The sources that are a person, and nothing else: a turn with no source (a prompt typed or sent by a person through a route that names none), `user`,
+ * `http:chat` (the chat route's default) and the channel names a person writes through (`INBOUND_PROVIDERS`). A source that is not on this list is not
+ * counted as a person, whoever wrote it: daemon-written sources (a notice, a background task, a sandbox, a role refresh, an alert) must never start the
+ * count again, and a new one must not do it by default.
  */
-const INTERNAL_SOURCE = /^(?:runtime:|background-task|autonomous|approval-refusal)/
+export const HUMAN_PROMPT_SOURCES: ReadonlySet<string> = new Set(["user", "http:chat", "telegram", "whatsapp", "slack"])
 
 /** The session events that feed the reminder: the end and the start of a turn, who writes to the session, and the end of the session. */
 export function watchForReminders(events: Pick<SessionEventBus, "on">, reminder: RefusalReminder): void {
@@ -19,8 +21,8 @@ export function watchForReminders(events: Pick<SessionEventBus, "on">, reminder:
     // The one place every route converges: HTTP, CLI and panels reach a turn with no source (a person), a session's prompt with `agent:<id>`.
     if (ev.unattributed) reminder.heardFromPerson(ev.sessionId)
     else if (ev.promptSource?.startsWith("agent:")) reminder.prompted(ev.sessionId, ev.promptSource.slice("agent:".length))
-    // A source the daemon classes as human (`http:chat`, a channel, `user`) is a person; the reminder itself, a background task and every other automated source never are.
-    else if (ev.promptSource !== undefined && !isAutomatedPromptSource(ev.promptSource) && !INTERNAL_SOURCE.test(ev.promptSource)) reminder.heardFromPerson(ev.sessionId)
+    // Only a known human source is a person. Any other source (automated, daemon-written or not known at all) is not.
+    else if (ev.promptSource !== undefined && HUMAN_PROMPT_SOURCES.has(ev.promptSource) && !isAutomatedPromptSource(ev.promptSource)) reminder.heardFromPerson(ev.sessionId)
   })
   events.on("session:turn-end", ev => void reminder.turnEnded({ sessionId: ev.sessionId, reason: ev.reason, interrupted: ev.interrupted }))
   events.on("session:exited", ev => reminder.forget(ev.sessionId))
