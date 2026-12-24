@@ -8,11 +8,13 @@ import { rulesEn } from "./rules.en.js"
 import { rulesFr } from "./rules.fr.js"
 import { moreEn } from "./more.en.js"
 import { moreFr } from "./more.fr.js"
+import { settingsEn } from "./settings.en.js"
+import { settingsFr } from "./settings.fr.js"
 
 // One table pair per page; adding a page adds a pair here and nothing else.
-export const en = { ...shellEn, ...inboxEn, ...historyEn, ...rulesEn, ...moreEn }
+export const en = { ...shellEn, ...inboxEn, ...historyEn, ...rulesEn, ...moreEn, ...settingsEn }
 export type StringKey = keyof typeof en
-export const fr: Record<StringKey, string> = { ...shellFr, ...inboxFr, ...historyFr, ...rulesFr, ...moreFr }
+export const fr: Record<StringKey, string> = { ...shellFr, ...inboxFr, ...historyFr, ...rulesFr, ...moreFr, ...settingsFr }
 
 export type Locale = "en" | "fr"
 

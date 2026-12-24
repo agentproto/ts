@@ -29,9 +29,10 @@ describe("mail-triage app", () => {
       "mailtriage.run.list",
       "mailtriage.run.open",
       "mailtriage.run.record",
+      "mailtriage.settings.set",
     ])
     expect(tools.every(t => t.approval === "auto")).toBe(true)
-    expect(drivers.map(d => d.kind)).toEqual(["cli", "cli"])
+    expect(drivers.map(d => d.kind)).toEqual(["cli", "cli", "cli"])
   })
 
   it("exposes every bundled tool under its MCP name", async () => {
@@ -42,6 +43,7 @@ describe("mail-triage app", () => {
       "mailtriage_run_list",
       "mailtriage_run_open",
       "mailtriage_run_record",
+      "mailtriage_settings_set",
     ])
   })
 

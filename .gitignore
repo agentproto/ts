@@ -69,6 +69,8 @@ packages/catalog-sync/generated/
 !packages/apps/repo-maintenance/.agentproto/**
 !packages/apps/session-steward/.agentproto/
 !packages/apps/session-steward/.agentproto/**
+!packages/apps/mail-triage/.agentproto/
+!packages/apps/mail-triage/.agentproto/**
 !packages/apps/model-catalog-watch/.agentproto/
 !packages/apps/model-catalog-watch/.agentproto/**
 
