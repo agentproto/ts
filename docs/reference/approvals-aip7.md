@@ -598,11 +598,12 @@ approval so the daemon does not ask a second time:
   before the call starts, so a restart releases nothing. The call token carries
   `reservedApprovalId`, and a consume with any other token is refused
   (`403 approval_reserved`). The app consumes it, with the content it judges.
-- The hold protects the approval against the app's **other calls**. It is
-  checked on the call-token consume path only. An approval is still consumed
-  once, so one yes gives one effect: if the same session consumes it by another
-  route (`approval_consume`, or `POST /approvals/:id/consume` without the
-  token), the call that held it fails without acting.
+- The hold is kept by the engine itself, on every way of consuming: the
+  `approval_consume` tool, `POST /approvals/:id/consume` and the call gate
+  refuse a held approval (`403 approval_reserved`) unless the consume carries
+  the call's own `reservedApprovalId` binding. A held approval is also left out
+  of the lookups that hand an existing request or approval back, so an
+  identical request opened while it is held creates a new card.
 - The hold is given back when the call stops before the tool is launched:
   cancelled, the session retired, or an input the tool's own schema refuses
   (no driver process can have started). Once `runTool` is entered for a valid

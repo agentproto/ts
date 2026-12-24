@@ -539,3 +539,19 @@ describe("a token that ends while the rules are read", () => {
     })
   })
 })
+
+describe("the plain consume route and a held approval", () => {
+  it("POST /approvals/:id/consume without the token is refused; the right token passes once", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      const id = opened.json.id as string
+      await decide(engine, id)
+      expect(engine.reserveGranted(id, "sess_a", () => true)).toBe(true)
+      expect(await consume(base, id, { n: 1 })).toMatchObject({ status: 403 })
+      expect(await consume(base, id, { n: 1 }, mint().token)).toMatchObject({ status: 403, json: { error: "approval_reserved" } })
+      expect(engine.get(id)?.status).toBe("approved")
+      expect(await consume(base, id, { n: 1 }, mint({ reservedApprovalId: id }).token)).toMatchObject({ status: 200 })
+      expect(await consume(base, id, { n: 1 }, mint({ reservedApprovalId: id }).token)).toMatchObject({ status: 409 })
+    })
+  })
+})

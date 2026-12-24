@@ -275,3 +275,55 @@ describe("the request must come from the app, with a verified source", () => {
     expect(engine.get(plain.id)?.reservedFor).toBeUndefined()
   })
 })
+
+describe("a held approval is held on every route", () => {
+  async function held(): Promise<{ engine: ApprovalsEngine; gate: ReturnType<typeof createCallGate>; id: string; payload: unknown }> {
+    const { engine, gate } = boot()
+    const id = await openAbout(engine, gate)
+    await yes(engine, id)
+    expect((await callB(engine, gate, { approvalId: id })).held).toBe(id)
+    return { engine, gate, id, payload: engine.getPayload(id) }
+  }
+
+  it("the model's approval_consume path (engine.consume, no binding) is refused and the approval stays", async () => {
+    const { engine, id, payload } = await held()
+    expect(() => engine.consume(id, { sessionId: "sess_a" }, payload)).toThrowError(expect.objectContaining({ code: "approval_reserved" }))
+    expect(engine.get(id)).toMatchObject({ status: "approved" })
+  })
+
+  it("the call gate's own consumption (no binding) is refused too", async () => {
+    const { engine, id, payload } = await held()
+    expect(() => engine.consume(id, { sessionId: "sess_a" }, payload, { target: B, subjects: [] })).toThrowError(expect.objectContaining({ code: "approval_reserved" }))
+  })
+
+  it("another call token is refused, the right one passes once", async () => {
+    const { engine, id, payload } = await held()
+    const other = mintCallToken({ appId: APP, toolId: "send", sessionId: "sess_a", sessionProved: true, reservedApprovalId: "apr_other" }).token
+    expect(await consumeWithCallToken(other, id, payload, engine)).toMatchObject({ status: 403, body: { error: "approval_reserved" } })
+    const mine = mintCallToken({ appId: APP, toolId: "send", sessionId: "sess_a", sessionProved: true, reservedApprovalId: id }).token
+    expect((await consumeWithCallToken(mine, id, payload, engine)).status).toBe(200)
+    expect((await consumeWithCallToken(mine, id, payload, engine)).status).toBe(409)
+  })
+
+  it("an identical request opened while it is held opens a new card; it does not hand back the held one", async () => {
+    const { engine, gate, id } = await held()
+    const { token } = mintCallToken({ appId: APP, toolId: "send_request", sessionId: "sess_a", sessionProved: true, gateCall: { site: "app", target: A, payload: {}, sessionId: "sess_a", declaredDefault: "always", mutates: true } })
+    const again = await openWithCallToken(token, { kind: "send-draft", title: `Send ${n}`, payload: { draft: n }, target: B }, engine, gate)
+    expect(again.status).toBe(201)
+    const second = (again.body as { id: string }).id
+    expect(second).not.toBe(id)
+    expect(engine.get(second)?.status).toBe("pending")
+    expect(engine.get(id)?.reservedFor).toBeDefined()
+  })
+
+  it("a held approval is found by neither lookup", async () => {
+    const { engine, id } = await held()
+    const record = engine.get(id)!
+    const { findApprovalForCall, findReusable } = await import("../../request-intake/lookup.js")
+    const demandeur = { sessionId: "sess_a" } as never
+    expect(findApprovalForCall([record], { demandeur, target: B, payloadHash: record.payloadHash, subjects: [] })).toBeUndefined()
+    expect(findReusable([record], { demandeur, target: B, payloadHash: record.payloadHash, subjects: [], class: "ordinary" })).toBeUndefined()
+    const { reservedFor: _released, ...free } = record
+    expect(findReusable([free], { demandeur, target: B, payloadHash: record.payloadHash, subjects: [], class: "ordinary" })).toBeDefined()
+  })
+})

@@ -56,7 +56,7 @@ export function findReusable(records: Iterable<ApprovalRecord>, q: ReuseQuery): 
   let best: ApprovalRecord | undefined
   for (const r of records) {
     if (r.status !== "pending" && r.status !== "approved") continue
-    if (!statuses.includes(r.status) || r.consumedAt !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
+    if (!statuses.includes(r.status) || r.consumedAt !== undefined || r.reservedFor !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
     if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
     if (requestClassOf(r) !== q.class || r.reopens !== q.reopens) continue
     if (!subjectsCovered(r.subjects, q.subjects)) continue
@@ -127,7 +127,7 @@ export function findApprovalForCall(
   if (!canBeRecognised(q.demandeur)) return undefined
   let best: ApprovalRecord | undefined
   for (const r of records) {
-    if (r.status !== "approved" || r.consumedAt !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
+    if (r.status !== "approved" || r.consumedAt !== undefined || r.reservedFor !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
     if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
     if (!subjectsCovered(r.subjects, q.subjects)) continue
     if (!isSameDemandeur(demandeurOfRecord(r), q.demandeur)) continue
