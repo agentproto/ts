@@ -33,9 +33,9 @@ export type CrossAppDecision =
 
 const refuse = (code: CrossAppRefusalCode, message: string): CrossAppDecision => ({ ok: false, code, message })
 
-/** The `ui.crossApp` entry of `origin` naming `targetId`, matching renamed app ids. */
-function declaredEntry(origin: InstalledApp, targetId: string) {
-  return origin.ui?.crossApp?.find(entry => isSameApp(entry.app, targetId))
+/** Every tool `origin` declares for `targetId`; entries naming the same app under its old and new id are merged. */
+function declaredTools(origin: InstalledApp, targetId: string): readonly string[] {
+  return (origin.ui?.crossApp ?? []).filter(entry => isSameApp(entry.app, targetId)).flatMap(entry => entry.tools)
 }
 
 export function decideCrossAppCall(
@@ -52,8 +52,7 @@ export function decideCrossAppCall(
   if (isSameApp(originId, targetId)) {
     return refuse("same_app", `"${targetId}" is the calling app itself; use callTool for its own tools.`)
   }
-  const declared = declaredEntry(origin, targetId)
-  if (!declared || !declared.tools.includes(tool)) {
+  if (!declaredTools(origin, targetId).includes(tool)) {
     return refuse("not_declared", `app "${originId}" does not declare tool "${tool}" of app "${targetId}" in ui.crossApp.`)
   }
   const target = registry.getApp(targetId)

@@ -290,6 +290,14 @@ describe("callAppTool (cross-app)", () => {
     expect(callTool).not.toHaveBeenCalled()
   })
 
+  it("a plain Error from the bridge (an HTTP refusal) is wrapped in McpToolError with its message", async () => {
+    stubHost({ callAppTool: () => Promise.reject(new Error("cross-app call refused: not declared")) })
+    const conn = await connectMcpApp()
+    const err = await conn.callAppTool("@acme/ledger", "list").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(McpToolError)
+    expect((err as McpToolError).detail).toBe("cross-app call refused: not declared")
+  })
+
   it("a refusal envelope from the daemon rejects with McpToolError", async () => {
     stubHost({ callAppTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] }) })
     const conn = await connectMcpApp()

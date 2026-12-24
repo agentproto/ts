@@ -324,7 +324,14 @@ function createHostConnection(bridge: McpAppBridge, maxMessageLength: number): M
     },
     async callAppTool<TResult>(appId: string, name: string, args?: Record<string, unknown>): Promise<TResult> {
       if (!bridge.callAppTool) throw new McpToolError(name, "host", "this host has no cross-app call")
-      const raw = await bridge.callAppTool(appId, name, args ?? {})
+      let raw: unknown
+      try {
+        raw = await bridge.callAppTool(appId, name, args ?? {})
+      } catch (err) {
+        // The bridge rejects with a plain Error on a refusal (HTTP 403 cross_app_refused).
+        if (err instanceof McpToolError) throw err
+        throw new McpToolError(name, "host", err instanceof Error ? err.message : String(err))
+      }
       return unwrapEnvelope<TResult>(raw, name, "host")
     },
     async updateModelContext(ctx: Record<string, unknown>): Promise<void> {

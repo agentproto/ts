@@ -31,6 +31,16 @@ describe("installedUiRecord", () => {
   })
 })
 
+describe("decideCrossAppCall with a renamed app declared under both ids", () => {
+  it("merges the tool lists of entries naming the same app", () => {
+    const registry = createAppRegistry()
+    const entry = (appId: string, extra: object) => ({ appId, dir: "/x", agents: [], workflows: [], unvalidatedAgentTools: [], ...extra })
+    registry.upsertApp(entry("@test/back-ledger", { exposes: { prefix: "ledger", agents: [], workflows: [], tools: [{ id: "ledger_read", mcpName: "r", access: "read", description: "Reads." }] } }) as never)
+    registry.upsertApp(entry("@test/front-desk", { ui: { path: "/x/ui.html", crossApp: [{ app: "@test/back-ledger", tools: ["other"] }, { app: "@test/back-ledger", tools: ["ledger_read"] }] } }) as never)
+    expect(decideCrossAppCall(registry, "@test/front-desk", "@test/back-ledger", "ledger_read")).toEqual({ ok: true, access: "read" })
+  })
+})
+
 describe("ui.crossApp through install and resync", () => {
   let dir: string
   let appRegistry: AppRegistry
