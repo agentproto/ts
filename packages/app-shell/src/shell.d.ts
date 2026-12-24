@@ -65,7 +65,7 @@ export interface TabbarItem {
   action?: string
   /** A number, or a key into the `counts` object. A zero or missing value shows no badge. */
   count?: number | string
-  /** `aria-label` of the count badge, for example "2 requests". */
+  /** Accessible text of the count badge, read instead of the bare number, for example "2 requests". */
   countLabel?: string
 }
 

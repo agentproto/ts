@@ -80,7 +80,7 @@ class="as-tabbar">`. The bar is hidden by CSS except on a phone (width up to
 An item without a `route` is a button carrying `data-action`, for something like
 a "more" sheet. `icon` is raw decorative HTML (inline SVG); `count` is a number
 or a key into `counts`, rendered as a `.as-pip` badge when non-zero, and
-`countLabel` gives that badge its accessible name.
+`countLabel` is the visually hidden text read instead of the bare number.
 
 ```js
 import { renderTabbar } from "@agentproto/app-shell"

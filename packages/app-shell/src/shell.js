@@ -89,7 +89,9 @@ export function renderTabbar(activeRoute, counts, { items = [], label = "Main na
       const value = typeof item.count === "number" ? item.count : counts?.[item.count]
       const pip =
         item.count !== undefined && value !== undefined && value !== null && value !== 0 && value !== ""
-          ? `<span class="as-pip"${item.countLabel ? ` aria-label="${escapeHtml(item.countLabel)}"` : ""}>${escapeHtml(value)}</span>`
+          ? item.countLabel
+            ? `<span class="as-pip"><span aria-hidden="true">${escapeHtml(value)}</span><span class="sr-only">${escapeHtml(item.countLabel)}</span></span>`
+            : `<span class="as-pip">${escapeHtml(value)}</span>`
           : ""
       const inner = `${icon}<span>${escapeHtml(item.label)}</span>${pip}`
       if (!item.route) {

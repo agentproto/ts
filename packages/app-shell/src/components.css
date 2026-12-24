@@ -241,6 +241,7 @@ button.as-health:hover,a.as-health:hover{background:var(--color-background);text
 .as-tabbar{display:none}
 @media(min-width:640px) and (max-width:960px){
 .as-workbench{display:block}
+.as-detail{display:none}
 .as-app[data-view="detail"] .as-detail{display:block;position:fixed;z-index:8;right:0;top:var(--as-top);bottom:0;width:min(421px,52vw);border-radius:0;overflow-y:auto}
 .as-app[data-view="detail"] .as-overlay{display:block;position:fixed;z-index:7;top:var(--as-top);bottom:0;left:0;right:0;background:var(--color-overlay)}}
 @media(min-width:961px){

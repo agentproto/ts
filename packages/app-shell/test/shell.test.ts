@@ -120,8 +120,12 @@ describe("renderTabbar", () => {
 
   it("shows a count badge with its accessible label, and hides empty counts", () => {
     expect(renderTabbar("sent", { pending: 2 }, { items })).toContain(
-      '<span class="as-pip" aria-label="2 pending">2</span>'
+      '<span class="as-pip"><span aria-hidden="true">2</span><span class="sr-only">2 pending</span></span>'
     )
+    expect(renderTabbar("a", {}, { items: [{ route: "a", label: "A", count: 4 }] })).toContain(
+      '<span class="as-pip">4</span>'
+    )
+    expect(renderTabbar("a", {}, { items: [{ route: "a", label: "A", count: 0 }] })).not.toContain("as-pip")
     expect(renderTabbar("sent", { pending: 0 }, { items })).not.toContain("as-pip")
     expect(renderTabbar("sent", {}, { items })).not.toContain("as-pip")
   })
