@@ -159,3 +159,12 @@ describe("what outlives a request leaves its context, and the runs of an isolate
     expect(hideIsolatedRuns(runs).map(r => r.runId)).toEqual(["b", "c"])
   })
 })
+
+describe("the event log of a run follows the run", () => {
+  it("run_events is refused for a page, with the run of an isolated app, and open for a run of no app", () => {
+    isolate()
+    expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("run_events", { runId: "run-1" }))?.code).toBe("app_isolated")
+    expect(asRequest(undefined, proofs.operator, () => appDoorRefusal("run_events", { runId: "run-1" }))).toBeUndefined()
+    expect(asRequest("http://evil.example", undefined, () => appDoorRefusal("run_events", { runId: "other" }))).toBeUndefined()
+  })
+})

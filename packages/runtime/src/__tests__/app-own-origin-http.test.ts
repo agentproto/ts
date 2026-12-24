@@ -637,3 +637,30 @@ describe("POST /approvals that names an app is judged like approval_request", ()
     } finally { approvals!.dispose(); approvals = undefined }
   })
 })
+
+describe("the reads of /approvals follow the app a request names", () => {
+  it("the list, one request, its wait and its files leave out an isolated app's requests for a page, and keep them for a proven operator", async () => {
+    approvals = createApprovalsEngine({ homeDir: join(dir, "home"), sessionEvents: createSessionEventBus() })
+    try {
+      const mine = approvals.request({ kind: "k", title: "t", payload: { n: 1 }, appId: RULES } as never)
+      const other = approvals.request({ kind: "k", title: "t", payload: { n: 2 }, appId: OTHER } as never)
+      await withServer(isolated, async rig => {
+        const page = { origin: `http://127.0.0.1:${rig.port}` }
+        const list = await rig.call("/approvals", { headers: page })
+        expect(list.status, list.body).toBe(200)
+        const ids = (JSON.parse(list.body).approvals as Array<{ id: string }>).map(r => r.id)
+        expect(ids).toEqual([other.id])
+        for (const path of [`/approvals/${mine.id}`, `/approvals/${mine.id}/wait?timeoutMs=1`, `/approvals/${mine.id}/attachments`]) {
+          const a = await rig.call(path, { headers: page })
+          expect(a.status, path).toBe(403)
+          expect(a.body, path).toMatch(/app_isolated/)
+        }
+        expect((await rig.call(`/approvals/${other.id}`, { headers: page })).status).toBe(200)
+        const url = `http://127.0.0.1:${rig.port}/approvals`
+        const proof = operatorCredentialHeaders({ url, method: "GET", env: {} })
+        const op = await rig.call("/approvals", { headers: proof })
+        expect((JSON.parse(op.body).approvals as Array<{ id: string }>).map(r => r.id).sort()).toEqual([mine.id, other.id].sort())
+      })
+    } finally { approvals!.dispose(); approvals = undefined }
+  })
+})

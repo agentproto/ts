@@ -18,9 +18,9 @@ const freePort = (): Promise<number> =>
   })
 
 /** A property that names an app, one of its runs, or a list of apps. */
-const NAMES_AN_APP = /^(appId|callerAppId|appRunId|apps?)$/
+const NAMES_AN_APP = /^(appId|callerAppId|appRunId|runId|apps?)$/
 /** Names that belong to the app, workflow or schedule families, or that take an app along: classified whether or not this gateway registers them. */
-const FAMILIES = /^(app_|workflow_|cron_|routine_|approval_request$|device_offer$|mcp_app_|mcp_imported_|created_tool_call$|desktop_conversation_)/
+const FAMILIES = /^(app_|workflow_|run_|cron_|routine_|approval_request$|device_offer$|mcp_app_|mcp_imported_|created_tool_call$|desktop_conversation_)/
 
 describe("every tool that takes an app id is classified", () => {
   let gateway: GatewayHandle | undefined

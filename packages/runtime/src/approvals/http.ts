@@ -42,7 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
-import { appDoorRefusal } from "../apps/isolated/reach.js"
+import { appDoorRefusal, isolatedAppRefusal } from "../apps/isolated/reach.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
 import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
@@ -466,7 +466,20 @@ async function handleApprovalsRoutes(
     return true
   }
 
-  if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, engine, auth.inbox)
+  // A request that names an app served on its own origin is judged like the tools: reads of its records follow the same rule.
+  const reachable = (r: { appId?: string }): boolean => r.appId === undefined || isolatedAppRefusal(r.appId) === undefined
+  const readable: ApprovalsEngine = { ...engine, list: f => engine.list(f).filter(reachable) }
+  if (req.method === "GET") {
+    const m = /^\/approvals\/([^/]+)(?:\/|$)/.exec(path)
+    const record = m ? engine.get(decodeURIComponent(m[1]!)) : undefined
+    const refused = record !== undefined && !reachable(record) ? appDoorRefusal("approval_request", { appId: record.appId }) : undefined
+    if (refused) {
+      json(res, 403, { error: refused.code, message: refused.message })
+      return true
+    }
+  }
+
+  if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, readable, auth.inbox)
 
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
@@ -477,7 +490,7 @@ async function handleApprovalsRoutes(
       return true
     }
     const filter = parseApprovalFilter(qs)
-    const records = engine.list(Object.keys(filter).length > 0 ? filter : undefined)
+    const records = readable.list(Object.keys(filter).length > 0 ? filter : undefined)
     // Each record carries its derived view; a stored record is never rewritten.
     await sendJsonWithEtag(req, res, { approvals: records.map(r => ({ ...r, view: approvalViewOf(r) })) })
     return true

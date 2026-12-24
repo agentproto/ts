@@ -143,6 +143,8 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   app_updates: { apps: appId }, approval_request: { apps: appId },
   device_offer: { apps: a => (Array.isArray(a.apps) ? a.apps.flatMap(str) : []) },
   app_tunnel: { apps: fromDir, always: true },
+  run_events: { apps: fromWorkflowRun },
+  run_request_input: { public: "called from inside a session a workflow step spawned: it records a request for input on that session's own run, judged where the step started" },
   workflow_start: { apps: fromWorkflowStart }, workflow_run_file: { apps: fromWorkflowFile },
   workflow_status: { apps: fromWorkflowRun }, workflow_artifact_get: { apps: fromWorkflowRun }, workflow_publish: { apps: fromWorkflowRun },
   workflow_cancel: { apps: fromWorkflowRun }, workflow_retry: { apps: fromWorkflowRun }, workflow_escalation_resolve: { apps: fromWorkflowRun },
