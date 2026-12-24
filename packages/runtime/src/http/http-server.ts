@@ -215,7 +215,7 @@ import {
   type ActivityListFilter,
 } from "../orchestration/activity-projection.js"
 
-import { handleApprovals } from "../approvals/http.js"
+import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -5079,7 +5079,7 @@ export async function startHttpServer(
         // `link-auth`, the page the link opened may call it same-origin.
         if (
           opts.approvals &&
-          (path === "/approvals" || path.startsWith("/approvals/"))
+          (path === "/approvals" || path.startsWith("/approvals/") || path === APP_CALL_PROOF_PATH)
         ) {
           const approvalLink = appLinkApprovalRequest(req, path, req.method ?? "GET", opts.appLinkKeyPath)
           const isDecisionRoute =

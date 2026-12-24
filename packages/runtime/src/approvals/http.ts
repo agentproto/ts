@@ -42,6 +42,7 @@
  * changes `requestedBy`, so consume and cancel stay the operator's.
  */
 
+import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { createReadStream } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -471,6 +472,12 @@ export async function handleApprovals(
 ): Promise<boolean> {
   const requester: ApprovalRequester = { operator: true }
 
+  // An app tool the daemon launched asks for the proof of a written allow rule, with its call token.
+  if (path === APP_CALL_PROOF_PATH && !auth.link) {
+    await handleAppCallProof(req, res)
+    return true
+  }
+
   // The `approvals.routing` operator routes come first, before link mode:
   // no approval link can ever read or write the routing table, and the
   // write route carries its own bearer-token gate (routing-http.ts).
@@ -749,3 +756,5 @@ export async function handleApprovals(
   }
   return false
 }
+
+export { APP_CALL_PROOF_PATH }

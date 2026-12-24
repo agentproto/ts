@@ -81,6 +81,42 @@ bundled TOOL.md CLI driver receives `AGENTPROTO_CALLER_SESSION_ID` when it
 lists that name in `sandbox.env.pass`
 (`docs/design/app-bundled-tool-data-dir.md`).
 
+### The call token and the proof of a written rule
+
+A bundled CLI driver that lists `AGENTPROTO_APP_CALL_TOKEN` in
+`sandbox.env.pass` receives a secret the daemon minted for that one call
+(`apct_` and 43 base64url characters). Nothing is minted for a driver that does
+not list it, and nothing else about the call changes. The token is bound to the
+app, the tool and the calling session, is kept in the daemon's memory only, and
+dies when the call ends (success, error, cancellation), when its session
+retires, at the tool's own timeout (never later than 30 minutes) and when the
+daemon restarts. It is scrubbed from the output and the error text the tool
+returns. A token that is unknown, ended, expired or another app's is refused,
+never read as "no token".
+
+`POST /apps/call-proof` with the token in the `x-agentproto-app-call` header
+(local requests only) asks whether a rule that was **written** allows this call.
+The rules are read again at that moment, with the call exactly as it was judged
+at launch. The answer is given once per call:
+
+- `200 { proof: "rule", decidedBy: "rule", rules, session }`: a written `allow`
+  covers this agent calling this tool with these arguments. It is the answer of
+  a rule, never of a person, and it does not say the content the app is about
+  to act on is good: the app still judges that. `session` names the session
+  only when the daemon proved it at launch (a session credential); a session
+  that was only declared is not named and `session.proved` is `false`.
+- `403 no_rule_proof`: no written rule allows it. A tool whose own default is
+  `auto` and that no rule names gets no proof, and neither does a rule that was
+  removed, changed or turned into `ask` or `deny` since the launch, or a content
+  a person already refused.
+- `403 app_call_proof_used`, `app_call_mismatch`, `app_call_unknown`,
+  `app_call_expired`, `app_call_malformed`, `app_call_token_required`,
+  `app_call_not_local`.
+
+An app that gets no proof must not act as if it were authorised. Limit: the
+token reaches the driver through its environment, which a process of the same
+user can read while the call runs.
+
 ## Target and principal
 
 A newer producer writes an optional `target` next to `kind`, a canonical

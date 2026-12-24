@@ -1,0 +1,133 @@
+/**
+ * The call token: a short-lived secret the daemon hands to an app tool it
+ * launched itself, bound to (app, tool, session, call). It proves to the daemon
+ * that a request comes from that very call, not from anyone who merely names an
+ * app or a session.
+ *
+ * Memory only, never a file: a daemon restart empties the table, so every token
+ * of the previous run is unknown afterwards. Only a hash is kept as the key.
+ * The token ends with the call (the caller drops it in a `finally`), when its
+ * session retires, and at the latest after the tool's own timeout.
+ */
+
+import { createHash, randomBytes } from "node:crypto"
+
+import type { GateCall } from "../call-gate/types.js"
+
+/** The environment variable a driver lists in `sandbox.env.pass` to receive the token. */
+export const APP_CALL_TOKEN_ENV = "AGENTPROTO_APP_CALL_TOKEN"
+
+/** The header an app sends the token in. */
+export const APP_CALL_TOKEN_HEADER = "x-agentproto-app-call"
+
+/** The longest a token lives, whatever the tool's own timeout says. */
+export const APP_CALL_TOKEN_MAX_MS = 30 * 60_000
+
+const PREFIX = "apct_"
+/** 32 random bytes, base64url, no padding. */
+const TOKEN_BODY_LENGTH = 43
+const TOKEN_RE = new RegExp(`^${PREFIX}[A-Za-z0-9_-]{${TOKEN_BODY_LENGTH}}$`)
+/** The same shape inside any text, for the output scrubber. */
+export const APP_CALL_TOKEN_IN_TEXT = new RegExp(`${PREFIX}[A-Za-z0-9_-]{${TOKEN_BODY_LENGTH}}`, "g")
+
+/** What a live token stands for. Never holds the token itself. */
+export interface AppCallGrant {
+  appId: string
+  toolId: string
+  /** The session the call was made for, as the gate judged it. Absent: nobody the daemon can name. */
+  sessionId?: string
+  /** The daemon proved the session at launch (a session credential). A session that was only declared is `false`. */
+  sessionProved: boolean
+  /** The call exactly as the gate judged it at launch, so a later check judges the same call. */
+  gateCall?: GateCall
+  expiresAt: number
+}
+
+export type CallTokenCheck =
+  | { ok: true; grant: AppCallGrant }
+  | { ok: false; code: "app_call_malformed" | "app_call_unknown" | "app_call_expired"; message: string }
+
+interface Entry extends AppCallGrant {
+  /** The proof under a written `allow` rule is single use. */
+  proof: "none" | "pending" | "served"
+}
+
+const live = new Map<string, Entry>()
+
+function hashOf(raw: string): string {
+  return createHash("sha256").update(raw).digest("hex")
+}
+
+function purgeExpired(now: number): void {
+  for (const [h, e] of live) if (e.expiresAt <= now) live.delete(h)
+}
+
+/** Mints a token for one call. `end()` kills it (idempotent). */
+export function mintCallToken(input: {
+  appId: string
+  toolId: string
+  sessionId?: string
+  sessionProved: boolean
+  gateCall?: GateCall
+  /** The tool's own timeout; the token never outlives {@link APP_CALL_TOKEN_MAX_MS}. */
+  timeoutMs?: number
+  now?: number
+}): { token: string; end: () => void } {
+  const now = input.now ?? Date.now()
+  purgeExpired(now)
+  const token = `${PREFIX}${randomBytes(32).toString("base64url")}`
+  const hash = hashOf(token)
+  const ttl = Math.min(input.timeoutMs !== undefined && input.timeoutMs > 0 ? input.timeoutMs : APP_CALL_TOKEN_MAX_MS, APP_CALL_TOKEN_MAX_MS)
+  live.set(hash, {
+    appId: input.appId, toolId: input.toolId, sessionProved: input.sessionProved, expiresAt: now + ttl, proof: "none",
+    ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+    ...(input.gateCall !== undefined ? { gateCall: input.gateCall } : {}),
+  })
+  return { token, end: () => void live.delete(hash) }
+}
+
+/** Reads a token. A token that is unknown, ended or expired is refused, never read as "no token". Never throws. */
+export function verifyCallToken(raw: string | undefined, now: number = Date.now()): CallTokenCheck {
+  if (typeof raw !== "string" || !TOKEN_RE.test(raw)) {
+    return { ok: false, code: "app_call_malformed", message: "the app call token is not well formed" }
+  }
+  const hash = hashOf(raw)
+  const found = live.get(hash)
+  if (found === undefined) {
+    return { ok: false, code: "app_call_unknown", message: "the app call token is unknown or its call has ended" }
+  }
+  if (found.expiresAt <= now) {
+    live.delete(hash)
+    return { ok: false, code: "app_call_expired", message: "the app call token has expired" }
+  }
+  const { proof: _proof, ...grant } = found
+  return { ok: true, grant }
+}
+
+/** Reserves the single proof of a token. `false`: it is being served or was served already. */
+export function reserveCallProof(raw: string): boolean {
+  const found = live.get(hashOf(raw))
+  if (found === undefined || found.proof !== "none") return false
+  found.proof = "pending"
+  return true
+}
+
+/** Settles the reservation: `served` burns the proof, otherwise the token may ask again. */
+export function settleCallProof(raw: string, served: boolean): void {
+  const found = live.get(hashOf(raw))
+  if (found !== undefined) found.proof = served ? "served" : "none"
+}
+
+/** Kills every token of a session (it retired). Returns how many died. */
+export function revokeCallTokensOf(sessionId: string): number {
+  let n = 0
+  for (const [h, e] of live) {
+    if (e.sessionId === sessionId) { live.delete(h); n++ }
+  }
+  return n
+}
+
+/** Test seam: forget every token, as a daemon restart does. */
+export function clearCallTokens(): void {
+  live.clear()
+}
