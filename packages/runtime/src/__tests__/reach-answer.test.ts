@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { parkHeld } from "./helpers/held-permission.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { approvalDedupeKey, applyReachAnswer, permissionDedupeKey, type ReachAnswerJudges } from "../reach/index.js"
@@ -172,22 +173,19 @@ describe("applyReachAnswer: permissions", () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  /** Park a real held permission, the way the daemon's own call gate parks
-   *  one (`requestToolPermission`): it lands in the same inbox an adapter's
-   *  ask reads, offering only allow_once / reject_once. */
-  function parkSendMessage() {
-    const outcome = registry.requestToolPermission({
+  /** Park a real held permission, the way a held session parks one (an `agent-prompt`):
+   *  it lands in the inbox an adapter's ask reads, offering only allow_once / reject_once. */
+  async function parkSendMessage() {
+    const { pending, outcome } = await parkHeld(registry, { cwd: tmp,
       toolName: "send_message",
       text: 'Allow "send_message" on agentpush?',
       rawInput: { alias: "agentpush", toolName: "send_message", args: { to: "marie", text: "Bonjour" } },
     })
-    const [pending] = registry.listPendingPermissions()
-    if (!pending) throw new Error("permission never parked")
     return { pending, outcome }
   }
 
   it("an allow answer resolves the parked permission through the permission judge", async () => {
-    const { pending, outcome } = parkSendMessage()
+    const { pending, outcome } = await parkSendMessage()
     const result = await applyReachAnswer(
       judgesOf(registry),
       { channel: "telegram" },
@@ -199,7 +197,7 @@ describe("applyReachAnswer: permissions", () => {
   })
 
   it("an answer from a surface the host did not declare for permissions decides nothing", async () => {
-    const { pending, outcome } = parkSendMessage()
+    const { pending, outcome } = await parkSendMessage()
     const result = await applyReachAnswer(
       judgesOf(registry),
       { channel: "signal" },
@@ -212,7 +210,7 @@ describe("applyReachAnswer: permissions", () => {
   })
 
   it("a reject answer denies it through the same path", async () => {
-    const { pending, outcome } = parkSendMessage()
+    const { pending, outcome } = await parkSendMessage()
     const result = await applyReachAnswer(
       judgesOf(registry),
       { channel: "telegram" },
@@ -223,7 +221,7 @@ describe("applyReachAnswer: permissions", () => {
   })
 
   it("an option the ask never offered leaves the permission parked, fail closed", async () => {
-    const { pending, outcome } = parkSendMessage()
+    const { pending, outcome } = await parkSendMessage()
     const result = await applyReachAnswer(
       judgesOf(registry),
       { channel: "telegram" },

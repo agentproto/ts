@@ -354,8 +354,6 @@ import type {
   SessionProvisioning,
   SandboxReattachRecord,
   PendingPermission,
-  ToolPermissionRequest,
-  ToolPermissionOutcome,
   PermissionRespondInput,
   PermissionRespondResult,
   AgentRoleRefreshOutcome,
@@ -396,8 +394,6 @@ export type {
   SessionProvisioning,
   SandboxReattachRecord,
   PendingPermission,
-  ToolPermissionRequest,
-  ToolPermissionOutcome,
   PermissionRespondInput,
   PermissionRespondResult,
   AgentRoleRefreshOutcome,
@@ -1792,13 +1788,6 @@ export function createSessionsRegistry(opts?: {
   // Insertion order is preserved so `listPendingPermissions` reads oldest→
   // newest without a sort.
   const pendingPermissions = new Map<string, PendingPermission>()
-  /** Daemon-originated permissions (`requestToolPermission`): the settle
-   *  callback that resumes the awaiting daemon-side caller. Keyed like
-   *  `pendingPermissions`; an id present here has no driver RPC. */
-  const daemonGatePermissions = new Map<
-    string,
-    { settle: (outcome: ToolPermissionOutcome) => void; timer: ReturnType<typeof setTimeout> }
-  >()
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   // Monotonically-growing PTY-subscriber id. Detach is O(1) on
   // Map.delete(subId), so we never reuse — overflow at Number.MAX_-
@@ -2296,17 +2285,10 @@ export function createSessionsRegistry(opts?: {
     for (const [id, pending] of pendingPermissions) {
       if (pending.sessionId !== rt.desc.id) continue
       pendingPermissions.delete(id)
-      const gate = daemonGatePermissions.get(id)
-      if (gate) {
-        daemonGatePermissions.delete(id)
-        clearTimeout(gate.timer)
-        gate.settle({ decision: "cancelled", reason: "session-ended" })
-      } else {
-        try {
-          void rt.agentSession?.respondPermission?.(id, { cancelled: true })
-        } catch {
-          // driver already gone - the RPC is moot
-        }
+      try {
+        void rt.agentSession?.respondPermission?.(id, { cancelled: true })
+      } catch {
+        // driver already gone - the RPC is moot
       }
       if (sessionEvents) {
         sessionEvents.emit({
@@ -2344,7 +2326,7 @@ export function createSessionsRegistry(opts?: {
   ): Promise<PermissionRespondResult> => {
     const { id } = pending
     const fields = pending.question?.fields
-    if (!fields?.length || daemonGatePermissions.has(id)) {
+    if (!fields?.length) {
       return {
         ok: false,
         error: "unsupported",
@@ -2432,12 +2414,10 @@ export function createSessionsRegistry(opts?: {
       }
     }
     if (input.answers !== undefined) return resolvePendingQuestion(pending, input.answers)
-    const gate = daemonGatePermissions.get(id)
     // A bare submit (the `submit` option, or an approve that would pick it)
     // on a fields question carries no answers: forwarding it would accept an
     // empty form and the agent would read it as "did not answer".
     if (
-      !gate &&
       pending.question?.fields?.length &&
       (input.optionId === QUESTION_SUBMIT_OPTION_ID || (!input.optionId && input.decision === "approve"))
     ) {
@@ -2448,49 +2428,6 @@ export function createSessionsRegistry(opts?: {
           `permission "${id}" is a question with fields; submitting it needs \`answers\` keyed by field id ` +
           `(use decision "deny" or optionId "skip" to skip it)`,
       }
-    }
-    if (gate) {
-      const selected = selectPermissionOptionId(pending.options, input)
-      if (selected === null || "cancelled" in selected) {
-        return {
-          ok: false,
-          error: "no_matching_option",
-          message:
-            `permission "${id}" offers no matching option; pass an explicit optionId ` +
-            `(one of: ${pending.options.map(o => o.optionId).join(", ")})`,
-        }
-      }
-      daemonGatePermissions.delete(id)
-      clearTimeout(gate.timer)
-      pendingPermissions.delete(id)
-      const owner = sessions.get(pending.sessionId)
-      if (owner) refreshAwaitingPermission(owner)
-      const chosen = pending.options.find(o => o.optionId === selected.optionId)
-      const decision = chosen?.kind?.startsWith("allow") ? "approve" : "deny"
-      gate.settle({
-        decision,
-        optionId: selected.optionId,
-        ...(input.feedback ? { feedback: input.feedback } : {}),
-      })
-      sessionEvents?.emit({
-        type: "session:permission-resolved",
-        sessionId: pending.sessionId,
-        permissionId: id,
-        decision,
-        optionId: selected.optionId,
-        ...(owner?.desc.label ? { label: owner.desc.label } : {}),
-        ts: new Date().toISOString(),
-      })
-      if (owner) {
-        transcriptWriter.recordEvent(pending.sessionId, {
-          kind: "permission-resolved",
-          toolCallId: id,
-          decision,
-          optionId: selected.optionId,
-        })
-      }
-      schedulePersist()
-      return { ok: true, permission: pending, decision, optionId: selected.optionId }
     }
     const rt = sessions.get(pending.sessionId)
     if (!rt || !rt.agentSession) {
@@ -3668,7 +3605,7 @@ export function createSessionsRegistry(opts?: {
           rt.permissionHold ? "hold" : "allow",
         )
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
-        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness, toolName: evt.toolName, toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, held: rt.permissionHold === true, hookDeny: decision === "deny" ? rule?.id : undefined, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
+        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness, toolName: evt.toolName, toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: rt.permissionHold === true, hookDeny: decision === "deny" ? rule?.id : undefined, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
           // action:"gate" auto-resolves the held request itself, from a
           // shell command's exit code, instead of waiting on a human — but
@@ -11371,9 +11308,6 @@ export function createSessionsRegistry(opts?: {
     respondPermission(id, input) {
       return resolvePendingPermission(id, input)
     },
-    requestToolPermission(input) {
-      return requestToolPermissionImpl(input)
-    },
     forget(id) {
       const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return false
@@ -11585,7 +11519,6 @@ export function createSessionsRegistry(opts?: {
       }
     },
     shutdown() {
-      cancelDaemonGatePermissions("shutdown")
       shutdownImpl()
     },
   }
@@ -11604,70 +11537,6 @@ export function createSessionsRegistry(opts?: {
   if (opts?.terminalRowSweepMs !== 0) { compactionTimer = setInterval(() => { try { registry.compactTerminalRows() } catch { /* best-effort */ } }, opts?.terminalRowSweepMs ?? TERMINAL_ROW_SWEEP_MS); compactionTimer.unref?.() }
 
   return registry
-
-  function requestToolPermissionImpl(input: ToolPermissionRequest): Promise<ToolPermissionOutcome> {
-    const id = `gate_${randomUUID()}`
-    const owner = input.sessionId ? sessions.get(input.sessionId) : undefined
-    const sessionId = owner ? owner.desc.id : (input.sessionId ?? "daemon")
-    const pending: PendingPermission = {
-      id,
-      sessionId,
-      toolCallId: id,
-      toolName: input.toolName,
-      text: input.text,
-      options: [
-        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-        { optionId: "reject_once", name: "Reject", kind: "reject_once" },
-      ],
-      requestedAt: new Date().toISOString(),
-      ...(input.rawInput !== undefined ? { rawInput: input.rawInput } : {}),
-      origin: "daemon-gate",
-    }
-    return new Promise<ToolPermissionOutcome>(resolve => {
-      const timer = setTimeout(() => {
-        if (!daemonGatePermissions.delete(id)) return
-        pendingPermissions.delete(id)
-        if (owner) {
-          refreshAwaitingPermission(owner)
-          schedulePersist()
-        }
-        sessionEvents?.emit({
-          type: "session:permission-resolved",
-          sessionId,
-          permissionId: id,
-          decision: "cancelled",
-          ...(owner?.desc.label ? { label: owner.desc.label } : {}),
-          ts: new Date().toISOString(),
-        })
-        resolve({ decision: "cancelled", reason: "timeout" })
-      }, input.timeoutMs ?? 10 * 60_000)
-      timer.unref?.()
-      daemonGatePermissions.set(id, { settle: resolve, timer })
-      pendingPermissions.set(id, pending)
-      if (owner) {
-        owner.desc.awaitingPermission = true
-        schedulePersist()
-      }
-      sessionEvents?.emit({
-        type: "session:permission-request",
-        sessionId,
-        permissionId: id,
-        toolName: input.toolName,
-        text: input.text,
-        ...(owner?.desc.label ? { label: owner.desc.label } : {}),
-        ts: pending.requestedAt,
-      })
-    })
-  }
-
-  function cancelDaemonGatePermissions(reason: "shutdown"): void {
-    for (const [id, gate] of daemonGatePermissions) {
-      daemonGatePermissions.delete(id)
-      pendingPermissions.delete(id)
-      clearTimeout(gate.timer)
-      gate.settle({ decision: "cancelled", reason })
-    }
-  }
 
   /**
    * Detach a live provider-box session from this daemon: close its connection

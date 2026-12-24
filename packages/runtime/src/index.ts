@@ -1059,8 +1059,6 @@ export type {
   RegisterSessionInput,
   PendingPermission,
   PermissionRespondInput,
-  ToolPermissionRequest,
-  ToolPermissionOutcome,
   PermissionRespondResult,
 } from "./sessions/sessions.js"
 // Value export (a class, used with `instanceof` at the HTTP/MCP boundary and by

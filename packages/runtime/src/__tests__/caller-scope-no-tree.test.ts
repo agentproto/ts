@@ -216,7 +216,7 @@ describe("imported-call gate", () => {
     for (const callerSessionId of [undefined, SESSION_ID]) {
       const proxy = new McpProxyRegistry()
       proxy.setCallGuard(
-        createImportedCallGuard({ registry: { get: (id: string) => sessions.get(id), requestToolPermission: vi.fn() } as never, workspace: base, scopes } as never),
+        createImportedCallGuard({ registry: { get: (id: string) => sessions.get(id) } as never, workspace: base, scopes } as never),
       )
       const callTool = vi.fn(async (_req: unknown) => ({ content: [{ type: "text", text: "UPSTREAM" }] }))
       vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({ alias: "app", client: { callTool }, tools: [] })) as never)

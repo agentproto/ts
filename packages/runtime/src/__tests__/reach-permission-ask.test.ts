@@ -23,6 +23,7 @@ import {
   permissionDedupeKey,
   type ReachRouter,
 } from "../reach/index.js"
+import { parkHeld } from "./helpers/held-permission.js"
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
@@ -73,13 +74,13 @@ describe("permission ask over REACH", () => {
     },
   })
 
-  function park(toolName = "send_message") {
-    const outcome = registry.requestToolPermission({
+  async function park(toolName = "send_message") {
+    const { pending, outcome } = await parkHeld(registry, {
+      cwd: tmp,
       toolName,
       text: `Allow "${toolName}"?`,
       rawInput: { alias: "agentpush", toolName, args: { to: "marie", text: "Bonjour" } },
     })
-    const pending = registry.listPendingPermissions().find(p => p.toolName === toolName)!
     return { pending, outcome }
   }
 
@@ -125,8 +126,8 @@ describe("permission ask over REACH", () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  it("the host builds the ask: ref is the permission id, preview names tool, session and input", () => {
-    const { pending } = park()
+  it("the host builds the ask: ref is the permission id, preview names tool, session and input", async () => {
+    const { pending } = await park()
     const message = buildPermissionReachMessage(pending)!
     expect(message.intent).toBe("ask")
     expect(message.dedupeKey).toBe(permissionDedupeKey(pending.id))
@@ -137,13 +138,13 @@ describe("permission ask over REACH", () => {
     expect(text).toContain("Bonjour")
   })
 
-  it("a structured question is not an authorization and gets no ask", () => {
-    const { pending } = park()
+  it("a structured question is not an authorization and gets no ask", async () => {
+    const { pending } = await park()
     expect(buildPermissionReachMessage({ ...pending, question: { prompt: "Which?", choices: [{ optionId: "a", label: "A" }], allowFreeText: false } })).toBeUndefined()
   })
 
   it("a parked permission is shown on Telegram through the REACH route, and a tap allows it via the judge", async () => {
-    const { pending, outcome } = park()
+    const { pending, outcome } = await park()
     await until(() => tg.calls.some(c => c.method === "sendMessage"))
     const sent = tg.calls.find(c => c.method === "sendMessage")!
     expect(String(sent.body.text)).toContain("send_message")
@@ -157,7 +158,7 @@ describe("permission ask over REACH", () => {
 
   it("an adapter the host did not declare cannot decide: the tap is refused, the permission stays parked", async () => {
     declared = ["signal"]
-    const { pending, outcome } = park()
+    const { pending, outcome } = await park()
     await until(() => tg.calls.some(c => c.method === "sendMessage"))
     const sent = tg.calls.find(c => c.method === "sendMessage")!
     const callback = /perm:[0-9a-f]+:a/.exec(JSON.stringify(sent.body.reply_markup))![0]
@@ -169,7 +170,7 @@ describe("permission ask over REACH", () => {
   })
 
   it("a tap from a user who is not allowed decides nothing", async () => {
-    const { pending } = park()
+    const { pending } = await park()
     await until(() => tg.calls.some(c => c.method === "sendMessage"))
     const sent = tg.calls.find(c => c.method === "sendMessage")!
     const callback = /perm:[0-9a-f]+:a/.exec(JSON.stringify(sent.body.reply_markup))![0]
@@ -179,7 +180,7 @@ describe("permission ask over REACH", () => {
 
   it("a refused answer keeps the card: the permission is still pending, the human can retry", async () => {
     declared = ["signal"]
-    const { pending } = park()
+    const { pending } = await park()
     await until(() => tg.calls.some(c => c.method === "sendMessage"))
     const sent = tg.calls.find(c => c.method === "sendMessage")!
     const callback = /perm:[0-9a-f]+:a/.exec(JSON.stringify(sent.body.reply_markup))![0]
@@ -191,7 +192,7 @@ describe("permission ask over REACH", () => {
   })
 
   it("a tool outside the host's list is not announced", async () => {
-    park("other_tool")
+    await park("other_tool")
     await new Promise(r => setTimeout(r, 40))
     expect(tg.calls.filter(c => c.method === "sendMessage")).toHaveLength(0)
   })
@@ -215,7 +216,7 @@ describe("permission ask over REACH", () => {
       log: () => {},
       permissions: { listPendingPermissions: () => registry.listPendingPermissions(), tools: ["send_message"] },
     })
-    const { pending } = park()
+    const { pending } = await park()
     await r2.routePermission(pending.id)
     expect(seen[0]?.dedupeKey).toBe(permissionDedupeKey(pending.id))
     expect(tg.calls.some(c => c.method === "sendMessage")).toBe(true)

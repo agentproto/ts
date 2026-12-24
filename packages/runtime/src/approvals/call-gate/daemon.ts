@@ -15,6 +15,9 @@ import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { recoverRulesApply } from "../rules-change/apply.js"
 import { installCallGate } from "./installed.js"
 import { forgetRuledPermission } from "./ruled-permissions.js"
+import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-requests/requests.js"
+import { installHarnessRequests } from "../harness-requests/installed.js"
+import { watchResolutions } from "../harness-requests/wire.js"
 import { journalHasRuleChange } from "./journal.js"
 
 export interface DaemonCallGateOptions {
@@ -95,6 +98,13 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
 export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   const gate = createDaemonCallGate(opts)
   installCallGate(gate)
+  // A held `ask` opens its request when the engine can take it (a minimal engine, as in a test, keeps the wait it had).
+  const requests = opts.engine !== undefined && isRequestsEngine(opts.engine) ? createHarnessRequests({ engine: opts.engine, log: opts.log ?? (line => console.warn(line)) }) : undefined
+  installHarnessRequests(requests)
+  void requests?.sweepLeftovers().catch(err => (opts.log ?? console.warn)(`[harness-request] leftovers could not be closed: ${err instanceof Error ? err.message : String(err)}`))
   opts.events?.on("session:permission-resolved", ev => forgetRuledPermission(ev.permissionId))
+  if (opts.events && requests) watchResolutions(opts.events, requests)
   return gate
 }
+
+const isRequestsEngine = (e: object): e is HarnessRequestsEngine => ["get", "list", "cancel", "recordApplied", "request", "wait", "consume"].every(k => typeof (e as Record<string, unknown>)[k] === "function")

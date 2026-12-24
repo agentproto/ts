@@ -36,8 +36,6 @@ import type {
   SpawnPtyInput,
   SpawnSessionInput,
   StopOutcomeInput,
-  ToolPermissionOutcome,
-  ToolPermissionRequest,
   WakeWarning,
 } from "./types.js"
 import type { BracketedPasteMode } from "./terminal-output.js"
@@ -1363,13 +1361,6 @@ export interface SessionsRegistry {
     id: string,
     input: PermissionRespondInput,
   ): Promise<PermissionRespondResult>
-  /** Raise a daemon-originated permission (no agent driver behind it) in the
-   *  same inbox + bus events as an ACP `session/request_permission`, and
-   *  resolve once a human answers via `respondPermission`. Offers only
-   *  `allow_once` / `reject_once` - there is no standing grant. Fails closed
-   *  (`cancelled`) on timeout, on the owning session's death, and on daemon
-   *  shutdown. */
-  requestToolPermission(input: ToolPermissionRequest): Promise<ToolPermissionOutcome>
   /** Stop tracking a session. A still-live session is torn down through
    *  `kill` first (same teardown as `agent_kill`), so forgetting never
    *  orphans a running process tree. */
