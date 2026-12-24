@@ -364,7 +364,9 @@ describe("tab-tools profile", () => {
     const c = { t: 0, now: () => c.t, sleep: async (ms: number) => void (c.t += ms) }
     const { transport, server } = await setup({}, { pace: { minMs: 0, maxMs: 0, clock: c } })
     const page = await transport.open("https://a.test/")
-    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 1000 }))
+    // The deadline runs on the fake clock, but each poll is bounded by what is left of it in REAL time: a deadline of one second makes a slow poll end as a
+    // timeout of the poll, not as `empty`. A deadline far beyond any poll leaves only the fake clock to end the wait.
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 20_000 }))
     expect(e.cause).toBe("empty")
     await transport.close(page)
     expectClean(server)

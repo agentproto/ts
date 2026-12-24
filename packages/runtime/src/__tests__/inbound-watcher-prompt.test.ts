@@ -64,6 +64,8 @@ async function promptFor(
     pollIntervalMs: 100,
   })
   await vi.advanceTimersByTimeAsync(150)
+  // The agent is started by what the poll returns, a few promise turns after the timer: wait for that call, not for a fixed amount of fake time.
+  await vi.waitFor(() => expect(registry.spawnAgent).toHaveBeenCalled())
   watcher.stop(d.watcherId)
   const call = vi.mocked(registry.spawnAgent).mock.calls[0]![0]!
   return call.initialPrompt as string

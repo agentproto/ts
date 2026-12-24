@@ -187,8 +187,13 @@ describe("agentproto daemon start (idempotent) vs restart (force-cycle)", () => 
       finishBootstrap = resolve
     })
     const events: string[] = []
+    let bootedOut!: () => void
+    const bootoutSeen = new Promise<void>((resolve) => {
+      bootedOut = resolve
+    })
     const syncPath: PathSyncFn = async () => {
       events.push("bootout")
+      bootedOut()
       await bootstrapGate
       events.push("bootstrap")
       return true
@@ -212,7 +217,9 @@ describe("agentproto daemon start (idempotent) vs restart (force-cycle)", () => 
         events.push("resolved")
         return code
       })
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      // Wait for the event itself (the bootout), then give the restart a few turns of the loop to resolve too early, which it must not.
+      await bootoutSeen
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve))
       expect(events).toEqual(["bootout"])
       expect(resolved).toBe(false)
       finishBootstrap()
