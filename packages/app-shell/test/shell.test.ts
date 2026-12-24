@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { escapeHtml, navCount, renderShell, renderTopbar } from "../src/index.js"
+import { escapeHtml, navCount, renderShell, renderTabbar, renderTopbar } from "../src/index.js"
 
 const base = { brand: "Acme Desk", logo: "AD" }
 
@@ -89,6 +89,48 @@ describe("renderTopbar", () => {
     expect(html).toContain('aria-label="Thème visuel"')
     expect(html).toContain('<option value="acme-dark">Acme dark</option>')
     expect(html).not.toContain("paper-light")
+  })
+})
+
+describe("renderTabbar", () => {
+  const items = [
+    { route: "inbox", label: "Inbox", icon: "<svg></svg>", count: "pending", countLabel: "2 pending" },
+    { route: "sent", label: "Sent" },
+    { label: "More", action: "more" },
+  ]
+
+  it("renders a labelled navigation with one tab per item", () => {
+    const html = renderTabbar("inbox", { pending: 2 }, { items, label: "Primary" })
+    expect(html).toMatch(/^<nav class="as-tabbar" aria-label="Primary">/)
+    expect(html.match(/class="as-tab"/g)).toHaveLength(3)
+    expect(html).toContain("<svg></svg><span>Inbox</span>")
+  })
+
+  it("marks only the active route with aria-current", () => {
+    const html = renderTabbar("sent", {}, { items })
+    expect(html).toContain('<a class="as-tab" href="#/sent" aria-current="page">')
+    expect(html).toContain('<a class="as-tab" href="#/inbox">')
+    expect(html.match(/aria-current/g)).toHaveLength(1)
+  })
+
+  it("renders an item without a route as a button", () => {
+    const html = renderTabbar(undefined, {}, { items })
+    expect(html).toContain('<button type="button" class="as-tab" data-action="more"><span>More</span></button>')
+  })
+
+  it("shows a count badge with its accessible label, and hides empty counts", () => {
+    expect(renderTabbar("sent", { pending: 2 }, { items })).toContain(
+      '<span class="as-pip" aria-label="2 pending">2</span>'
+    )
+    expect(renderTabbar("sent", { pending: 0 }, { items })).not.toContain("as-pip")
+    expect(renderTabbar("sent", {}, { items })).not.toContain("as-pip")
+  })
+
+  it("defaults the navigation label and escapes labels", () => {
+    const html = renderTabbar("a", {}, { items: [{ route: "a", label: "<b>&" }] })
+    expect(html).toContain('aria-label="Main navigation"')
+    expect(html).toContain("<span>&lt;b&gt;&amp;</span>")
+    expect(renderTabbar("a", {})).toBe('<nav class="as-tabbar" aria-label="Main navigation"></nav>')
   })
 })
 

@@ -54,3 +54,29 @@ export function renderShell(
   options: ShellOptions
 ): string
 export function renderTopbar(options: TopbarOptions): string
+
+export interface TabbarItem {
+  /** Route name; the tab links to `#/<route>`. Omit for an action button. */
+  route?: string
+  label: string
+  /** Raw HTML of a decorative icon (for example an inline SVG), inserted as is. */
+  icon?: string
+  /** `data-action` value of the button rendered when `route` is omitted. */
+  action?: string
+  /** A number, or a key into the `counts` object. A zero or missing value shows no badge. */
+  count?: number | string
+  /** `aria-label` of the count badge, for example "2 requests". */
+  countLabel?: string
+}
+
+export interface TabbarOptions {
+  items?: TabbarItem[]
+  /** `aria-label` of the navigation. Default: "Main navigation". */
+  label?: string
+}
+
+export function renderTabbar(
+  activeRoute: string | undefined,
+  counts: Record<string, number | string | null | undefined> | undefined,
+  options?: TabbarOptions
+): string
