@@ -283,7 +283,7 @@ describe("the app tool-call route refuses what /mcp refuses for that session", (
         removeListener() {},
       } as unknown as ServerResponse
       const req = Object.assign(Readable.from([JSON.stringify({ tool: "agent_start" })]), { headers: {} }) as unknown as IncomingMessage
-      await handleAppUiToolCall(req, res, "crm", { getApp: () => undefined } as unknown as AppRegistry, {}, undefined, undefined, sessionToolLists)
+      await handleAppUiToolCall(req, res, "crm", { getApp: () => undefined } as unknown as AppRegistry, {}, undefined, undefined, undefined, sessionToolLists)
       return out
     }
     const refused = await call(effectiveToolLists({}, executor))
