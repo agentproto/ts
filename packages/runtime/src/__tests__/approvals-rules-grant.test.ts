@@ -116,7 +116,8 @@ describe("the route that gives a code", () => {
   })
 
   it("refuses the operator's proof when the request carries an Origin or an app call token, and any method but POST", async () => {
-    for (const headers of [{ origin: "http://127.0.0.1:1" }, { origin: "null" }, { origin: "" }, { [APP_CALL_TOKEN_HEADER]: "x" }]) {
+    const refusedHeaders: Array<Record<string, string>> = [{ origin: "http://127.0.0.1:1" }, { origin: "null" }, { origin: "" }, { [APP_CALL_TOKEN_HEADER]: "x" }]
+    for (const headers of refusedHeaders) {
       const a = await call({ kind: "operator" }, { headers })
       expect(a.status, JSON.stringify(headers)).toBe(403)
       expect(a.body).not.toMatch(/arc_/)

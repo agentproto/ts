@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { CONFIG_FILE_PATH } from "../config/config.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { labelOfApp } from "../apps/isolated/settings.js"
 import { APP_CALL_TOKEN_HEADER } from "../approvals/app-calls/tokens.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
@@ -67,7 +68,7 @@ interface Rig {
   mint(): Promise<string>
 }
 
-async function withServer(fn: (rig: Rig) => Promise<void>): Promise<void> {
+async function withServer(fn: (rig: Rig) => Promise<void>, over: { appLinkKeyPath?: string } = {}): Promise<void> {
   // The configuration the routes read is the temporary home's, never the machine's: the path is worked out at each call from the variable stubbed above.
   expect(CONFIG_FILE_PATH().startsWith(home)).toBe(true)
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
@@ -76,6 +77,7 @@ async function withServer(fn: (rig: Rig) => Promise<void>): Promise<void> {
   const http = await startHttpServer({
     port,
     auth: { mode: "bearer", token: BEARER },
+    ...(over.appLinkKeyPath ? { appLinkKeyPath: over.appLinkKeyPath } : {}),
     token: "test-daemon-token",
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations: conversations(),
@@ -147,7 +149,6 @@ describe("the code route, through the daemon", () => {
         ["an operator proof and a foreign Origin", { method: "POST", headers: { ...signed, origin: "http://evil.example" } }],
         ["an operator proof and an app call token", { method: "POST", headers: { ...signed, [APP_CALL_TOKEN_HEADER]: "x" } }],
         ["a claimed session", { method: "POST", headers: { ...bearer, "x-agentproto-session-id": "sess_x" } }],
-        ["a link-session token", { method: "POST", headers: { authorization: "Bearer not-a-real-link-token", "x-forwarded-for": "203.0.113.7" } }],
       ]
       for (const [name, init] of table) {
         const a = await rig.call(GRANT, init)
@@ -162,9 +163,33 @@ describe("the code route, through the daemon", () => {
     })
   })
 
+  it("refuses a real link-session token, even from the tunnel, and gives no code", async () => {
+    const keyPath = join(home, "app_link_hmac")
+    try {
+      await withServer(async rig => {
+        const link = mintAppLinkSessionToken({ appId: "@acme/browser", claims: { approvalId: "apr_missing", telegramUserId: "4242" }, ttlMs: 60_000, keyPath }).token
+        const attempts: Array<Record<string, string>> = [
+          { authorization: `Bearer ${link}`, "x-forwarded-for": "203.0.113.7" },
+          { authorization: `Bearer ${link}` },
+        ]
+        for (const headers of attempts) {
+          const a = await rig.call(GRANT, { method: "POST", headers })
+          expect(a.status, JSON.stringify(Object.keys(headers))).toBeGreaterThanOrEqual(401)
+          expect(a.status).toBeLessThan(500)
+          expect(a.body).not.toMatch(/arc_/)
+        }
+        // Nothing was given to the link: the operator's own request still gets its code.
+        expect((await rig.call(GRANT, { method: "POST", headers: { ...rig.proof(GRANT, "POST"), authorization: `Bearer ${BEARER}` } })).status).toBe(200)
+      }, { appLinkKeyPath: keyPath })
+    } finally {
+      resetAppLinkSigningKeyCacheForTests()
+    }
+  })
+
   it("is not served on the panel's own host, with a browser's headers or any proof", async () => {
     await withServer(async rig => {
-      for (const init of [{ method: "POST", panel: true }, { method: "POST", panel: true, headers: { origin: `http://${labelOfApp(PANEL)}.localhost:${rig.port}` } }, { method: "GET", panel: true }]) {
+      const inits: Array<{ method: string; panel: boolean; headers?: Record<string, string> }> = [{ method: "POST", panel: true }, { method: "POST", panel: true, headers: { origin: `http://${labelOfApp(PANEL)}.localhost:${rig.port}` } }, { method: "GET", panel: true }]
+      for (const init of inits) {
         const a = await rig.call(GRANT, init)
         expect(a.status, JSON.stringify(init)).toBe(403)
         expect(a.body).not.toMatch(/arc_/)
@@ -245,7 +270,7 @@ describe("the rules reads of the panel, with and without a grant", () => {
       const b = await rig.call(RULES, withToken(token).init)
       now.mockRestore()
       expect(b.status).toBe(403)
-      expect(errorOf(b)).toMatch(/grant_expired|grant_invalid/)
+      expect(errorOf(b)).toBe("grant_expired")
       for (const bad of [`arc_${"A".repeat(43)}`, "x", ""]) {
         const c = await rig.call(RULES, withCode(bad))
         expect(c.status, bad).toBe(403)
@@ -295,7 +320,8 @@ describe("the rules reads of the panel, with and without a grant", () => {
       const bearer = { authorization: `Bearer ${BEARER}` }
       for (const path of [RULES, PREVIEW]) {
         const bare = await rig.call(path, { headers: bearer })
-        for (const extra of [{ [RULES_GRANT_HEADER]: token }, { [RULES_GRANT_CODE_HEADER]: code }, { [RULES_GRANT_HEADER]: token, [RULES_GRANT_CODE_HEADER]: code }]) {
+        const extras: Array<Record<string, string>> = [{ [RULES_GRANT_HEADER]: token }, { [RULES_GRANT_CODE_HEADER]: code }, { [RULES_GRANT_HEADER]: token, [RULES_GRANT_CODE_HEADER]: code }]
+        for (const extra of extras) {
           const a = await rig.call(path, { headers: { ...bearer, ...extra } })
           expect(a.status, path).toBe(403)
           expect(a.body, path).toBe(bare.body)
@@ -305,7 +331,8 @@ describe("the rules reads of the panel, with and without a grant", () => {
       // The code was not spent by those: it still gives its token on the panel's host.
       expect((await rig.call(RULES, withCode(code))).status).toBe(200)
       // The operator's proof on the usual host keeps working, with or without a grant header, and gives no token.
-      for (const extra of [{}, { [RULES_GRANT_HEADER]: "art_x" }]) {
+      const operatorExtras: Array<Record<string, string>> = [{}, { [RULES_GRANT_HEADER]: "art_x" }]
+      for (const extra of operatorExtras) {
         const a = await rig.call(RULES, { headers: { ...rig.proof(RULES), ...bearer, ...extra } })
         expect(a.status, a.body).toBe(200)
         expect(a.headers[RULES_GRANT_HEADER]).toBeUndefined()

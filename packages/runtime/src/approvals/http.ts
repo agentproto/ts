@@ -1,6 +1,6 @@
 /**
  * HTTP twins over the approvals engine — for non-MCP clients (a product
- * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`,
+ * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`,
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
  * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured

@@ -57,7 +57,7 @@ describe("the approvals panel", () => {
     const host = `${labelOfApp(ID)}.localhost:${PORT}`
     const same = { "sec-fetch-site": "same-origin" }
     expect(ask(host, "/approvals/inbox?limit=5", same)).toEqual({ served: false })
-    // The edge lets the rules reads through for the handler to judge: without a grant it answers 403 itself (`rules-read-grant.test.ts`).
+    // The edge lets the rules reads through for the handler to judge: without a grant it answers 403 itself (`approvals-rules-grant-server.test.ts`).
     for (const p of ["/approvals/rules", "/approvals/rules/preview?agent=a&target=b"]) expect(ask(host, p, same), p).toEqual({ served: false })
     for (const p of ["/approvals", "/approvals/rules/", "/approvals/rules/preview/", "/approvals/rules/grant", "/approvals/rules/x", "/approvals/Rules", "/approvals/inbox/", "/sessions", "/mcp"]) {
       expect(ask(host, p, same), p).toMatchObject({ served: true, status: 403 })
