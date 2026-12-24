@@ -83,10 +83,12 @@ const types = (p: Poll): string[] => p.events.map(e => e.type)
 describe("session_events_poll while an app is served on its own origin", () => {
   it("with no app isolated, the page is the ring's, byte for byte, for any caller and any limit", async () => {
     restores.push(installRunApps(id => runOwner[id]))
-    const { client, ring } = await rig()
-    const cases: Array<{ since: number; limit?: number; types?: SessionEventType[] }> = [{ since: 0 }, { since: 0, limit: 3 }, { since: 4, limit: 200 }, { since: 0, types: ["session:turn-end"] }]
+    const { client, ring } = await rig([...events(), { type: "cron:fired", jobId: "job-1", ts: TS }])
+    const cases: Array<{ since: number; limit?: number; types?: SessionEventType[] }> = [{ since: 0 }, { since: 0, limit: 3 }, { since: 4, limit: 200 }, { since: 0, types: ["cron:fired"] }]
     for (const args of cases) {
       const want = ring.since(args.since, { ...(args.limit !== undefined ? { limit: args.limit } : {}), ...(args.types !== undefined ? { types: args.types } : {}) })
+      // A filtered page is not empty, so the comparison below compares something.
+      if (args.types !== undefined) expect(want.events.map(e => e.type)).toEqual(["cron:fired"])
       for (const [origin, proof] of [[undefined, operator], ["http://other.example", undefined], [undefined, undefined]] as const) {
         expect((await pollAs(client, origin, proof, args)).raw, JSON.stringify(args)).toBe(JSON.stringify({ events: want.events, nextCursor: want.nextCursor }))
       }
