@@ -17,7 +17,7 @@ function age(item: WaitingItem, now: number): string {
 
 function row(item: WaitingItem, now: number): string {
   const subject = escapeHtml(item.subject)
-  const title = item.id ? `<a href="#/thread/${encodeURIComponent(item.id)}" data-action="open-thread">${subject}</a>` : subject
+  const title = item.threadId ? `<a href="#/thread/${encodeURIComponent(item.threadId)}" data-action="open-thread">${subject}</a>` : subject
   return `<tr data-waiting="true"><td>${escapeHtml(item.from)}</td><td>${title}</td><td data-slot="reason">${escapeHtml(item.reason)}</td><td>${age(item, now)}</td><td data-slot="reply">${escapeHtml(t("inbox.reply.none"))}</td></tr>`
 }
 

@@ -152,6 +152,8 @@ export async function loadSettingsModel(): Promise<SettingsModel> {
 
 export interface WaitingItem {
   id: string | null
+  /** The conversation id; without it the row has no link to a thread. */
+  threadId: string | null
   from: string
   subject: string
   reason: string
@@ -179,6 +181,7 @@ export async function loadWaiting(): Promise<WaitingList | null> {
       return [
         {
           id: typeof w.id === "string" && w.id !== "" ? w.id : null,
+          threadId: typeof w.thread_id === "string" && w.thread_id !== "" ? w.thread_id : null,
           from: text(w.from),
           subject: text(w.subject),
           reason: text(w.reason),

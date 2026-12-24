@@ -65,7 +65,7 @@ entries:
   truncated, filed_mails[{ id, from, subject }] }`. A count that was not
   measured is `null`, never 0. When `reached_mailbox` is false every count is
   `null`: the pass measured nothing.
-- `waiting[]`: `{ id, from, subject, reason, received_at? }`. `errors[]`:
+- `waiting[]`: `{ id, from, subject, reason, received_at?, thread_id? }`. `errors[]`:
   `{ message, family, retried }`. `run_ref` is an optional execution or
   session id, used to link to it.
 - Totals (day, week, month) are summed from the index: filed, marked read,

@@ -207,6 +207,7 @@ export function normalizeReport(report) {
       fail(`waiting[${i}] needs from, subject and reason`)
     }
     if (!isAbsent(w.received_at) && !isIso(w.received_at)) fail(`waiting[${i}].received_at must be an ISO date`)
+    if (!isAbsent(w.thread_id) && !isText(w.thread_id)) fail(`waiting[${i}].thread_id must be a non-empty string`)
   })
   const errors = report.errors ?? []
   if (!Array.isArray(errors)) fail("errors must be a list")
@@ -238,7 +239,7 @@ export function normalizeReport(report) {
       truncated: reached ? f.truncated ?? null : null,
       filed_mails: reached ? (f.filed_mails ?? []).map((m) => ({ id: m.id, from: m.from, subject: m.subject })) : [],
     })),
-    waiting: (reached ? waiting : []).map((w) => ({ id: isText(w.id) ? w.id : null, from: w.from, subject: w.subject, reason: w.reason.trim(), ...(isIso(w.received_at) ? { received_at: w.received_at } : {}) })),
+    waiting: (reached ? waiting : []).map((w) => ({ id: isText(w.id) ? w.id : null, from: w.from, subject: w.subject, reason: w.reason.trim(), ...(isIso(w.received_at) ? { received_at: w.received_at } : {}), ...(isText(w.thread_id) ? { thread_id: w.thread_id.trim() } : {}) })),
     errors: errors.map((e) => ({
       message: e.message.trim(),
       family: isText(e.family) ? e.family.trim() : null,

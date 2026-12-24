@@ -27,8 +27,8 @@ describe("to-answer page", () => {
   it("lists the waiting mails with their reason, age and reply state", async () => {
     const { doc } = mount(
       withWaiting([
-        { id: "t-1", from: "Maya <maya@example.org>", subject: "Lunch?", reason: "A real person wrote to you", received_at: ago(3), run_id: "run-1" },
-        { id: null, from: "billing@example.com", subject: "Payment failed", reason: "A payment failed", run_id: "run-1" },
+        { id: "m-1", thread_id: "t-1", from: "Maya <maya@example.org>", subject: "Lunch?", reason: "A real person wrote to you", received_at: ago(3), run_id: "run-1" },
+        { id: "m-2", from: "billing@example.com", subject: "Payment failed", reason: "A payment failed", run_id: "run-1" },
       ]),
       "/inbox",
     )
