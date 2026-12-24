@@ -317,7 +317,7 @@ export function isPidAlive(pid: number): boolean {
  * Pretty-print a "no daemon found" error. When stale runtime.json
  * files exist, list them with their dead pid + age.
  */
-export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string): void {
+export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string, write: (text: string) => void = text => void process.stderr.write(text)): void {
   const lines: string[] = [
     `${verb}: no daemon found.`,
     `  Start one with \`agentproto serve\` or set AGENTPROTO_DAEMON_URL.`,
@@ -337,7 +337,7 @@ export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string):
       ...report.stale.map(s => `    rm ${s.path}`),
     )
   }
-  process.stderr.write(lines.join("\n") + "\n")
+  write(lines.join("\n") + "\n")
 }
 
 /** Cap for the raw HTTP error body when it doesn't parse as JSON with a

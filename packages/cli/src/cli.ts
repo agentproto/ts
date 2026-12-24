@@ -92,6 +92,7 @@ Usage:
   agentproto tool-modes <list|set|unset> [args]
                                            how an app tool call runs (auto/human/bypass)
   agentproto sudo       request|status [args]
+  agentproto approvals  panel [--print]    open the approvals panel (Rules tab, for the operator)
   agentproto approvals  routing <ls|get|set|unset|explain> [args]
                                            where the daemon delivers an approval
   agentproto daemon    <install|uninstall|start|stop|status|logs> [args]
