@@ -31,6 +31,7 @@ export { createFileStepCache } from "./workflow-step-cache.js"
 export type { RoutinePolicy, RoutineStepState } from "./step-run-types.js"
 
 export type {
+  RunCallerApp,
   RunLauncher,
   WorkflowRun,
   WorkflowRunStatus,

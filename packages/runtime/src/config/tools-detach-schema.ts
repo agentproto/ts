@@ -10,7 +10,7 @@
 import { z } from "zod"
 
 import type { ConfigKeyEntry } from "./config-schema.js"
-import { inheritDenySettingSchema } from "./inherit-deny-config.js"
+import { inheritDenySettingSchema } from "./inherit-deny-config.js"; import { appCallDeclaredSettingSchema } from "./app-call-declared-config.js"
 import { AFTER_MS_MAX, AFTER_MS_MIN } from "../tool-jobs/types.js"
 
 export const detachSettingSchema = z
@@ -24,7 +24,7 @@ export const toolsDetachSchema = z
   .object({
     detach: z.record(z.string().min(1), detachSettingSchema).optional(),
     detachDefault: detachSettingSchema.optional(),
-    inheritDeny: inheritDenySettingSchema.optional(),
+    inheritDeny: inheritDenySettingSchema.optional(), appCallDeclared: appCallDeclaredSettingSchema.optional(),
   })
   .passthrough()
 

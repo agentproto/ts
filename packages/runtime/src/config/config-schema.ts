@@ -25,7 +25,7 @@ import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-conf
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
-import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"
+import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"
@@ -1422,7 +1422,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),

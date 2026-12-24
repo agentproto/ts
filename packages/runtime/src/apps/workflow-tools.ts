@@ -5,6 +5,7 @@ import type { RunLauncher } from "@agentproto/run"
 import type { ToolHandle } from "@agentproto/tool"
 import { driversPassEnv } from "../approvals/app-calls/launch.js"
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
+import { callerAppEnv } from "./app-call-caller.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
 import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_CALLER_SESSION_ENV } from "../sessions/contract.js"
@@ -140,6 +141,7 @@ export async function resolveAppToolsForWorkflow(
             : undefined
           if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")
           const hostEnv = {
+            ...callerAppEnv(undefined), // the floor: the compiled run's own value (below) wins, and the daemon's environment never stands in
             ...(args.driverCtx?.hostEnv ?? {}),
             ...(sid !== undefined ? { [APP_CALLER_SESSION_ENV]: sid } : {}),
             ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),

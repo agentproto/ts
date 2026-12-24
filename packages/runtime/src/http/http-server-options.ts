@@ -181,6 +181,8 @@ export interface RuntimeHttpServerOptions {
     /** Public base (origin + optional prefix) this request reached the daemon
      *  at, from `resolvePublicBase`; panel html bakes it in. */
     requestBaseUrl?: string,
+    /** The app call token header of this request, as sent (`x-agentproto-app-call`). It is read by `app_call` and by nothing else. */
+    appCallToken?: string,
   ) => Promise<McpServer>
   /**
    * Optional — when wired, every `/mcp` request carrying a

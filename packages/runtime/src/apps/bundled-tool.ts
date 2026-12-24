@@ -7,6 +7,7 @@ import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.j
 import { appManifestOf } from "./approval-manifest.js"
 import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
+import { callerAppEnv } from "./app-call-caller.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
 import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
@@ -72,6 +73,7 @@ export async function runBundledAppTool(
         ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
         ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),
         ...(call ? { [APP_CALL_TOKEN_ENV]: call.token } : {}),
+        ...callerAppEnv(undefined), // no app called this tool: the daemon says so, whatever its own environment holds
       }
       if (approvalContext?.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
       // An input the tool's own schema refuses never reaches a driver: the hold is given back, the same error is raised.
