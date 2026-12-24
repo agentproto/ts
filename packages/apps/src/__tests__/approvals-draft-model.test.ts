@@ -57,6 +57,11 @@ describe("the words of a request", () => {
     expect(text).toContain("Nothing is written until you confirm")
     expect(text).toContain(GRANT_LIFE_NOTE)
   })
+  it("says the daemon is writing the rules while an approval has no result yet, and only then", () => {
+    expect(requestLines(request({ status: "approved" }), true)).toEqual(["Approved. The daemon is writing the rules…"])
+    expect(requestLines(request({ status: "approved" }), false).join(" ")).toContain("did not say whether the rules were written")
+    expect(requestLines(request({ status: "approved", outcome: { applied: true } }), true).join(" ")).toContain("Approved and written")
+  })
   it("never promises a way to cancel that the page does not have: it says it can be answered or left to expire", () => {
     expect(GRANT_LIFE_NOTE).toBe("This read lasts 15 minutes. The request may outlive it: it can still be answered, or left to expire.")
     expect(leftOpenText(REQ_ID)).not.toMatch(/cancel/i)
@@ -111,6 +116,6 @@ describe("the form", () => {
     expect(removalForm({ layerKind: "agent", layer: "drafter", target: "app:crm/*" })).toMatchObject({ kind: "remove", layerKind: "agent", layerName: "drafter", target: "app:crm/*" })
     expect(removalForm({ layerKind: "defaults", layer: "defaults", target: "app:crm/*" })).toMatchObject({ layerKind: "defaults", layerName: "" })
     expect(removalForm({ layerKind: "mystery", layer: "x", target: "y" })).toBeUndefined()
-    expect(cardForm("allow", "app:crm/send_mail")).toMatchObject({ kind: "set", verdict: "allow", target: "app:crm/send_mail", layerKind: "defaults", previewTarget: "app:crm/send_mail" })
+    expect(cardForm("allow", "app:crm/send_mail")).toMatchObject({ kind: "set", verdict: "allow", target: "app:crm/send_mail", layerKind: "", previewTarget: "app:crm/send_mail" })
   })
 })

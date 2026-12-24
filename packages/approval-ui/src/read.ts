@@ -51,6 +51,7 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   const reason = str(view.reason)
   const target = str(view.target) ?? str(raw.target)
   const requester = readRequester(raw)
+  const kind = str(raw.kind)
   // A request a session opened stores that session's own id in `originSessionId`: it is the requester,
   // not a second session. Only a request no session opened can be "for" a session the sender named.
   const forSession = requester?.kind === "session" ? undefined : str(raw.originSessionId)
@@ -63,6 +64,7 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
     title: str(raw.title) ?? "",
     categoryVerified: view.categoryVerified === true,
     ...(category !== undefined ? { category } : {}),
+    ...(kind !== undefined && kind !== "" ? { kind } : {}),
     ...(state !== undefined ? { state } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(reason !== undefined ? { reason } : {}),

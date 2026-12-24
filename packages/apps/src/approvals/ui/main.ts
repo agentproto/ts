@@ -49,7 +49,7 @@ function boot(): void {
   const field = (id: string): HTMLInputElement => getEl(id) as HTMLInputElement
   const formValues = (): FormValues => ({
     kind: field("draft-kind").value === "remove" ? "remove" : "set",
-    layerKind: field("draft-layer-kind").value === "group" ? "group" : field("draft-layer-kind").value === "agent" ? "agent" : "defaults",
+    layerKind: field("draft-layer-kind").value === "group" ? "group" : field("draft-layer-kind").value === "agent" ? "agent" : field("draft-layer-kind").value === "defaults" ? "defaults" : "",
     layerName: field("draft-layer-name").value, target: field("draft-target").value,
     verdict: (["allow", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
     responders: field("draft-responders").value, exception: field("draft-exception").value,
@@ -192,7 +192,7 @@ function boot(): void {
   listEl.addEventListener("click", ev => {
     const b = (ev.target as Element).closest?.(".prepare-rule") as HTMLElement | null
     if (!b) return
-    fillForm(cardForm((b.dataset.verdict ?? "ask") as Verdict, b.dataset.target ?? ""))
+    fillForm(cardForm((b.dataset.verdict ?? "ask") as Verdict, b.dataset.target ?? "", b.dataset.agent))
     tab = "rules"
     paint()
     void loadRules().then(() => draft.refresh())

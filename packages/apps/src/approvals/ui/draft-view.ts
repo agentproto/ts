@@ -31,6 +31,8 @@ export interface DraftView {
   formMessage?: string
   /** The id of a request that was waiting when the grant ended. */
   leftOpen?: string
+  /** The request was approved and the daemon has not yet said whether the rules were written: the page waits a few reads more. */
+  writing?: boolean
 }
 
 export interface Actions { send(): void; cancel(): void }
@@ -80,7 +82,7 @@ function requestNodes(doc: Doc, v: DraftView, r: RequestPage, act: Actions): El[
   const out: El[] = [node(doc, "h2", "Request")]
   const art = node(doc, "article", undefined, "entry request")
   const ul = node(doc, "ul")
-  for (const line of requestLines(r)) ul.append(node(doc, "li", line))
+  for (const line of requestLines(r, v.writing === true)) ul.append(node(doc, "li", line))
   art.append(ul)
   out.push(art)
   if (r.status === "pending") out.push(button(doc, "Cancel this request", act.cancel, v.phase === "sending"))

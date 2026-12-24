@@ -14,10 +14,20 @@ import type { DraftView, Phase } from "./draft-view.js"
 import type { Problem, Result, RulesClient } from "./rules-client.js"
 
 export const FOLLOW_MS = 5000
+/** The reads made after an approval that has no result yet: the engine marks a request approved just BEFORE it writes the result. */
+export const OUTCOME_READS = 6
 /** The problems after which the grant is over. */
 export const GRANT_ENDED: readonly Problem[] = ["required", "code-used", "code-expired", "code-invalid", "code-lost", "ended", "invalid"]
 
-const OPTIONAL = ["draft", "request", "problem", "formMessage", "leftOpen"] as const
+const OPTIONAL = ["draft", "request", "problem", "formMessage", "leftOpen", "writing"] as const
+
+/** Equal as data, whatever the order of the keys. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a), kb = Object.keys(b)
+  return ka.length === kb.length && ka.every(k => Object.hasOwn(b, k) && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
 
 export interface Scheduler { set(run: () => void, ms: number): unknown; clear(handle: unknown): void }
 
@@ -45,21 +55,42 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
   let timer: unknown
   let reading = false
   let stopped = false
+  let outcomeReads = 0
 
+  /** Shows `next` only when it differs from what is shown: a read that finds nothing new repaints nothing (a selection, a scroll and the focus stay). */
+  const commit = (next: DraftView): void => {
+    if (same(next, state)) return
+    state = next
+    onChange(state)
+  }
   const set = (patch: Partial<DraftView> & { phase?: Phase }): void => {
     // A key given as undefined is taken out, so that a stale draft, request or message never lingers.
     const next: DraftView = { ...state, ...patch, phase: patch.phase ?? state.phase }
     for (const k of OPTIONAL) if (Object.hasOwn(patch, k) && patch[k] === undefined) delete next[k]
-    state = next
-    onChange(state)
+    commit(next)
   }
   const phaseOf = (draft: DraftView["draft"], request: RequestPage | undefined): Phase =>
     request?.status === "pending" ? "sent" : request !== undefined && draft === undefined ? "ended" : draft !== undefined ? "ready" : "idle"
 
+  /** Followed while the request waits, and for a few reads after an approval that has no result yet. */
+  const following = (): boolean => state.request?.status === "pending" || state.writing === true
+
+  /** After the request changed: a result still missing from an approval is waited for a few reads, then said as it is. */
+  function settle(): void {
+    const r = state.request
+    if (r?.status === "approved" && r.outcome === undefined) {
+      if (outcomeReads < OUTCOME_READS) { outcomeReads++; set({ writing: true }); return }
+      set({ writing: undefined })
+      return
+    }
+    outcomeReads = 0
+    set({ writing: undefined })
+  }
+
   function clearTimer(): void { if (timer !== undefined) { schedule.clear(timer); timer = undefined } }
   function arm(): void {
     clearTimer()
-    if (stopped || !inView || state.request?.status !== "pending") return
+    if (stopped || !inView || !following()) return
     timer = schedule.set(() => { timer = undefined; void follow() }, FOLLOW_MS)
   }
 
@@ -67,8 +98,7 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
   function over(problem: Problem): void {
     clearTimer()
     const open = state.request?.status === "pending" ? state.request.id : undefined
-    state = { phase: "ended", problem: { problem }, ...(open !== undefined ? { leftOpen: open } : {}) }
-    onChange(state)
+    commit({ phase: "ended", problem: { problem }, ...(open !== undefined ? { leftOpen: open } : {}) })
   }
 
   /** Applies what a call came back with. Returns false when it failed (the view says why). */
@@ -82,10 +112,11 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
   function absorb(s: PanelState): void {
     const { draft, request } = s
     set({ draft, request, problem: undefined, formMessage: undefined, leftOpen: undefined, phase: phaseOf(draft, request) })
+    settle()
   }
 
   async function follow(): Promise<void> {
-    if (reading || stopped || !inView || state.request?.status !== "pending") return
+    if (reading || stopped || !inView || !following()) return
     reading = true
     try {
       const r = await client.draftState()
@@ -118,6 +149,7 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
         const r = await client.send()
         if (failed(r)) { if (state.phase === "sending") set({ phase: phaseOf(state.draft, state.request) }); return }
         set({ request: r.page, problem: undefined, phase: phaseOf(state.draft, r.page) })
+        settle()
         arm()
       } finally { busy = false }
     },
@@ -145,7 +177,7 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
       const was = inView
       inView = v
       if (!v) { clearTimer(); return }
-      if (!was && state.request?.status === "pending") void follow()
+      if (!was && following()) void follow()
     },
     grantEnded() { if (state.draft !== undefined || state.request !== undefined) over("ended") },
     stop() { stopped = true; clearTimer() },

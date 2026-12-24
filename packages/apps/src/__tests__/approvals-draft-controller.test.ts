@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { readDraft, readRequest, type DraftPage, type PanelState, type RequestPage } from "../approvals/ui/draft-read.js"
 import { EMPTY_FORM } from "../approvals/ui/draft-model.js"
-import { FOLLOW_MS, createDraftController, type Scheduler } from "../approvals/ui/draft-controller.js"
+import { FOLLOW_MS, OUTCOME_READS, createDraftController, type Scheduler } from "../approvals/ui/draft-controller.js"
 import type { Problem, Result } from "../approvals/ui/rules-client.js"
 import type { DraftView } from "../approvals/ui/draft-view.js"
 import { REQ_ID, draftOf, requestOf } from "./approvals-draft-fixtures.js"
@@ -30,7 +30,7 @@ function rig(script: { state?: Array<Result<PanelState>>; prepare?: Array<Result
   const fire = async (): Promise<void> => { const [h, run] = [...timers][0] ?? []; if (h === undefined) return; timers.delete(h); run!(); await Promise.resolve(); await new Promise(r => setTimeout(r, 0)) }
   return { c, calls, timers, seen, fire }
 }
-const form = { ...EMPTY_FORM, target: "app:crm/send_mail" }
+const form = { ...EMPTY_FORM, layerKind: "defaults" as const, target: "app:crm/send_mail" }
 
 describe("preparing", () => {
   it("refuses a form the daemon would refuse, without a call", async () => {
@@ -171,5 +171,58 @@ describe("opening the tab", () => {
     const t = rig({ state: [no("required")] })
     await t.c.refresh()
     expect(t.c.view()).toMatchObject({ phase: "ended", problem: { problem: "required" } })
+  })
+})
+
+describe("an approval whose result is not there yet", () => {
+  const approved = (over: Record<string, unknown> = {}) => ok<PanelState>({ draft: D, request: R({ status: "approved", ...over }) })
+  it("is followed a few reads more, said as waiting, and the result is shown as soon as it comes", async () => {
+    const t = rig({ state: [approved(), approved(), approved({ outcome: { applied: true } })] })
+    await t.c.prepare(form); await t.c.send()
+    await t.fire()
+    expect(t.c.view()).toMatchObject({ writing: true, request: { status: "approved" } })
+    expect(t.timers.size).toBe(1)
+    await t.fire()
+    expect(t.c.view().writing).toBe(true)
+    await t.fire()
+    expect(t.c.view().writing).toBeUndefined()
+    expect(t.c.view().request?.outcome).toEqual({ applied: true })
+    expect(t.timers.size).toBe(0)
+  })
+  it("gives up after the ceiling and says the result as it is: not known", async () => {
+    const t = rig({ state: Array.from({ length: 20 }, () => approved()) })
+    await t.c.prepare(form); await t.c.send()
+    let reads = 0
+    while (t.timers.size > 0 && reads < 20) { await t.fire(); reads++ }
+    expect(reads).toBe(OUTCOME_READS + 1)
+    expect(t.c.view().writing).toBeUndefined()
+    expect(t.c.view().request?.outcome).toBeUndefined()
+    expect(t.timers.size).toBe(0)
+  })
+  it("does not wait for a refusal, which has no result to write", async () => {
+    const t = rig({ state: [ok({ draft: D, request: R({ status: "denied" }) })] })
+    await t.c.prepare(form); await t.c.send()
+    await t.fire()
+    expect(t.c.view().writing).toBeUndefined()
+    expect(t.timers.size).toBe(0)
+  })
+})
+
+describe("repainting", () => {
+  it("is done only when what is shown changed: a read that finds the same state repaints nothing", async () => {
+    const t = rig({ state: [ok({ draft: D, request: R() }), ok({ draft: D, request: R() }), ok({ draft: D, request: R() })] })
+    await t.c.prepare(form); await t.c.send()
+    const before = t.seen.length
+    await t.fire(); await t.fire(); await t.fire()
+    expect(t.calls.filter(x => x === "state")).toHaveLength(3)
+    expect(t.seen.length).toBe(before)
+    expect(t.timers.size).toBe(1)
+  })
+  it("is done when the request moves on", async () => {
+    const t = rig({ state: [ok({ draft: D, request: R({ status: "denied" }) })] })
+    await t.c.prepare(form); await t.c.send()
+    const before = t.seen.length
+    await t.fire()
+    expect(t.seen.length).toBeGreaterThan(before)
   })
 })

@@ -15,6 +15,10 @@ export const DRAFT_LIFE_NOTE = "A draft is kept ten minutes."
 export const FORGOTTEN_NOTE = "Nothing of yours is kept here: another read of the rules, or a restart, shows no draft and no request."
 /** Said when the grant ended while a request this panel sent was still waiting: the request is not cancelled by that. */
 export const leftOpenText = (id: string): string => `A request this panel sent (${id}) may still be waiting. It can still be answered at the terminal with: ${confirmCommand(id)} Or it can be left to expire. Nothing is written until it is confirmed.`
+export const EVERYONE_NOTE = "This rule is for every agent, not for one: it applies to all of them."
+export const CHOOSE_LAYER = "Choose who the rule is for: every agent, a group, or one agent."
+/** Said while the daemon is writing the rules after an approval: the result is not known yet. */
+export const WRITING_NOTE = "Approved. The daemon is writing the rules…"
 export const NOT_YET = "This page shows no draft yet. Prepare a change with the form, or from a rule."
 
 export const confirmCommand = (id: string): string => `agentproto approvals confirm ${id}`
@@ -35,7 +39,9 @@ export interface Section { title: string; lines: string[]; /** Shown as a block 
 
 /** What a prepared draft shows, in the order it is read. */
 export function draftSections(d: DraftPage): Section[] {
-  const out: Section[] = [{ title: "The change", lines: [gestureText(d.gesture)] }]
+  // A rule for every agent says so first, before anything else is read.
+  const out: Section[] = d.gesture.layer.kind === "defaults" ? [{ title: "Who it reaches", lines: [EVERYONE_NOTE] }] : []
+  out.push({ title: "The change", lines: [gestureText(d.gesture)] })
   const diffLines = (x: DraftPage["diff"]): string[] => [
     ...x.loosens.map(l => `Loosens: ${l}`), ...x.tightens.map(l => `Tightens: ${l}`), ...x.other.map(l => `Other: ${l}`), ...x.wide.map(l => `Reaches many: ${l}`),
     ...(x.more > 0 ? [`and ${x.more} more not shown`] : []),
@@ -56,7 +62,8 @@ export function draftSections(d: DraftPage): Section[] {
 }
 
 /** What a request says, line by line. `phone: false` names the terminal command in full. */
-export function requestLines(r: RequestPage): string[] {
+export function requestLines(r: RequestPage, writing = false): string[] {
+  if (writing && r.status === "approved" && r.outcome === undefined) return [WRITING_NOTE]
   if (r.status === "pending") {
     const how = r.phone
       ? `Answer it on your phone (the card), or at the terminal with: ${confirmCommand(r.id)}`
@@ -90,7 +97,8 @@ export function refusedText(code: string | undefined, message: string | undefine
 
 export interface FormValues {
   kind: "set" | "remove"
-  layerKind: "defaults" | "group" | "agent"
+  /** Empty until chosen: a form never starts on "every agent". */
+  layerKind: "" | "defaults" | "group" | "agent"
   layerName: string
   target: string
   verdict: Verdict
@@ -102,7 +110,7 @@ export interface FormValues {
   previewTarget: string
 }
 
-export const EMPTY_FORM: FormValues = { kind: "set", layerKind: "defaults", layerName: "", target: "", verdict: "ask", responders: "", exception: "", previewAgent: "", previewTarget: "" }
+export const EMPTY_FORM: FormValues = { kind: "set", layerKind: "", layerName: "", target: "", verdict: "ask", responders: "", exception: "", previewAgent: "", previewTarget: "" }
 
 const names = (raw: string): string[] => raw.split(/[\n,]/).map(x => x.trim()).filter(x => x !== "")
 
@@ -115,6 +123,7 @@ export function gestureOfForm(f: FormValues): FormResult {
   const target = f.target.trim()
   if (target === "") return bad("Name the tool, or a pattern of tools.")
   if (target.length > FORM_LIMITS.target) return bad(`A pattern is at most ${FORM_LIMITS.target} characters.`)
+  if (f.layerKind === "") return bad(CHOOSE_LAYER)
   const layerName = f.layerName.trim()
   if (f.layerKind !== "defaults") {
     if (layerName === "") return bad(`Name the ${f.layerKind}.`)
@@ -153,7 +162,10 @@ export function removalForm(rule: { layerKind: string; layer: string; target: st
   return { ...EMPTY_FORM, kind: "remove", layerKind: kind, layerName: kind === "defaults" ? "" : rule.layer, target: rule.target }
 }
 
-/** The form a card starts: the verdict asked for, on the tool the request names. Never sent: the operator reads the draft first. */
+/**
+ * The form a card starts: the verdict asked for, on the tool the request names. Never sent: the operator reads the draft first.
+ * The rule is for one agent only when the daemon attested which agent asked (`agent`); otherwise who it is for is left to be chosen.
+ */
 export function cardForm(v: Verdict, target: string, agent?: string): FormValues {
-  return { ...EMPTY_FORM, kind: "set", verdict: v, target, ...(agent !== undefined ? { layerKind: "agent" as const, layerName: agent, previewAgent: agent, previewTarget: target } : { previewTarget: target }) }
+  return { ...EMPTY_FORM, kind: "set", verdict: v, target, ...(agent !== undefined && agent !== "" ? { layerKind: "agent" as const, layerName: agent, previewAgent: agent, previewTarget: target } : { previewTarget: target }) }
 }

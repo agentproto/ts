@@ -78,7 +78,8 @@ export function renderEntry(e: InboxEntry, tab: Tab): string {
 
 /** The tool a waiting request names, when it names one: a rule for it is prepared from the Rules tab, never sent from here. */
 export function cardTarget(e: InboxEntry): string | undefined {
-  const t = e.state === "pending" && e.approval?.withheld === undefined && !e.unreadableContent ? e.approval?.target : undefined
+  // Not on a change to the rules: a rule about a rule change makes no sense.
+  const t = e.state === "pending" && e.approval?.withheld === undefined && !e.unreadableContent && e.approval?.kind !== "rules_change" ? e.approval?.target : undefined
   return t !== undefined && t.trim() !== "" && t.length <= 200 ? t : undefined
 }
 
@@ -86,7 +87,11 @@ export function cardTarget(e: InboxEntry): string | undefined {
 function cardButtons(e: InboxEntry): string {
   const t = cardTarget(e)
   if (t === undefined) return ""
-  const b = (v: string, label: string): string => `<button type="button" class="tbtn prepare-rule" data-verdict="${v}" data-target="${esc(t)}">${esc(label)}</button>`
+  // The agent is the one the daemon attested for the session that asked (`requestedBy.agentId`, set by the engine from the operator's own label), never a name the agent wrote.
+  const r = e.approval?.requester
+  const agent = r?.kind === "session" && r.agentId !== undefined && r.agentId !== "" && r.agentId.length <= 120 ? r.agentId : undefined
+  const who = agent !== undefined ? ` data-agent="${esc(agent)}"` : ""
+  const b = (v: string, label: string): string => `<button type="button" class="tbtn prepare-rule" data-verdict="${v}" data-target="${esc(t)}"${who}>${esc(label)}</button>`
   return `<div class="prepare"><span class="note">Prepare a rule for this tool (writes nothing; you read it first):</span> ${b("allow", "Prepare: always allow")}${b("deny", "Prepare: always refuse")}${b("ask", "Prepare: hand it to…")}</div>`
 }
 
