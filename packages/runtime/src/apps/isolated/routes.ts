@@ -23,6 +23,7 @@ export const APP_ROUTES: Readonly<Record<string, RouteClass>> = {
   "/apps/*/external-blob": { how: "edge", note: "the same rule, and a GET needs same-origin" },
   "/apps/*/apply": { how: "edge", note: "not a route the edge lists: refused under an isolated app on both hosts" },
   "/apps/[^/]+/apply": { how: "edge", note: "the same route, as the server matches it" },
+  "/apps/*/setup/steps/*": { how: "edge", note: "the host-served field of a secret setup step: not a route the edge lists, so refused under an isolated app on both hosts; the value goes only to the slot the step declares" },
   "/apps/*/operator-session": { how: "edge", note: "not a route the edge lists: refused under an isolated app on both hosts" },
   "/apps/x*": { how: "edge", note: "the edge's own reading of a page path" },
   "/apps/call-proof": { how: "public", note: "names no app: a call token's proof for app_call, judged by the tool" },
