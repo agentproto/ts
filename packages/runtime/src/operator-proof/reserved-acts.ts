@@ -2,12 +2,14 @@
  * Reserved acts: calls that only the operator should make, and that today
  * work for any caller who proves no session (AIP-46 rules 5 and 7).
  *
- * This module only OBSERVES. For each reserved act, reached through an MCP
+ * This module counts, and refuses what the operator closed. For each reserved act, reached through an MCP
  * tool, an HTTP route or an accepted terminal WebSocket upgrade (counted once
  * per accepted connection, under `session_drive`), it counts the call by caller proof, and counts
  * separately the calls a host that stopped serving unproven callers as the
- * operator would have refused ("would have been refused"). Nothing is refused
- * or changed here: the original handler always runs.
+ * operator would have refused ("would have been refused"). By default nothing
+ * is refused: the original handler runs. Only an act listed in
+ * `defaults.identity.anonymousOperator` is refused (`decision.ts`, before the
+ * handler), and only to a caller that is not a proven operator, session or scope.
  *
  * Counted: everything except a proven session (a proven operator, an
  * anonymous call, an invalid proof, and any claim: a claim carries no proof,
@@ -21,10 +23,9 @@
  * refusing classifies them act by act. A test that pinned the list would break
  * at every new tool.
  *
- * For the next step: a refusal must use `wouldBeRefused` from `caller.ts`
- * with the same proof, so the counters and a later refusal cannot disagree.
- * The next PR closes acts one at a time; a zero or a low count here for one
- * act is not a green light for the others. A compound call answered `allow`
+ * The counter and the refusal share one decision (`callVerdict`), so they
+ * cannot disagree. The operator closes acts one at a time; a zero or a low
+ * count for one act is not a green light for the others. A compound call answered `allow`
  * is judged elsewhere; this module says who called.
  *
  * `/mcp/orchestrator` is counted like `/mcp`, with the proof kind `scope`
@@ -37,29 +38,15 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
-import { actsAsOperatorToday, wouldBeRefused, type CallerProof, type CallerProofKind } from "./caller.js"
-import { callerProofs, classifyClaim, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
+import { actsAsOperatorToday, type CallerProof, type CallerProofKind } from "./caller.js"
+import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
+import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
+import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
 import { currentCallerProof } from "./context.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
-export type ReservedAct =
-  | "approval_card_decision" // 1: decide an approval from a card
-  | "permission_answer" // 3: answer a permission request
-  | "operator_launch" // 5: start a session as/for an operator, or without protection
-  | "config_write" // 6: change configuration
-  | "session_drive" // 7: kill or steer another session
-  | "host_exec_and_auth" // 10: run commands, change auth profiles, open the host
-  | "unclassified" // a tool or route that is neither a reserved act nor a known read
-
-export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
-  "approval_card_decision",
-  "permission_answer",
-  "operator_launch",
-  "config_write",
-  "session_drive",
-  "host_exec_and_auth",
-  "unclassified",
-]
+export { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
+import { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
 
 /** MCP tool name -> the reserved act it performs. Checked against the real registrations by a test. */
 export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
@@ -205,18 +192,27 @@ export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefi
   c.calls++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
   c.via[via] = (c.via[via] ?? 0) + 1
-  if (proof.kind === "claim") {
-    const cls = classifyClaim(proof.claimedSessionId)
-    c.claimClasses[cls] = (c.claimClasses[cls] ?? 0) + 1
-    if (cls === "undelivered") c.undeliveredClaims++
-    else c.wouldBeRefused++
-  } else if (wouldBeRefused(proof)) c.wouldBeRefused++
+  const verdict = callVerdict(proof)
+  if (verdict.claimClass) {
+    c.claimClasses[verdict.claimClass] = (c.claimClasses[verdict.claimClass] ?? 0) + 1
+    if (verdict.claimClass === "undelivered") c.undeliveredClaims++
+  }
+  if (verdict.refuse) c.wouldBeRefused++
   counts.set(act, c)
 }
 
+/** The result of a refused tool call: an MCP error carrying the stable refusal body. */
+export function refusedToolResult(refusal: OperatorProofRequired): { isError: true; content: { type: "text"; text: string }[] } {
+  return { isError: true, content: [{ type: "text", text: JSON.stringify(refusal) }] }
+}
+
 /**
- * Count reserved-act calls on a server's tool registrations. The handler is
- * the last argument of `tool()` / `registerTool()`; it is always called.
+ * Count reserved-act calls on a server's tool registrations, and refuse the
+ * acts the operator closed (`defaults.identity.anonymousOperator`) to a call
+ * without proof, before the handler runs: a refused call gets the stable
+ * `operator_proof_required` result and its handler is not called. The handler
+ * is the last argument of `tool()` / `registerTool()`; with no closed act it
+ * is always called, as it came.
  * Every registered name is remembered so a test can check the table above
  * against the tools that really exist.
  */
@@ -229,9 +225,14 @@ export function withReservedActCounting(server: McpServer): McpServer {
           const last = rest.length - 1
           const handler = rest[last]
           if (typeof handler === "function") {
-            rest[last] = (...args: unknown[]): unknown => {
+            rest[last] = async (...args: unknown[]): Promise<unknown> => {
               const act = actOfCall(name, args)
-              if (act) observeReservedAct(act, currentCallerProof(), name)
+              if (act) {
+                const proof = currentCallerProof()
+                observeReservedAct(act, proof, name)
+                const refusal = await refusalFor(act, proof)
+                if (refusal) return refusedToolResult(refusal)
+              }
               return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
@@ -254,13 +255,20 @@ export function reservedActsReport(): {
   reservedActs: Record<string, ActCounts>
   callerProofs: Partial<Record<CallerProofKind, number>>
   reservedActsSince: string
+  anonymousOperatorRefusals: Record<string, { total: number; byProof: Record<string, number> }>
 } {
   const reservedActs: Record<string, ActCounts> = {}
   for (const act of RESERVED_ACT_IDS) {
     const c = counts.get(act)
     reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, via: { ...c.via } } : fresh()
   }
-  return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt }
+  return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt, anonymousOperatorRefusals: refusalCounts() }
+}
+
+/** The report plus the active setting (`anonymousOperator`), read now. */
+export async function reservedActsReportFresh(): Promise<ReturnType<typeof reservedActsReport> & { anonymousOperator: AnonymousOperatorSetting; anonymousOperatorProblem: string | null }> {
+  const anonymousOperator = await anonymousOperatorSetting()
+  return { ...reservedActsReport(), anonymousOperator, anonymousOperatorProblem: anonymousOperatorProblem() ?? null }
 }
 
 /** Test helper: forget every count and every remembered tool name. */
@@ -268,4 +276,5 @@ export function resetReservedActCounts(): void {
   counts.clear()
   registered.clear()
   resetCallerProofs()
+  resetRefusalCounts()
 }

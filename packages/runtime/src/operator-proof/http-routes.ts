@@ -9,13 +9,17 @@ export interface HttpReservedRoute {
   /** Stable label shown in the counts. */
   label: string
   act: ReservedAct
+  /** The route proves a human by its own channel (shared secret, signed link): counted and refused never. */
+  proven?: true
 }
 
 const SESSION_DRIVE =
   "(?:prompt|chat|kill|interrupt|restart|handoff|terminal\\/input|continue-fresh|migrate|reap|archive|unarchive|retire|messages|queue\\/[^/]+\\/(?:promote|deliver))"
 
 export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
-  { method: "POST", path: /^\/approvals\/[^/]+\/decision(?:\/[^/]+)?$/, label: "POST /approvals/:id/decision", act: "approval_card_decision" },
+  { method: "POST", path: /^\/approvals\/[^/]+\/decision$/, label: "POST /approvals/:id/decision", act: "approval_card_decision" },
+  // An adapter channel (Telegram, signed link) carries its own proof: the channel's shared secret or the link session.
+  { method: "POST", path: /^\/approvals\/[^/]+\/decision\/[^/]+$/, label: "POST /approvals/:id/decision/:channel", act: "approval_card_decision", proven: true },
   { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer" },
   { method: "PATCH", path: /^\/config$/, label: "PATCH /config", act: "config_write" },
   { method: "POST", path: /^\/sessions(?:\/(?:agent|chat|browser|terminal))?$/, label: "POST /sessions (launch)", act: "operator_launch" },

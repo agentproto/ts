@@ -474,10 +474,15 @@ export function loopbackOperatorHeaders(url: string, method: string, body?: stri
 /**
  * `fetch` to the daemon on this machine with the operator proof added (see
  * `loopbackOperatorHeaders`). The one place the CLI's direct daemon calls get
- * their proof; a call that carries a string body is signed for that body.
+ * their proof; a call that carries a string or byte body is signed for that body; a body it cannot hash gets no proof.
  */
 export function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const extra = loopbackOperatorHeaders(url, init.method ?? "GET", typeof init.body === "string" ? init.body : undefined)
+  const body = init.body
+  // A string or byte body is signed for its content; no body is signed as empty. Any other kind
+  // (stream, form data, blob) cannot be hashed here, so it goes out with no proof.
+  const hashable = body === undefined || body === null || typeof body === "string" || ArrayBuffer.isView(body) || body instanceof ArrayBuffer
+  const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : undefined
+  const extra = hashable ? loopbackOperatorHeaders(url, init.method ?? "GET", typeof body === "string" ? body : bytes) : {}
   if (Object.keys(extra).length === 0) return fetch(url, init)
   const headers = new Headers(init.headers)
   for (const [k, v] of Object.entries(extra)) headers.set(k, v)

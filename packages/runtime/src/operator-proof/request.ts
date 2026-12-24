@@ -10,9 +10,9 @@
  * never read cannot be checked: a proof for such a request is `invalid`.
  */
 
-import { createHash } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import type { ReservedAct } from "./acts.js"
 import { callerProof, type CallerProof } from "./caller.js"
 import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
 import { runWithProof, type ProofHandle } from "./context.js"
@@ -20,8 +20,11 @@ import { sharedOperatorCredentialStore } from "./credential.js"
 import { countCallerProof, resolveRequestClaim } from "./counts.js"
 import { httpReservedActOf } from "./http-routes.js"
 import { isLoopbackDirect } from "./loopback.js"
-import { EMPTY_BODY_SHA256 } from "./proof.js"
+import { plausibleProof } from "./proof.js"
 import { observeReservedAct } from "./reserved-acts.js"
+import { admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
+import { refuseIf } from "./decision.js"
+import { refusedActs } from "./policy.js"
 import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
 import { CALLER_SESSION_ID_HEADER } from "../sessions/env.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
@@ -40,23 +43,6 @@ function claimOf(req: IncomingMessage): string | undefined {
   const q = url.indexOf("?")
   const fromQuery = q === -1 ? undefined : (new URLSearchParams(url.slice(q + 1)).get("callerSessionId") ?? undefined)
   return fromQuery || callerSessionIdFromMcpPath(url) || first(req.headers[CALLER_SESSION_ID_HEADER])
-}
-
-/** Hash the body as the parser buffers it. Returns the digest once the body is complete. */
-function tapBody(req: IncomingMessage): () => string | undefined {
-  const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0
-  if (!hasBody) return () => EMPTY_BODY_SHA256
-  const hash = createHash("sha256")
-  let digest: string | undefined
-  const push = req.push.bind(req)
-  req.push = (chunk, encoding) => {
-    if (digest === undefined) {
-      if (chunk === null) digest = hash.digest("hex")
-      else hash.update(chunk as Uint8Array | string)
-    }
-    return push(chunk, encoding)
-  }
-  return () => digest
 }
 
 /** `host:port` of the Host header, checked against the port this daemon listens on (not the header alone). */
@@ -81,14 +67,15 @@ export function markScopedRequest(req: IncomingMessage): void {
 }
 
 /**
- * The proof of `req`, evaluated when asked. Everything that depends on the
- * connection (the peer address, the port it arrived on, the claim the daemon
- * resolves from it) is captured here, synchronously, when the request
- * arrives: the connection can be closed by the time the proof is asked for
- * (a response that finishes after the client left), and `req.socket` is then
- * null. Nothing below reads `req.socket` again.
+ * The proof of `req`, evaluated when asked. `hold`: keep the body back until the gate released it (`request-gate.ts`).
+ *
+ * Everything that depends on the connection (the peer address, the port it
+ * arrived on, the claim the daemon resolves from it) is captured here,
+ * synchronously, when the request arrives: the connection can be closed by the
+ * time the proof is asked for, and `req.socket` is then null. Nothing below
+ * reads `req.socket` again.
  */
-function proofHandle(req: IncomingMessage): ProofHandle {
+function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: BodyTap | undefined; presented: boolean } {
   const presented = first(req.headers[OPERATOR_CREDENTIAL_HEADER])
   const loopbackDirect = isLoopbackDirect(req)
   const bound = boundHost(req)
@@ -96,9 +83,15 @@ function proofHandle(req: IncomingMessage): ProofHandle {
   const sessionToken = first(req.headers[SESSION_TOKEN_HEADER])
   const method = req.method ?? "GET"
   const target = req.url ?? "/"
-  const digest = presented === undefined ? undefined : tapBody(req)
+  // A proof that cannot be valid (not a direct local request, wrong host or port, bad form, outside the window)
+  // is judged at once: its body is neither hashed nor held, so no request makes the daemon keep a body for nothing.
+  const doomed = presented !== undefined && (!loopbackDirect || bound === undefined || !plausibleProof(presented))
+  const tap = presented === undefined || doomed ? undefined : tapBody(req, hold)
+  const digest = tap?.digest
   let memo: CallerProof | undefined
   return {
+    tap,
+    presented: tap !== undefined,
     current() {
       if (memo) return memo
       if (scoped.has(req)) return (memo = { kind: "scope" })
@@ -137,22 +130,55 @@ function safely(fn: () => void): void {
 /**
  * Wrap the request handler of the HTTP server: the proof is carried to
  * everything the request does by a scoped context (`run`, not a context set on
- * the connection), and the reserved acts are counted (HTTP routes, once
- * answered with a non-error status; `/mcp` requests by proof). Reads headers
- * only; it never answers, refuses or changes the request.
+ * the connection), the reserved acts are counted (HTTP routes, once answered
+ * with a non-error status; `/mcp` requests by proof), and an act the operator
+ * closed (`defaults.identity.anonymousOperator`) is refused here, before its
+ * route runs, with 403 `operator_proof_required` (`request-gate.ts`). `/mcp`
+ * requests are judged per tool, where the tool is known. With no closed act,
+ * every request goes to the handler exactly as it came.
  */
 export function withRequestProof(handler: (req: IncomingMessage, res: ServerResponse) => void): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
-    const handle = proofHandle(req)
     const path = (req.url ?? "").split("?")[0] ?? ""
-    if (path === "/mcp" || path.startsWith("/mcp/")) {
+    const isMcp = path === "/mcp" || path.startsWith("/mcp/")
+    const route = isMcp ? undefined : httpReservedActOf(req.method ?? "GET", path)
+    // No reserved HTTP route takes an orchestrator scope token: it is verified only in `handleOrchestratorMcp`, and
+    // `/mcp/orchestrator` is a `/mcp` path, judged per tool after `markScopedRequest` and never by this gate
+    // (pinned by `anonymous-refusal.test.ts`). So a scope never needs to be known before the gate.
+    const ownChannel = route?.proven === true
+    const gated = route !== undefined && !ownChannel && maybeClosed(route.act)
+    const handle = proofHandle(req, gated)
+    const run = (): void => runWithProof(handle, () => handler(req, res))
+    if (isMcp) {
       res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
-    } else {
-      const route = httpReservedActOf(req.method ?? "GET", path)
-      if (route) res.once("finish", () => safely(() => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined)))
+      return run()
     }
-    return runWithProof(handle, () => handler(req, res))
+    if (!route) return run()
+    // Counted for every reserved route, a channel route (proven by its own channel, never refused here) included.
+    let refused = false
+    res.once("finish", () => safely(() => (!refused && res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined)))
+    if (ownChannel || !gated) return run()
+    // The gate cannot throw into the server: a failure of the gate (or of the route it let through) is a plain 500.
+    admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented)
+      .then(allowed => {
+        if (allowed) return run()
+        refused = true
+        // A body over the held limit was answered 413: no proof was judged, it is not a reserved-act call.
+        if (!handle.tap?.overflowed()) safely(() => observeReservedAct(route.act, handle.current(), route.label))
+      })
+      .catch(() => (res.headersSent ? undefined : sendRefusalError(res)))
   }
+}
+
+/**
+ * Judge one terminal WebSocket upgrade (`/sessions/:id/pty`) before it is
+ * accepted: the refusal to give, or undefined when it may go on. No body, so
+ * the proof is complete at once.
+ */
+export async function admitUpgrade(req: IncomingMessage): Promise<{ message: string; act: ReservedAct } | undefined> {
+  if (!(await refusedActs()).has("session_drive")) return undefined
+  const refusal = refuseIf("session_drive", proofHandle(req).current())
+  return refusal ? { message: refusal.message, act: refusal.act } : undefined
 }
 
 /**

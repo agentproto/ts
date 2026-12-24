@@ -103,16 +103,34 @@ describe("operator proof on a real request", () => {
   })
 })
 
+/** Wait for an observable condition, never for a fixed time. */
+async function until(cond: () => boolean, what = "condition"): Promise<void> {
+  const end = Date.now() + 5000
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`${what} never became true`)
+    await new Promise(r => setImmediate(r))
+  }
+}
+
 describe("a connection that closes before the answer is finished", () => {
   let slow: Server
   const errors: unknown[] = []
   const onError = (e: unknown): void => void errors.push(e)
+  /** Requests the handler has seen, the answers it holds back, and the responses whose connection is over. */
+  let arrived = 0
+  let closed = 0
+  let held: Array<() => void> = []
   beforeEach(async () => {
     errors.length = 0
+    arrived = 0
+    closed = 0
+    held = []
     process.on("uncaughtException", onError)
     process.on("unhandledRejection", onError)
     slow = createServer(
       withRequestProof((req, res) => {
+        arrived++
+        res.once("close", () => closed++)
         if (req.url === "/mcp/too-big") {
           // like a body limit: answer 413 once enough of the body came in, then drop the request
           let seen = 0
@@ -127,10 +145,11 @@ describe("a connection that closes before the answer is finished", () => {
           req.on("error", () => {})
           return
         }
-        setTimeout(() => {
+        // answered when the test says so, after the body was consumed
+        held.push(() => {
           res.writeHead(200)
           res.end("{}")
-        }, 150)
+        })
         req.resume()
       }),
     )
@@ -142,63 +161,78 @@ describe("a connection that closes before the answer is finished", () => {
     await new Promise<void>(r => slow.close(() => r()))
   })
   const slowPort = (): number => (slow.address() as AddressInfo).port
+  const settle = async (): Promise<void> => {
+    await new Promise(r => setImmediate(r))
+    await new Promise(r => setImmediate(r))
+  }
+  const releaseAll = (): void => {
+    for (const answer of held.splice(0)) answer()
+  }
 
-  async function raw(path: string, signed: boolean, closeAfterMs: number, body = "{}"): Promise<void> {
+  /** Send a request on a raw socket; once the server has the request, drop the connection, then let it answer. */
+  async function dropped(path: string, signed: boolean, body = "{}"): Promise<void> {
     const { connect } = await import("node:net")
     const url = `http://127.0.0.1:${slowPort()}${path}`
     const proof = signed ? operatorCredentialHeaders({ url, method: "POST", body, env: {} })[OPERATOR_CREDENTIAL_HEADER] : undefined
-    await new Promise<void>(resolve => {
-      const sock = connect(slowPort(), "127.0.0.1", () => {
-        sock.write(`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${slowPort()}\r\nContent-Length: ${body.length}\r\n${proof ? `${OPERATOR_CREDENTIAL_HEADER}: ${proof}\r\n` : ""}\r\n${body}`)
-        setTimeout(() => {
-          sock.destroy()
-          resolve()
-        }, closeAfterMs)
-      })
-      sock.on("error", () => resolve())
+    const before = arrived
+    const sock = connect(slowPort(), "127.0.0.1", () => {
+      sock.write(`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${slowPort()}\r\nContent-Length: ${body.length}\r\n${proof ? `${OPERATOR_CREDENTIAL_HEADER}: ${proof}\r\n` : ""}\r\n${body}`)
     })
+    sock.on("error", () => {})
+    await until(() => arrived > before, "the server to see the request")
+    sock.destroy()
+    await until(() => sock.destroyed, "the client socket to be gone")
+    releaseAll()
   }
 
   it("never raises in the daemon, with or without a proof, and the next request is served", async () => {
-    await raw("/permissions/x", true, 40)
-    await raw("/permissions/x", false, 40)
-    await raw("/x", true, 40)
-    await new Promise(r => setTimeout(r, 400))
+    await dropped("/permissions/x", true)
+    await dropped("/permissions/x", false)
+    await dropped("/x", true)
+    await until(() => closed >= 3, "the three responses to be over")
+    await settle()
     expect(errors).toEqual([])
     // a route and /mcp, answered after the body was consumed and the request was torn down
     for (const path of ["/permissions/ok", "/mcp"]) {
       for (const signed of [true, false]) {
         const url = `http://127.0.0.1:${slowPort()}${path}`
         const headers = signed ? operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} }) : {}
-        const res = await fetch(url, { method: "POST", body: "{}", headers })
+        const pending = fetch(url, { method: "POST", body: "{}", headers })
+        await until(() => held.length > 0, "the request to arrive")
+        releaseAll()
+        const res = await pending
         expect(res.status).toBe(200)
         await res.text()
       }
     }
-    await new Promise(r => setTimeout(r, 100))
+    await settle()
     expect(errors).toEqual([])
   })
 
   it("a body refused as too large (413) ends the connection without an error, with or without a proof", async () => {
     const big = JSON.stringify({ pad: "x".repeat(6_000_000) })
+    let done = 0
     for (const signed of [true, false]) {
       const url = `http://127.0.0.1:${slowPort()}/mcp/too-big`
       const headers = signed ? operatorCredentialHeaders({ url, method: "POST", body: big, env: {} }) : {}
       await fetch(url, { method: "POST", body: big, headers }).then(r => r.text()).catch(() => undefined)
+      done++
+      await until(() => closed >= done, "the response to be over")
     }
-    await new Promise(r => setTimeout(r, 200))
+    await settle()
     expect(errors).toEqual([])
   })
 
   it("the proof is read from what the request carried when it arrived: a closed connection does not make an operator invalid", async () => {
     resetReservedActCounts()
     const url = `http://127.0.0.1:${slowPort()}/permissions/ok`
-    const res = await fetch(url, { method: "POST", body: "{}", headers: operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} }) })
-    await res.text()
-    await new Promise(r => setTimeout(r, 100))
+    const pending = fetch(url, { method: "POST", body: "{}", headers: operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} }) })
+    await until(() => held.length > 0, "the request to arrive")
+    releaseAll()
+    await (await pending).text()
+    await until(() => reservedActsReport().reservedActs.permission_answer!.calls >= 1, "the call to be counted")
     expect(errors).toEqual([])
-    const act = reservedActsReport().reservedActs.permission_answer!
-    expect(act.byProof).toEqual({ operator: 1 })
+    expect(reservedActsReport().reservedActs.permission_answer!.byProof).toEqual({ operator: 1 })
   })
 })
 
@@ -233,7 +267,7 @@ describe("claims read as the daemon reads them", () => {
   it("uses the daemon's resolver: an attested or Codex claim is a claim, not anonymous", async () => {
     configureClaimClassifier(() => "external", req => (req.headers["x-agentproto-claude-session"] ? `cc:${String(req.headers["x-agentproto-claude-session"])}` : undefined))
     await send("/permissions/abc", { body: "{}", headers: { "x-agentproto-claude-session": "abc123" } })
-    await new Promise(r => setTimeout(r, 30))
+    await until(() => reservedActsReport().reservedActs.permission_answer!.calls >= 1, "the call to be counted")
     expect(answers).toEqual([{ kind: "claim", claimedSessionId: "cc:abc123" }])
     expect(reservedActsReport().reservedActs.permission_answer!.claimClasses).toEqual({ external: 1 })
   })
@@ -276,7 +310,7 @@ describe("orchestrator scope", () => {
       }),
     )
     await send("/mcp/orchestrator?scope=t", { method: "GET" })
-    await new Promise(r => setTimeout(r, 30))
+    await until(() => reservedActsReport().callerProofs.scope === 1, "the call to be counted")
     expect(answers).toEqual([{ kind: "scope" }])
     expect(reservedActsReport().callerProofs).toEqual({ scope: 1 })
   })
@@ -286,6 +320,8 @@ describe("proofs do not mix across requests on one persistent connection", () =>
   it("a long piece of work started by one request keeps its own proof while the next request, with another proof, arrives on the same socket", async () => {
     server.removeAllListeners("request")
     const seenLater: Array<{ kind: string }> = []
+    let startWork!: () => void
+    const second = new Promise<void>(r => (startWork = r))
     server.on(
       "request",
       withRequestProof((req, res) => {
@@ -293,7 +329,7 @@ describe("proofs do not mix across requests on one persistent connection", () =>
         const isFirst = req.url === "/first"
         if (isFirst) {
           // Answer at once, keep working: the work reads its proof later, after the second request began.
-          void new Promise(r => setTimeout(r, 120)).then(() => seenLater.push(currentCallerProof() as { kind: string }))
+          void second.then(() => seenLater.push(currentCallerProof() as { kind: string }))
         }
         req.on("end", () => {
           res.writeHead(200)
@@ -314,7 +350,8 @@ describe("proofs do not mix across requests on one persistent connection", () =>
       })
     await call("/first", {})
     await call("/second", { "x-agentproto-caller-session-id": "someone" })
-    await new Promise(r => setTimeout(r, 200))
+    startWork()
+    await until(() => seenLater.length === 1, "the long work to read its proof")
     agent.destroy()
     expect(seenLater).toEqual([{ kind: "anonymous" }])
   })
@@ -324,7 +361,7 @@ describe("reserved acts on HTTP routes", () => {
   it("an HTTP write the table does not know is counted as unclassified, with the route template and never the identifier", async () => {
     await send("/widgets/abcdef123456/rename", { body: "{}" })
     await send("/widgets/abcdef123456/rename", { method: "GET" })
-    await new Promise(r => setTimeout(r, 30))
+    await until(() => reservedActsReport().reservedActs.unclassified!.calls >= 1, "the call to be counted")
     const r = reservedActsReport().reservedActs.unclassified!
     expect(r.calls).toBe(1)
     expect(Object.keys(r.via)).toEqual(["POST /:id/:id/:id"])
@@ -336,7 +373,7 @@ describe("reserved acts on HTTP routes", () => {
     await send("/permissions/abc", { body: "{}", signFor: {} })
     await send("/permissions/abc", { body: "{}", headers: { "x-agentproto-caller-session-id": "someone" } })
     await send("/permissions/abc", { body: "boom" })
-    await new Promise(r => setTimeout(r, 30))
+    await until(() => reservedActsReport().reservedActs.permission_answer!.calls >= 3, "the calls to be counted")
     const r = reservedActsReport().reservedActs.permission_answer!
     expect(r.calls).toBe(3)
     expect(r.byProof).toEqual({ anonymous: 1, operator: 1, claim: 1 })
@@ -347,7 +384,7 @@ describe("reserved acts on HTTP routes", () => {
   it("counts a read of the same path as nothing, and /mcp requests by proof", async () => {
     await send("/permissions/abc", { method: "GET" })
     await send("/mcp", { body: "{}" })
-    await new Promise(r => setTimeout(r, 30))
+    await until(() => reservedActsReport().callerProofs.anonymous === 1, "the call to be counted")
     expect(reservedActsReport().reservedActs.permission_answer!.calls).toBe(0)
     expect(reservedActsReport().callerProofs).toEqual({ anonymous: 1 })
   })

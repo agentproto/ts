@@ -55,3 +55,11 @@ export function verifyOperatorProof(key: Buffer, proof: string, b: ProofBinding,
 }
 
 export const keyOfSecret = (secret: string): Buffer => createHash("sha256").update(secret, "utf8").digest()
+
+/** Could this proof still be valid for some request? Well formed and inside the time window: judged before any body is read. */
+export function plausibleProof(proof: string, nowMs: number = Date.now()): boolean {
+  const parts = proof.split(".")
+  if (parts.length !== 3 || parts[0] !== PROOF_VERSION) return false
+  if (!/^\d{1,12}$/.test(parts[1]!) || !/^[0-9a-f]{64}$/.test(parts[2]!)) return false
+  return Math.abs(Math.floor(nowMs / 1000) - Number(parts[1])) <= PROOF_WINDOW_SECONDS
+}

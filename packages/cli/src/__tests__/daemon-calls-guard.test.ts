@@ -9,12 +9,20 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..")
-const CALL = /\bfetch\(|lib\.request\(|lib\.get\(|https?\.request\(|https?\.get\(|new WebSocket\(|StreamableHTTPClientTransport\(/
+const CALL = /\bfetch\s*\(|lib\.request\s*\(|lib\.get\s*\(|https?\.request\s*\(|https?\.get\s*\(|new WebSocket\s*\(|StreamableHTTPClientTransport\s*\(/g
+
+/** Comment lines out, then a member access split across lines (`lib\n  .get(`) joined, so a wrapped call is seen. */
+const code = (text: string): string =>
+  text
+    .split("\n")
+    .filter(l => !/^\s*(\*|\/\/|\/\*)/.test(l))
+    .join("\n")
+    .replace(/\s*\n\s*\.(?=[A-Za-z_])/g, ".")
 
 /** file -> number of call sites, and why none of them is a call that must carry the operator proof. */
 const EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   "app-serve.ts": { count: 2, reason: "serves an app's pages and tools to agents and browsers (its transport and the page script's own fetch): must not speak to the daemon as the operator" },
-  "commands/_daemon-helpers.ts": { count: 5, reason: "the common point itself (daemonFetch and the HTTP helpers add the proof)" },
+  "commands/_daemon-helpers.ts": { count: 6, reason: "the common point itself (daemonFetch and the HTTP helpers add the proof; the GET helper, wrapped over two lines, is a read)" },
   "commands/auth.ts": { count: 2, reason: "daemonFetch for the reload; the two others read public provider metadata" },
   "commands/browser.ts": { count: 1, reason: "health probe of a browser adapter, not the daemon" },
   "commands/catalog.ts": { count: 1, reason: "downloads a public catalog" },
@@ -42,7 +50,6 @@ const EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   "provider-catalog.ts": { count: 1, reason: "downloads a public provider catalog" },
   "registry/harness.ts": { count: 1, reason: "downloads a harness descriptor" },
   "util/pair-transport.ts": { count: 1, reason: "pairing WebSocket to a rendezvous broker" },
-  "util/proxy-dial.ts": { count: 1, reason: "proxy dialing for a rendezvous broker" },
   "util/tunnel-serve.ts": { count: 1, reason: "tunnel to a rendezvous broker" },
 }
 
@@ -57,12 +64,14 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe("direct network calls in the CLI", () => {
+  it("sees a call split across lines, and ignores comments", () => {
+    expect((code("const r = lib\n    .get(url)\nfetch (x)\n// fetch(y)\n * new WebSocket(z)").match(CALL) ?? []).length).toBe(2)
+  })
+
   it("each one goes through the common point or is listed with its reason", () => {
     const found: Record<string, number> = {}
     for (const file of walk(SRC)) {
-      const n = readFileSync(file, "utf8")
-        .split("\n")
-        .filter(l => !/^\s*(\*|\/\/)/.test(l) && CALL.test(l)).length
+      const n = (code(readFileSync(file, "utf8")).match(CALL) ?? []).length
       if (n > 0) found[relative(SRC, file)] = n
     }
     const unlisted = Object.keys(found).filter(f => !(f in EXCEPTIONS))
