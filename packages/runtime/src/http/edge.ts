@@ -182,6 +182,36 @@ const refuse = (res: ServerResponse, status: number, error: string, message: str
   return true
 }
 
+/** What a browser shows for a page of an app that opens on this machine only. It names nothing of the app: no id, no label, no route. */
+const OFF_HOST_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>This app opens on your Mac</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#222}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}}h1{font-size:1.4rem}</style></head>
+<body><h1>This app opens on your Mac</h1><p>It cannot be shown from this address. Open it on the Mac where it is installed.</p></body></html>
+`
+
+/** True for a request a browser makes to open a page: GET or HEAD asking for HTML, on the page of an app (not its assets, icons, manifest or tool routes). */
+const isPageNavigation = (req: IncomingMessage, rest: string): boolean => {
+  if (req.method !== "GET" && req.method !== "HEAD") return false
+  const accept = req.headers.accept
+  if (typeof accept !== "string" || !/text\/html/i.test(accept)) return false
+  return (rest === "/ui" || rest === "/ui/" || rest.startsWith("/ui/")) && !rest.startsWith("/ui/assets/") && permitted(rest) === "page"
+}
+
+/** The answer for an app that is served on this machine only, asked for from elsewhere: a short page for a navigation, the usual JSON for anything else. The code stays in `x-agentproto-refusal`. */
+const refuseOffHost = (req: IncomingMessage, res: ServerResponse, error: string, message: string, rest: string | undefined): true => {
+  if (rest === undefined || !isPageNavigation(req, rest)) return refuse(res, 403, error, message)
+  res.writeHead(403, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-agentproto-refusal": error,
+  })
+  res.end(req.method === "HEAD" ? undefined : OFF_HOST_PAGE)
+  return true
+}
+
 /**
  * The one reading of a path under `/apps/`: every id the paths of the routes could take from it (each prefix of the path, the way the server's
  * own patterns can: a longer id wins there, a shorter one elsewhere), with what follows that id. The edge acts on ALL of them, never on one.
@@ -265,9 +295,9 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const crossIsolated = crossTarget !== null && crossTarget !== "" && isolatedIds.has(iso.canonical(crossTarget))
   const own = hostApp(req, iso)
   if (own) {
-    if (!own.direct) return refuse(res, 403, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly")
     const ownId = iso.canonical(own.id)
     const hit = prefixes.find(p => iso.canonical(p.id) === ownId)
+    if (!own.direct) return refuseOffHost(req, res, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly", prefixes.length === 1 ? hit?.rest : undefined)
     const route = hit ? permitted(hit.rest) : undefined
     // Another prefix of the path that is an app of the daemon would be read by the server as that app: not served here.
     const ambiguous = prefixes.some(p => iso.canonical(p.id) !== ownId && iso.known(iso.canonical(p.id)))
@@ -309,7 +339,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   }
   // A request addressed to a loopback socket under some other name is `validateHost`'s to refuse, not ours to serve or redirect.
   if (isLoopbackDirect(req) && !usualHost(req)) return false
-  if (!isLoopbackDirect(req)) return refuse(res, 403, "app_isolated_not_here", "this app is served on its own origin, which is not available here")
+  if (!isLoopbackDirect(req)) return refuseOffHost(req, res, "app_isolated_not_here", "this app is served on its own origin, which is not available here", hits.length === 1 ? hits[0]!.rest : undefined)
   // Under an isolated app: only what is explicitly permitted goes on, and only when no other reading of the path names another app.
   const hit = hits[0]!
   const route = hits.length === 1 ? permitted(hit.rest) : undefined
