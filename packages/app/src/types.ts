@@ -129,6 +129,11 @@ export interface AppUiDefinition {
   readonly description?: string
   readonly tools?: readonly string[]
   /**
+   * Bundled tools (the app's own TOOL.md) that this app's page may call and an
+   * agent session may not. Kept apart from `tools`; an id is in no other list.
+   */
+  readonly pageTools?: readonly string[]
+  /**
    * Subset of `tools` whose results the host displays in this UI: a server
    * publishing the app as an MCP App links each of these tools to the app's
    * `ui://` resource (`_meta.ui.resourceUri`), so calling it opens the panel.

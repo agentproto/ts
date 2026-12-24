@@ -96,10 +96,11 @@ import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
+import { withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
+import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
   appVersionProblem,
-  exposedToolVisible,
   planExposedTools,
   unexposedRequiredTools,
   unmetRequires,
@@ -535,6 +536,8 @@ export interface AppToolCallDeps {
    *  tool on the HTTP twin needs a caller session plus an opt-in or a grant
    *  (or mode `all`), like on the gateway. */
   caller?: ExposedToolCaller
+  /** Set only by the page's own route: the request names no session. Without it a `ui.pageTools` id is refused (apps/page-only). */
+  pageCall?: boolean
   /** `defaults.apps.exposedTools`, resolved by the caller. Set only by the HTTP
    *  twin of `app_tool_call`: it then also accepts an installed app's
    *  `exposes.tools` ids that are not in `ui.tools` (what `agentproto mcp-app`
@@ -860,7 +863,7 @@ async function dispatchAllowlistedAppTool(
     }
     args = scopedArgs
   } else {
-    const effectiveAllowlist: readonly string[] = [...declaredAllowlist, ...APP_UI_DISCOVERY_TOOLS]
+    const effectiveAllowlist: readonly string[] = [...declaredAllowlist, ...APP_UI_DISCOVERY_TOOLS, ...(deps.pageCall ? pageOnlyIds(installed) : [])]
     if (!effectiveAllowlist.includes(input.tool)) {
       return errorResult(
         `app_tool_call: tool "${input.tool}" is not in app "${input.appId}"'s ui.tools allowlist: ` +
@@ -894,8 +897,9 @@ async function dispatchAllowlistedAppTool(
       dispatchArgs = rest
     }
   }
+  const pageOnly = isPageOnly(installed, input.tool) // only the app's own bundled tool runs: no daemon tool, no imported id
   try {
-    if (input.tool.startsWith("imported:")) {
+    if (input.tool.startsWith("imported:") && !pageOnly) {
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
       const rest = input.tool.slice("imported:".length)
       const slash = rest.indexOf("/")
@@ -930,6 +934,7 @@ async function dispatchAllowlistedAppTool(
       )
       if (bundled.found) return textResult(bundled.output)
     }
+    if (pageOnly) return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`)
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
     const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
@@ -961,6 +966,8 @@ export async function performAppToolCall(
   linkClaims?: Readonly<Record<string, string>>,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const installed = appRegistry.getApp(input.appId)
+  const reserved = pageOnlyRefusal(installed, input.tool, deps.pageCall && linkClaims === undefined)
+  if (reserved !== undefined) return errorResult(reserved)
   // AIP-53 availability guard: the UI bridge is the app acting for the user,
   // and its allowlisted tools may write (an `app_data_*` call, a bundled
   // TOOL.md driver with the data dir in its env), so the app's roots must be
@@ -996,41 +1003,6 @@ export async function performAppToolCall(
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
   return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir, installed)
-}
-
-/**
- * Why the HTTP twin refuses this `exposes.tools` call, or undefined when it may
- * run. Same rules as the gateway: its deny grants and deny/allow lists
- * (`gatewayToolRefusal`, any access class), then its visibility rule
- * (`exposedToolVisible`); a `write` or `approve` tool also needs a caller
- * session, so an anonymous request only ever reaches `read` tools.
- */
-function exposedCallRefusal(
-  installed: InstalledApp,
-  entry: AppExposedTool,
-  mode: ExposedToolsMode,
-  caller: ExposedToolCaller | undefined,
-  toolLists: ToolLists | undefined,
-): string | undefined {
-  if (entry.access !== "read" && caller?.sessionId === undefined) {
-    return `is exposed as access: ${entry.access}, which needs a caller session; none was given.`
-  }
-  let name: string
-  try {
-    name = exposedToolName(installed.exposes?.prefix ?? "", entry)
-  } catch (err) {
-    return `has no MCP name: ${err instanceof Error ? err.message : String(err)}`
-  }
-  const gateRefusal = gatewayToolRefusal(name, {
-    ...toolLists,
-    denyGrants: grantsOfCaller(caller, name, caller?.sessionId),
-    callerSessionId: caller?.sessionId,
-  })
-  if (gateRefusal !== undefined) return `("${name}") ${gateRefusal}`
-  if (exposedToolVisible(mode, { appId: installed.appId, entry, name }, caller)) return undefined
-  return entry.access === "read"
-    ? `is exposed as access: read, which defaults.apps.exposedTools "${mode}" does not allow.`
-    : `is exposed as access: ${entry.access}; the caller's AGENT.md does not opt in to "${name}" and its app's requires.apps does not grant it.`
 }
 
 /**
@@ -1087,6 +1059,7 @@ async function dispatchExposedEntry(
   if (!installed || !entry) {
     return { result: errorResult(`exposed tool "${input.id}" is not declared in app "${input.appId}"'s exposes.tools.`) }
   }
+  if (isPageOnly(installed, entry.id)) return { result: errorResult(pageOnlyRefusal(installed, entry.id, false) ?? "") } // never served as an exposed tool
   const args = input.args ?? {}
   try {
     if (entry.id.startsWith("imported:")) {
@@ -3309,7 +3282,7 @@ export function registerAppTools(
       const runs = appRegistry.listRuns()
       const issues = appRegistry.listIssues()
       const repairs = new Map(appRegistry.listRepairs().map(r => [r.appId, r]))
-      return appRegistry.listApps().map(app => ({
+      return appRegistry.listApps().map(listed => withoutPageTools(listed)).map(app => ({
         ...app,
         dataDir: appDataDir(app),
         dirMissing: !existsSync(app.dir),

@@ -74,6 +74,7 @@ interface AppFrontmatterUi {
   readonly description?: string
   readonly tools?: readonly string[]
   readonly renders?: readonly string[]
+  readonly pageTools?: readonly string[]
   readonly toolScope?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly port?: number
   readonly hidden?: boolean
@@ -439,6 +440,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       ...(fm.ui.title !== undefined ? { title: fm.ui.title } : {}),
       ...(fm.ui.description !== undefined ? { description: fm.ui.description } : {}),
       ...(fm.ui.tools !== undefined ? { tools: fm.ui.tools } : {}),
+      ...(fm.ui.pageTools !== undefined ? { pageTools: fm.ui.pageTools } : {}),
       ...(fm.ui.renders !== undefined ? { renders: fm.ui.renders } : {}),
       ...(fm.ui.toolScope !== undefined ? { toolScope: fm.ui.toolScope } : {}),
       ...(fm.ui.port !== undefined ? { port: fm.ui.port } : {}),

@@ -15,6 +15,7 @@
 
 import { isSameApp } from "@agentproto/apps"
 import type { AppRegistry, InstalledApp } from "../registry.js"
+import { isPageOnly } from "../page-only/index.js"
 
 export type CrossAppRefusalCode =
   | "origin_not_installed"
@@ -26,6 +27,7 @@ export type CrossAppRefusalCode =
   | "approve_unsupported"
   | "link_or_device_token"
   | "gateway_verb"
+  | "page_only"
 
 export type CrossAppDecision =
   | { readonly ok: true; readonly access: "read" | "write" }
@@ -57,6 +59,7 @@ export function decideCrossAppCall(
   }
   const target = registry.getApp(targetId)
   if (!target) return refuse("target_not_installed", `app "${targetId}" is not installed.`)
+  if (isPageOnly(target, tool)) return refuse("page_only", `tool "${tool}" of app "${targetId}" is reserved to that app's own page.`)
   const entry = target.exposes?.tools?.find(t => t.id === tool)
   if (!entry) return refuse("not_exposed", `app "${targetId}" does not expose tool "${tool}" in exposes.tools.`)
   if (entry.access === "approve") {

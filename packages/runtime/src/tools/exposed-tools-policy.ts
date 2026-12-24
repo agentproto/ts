@@ -14,6 +14,7 @@
  * provider is installed at a satisfying version ({@link exposedToolGrantsFor}).
  */
 
+import { isPageOnly } from "../apps/page-only/index.js"
 import type { InheritedNow } from "./inherit-deny.js"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -297,7 +298,7 @@ export async function planExposedTools(
       const checked = checkExposedTools(declared, app.exposes?.prefix, m => new Error(m), {
         daemonToolNames: DAEMON_TOOL_NAMES,
       })
-      valid = checked.tools
+      valid = checked.tools.filter(t => !isPageOnly(app, t.id)) // a page-only id is never registered as an exposed tool
       for (const r of checked.refused) {
         skipped.push({
           appId: app.appId,
