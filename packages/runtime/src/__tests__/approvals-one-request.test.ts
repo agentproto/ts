@@ -583,17 +583,19 @@ describe("approval_request", () => {
     expect(e.list()).toHaveLength(1)
   })
 
-  it("says what the stored request really does with the wake, also on a repeat", async () => {
+  it("wakes by default, says what the stored request really does with the wake, also on a repeat", async () => {
     const e = boot()
     await connect(e, "sess_a")
+    // Opened with no wake option: the proven session is woken.
     const first = await call({})
-    expect(first.wakeSet).toBeUndefined()
-    const repeat = await call({ wake: true })
-    expect(repeat).toMatchObject({ id: first.id, reused: true, wakeSet: false, wakeReason: "reused_request_not_waking_this_session" })
-    const own = await call({ wake: true, payload: { to: "w" } })
-    expect(own).toMatchObject({ wakeSet: true })
-    expect(own.wakeReason).toBeUndefined()
-    expect(await call({ wake: true, payload: { to: "w" } })).toMatchObject({ reused: true, wakeSet: true })
+    expect(first).toMatchObject({ wakeSet: true })
+    expect(await call({})).toMatchObject({ id: first.id, reused: true, wakeSet: true })
+    // Opted out: no wake stored, and a repeat that asks for one is told the stored request does not wake it.
+    const quiet = await call({ wake: false, payload: { to: "q" } })
+    expect(quiet.wakeSet).toBeUndefined()
+    expect(e.get(quiet.id as string)?.wake).toBeUndefined()
+    const repeat = await call({ payload: { to: "q" } })
+    expect(repeat).toMatchObject({ id: quiet.id, reused: true, wakeSet: false, wakeReason: "reused_request_not_waking_this_session" })
   })
 
   it("asks for the owner in person, and returns refused_content with the id after a no", async () => {

@@ -71,6 +71,7 @@ import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
+import { openWakeFor } from "./resumption/open-wake.js"
 import {
   defaultApprovalsHomeDir,
   loadAllApprovals,
@@ -141,8 +142,10 @@ export interface ApprovalRequestInput {
    *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.channels}). */
   channels?: readonly ApprovalChannel[]
   expiresAt?: string
-  /** Re-prompt this session or agent label when a human decides. */
-  wake?: ApprovalWakeTarget
+  /** Who to re-prompt when the request ends. A session requester always wakes its own session unless
+   *  this is `false`; an operator requester wakes only a target trusted in-process code names here
+   *  (`resumption/open-wake.ts`). */
+  wake?: ApprovalWakeTarget | false
   /** REACH opt-out or urgency, stored on the record as given. */
   reach?: ApprovalReachOption
   /** A later session of the same agent identity may consume it. Refused
@@ -333,6 +336,15 @@ export interface ApprovalsEngine {
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined>
+  /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
+  isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
+  /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
+   *  stopped waiting while the request stays open). Only the requesting session itself can be armed:
+   *  false, changing nothing, when the record is missing, not pending, already carries a wake, or was
+   *  not opened by that session. */
+  armWake(id: string, sessionId: string): boolean
+  /** Undo `armWake` when a new in-process wait takes the request over; never removes a requested wake. */
+  disarmWake(id: string, sessionId: string): boolean
   /** Add a wake target to an existing PENDING record, next to `wake` (which is
    *  never touched). One per session: adding again for the same session
    *  replaces it. Returns false, changing nothing, when the record is missing
@@ -722,6 +734,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...input.card,
     }) : undefined
 
+    const wakeTarget = openWakeFor(requester, input.wake)
     let record: ApprovalRecord = {
       id,
       kind: input.kind,
@@ -744,7 +757,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.facts?.voluntary ? { voluntary: true as const } : {}),
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
-      ...(input.wake ? { wake: input.wake } : {}),
+      ...(wakeTarget ? { wake: wakeTarget } : {}),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.appId ? { appId: input.appId } : {}),
       channels: requestedChannels,
@@ -822,6 +835,25 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...existing,
       lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
     }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const armWake = (id: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false
+    if (!("sessionId" in existing.requestedBy) || existing.requestedBy.sessionId !== sessionId || openWakeFor(existing.requestedBy, undefined) === undefined) return false
+    const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true } }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const disarmWake = (id: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending" || !existing.wake?.armedByWait || existing.wake.sessionId !== sessionId) return false
+    const { wake: _armed, ...record } = existing
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
     return true
@@ -1438,6 +1470,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
+    armWake,
+    disarmWake,
+    isOwnerDecision,
     moveLateWake,
     removeLateWake,
     getLateWake: id => [...(approvals.get(id)?.lateWake ?? [])],

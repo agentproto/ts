@@ -331,12 +331,13 @@ describe("identity is the operator-assigned label, not the mutable label", () =>
     expect(agentIdentityOf(sessions.get("sess_w1"))).not.toBe(agentIdentityOf(sessions.get("sess_w2")))
   })
 
-  it("the approval wake by agent label also ignores a session that only renamed itself", () => {
+  it("the approval wake never resolves by agent label, so a renamed session cannot receive it", () => {
     agent("sess_real", "Ops")
     sessions.set("sess_impostor", descriptor("sess_impostor", { label: "Ops", startedAt: new Date(T0 + HOUR).toISOString() }))
-    expect(resolveWakeTarget(registry, { agent: "ops" })?.id).toBe("sess_real")
-    retire("sess_real")
     expect(resolveWakeTarget(registry, { agent: "ops" })).toBeUndefined()
+    expect(resolveWakeTarget(registry, { sessionId: "sess_real" })?.id).toBe("sess_real")
+    retire("sess_real")
+    expect(resolveWakeTarget(registry, { sessionId: "sess_real" })).toBeUndefined()
   })
 
   it("an impostor cannot open, read or close the real agent's follow-ups", async () => {

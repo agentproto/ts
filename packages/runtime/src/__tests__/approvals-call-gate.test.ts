@@ -551,6 +551,36 @@ describe("approval_request { exception } takes nothing beside it", () => {
   })
 })
 
+describe("approval_request { exception } wakes the session that asked", () => {
+  const DENY_A = { agents: { drafter: { rules: { [SEND]: { decision: "deny", exception: ["owner"] } } } } }
+  const connect = async (callerSessionId: string) => {
+    const server = new McpServer({ name: "t", version: "1" })
+    registerApprovalTools(server, { engine, callerSessionId })
+    const client = new Client({ name: "c", version: "1" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+    return client
+  }
+  const text = (out: unknown) => JSON.parse(((out as { content: Array<{ text: string }> }).content)[0]!.text) as Record<string, unknown>
+
+  it("the exception request carries the wake and says so; wake: false is refused beside it", async () => {
+    rules = sealed(DENY_A)
+    const gate = gateWith()
+    installCallGate(gate)
+    const first = await gate.check(call())
+    if (first.kind !== "refuse") throw new Error("expected a refusal")
+    const refusal = first.refusal.request!.input.exception.refusal
+    const client = await connect("sess_a")
+
+    const refused = text(await client.callTool({ name: "approval_request", arguments: { exception: { refusal }, wake: false } }))
+    expect(refused).toMatchObject({ code: "field_not_allowed" })
+
+    const opened = text(await client.callTool({ name: "approval_request", arguments: { exception: { refusal } } }))
+    expect(opened).toMatchObject({ kind: "exception", wakeSet: true })
+    expect(engine.get(opened.id as string)?.wake).toEqual({ sessionId: "sess_a" })
+  })
+})
+
 describe("an approved exception is for the rule it departed from", () => {
   const DENY_A = { agents: { drafter: { rules: { [SEND]: { decision: "deny", exception: ["owner"] } } } } }
   async function approveFor(gate: CallGate) {

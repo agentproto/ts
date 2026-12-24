@@ -128,8 +128,8 @@ describe("requestable target: what the daemon accepts", () => {
     expect(none.wake).toBeUndefined()
     expect(none.wakeSet).toBe(false)
     expect(none.wakeReason).toBe("unidentified")
-    // No wake asked: nothing to explain.
-    expect((await request(anon, {}, { ...PAYLOAD, number: 15 })).wakeSet).toBeUndefined()
+    // The wake is on by default: with none asked, an unproven caller is still told it gets none.
+    expect(await request(anon, {}, { ...PAYLOAD, number: 15 })).toMatchObject({ wakeSet: false, wakeReason: "unidentified" })
   })
 
   it("refuses a payload outside the schema (extra key, bad sha, another action)", async () => {

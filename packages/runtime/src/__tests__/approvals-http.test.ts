@@ -104,22 +104,24 @@ describe("Approvals HTTP: request / list / get / consume", () => {
     })
   })
 
-  it("POST /approvals keeps a wake target and drops a malformed one", async () => {
+  it("POST /approvals never takes the wake target from the body, and says so", async () => {
     await withServer([], async (base, engine) => {
-      const post = async (wake: unknown): Promise<string> => {
+      const post = async (wake: unknown): Promise<{ id: string; wakeIgnored?: { reason: string } }> => {
         const res = await fetch(`${base}/approvals`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, wake }),
         })
-        return ((await res.json()) as { id: string }).id
+        return (await res.json()) as { id: string; wakeIgnored?: { reason: string } }
       }
-      expect(engine.get(await post({ sessionId: "sess_a", agent: " emploi " }))?.wake).toEqual({
-        sessionId: "sess_a",
-        agent: "emploi",
-      })
-      expect(engine.get(await post({ sessionId: 7 }))?.wake).toBeUndefined()
-      expect(engine.get(await post("sess_a"))?.wake).toBeUndefined()
+      for (const wake of [{ sessionId: "sess_a", agent: " emploi " }, { sessionId: 7 }, "sess_a", true]) {
+        const out = await post(wake)
+        expect(engine.get(out.id)?.wake).toBeUndefined()
+        expect(out.wakeIgnored?.reason).toBe("unproven_target")
+      }
+      // No wake asked, or an explicit opt-out: nothing to report.
+      expect((await post(undefined)).wakeIgnored).toBeUndefined()
+      expect((await post(false)).wakeIgnored).toBeUndefined()
     })
   })
 
