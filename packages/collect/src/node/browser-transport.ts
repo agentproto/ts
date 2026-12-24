@@ -1194,11 +1194,15 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         const found = await locked(async () => {
           const before = entry.url
           let hit = false
+          // What is left of the deadline bounds this poll.
+          const bound = Math.max(1, Math.min(evalTimeout, left()))
+          const byDeadline = left() <= evalTimeout
           try {
-            // What is left of the deadline bounds this poll.
-            hit = await run<boolean>(entry, check, { timeoutMs: Math.max(1, Math.min(evalTimeout, left())) })
+            hit = await run<boolean>(entry, check, { timeoutMs: bound })
           } catch (e) {
-            if (left() <= 0) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
+            // The deadline is reached when the clock says so, or when the poll bounded by it ran out: its timer may fire just before `left()` drops to 0.
+            const ranOut = e instanceof TransportError && e.origin instanceof McpError && e.origin.kind === "timeout"
+            if (left() <= 0 || (byDeadline && ranOut)) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
             throw e
           }
           // After every poll: the page may have moved to a verification page, which also explains a timeout.

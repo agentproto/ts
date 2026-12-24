@@ -851,6 +851,34 @@ describe("page actions", () => {
     expectClean(server, transport)
   })
 
+  it("a deadline reached by the poll that was bounded by it is `empty`, even when the timer fires just before the clock says so", async () => {
+    // The clock never shows the last millisecond: the poll's timer (its bound is what is left of the deadline) fires while `left()` still says 1 ms.
+    const t0 = Date.now()
+    const base = 1_000_000
+    const clock = { now: () => base + Math.min(Date.now() - t0, 199), sleep: async () => {} }
+    const { server, transport } = await setup({}, { evaluateTimeoutMs: 30_000, pace: { minMs: 0, maxMs: 0, clock } })
+    const page = await transport.open("https://a.test/")
+    server.inject.hang!.add("browser_evaluate")
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 200 }))
+    expect(e.cause).toBe("empty")
+    expect(e.message).toContain("timed out after 200 ms")
+    server.inject.hang!.clear()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("a poll that times out on its own bound, with deadline left, is not the deadline", async () => {
+    // The bound is the evaluate timeout (shorter than what is left): its timeout is an error of the page, not the end of the wait.
+    const { server, transport } = await setup({}, { evaluateTimeoutMs: 100 })
+    const page = await transport.open("https://a.test/")
+    server.inject.hang!.add("browser_evaluate")
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 60_000 }))
+    expect(e.cause).toBe("network")
+    server.inject.hang!.clear()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
   it("counts a blank tab against the page cap", async () => {
     const { server, transport } = await setup({}, { maxPages: 2 })
     const a = await transport.open("about:blank")
