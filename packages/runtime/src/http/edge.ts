@@ -122,7 +122,8 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
     ...(setting.state === "invalid" ? { invalid: setting.reason } : table.state === "invalid" ? { invalid: table.reason } : {}),
     byLabel: table.state === "ok" ? table.byLabel : new Map(),
     ids,
-    ofSetting: setting.state === "ok" ? [...setting.ids] : [],
+    // A required panel the operator also wrote in the setting is still a panel: it is not counted here (it stays in `ids`, on its own host).
+    ofSetting: setting.state === "ok" ? setting.ids.filter(id => !required.some(r => canonical(r) === canonical(id))) : [],
     reads,
     canonical,
     known: input?.known ?? (() => false),

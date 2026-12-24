@@ -80,6 +80,23 @@ describe("a required panel does not make the others' doors close on doubt", () =
   it("with an app in the setting, the panel changes nothing for the others' doors", () => {
     expect(snapshot(mk({ isolated: [RULES] }, true), false)).toEqual(snapshot(mk({ isolated: [RULES] }, false), false))
   })
+  it("a panel the operator also wrote in the setting is not counted as an app of the setting; the other apps there are", () => {
+    expect(settingIdsOf(mk({ isolated: [PANEL] }, true))).toEqual([])
+    expect(settingIdsOf(mk({ isolated: [PANEL, RULES] }, true))).toEqual([RULES])
+    expect(snapshot(mk({ isolated: [PANEL] }, true), false)).toEqual(snapshot(mk(undefined, false), false))
+    expect(snapshot(mk({ isolated: [PANEL] }, true), true)).toEqual(snapshot(mk(undefined, false), true))
+    // It stays on its own host: the edge's list still holds it once.
+    expect(isolatedIdsOf(mk({ isolated: [PANEL] }, true))).toEqual([PANEL])
+  })
+  it("an old name of the panel is filtered like its current name", () => {
+    const NEW = "@agentproto/session-chat"
+    const OLD = "@agentik/session-chat"
+    const reg = { getApp: (id: string) => ([NEW, RULES].includes(id) ? {} : undefined) }
+    const input = isolationInputOf(reg, { setting: readIsolationSetting({ isolated: [OLD, RULES] }), required: [NEW] })
+    expect(settingIdsOf(input)).toEqual([RULES])
+    const other = isolationInputOf(reg, { setting: readIsolationSetting({ isolated: [NEW] }), required: [OLD] })
+    expect(settingIdsOf(other)).toEqual([])
+  })
   it("the panel itself is still covered where a door names it: refused to a page, not installable, listed with the edge's ids", () => {
     restore = installIsolation(mk(undefined, true))
     expect(asRequest("http://evil.example", operator, () => isolatedAppRefusal(PANEL))).toBeDefined()
