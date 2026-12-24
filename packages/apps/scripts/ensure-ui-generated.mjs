@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Cheap existence gate for the four gitignored `panel.generated.ts` modules
- * (work-board / review-panel / store / approvals), run from the package's
+ * Cheap existence gate for the gitignored generated UI files
+ * (the work-board / review-panel / store / approvals `panel.generated.ts` modules and Mail Triage's `.agentproto/ui/index.html`), run from the package's
  * prebuild/precheck-types/pretest/pretest:watch hooks.
  *
  * Why a check instead of an unconditional `generate:ui`: since #1940 every
@@ -34,6 +34,7 @@ const GENERATED = [
   "src/review-panel/panel.generated.ts",
   "src/store/panel.generated.ts",
   "src/approvals/panel.generated.ts",
+  "mail-triage/.agentproto/ui/index.html",
 ]
 
 const missing = GENERATED.filter((rel) => !existsSync(join(pkgRoot, rel)))

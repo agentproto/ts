@@ -14,7 +14,7 @@ entries:
 | Entry | Shape | Written by |
 | --- | --- | --- |
 | `rules.json` | `{ version, order[], guard{terms[]}, never_file[], families[] }` | the operator |
-| `settings.json` | `{ caps{default,overrides{}}, stale_after_min, connection, mailbox }` | the operator |
+| `settings.json` | `{ caps{default,overrides{}}, stale_after_min, connection, mailbox, connections_url }` | the operator |
 | `runs/<id>.json` | one pass: `{ id, started_at, finished_at, status, source, reached_mailbox, run_ref, families[], waiting[], errors[], drafts_created, replies_sent }` | `mailtriage.run.open`, `mailtriage.run.record` |
 | `runs/index.json` | `{ version, runs[] }`, one summary line per pass, newest first | the same tools |
 | `waiting.json` | `{ updated_at, run_id, items[] }`, the waiting list of the latest recorded pass | `mailtriage.run.record` |
@@ -37,6 +37,10 @@ entries:
 - `stale_after_min`: minutes after which a started pass without a record
   counts as failed.
 - `connection`, `mailbox`: filled in on the installation; empty in the seed.
+- `connections_url`: address of the host page where connections and their
+  rights are managed (an `http(s)://` address, or a path on the host such as
+  `/something`). Empty in the seed; while empty the screen shows an
+  instruction and no link.
 
 ## `runs/`
 

@@ -2,5 +2,6 @@
   "caps": { "default": 100, "overrides": {} },
   "stale_after_min": 90,
   "connection": null,
-  "mailbox": null
+  "mailbox": null,
+  "connections_url": ""
 }

@@ -1,0 +1,32 @@
+import { shellEn } from "./shell.en.js"
+import { shellFr } from "./shell.fr.js"
+import { inboxEn } from "./inbox.en.js"
+import { inboxFr } from "./inbox.fr.js"
+import { historyEn } from "./history.en.js"
+import { historyFr } from "./history.fr.js"
+import { rulesEn } from "./rules.en.js"
+import { rulesFr } from "./rules.fr.js"
+import { moreEn } from "./more.en.js"
+import { moreFr } from "./more.fr.js"
+
+// One table pair per page; adding a page adds a pair here and nothing else.
+export const en = { ...shellEn, ...inboxEn, ...historyEn, ...rulesEn, ...moreEn }
+export type StringKey = keyof typeof en
+export const fr: Record<StringKey, string> = { ...shellFr, ...inboxFr, ...historyFr, ...rulesFr, ...moreFr }
+
+export type Locale = "en" | "fr"
+
+/** English by default; French when the browser language is French. */
+export function pickLocale(language: string | undefined): Locale {
+  return (language ?? "").toLowerCase().startsWith("fr") ? "fr" : "en"
+}
+
+let current: Locale = "en"
+
+export function setLocale(locale: Locale): void {
+  current = locale
+}
+
+export function t(key: StringKey): string {
+  return (current === "fr" ? fr[key] : en[key]) ?? en[key]
+}
