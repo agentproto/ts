@@ -20,6 +20,8 @@ import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
 import { operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
 import { readRulesSeal } from "../approvals/rules/seal.js"
+import { readRulesNow } from "../approvals/call-gate/rules-read.js"
+import { CONFIG_FILE_PATH } from "../config/config.js"
 import { attestedIdentityOf } from "../sessions/attested-identity.js"
 import { loadRulesInput } from "../approvals/rules/source.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
@@ -62,6 +64,9 @@ export interface RegisterPermissionsToolsOptions {
   rulesInput?: () => Promise<RulesInput> | RulesInput
   /** Test seam: the seal the rules view reads. Omitted: the daemon's own seal. */
   rulesSeal?: () => SealRead
+  /** Test seams: where the rules view and the preview read the configuration and the seal. Omitted: the daemon's own. */
+  configPath?: string
+  stateDir?: string
   /** The app call token header of this request: a caller that carries one and no session is an app, not the operator. */
   appCallToken?: string
 }
@@ -89,8 +94,13 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     sharedProfiles,
     rulesInput,
     rulesSeal,
+    configPath,
+    stateDir,
     appCallToken,
   } = opts
+  // What the gate loads for a call, read without writing: the same reading the daemon's gate uses (`readRulesNow`).
+  const loadedNow = async (): Promise<Awaited<ReturnType<typeof readRulesNow>>> =>
+    rulesInput ? { input: await rulesInput(), sealMissing: false } : readRulesNow(configPath ?? CONFIG_FILE_PATH(), stateDir ?? defaultApprovalsHomeDir())
 
   server.tool(
     "permissions_explain",
@@ -156,8 +166,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           }
         }
         if (input.rules === true) {
-          const rules = rulesInput ? await rulesInput() : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
-          return text({ ok: true, ...rulesView(rules, rulesSeal ? rulesSeal() : readRulesSeal(defaultApprovalsHomeDir())) })
+          return text({ ok: true, ...rulesView(await loadedNow(), rulesSeal ? rulesSeal() : readRulesSeal(stateDir ?? defaultApprovalsHomeDir())) })
         }
       }
       // `asSessionId` is the operator's lens (a caller with no session
@@ -204,12 +213,9 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             : { kind: "session", session: self }
       }
       if (input.target !== undefined && input.agent !== undefined) {
-        const rules = rulesInput
-          ? await rulesInput()
-          : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
         const preview = await previewForAgent({
           operator: operatorOfAgentName(input.agent)!,
-          rules,
+          loaded: await loadedNow(),
           call: {
             target: input.target,
             ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
@@ -218,7 +224,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
           },
         })
-        return text({ ok: true, target: input.target, preview })
+        return text({ ok: true, target: input.target, preview, ...targetNotes(input.target, input.category) })
       }
       if (input.target !== undefined) {
         const chain = agentChainOf(selfId, id => registry.get(id))
@@ -238,7 +244,6 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
           },
         })
-        const name = input.target.startsWith("agentproto/") ? input.target.slice("agentproto/".length) : undefined
         const who = attestedIdentityOf(selfId, selfId === undefined ? undefined : registry.get(selfId))
         return text({
           ok: true,
@@ -249,15 +254,7 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ? { identified: false, reason: who.reason }
             : { identified: true, operator: who.operator, proved: who.proved,
                 ...(who.proved ? {} : { unprovedBecause: registry.get(selfId!)?.operatorProved === false ? "launched_without_proof" : "predates_proof" }) },
-          ...(name === "created_tool_call"
-            ? { createdToolNote: "a created tool is always asked: the agent writes it, so its name does not say what it does. A rule can refuse it (deny); an allow or an ask rule changes nothing." }
-            : {}),
-          ...(name !== undefined && isAnswerTool(name)
-            ? { answerToolNote: "the tools that ask for, wait on and answer approvals are never held by a rule: a rule that asked for an approval first would leave that approval impossible to open or answer." }
-            : {}),
-          ...(input.category !== undefined
-            ? { categoryNote: "category was given by the caller and is read as declared only: a category rule can tighten the answer, never allow" }
-            : {}),
+          ...targetNotes(input.target, input.category),
         })
       }
       if (input.action === undefined) {
@@ -332,5 +329,21 @@ async function defaultSharedProfiles(): Promise<readonly string[]> {
     return (await loadConfig()).defaults?.spawn?.sharedProfiles ?? []
   } catch {
     return []
+  }
+}
+
+/** What the explanation says about a target the rules do not decide as usual: the same words for a session and for an agent name. */
+function targetNotes(target: string, category: string | undefined): Record<string, string> {
+  const name = target.startsWith("agentproto/") ? target.slice("agentproto/".length) : undefined
+  return {
+    ...(name === "created_tool_call"
+      ? { createdToolNote: "a created tool is always asked: the agent writes it, so its name does not say what it does. A rule can refuse it (deny); an allow or an ask rule changes nothing." }
+      : {}),
+    ...(name !== undefined && isAnswerTool(name)
+      ? { answerToolNote: "the tools that ask for, wait on and answer approvals are never held by a rule: a rule that asked for an approval first would leave that approval impossible to open or answer." }
+      : {}),
+    ...(category !== undefined
+      ? { categoryNote: "category was given by the caller and is read as declared only: a category rule can tighten the answer, never allow" }
+      : {}),
   }
 }

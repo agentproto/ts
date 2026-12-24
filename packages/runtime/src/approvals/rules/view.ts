@@ -58,6 +58,8 @@ export interface RulesView {
   /** Rules in the configuration that are not (or no longer) the sealed ones. Shown apart: they never loosen anything. */
   handWritten: { state: "none" } | { state: "unreadable"; reason: string } | { state: "rules"; rules: HandWrittenRow[] }
   reports: RuleReport[]
+  /** Whether the gate can read the rules at all: when it cannot, it asks the owner whatever the rows below say. */
+  state: { configuration: "readable" | "unreadable"; sealMissing: boolean; words: string[] }
 }
 
 const layerRowOf = (l: Layer): LayerRow => ({
@@ -96,7 +98,14 @@ const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }):
   : "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception"
 
 /** The sealed rules, one row each, with what the seal says about who wrote them and what the configuration holds beside them. */
-export function rulesView(input: RulesInput, seal: SealRead): RulesView {
+export function rulesView(loaded: LoadedRules | "unreadable", seal: SealRead): RulesView {
+  const unreadable = loaded === "unreadable"
+  const input: RulesInput = unreadable ? { sealed: { state: "absent" }, unsealed: { state: "absent" } } : loaded.input
+  const sealMissing = !unreadable && loaded.sealMissing
+  const words = [
+    ...(unreadable ? ["the configuration cannot be read: the gate asks the owner instead of reading it as no rules, and the rows below are empty because nothing could be read"] : []),
+    ...(sealMissing ? ["the rules seal is gone, or cannot be read, while the journal keeps the trace of sealed rules: the gate asks the owner for anything looser than a refusal, whatever the rows below say"] : []),
+  ]
   const provenance: RulesProvenance =
     seal.kind === "ok" ? { state: "sealed", author: seal.seal.author, channel: seal.seal.channel, sealedAt: seal.seal.sealedAt, hash: seal.seal.hash, perRule: "unknown" }
     : seal.kind === "corrupt" ? { state: "corrupt", reason: seal.reason }
@@ -112,6 +121,7 @@ export function rulesView(input: RulesInput, seal: SealRead): RulesView {
       : loose.state === "unreadable" ? { state: "unreadable", reason: loose.reason }
       : { state: "none" },
     reports: input.reports ?? [],
+    state: { configuration: unreadable ? "unreadable" : "readable", sealMissing, words },
   }
 }
 
@@ -149,6 +159,7 @@ export const NOT_FORESEEN = [
   "the launchers of a real session (a rule written for a launcher also holds its sub-agents)",
   "refusals a session inherits, its tool restrictions and its scope",
   "an approval or a refusal already given for a call, and what a session's own settings (hooks.json, permissionHold) do beside the rules",
+  "a rules write a stop left half done: the gate finishes it before it reads, the preview writes nothing and reads the copy as it is (an unsealed copy can only tighten)",
 ]
 
 const stepsText = (steps: ReadonlyArray<{ who?: string; all?: string[] }>): string[] => steps.map(s => s.who ?? `all(${(s.all ?? []).join(", ")})`)
@@ -173,19 +184,20 @@ export function previewDecisionOf(d: GateDecision): PreviewDecision {
  */
 export async function previewForAgent(opts: {
   operator: string
-  rules: RulesInput
+  /** What the gate reads now (`readRulesNow`): the rules, whether the seal is missing, or `unreadable`. */
+  loaded: LoadedRules | "unreadable"
   call: Omit<GateCall, "site" | "payload" | "peek">
-  loaded?: LoadedRules | "unreadable"
 }): Promise<AgentPreview> {
   const agent: AgentIdentity = { operator: opts.operator }
   const gate = createCallGate({
-    loadRules: async () => opts.loaded ?? { input: opts.rules, sealMissing: false },
+    loadRules: async () => opts.loaded,
     chainOf: () => ({ agent, launchers: [] }),
     attestedOperatorOf: () => undefined,
     findApprovalForCall: () => undefined,
   })
   const decision = await gate.check({ ...opts.call, site: "daemon", payload: null, peek: true, sessionId: PREVIEW_SESSION })
-  const own = opts.rules.sealed.state === "ok" && opts.rules.sealed.rules.layers.has(agentLayerKey(opts.operator) ?? "")
+  const rules = opts.loaded === "unreadable" ? undefined : opts.loaded.input
+  const own = rules?.sealed.state === "ok" && rules.sealed.rules.layers.has(agentLayerKey(opts.operator) ?? "")
   return { agent: opts.operator, assumed: ASSUMED, notForeseen: NOT_FORESEEN, noOwnRule: !own, ...(own ? {} : { note: "no rule of its own for this agent: the answer is the common one (defaults, the shared layers, the `*` of defaults)" }), decision: previewDecisionOf(decision), reports: decision.reports }
 }
 

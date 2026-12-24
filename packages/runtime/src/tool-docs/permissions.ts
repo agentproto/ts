@@ -109,12 +109,12 @@ export const permissionsToolDoc = defineToolFamilyDoc({
         {
           label: "What would the gate say for this agent?",
           args: { target: "app:crm/send_mail", agent: "drafter" },
-          outcome: "Returns `{ ok, target, preview }`: the gate's own answer (`pass`, `refuse`, `ask` or `path`) for the agent named, read as proved and launched by nobody, with `assumed`, `notForeseen` and, for an agent no rule names, `noOwnRule` and a note. Nothing is opened, remembered or counted.",
+          outcome: "Returns `{ ok, target, preview }`: the gate's own answer (`pass`, `refuse`, `ask` or `path`) for the agent named, read as proved and launched by nobody, with `assumed`, `notForeseen` and, for an agent no rule names, `noOwnRule` and a note. It reads the configuration, the seal and the journal the way the daemon's gate does: a corrupt or vanished seal, or an unreadable configuration, gives `ask`, as it does for a call. Nothing is opened, remembered, counted or written.",
         },
         {
           label: "Read the sealed rules",
           args: { rules: true },
-          outcome: "Returns `{ ok, provenance, layers, rules, handWritten, reports }`: one row per sealed rule (layer, target, verdict, responders, exception), the author, channel and date of the seal for the whole block (`author` and `writtenAt` per rule are `unknown`), and the rules written by hand outside the seal, apart, each with its real effect.",
+          outcome: "Returns `{ ok, provenance, layers, rules, handWritten, reports, state }`: one row per sealed rule (layer, target, verdict, responders, exception), the author, channel and date of the seal for the whole block (`author` and `writtenAt` per rule are `unknown`), the rules written by hand outside the seal, apart, each with its real effect, and `state` (an unreadable configuration or a vanished seal, in words).",
         },
       ],
       returns: "`decision` and the `action` description; with `target`, `policy` and `source` instead, and an `identity` block: `{ identified: false, reason }`, or `{ identified: true, operator, proved }` with `unprovedBecause` (`launched_without_proof` or `predates_proof`) when the operator was not proved at launch.",

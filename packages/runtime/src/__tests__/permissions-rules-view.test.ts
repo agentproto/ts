@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -13,6 +13,8 @@ import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { agentChainOf } from "../approvals/rules/explain.js"
 import { createCallGate } from "../approvals/call-gate/gate.js"
 import { previewDecisionOf } from "../approvals/rules/view.js"
+import { createDaemonCallGate } from "../approvals/call-gate/daemon.js"
+import { hashRulesBlock } from "../approvals/rules/seal.js"
 import type { RulesInput } from "../approvals/rules/types.js"
 import type { SealRead } from "../approvals/rules/seal.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
@@ -163,23 +165,89 @@ describe("the preview by agent name gives the verdict of the gate", () => {
   })
 })
 
+/** Real files in a temp folder: the configuration, the seal, the journal, the way the daemon's gate reads them. */
+function files(over: { config?: unknown | "garbage"; seal?: "ok" | "corrupt" | "absent"; journal?: boolean; marker?: boolean } = {}) {
+  const state = join(home, "state"); const config = join(home, "config.json")
+  mkdirSync(join(state, "audit"), { recursive: true })
+  if (over.config === "garbage") writeFileSync(config, "{ not json")
+  else if (over.config !== undefined) writeFileSync(config, JSON.stringify(over.config))
+  const seal = over.seal ?? "ok"
+  if (seal !== "absent") writeFileSync(join(state, "rules-seal.json"), JSON.stringify({ block, hash: seal === "ok" ? hashRulesBlock(block) : "deadbeef", author: "owner", channel: "web_click", sealedAt: "2026-12-20T10:00:00.000Z" }))
+  if (over.journal) writeFileSync(join(state, "audit", "audit-log.jsonl"), JSON.stringify({ action: "approval.rule_changed" }) + "\n")
+  if (over.marker) writeFileSync(join(state, "rules-apply.json"), JSON.stringify({ hash: hashRulesBlock(block), block, copyHash: "old" }))
+  return { state, config }
+}
+
+describe("the preview reads the rules' state the way the daemon's gate does (real files)", () => {
+  const cases: Array<[string, Parameters<typeof files>[0]]> = [
+    ["sealed, configuration the same", { config: { approvals: { rules: block } }, seal: "ok" }],
+    ["a corrupt seal", { config: { approvals: { rules: block } }, seal: "corrupt" }],
+    ["no seal file but the journal keeps the trace of sealed rules", { config: { approvals: { rules: block } }, seal: "absent", journal: true }],
+    ["an unreadable configuration", { config: "garbage", seal: "ok" }],
+    ["no rules at all", { seal: "absent" }],
+    ["rules in the configuration, never sealed", { config: { approvals: { rules: block } }, seal: "absent" }],
+  ]
+  const agents = ["lead", "drafter", "ghost"]
+  const targets = ["app:crm/read_all", "app:crm/send_mail", "app:crm/wipe", "app:crm/other"]
+  for (const [name, setup] of cases) {
+    it(`${name}: the preview is the verdict of the gate for every agent x tool`, async () => {
+      const { state, config } = files(setup)
+      const gate = createDaemonCallGate({ registry: { get: id => rows[id] as never }, findApprovalForCall: () => undefined, stateDir: state, configPath: config, log: () => {} })
+      const h = tool({ rulesInput: undefined, configPath: config, stateDir: state })
+      for (const agent of agents) {
+        for (const target of targets) {
+          const preview = await call(h, { target, agent })
+          const real = await gate.check({ site: "daemon", target, payload: null, sessionId: agent === "ghost" ? "nobody" : agent })
+          expect(preview.preview.decision, `${agent} ${target}`).toEqual(previewDecisionOf(real))
+        }
+      }
+    })
+  }
+  it("the cases above are not all `pass`: a corrupt seal, a vanished seal and an unreadable configuration ask the owner", async () => {
+    for (const setup of [{ config: { approvals: { rules: block } }, seal: "corrupt" }, { seal: "absent", journal: true, config: { approvals: { rules: block } } }, { config: "garbage", seal: "ok" }] as const) {
+      rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
+      const { state, config } = files(setup)
+      const body = await call(tool({ rulesInput: undefined, configPath: config, stateDir: state }), { target: "app:crm/read_all", agent: "drafter" })
+      expect(body.preview.decision.kind, JSON.stringify(setup)).toBe("ask")
+    }
+  })
+  it("the rules view says it in words: unreadable configuration, vanished seal", async () => {
+    const a = files({ config: "garbage" })
+    const view = await call(tool({ rulesInput: undefined, configPath: a.config, stateDir: a.state, rulesSeal: undefined }), { rules: true })
+    expect(view.state).toMatchObject({ configuration: "unreadable", sealMissing: false })
+    expect(view.state.words.join(" ")).toMatch(/configuration cannot be read/)
+    rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
+    const b = files({ config: { approvals: { rules: block } }, seal: "corrupt" })
+    const view2 = await call(tool({ rulesInput: undefined, configPath: b.config, stateDir: b.state, rulesSeal: undefined }), { rules: true })
+    expect(view2.state).toMatchObject({ configuration: "readable", sealMissing: true })
+    expect(view2.state.words.join(" ")).toMatch(/seal is gone/)
+    expect(view2.provenance.state).toBe("corrupt")
+  })
+})
+
 describe("the preview and the view leave no trace", () => {
-  it("no audit line, nothing written in the daemon's state, no request opened, the registry untouched", async () => {
-    mkdirSync(join(home, "state"), { recursive: true })
-    writeFileSync(join(home, "state", "keep.json"), "{}")
-    const before = listing(home)
+  it("nothing is written in the real folders, even with a rules write left half done; no audit line; the registry is untouched", async () => {
+    const { state, config } = files({ config: { approvals: { rules: { defaults: { "*": "ask" } } } }, seal: "ok", journal: true, marker: true })
+    const snapshot = (): Record<string, string> => Object.fromEntries(listing(home).map(f => { const p = join(home, f); try { return [f, readFileSync(p, "utf8")] } catch { return [f, "<dir>"] } }))
+    const before = snapshot()
+    expect(Object.keys(before)).toEqual(expect.arrayContaining(["config.json", "state/rules-apply.json", "state/rules-seal.json"]))
     const touched: string[] = []
     const watched = new Proxy(registry, { get: (t, k) => { touched.push(String(k)); return (t as never)[k] } }) as SessionsRegistry
-    const reports: unknown[] = []
-    const h = tool({ registry: watched })
+    const h = tool({ registry: watched, rulesInput: undefined, configPath: config, stateDir: state, rulesSeal: undefined })
     for (const t of ["app:crm/send_mail", "app:crm/wipe", "app:crm/read_all", "app:crm/other"]) {
       for (const agent of ["lead", "drafter", "ghost"]) await call(h, { target: t, agent })
     }
     await call(h, { rules: true })
     expect(audited.n).toBe(0)
-    expect(listing(home)).toEqual(before)
+    expect(snapshot()).toEqual(before)
     expect(touched.filter(k => k !== "get")).toEqual([])
-    expect(reports).toEqual([])
+  })
+  it("the daemon's gate, by contrast, does finish that half-done write when it reads: the preview is not that gate", async () => {
+    const { state, config } = files({ config: { approvals: { rules: { defaults: { "*": "ask" } } } }, seal: "ok", marker: true })
+    writeFileSync(config, JSON.stringify({ approvals: { rules: block } }))
+    const gate = createDaemonCallGate({ registry: { get: id => rows[id] as never }, findApprovalForCall: () => undefined, stateDir: state, configPath: config, log: () => {} })
+    await gate.check({ site: "daemon", target: "app:crm/read_all", payload: null, sessionId: "lead" })
+    expect(existsSync(join(state, "rules-apply.json"))).toBe(false)
   })
   it("the daemon's own gate is never reached: no report to its journal, no approval looked for, none used, no refusal looked up", async () => {
     const seen = { report: 0, approval: 0, refusal: 0, consume: 0, load: 0 }
@@ -202,5 +270,22 @@ describe("the preview and the view leave no trace", () => {
     const body = await call(tool(), { target: "app:crm/send_mail", agent: "drafter" })
     expect(body.preview.decision).toMatchObject({ kind: "refuse", code: "rule_denied" })
     expect(JSON.stringify(body)).not.toMatch(/ref_[0-9a-f]{8}|operationId|"request"/)
+  })
+})
+
+describe("the notes of the session explanation are the ones of the preview", () => {
+  it("an answer tool, a created tool and a given category carry their note, from the same code", async () => {
+    const h = tool()
+    for (const target of ["agentproto/approval_request", "agentproto/permissions_respond"]) {
+      const viaAgent = await call(h, { target, agent: "lead" })
+      const viaSession = await call(tool({ callerSessionId: "lead" }), { target })
+      expect(viaAgent.answerToolNote).toBeDefined()
+      expect(viaAgent.answerToolNote).toBe(viaSession.answerToolNote)
+    }
+    const created = await call(h, { target: "agentproto/created_tool_call", agent: "lead" })
+    expect(created.createdToolNote).toBe((await call(tool({ callerSessionId: "lead" }), { target: "agentproto/created_tool_call" })).createdToolNote)
+    const cat = await call(h, { target: "app:bank/pay", agent: "lead", category: "money" })
+    expect(cat.categoryNote).toMatch(/declared only/)
+    expect((await call(h, { target: "app:crm/read_all", agent: "lead" })).answerToolNote).toBeUndefined()
   })
 })
