@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { OPENCODE_BUILTIN_VERSION, opencodeBuiltinAgents, readOpencodeConfigs, withOpencodeAskLines, type OpencodeBuiltinAgents } from "../opencode-permission.js"
 
 type B = Record<string, unknown>
@@ -165,6 +165,9 @@ describe("a built-in agent's refusal that held without our line holds with it", 
 })
 
 describe("crossing built-in agents, keys, operator layers and our lines, against an independent reader", () => {
+  // The cases are synchronous: yield to the event loop after each one, or vitest's worker messaging times out ("Timeout calling onTaskUpdate") when they run back to back.
+  afterEach(() => new Promise<void>(r => setImmediate(r)))
+
   // OpenCode's rule list, read from scratch: the measured built-in rules, then every general block (layer after layer), then every block of the agent
   // (layer after layer), then the two trailing denies; each block flattened in key order; the LAST rule that matches the tool and the resource decides.
   const canon = (k: string): string => (k === "bash" ? "shell" : k === "write" || k === "apply_patch" ? "edit" : k)
