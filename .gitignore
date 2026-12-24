@@ -73,6 +73,9 @@ packages/catalog-sync/generated/
 !packages/apps/mail-triage/.agentproto/**
 !packages/apps/model-catalog-watch/.agentproto/
 !packages/apps/model-catalog-watch/.agentproto/**
+# Mail Triage's built screen stays ignored inside its app bundle (re-declared
+# after the exception above, which would otherwise unignore it).
+packages/apps/mail-triage/.agentproto/ui/index.html
 
 # git worktrees for parallel agent WPs (orchestration-local, never commit).
 # Kept inside the repo root so the cowork sandbox can reach them; ignored here

@@ -6,7 +6,7 @@ This folder is an app in folder form: install it with `app_install {dir}`.
 It ships no mailbox address, no sender, no connection name. The mailbox
 comes from the installation's settings.
 
-The reply writer (`@agentproto/reply-writer`) drafts a reply to a thread through the `draft-reply` workflow. It has no tool, by construction: it cannot send, file or read a mailbox.
+The reply writer (`@agentproto/reply-writer`) drafts a reply to a thread through the `draft-reply` workflow. Its only daemon tool reads the rules (`mailtriage_rules_get`); it can neither send, file nor read a mailbox through the daemon. The allowlist scopes the daemon's tools, both under `agent_start` and when the agent runs as a workflow step; a harness's own native tools (a shell, for instance) are not covered by it.
 
 ## Migration
 
@@ -38,8 +38,8 @@ will be removed in a later change.
 
 These are recommendations for the operator, not rules the app enforces.
 `mailtriage.rules.get`, `mailtriage.run.open`, `mailtriage.run.record` and
-`mailtriage.run.list` and `mailtriage.settings.set` are bundled. The other
-`mailtriage.*` tools below are planned, not shipped yet.
+`mailtriage.run.list` are bundled. The other `mailtriage.*` tools below are
+planned, not shipped yet.
 
 - `mailtriage.rules.get` (read): no agreement needed.
 - `mailtriage.rules.set` (write): proposed `auto`; it is the operator's own
@@ -49,8 +49,6 @@ These are recommendations for the operator, not rules the app enforces.
 - `mailtriage.run.open` and `mailtriage.run.record` (write): proposed
   `auto`; they only keep the report of a pass inside the app data.
 - `mailtriage.run.list` (read): no agreement needed.
-- `mailtriage.settings.set` (write): proposed `auto`; it is the operator's own
-  Settings page choosing the connection and mailbox.
 - `mailtriage.reply.record` (write): proposed `auto`; it only notes that a
   reply was handled.
 - Mailbox triage apply (filing mail): recommend `auto` once the rules have
@@ -77,10 +75,8 @@ committed) on top of `@agentproto/app-shell`.
 
 - `.agentproto/APP.md`, `DATA.md`: identity and data dictionary.
 - `.agentproto/seed/`: starting `rules.json` and `settings.json`.
-- `.agentproto/tools/`, `.agentproto/drivers/`: the `mailtriage.*` tool
-  contracts and their `cli` drivers, which pass `AGENTPROTO_APP_DATA_DIR`.
-- `lib/settings.mjs`, `scripts/settings-set.mjs`: the validated patch of
-  `settings.json`.
+- `.agentproto/tools/`, `.agentproto/drivers/`: the `mailtriage.rules.get`
+  contract and its `cli` driver, which passes `AGENTPROTO_APP_DATA_DIR`.
 - `lib/rules.mjs`, `scripts/rules-get.mjs`: the composer and its entry point.
 - `lib/runs.mjs`, `scripts/run-open.mjs`, `run-record.mjs`, `runs-list.mjs`:
   the report of each pass (`runs/`, `waiting.json`), the day, week and month
@@ -88,8 +84,4 @@ committed) on top of `@agentproto/app-shell`.
   `stale_after_min` reads as failed. Not-measured values are `null`, never 0.
 
 An agent names these tools by their exposed MCP name: `mailtriage_run_open`,
-`mailtriage_run_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
-
-`mailtriage.settings.set` patches `settings.json` field by field (connection,
-mailbox, connections link, default cap, stale-pass delay) and refuses unknown
-keys.
+`mailtriage_run_record`, `mailtriage_run_list`.
