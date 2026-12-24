@@ -15,6 +15,16 @@ export interface ToolDenyRefusal {
   reason: string
 }
 
+let expandGrants: ((grants: readonly Grant[]) => readonly Grant[]) | undefined
+
+/**
+ * Installed once by the gateway: widens the grants that name a tool with dots to the exposed tools it stands for, so every
+ * place that judges a refusal reads the same one (see `session-restrictions/dotted-names.ts`). Absent: grants are read as written.
+ */
+export function setGrantExpander(fn: ((grants: readonly Grant[]) => readonly Grant[]) | undefined): void {
+  expandGrants = fn
+}
+
 /** The refusal for `tool` (a bare built-in name or `<server>/<name>`), or
  *  undefined when the grants admit it. Pure; reads the grants it is handed. */
 export function toolDenyRefusal(
@@ -29,7 +39,7 @@ export function toolDenyRefusal(
       : { kind: "operator", via: "anonymous-local" },
     "tool.invoke",
     { kind: "tool", name: tool },
-    { policy: { inputs: [{ default: "allow", grants: [...grants] }] } },
+    { policy: { inputs: [{ default: "allow", grants: [...(expandGrants ? expandGrants(grants) : grants)] }] } },
   )
   if (decision.allow) return undefined
   return {

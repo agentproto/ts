@@ -4,12 +4,17 @@
  * `exposedToolName` (`@agentproto/app`) spells the name, `exposedNamesOf` (`apps/reachable-names.ts`, which uses
  * `normalizeToolId`) finds an entry by its id.
  *
- *  - allow: exactly one match admits that exposed tool; zero or several admit nothing, with a warning naming the entry.
+ *  - allow: exactly one match admits that exposed tool; zero or several admit no exposed tool, with a warning naming the entry.
  *  - deny: every match is refused (refusing more is the safe side), with a warning when there is not exactly one.
  *  - a `*` entry (`app.items.*`) stands for every exposed tool whose name starts with the spelled prefix; it is
  *    expanded to those names, never turned into a prefix that could also cover a daemon tool.
- *  - an entry with no dot is left alone. An allowlist is never widened: it comes back with the names that resolved,
- *    possibly none (an empty allowlist admits nothing, see `toolListsAdmit`).
+ *  - the entry as written is kept too: it names only itself, so it widens nothing, and a tool registered under that exact
+ *    name (an imported tool, for instance) or an existing refusal keeps its effect. An entry with no dot, or a
+ *    `skill.<name>` opt-in, is left alone and never resolved.
+ *  - an allowlist is never widened beyond what its entries name; one that names nothing admits nothing
+ *    (see `toolListsAdmit`).
+ *  - the deny grants an agent's `deny` entries produce are resolved the same way, at the one place that judges them
+ *    (`toolDenyRefusal`), so a refusal holds at the mount, on the app route and at the `app_tool_call` door.
  *
  * Opting in to a `write` / `approve` exposed tool is not done here: it still takes the exact exposed name under
  * `{ kind: mcp, server: agentproto, allow }` (`exposedOptInMatches`), so a dotted name never grants it.
@@ -17,6 +22,8 @@
 
 import { exposedToolName, type AppExposedTool } from "@agentproto/app"
 import { exposedNamesOf } from "../../apps/reachable-names.js"
+import type { Grant } from "@agentproto/policy"
+import { SKILL_OPT_IN_PREFIX } from "../../skill-imports.js"
 import type { SessionToolRestrictions } from "./types.js"
 
 /** The part of an installed app this module reads. */
@@ -34,7 +41,8 @@ const printOnce: DottedWarn = line => {
   console.warn(`[tool-names] ${line}`)
 }
 
-const hasDot = (name: string): boolean => name.includes(".")
+/** A name to resolve: it has a dot, and is not a `skill.<name>` opt-in (those are skills, not tools). */
+const hasDot = (name: string): boolean => name.includes(".") && !name.startsWith(SKILL_OPT_IN_PREFIX)
 
 interface Exposed { readonly name: string; readonly access: string }
 
@@ -92,12 +100,13 @@ export function resolveDottedNames(
   const known = apps()
   const out = new Set<string>()
   for (const entry of names) {
-    if (!hasDot(entry)) { out.add(entry); continue }
+    out.add(entry)
+    if (!hasDot(entry)) continue
     const found = matchDotted(entry, known)
     const star = entry.endsWith("*")
     if (role === "allow") {
-      if (found.length === 0) warn(`"${entry}" in an allow list matches no exposed tool: it admits nothing.`)
-      else if (found.length > 1 && !star) warn(`"${entry}" in an allow list matches several exposed tools (${found.join(", ")}): it admits nothing. Use the exact name.`)
+      if (found.length === 0) warn(`"${entry}" in an allow list matches no exposed tool: it admits nothing but a tool of that exact name.`)
+      else if (found.length > 1 && !star) warn(`"${entry}" in an allow list matches several exposed tools (${found.join(", ")}): none of them is admitted. Use the exact name.`)
       else for (const n of found) out.add(n)
     } else {
       if (found.length === 0) warn(`"${entry}" in a deny list matches no exposed tool: it refuses nothing.`)
@@ -135,4 +144,30 @@ export function warnDottedOptIn(optIn: readonly string[] | undefined, apps: () =
     if (found.length === 1) warn(`"${entry}" in an opt-in does not open "${found[0]}": opting in to a write tool takes its exact name (${found[0]}).`)
     else warn(`"${entry}" in an opt-in opens no exposed tool: an opt-in takes exact exposed names.`)
   }
+}
+
+/** The `agentproto/<name>` scope of a deny grant, with `<name>` when it is one to resolve. */
+const dottedScopeName = (scope: unknown): string | undefined =>
+  typeof scope === "string" && scope.startsWith("agentproto/") && hasDot(scope.slice("agentproto/".length)) ? scope.slice("agentproto/".length) : undefined
+
+/**
+ * `grants` plus, for each deny on `agentproto/<dotted name>`, the same deny on every exposed tool the name stands for. The
+ * original grant stays. Grants with no such scope come back as they are (the same array).
+ */
+export function expandDottedGrants(grants: readonly Grant[], apps: () => readonly ExposingApp[], warn: DottedWarn = printOnce): readonly Grant[] {
+  const isDottedDeny = (g: Grant): boolean => g.effect === "deny" && (g.actions ?? []).some(a => dottedScopeName((a as { scope?: unknown }).scope) !== undefined)
+  if (!grants.some(isDottedDeny)) return grants
+  const known = apps()
+  const extra: Grant[] = []
+  for (const g of grants) {
+    if (!isDottedDeny(g)) continue
+    for (const action of g.actions ?? []) {
+      const name = dottedScopeName((action as { scope?: unknown }).scope)
+      if (name === undefined) continue
+      const found = matchDotted(name, known)
+      if (found.length !== 1) warn(`"${name}" in a deny matches ${found.length === 0 ? "no exposed tool: it refuses nothing but a tool of that exact name" : `several exposed tools (${found.join(", ")}): all of them are refused`}.`)
+      for (const n of found) extra.push({ ...g, actions: [{ ...action, scope: `agentproto/${n}` }] } as Grant)
+    }
+  }
+  return [...grants, ...extra]
 }

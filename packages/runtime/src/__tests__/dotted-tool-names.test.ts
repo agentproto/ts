@@ -17,6 +17,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
@@ -196,6 +197,32 @@ const install = async (dir: string): Promise<void> => {
   }
 }
 
+function spawnCaller(extra: Record<string, unknown> = {}): string {
+  const agentSession = (): AgentSessionLike =>
+    ({ sessionId: "acp", async *send() {}, async cancel() {}, async close() {} }) as AgentSessionLike
+  return gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: agentSession(), adapterSlug: "mock", ...extra }).id
+}
+async function callAs(callerId: string | undefined, name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean; text: string }> {
+  const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${callerId !== undefined ? `?callerSessionId=${encodeURIComponent(callerId)}` : ""}`)))
+  try {
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+    return { isError: r.isError === true, text: r.content.map(x => x.text).join("\n") }
+  } finally {
+    await client.close()
+  }
+}
+async function routeAs(callerId: string | undefined, appId: string, tool: string): Promise<{ isError: boolean; text: string }> {
+  const res = await fetch(`${gateway.url}/apps/${encodeURIComponent(appId)}/tool-call`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(callerId !== undefined ? { "x-agentproto-caller-session-id": callerId } : {}) },
+    body: JSON.stringify({ tool, args: { q: "z" } }),
+  })
+  const body = (await res.json()) as { content: Array<{ text: string }>; isError?: boolean }
+  return { isError: body.isError === true, text: body.content.map(c => c.text).join("\n") }
+}
+const DENY = (scope: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${scope}` }] })
+
 describe("a tool name written with dots in an allow or deny list", { timeout: 120_000 }, () => {
   let warn: ReturnType<typeof vi.spyOn>
   beforeEach(async () => {
@@ -266,4 +293,47 @@ describe("a tool name written with dots in an allow or deny list", { timeout: 12
     expect(denied).not.toContain("mart_items_list")
     expect(denied).not.toContain("store_items_list")
   })
+  it("the same refusal, written with dots or with the exact name, holds at the mount, on the app route and at the app_tool_call door", async () => {
+    const dotted = spawnCaller({ toolDenyGrants: [DENY("ledger.list")] })
+    const exact = spawnCaller({ toolDenyGrants: [DENY("ledger_list")] })
+    const free = spawnCaller()
+    // Without a refusal each surface answers, so a refusal below is the refusal and nothing else.
+    expect((await callAs(free, "ledger_list", { q: "x" })).isError).toBe(false)
+    expect((await routeAs(free, "@t/ledger", "ledger.list")).isError).toBe(false)
+    const door = (id: string) => callAs(id, "app_tool_call", { appId: "@t/ledger", tool: "ledger.list", args: { q: "x" } })
+    const freeDoor = await door(free)
+    for (const [surface, run] of [
+      ["mount", (id: string) => callAs(id, "ledger_list", { q: "x" })],
+      ["route", (id: string) => routeAs(id, "@t/ledger", "ledger.list")],
+      ["door", door],
+    ] as const) {
+      const a = await run(dotted)
+      const b = await run(exact)
+      if (surface === "door" && !freeDoor.isError) expect(a.isError, surface).toBe(true)
+      else if (surface !== "door") expect(a.isError, surface).toBe(true)
+      expect({ surface, refused: a.isError }).toEqual({ surface, refused: b.isError })
+      expect({ surface, text: a.text.replace(/\d+/g, "N").replace(/ledger\.list|ledger_list/g, "T") }).toEqual({ surface, text: b.text.replace(/\d+/g, "N").replace(/ledger\.list|ledger_list/g, "T") })
+    }
+    // Another tool of the same app is not refused by either spelling.
+    expect((await callAs(dotted, "shop_items_list", { q: "x" })).isError).toBe(false)
+  })
+
+  it("a skill opt-in written `skill.<name>` is never resolved and gives no warning", async () => {
+    warn.mockClear()
+    const out = await query("?allowTools=skill.review,ledger.list")
+    expect(exposedOnly(out)).toEqual(["ledger_list"])
+    expect(said("skill.review")).toBe(false)
+  })
+
+  it("in deferred mode an entry that aims at nothing offers no discovery tool, and one that aims at a hidden tool offers both", async () => {
+    const raw = async (q: string): Promise<string[]> => {
+      const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${q}`)))
+      try { return (await client.listTools()).tools.map(t => t.name).sort() } finally { await client.close() }
+    }
+    expect(await raw("?deferred=1&allowTools=nothing.such.here")).toEqual([])
+    expect(await raw("?deferred=1&allowTools=ledger.list")).toEqual(["tool_call", "tool_search"])
+    expect(await raw("?deferred=1&allowTools=ledger.leads.upsert")).toEqual([])
+  })
+
 })

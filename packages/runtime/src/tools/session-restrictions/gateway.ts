@@ -1,7 +1,8 @@
 import { spawningCallerContext } from "../../spawn/caller-context.js"
 import { effectiveToolLists } from "./restrictions.js"
 import { NO_TOOL, type ToolLists } from "../tool-subset.js"
-import { resolveDottedNames, resolveDottedRecord, warnDottedOptIn, type DottedWarn, type ExposingApp } from "./dotted-names.js"
+import { expandDottedGrants, resolveDottedNames, resolveDottedRecord, warnDottedOptIn, type DottedWarn, type ExposingApp } from "./dotted-names.js"
+import { setGrantExpander } from "../tool-deny-refusal.js"
 import type { SessionToolRestrictions } from "./types.js"
 
 
@@ -39,6 +40,7 @@ export function withSessionRestrictions<R>(
   exposed?: { apps: () => readonly ExposingApp[]; warn?: DottedWarn },
 ): McpServerFactory<R> {
   const apps = exposed?.apps ?? (() => [])
+  if (exposed) setGrantExpander(grants => expandDottedGrants(grants, apps, exposed.warn))
   const recordedFor = (id: string) => (sessions.get(id) ?? spawningCallerContext(id))?.toolRestrictions
   return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken) => {
     const records = [...new Set([callerSessionId, credentialSessionId].filter((id): id is string => id !== undefined))]
