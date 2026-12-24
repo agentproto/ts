@@ -12,7 +12,7 @@
 
 import type { IncomingMessage } from "node:http"
 import { presentsAppLinkSession } from "../../apps/link-gate.js"
-import { decideCrossAppCall } from "../../apps/cross-app/decide.js"
+import { decideCrossAppCall, type CrossAppRefusalCode } from "../../apps/cross-app/decide.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import { extractDeviceToken } from "../../devices/access.js"
@@ -57,8 +57,8 @@ export function crossAppCallRefusal(
   appRegistry: AppRegistry,
   call: CrossAppCall,
   tool: string,
-): { code: string; message: string } | undefined {
-  let refusal: { code: string; message: string } | undefined
+): { code: CrossAppRefusalCode; message: string } | undefined {
+  let refusal: { code: CrossAppRefusalCode; message: string } | undefined
   if (call.tokenPresented) {
     refusal = {
       code: "link_or_device_token",
