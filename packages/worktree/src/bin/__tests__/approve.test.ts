@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest"
 import type { ApprovalRequest } from "@agentproto/workflow-runtime"
 import { makeApprove } from "../approve.js"
 
-const req: ApprovalRequest = { stepId: "approval", prompt: "Gate passed. Approve worktree cleanup?", approvers: [] }
+const req: ApprovalRequest = { workflowId: "cleanup", stepId: "approval", prompt: "Gate passed. Approve worktree cleanup?", approvers: [] }
 
 describe("makeApprove", () => {
   it("--yes auto-approves without touching the tty", async () => {

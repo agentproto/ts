@@ -347,6 +347,55 @@ digits only, applied on restart). The list is empty by default, which keeps
 approval links off. The decision record (`decision.telegramUserId`) and the
 `approval:decided` event name the Telegram user who decided.
 
+## A workflow approval step opens a request
+
+A workflow `approval` step parks the run (`awaiting-approval`) and, when the
+daemon has an approvals engine, opens one request for it: target
+`workflow:<workflow>/<step>`, control `workflow`, source the workflow (verified,
+attested by the daemon). The workflow named in the target is the one that
+CONTAINS the step: a step of a sub-workflow is named after the child, never
+the parent, so the same step name in both stays two targets.
+
+The parked step and its request are two doors to ONE answer. The first answer
+wins: a decision on the request resumes the run (once, on the approve or reject
+branch) and uses the approval up; an answer through `workflow_escalation_resolve`
+closes the request without effect (`cancelled`), and a decision made on it
+afterwards is refused. The run ending, being cancelled or timing out closes the
+request the same way. Either door writes the same event and the same ledger
+entry, once.
+
+Several steps can be parked at once (a `parallel` step): each has its own entry
+and its own request, and an answer names its step with `approvalId`.
+`workflow_escalation_resolve` without `approvalId` is refused
+(`approval_id_required`) while more than one is parked; `workflow_status`
+shows the oldest in `awaitingApproval`.
+
+A daemon restart does not resume a run. The request is closed at start with the
+reason `host-restart` (an approval nobody had handed to a run is marked
+`not_applied`), and its text says the run will not resume. A late answer through
+the tool keeps its earlier behaviour: the run is marked `failed` and the decision
+is ledgered once.
+
+The request has the engine's default lifetime, and the step has its own clock
+(`timeout_ms`). A request can therefore lapse while the step still waits: the
+step stays parked and is then answered through `workflow_escalation_resolve`. An
+approval that lapsed before it could be handed to the run is never applied (it is
+marked `not_applied`, reason `expired`) and the step stays parked the same way.
+The request is only ever a second door: if no request can be opened (no approvals
+engine yet, or an error), the step parks all the same and the tool answers it.
+
+Who decided and why travel with the answer: a delegated decision is ledgered
+`by: "delegated"` with its operator as `who`, and the reason given with a decision
+reaches the run as the `note` (event and ledger).
+
+After a restart only the oldest of several parallel steps is still shown
+(`awaitingApproval` is a single durable record); the run cannot resume anyway.
+
+This step reads no rule yet and enforces no responder: the `approvers` the step
+declares are shown on the request, labelled "not enforced". The request is
+opened for the session that launched the run when there is one, and for the
+operator otherwise (a run started by a schedule or a CLI call).
+
 ## Deciding by delegation
 
 An agent may decide an approval whose request names `approver: "agent"` or
