@@ -82,6 +82,27 @@ describe("a written deny also plays on the command a part really runs", () => {
     "sudo bash <<EOF\nrm x\nEOF",
     'bash <<< "rm x"',
     "sudo sh <<< 'ls; rm x'",
+    "sudo bash <<EOF\nrm x\nEOF",
+    "env A=1 sh -s <<EOF\nrm x\nEOF",
+    "bash -eu <<EOF\nrm x\nEOF",
+    "bash -s <<< 'rm x'",
+    "bash -s arg <<< 'rm x'",
+    "bash - <<< 'rm x'",
+    "echo $(( $(rm x) + 1 ))",
+    "echo $(( `rm x` + 1 ))",
+    'echo "$(( $(rm x) + 1 ))"',
+    "echo $(( 1 + (2 * 3) )) $(rm x)",
+    "$((rm x) ; ls)",
+    "echo $((rm x) ; ls)",
+    "(( n = $(rm x) ))",
+    'echo ${x:-$(rm y)}',
+    'echo "${x:-$(rm y)}"',
+    "echo ${x:-`rm y`}",
+    "echo ${x:-${y:-$(rm z)}}",
+    "cat <<EOF\n$(( $(rm x) + 1 ))\nEOF",
+    "cat <<EOF\n`rm x`\nEOF",
+    'cat <<EOF\n${x:-$(rm y)}\nEOF',
+    "trap 'rm x' EXIT",
   ])("%s", command => {
     const r = run(denyRm, command)
     expect(r.verdict, command).toBe("deny")
@@ -267,6 +288,27 @@ describe("the line is read as a shell reads it, so a name inside quotes or text 
     expect(r.verdict, command).toBe("allow")
     expect(r.reading, command).toBeUndefined()
   })
+  it.each([
+    "echo bash <<< 'rm x'",
+    "grep -q bash <<< 'rm x'",
+    "bash script.sh <<'EOF'\nrm x\nEOF",
+    "bash script.sh <<< 'rm x'",
+    "bash -c 'cat' <<< 'rm x'",
+    "sudo bash -c 'cat' <<EOF\nrm x\nEOF",
+    "sudo -s cat <<< 'rm x'",
+    "env A=1 cat <<EOF\nrm x\nEOF",
+    "cat <<< 'rm x' | wc",
+    "echo $(( 1 + (2 * 3) ))",
+    "(( n = 1 + 2 ))",
+    "echo ${x:-a b}",
+    "echo ${#x} ${x%%rm *}",
+    "trap - EXIT",
+    "trap 'echo bye' EXIT",
+  ])("%s", command => {
+    const r = run(rules, command)
+    expect(r.verdict, command).toBe("allow")
+    expect(r.reading, command).toBeUndefined()
+  })
   it("the same forms stay questions when the rule is an ask, and the heredoc body that a shell reads is read", () => {
     const askRm = sealed({ [`${SH}(rm *)`]: "ask" }, "allow")
     expect(run(askRm, "cat <<EOF\nrm x\nEOF").verdict).toBe("allow")
@@ -317,6 +359,21 @@ describe("what the tables cannot be made to fail on", () => {
       commandReadings(line, splitCompound(line).parts)
       expect(Date.now() - t, unit).toBeLessThan(150)
     }
+  })
+  it("a line past every bound is still read to its end", () => {
+    const filler = "echo a; ".repeat(40_000)
+    for (const line of [`${filler}sudo rm x`, `${"echo $(echo a) ".repeat(20_000)}sudo rm x`]) {
+      expect(line.length).toBeGreaterThan(READING_LIMITS.work)
+      const r = run(denyRmOnly, line)
+      expect(r.verdict).toBe("ask")
+      expect(r.reading?.doubtful).toBe(true)
+    }
+  })
+  it("past the readings kept, a program is still read as the bare command", () => {
+    const many = `${Array.from({ length: 600 }, (_, i) => `sudo echo ${i}`).join("; ")}; sudo rm x`
+    const r = run(denyRmOnly, many)
+    expect(r.verdict).toBe("ask")
+    expect(r.reading?.doubtful).toBe(true)
   })
   it("an unclosed substitution or heredoc is read leniently and is doubtful", () => {
     for (const command of ["echo $(rm x", "echo `rm x", "cat <<EOF\nrm x"]) {

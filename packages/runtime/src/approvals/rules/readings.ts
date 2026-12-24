@@ -19,7 +19,7 @@ export interface CommandReading {
 
 /** Bounds: a longer line, a deeper nesting or more readings than this is read as doubtful, never skipped. */
 /** `work`: the total text the readings of one line may produce, however they are reached; past it the rest is read leniently, once. */
-export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8, work: 131_072 } as const
+export const READING_LIMITS = { chars: 16_384, depth: 4, readings: 256, reserve: 256, launchers: 8, work: 131_072, hard: 1_048_576, heads: 1024 } as const
 
 // ── A shell line read into its simple commands ──────────────────────────────────────────────────
 
@@ -128,30 +128,83 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
       h.cmd.bodies.push(body)
       if (h.quoted) continue
       // An unquoted delimiter: the body is text, except for the substitutions in it.
-      for (let k = 0; k < body.length;) {
-        if (body[k] === "\\") k += 2
-        else if (body.startsWith("$(", k) && !body.startsWith("$((", k)) k = absorb(scanShell(body, k + 2, ")", depth + 1))
-        else if (body[k] === "`") k = absorb(scanShell(body, k + 1, "`", depth + 1))
-        else k += 1
-      }
+      expansions(body, depth + 1)
     }
     return at
   }
-  const substitution = (open: number): number => {
-    // `$((` is arithmetic: no command in it, only the parentheses to balance.
-    if (text.startsWith("$((", open)) {
-      let level = 0
-      let k = open + 1
-      for (; k < text.length; k += 1) {
-        if (text[k] === "(") level += 1
-        else if (text[k] === ")") { level -= 1; if (level === 0) break }
+  /**
+   * The end of an arithmetic expansion `$(( … ))` or command `(( … ))` whose body starts at `from`: the index of the first `)` of the closing `))`, or -1
+   * when the first parenthesis left open is not followed by another one: `$((cmd) ; cmd2)` is then a subshell inside a substitution, read as commands.
+   */
+  const arithmeticEnd = (str: string, from: number): number => {
+    let level = 0
+    for (let k = from; k < str.length; k += 1) {
+      const ch = str[k]!
+      if (ch === "\\") k += 1
+      else if (ch === "'" || ch === "`") { const close = str.indexOf(ch, k + 1); if (close < 0) return -1; k = close }
+      else if (ch === '"') { k = skipDouble(str, k + 1, depth + 1) - 1 }
+      else if (ch === "(") level += 1
+      else if (ch === ")") {
+        if (level > 0) level -= 1
+        else return str[k + 1] === ")" ? k : -1
       }
-      if (k >= text.length) uncertain = true
-      cur += SUBSTITUTED
-      inWord = true
-      return k + 1
     }
-    const end = absorb(scanShell(text, open + 2, ")", depth + 1))
+    return -1
+  }
+  /** A `$(` at `open` of `str`: its commands are collected, and the index after it is returned. */
+  const readSub = (str: string, open: number, d: number): number => {
+    if (d > READING_LIMITS.depth) { uncertain = true; return str.length }
+    if (str.startsWith("$((", open)) {
+      const end = arithmeticEnd(str, open + 3)
+      if (end >= 0) { expansions(str.slice(open + 3, end), d + 1); return end + 2 }
+    }
+    return absorb(scanShell(str, open + 2, ")", d))
+  }
+  /** The `${ … }` at `open` of `str` (the `$` is at `open`): the commands in it are collected, and the index after its `}` is returned. */
+  const readBraced = (str: string, open: number, d: number): number => {
+    let level = 1
+    let k = open + 2
+    while (k < str.length) {
+      const ch = str[k]!
+      if (ch === "\\") k += 2
+      else if (ch === "'") { const close = str.indexOf("'", k + 1); if (close < 0) break; k = close + 1 }
+      else if (ch === '"') k = skipDouble(str, k + 1, d + 1)
+      else if (ch === "`") k = absorb(scanShell(str, k + 1, "`", d + 1))
+      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d + 1)
+      else if (ch === "$" && str[k + 1] === "{") { level += 1; k += 2 }
+      else if (ch === "}") { level -= 1; k += 1; if (level === 0) return k }
+      else k += 1
+    }
+    uncertain = true
+    return str.length
+  }
+  /** From just after an opening double quote: the substitutions in it are collected, and the index after the closing quote is returned. */
+  function skipDouble(str: string, from: number, d: number): number {
+    let k = from
+    while (k < str.length) {
+      const ch = str[k]!
+      if (ch === '"') return k + 1
+      if (ch === "\\") k += 2
+      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
+      else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (ch === "`") k = absorb(scanShell(str, k + 1, "`", d))
+      else k += 1
+    }
+    uncertain = true
+    return str.length
+  }
+  /** Every substitution in a text that is not itself code (the body of a here-document, the inside of an arithmetic expansion). */
+  function expansions(str: string, d: number): void {
+    for (let k = 0; k < str.length;) {
+      if (str[k] === "\\") k += 2
+      else if (str[k] === "$" && str[k + 1] === "(") k = readSub(str, k, d)
+      else if (str[k] === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (str[k] === "`") k = absorb(scanShell(str, k + 1, "`", d))
+      else k += 1
+    }
+  }
+  const substitution = (open: number): number => {
+    const end = readSub(text, open, depth + 1)
     cur += SUBSTITUTED
     inWord = true
     return end
@@ -203,6 +256,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
           cur += n === '"' || n === "\\" || n === "$" || n === "`" ? n : d + n
           i += 2
         } else if (d === "$" && text[i + 1] === "(") i = substitution(i)
+        else if (d === "$" && text[i + 1] === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED }
         else if (d === "`") { i = absorb(scanShell(text, i + 1, "`", depth + 1)); cur += SUBSTITUTED }
         else { cur += d; i += 1 }
       }
@@ -212,6 +266,7 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
     if (c === "$") {
       const n = text[i + 1]
       if (n === "(") { i = substitution(i); continue }
+      if (n === "{") { i = readBraced(text, i, depth + 1); cur += SUBSTITUTED; inWord = true; continue }
       if (n === "'") {
         // `$'…'`: escapes are resolved by the shell, so the value is not known (kept raw, and it expands).
         let k = i + 2
@@ -283,6 +338,11 @@ function scanShell(text: string, start: number, closer: ")" | "`" | undefined, d
     if (c === "(") {
       endWord()
       if (inPattern) { i += 1; continue }
+      // `(( … ))` at the start of a command is arithmetic: nothing runs, but the substitutions in it do.
+      if (text[i + 1] === "(" && cmd.words.length === 0) {
+        const end = arithmeticEnd(text, i + 2)
+        if (end >= 0) { expansions(text.slice(i + 2, end), depth + 1); i = end + 2; continue }
+      }
       // `name() {`: a function being defined runs nothing.
       const defined = cmd.words.length === 1 && /^\s*\)/.exec(text.slice(i + 1, i + 40))
       if (defined) { cmd = { words: [], bodies: [] }; i += 1 + defined[0].length; continue }
@@ -439,6 +499,58 @@ function shellCommandString(args: string[]): string | undefined {
   return undefined
 }
 
+/** Whether a shell given these arguments reads its commands from its input: no `-c` string, no script file (`-s` and `-` say so even with arguments after). */
+function shellReadsInput(args: string[]): boolean {
+  let sawC = false
+  let sawS = false
+  for (let i = 0; i < args.length; i += 1) {
+    const w = args[i]!
+    if (w === "--") return !sawC && (sawS || args[i + 1] === undefined)
+    if (w === "-") { sawS = true; continue }
+    if (w === "--rcfile" || w === "--init-file") { i += 1; continue }
+    if (w.startsWith("--")) continue
+    if (w.startsWith("-") || w.startsWith("+")) {
+      for (const ch of w.slice(1)) {
+        if (ch === "c" && w[0] === "-") sawC = true
+        else if (ch === "s" && w[0] === "-") sawS = true
+        else if (ch === "o" || ch === "O") i += 1
+      }
+      continue
+    }
+    // A word that is not an option: the script file (or the `$0` of a `-c` string).
+    return !sawC && sawS
+  }
+  return !sawC
+}
+
+/**
+ * Whether the command a line really runs (after assignments and launchers) is a shell that reads its commands from its input, which is
+ * what a here-document or a here-string given to it is. `maybe`: a launcher or a program name that could not be followed.
+ */
+function runsShellOnInput(given: string[]): "yes" | "no" | "maybe" {
+  let words = given
+  for (let step = 0; step < READING_LIMITS.launchers; step += 1) {
+    let i = 0
+    while (i < words.length && ASSIGNMENT.test(words[i]!)) i += 1
+    words = words.slice(i)
+    if (words.length === 0) return "no"
+    if (expands(baseName(words[0]!))) return "maybe"
+    const name = baseName(words[0]!)
+    const spec = LAUNCHERS.get(name)
+    if (spec !== undefined) {
+      const taken = consumeLauncher(words.slice(1), spec)
+      if (taken === "unknown") return "maybe"
+      if (taken.lookup === true) return "no"
+      // `sudo -s` alone is a shell reading its input; with a command it runs that command through a shell.
+      if (taken.shell !== undefined) return taken.rest.length === 0 ? "yes" : "no"
+      words = taken.rest
+      continue
+    }
+    return SHELLS.has(name) && shellReadsInput(words.slice(1)) ? "yes" : "no"
+  }
+  return "maybe"
+}
+
 /** The words after a program's own global options, or `undefined` when there are none, or `"unknown"` when one of them is not known. */
 function afterGlobals(words: string[], spec: ProgramSpec): string[] | "unknown" | undefined {
   let i = 1
@@ -466,11 +578,17 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   // Past the bound the readings are not skipped: a reserve is kept for the lenient pass that reads what is left as doubtful.
   let limit: number = READING_LIMITS.readings
   let work = 0
+  /** The programs of the readings that were not kept (`add`). */
+  const heads = new Set<string>()
   const spend = (n: number): boolean => { work += n; return work > READING_LIMITS.work }
   const add = (text: string, doubtful: boolean, via: string[]): void => {
     if (seen.has(text)) return
-    if (spend(text.length)) { overflow = true; return }
-    if (out.length >= limit) { overflow = true; return }
+    if (spend(text.length) || out.length >= limit) {
+      // Past a bound a distinct text is not kept, but the program it runs is: it is read as the bare command, doubtful, so a rule on that program still plays.
+      overflow = true
+      if (heads.size < READING_LIMITS.heads) heads.add(text.split(" ", 1)[0]!)
+      return
+    }
     seen.add(text)
     out.push({ text, doubtful, via: via.join(" > ") })
   }
@@ -488,17 +606,16 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   }
   /** A line that could not be followed: cut where a command may start, quotes ignored, and every command found is doubtful. */
   const lenient = (text: string, via: string[], _depth: number): void => {
-    if (spend(text.length)) { overflow = true; return }
     // Flat: the words are only looked at from each position on, nothing inside them is opened again.
     const depth = READING_LIMITS.depth + 1
-    for (const piece of text.split(/[;&|\n()`]|\$\(/)) {
+    for (const piece of text.slice(0, READING_LIMITS.hard).split(/[;&|\n()`]|\$\(/)) {
       const words = piece.trim().split(/\s+/).map(w => w.replace(/['"\\]/g, "")).filter(w => w !== "")
       if (words.length > 0) peel(words, true, via, depth)
     }
   }
   const sub = (text: string, doubtful: boolean, via: string[], depth: number): void => {
     if (spend(text.length)) { overflow = true; return }
-    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.chars) return lenient(text.slice(0, READING_LIMITS.chars), via, READING_LIMITS.depth)
+    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.chars) return lenient(text, via, READING_LIMITS.depth)
     commands(text, doubtful, via, depth)
   }
   function commands(text: string, doubtful: boolean, via: string[], depth: number): void {
@@ -507,8 +624,11 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     const uncertain = doubtful || scan.uncertain
     for (const c of scan.commands) {
       peel(c.words, uncertain, via, depth)
-      // What is given to a shell as its input is a script.
-      if (c.bodies.length > 0 && c.words.some(w => SHELLS.has(baseName(w)))) for (const b of c.bodies) sub(b, uncertain, [...via, "here-document"], depth + 1)
+      // What is given as input to a shell that reads its commands from it is a script; to any other command it is text.
+      if (c.bodies.length > 0) {
+        const reads = runsShellOnInput(c.words)
+        if (reads !== "no") for (const b of c.bodies) sub(b, uncertain || reads === "maybe", [...via, "here-document"], depth + 1)
+      }
     }
     if (scan.uncertain) lenient(text, via, depth)
   }
@@ -547,6 +667,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
         if (text !== undefined) sub(text, doubtful, [...here, `${name} -c`], depth + 1)
         return
       }
+      // A trap's command runs later, but it is a command line given as text.
+      if (name === "trap" && words[1] !== undefined && !words[1].startsWith("-")) { sub(words[1], doubtful, [...here, "trap"], depth + 1); return }
       if (name === "eval") { sub(words.slice(1).join(" "), doubtful, [...here, "eval"], depth + 1); return }
       if (name === "find") {
         for (let k = 1; k < words.length; k += 1) {
@@ -569,11 +691,15 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
       // One last flat pass over the line itself, not charged to the budget: what was skipped is read as doubtful, never left out.
       limit = READING_LIMITS.readings + READING_LIMITS.reserve
       work = 0
-      lenient(command.slice(0, READING_LIMITS.chars), ["too many readings"], READING_LIMITS.depth)
+      lenient(command, ["too many readings"], READING_LIMITS.depth)
+      for (const head of heads) {
+        const text = `${head} `
+        if (head !== "" && !seen.has(text)) { seen.add(text); out.push({ text, doubtful: true, via: "too many readings" }) }
+      }
     }
   } catch {
     // A reading that cannot be made is not a reason to fail the answer: what the line is cannot be told, so it is read leniently.
-    try { lenient(command.slice(0, READING_LIMITS.chars), ["unreadable"], READING_LIMITS.depth) } catch { /* nothing more can be read */ }
+    try { lenient(command, ["unreadable"], READING_LIMITS.depth) } catch { /* nothing more can be read */ }
   }
   return out
 }
