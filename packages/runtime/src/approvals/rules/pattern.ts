@@ -121,6 +121,7 @@ export interface PatternSubject {
   category?: string | undefined
   categoryVerified?: boolean | undefined
   matchString?: string | undefined
+  uncertain?: { raw: string; words: string; nameHidden: boolean } | undefined
   input?: Record<string, unknown> | undefined
 }
 
@@ -151,8 +152,14 @@ export function patternMatches(pattern: ParsedPattern, subject: PatternSubject, 
   }
   if (pattern.glob !== undefined) {
     const text = subject.matchString
-    if (text === undefined) return false
-    if (pattern.globStar === true ? !text.startsWith(pattern.glob) : text !== pattern.glob) return false
+    const unsure = subject.uncertain
+    if (unsure !== undefined) {
+      // A part that could not be read with certainty: the rule plays when the program it names appears anywhere in it; a pattern with no literal name plays always.
+      // The one exception is a part that wrote a name in a way that was not decoded (`$'zz\x63ible'`): the name cannot be ruled out, so every rule plays.
+      const name = /^\S*/.exec(pattern.glob)![0]
+      if (name !== "" && !unsure.nameHidden && !unsure.raw.includes(name) && !unsure.words.includes(name)) return false
+    } else if (text === undefined) return false
+    else if (pattern.globStar === true ? !text.startsWith(pattern.glob) : text !== pattern.glob) return false
   }
   return true
 }

@@ -51,7 +51,7 @@ export interface GateRefusal {
 }
 
 export interface GateOpen {
-  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders">
+  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders" | "reading">
   intake: RequestIntake
 }
 

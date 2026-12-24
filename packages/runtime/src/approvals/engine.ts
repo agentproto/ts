@@ -63,6 +63,7 @@ import { createReopen } from "./request-intake/reopen.js"
 import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
 import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
 import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
+import { readingText } from "./reading-text.js"
 import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
@@ -752,6 +753,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       title: input.title, category: classified.category, categoryVerified: classified.categoryVerified, requester,
       ...(input.target !== undefined ? { target: input.target } : {}),
       ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
+      ...(input.facts?.reading ? { readAs: readingText(input.facts.reading) } : {}),
       ...(control ? { control } : {}),
       ...(source ? { source } : {}),
       ...(originOperator ? { requesterOperator: originOperator } : {}),

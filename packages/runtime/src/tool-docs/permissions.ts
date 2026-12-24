@@ -111,7 +111,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It uses the same `decide()` the daemon enforces with, but a decision marked `authoritative: false` is for an action not yet routed through it.",
         "`asSessionId` must be yourself or a descendant, except for the operator; otherwise `forbidden_as_session`.",
-        "Give `action` or `target`, not both. With `target`, `matchString`, `shell`, `category` and `toolInput` describe the call; `policy.source` is `current-path` when no rule applies and the call keeps the path it follows without rules.",
+        "Give `action` or `target`, not both. With `target`, `matchString`, `shell`, `category` and `toolInput` describe the call; `policy.source` is `current-path` when no rule applies and the call keeps the path it follows without rules. A `deny` or `ask` also plays on the command a part really runs (an `allow` never does): `policy.reading` gives `text`, `via` and `doubtful`, and a doubtful `deny` is a question for a person. A native line given to a harness only applies if the harness asks the question, under another writing of a command too.",
         "For an agent whose operator was not proved at launch, the `allow` written for its own agent is read as not written: `policy.ignoredOwnAllow` lists those rules and `source` says why; its `ask` and `deny` still apply.",
         "`tool` applies to `session.drive` only and defaults to `agent_prompt`; its values are `agent_prompt`, `agent_interrupt`, `agent_kill`, `session_restart`, `session_continue_fresh`.",
       ],

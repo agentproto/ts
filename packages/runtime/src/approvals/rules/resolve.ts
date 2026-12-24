@@ -35,6 +35,7 @@
 import { comparePrecision, isUnknownSpace, isUnnameable, patternMatches, type PatternSubject } from "./pattern.js"
 import { stricterUnderDoubt } from "./guard.js"
 import { agentLayerKey, layerChain } from "./parse.js"
+import { commandReadings } from "./readings.js"
 import { splitCompound } from "./shell.js"
 import type {
   AgentIdentity,
@@ -88,6 +89,8 @@ interface Answer {
   implied?: true
   /** `allow` rules of an agent whose operator was not proved, read as not written (rule ids, `<layer>:*` for a `"*"`). */
   ignoredOwnAllow?: string[]
+  /** The answer comes from another reading of the command, not from the text as written. */
+  reading?: { text: string; doubtful: boolean; via: string }
 }
 
 const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
@@ -123,7 +126,7 @@ function lookupKeys(subject: PolicySubjectInput): string[] {
 }
 
 function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined): PatternSubject {
-  return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, input }
+  return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, uncertain: subject.uncertain, input }
 }
 
 /** A matching rule, with the verdict `allow` of an only-declared category never counted. */
@@ -131,11 +134,15 @@ function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
   if (mode.explicit && rule.pattern.toolKind === "any") return false
   if (!patternMatches(rule.pattern, ps, mode.ignoreGlob)) return false
   if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
+  // A part that could not be read with certainty is never recognised by an `allow`: a more precise one would hide the `deny` that may concern it.
+  if (ps.uncertain !== undefined && rule.decision === "allow") return false
   return true
 }
 
-function best(candidates: Candidate[]): Candidate {
-  return candidates.reduce((a, b) => {
+function best(candidates: Candidate[], strictest = false): Candidate {
+  // On an uncertain part the strictest rule counts, whatever its precision.
+  const top = strictest ? Math.max(...candidates.map(c => RANK[c.rule.decision])) : 0
+  return (strictest ? candidates.filter(c => RANK[c.rule.decision] === top) : candidates).reduce((a, b) => {
     const p = comparePrecision(a.rule.pattern.precision, b.rule.pattern.precision)
     if (p !== 0) return p > 0 ? a : b
     const v = RANK[a.rule.decision] - RANK[b.rule.decision]
@@ -198,7 +205,7 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
         const kept = chain[i] === ownLayer ? matching.filter(r => r.decision !== "allow") : matching
         if (kept.length < matching.length) for (const r of matching) if (r.decision === "allow") ignored.push(`${chain[i]!.name}:${r.pattern.text}`)
         const found = kept.map(rule => ({ rule, layer: chain[i]!, index: i }))
-        if (found.length > 0) return withIgnored(answerOfRule(best(found), chain, mode, ownKey))
+        if (found.length > 0) return withIgnored(answerOfRule(best(found, ps.uncertain !== undefined), chain, mode, ownKey))
       }
     }
   }
@@ -232,7 +239,8 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   }
   const candidates: Answer[] = []
   if (all.length > 0) {
-    const strictest = Math.max(...all.map(c => RANK[c.rule.decision]))
+    let strictest = 0
+    for (const c of all) strictest = Math.max(strictest, RANK[c.rule.decision])
     const winner = best(all.filter(c => RANK[c.rule.decision] === strictest))
     const anyNone = all.some(c => c.rule.decision === "deny" && c.rule.exception === "none")
     // The responders are the owner's whatever the copy; only an unsealed copy is reported as unsealed.
@@ -308,7 +316,8 @@ function answerForSubject(
 
 /** The strictest answer of several, ties merged as AIP-7 §Several subjects asks. */
 function combine(answers: Answer[]): Answer {
-  const top = Math.max(...answers.map(rankOf))
+  let top = 0
+  for (const a of answers) top = Math.max(top, rankOf(a))
   const tied = answers.filter(a => rankOf(a) === top)
   // A written answer speaks for the tie before an implied one.
   const first = tied.find(a => a.implied !== true) ?? tied[0]!
@@ -350,6 +359,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   // The subjects: the target first (a compound command split in place), then the others once each.
   const seen = new Set<string>([p.call.target])
   const subjects: Array<{ subject: PolicySubjectInput; match: string | undefined; doubt: boolean }> = []
+  const readings: Array<{ subject: PolicySubjectInput; text: string; doubtful: boolean; via: string; uncertain?: { raw: string; words: string; nameHidden: boolean } }> = []
   for (const s of all) {
     if (s !== p.call) {
       if (seen.has(s.target)) continue
@@ -358,6 +368,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     if (s.shell === true && s.matchString !== undefined) {
       const split = splitCompound(s.matchString)
       for (const part of split.parts) subjects.push({ subject: s, match: part, doubt: split.doubt })
+      for (const r of commandReadings(s.matchString, split.parts)) readings.push({ subject: s, ...r })
     } else {
       subjects.push({ subject: s, match: s.matchString, doubt: false })
     }
@@ -369,6 +380,16 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     doubt = doubt || s.doubt
     const a = answerForSubject(p, s.subject, s.match, s.doubt, ids)
     if (a) answers.push(a)
+  }
+  // The other readings of a command: only a written `deny` or `ask` counts, and a doubtful reading asks a person, it never refuses.
+  for (const r of readings) {
+    const a = answerForSubject(p, r.uncertain !== undefined ? { ...r.subject, uncertain: r.uncertain } : r.subject, r.text, false, ids)
+    if (a === undefined || a.verdict === "allow" || (a.reason !== "agent-rule" && a.reason !== "shared-rule")) continue
+    const reading = { text: r.text, doubtful: r.doubtful, via: r.via }
+    if (r.doubtful && a.verdict === "deny") {
+      const { exception: _exception, ...asked } = a
+      answers.push({ ...asked, verdict: "ask", responders: OWNER, delegable: false, reading })
+    } else answers.push({ ...a, reading })
   }
   const sealedState = p.rules.sealed.state
   if (answers.length === 0) {
@@ -392,6 +413,8 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     responders: chosen.responders, delegable: chosen.delegable, doubt,
     ...(retained.every(a => a.implied === true) ? { impliedDefault: true as const } : {}),
     ...(ignoredOwnAllow.length > 0 ? { ignoredOwnAllow } : {}),
+    // The rule played on another reading of the command, and on no other: the explanation says which one.
+    ...(chosen.reading !== undefined ? { reading: chosen.reading } : {}),
     ...(chosen.exception !== undefined ? { exception: chosen.exception } : {}),
     ...(chosen.timeoutMs !== undefined ? { timeoutMs: chosen.timeoutMs } : {}),
   }
