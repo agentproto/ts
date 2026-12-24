@@ -6,15 +6,18 @@
  * injected (`cwd`/`homeDir`/`registryDir`) so these tests never read a real
  * developer machine's `~/.agentproto`.
  */
+import { readFileSync } from "node:fs"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   DaemonClient,
   DaemonHttpError,
   DaemonNotFoundError,
   discoverDaemonEndpoint,
+  isLocalAddress,
 } from "../daemon-client.js"
 
 const tmpDirs: string[] = []
@@ -23,7 +26,15 @@ async function makeTmpDir(): Promise<string> {
   tmpDirs.push(dir)
   return dir
 }
+let prevAgentprotoHome: string | undefined
+beforeEach(() => {
+  // A machine that exports AGENTPROTO_HOME must not make these tests read its real home: cleared here, put back below.
+  prevAgentprotoHome = process.env["AGENTPROTO_HOME"]
+  delete process.env["AGENTPROTO_HOME"]
+})
 afterEach(async () => {
+  if (prevAgentprotoHome === undefined) delete process.env["AGENTPROTO_HOME"]
+  else process.env["AGENTPROTO_HOME"] = prevAgentprotoHome
   await Promise.all(tmpDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
@@ -122,6 +133,91 @@ describe("discoverDaemonEndpoint", () => {
       token: "live-registry-token",
       sourcePath: join(registryDir, "10002.json"),
     })
+  })
+
+  const entry = (dir: string, port: number, meta: Record<string, unknown>) =>
+    writeRuntimeJson(join(dir, `${port}.json`), { port, bind: "127.0.0.1", pid: 1, ...meta })
+
+  it("a runtime.json without a token takes the token of the registry entry for its port", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await writeRuntimeJson(join(cwd, ".agentproto", "runtime.json"), { port: 1111, bind: "127.0.0.1", pid: 1 })
+    await entry(registryDir, 1111, { token: "registry-token" })
+    await entry(registryDir, 2222, { token: "another-daemon" })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: {} })
+    expect(endpoint?.url).toBe("http://127.0.0.1:1111")
+    expect(endpoint?.token).toBe("registry-token")
+  })
+
+  it("a runtime.json without a token stays without one when no entry fits its port, or the entry's pid is dead", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await writeRuntimeJson(join(cwd, ".agentproto", "runtime.json"), { port: 1111, bind: "127.0.0.1", pid: 1 })
+    await entry(registryDir, 2222, { token: "another-daemon" })
+    expect((await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: {} }))?.token).toBeUndefined()
+    await entry(registryDir, 1111, { token: "stale", pid: 99 })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: pid => pid === 1, env: {} })
+    expect(endpoint?.token).toBeUndefined()
+  })
+
+  it("with AGENTPROTO_DAEMON_URL and no token, a local address takes the entry of its port; a remote address never does", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await entry(registryDir, 1111, { token: "registry-token" })
+    const local = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_DAEMON_URL: "http://127.0.0.1:1111" } })
+    expect(local).toEqual({ url: "http://127.0.0.1:1111", token: "registry-token" })
+    const remote = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_DAEMON_URL: "http://203.0.113.9:1111" } })
+    expect(remote).toEqual({ url: "http://203.0.113.9:1111" })
+  })
+
+  it("a daemon bound to every interface: the machine's addresses and name are accepted, and only those; a loopback bind refuses the network address", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    const machine = { addresses: ["192.168.1.20"], hostname: "Studio.local" }
+    const at = (url: string) => discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, machine, env: { AGENTPROTO_DAEMON_URL: url } })
+    await entry(registryDir, 1111, { bind: "0.0.0.0", token: "wide" })
+    expect((await at("http://192.168.1.20:1111"))?.token).toBe("wide")
+    expect((await at("http://studio.local:1111"))?.token).toBe("wide")
+    expect((await at("http://192.168.1.99:1111"))?.token).toBeUndefined()
+    await entry(registryDir, 1111, { bind: "127.0.0.1", token: "narrow" })
+    expect((await at("http://192.168.1.20:1111"))?.token).toBeUndefined()
+  })
+
+  it("with AGENTPROTO_HOME set, the default home's runtime.json is never read: only the isolated home is found", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const own = await makeTmpDir()
+    await writeRuntimeJson(join(homeDir, ".agentproto", "runtime.json"), { port: 1111, bind: "127.0.0.1", pid: 1, token: "default-home-daemon" })
+    await writeRuntimeJson(join(own, "runtime.json"), { port: 2222, bind: "127.0.0.1", pid: 1, token: "isolated-daemon" })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_HOME: own } })
+    expect(endpoint).toMatchObject({ url: "http://127.0.0.1:2222", token: "isolated-daemon" })
+    await rm(join(own, "runtime.json"))
+    expect(await discoverDaemonEndpoint({ cwd, homeDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_HOME: own } })).toBeUndefined()
+  })
+
+  it("a wildcard-bound daemon is found at the URL built from its bind; a daemon bound to one address is never found at loopback", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    const at = (url: string) => discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_DAEMON_URL: url } })
+    await entry(registryDir, 1111, { bind: "0.0.0.0", token: "wide" })
+    expect((await at("http://0.0.0.0:1111"))?.token).toBe("wide")
+    await entry(registryDir, 1111, { bind: "192.168.1.20", token: "one-address" })
+    expect((await at("http://127.0.0.1:1111"))?.token).toBeUndefined()
+  })
+
+  it("follows AGENTPROTO_HOME for the registry", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const own = await makeTmpDir()
+    await entry(join(own, "daemons"), 1111, { token: "own-home" })
+    await entry(join(homeDir, ".agentproto", "daemons"), 3333, { token: "default-home" })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_HOME: own } })
+    expect(endpoint).toMatchObject({ url: "http://127.0.0.1:1111", token: "own-home" })
   })
 
   it("returns undefined when nothing is discoverable", async () => {
@@ -269,4 +365,20 @@ describe("DaemonClient request shaping", () => {
     await expect(client.listSessions()).rejects.toBeInstanceOf(DaemonNotFoundError)
     expect(fetchCalled).toBe(false)
   })
+})
+
+// The table every copy of the rule must answer the same way (scripts/lib/local-address-cases.json).
+const LOCAL_TABLE = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../scripts/lib/local-address-cases.json", import.meta.url)), "utf8")) as {
+  machine: { addresses: string[]; hostname: string }
+  hosts: string[]
+  binds: Record<string, string>
+}
+
+describe("isLocalAddress: the table shared by the four clients (mastra)", () => {
+  for (const [bind, row] of Object.entries(LOCAL_TABLE.binds)) {
+    it(`bind ${bind}`, () => {
+      const got = LOCAL_TABLE.hosts.map(host => (isLocalAddress(host, bind === "absent" ? undefined : bind, LOCAL_TABLE.machine) ? "Y" : "N")).join("")
+      expect(got).toBe(row)
+    })
+  }
 })

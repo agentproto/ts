@@ -1,0 +1,13 @@
+{
+  "_": "One table for the four copies of isLocalAddress (CLI, relay, VS Code extension, mastra adapter). Rows: the bind an entry records ('absent' reads as 127.0.0.1). Columns: the host of the URL, in the order of `hosts`. Y = the entry's token may be used for that host.",
+  "machine": { "addresses": ["192.168.1.20"], "hostname": "Studio.local" },
+  "hosts": ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::]", "192.168.1.20", "studio.local", "203.0.113.9"],
+  "binds": {
+    "absent": "YYYNNNNN",
+    "127.0.0.1": "YYYNNNNN",
+    "::1": "YYYNNNNN",
+    "0.0.0.0": "YYYYYYYN",
+    "::": "YYYYYYYN",
+    "192.168.1.20": "NNNNNYNN"
+  }
+}

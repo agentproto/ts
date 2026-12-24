@@ -5,7 +5,7 @@
  * Extracted here so edits propagate to all three surfaces automatically.
  */
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname, networkInterfaces } from "node:os"
 import { resolve } from "node:path"
 import http from "node:http"
 import https from "node:https"
@@ -21,6 +21,26 @@ import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credenti
  *  `cfg.daemon?.port ?? 18790` fallback used across the CLI
  *  (daemon.ts, mcp-bridge.ts, install-mcp.ts). */
 const DEFAULT_DAEMON_PORT = 18790
+
+/** Where a daemon's own entry lives, as the help messages say it. */
+export const DAEMON_ENTRY_PATH = "$AGENTPROTO_HOME/daemons/<port>.json, else ~/.agentproto/daemons/<port>.json"
+
+/**
+ * The daemon's own entry for an endpoint, as a path a shell can take: `$AGENTPROTO_HOME` when set, else `~/.agentproto`, then `daemons/<port>.json`,
+ * quoted when it holds a character a shell would split or expand. Never reads the file, never holds a token.
+ */
+export function daemonEntryPathFor(url: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  let port = ""
+  try {
+    const u = new URL(url)
+    port = u.port || (u.protocol === "https:" ? "443" : "80")
+  } catch {
+    port = String(DEFAULT_DAEMON_PORT)
+  }
+  const dir = env["AGENTPROTO_HOME"] ? env["AGENTPROTO_HOME"] : resolve(home, ".agentproto")
+  const path = resolve(dir, "daemons", `${port}.json`)
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`
+}
 
 export interface DaemonEndpoint {
   url: string
@@ -46,6 +66,72 @@ export interface RuntimeJsonRead {
   stale?: { path: string; pid: number | null; mtime: Date | null }
 }
 
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+export function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
+const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (host === "") return false
+  const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
+}
+
+/**
+ * The token of the central registry entry for the daemon at `url`: same port, a live pid, a local address (loopback, or the bind the entry
+ * records). `undefined` when no entry fits: a token is never handed to another daemon's address.
+ */
+async function registryTokenFor(url: string, machine: MachineAddresses = realMachine()): Promise<string | undefined> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!parsed.port) return undefined
+  const registry = await readDaemonRegistry().catch(() => [])
+  for (const { meta } of registry) {
+    if (String(meta.port) !== parsed.port) continue
+    if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) continue
+    if (!isLocalAddress(parsed.hostname, meta.bind, machine)) continue
+    if (typeof meta.token === "string" && meta.token) return meta.token
+  }
+  return undefined
+}
+
+/** An endpoint read from a runtime.json that carries no token takes the one of the registry entry for its port. */
+async function withRegistryToken(ep: DaemonEndpoint): Promise<DaemonEndpoint> {
+  if (ep.token) return ep
+  const token = await registryTokenFor(ep.url)
+  return token ? { ...ep, token } : ep
+}
+
 export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // Env overrides win on URL. The token is OPTIONAL via env: when
   // only the URL is set, we still try to find a matching runtime.json
@@ -54,7 +140,16 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   if (process.env.AGENTPROTO_DAEMON_URL) {
     const url = process.env.AGENTPROTO_DAEMON_URL.replace(/\/+$/, "")
     let token: string | undefined = process.env.AGENTPROTO_DAEMON_TOKEN
-    if (!token) {
+    // No token in the environment: the registry entry of this port (a local address only), then the workspaces' own files.
+    if (!token) token = await registryTokenFor(url)
+    // Only a local address walks the workspaces: a token is never looked for on behalf of a remote URL.
+    let local = false
+    try {
+      local = isLocalAddress(new URL(url).hostname, "0.0.0.0", realMachine())
+    } catch {
+      local = false
+    }
+    if (!token && local) {
       // Walk every registered workspace looking for a runtime.json
       // whose url matches — that gives us the matching token without
       // forcing the user to copy it manually.
@@ -82,9 +177,9 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // explicit hand-placed file should win over auto-discovery); PID
   // liveness keeps a leftover from hijacking a running daemon.
   const registryStale: DaemonDiscoveryReport["stale"] = []
-  const homeRead = await readRuntimeJsonWithStatus(homedir())
+  const homeRead = await readHomeRuntimeJson()
   if (homeRead.endpoint) {
-    return { found: homeRead.endpoint, stale: [] }
+    return { found: await withRegistryToken(homeRead.endpoint), stale: [] }
   }
   if (homeRead.stale) registryStale.push(homeRead.stale)
   // Central daemon registry (~/.agentproto/daemons/<port>.json). This is
@@ -137,7 +232,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   for (const w of candidates) {
     const result = await readRuntimeJsonWithStatus(w.path)
     if (result.endpoint) {
-      return { found: result.endpoint, stale }
+      return { found: await withRegistryToken(result.endpoint), stale }
     }
     if (result.stale) {
       stale.push(result.stale)
@@ -146,8 +241,20 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   return { found: null, stale }
 }
 
+/**
+ * The home's own runtime.json: `$AGENTPROTO_HOME/runtime.json` when that is set (a daemon given its own home never reads the default one),
+ * else `~/.agentproto/runtime.json`.
+ */
+export function readHomeRuntimeJson(): Promise<RuntimeJsonRead> {
+  const own = process.env.AGENTPROTO_HOME
+  return readRuntimeFile(own !== undefined && own.trim() !== "" ? resolve(own, "runtime.json") : resolve(homedir(), ".agentproto", "runtime.json"))
+}
+
 export async function readRuntimeJsonWithStatus(workspacePath: string): Promise<RuntimeJsonRead> {
-  const path = resolve(workspacePath, ".agentproto", "runtime.json")
+  return readRuntimeFile(resolve(workspacePath, ".agentproto", "runtime.json"))
+}
+
+async function readRuntimeFile(path: string): Promise<RuntimeJsonRead> {
   let stat: Awaited<ReturnType<typeof fs.stat>>
   try {
     stat = await fs.stat(path)

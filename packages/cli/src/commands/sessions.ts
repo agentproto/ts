@@ -32,7 +32,7 @@
  * Endpoint discovery: layered fallback, first live candidate wins — env
  * override (`AGENTPROTO_DAEMON_URL`/`_TOKEN`) > home
  * `~/.agentproto/runtime.json` (only if its pid is still alive) > the
- * central registry `~/.agentproto/daemons/<port>.json` for the port
+ * central registry `$AGENTPROTO_HOME/daemons/<port>.json` (else `~/.agentproto/daemons/<port>.json`) for the port
  * declared in config.json > each workspace's own runtime.json. A
  * descriptor whose pid is dead is skipped, never trusted — see
  * `discoverDaemon()` in `_daemon-helpers.ts` and this package's README
@@ -60,6 +60,8 @@ import {
   humaniseDelta,
   type DaemonEndpoint,
   describeDaemonError,
+  DAEMON_ENTRY_PATH,
+  daemonEntryPathFor,
 } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
 import { waitForPolicy } from "./_policy-wait.js"
@@ -375,7 +377,7 @@ Discovers the daemon in this order — first live candidate wins:
   1. AGENTPROTO_DAEMON_URL env var (token from AGENTPROTO_DAEMON_TOKEN, or
      looked up from a matching runtime.json if that's unset)
   2. ~/.agentproto/runtime.json, only if its pid is still alive
-  3. the central registry ~/.agentproto/daemons/<port>.json, for the port
+  3. the central registry $AGENTPROTO_HOME/daemons/<port>.json (else ~/.agentproto/daemons/<port>.json), for the port
      declared in config.json (falling back to any other live entry)
   4. each configured workspace's own <workspace>/.agentproto/runtime.json
 A descriptor whose pid is dead is ignored, never trusted — see this
@@ -3998,7 +4000,7 @@ async function explain401(
   if (!alive) {
     lines.push(
       `  the daemon at ${endpoint.url} is NOT reachable (no /health response).`,
-      `  the runtime.json may point at a stopped port — try \`agentproto serve\`.`,
+      `  the daemon entry (${DAEMON_ENTRY_PATH}, or runtime.json) may point at a stopped port — try \`agentproto serve\`.`,
     )
     return lines.join("\n")
   }
@@ -4007,7 +4009,7 @@ async function explain401(
     lines.push(
       `  daemon /health is reachable. AGENTPROTO_DAEMON_TOKEN is set in your env —`,
       `  it may be from a previous daemon boot. Clear it: \`unset AGENTPROTO_DAEMON_TOKEN\`,`,
-      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token <runtime.json>)\`.`,
+      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token ${daemonEntryPathFor(endpoint.url)})\`.`,
     )
   } else if (endpoint.sourcePath) {
     lines.push(
@@ -4016,13 +4018,13 @@ async function explain401(
       `    ${endpoint.sourcePath}`,
       `  if you have multiple daemons or restarted the daemon since this file was written,`,
       `  that file's token is stale. Restart the live daemon (\`agentproto serve\`) which`,
-      `  rewrites its own runtime.json, then re-run.`,
+      `  rewrites its own entry, then re-run.`,
     )
   } else {
     lines.push(
       `  daemon /health is reachable — token mismatch is the cause.`,
-      `  no runtime.json was read for this call (the token came from the environment, or none was found).`,
-      `  the daemon's token lives in <workspace>/.agentproto/runtime.json (field "token").`,
+      `  no daemon file was read for this call (the token came from the environment, or none was found).`,
+      `  the daemon's token lives in its entry (${DAEMON_ENTRY_PATH}; field "token").`,
       `  this CLI reads it on its own; to override, set AGENTPROTO_DAEMON_TOKEN to that value.`,
       `  a plain HTTP client must send it as: Authorization: Bearer <token>.`,
     )

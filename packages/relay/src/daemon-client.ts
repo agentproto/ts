@@ -7,8 +7,8 @@
  */
 
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { homedir, hostname, networkInterfaces } from "node:os"
+import { join, resolve } from "node:path"
 import WebSocket from "ws"
 
 export interface SessionAliveResult {
@@ -77,6 +77,8 @@ export async function checkSessionAlive(
 interface RegistryMetaLike {
   pid?: unknown
   token?: unknown
+  port?: unknown
+  bind?: unknown
 }
 
 function isPidAlive(pid: number): boolean {
@@ -92,36 +94,92 @@ function isPidAlive(pid: number): boolean {
  * A daemon publishes its per-boot bearer token in two places (see
  * @agentproto/runtime's agentproto-dir.ts): a workspace-scoped
  * `<workspace>/.agentproto/runtime.json`, and a workspace-independent
- * `~/.agentproto/daemons/<port>.json`. The central one is keyed purely
- * by port, so we check it first; the workspace one requires an extra
- * round trip to /health to learn the workspace path, and is a
- * best-effort write on the daemon's side (it can be absent even for a
- * live, otherwise-healthy daemon), so it's the fallback.
+ * `<home>/daemons/<port>.json` (`$AGENTPROTO_HOME`, else `~/.agentproto`).
+ * The central one is keyed purely by port, so we check it first; the workspace
+ * one requires an extra round trip to /health to learn the workspace path, and
+ * may carry no token, so it is the fallback.
+ *
+ * A token is only handed back for the daemon at `daemonUrl`: a local address
+ * (loopback, or the bind the entry records), a port that matches the entry, and
+ * a live pid.
  */
 export async function resolveDaemonToken(
   daemonUrl: string,
-  opts: { fetchImpl?: typeof fetch; homeDir?: string } = {},
+  opts: { fetchImpl?: typeof fetch; homeDir?: string; env?: NodeJS.ProcessEnv; machine?: MachineAddresses } = {},
 ): Promise<string | undefined> {
   const fetchImpl = opts.fetchImpl ?? fetch
   const homeDir = opts.homeDir ?? homedir()
+  const env = opts.env ?? process.env
 
-  const fromRegistry = await readRegistryToken(daemonUrl, homeDir)
+  const machine = opts.machine ?? realMachine()
+  const fromRegistry = await readRegistryToken(daemonUrl, registryDir(homeDir, env), machine)
   if (fromRegistry) return fromRegistry
-  return readWorkspaceToken(daemonUrl, fetchImpl)
+  return readWorkspaceToken(daemonUrl, fetchImpl, machine)
 }
 
-async function readRegistryToken(daemonUrl: string, homeDir: string): Promise<string | undefined> {
-  let port: string
+/** `$AGENTPROTO_HOME/daemons` when set, else `<home>/.agentproto/daemons`: the directory the daemon writes to. */
+function registryDir(homeDir: string, env: NodeJS.ProcessEnv): string {
+  const own = env["AGENTPROTO_HOME"]
+  return join(own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto"), "daemons")
+}
+
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD = new Set(["0.0.0.0", "::", ""])
+const bare = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bare(rawHost)
+  if (host === "") return false
+  const b = typeof bind === "string" ? bare(bind) : "127.0.0.1"
+  if (WILDCARD.has(b)) {
+    if (LOOPBACK.has(host) || (host !== "" && WILDCARD.has(host))) return true
+    if (machine.addresses.some(a => bare(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK.has(b)) return LOOPBACK.has(host)
+  return host === b
+}
+
+/** The entry describes the daemon at this URL: same port, a local address, a live pid. */
+function describesDaemon(meta: RegistryMetaLike, url: URL, machine: MachineAddresses): boolean {
+  if (typeof meta.port === "number" && String(meta.port) !== url.port) return false
+  if (!isLocalAddress(url.hostname, meta.bind, machine)) return false
+  if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return false
+  return true
+}
+
+async function readRegistryToken(daemonUrl: string, dir: string, machine: MachineAddresses): Promise<string | undefined> {
+  let url: URL
   try {
-    port = new URL(daemonUrl).port
+    url = new URL(daemonUrl)
   } catch {
     return undefined
   }
-  if (!port) return undefined
+  if (!url.port) return undefined
   try {
-    const raw = await readFile(join(homeDir, ".agentproto", "daemons", `${port}.json`), "utf8")
+    const raw = await readFile(join(dir, `${url.port}.json`), "utf8")
     const meta = JSON.parse(raw) as RegistryMetaLike
-    if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return undefined
+    if (!describesDaemon(meta, url, machine)) return undefined
     return typeof meta.token === "string" && meta.token ? meta.token : undefined
   } catch {
     return undefined
@@ -131,14 +189,22 @@ async function readRegistryToken(daemonUrl: string, homeDir: string): Promise<st
 async function readWorkspaceToken(
   daemonUrl: string,
   fetchImpl: typeof fetch,
+  machine: MachineAddresses,
 ): Promise<string | undefined> {
   try {
+    const url = new URL(daemonUrl)
+    // Before anything is asked of the server: it names the file to read, so it must be this machine's.
+    if (!isLocalAddress(url.hostname, "0.0.0.0", machine)) return undefined
     const res = await fetchImpl(`${daemonUrl}/health`, { signal: AbortSignal.timeout(5_000) })
     if (!res.ok) return undefined
     const health = (await res.json()) as { workspace?: unknown }
     if (typeof health.workspace !== "string" || !health.workspace) return undefined
     const raw = await readFile(join(health.workspace, ".agentproto", "runtime.json"), "utf8")
     const meta = JSON.parse(raw) as RegistryMetaLike
+    // This file is keyed by workspace, not port: another daemon on the same root may have written it. It must name this daemon's port.
+    if (typeof meta.port !== "number" || String(meta.port) !== url.port) return undefined
+    if (!isLocalAddress(url.hostname, meta.bind, machine)) return undefined
+    if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return undefined
     return typeof meta.token === "string" && meta.token ? meta.token : undefined
   } catch {
     return undefined

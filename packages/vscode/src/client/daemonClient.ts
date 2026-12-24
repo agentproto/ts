@@ -26,8 +26,8 @@
  */
 
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { homedir, hostname, networkInterfaces } from "node:os"
+import { join, resolve } from "node:path"
 
 import type { WorktreeField } from "@agentproto/runtime"
 
@@ -324,13 +324,16 @@ export class DaemonClient {
   private readonly config: DaemonConfig
   private readonly fetchImpl: typeof fetch
   private readonly homeDir: string
+  private readonly machine: MachineAddresses
   private tokenPromise: Promise<string | undefined> | undefined
 
   constructor(
     config: DaemonConfig,
     fetchImpl: typeof fetch = fetch,
     homeDir: string = homedir(),
+    machine: MachineAddresses = realMachine(),
   ) {
+    this.machine = machine
     this.config = config
     this.fetchImpl = fetchImpl
     this.homeDir = homeDir
@@ -1912,13 +1915,15 @@ export class DaemonClient {
     const port = daemonPort(this.url)
     // The per-port registry is the only file attributable to the daemon we
     // are actually dialling, so it outranks the workspace file.
-    const fromRegistry = await readPortRegistryToken(port, this.homeDir)
+    const fromRegistry = await readPortRegistryToken(this.url, port, this.homeDir, this.machine)
     if (fromRegistry) return fromRegistry
     return this.readWorkspaceToken(port)
   }
 
   private async readWorkspaceToken(port: string | undefined): Promise<string | undefined> {
     if (!port) return undefined
+    // Before anything is asked of the server: it names the file to read, so it must be this machine's.
+    if (!isLocalAddress(hostOf(this.url), "0.0.0.0", this.machine)) return undefined
     try {
       // /health is a public liveness probe (no auth), so fetch it DIRECTLY
       // rather than through this.health() → request() → resolveToken(), which
@@ -1933,6 +1938,8 @@ export class DaemonClient {
       // This file is keyed by workspace, not port: a different daemon on the
       // same root may have written it. Only trust it when it names our port.
       if (metaPort(meta) !== Number(port)) return undefined
+      if (!isLocalAddress(hostOf(this.url), (meta as { bind?: unknown } | undefined)?.bind, this.machine)) return undefined
+      if (typeof meta?.pid === "number" && !isPidAlive(meta.pid)) return undefined
       return metaToken(meta)
     } catch {
       return undefined
@@ -2069,15 +2076,68 @@ function isPidAlive(pid: number): boolean {
 }
 
 async function readPortRegistryToken(
+  daemonUrl: string,
   port: string | undefined,
   homeDir: string,
+  machine: MachineAddresses,
 ): Promise<string | undefined> {
   if (!port) return undefined
-  const meta = await readTokenMeta(join(homeDir, ".agentproto", "daemons", `${port}.json`))
+  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
+  const own = process.env["AGENTPROTO_HOME"]
+  const root = own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+  const meta = await readTokenMeta(join(root, "daemons", `${port}.json`))
+  // An entry that names another port, or describes a daemon at another address, is not this daemon's.
+  if (typeof meta?.port === "number" && String(meta.port) !== port) return undefined
+  if (!isLocalAddress(hostOf(daemonUrl), (meta as { bind?: unknown } | undefined)?.bind, machine)) return undefined
   // A registry entry outlives a daemon that died without cleaning up; a dead
   // pid means its token is stale. A meta with no pid stays trusted.
   if (typeof meta?.pid === "number" && !isPidAlive(meta.pid)) return undefined
   return metaToken(meta)
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ""
+  }
+}
+
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
+const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (host === "") return false
+  const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
 }
 
 /**
