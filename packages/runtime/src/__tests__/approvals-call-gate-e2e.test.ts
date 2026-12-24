@@ -299,6 +299,20 @@ describe("a delegate answering a prompt a rule reserved", () => {
     expect((await respond({ decision: "approve" }, { rows: grandparent })).out).toMatchObject({ error: "not_a_responder" })
   })
 
+  it("supervisor reads the parent's PROVED operator: a parent that predates the proof, or was not proved, lets no delegate answer; a proved one does", async () => {
+    const rows = (parent: Row) => ({
+      sess_boss: { operator: "operator:lead", operatorProved: true },
+      sess_mid: parent,
+      sess_child: { operator: "operator:worker", operatorProved: true, parentSessionId: "sess_mid" },
+    })
+    for (const parent of [{ operator: "operator:lead" }, { operator: "operator:lead", operatorProved: false }]) {
+      ruledBy("supervisor")
+      expect((await respond({ decision: "approve" }, { rows: rows(parent) })).out).toMatchObject({ error: "not_a_responder" })
+    }
+    ruledBy("supervisor")
+    expect((await respond({ decision: "approve" }, { rows: rows({ operator: "operator:lead", operatorProved: true }) })).out).toMatchObject({ ok: true })
+  })
+
   it("a delegation that is absent or expired at answer time refuses; without a resolver too", async () => {
     ruledBy("delegate")
     expect((await respond({ decision: "approve" }, { grant: "none" })).out).toMatchObject({ error: "not_a_responder" })

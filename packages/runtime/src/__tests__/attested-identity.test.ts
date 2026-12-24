@@ -105,6 +105,7 @@ describe("the same delegated call never gets more than the identified agent's ri
       sessionEvents: createSessionEventBus(),
       channels: [WEB_CLICK_CHANNEL],
       operatorOfSession: id => recognisedOperatorOf(id, registry[id]),
+      provedOperatorOfSession: id => attestedOperatorOf(id, registry[id]),
       namedOperatorOfSession: id => namedOperatorOf(id, registry[id]),
       resolveDelegation: (operator, target): DelegationGrant | undefined =>
         operator === BRAIN && target === TARGET ? { id: "grants[0]" } : undefined,
@@ -151,6 +152,21 @@ describe("the same delegated call never gets more than the identified agent's ri
     expect(isSameDemandeur(opener, asker("sess_old"))).toBe(true)
     expect(isSameDemandeur(opener, asker("sess_old_restart"))).toBe(true)
     expect(isSameDemandeur(opener, asker("sess_noproof"))).toBe(false)
+  })
+
+  it("approval_consume: a request approved before the proof is consumed once by the session's relaunch, and refused to a launch that was not proved", async () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    registry.sess_old_restart = { kind: "agent", operator: BRAIN }
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const payload = { n: 1 }
+    const opened = engine.openRequest(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload, intake: { operationId: "op_legacy" } },
+      { sessionId: "sess_old" },
+    ).record
+    await engine.decideByChannel(opened.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" })
+    expect(() => engine.consume(opened.id, { sessionId: "sess_noproof" }, payload)).toThrowError(expect.objectContaining({ code: "not_requester" }))
+    expect(engine.consume(opened.id, { sessionId: "sess_old_restart" }, payload).status).toBe("consumed")
+    expect(() => engine.consume(opened.id, { sessionId: "sess_old_restart" }, payload)).toThrowError(expect.objectContaining({ code: "approval_already_consumed" }))
   })
 
   const refused = async (id: string, caller: ReturnType<typeof callerFor>) => {

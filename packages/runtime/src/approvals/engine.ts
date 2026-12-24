@@ -212,6 +212,8 @@ export interface ApprovalsEngineOptions {
   /** The attested launch operator of a session, from the host's own registry.
    *  Frozen on a request as `originOperator`. */
   operatorOfSession?: (sessionId: string) => string | undefined
+  /** The operator of a session whose launch PROVED it. Reads the supervisor step: a parent that is not proved gives it no one, so the step is skipped. Absent: `operatorOfSession`. */
+  provedOperatorOfSession?: (sessionId: string) => string | undefined
   /** The operator a session NAMED at launch, proved or not. It only ever takes a right away (it is kept as `declaredOperator`
    *  for a session that was not proved), never gives one. Absent: the proved operator is the only one known. */
   namedOperatorOfSession?: (sessionId: string) => string | undefined
@@ -596,25 +598,22 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record ? checkExpiry(record) : undefined
   }
 
-  const attestedOperatorOfSession = (sessionId: string | undefined): string | undefined => {
-    if (!sessionId || !opts.operatorOfSession) return undefined
+  /** Reads one operator of a session through `read`, canonical; a failed read is no operator. */
+  const operatorFrom = (read: ((sessionId: string) => string | undefined) | undefined) => (sessionId: string | undefined): string | undefined => {
+    if (!sessionId || !read) return undefined
     try {
-      const raw = opts.operatorOfSession(sessionId)
+      const raw = read(sessionId)
       return raw === undefined ? undefined : canonicalOperatorRef(raw)
     } catch {
       return undefined
     }
   }
-
-  const namedOperatorOfSessionId = (sessionId: string | undefined): string | undefined => {
-    if (!sessionId || !opts.namedOperatorOfSession) return undefined
-    try {
-      const raw = opts.namedOperatorOfSession(sessionId)
-      return raw === undefined ? undefined : canonicalOperatorRef(raw)
-    } catch {
-      return undefined
-    }
-  }
+  /** The operator by which a session is RECOGNISED as a requester (proved, or a row that predates the proof). It never gives a right. */
+  const recognisedOperatorOfSession = operatorFrom(opts.operatorOfSession)
+  /** The operator of a session whose launch PROVED it: the only one that gives a right (the supervisor step). */
+  const provedOperatorOfSessionId = operatorFrom(opts.provedOperatorOfSession ?? opts.operatorOfSession)
+  /** The operator a session named, proved or not: it only takes a right away. */
+  const namedOperatorOfSessionId = operatorFrom(opts.namedOperatorOfSession)
 
   /** Every record as it is now: a pending one past its expiry reads `expired`, so no lookup returns a lapsed request. */
   const liveRecords = (): ApprovalRecord[] => Array.from(approvals.keys(), id => liveGet(id)!)
@@ -628,7 +627,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   const defaultChannelList = (): ApprovalChannel[] => enabledChannels.filter(c => !(opts.explicitOnlyChannels ?? []).includes(c))
   const stepContextOf = (record: ApprovalRecord) => ({
-    supervisorOperator: record.origin?.parentSessionId === undefined ? undefined : attestedOperatorOfSession(record.origin.parentSessionId),
+    supervisorOperator: record.origin?.parentSessionId === undefined ? undefined : provedOperatorOfSessionId(record.origin.parentSessionId),
   })
   const responders = createResponders({
     liveGet,
@@ -661,7 +660,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
+        { records: liveRecords(), recognisedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
         input.intake,
         requester,
         {
@@ -714,7 +713,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
     // `originOperator` only from a session the daemon proved (the requester);
     // a session a producer merely named gives `declaredOperator`, a hint.
-    const operatorOf = attestedOperatorOfSession
+    const operatorOf = recognisedOperatorOfSession
     const sessionRequester = "sessionId" in requester
     const originOperator = sessionRequester ? operatorOf(originSessionId) : undefined
     // A session that named an operator without proving it carries it as a hint too: it never gives a right, but it still keeps that operator's delegates from answering for it.
@@ -1206,7 +1205,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       // A request born of a call (it carries `operationId`) is also the attested operator's own.
       const sameAttestedOperator = existing.operationId !== undefined && isSameDemandeur(
         demandeurOfRecord(existing),
-        demandeurOfRequester(requester, attestedOperatorOfSession),
+        demandeurOfRequester(requester, recognisedOperatorOfSession),
       )
       if (!(existing.consumableByAgent && owner && caller === owner) && !sameAttestedOperator) {
         throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
