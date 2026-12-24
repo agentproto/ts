@@ -294,6 +294,11 @@ export type StreamEvent =
        */
       resolvedToolName?: string
       /**
+       * The name the request itself gives the tool (OpenCode: `toolCall.name`), declared by the harness and NOT proved: it is
+       * never an identity. A host may read a rule against it, never grant a right for it.
+       */
+      declaredToolName?: string
+      /**
        * The tool call's raw input (ACP `ToolCallUpdate.rawInput`) — e.g. a
        * Bash tool's command string — carried through unmodified so a host can
        * see WHAT the agent is asking permission to run. Harness-shaped and

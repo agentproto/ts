@@ -18,6 +18,7 @@ import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
 import { isAnswerTool } from "./exempt.js"
 import { onlyAllowOnce } from "./option-effect.js"
+import { installedRefusalReminder } from "../refusal-reminder/installed.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -48,12 +49,15 @@ export interface HarnessPrompt {
 }
 
 /**
- * The name a held prompt is judged under: the tool's own name when the harness gave it (`resolvedToolName`, proved), else
- * only the title (`toolName`, not proved: it can make a rule `ask` or refuse, never give a right).
+ * The name a held prompt is judged under: the tool's own name when the harness proved it (`resolvedToolName`); else the name the request
+ * itself declares (`declaredToolName`, OpenCode's `toolCall.name`), not proved; else only the title (`toolName`, not proved). A name that is
+ * not proved can make a rule `ask` or refuse, never give a right. The declared name comes before the title because a title is whatever the
+ * harness shows a person (OpenCode's `shell` is titled with its command), so a rule written for the tool would otherwise never see the call.
  */
-export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
-  const proved = evt.resolvedToolName !== undefined && evt.resolvedToolName !== ""
-  return { toolName: proved ? evt.resolvedToolName : evt.toolName, nameProved: proved }
+export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined; declaredToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
+  if (evt.resolvedToolName !== undefined && evt.resolvedToolName !== "") return { toolName: evt.resolvedToolName, nameProved: true }
+  if (evt.declaredToolName !== undefined && evt.declaredToolName !== "") return { toolName: evt.declaredToolName, nameProved: false }
+  return { toolName: evt.toolName, nameProved: false }
 }
 
 export interface HarnessIo {
@@ -103,7 +107,11 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       // A held session registers its prompts, so there is nothing to park here; one already answered (another route, while the rules were read) is left alone.
       if (!io.parked()) return
       io.say(`[permission] refused: ${message}`)
-      await io.answer("deny", message)
+      const sent = await io.answer("deny", message)
+      // The reason is given back to the agent only when the "no" really reached the harness.
+      if ((sent as { ok?: boolean } | undefined)?.ok !== false) {
+        installedRefusalReminder()?.note({ sessionId: p.sessionId, harness: p.harness, toolCallId: p.toolCallId!, tool: p.toolName, reason: message, cause: "refused-by-rule" })
+      }
     }
     if (gate === undefined) {
       forgetRuledPermission(p.toolCallId)

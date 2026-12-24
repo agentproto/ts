@@ -32,6 +32,18 @@ const AMBIGUOUS = Symbol("ambiguous-tool-name")
 
 const FINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed"])
 
+/**
+ * How a harness other than Claude Code carries the tool name. Without a dialect, the name is read from `_meta.claudeCode.toolName`
+ * exactly as before. With one, the name comes from where the dialect says, and is returned only when both the request and the
+ * announcement of the call carry it, they are equal, and `proves` accepts it; anything else is unresolved.
+ */
+export interface ToolNameDialect {
+  requiresBoth: true
+  fromAnnouncement(update: unknown): string | undefined
+  fromRequest(toolCall: unknown): string | undefined
+  proves(name: string): boolean
+}
+
 /** The tool name a `_meta` blob carries (`_meta.claudeCode.toolName`), if any. */
 function metaToolName(meta: unknown): string | undefined {
   const name = (meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName
@@ -51,18 +63,21 @@ export interface ToolCallAnnouncements {
   observeUpdate(params: unknown): void
   /** What was announced for this call on this session. */
   lookup(sessionId: string | undefined, toolCallId: string | undefined): Announcement
+  /** The dialect this tracker reads names with, when it is not Claude Code's. */
+  readonly dialect?: ToolNameDialect
   /** Number of calls currently remembered (tests, diagnostics). */
   size(): number
 }
 
 const keyOf = (sessionId: string, toolCallId: string): string => `${sessionId}\u0000${toolCallId}`
 
-export function createToolCallAnnouncements(capacity: number = MAX_ANNOUNCED_TOOL_CALLS): ToolCallAnnouncements {
+export function createToolCallAnnouncements(capacity: number = MAX_ANNOUNCED_TOOL_CALLS, dialect?: ToolNameDialect): ToolCallAnnouncements {
   // A cap that is not a positive integer (negative, zero, NaN, infinite) would
   // loop forever or never evict: fall back to the default.
   const cap = Number.isInteger(capacity) && capacity > 0 ? capacity : MAX_ANNOUNCED_TOOL_CALLS
   const names = new Map<string, string | typeof AMBIGUOUS>()
   return {
+    ...(dialect ? { dialect } : {}),
     observeUpdate(params) {
       const p = params as { sessionId?: unknown; update?: Record<string, unknown> } | undefined
       const update = p?.update
@@ -71,7 +86,7 @@ export function createToolCallAnnouncements(capacity: number = MAX_ANNOUNCED_TOO
       if (typeof toolCallId !== "string" || toolCallId.length === 0) return
       const key = keyOf(p.sessionId, toolCallId)
       if (update.sessionUpdate === "tool_call") {
-        const name = metaToolName(update._meta)
+        const name = dialect ? dialect.fromAnnouncement(update) : metaToolName(update._meta)
         if (name === undefined) return
         const known = names.get(key)
         if (known === undefined) {
@@ -106,6 +121,13 @@ export function resolvePermissionToolName(
   params: AcpPermissionRequestParams,
   announcements?: ToolCallAnnouncements,
 ): string | undefined {
+  const dialect = announcements?.dialect
+  if (dialect) {
+    const announcedName = announcements!.lookup(params.sessionId, params.toolCall?.toolCallId)
+    const requested = dialect.fromRequest(params.toolCall)
+    if (announcedName.kind !== "name" || requested === undefined || requested !== announcedName.name) return undefined
+    return dialect.proves(requested) ? requested : undefined
+  }
   const fromRequest = metaToolName(params.toolCall?._meta)
   const announced = announcements?.lookup(params.sessionId, params.toolCall?.toolCallId) ?? NONE
   if (announced.kind === "ambiguous") return undefined
