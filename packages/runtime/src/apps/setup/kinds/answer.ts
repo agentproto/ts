@@ -18,14 +18,22 @@ export function captureAnswer(
   },
 ): KindResult {
   const { step, input } = ctx
-  const injected = input.answers?.[step.id]
+  const given = input.answers?.[step.id]
+  // The CLI sends every value as a string: "true"/"false" count as booleans where a boolean is expected.
+  const asBool = given === "true" ? true : given === "false" ? false : undefined
+  const injected = typeof given === "string" && !spec.valid(given) && asBool !== undefined && spec.valid(asBool) ? asBool : given
   if (injected !== undefined) {
     if (!spec.valid(injected)) {
       return { status: "failed", code: "setup_failed", message: `answer for step '${step.id}' is not valid: expected ${spec.expected}.` }
     }
     return { status: "done", answer: injected }
   }
-  if (input.yes === true && spec.default !== undefined) return { status: "done", answer: spec.default }
+  if (input.yes === true && spec.default !== undefined) {
+    if (!spec.valid(spec.default)) {
+      return { status: "failed", code: "setup_failed", message: `the default of step '${step.id}' is not valid: expected ${spec.expected}.` }
+    }
+    return { status: "done", answer: spec.default }
+  }
   const needs: SetupNeeds = {
     type: "answer",
     prompt: spec.prompt,

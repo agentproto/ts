@@ -15,7 +15,6 @@ import { makeSetupLedger, type SetupLedger } from "@agentproto/provider-kit"
 import type { AppRegistry, InstalledApp } from "../registry.js"
 import { appDataDir } from "../data.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../../permissions/caller-scope.js"
-import { READ_ONLY_NATIVE_TOOLS } from "../../permissions/default-action-declarations.js"
 import { runAppSetup } from "./engine.js"
 import { appSetupRunSchema, appSetupStatusSchema, parseSetupRunInput } from "./input.js"
 import { makeAppSetupStore, withSetupLock, type AppSetupKey } from "./ledger.js"
@@ -46,16 +45,28 @@ function keyFor(appId: string, o: { workspaceId?: string; userId?: string }): Ap
   return { appId, workspaceId: o.workspaceId ?? DEFAULT_WORKSPACE_ID, userId: o.userId ?? DEFAULT_USER_ID }
 }
 
+/**
+ * The host tools a `check.tool` may call: a short, explicit list of read-only
+ * status tools that answer about the host itself. Never the app tools (a check
+ * could recurse into setup), and never a tool that reads session, config,
+ * memory or app data (an `expect` would turn it into a probe outside the
+ * caller's scope).
+ */
+export const CHECK_SAFE_TOOLS: readonly string[] = ["daemon_health", "harness_list", "adapter_list", "tunnel_status"]
+
 function defaultDeps(opts: { dispatchTool?: RegisterAppSetupToolsOptions["dispatchTool"] }): SetupDeps {
-  const readOnly = new Set(READ_ONLY_NATIVE_TOOLS)
+  const allowed = new Set(CHECK_SAFE_TOOLS)
   return {
     listAuthProfiles: async () => (await listAuthProfiles()).map(p => ({ id: p.id, ...(p.disabled ? { disabled: true } : {}) })),
-    ...(opts.dispatchTool ? { callTool: opts.dispatchTool, toolAllowed: (id: string) => readOnly.has(id) } : {}),
+    ...(opts.dispatchTool ? { callTool: opts.dispatchTool, toolAllowed: (id: string) => allowed.has(id) } : {}),
     runCommand: cmd =>
       new Promise((resolve, reject) => {
         const child = spawn("sh", ["-c", cmd], { stdio: "ignore", timeout: 30_000 })
         child.once("error", reject)
-        child.once("close", code => resolve({ exitCode: code ?? 1 }))
+        // A timeout or a signal is no exit code: it must never match a declared one.
+        child.once("close", (code, signal) =>
+          code === null ? reject(new Error(`command ended by ${signal ?? "a signal"} (timeout 30s)`)) : resolve({ exitCode: code }),
+        )
       }),
   }
 }
@@ -142,7 +153,7 @@ export function registerAppSetupTools(server: McpServer, opts: RegisterAppSetupT
     } catch (err) {
       return errorResult(`${tool}: cannot read the app's setup: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (!steps) return { ...emptyResult(app.appId), appId: app.appId }
+    if (!steps) return emptyResult(app.appId, dryRunOnly)
     try {
       return await runFor(app, steps, parsed.input, opts)
     } catch (err) {
@@ -187,8 +198,8 @@ export function registerAppSetupTools(server: McpServer, opts: RegisterAppSetupT
   )
 }
 
-function emptyResult(appId: string): SetupRunResult {
-  return { appId, state: "ready", dryRun: false, steps: [], pending: [], errors: [], answers: {} }
+function emptyResult(appId: string, dryRun: boolean): SetupRunResult {
+  return { appId, state: "ready", dryRun, steps: [], pending: [], errors: [], answers: {} }
 }
 
 /** Hash of a workspace path, for hosts that key the ledger by workspace. */

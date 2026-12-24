@@ -23,8 +23,9 @@ Options:
   --force              Re-run steps already recorded; ignores skip_if and probes.
   --dry-run            Report what would run; record nothing.
   --yes                Apply every default; never grants command consent.
-  --answer <id>=<v>    Answer a prompt or choice step (repeatable); "true" or
-                       "false" answers a boolean prompt and confirms an external step.
+  --answer <id>=<v>    Answer a prompt or choice step (repeatable). The value is sent as
+                       text; a boolean prompt reads "true"/"false", and "true" confirms
+                       an external step.
   --decline <id>       Decline an optional step (repeatable).
   --allow-setup-cmd    Consent to run app-supplied commands (check.cmd, skip_if.cmd).
   -h, --help           Show this help.`
@@ -32,14 +33,14 @@ Options:
 export type DaemonCall = (verb: string, tool: string, args: Record<string, unknown>) => Promise<{ code: number; texts: string[] }>
 
 /** Turns `--answer id=value` flags into the tool's `answers` map. */
-function parseAnswers(raw: readonly string[]): Record<string, string | boolean> | string {
-  const out: Record<string, string | boolean> = {}
+function parseAnswers(raw: readonly string[]): Record<string, string> | string {
+  const out: Record<string, string> = {}
   for (const item of raw) {
     const eq = item.indexOf("=")
     if (eq <= 0) return `--answer needs <stepId>=<value>, got '${item}'.`
     const id = item.slice(0, eq)
     const value = item.slice(eq + 1)
-    out[id] = value === "true" ? true : value === "false" ? false : value
+    out[id] = value
   }
   return out
 }

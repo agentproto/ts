@@ -33,7 +33,7 @@ describe("agentproto app setup", () => {
     expect(r.calls).toEqual([
       {
         tool: "app_setup_run",
-        args: { appId: "@example/demo-app", only: ["a", "b"], force: true, dryRun: true, yes: true, answers: { a: "x", b: true }, decline: ["c"], allowSetupCmd: true },
+        args: { appId: "@example/demo-app", only: ["a", "b"], force: true, dryRun: true, yes: true, answers: { a: "x", b: "true" }, decline: ["c"], allowSetupCmd: true },
       },
     ])
     // Whatever the command sends, the tool's own contract accepts.

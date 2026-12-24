@@ -8,11 +8,13 @@ import type { StepKind } from "./types.js"
  */
 export const externalKind: StepKind<AppSetupExternalStep> = {
   async run(ctx) {
-    const confirmed = ctx.input.answers?.[ctx.step.id]
+    const given = ctx.input.answers?.[ctx.step.id]
+    const confirmed = given === "true" ? true : given
     if (confirmed === true) {
       return {
         status: "done",
-        ...(ctx.step.persist?.answer !== undefined ? { answer: true, persistedTo: `answers.${ctx.step.persist.answer}` } : {}),
+        answer: true,
+        ...(ctx.step.persist?.answer !== undefined ? { persistedTo: `answers.${ctx.step.persist.answer}` } : {}),
       }
     }
     if (confirmed !== undefined) {

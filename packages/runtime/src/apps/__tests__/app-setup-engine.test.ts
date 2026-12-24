@@ -108,6 +108,43 @@ describe("each supported kind goes pending to done and is not replayed", () => {
   })
 })
 
+describe("review fixes", () => {
+  it("an external step records its confirmation under the step id, so a later `when` can read it", async () => {
+    const after: AppSetupStep = { id: "after", kind: "prompt", prompt: "Next?", when: { step: "link", equals: true } }
+    const r = await run([LINK, after], memStore(), { answers: { link: true, after: "x" } })
+    expect(r.answers.link).toBe(true)
+    expect(statusOf(r, "after")).toBe("done")
+  })
+
+  it("an invalid default is not applied by yes", async () => {
+    const bad: AppSetupStep = { id: "flag", kind: "prompt", type: "boolean", prompt: "On?", default: "maybe" }
+    const r = await run([bad], memStore(), { yes: true })
+    expect(r.steps[0]!.error?.code).toBe("setup_failed")
+  })
+
+  it("answers sent as text are read as booleans where a boolean is expected, and stay text elsewhere", async () => {
+    const flag: AppSetupStep = { id: "flag", kind: "prompt", type: "boolean", prompt: "On?" }
+    const r = await run([flag, NAME, LINK], memStore(), { answers: { flag: "true", name: "true", link: "true" } })
+    expect(r.answers).toMatchObject({ flag: true, name: "true", link: true })
+    expect(r.state).toBe("ready")
+  })
+
+  it("a probe that throws fails its step with a report instead of rejecting the whole run", async () => {
+    const other: AppSetupStep = { id: "x", kind: "prompt", prompt: "X?" }
+    const store = memStore()
+    const r = await run([other, PROFILES], store, { answers: { x: "1" } }, { listAuthProfiles: async () => { throw new Error("store unreadable") } })
+    expect(statusOf(r, "x")).toBe("done")
+    expect(r.steps[1]!.error?.code).toBe("setup_failed")
+    expect(store.record!.steps.find(s => s.id === "x")?.status).toBe("done")
+  })
+
+  it("a failed check leaves no entry in the ledger", async () => {
+    const store = memStore()
+    await run([CHECK], store, {}, { toolAllowed: () => true, callTool: async () => ({ ok: false }) })
+    expect(store.record!.steps.find(s => s.id === "ping")).toBeUndefined()
+  })
+})
+
 describe("when", () => {
   const SECRETLESS_DEPENDENT: AppSetupStep = { id: "key-name", kind: "prompt", prompt: "Key name?", when: { step: "where", equals: "cloud" } }
 

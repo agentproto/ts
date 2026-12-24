@@ -98,6 +98,8 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     return { id: step.id, kind: step.kind, status, ran: false, ...(status === "done" ? { satisfiedBy: "ledger" as const } : {}) }
   }
   const record = (step: AppSetupStep, status: SetupStepStatus, extra: Partial<SetupLedgerStep> = {}): void => {
+    // A check is never ledgered: it is evaluated again on every pass.
+    if (step.kind === "check" && status !== "not-applicable") return
     const at = now()
     touched.set(step.id, {
       id: step.id,
@@ -217,7 +219,8 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
 
     // 5. live probe: converge when the ledger was lost
     if (!force && !isCheck && !stale && kind.probe) {
-      const found = await kind.probe({ step, input, deps, answers, answerKey: key, current: answers[key] })
+      // A probe that throws is no proof of anything: fall through to the step's own action.
+      const found = await kind.probe({ step, input, deps, answers, answerKey: key, current: answers[key] }).catch(() => null)
       if (found) {
         if (found.answer !== undefined) answers[key] = found.answer
         finish("done")
@@ -289,11 +292,6 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
       if (step.kind === "check" && !touched.has(step.id)) merged.delete(step.id)
     }
     for (const [id, e] of touched) merged.set(id, e)
-    for (const step of steps) {
-      // A check that passed leaves no entry.
-      const r = reports.find(x => x.id === step.id)
-      if (step.kind === "check" && r?.live && r.status === "done") merged.delete(step.id)
-    }
     const next: SetupLedgerRecord = {
       slug: prior?.slug ?? "",
       completedAt: result.state === "ready" ? now() : "",

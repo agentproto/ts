@@ -67,13 +67,14 @@ export function makeSetupLedger(opts: MakeSetupLedgerOpts = {}): SetupLedger {
  * an object keyed by step id) as the array form, so every reader sees one
  * shape. A record already in the array form is returned untouched.
  */
-function normalizeRecord(raw: SetupLedgerRecord): SetupLedgerRecord {
-  if (raw.steps === undefined || Array.isArray(raw.steps)) return raw
-  const legacy = raw.steps as unknown as Record<string, { completedAt?: string }>
+type LegacySteps = Record<string, { completedAt?: string }>
+function normalizeRecord(raw: SetupLedgerRecord & { steps?: SetupLedgerRecord["steps"] | LegacySteps; updatedAt?: string }): SetupLedgerRecord {
+  const steps = raw.steps
+  if (steps === undefined || Array.isArray(steps)) return raw as SetupLedgerRecord
   return {
     ...raw,
-    completedAt: raw.completedAt ?? (raw as unknown as { updatedAt?: string }).updatedAt ?? "",
-    steps: Object.entries(legacy).map(([id, entry]) => ({
+    completedAt: raw.completedAt ?? raw.updatedAt ?? "",
+    steps: Object.entries(steps as LegacySteps).map(([id, entry]) => ({
       id,
       completedAt: entry?.completedAt ?? raw.completedAt ?? "",
     })),

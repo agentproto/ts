@@ -52,7 +52,7 @@ async function emitFixture(appDir: string): Promise<void> {
         default: "local",
         persist: { answer: "host.kind" },
       },
-      { id: "ping", kind: "check", check: { tool: { id: "app_list", expect: { ok: true } } } },
+      { id: "ping", kind: "check", check: { tool: { id: "daemon_health", expect: { ok: true } } } },
     ],
   }).emit(appDir)
 }
@@ -153,6 +153,31 @@ describe("app setup tools on a two-step app", () => {
       const res = (await client.callTool({ name: "app_setup_run", arguments: args })) as { isError?: boolean }
       expect(res.isError, JSON.stringify(args)).toBe(true)
     }
+  })
+
+  it("a check cannot call the setup tools or any tool outside the short check list", async () => {
+    const appDir = join(root, "app2")
+    await defineApp({
+      id: "@example/loop-app",
+      name: "Loop App",
+      agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "A worker.", model: "claude-sonnet-5" }), body: "Work." }],
+      setup: [{ id: "self", kind: "check", check: { tool: { id: "app_setup_status", args: { appId: "@example/loop-app" } } } }],
+    }).emit(appDir)
+    initDataRoot(root)
+    setAppDataPlan({ dataRoot: root })
+    const appRegistry = createAppRegistry()
+    await performInstall(appDir, appRegistry, async () => [], async () => null, { skipDaemonChecks: true, workspacesConfigPath: join(root, "workspaces.json") })
+    const server = new McpServer({ name: "loop", version: "0" })
+    let dispatched = 0
+    registerAppSetupTools(server, { appRegistry, callerScope: HOST_CALLER, dispatchTool: async () => (dispatched++, { ok: true }) })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await server.connect(st)
+    const client = new Client({ name: "loop-client", version: "0" })
+    await client.connect(ct)
+    const r = json(await client.callTool({ name: "app_setup_status", arguments: { appId: "@example/loop-app" } }))
+    expect(r.state).toBe("required")
+    expect(r.errors[0]).toMatchObject({ code: "setup_failed", stepId: "self" })
+    expect(dispatched).toBe(0)
   })
 
   it("app_setup_status records nothing", async () => {

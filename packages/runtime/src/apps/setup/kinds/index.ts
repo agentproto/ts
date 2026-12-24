@@ -6,16 +6,16 @@ import { externalKind } from "./external.js"
 import { promptKind } from "./prompt.js"
 import type { StepKind } from "./types.js"
 
-const KINDS: Readonly<Record<string, StepKind<never>>> = {
-  prompt: promptKind as StepKind<never>,
-  choice: choiceKind as StepKind<never>,
-  external: externalKind as StepKind<never>,
-  check: checkKind as StepKind<never>,
-  "auth-profile": authProfileKind as StepKind<never>,
+const KINDS: Readonly<Record<string, StepKind>> = {
+  prompt: promptKind,
+  choice: choiceKind,
+  external: externalKind,
+  check: checkKind,
+  "auth-profile": authProfileKind,
 }
 
 export function kindFor(step: AppSetupStep): StepKind | undefined {
-  return Object.prototype.hasOwnProperty.call(KINDS, step.kind) ? (KINDS[step.kind] as unknown as StepKind) : undefined
+  return Object.prototype.hasOwnProperty.call(KINDS, step.kind) ? KINDS[step.kind] : undefined
 }
 
 /**
