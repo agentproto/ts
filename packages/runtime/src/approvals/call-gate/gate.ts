@@ -98,6 +98,40 @@ function stepsOf(resolution: PolicyResolution): ResponderStepRecord[] {
   return resolution.responders.map(step => (step.timeoutMs === undefined && resolution.timeoutMs !== undefined ? { ...step, timeoutMs: resolution.timeoutMs } : step))
 }
 
+/** Nothing can be read: the owner is asked, but a refusal the host already holds still refuses. */
+export function askOrRefusePolicy(call: PolicyCall, reports: RuleReport[]): PolicyResolution {
+  const refused = resolvePolicy({ agent: {}, rules: { sealed: { state: "absent" }, unsealed: { state: "absent" } }, call })
+  return refused.final ? refused : askOwner(reports)
+}
+
+/**
+ * What the gate resolves for a call once it has loaded the rules, in one pure function: a configuration that cannot be read, or a seal that
+ * vanished, asks the owner (a refusal still refuses). The gate and the read-only explanations both use it, so they cannot answer differently.
+ */
+export function resolveLoaded(
+  loaded: LoadedRules | "unreadable",
+  chain: () => { agent: AgentIdentity; launchers: AgentIdentity[] },
+  call: PolicyCall,
+  deps?: { policyVerdict?: (ref: string) => Verdict | undefined },
+): { resolution: PolicyResolution | undefined; reports: RuleReport[] } {
+  if (loaded === "unreadable") {
+    const reports: RuleReport[] = [{ code: "config_unreadable", message: "the configuration could not be read; the owner is asked instead of reading it as no rules" }]
+    return { resolution: askOrRefusePolicy(call, reports), reports }
+  }
+  let reports = loaded.input.reports ?? []
+  let resolution: PolicyResolution | undefined
+  if (hasBlock(loaded.input)) {
+    const c = chain()
+    resolution = resolvePolicy({ agent: c.agent, launchers: c.launchers, rules: loaded.input, call, ...(deps ? { deps } : {}) })
+  }
+  if (loaded.sealMissing) {
+    // The sealed rules are gone: nothing can say what they allowed. A refusal still refuses; anything looser asks the owner.
+    if (!reports.some(r => r.code === "seal_corrupt")) reports = [...reports, { code: "seal_missing", message: "the rules seal is gone while the journal records sealed rules; the owner is asked" }]
+    if (resolution?.verdict !== "deny" && resolution?.final !== true) resolution = askOrRefusePolicy(call, reports)
+  }
+  return { resolution, reports }
+}
+
 export function createCallGate(deps: CallGateDeps): CallGate {
   const now = deps.now ?? Date.now
   const refusals = new Map<string, RefusalContext>()
@@ -128,36 +162,15 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     return out
   }
 
-  /** Nothing can be read: the owner is asked, but a refusal the host already holds still refuses. */
-  const askOrRefuse = (call: GateCall, reports: RuleReport[]): PolicyResolution => {
-    const refused = resolvePolicy({ agent: {}, rules: { sealed: { state: "absent" }, unsealed: { state: "absent" } }, call: policyCallOf(call) })
-    return refused.final ? refused : askOwner(reports)
-  }
+  const askOrRefuse = (call: GateCall, reports: RuleReport[]): PolicyResolution => askOrRefusePolicy(policyCallOf(call), reports)
 
   async function check(call: GateCall): Promise<GateDecision> {
     const operationId = call.operationId ?? newOperationId()
     const loaded = await deps.loadRules()
-    let reports: RuleReport[] = []
-    let resolution: PolicyResolution | undefined
-    if (loaded === "unreadable") {
-      reports = [{ code: "config_unreadable", message: "the configuration could not be read; the owner is asked instead of reading it as no rules" }]
-      resolution = askOrRefuse(call, reports)
-    } else {
-      reports = loaded.input.reports ?? []
-      if (hasBlock(loaded.input)) {
-        const chain = deps.chainOf(call.sessionId)
-        const verdicts = await verdictsOf(call)
-        resolution = resolvePolicy({
-          agent: chain.agent, launchers: chain.launchers, rules: loaded.input, call: policyCallOf(call),
-          deps: { policyVerdict: ref => verdicts.get(ref) },
-        })
-      }
-      if (loaded.sealMissing) {
-        // The sealed rules are gone: nothing can say what they allowed. A refusal still refuses; anything looser asks the owner.
-        if (!reports.some(r => r.code === "seal_corrupt")) reports = [...reports, { code: "seal_missing", message: "the rules seal is gone while the journal records sealed rules; the owner is asked" }]
-        if (resolution?.verdict !== "deny" && resolution?.final !== true) resolution = askOrRefuse(call, reports)
-      }
-    }
+    const verdicts = loaded !== "unreadable" && hasBlock(loaded.input) ? await verdictsOf(call) : new Map<string, Verdict | undefined>()
+    const settled = resolveLoaded(loaded, () => deps.chainOf(call.sessionId), policyCallOf(call), { policyVerdict: ref => verdicts.get(ref) })
+    const reports = settled.reports
+    let resolution: PolicyResolution | undefined = settled.resolution
     for (const r of reports) {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
     }

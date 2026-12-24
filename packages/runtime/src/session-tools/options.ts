@@ -3,7 +3,7 @@ import type { ReviewRunner } from "../review/runner.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { type SessionScreencastReader } from "../browser/session-screencast.js"
-import type { RegisterAgentToolsOptions } from "../agent-tools.js"
+import type { RegisterAgentToolsOptions } from "../agent-tools.js"; import type { PermissionsCallerOptions } from "../permissions/permissions-tools.js"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
@@ -22,7 +22,7 @@ import { type SandboxCheckpointGcRunner } from "../sandbox/checkpoint-gc.js"
 
 
 import type { SessionEventBus } from "../sessions/event-bus.js"
-export interface RegisterSessionToolsOptions {
+export interface RegisterSessionToolsOptions extends PermissionsCallerOptions {
   registry: SessionsRegistry
   /** Where `includeExternal` reads the Desktop conversation store (test seam). */
   desktopListOptions?: DesktopListOptions
