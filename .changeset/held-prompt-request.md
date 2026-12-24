@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": minor
+"@agentproto/runtime": major
 ---
 
 A held harness permission prompt that a rule `ask`s about now opens a request on the approvals engine, linked to the prompt: the call's content frozen by its digest, secrets masked in the preview, target `harness:<harness>/<tool>`.
