@@ -362,8 +362,11 @@ describe("withToolDetach", () => {
       await new Promise<void>(r => extra.signal.addEventListener("abort", () => r(), { once: true }))
       return { content: [{ type: "text" as const, text: "stopped" }] }
     })
+    // Held until the test releases it, so the job is still running whenever the cancel arrives.
+    let releaseIgnores: () => void = () => {}
+    const ignoresGate = new Promise<void>(r => (releaseIgnores = r))
     server.tool("ignores", "x", {}, async () => {
-      await sleep(600)
+      await ignoresGate
       return { content: [{ type: "text" as const, text: "late" }] }
     })
     const [a, b] = InMemoryTransport.createLinkedPair()
@@ -379,7 +382,8 @@ describe("withToolDetach", () => {
     expect(ci).toMatchObject({ cancelled: true, status: "cancelled", stopped: false })
     expect(ci.note).toMatch(/could not be stopped/)
     expect(registry.get(i.jobId)?.stopped).toBe(false)
-    await sleep(700)
+    releaseIgnores()
+    await sleep(50)
   })
 
   it("parallel calls cannot all pass the job cap before any of them detaches", async () => {
