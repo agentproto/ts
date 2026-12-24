@@ -139,6 +139,9 @@ function fakeRoutineRegistrar(routines: RoutineFrontmatter[]) {
     list: () => routines,
     eventBindings: () => [],
     setAppRoutineEnabled: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
+    settled: () => true,
+    appOfJob: () => undefined,
+    actingApp: () => undefined,
   }
 }
 

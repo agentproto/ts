@@ -43,6 +43,7 @@
  */
 
 import { appDoorRefusal, isolatedAppRefusal } from "../apps/isolated/reach.js"
+import { listSeenBy, seenBy, isWithheldFor, type MayRead } from "./isolated-view.js"
 import { handleRulesRead, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
@@ -432,6 +433,22 @@ function parseOriginSessionId(
   return { ok: true, originSessionId: value }
 }
 
+/**
+ * The proof that lets a person decide through `web_click`: an `Origin` on `approvals.webOrigins` AND the daemon's bearer token.
+ * `undefined` when both hold, else the refusal. A request that passes it also reads what it could approve.
+ */
+function webClickGate(req: IncomingMessage, auth: ApprovalsHttpAuth): { status: number; error: string; message: string } | undefined {
+  const origin = req.headers.origin
+  if (typeof origin !== "string" || origin.length === 0 || !auth.webOrigins.includes(origin)) {
+    return { status: 403, error: "forbidden_origin", message: "web_click decisions require an Origin in the configured approvals.webOrigins allowlist." }
+  }
+  const header = req.headers.authorization
+  if (!auth.token || header !== `Bearer ${auth.token}`) {
+    return { status: 401, error: "unauthorized", message: "web_click decisions require the daemon's bearer token." }
+  }
+  return undefined
+}
+
 export async function handleApprovals(req: IncomingMessage, res: ServerResponse, path: string, engine: ApprovalsEngine, auth: ApprovalsHttpAuth): Promise<boolean> {
   try {
     return await handleApprovalsRoutes(req, res, path, engine, auth)
@@ -470,7 +487,11 @@ async function handleApprovalsRoutes(
   }
 
   if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead)
-  if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, engine, auth.inbox)
+  // A request of an app served on its own origin leaves with its content withheld for a reader that may not reach the app (`isolated-view.ts`).
+  const may: MayRead = appId => isolatedAppRefusal(appId) === undefined || webClickGate(req, auth) === undefined
+  const shown = <R extends ApprovalRecord>(r: R) => seenBy(r, may)
+  const readable: ApprovalsEngine = { ...engine, list: f => listSeenBy(g => engine.list(g), f, may) as ApprovalRecord[] }
+  if (path === INBOX_PATH && req.method === "GET") return handleInbox(req, res, readable, auth.inbox)
 
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
@@ -481,9 +502,9 @@ async function handleApprovalsRoutes(
       return true
     }
     const filter = parseApprovalFilter(qs)
-    const records = readable.list(Object.keys(filter).length > 0 ? filter : undefined)
+    const records = listSeenBy(g => engine.list(g), Object.keys(filter).length > 0 ? filter : undefined, may)
     // Each record carries its derived view; a stored record is never rewritten.
-    await sendJsonWithEtag(req, res, { approvals: records.map(r => ({ ...r, view: approvalViewOf(r) })) })
+    await sendJsonWithEtag(req, res, { approvals: records.map(r => ("withheld" in r ? r : { ...r, view: approvalViewOf(r) })) })
     return true
   }
 
@@ -552,7 +573,7 @@ async function handleApprovalsRoutes(
         },
         requester,
       )
-      json(res, 201, wakeIgnored ? { ...record, wakeIgnored: WAKE_IGNORED } : record)
+      json(res, 201, wakeIgnored ? { ...shown(record), wakeIgnored: WAKE_IGNORED } : shown(record))
     } catch (err) {
       json(res, 400, { error: err instanceof Error ? err.message : String(err) })
     }
@@ -567,17 +588,9 @@ async function handleApprovalsRoutes(
   const decisionMatch = path.match(/^\/approvals\/([^/]+)\/decision$/)
   if (decisionMatch && req.method === "POST") {
     const id = decodeURIComponent(decisionMatch[1] ?? "")
-    const origin = req.headers.origin
-    if (typeof origin !== "string" || origin.length === 0 || !auth.webOrigins.includes(origin)) {
-      json(res, 403, {
-        error: "forbidden_origin",
-        message: "web_click decisions require an Origin in the configured approvals.webOrigins allowlist.",
-      })
-      return true
-    }
-    const header = req.headers.authorization
-    if (!auth.token || header !== `Bearer ${auth.token}`) {
-      json(res, 401, { error: "unauthorized", message: "web_click decisions require the daemon's bearer token." })
+    const gate = webClickGate(req, auth)
+    if (gate !== undefined) {
+      json(res, gate.status, { error: gate.error, message: gate.message })
       return true
     }
     const body = await readJsonBody(req)
@@ -591,7 +604,7 @@ async function handleApprovalsRoutes(
     const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : "unknown"
     try {
       const record = await engine.decideByChannel(id, decision, WEB_CLICK_CHANNEL, { ipAddress, userAgent, ...reasonEvidence(body, decision) })
-      json(res, 200, record)
+      json(res, 200, shown(record))
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
       else if (err instanceof ApprovalNotPendingError) json(res, 409, { error: "not_pending", message: err.message })
@@ -637,7 +650,7 @@ async function handleApprovalsRoutes(
       const record = await engine.decideByChannel(id, decision, channel, {
         ipAddress, userAgent, ...(actorId ? { actorId } : {}), ...reasonEvidence(body, decision),
       })
-      json(res, 200, record)
+      json(res, 200, shown(record))
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
       else if (err instanceof ApprovalNotPendingError) json(res, 409, { error: "not_pending", message: err.message })
@@ -658,7 +671,7 @@ async function handleApprovalsRoutes(
       json(res, 404, { error: "approval_not_found", approvalId: id })
       return true
     }
-    json(res, 200, record)
+    json(res, 200, shown(record))
     return true
   }
 
@@ -674,7 +687,7 @@ async function handleApprovalsRoutes(
     if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return handleAttestedConsume(req, res, id, body.payload, engine)
     try {
       const record = engine.consume(id, requester, body.payload)
-      json(res, 200, record)
+      json(res, 200, shown(record))
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
       else json(res, 400, { error: err instanceof Error ? err.message : String(err) })
@@ -710,7 +723,7 @@ async function handleApprovalsRoutes(
         ...(typeof reason === "string" ? { reason } : {}),
         operatorOverride: true,
       })
-      json(res, 200, record)
+      json(res, 200, shown(record))
     } catch (err) {
       if (err instanceof ApprovalError) json(res, errorStatus(err.code), { error: err.code, message: err.message })
       else json(res, 400, { error: err instanceof Error ? err.message : String(err) })
@@ -726,6 +739,10 @@ async function handleApprovalsRoutes(
       json(res, 404, { error: "approval_not_found", approvalId: id })
       return true
     }
+    if (isWithheldFor(record, may)) {
+      json(res, 403, { error: "app_isolated", message: "this app is served on its own address; open it there" })
+      return true
+    }
     await serveApprovalFiles(res, record, filesMatch[2], auth.attachmentDir)
     return true
   }
@@ -738,7 +755,7 @@ async function handleApprovalsRoutes(
       json(res, 404, { error: "approval_not_found", approvalId: id })
       return true
     }
-    json(res, 200, record)
+    json(res, 200, shown(record))
     return true
   }
 

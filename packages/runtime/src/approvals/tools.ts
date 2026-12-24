@@ -13,6 +13,7 @@
  * back to the operator.
  */
 
+import { isWithheldFor, mayReadByReach, seenBy, withheld } from "./isolated-view.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
@@ -142,7 +143,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   const notAvailable = jsonContent({ error: "approvals engine not available" })
   /** What `approval_wait` returns for a record: also what a detached wait settles its job with. */
   const waitResult = (record: ApprovalRecord | undefined): McpTextResult =>
-    record ? jsonContent(withCardMeta(record)) : jsonContent({ error: "approval_not_found" })
+    record ? jsonContent(isWithheldFor(record, mayReadByReach) ? withheld(record) : withCardMeta(record)) : jsonContent({ error: "approval_not_found" })
   // The last registration serves every connection; it uses only the engine, never this connection's caller.
   // The unregister function is dropped on purpose: the gateway registers once with its one engine for
   // the life of the process, and a later registration replaces this one by tool name.
@@ -311,7 +312,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           requester(),
         )
         return jsonContent({
-          ...withCardMeta(record),
+          ...(isWithheldFor(record, mayReadByReach) ? withheld(record) : withCardMeta(record)),
           ...(reused ? { reused: true } : {}),
           ...(input.wake !== false ? wakeReport(record, reused) : {}),
         })
@@ -338,7 +339,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       // only after this decision was delivered to it (a page, an operator or another session counts for nothing).
       // Read again afterwards: the answer shows the state this very call just recorded.
       if (record.status !== "pending") installedResumption()?.acknowledge(record.id, callerSessionId)
-      return jsonContent(withPayload(engine, engine.get(input.id) ?? record))
+      const current = engine.get(input.id) ?? record
+      return jsonContent(isWithheldFor(current, mayReadByReach) ? withheld(current) : withPayload(engine, current))
     },
   )
 
@@ -387,7 +389,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       if (!engine) return notAvailable
       try {
         const record = engine.consume(input.id, requester(), input.payload)
-        return jsonContent(record)
+        return jsonContent(seenBy(record, mayReadByReach))
       } catch (err) {
         if (err instanceof ApprovalError) return jsonContent({ error: err.code, message: err.message })
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })
@@ -411,7 +413,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         const record = await engine.cancel(input.id, requester(), {
           ...(input.supersedeBy !== undefined ? { supersedeBy: input.supersedeBy } : {}),
         })
-        return jsonContent(record)
+        return jsonContent(seenBy(record, mayReadByReach))
       } catch (err) {
         if (err instanceof ApprovalError) return jsonContent({ error: err.code, message: err.message })
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })

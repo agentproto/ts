@@ -144,6 +144,8 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   device_offer: { apps: a => (Array.isArray(a.apps) ? a.apps.flatMap(str) : []) },
   app_tunnel: { apps: fromDir, always: true },
   run_events: { apps: fromWorkflowRun },
+  review_status: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_cancel: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_export: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" }, review_pr: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" },
+  agentproto_reviews: { public: "the run id here names a code-review run of the review ledger, not a workflow run, and no app's data is read or started" },
   run_request_input: { public: "called from inside a session a workflow step spawned: it records a request for input on that session's own run, judged where the step started" },
   workflow_start: { apps: fromWorkflowStart }, workflow_run_file: { apps: fromWorkflowFile },
   workflow_status: { apps: fromWorkflowRun }, workflow_artifact_get: { apps: fromWorkflowRun }, workflow_publish: { apps: fromWorkflowRun },
