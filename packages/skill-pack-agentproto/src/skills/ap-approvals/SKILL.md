@@ -72,6 +72,9 @@ an approved request cannot be edited, and a changed payload fails to consume.
   `"{\"a\":1}"` and `{"a":1}` are the same payload.
 - Never echo credentials in `preview` or `payload`: both are stored on disk and
   shown to the human.
+- The rules the human reads in the approvals panel are opened with the
+  operator's own command, `agentproto approvals panel`. It is the human's: run
+  from a session it refuses, and no tool gives a session that read.
 
 ## Pointers
 

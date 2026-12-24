@@ -1,6 +1,7 @@
-# `agentproto approvals routing`
+# `agentproto approvals`
 
 ```text
+agentproto approvals panel   [--print]
 agentproto approvals routing ls      [--json] [--principal <p>]
 agentproto approvals routing get     <target> [--principal <p>] [--json]
 agentproto approvals routing set     <target> [--channels <a,b>] [--urgency low|normal|high]
@@ -9,13 +10,31 @@ agentproto approvals routing unset   <target> [--principal <p>] [--json]
 agentproto approvals routing explain <target> [--principal <p>] [--action <a>] [--json]
 ```
 
+Two parts: `panel` opens the approvals panel, and `routing` reads and writes where an approval is delivered.
+
+## `panel`
+
+```bash
+agentproto approvals panel
+agentproto approvals panel --print
+```
+
+Opens the approvals panel in your browser, with its "Rules" tab able to read the rules. The command asks the daemon for a one-time code
+(`POST /approvals/rules/grant`) with this machine's operator proof, and puts it in the address's fragment (`#code=…`), which a browser never sends
+to a server. The code is valid for 60 seconds and works once; the page exchanges it for a token that reads the rules for 15 minutes. The token
+lives in the page's memory only: reloading the page needs this command again.
+
+The address is shown only when the browser could not be opened, or with `--print` (which opens nothing and prints the address, for another browser on
+this machine). The panel opens on the machine the daemon runs on only. The command is for the operator: it is refused inside an agent session, and by the daemon for any caller that is not the
+operator's own proof. It writes nothing.
+
+## `routing`
+
 The delivery half of a target's approval setting (`approvals.routing` in
 `~/.agentproto/config.json`, see `docs/reference/approvals-aip7.md`): where
 the daemon sends an approval for a principal, per target. The execution mode
 and approver stay in `tools.modes` (`agentproto tool-modes`); the two are
 resolved separately and a routing change never rewrites a mode pin.
-
-## Subcommands
 
 ### `ls`
 
