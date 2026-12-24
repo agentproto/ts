@@ -126,7 +126,7 @@ function lookupKeys(subject: PolicySubjectInput): string[] {
 }
 
 function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined): PatternSubject {
-  return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, input }
+  return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, uncertain: subject.uncertain, input }
 }
 
 /** A matching rule, with the verdict `allow` of an only-declared category never counted. */
@@ -355,7 +355,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   // The subjects: the target first (a compound command split in place), then the others once each.
   const seen = new Set<string>([p.call.target])
   const subjects: Array<{ subject: PolicySubjectInput; match: string | undefined; doubt: boolean }> = []
-  const readings: Array<{ subject: PolicySubjectInput; text: string; doubtful: boolean; via: string }> = []
+  const readings: Array<{ subject: PolicySubjectInput; text: string; doubtful: boolean; via: string; uncertain?: { raw: string; words: string } }> = []
   for (const s of all) {
     if (s !== p.call) {
       if (seen.has(s.target)) continue
@@ -379,7 +379,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   }
   // The other readings of a command: only a written `deny` or `ask` counts, and a doubtful reading asks a person, it never refuses.
   for (const r of readings) {
-    const a = answerForSubject(p, r.subject, r.text, false, ids)
+    const a = answerForSubject(p, r.uncertain !== undefined ? { ...r.subject, uncertain: r.uncertain } : r.subject, r.text, false, ids)
     if (a === undefined || a.verdict === "allow" || (a.reason !== "agent-rule" && a.reason !== "shared-rule")) continue
     const reading = { text: r.text, doubtful: r.doubtful, via: r.via }
     if (r.doubtful && a.verdict === "deny") {
