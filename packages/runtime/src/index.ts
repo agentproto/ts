@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -2885,7 +2885,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig()
+  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3869,7 +3869,7 @@ export async function createGateway(
   const appRegistry = createAppRegistry({
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
-  })
+  }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting })
   appRegistryBox.registry = appRegistry; const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
@@ -4985,7 +4985,7 @@ export async function createGateway(
       turnStallAfterMs,
       warnings: () => sessions.wakeWarnings(),
       appRegistryIssues: () => appRegistry.listIssues(),
-      appRegistryRepairs: () => appRegistry.listRepairs(),
+      appRegistryRepairs: () => appRegistry.listRepairs(), appIsolation: () => isolationSetting.state === "ok" ? { setting: "ok", ids: isolatedIdsOf(isolationInput) } : { setting: "invalid", reason: isolationSetting.reason, ids: isolatedIdsOf(isolationInput) },
       ingressHealth: () => deliverySupervision.health(),
       appBackup: () => appBackupStatus(),
       modelCooldowns: () => modelCooldowns.list(),
@@ -6223,7 +6223,7 @@ export async function createGateway(
     ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
-    appRegistry, pageCalls,
+    appRegistry, appIsolation: isolationInput, pageCalls,
     performAppInstall: performInstall,
     listRegisteredToolIds,
     // Same dispatch pair registerAppTools gets above — the REST

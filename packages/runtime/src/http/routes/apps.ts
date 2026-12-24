@@ -11,10 +11,17 @@ import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { requestHttpBaseUrl } from "../http-app-ui.js"
 import { readJsonBody } from "../http-request-body.js"
+import { operatorProofMissing } from "../edge.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { crossAppCallRefusal, type CrossAppCall } from "./cross-app-call.js"
 
 export { crossAppCallRoute } from "./cross-app-call.js"
+
+/** An app served on its own origin, called with no `Origin`: only a proven operator may. */
+function refuseNoProof(res: ServerResponse): void {
+  res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify({ error: "operator_proof_required", message: "this call needs an operator's proof" }))
+}
 
 /** `POST /apps/:appId/tool-call` `{ tool, args? }` — the REST twin of the
  *  MCP `app_tool_call` gateway. When `appId` resolves to an installed app,
@@ -55,6 +62,7 @@ export async function handleAppUiToolCall(
   crossCall?: CrossAppCall,
 ): Promise<void> {
   const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
+  if (operatorProofMissing(req)) return refuseNoProof(res)
   const badRequest = (message: string): void => {
     res.writeHead(400, { "content-type": "application/json" })
     res.end(JSON.stringify({ error: "bad_request", message }))
@@ -174,6 +182,7 @@ export async function handleAppLinkAuth(
     return
   }
   const body = (await readJsonBody(req)) as { linkToken?: unknown; initData?: unknown } | null
+  if (operatorProofMissing(req)) return refuseNoProof(res)
   if (!body || typeof body.linkToken !== "string" || typeof body.initData !== "string") {
     json(400, { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' })
     return

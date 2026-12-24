@@ -779,3 +779,15 @@ describe("operator-only config keys (AIP-46 §Operator-only configuration)", () 
     expect(await loadConfig(configPath)).toEqual({ version: 1 })
   })
 })
+
+describe("config_set and apps.isolated", () => {
+  it("refuses the key, the parent that would rewrite it and a deeper path, and keeps a wrong hand-edited value readable", async () => {
+    const deps = makeDeps({})
+    const key = await configSet({ key: "apps.isolated", value: ["@acme/a"] }, deps)
+    expect(key).toMatchObject({ ok: false, error: "not_writable" })
+    expect(await configSet({ key: "apps.isolated", unset: true }, deps)).toMatchObject({ ok: false, error: "not_writable" })
+    expect(await configSet({ key: "apps", value: { isolated: ["@acme/a"] } }, deps)).toMatchObject({ ok: false })
+    expect(await configSet({ key: "apps.isolated.0", value: "@acme/a" }, deps)).toMatchObject({ ok: false })
+  })
+})
+

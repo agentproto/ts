@@ -71,6 +71,12 @@ import { STORE_UI_TOOLS } from "../store-panel-allowlist.js"
  *  the daemon state), so no other identity is reachable. */
 export const STORE_PANEL_APP_ID = storeApp.id ?? "@agentproto/store"
 
+/**
+ * Built-in apps that must be served on an origin of their own: never on the daemon's usual host, whatever `apps.isolated` says (even empty,
+ * invalid or unreadable). None carries the mark yet; an app is added here by the change that gives it a page.
+ */
+export const OWN_ORIGIN_PANEL_APPS: readonly string[] = []
+
 export interface BuiltinPanelAppsOps {
   listSessions(filter?: "running" | "all"): SessionDescriptor[]
   /** The daemon's own HTTP origin, e.g. "http://127.0.0.1:18790" — the

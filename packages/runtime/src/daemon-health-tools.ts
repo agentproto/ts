@@ -113,6 +113,8 @@ export interface RegisterDaemonHealthToolsOptions {
   /** Jobs the cron scheduler holds paused with a reason (auto-pause, expiry,
    *  orphaned owner). Surfaced as `cron`, so a dead autonomy loop is visible. */
   pausedCronJobs?: () => readonly { id: string; label?: string; pausedReason: string }[]
+  /** Apps served on an origin of their own, and whether `apps.isolated` could be read. Surfaced as `appIsolation`. */
+  appIsolation?: () => { setting: "ok" | "invalid"; reason?: string; ids: readonly string[] }
   appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
   /** Push-feed delivery supervision (state per feed, failure rates, recent
    *  ingress alerts). Surfaced as `ingress`. */
@@ -175,6 +177,7 @@ export function registerDaemonHealthTools(
         warnings: opts.warnings?.() ?? [],
         appRegistryIssues: opts.appRegistryIssues?.() ?? [],
         appRegistryRepairs: opts.appRegistryRepairs?.() ?? [],
+        ...(opts.appIsolation ? { appIsolation: opts.appIsolation() } : {}),
         modelCooldowns: opts.modelCooldowns?.() ?? [],
         ...(opts.ingressHealth ? { ingress: opts.ingressHealth() } : {}),
         ...(opts.appBackup ? { appBackup: opts.appBackup() } : {}),
