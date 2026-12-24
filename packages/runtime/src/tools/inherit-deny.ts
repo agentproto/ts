@@ -11,7 +11,7 @@ import { CONFIG_FILE_PATH } from "../config/config.js"
 import { readConfigStrict } from "../approvals/call-gate/daemon.js"
 import { inheritedRefusalsOf, unionGrants, type RefusalRow } from "../sessions/inherited-refusals.js"
 import { spawningCallerContext } from "../spawn/caller-context.js"
-import { toolDenyRefusal } from "./tool-deny-gate.js"
+import { toolDenyRefusal } from "./tool-deny-refusal.js"
 
 export type InheritDenyMode = "report" | "on"
 
@@ -49,7 +49,7 @@ export async function configuredInheritDenyMode(path: string = CONFIG_FILE_PATH(
   return lastMode
 }
 
-/** The setting as last read (`report` until it was read): for code that cannot await. A call that can await reads it first. */
+/** For tests: the setting as last read (`report` until it was read), which shows whether a call read the config file. */
 export function inheritDenyModeNow(): InheritDenyMode {
   return lastMode ?? "report"
 }
@@ -68,21 +68,34 @@ export function resetInheritDenyReport(): void {
   reported.clear()
 }
 
+/** What a call knows of the refusals its session inherits, read once for the call: the chain walked once, the setting read once. */
+export interface InheritedNow {
+  readonly grants: readonly Grant[]
+  readonly mode: InheritDenyMode
+  report(line: string): void
+}
+
+/** The refusals the session inherits right now and the setting, or undefined when it inherits nothing (then no config is read). `grants` is the chain when the caller already walked it. */
+export async function readInheritedNow(inherited: InheritedRefusals | undefined, grants: readonly Grant[] = inherited?.grants() ?? []): Promise<InheritedNow | undefined> {
+  if (inherited === undefined || grants.length === 0) return undefined
+  return { grants, mode: await inherited.mode(), report: l => inherited.report(l) }
+}
+
 /**
- * The grants a call is judged against: the session's own, plus what it inherits when the setting is `on`. Under `report` the
- * inherited refusals are only looked at, and one line is written the first time a tool would have been refused.
+ * The grants a call is judged against: the session's own, plus what it inherits when the setting is `on` (each refusal once).
+ * Under `report` the inherited refusals are only looked at, and one line is written the first time a tool would have been refused.
  */
-export async function grantsForCall(input: {
+export function grantsForCall(input: {
   own: readonly Grant[]
-  inherited: InheritedRefusals | undefined
+  inherited: InheritedNow | undefined
   tool: string
   sessionId: string | undefined
-}): Promise<readonly Grant[]> {
-  const inherited = input.inherited?.grants() ?? []
-  if (inherited.length === 0 || input.inherited === undefined) return input.own
-  if ((await input.inherited.mode()) === "on") return [...input.own, ...inherited]
-  if (toolDenyRefusal(input.own, input.tool, input.sessionId) === undefined && toolDenyRefusal(inherited, input.tool, input.sessionId) !== undefined) {
-    reportOnce(l => input.inherited!.report(l), input.sessionId, input.tool)
+}): readonly Grant[] {
+  const now = input.inherited
+  if (now === undefined) return input.own
+  if (now.mode === "on") return unionGrants(input.own, now.grants)
+  if (toolDenyRefusal(input.own, input.tool, input.sessionId) === undefined && toolDenyRefusal(now.grants, input.tool, input.sessionId) !== undefined) {
+    reportOnce(now.report, input.sessionId, input.tool)
   }
   return input.own
 }
@@ -103,9 +116,30 @@ export function inheritedFor(
 }
 
 /** Under `report`, says once that a refusal inherited by a session behind a run would have refused `tool`, when its own do not. Never blocks. */
-export function noteInheritedForRun(own: readonly Grant[], inherited: readonly Grant[], tool: string, sessionId: string): void {
-  if (inherited.length === 0 || inheritDenyModeNow() === "on") return
+export function noteInheritedForRun(own: readonly Grant[], inherited: readonly Grant[], tool: string, sessionId: string, mode: InheritDenyMode): void {
+  if (inherited.length === 0 || mode === "on") return
   if (toolDenyRefusal(own, tool, sessionId) === undefined && toolDenyRefusal(inherited, tool, sessionId) !== undefined) reportOnce(l => console.warn(l), sessionId, tool)
+}
+
+/** What a door hands the code that judges a call for a session: its own refusals as they are now, and what it inherits as one call reads it. */
+export interface CallerRefusals {
+  readonly denyGrants: readonly Grant[] | undefined
+  readonly inherited?: InheritedNow
+}
+
+/** The refusals of a session for the call being made now (the chain and the setting read once). A session that inherits nothing reads no config. */
+export async function callerRefusalsNow(
+  own: readonly Grant[] | undefined,
+  sessions: { get(id: string): RefusalRow | undefined },
+  sessionId: string | undefined,
+): Promise<CallerRefusals> {
+  const inherited = sessionId === undefined ? undefined : await readInheritedNow(inheritedFor(sessions, sessionId))
+  return { denyGrants: own, ...(inherited ? { inherited } : {}) }
+}
+
+/** The grants `tool` is judged against for a caller: its own, plus what it inherits when the setting is `on` (under `report`, a line says what would have been refused). */
+export function grantsOfCaller(caller: { denyGrants?: readonly Grant[] | undefined; inherited?: InheritedNow | undefined } | undefined, tool: string, sessionId: string | undefined): readonly Grant[] {
+  return grantsForCall({ own: caller?.denyGrants ?? [], inherited: caller?.inherited, tool, sessionId })
 }
 
 /**

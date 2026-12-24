@@ -10,6 +10,7 @@
 import { z } from "zod"
 
 import type { ConfigKeyEntry } from "./config-schema.js"
+import { inheritDenySettingSchema } from "./inherit-deny-config.js"
 import { AFTER_MS_MAX, AFTER_MS_MIN } from "../tool-jobs/types.js"
 
 export const detachSettingSchema = z
@@ -23,21 +24,11 @@ export const toolsDetachSchema = z
   .object({
     detach: z.record(z.string().min(1), detachSettingSchema).optional(),
     detachDefault: detachSettingSchema.optional(),
-    inheritDeny: z.enum(["report", "on"]).optional(),
+    inheritDeny: inheritDenySettingSchema.optional(),
   })
   .passthrough()
 
 export const TOOLS_DETACH_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
-  {
-    path: "tools.inheritDeny",
-    schema: z.enum(["report", "on"]),
-    apply: "hot",
-    writable: true,
-    section: "advanced",
-    label: "Tool refusals inherited from the launching session",
-    help: "Whether a session started by another session is refused the tools its launchers are explicitly refused. report (default): nothing is blocked, one line per session and tool says what would have been refused. on: the refusal applies. Only the operator can change it.",
-    default: "report",
-  },
   {
     path: "tools.detachDefault",
     schema: detachSettingSchema,

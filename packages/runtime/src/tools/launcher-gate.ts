@@ -11,7 +11,7 @@
 import type { RunLauncher } from "@agentproto/run"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
-import { readInheritDenyModeFor, refusalsOf } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
 
 /** Why the step must not run, or undefined when every launcher may call the tool. Waits when a rule asks a person. */
@@ -21,18 +21,19 @@ export async function launcherRefusal(input: {
   launchers: readonly RunLauncher[] | undefined
   sessions: Pick<SessionsRegistry, "get">
 }): Promise<string | undefined> {
-  await readInheritDenyModeFor(input.launchers, input.sessions)
+  // The launchers as they are now and the setting, read once for the call.
+  const now = await launchersNow(input.launchers, input.sessions)
   // The explicit refusals of every session come first: a question to a person is asked only for a step none of them refuses.
-  for (const l of input.launchers ?? []) {
-    const refused = toolDenyRefusal(refusalsOf(l, input.sessions, input.tool), input.tool, l.sessionId)
+  for (const l of now.launchers) {
+    const refused = toolDenyRefusal(grantsJudgedFor(l, input.tool, now.mode), input.tool, l.sessionId)
     if (refused) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): ${refused.reason}`
   }
-  for (const l of input.launchers ?? []) {
+  for (const l of now.launchers) {
     const here = input.sessions.get(l.sessionId) !== undefined
     const answer = await gateDaemonCall({
       name: input.tool,
       input: input.args,
-      grants: refusalsOf(l, input.sessions, input.tool),
+      grants: grantsJudgedFor(l, input.tool, now.mode),
       sessionId: here ? l.sessionId : undefined,
       grantsSessionId: l.sessionId,
     })

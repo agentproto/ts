@@ -141,6 +141,8 @@ export interface SpawnContext {
   recordedOperatorDigest: string | undefined
   recordedOperatorProved: boolean | undefined
   callerToolDenyGrants: Grant[] | undefined
+  /** The refusals this session inherits, copied once when the spawn is prepared (see `inheritedAtSpawn`). */
+  inheritedToolDenyGrants: Grant[] | undefined
   callerExposedToolOptIn: string[] | undefined
   worktreeAutoProvisioned: boolean
   descriptorRoute: RouteSpec | undefined

@@ -93,7 +93,7 @@ import { permissionAllowFor } from "../permissions/permission-grants.js"
 import type { MemoryStore } from "@agentproto/memory"
 import type { Grant } from "@agentproto/policy"
 import { shouldDisableNativeMemory } from "../memory/stores.js"
-import { stageSpawningCaller } from "./caller-context.js"; import { inheritedAtSpawn } from "../sessions/inherited-refusals.js"
+import { stageSpawningCaller } from "./caller-context.js"
 
 /** `agent_start.sandbox`'s inline-spec form, plus the PR3 reuse field. See
  *  `SpawnAgentSessionInput.sandbox`. */
@@ -1369,7 +1369,7 @@ async function spawnAgentSessionOnce(
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         ...ctx.resumeLineageFields,
         onCancel: () => provisionAbort.abort(),
@@ -1745,7 +1745,7 @@ async function spawnAgentSessionOnce(
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         workspaceSlug: resolvedSlug,
         cwd: ctx.cwd,
@@ -1971,7 +1971,7 @@ async function spawnAgentSessionOnce(
       ctx.unstageSpawningCaller = stageSpawningCaller(mintedSessionId, {
         meta: spawnDescriptorMeta(),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}), ...inheritedAtSpawn([parentSessionId, ctx.launchedBySessionId], id => registry.get(id)), ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}), ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
       })
       const localStart = await startLocalAgentSession(
         await localStartOptions(ctx.cwd, () => {
@@ -2055,7 +2055,7 @@ async function spawnAgentSessionOnce(
       id: mintedSessionId,
       ...ctx.launchIdentity,
       ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
-      ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+      ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
       ...(ctx.input.replaces ? { replaces: ctx.input.replaces } : {}),

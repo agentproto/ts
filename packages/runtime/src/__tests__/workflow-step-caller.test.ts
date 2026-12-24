@@ -659,7 +659,7 @@ describe("a session started by another session inherits its explicit refusals", 
     const { resetInheritDenyReport, resetInheritDenyMode } = await import("../tools/inherit-deny.js")
     const { launcherOf } = await import("../orchestration/run-launchers.js")
     const { launcherRefusal } = await import("../tools/launcher-gate.js")
-    const { launcherRefusedTool, refreshedLauncher } = await import("../sessions/launcher-grants.js")
+    const { launcherRefusedTool, launchersNow } = await import("../sessions/launcher-grants.js")
     resetInheritDenyReport(); resetInheritDenyMode()
     const parent = spawnCaller({ toolDenyGrants: [DENY("daemon_health"), DENY("agent_start")] })
     const child = spawnCaller({ parentSessionId: parent })
@@ -675,11 +675,10 @@ describe("a session started by another session inherits its explicit refusals", 
     await setMode("on")
     expect(await step()).toMatch(/daemon_health/)
     // the agent step asks the same question, on the launcher as the run sees it now
-    const now = refreshedLauncher(l, gateway.sessions)
-    expect(launcherRefusedTool([now], "agent_start")?.sessionId).toBe(child)
+    expect(launcherRefusedTool(await launchersNow([l], gateway.sessions), "agent_start")?.sessionId).toBe(child)
     await setMode("report")
-    await launcherRefusal({ tool: "daemon_health", args: {}, launchers: [l], sessions: gateway.sessions }) // reads the setting again
-    expect(launcherRefusedTool([now], "agent_start")).toBeUndefined()
+    // a call that follows the change sees the new value: the setting is read for each call
+    expect(launcherRefusedTool(await launchersNow([l], gateway.sessions), "agent_start")).toBeUndefined()
   })
 
   it("a restart of an old row, with no copy of its own, keeps the copy the new row was just given", async () => {
@@ -738,5 +737,60 @@ describe("a tool refused by its exposed name is refused through every door", () 
     await expect(authorizeAppTool(tool, "@test/crm", {}, { callerDenyGrants: [DENY("crm_list")] as never })).resolves.toBeUndefined()
     await expect(authorizeAppTool(tool, "@test/crm", {}, { callerSessionId: "sess_x", callerDenyGrants: [] })).resolves.toBeUndefined()
     await expect(authorizeAppTool(tool, "@test/crm", {}, { callerSessionId: "sess_x", callerDenyGrants: [DENY("crm_list")] as never, reachable: ["crm_list"] })).rejects.toThrow(/refuse|deny/i)
+  })
+})
+
+describe("a refusal a session inherits is read at the call, through every door", () => {
+  const setMode = async (mode: "report" | "on") => {
+    const file = join(process.env.AGENTPROTO_HOME as string, "config.json")
+    await mkdir(join(file, ".."), { recursive: true })
+    await writeFile(file, JSON.stringify({ tools: { inheritDeny: mode } }), "utf8")
+  }
+  const listed = async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const md = join(dir, ".agentproto", "APP.md")
+    await writeFile(join(dir, "index.html"), "<html></html>", "utf8")
+    await writeFile(md, (await readFile(md, "utf8")).replace(/^---\n/, "---\nui:\n  path: index.html\n  tools: [crm.list, daemon_health]\n"), "utf8")
+    expect((await install(dir)).isError).toBe(false)
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  // door × tool: how each reaches the tool, and the name a refusal is written on
+  const doors: Array<{ door: string; tool: "app" | "daemon"; name: string; go: (who: string) => Promise<{ isError: boolean; text: string }> }> = [
+    { door: "exposed MCP name", tool: "app", name: "crm_list", go: who => call(who, "crm_list", { q: "x" }) },
+    { door: "exposed MCP name", tool: "daemon", name: "daemon_health", go: who => call(who, "daemon_health") },
+    { door: "app_tool_call (MCP)", tool: "app", name: "crm_list", go: who => call(who, "app_tool_call", { appId: "@test/crm", tool: "crm.list", args: { q: "x" } }) },
+    { door: "app_tool_call (MCP)", tool: "daemon", name: "daemon_health", go: who => call(who, "app_tool_call", { appId: "@test/crm", tool: "daemon_health", args: {} }) },
+    { door: "HTTP route", tool: "app", name: "crm_list", go: who => toolCallRoute("@test/crm", "crm.list", who) },
+    { door: "HTTP route", tool: "daemon", name: "daemon_health", go: who => toolCallRoute("@test/crm", "daemon_health", who) },
+  ]
+  const cases = doors.flatMap(d => (["report", "on"] as const).flatMap(mode => (["own", "inherited"] as const).map(kind => ({ ...d, mode, kind }))))
+
+  it.each(cases)("$door, $tool tool, setting $mode, refusal $kind", async ({ tool, name, go, mode, kind }) => {
+    const { resetInheritDenyReport, resetInheritDenyMode } = await import("../tools/inherit-deny.js")
+    resetInheritDenyReport(); resetInheritDenyMode()
+    await listed()
+    await setMode(mode)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const refusal = DENY(name)
+    const who = kind === "own"
+      ? spawnCaller({ toolDenyGrants: [refusal] })
+      : spawnCaller({ parentSessionId: spawnCaller({ toolDenyGrants: [refusal] }) })
+    const r = await go(who)
+    const refused = r.isError
+    const noted = warn.mock.calls.map(c => String(c[0])).some(l => l.includes("[inherit-deny]") && l.includes(name))
+    // own: refused whatever the setting; inherited: refused under `on`, let through and noted under `report`
+    expect(refused, `${tool} ${kind} ${mode}: ${r.text}`).toBe(kind === "own" || mode === "on")
+    expect(noted, `${tool} ${kind} ${mode}: line`).toBe(kind === "inherited" && mode === "report")
+  })
+
+  it("the setting turned on after the server was built is seen by the next app_tool_call", async () => {
+    await listed()
+    await setMode("report")
+    const who = spawnCaller({ parentSessionId: spawnCaller({ toolDenyGrants: [DENY("crm_list")] }) })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    expect((await call(who, "app_tool_call", { appId: "@test/crm", tool: "crm.list", args: { q: "x" } })).isError).toBe(false)
+    await setMode("on")
+    expect((await call(who, "app_tool_call", { appId: "@test/crm", tool: "crm.list", args: { q: "x" } })).isError).toBe(true)
   })
 })

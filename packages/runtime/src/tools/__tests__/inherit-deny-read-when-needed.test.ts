@@ -9,7 +9,7 @@ import { join } from "node:path"
 
 import { inheritDenyModeNow, resetInheritDenyMode } from "../inherit-deny.js"
 import { launcherRefusal } from "../launcher-gate.js"
-import { readInheritDenyModeFor } from "../../sessions/launcher-grants.js"
+import { launchersNow } from "../../sessions/launcher-grants.js"
 
 const DENY = { principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/zzcible" }] }
 const launcher = (extra: Record<string, unknown> = {}) => ({ sessionId: "sess_l", proved: false, ...extra }) as never
@@ -34,12 +34,12 @@ describe("the inheritDeny setting is read only for a launcher that inherited som
   })
 
   it("witness: the file is read from this home, and says on", async () => {
-    await readInheritDenyModeFor([launcher({ inheritedDenyGrants: [DENY] })])
+    expect((await launchersNow([launcher({ inheritedDenyGrants: [DENY] })])).mode).toBe("on")
     expect(inheritDenyModeNow()).toBe("on")
   })
   it("no launcher, a launcher with nothing inherited (own refusals only): the file is not read", async () => {
-    await readInheritDenyModeFor(undefined)
-    await readInheritDenyModeFor([launcher(), launcher({ denyGrants: [DENY] })], sessions)
+    await launchersNow(undefined)
+    await launchersNow([launcher(), launcher({ denyGrants: [DENY] })], sessions)
     expect(inheritDenyModeNow()).toBe("report")
   })
   it("a step's launcherRefusal with nothing inherited does not read it; with something inherited it does", async () => {

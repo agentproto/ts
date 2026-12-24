@@ -463,9 +463,21 @@ describe("continueAgentSessionFresh", () => {
       { baseDir: "/tmp/checkpoints" },
     )
 
-    expect(fakeRegistry.setToolDenyGrants).toHaveBeenCalledWith("sess_new", grants)
+    // the third argument is the copy of what the source inherited: none here
+    expect(fakeRegistry.setToolDenyGrants).toHaveBeenCalledWith("sess_new", grants, undefined)
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect((input as unknown as Record<string, unknown>).toolDenyGrants).toBeUndefined()
+  })
+
+  it("copies the refusals the source row inherited too, apart from its own, and also when it has no own", async () => {
+    const own = [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/cron_create" }] }]
+    const inherited = [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/branch_gc" }] }]
+    vi.mocked(spawnAgentSession).mockResolvedValue({ ok: true, descriptor: { id: "sess_new" } as SessionDescriptor })
+    const deps = { registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter }
+    await continueAgentSessionFresh(deps, { ...makePrev(), toolDenyGrants: own, inheritedToolDenyGrants: inherited } as unknown as SessionDescriptor, { baseDir: "/tmp/checkpoints" })
+    expect(fakeRegistry.setToolDenyGrants).toHaveBeenLastCalledWith("sess_new", own, inherited)
+    await continueAgentSessionFresh(deps, { ...makePrev(), inheritedToolDenyGrants: inherited } as unknown as SessionDescriptor, { baseDir: "/tmp/checkpoints" })
+    expect(fakeRegistry.setToolDenyGrants).toHaveBeenLastCalledWith("sess_new", undefined, inherited)
   })
 
   it("copies exposedToolOptIn from the source row onto the fresh session, and stamps none when the source has none", async () => {

@@ -21,40 +21,11 @@ import { decide, type Decision } from "../permissions/permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
 import { isAnswerTool, installedCallGate, logPass, refusalResult, type GateCall } from "../approvals/call-gate/index.js"
 import { nativeTarget } from "../permissions/target-id.js"
-import { grantsForCall, type InheritedRefusals } from "./inherit-deny.js"
+import { grantsForCall, readInheritedNow, type InheritedRefusals } from "./inherit-deny.js"
+import { toolDenyRefusal, type ToolDenyRefusal } from "./tool-deny-refusal.js"
 export { denyGrantsWithInherited, inheritedFor } from "./inherit-deny.js"
 
-export interface ToolDenyRefusal {
-  /** The qualified `<server>/<name>` that was refused. */
-  tool: string
-  rule: string
-  /** Names the tool and the grant that refused it. */
-  reason: string
-}
-
-/** The refusal for `tool` (a bare built-in name or `<server>/<name>`), or
- *  undefined when the grants admit it. Pure; reads the grants it is handed. */
-export function toolDenyRefusal(
-  grants: readonly Grant[] | undefined,
-  tool: string,
-  callerSessionId: string | undefined,
-): ToolDenyRefusal | undefined {
-  if (!grants || grants.length === 0) return undefined
-  const decision: Decision = decide(
-    callerSessionId
-      ? { kind: "session", session: { id: callerSessionId } }
-      : { kind: "operator", via: "anonymous-local" },
-    "tool.invoke",
-    { kind: "tool", name: tool },
-    { policy: { inputs: [{ default: "allow", grants: [...grants] }] } },
-  )
-  if (decision.allow) return undefined
-  return {
-    tool: decision.resourceId ?? tool,
-    rule: decision.rule,
-    reason: decision.reason,
-  }
-}
+export { toolDenyRefusal, type ToolDenyRefusal } from "./tool-deny-refusal.js"
 
 /**
  * Why the `/mcp` gateway would refuse `name` for this caller, or undefined when
@@ -195,9 +166,11 @@ export function withToolDenyGate(
               const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
               const run = (): unknown => (handler as (...a: unknown[]) => unknown)(...args)
               // A session that inherits nothing (the usual case) is judged exactly as before, with no await.
-              if (inherited !== undefined && inherited.grants().length > 0) {
-                return grantsForCall({ own: grants, inherited, tool: name, sessionId: callerSessionId }).then(g => {
-                  const a = gateDaemonCall({ name, input, grants: g, sessionId: callerSessionId, actionGate, readOnlyHint })
+              // What it inherits and the setting are read once for the call.
+              const held = inherited?.grants() ?? []
+              if (held.length > 0) {
+                return readInheritedNow(inherited, held).then(now => {
+                  const a = gateDaemonCall({ name, input, grants: grantsForCall({ own: grants, inherited: now, tool: name, sessionId: callerSessionId }), sessionId: callerSessionId, actionGate, readOnlyHint })
                   return Promise.resolve(a).then(r => (r === undefined ? run() : r))
                 })
               }

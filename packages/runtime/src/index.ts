@@ -382,7 +382,7 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"
+import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -5394,7 +5394,7 @@ export async function createGateway(
       },
       dispatchTool, dispatchToolHint,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
-      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}), ...(callerSessionId ? { callerDenyGrantsNow: () => callerRefusalsNow(sessions.get(callerSessionId)?.toolDenyGrants ?? callerDenyGrants, sessions, callerSessionId) } : {}), // read at each call
       daemonWorkspace: workspace,
       appReadGrants,
       daemonMcpUrl,

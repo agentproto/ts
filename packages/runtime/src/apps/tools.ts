@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -926,7 +926,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1023,7 +1023,7 @@ function exposedCallRefusal(
   }
   const gateRefusal = gatewayToolRefusal(name, {
     ...toolLists,
-    denyGrants: caller?.denyGrants,
+    denyGrants: grantsOfCaller(caller, name, caller?.sessionId),
     callerSessionId: caller?.sessionId,
   })
   if (gateRefusal !== undefined) return `("${name}") ${gateRefusal}`
@@ -1110,7 +1110,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -1552,7 +1552,7 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
-  denyTools?: ReadonlySet<string>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals
+  denyTools?: ReadonlySet<string>; callerDenyGrantsNow?: () => Promise<CallerRefusals>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals, as the server was built; `callerDenyGrantsNow` is read at each call instead (own, and inherited when the setting is `on`)
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4113,15 +4113,15 @@ export function registerAppTools(
       args: z.record(z.string(), z.unknown()).optional().describe("Tool arguments. Default: empty object."),
     },
     async (input, extra) =>
-      performAppToolCall(appRegistry, input, {
+      (opts.callerDenyGrantsNow ? opts.callerDenyGrantsNow() : Promise.resolve<CallerRefusals>({ denyGrants: opts.callerDenyGrants })).then(refusals => performAppToolCall(appRegistry, input, { // the refusals as they are at this call, not when the server was built
         signal: extra.signal,
         approvalTimeoutMs: opts.approvalTimeoutMs,
         ...(dispatchTool ? { dispatchTool, ...(opts.dispatchToolHint ? { dispatchToolHint: opts.dispatchToolHint } : {}) } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
-        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(opts.callerDenyGrants ? { denyGrants: opts.callerDenyGrants } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(refusals?.denyGrants ? { denyGrants: refusals.denyGrants } : {}), ...(refusals?.inherited ? { inherited: refusals.inherited } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
-      }),
+      })),
   )
 
   server.tool(
