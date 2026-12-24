@@ -1,0 +1,42 @@
+/**
+ * Who started a workflow run, kept with the run.
+ *
+ * A run keeps the distinct sessions that started it and then restarted it (a retry, a resume), each as the daemon knew it at that
+ * moment: whether it was proved, and the explicit tool refusals it carried. Every tool step of the run is judged for each of them,
+ * so a run never has more rights than the sessions behind it. The list is written with the run and read back after a restart;
+ * it is never read from the workflow's inputs or from an environment.
+ */
+
+import { currentRunLaunchers } from "./run-launchers-context.js"
+import type { RunLauncher } from "@agentproto/run"
+import { sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
+import type { SessionsRegistry } from "../sessions/types.js"
+
+/** One session as the daemon knows it now. */
+export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: string): RunLauncher {
+  const grants = registry.get(sessionId)?.toolDenyGrants
+  return {
+    sessionId,
+    proved: sessionProvedForLaunch(sessionId),
+    ...(grants !== undefined && grants.length > 0 ? { denyGrants: grants } : {}),
+  }
+}
+
+/**
+ * The fields a run record carries for its launchers. `prior` and `priorCaller` are what the run being retried had (a run written
+ * before launchers existed has only `priorCaller`); `newCaller` is the session that starts or retries now, if any.
+ * `callerSessionId` keeps its meaning: the session to notify.
+ */
+export function callerFields(
+  registry: Pick<SessionsRegistry, "get">,
+  prior: readonly RunLauncher[] | undefined,
+  priorCaller: string | undefined,
+  newCaller: string | undefined,
+): { callerSessionId?: string; launchers?: RunLauncher[] } {
+  const list = [...(prior ?? (priorCaller !== undefined ? [launcherOf(registry, priorCaller)] : []))]
+  // A run opened from inside a step of another run acts for every session behind that run too.
+  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}) })
+  if (newCaller !== undefined && !list.some(l => l.sessionId === newCaller)) list.push(launcherOf(registry, newCaller))
+  const caller = newCaller ?? priorCaller
+  return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}) }
+}

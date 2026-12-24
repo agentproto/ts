@@ -10,6 +10,10 @@
  * policy itself overrides the policy's answer.
  */
 import type { ToolHandle } from "@agentproto/tool"
+import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
@@ -72,12 +76,41 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-/** Never execute without the declared policy and a human decision when required. */
-export async function authorizeAppTool(
+type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string }
+
+/**
+ * Never execute without the declared policy and a human decision when required.
+ *
+ * Called from a step of a workflow run with no caller of its own, the call is judged for the sessions behind the run: their
+ * explicit refusals first (all of them), then once for each session still there and once for the sessions that are gone
+ * (an unidentified caller). The judging itself (`judgeAppTool`) never fans out, so a call with no caller cannot loop.
+ */
+export async function authorizeAppTool(tool: ToolHandle, appId: string, args: Record<string, unknown>, opts: AuthorizeOptions): Promise<void> {
+  const launchers = opts.callerSessionId === undefined && opts.origin === undefined ? currentRunLaunchers() : undefined
+  if (launchers === undefined || launchers.length === 0) return judgeAppTool(tool, appId, args, opts)
+  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  // The names an explicit refusal may use: the tool's real exposed name when the caller knows the installed app (then only it counts).
+  const names = opts.reachable ?? reachableNames(undefined, tool.id, appId)
+  for (const l of launchers) {
+    const refusal = names.map(n => toolDenyRefusal(snapshotGrantsOf(l), n, l.sessionId)).find(r => r !== undefined)
+    if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
+  }
+  const units: Array<string | undefined> = launchers.filter(l => l.gone !== true).map(l => l.sessionId)
+  const goneId = launchers.find(l => l.gone === true)?.sessionId
+  if (goneId !== undefined) units.push(undefined)
+  // The last judgement is the call itself and keeps the callbacks it was given; the others are asked the same questions.
+  for (const [i, unit] of units.entries()) {
+    const last = i === units.length - 1
+    const base = last ? opts : { ...opts, onApproved: undefined, onGateCall: undefined, linkSession: undefined, onHeld: undefined }
+    await judgeAppTool(tool, appId, args, unit === undefined ? { ...base, ...(goneId !== undefined ? { unidentified: goneId } : {}) } : { ...base, callerSessionId: unit })
+  }
+}
+
+async function judgeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
+  opts: AuthorizeOptions,
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -101,7 +134,7 @@ export async function authorizeAppTool(
   const gated = await recordingGate(opts.callGate ?? installedCallGate(), opts.onGateCall)?.check({
     site: "app", target, payload,
     // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
-    ...(agentSession !== undefined ? { sessionId: agentSession } : {}),
+    ...(agentSession !== undefined ? { sessionId: agentSession } : opts.unidentified !== undefined ? { unidentified: opts.unidentified } : {}),
     declaredDefault: declaredDefaultOf(tool.approval),
     mutates: tool.mutates.length > 0,
     ...(declaredToolAction(tool.metadata) !== undefined ? { action: declaredToolAction(tool.metadata)! } : {}),
@@ -113,7 +146,8 @@ export async function authorizeAppTool(
   // Whoever the gate looked for the approval under is who asks and who consumes: the session of the call, else the root of its lineage.
   const requester: ApprovalRequester = gated !== undefined && gated.kind !== "path" && agentSession !== undefined
     ? { sessionId: agentSession }
-    : opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
+    // A session that is gone is asked for in its own name, never as the operator.
+    : opts.callerSessionId ? { sessionId: opts.callerSessionId } : opts.unidentified !== undefined ? { sessionId: opts.unidentified } : { operator: true }
   if (gated?.kind === "approved") {
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
     if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
@@ -144,7 +178,8 @@ export async function authorizeAppTool(
       // itself, an in-process caller is the owner. A harness, workflow or cron
       // call resolves to the root of its lineage, so a deep step can never
       // receive a bypass its lineage does not have.
-      principal: principalOfOrigin(opts.origin, opts.callerSessionId ?? "owner"),
+      // A session that is gone is neither the owner nor a session of its own: no line written for the owner applies to it.
+      principal: principalOfOrigin(opts.origin, opts.callerSessionId ?? (opts.unidentified !== undefined ? "unidentified" : "owner")),
       appDefault:
         tool.approval === "on-mutate"
           ? tool.mutates.length === 0 ? "auto" : "approve"

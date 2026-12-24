@@ -59,6 +59,15 @@ export interface WorkflowStageState {
   steps: RoutineStepState[]
 }
 
+/** A session that started (or restarted) a run, as the daemon knew it at that moment. */
+export interface RunLauncher {
+  sessionId: string
+  /** Whether the daemon proved this session when it took the request, or was only told it. */
+  proved: boolean
+  /** The explicit tool refusals the session carried then; they keep applying if the session is gone later. */
+  denyGrants?: readonly object[]
+}
+
 export interface WorkflowRun {
   runId: string
   workflowId: string
@@ -101,6 +110,8 @@ export interface WorkflowRun {
    *  `external` Desktop session) still hears about its run. Inherited by
    *  `retry()`. */
   callerSessionId?: string
+  /** Every distinct session that started or restarted the run, first to last. Each tool step is judged for each of them. */
+  launchers?: RunLauncher[]
   /** AIP-58 §4 Run workspace - `<runsRoot>/<runId>/`, this run's own
    *  allocation (never shared with another run). Steps see the `scratch/`
    *  subdirectory as `$run.workspace` / `{{run.workspace}}`; every

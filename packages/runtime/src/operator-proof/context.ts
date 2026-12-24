@@ -20,3 +20,8 @@ export function currentCallerProof(): CallerProof | undefined {
 export function runWithProof<T>(handle: ProofHandle, fn: () => T): T {
   return storage.run(handle, fn)
 }
+
+/** Run `fn` with no proof of any request: for what is built once and outlives the request that asked for it. */
+export function outsideProof<T>(fn: () => T): T {
+  return storage.exit(fn)
+}

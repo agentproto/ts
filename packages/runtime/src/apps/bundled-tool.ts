@@ -10,6 +10,7 @@ import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
 import type { InstalledApp } from "./registry.js"
 import { driverRequestedSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { reachableNames } from "./reachable-names.js"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 
 /**
@@ -43,6 +44,7 @@ export async function runBundledAppTool(
   const declaresToken = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV)
   const linkSession = declaresToken && callerSessionId !== undefined && sessionProvedForLaunch(callerSessionId) ? callerSessionId : undefined
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
+    reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
     onApproved: (id, exception) => { approvalId = id; lifted = exception },

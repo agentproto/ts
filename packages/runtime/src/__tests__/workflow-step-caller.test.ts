@@ -1,0 +1,566 @@
+/**
+ * A tool step of a workflow is judged for the session that started the run, with that session's own refusals: a tool the
+ * session cannot call itself stays out of reach of its runs. Real `createGateway`, isolated HOME, made-up app.
+ */
+
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import matter from "gray-matter"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { defineApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+import { defineWorkflow } from "@agentproto/workflow"
+
+import type { GatewayHandle } from "../index.js"
+import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
+import { installCallGate } from "../approvals/call-gate/installed.js"
+import { parseRulesBlock } from "../approvals/rules/parse.js"
+import { verifyCallToken } from "../approvals/app-calls/tokens.js"
+import { appToolModeTarget } from "../tool-mode/index.js"
+import { nativeTarget } from "../permissions/target-id.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address()
+      const port = typeof addr === "object" && addr ? addr.port : 0
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+let home = ""
+let workspace = ""
+let gateway: GatewayHandle
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "exposed-tools-gateway-"))
+  vi.stubEnv("HOME", home)
+  vi.stubEnv("AGENTPROTO_HOME", join(home, ".agentproto"))
+})
+afterAll(async () => {
+  vi.unstubAllEnvs()
+  await rm(home, { recursive: true, force: true })
+})
+
+beforeEach(async () => {
+  workspace = await mkdtemp(join(home, "ws-"))
+  await rm(join(process.env.AGENTPROTO_HOME as string, "config.json"), { force: true })
+  await rm(join(process.env.AGENTPROTO_HOME as string, "apps.json"), { force: true })
+  // AIP-53 markers: the installed apps resolve their data dir on the data
+  // plan's default root (under this suite's stubbed $HOME); initialize it
+  // (as an operator does once per host) so the availability guard serves
+  // them through the exposed-tool routes.
+  const { initDataRoot } = await import("../apps/data-markers.js")
+  initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
+  const { createGateway } = await import("../index.js")
+  gateway = await createGateway({
+    workspace,
+    specs: [],
+    port: await freePort(),
+    boot: false,
+    persist: false,
+    persistPath: join(home, "sessions.json"),
+    resolveAgentAdapter: async () => null,
+  })
+})
+afterEach(async () => {
+  await gateway.stop()
+})
+
+async function writeManifest(dir: string, kind: "tools" | "drivers", id: string, file: string, data: Record<string, unknown>) {
+  const target = join(dir, ".agentproto", kind, id, file)
+  await mkdir(join(target, ".."), { recursive: true })
+  await writeFile(target, matter.stringify("", data), "utf8")
+}
+
+/** An installable app exposing `<prefix>_list` (read) and `<prefix>_leads_upsert` (write), each backed by a node driver. */
+async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; script?: string }): Promise<string> {
+  const dir = await mkdtemp(join(home, "app-"))
+  const listId = `${opts.prefix}.list`
+  const upsertId = `${opts.prefix}.leads.upsert`
+  await defineApp({
+    id: opts.id,
+    name: opts.id,
+    agents: [
+      {
+        agent: defineAgent({
+          schema: "agent/v1",
+          id: "worker",
+          description: "Worker.",
+          model: "claude-sonnet-5",
+          workflows: [{ ref: "list-flow" }],
+        }),
+        body: "Work.",
+      },
+    ],
+    workflows: [
+      defineWorkflow({
+        id: "list-flow",
+        name: "List",
+        description: "Lists.",
+        version: "0.1.0",
+        inputs: {},
+        outputs: {},
+        steps: [{ id: "s", kind: "tool", tool: listId }],
+      }),
+    ],
+  }).emit(dir)
+  const appMd = join(dir, ".agentproto", "APP.md")
+  const exposesYaml = [
+    "exposes:",
+    `  prefix: ${opts.prefix}`,
+    "  tools:",
+    `    - { id: ${listId}, access: read, description: "List the leads." }`,
+    `    - { id: ${upsertId}, access: write, description: "Create or update a lead." }`,
+  ].join("\n")
+  await writeFile(appMd, (await readFile(appMd, "utf8")).replace(/^---\n/, `---\n${exposesYaml}\n`), "utf8")
+
+  for (const [id, label] of [
+    [listId, "listed"],
+    [upsertId, "upserted"],
+  ] as const) {
+    await writeManifest(dir, "tools", id, "TOOL.md", {
+      schema: "agentproto/tool/v1",
+      id,
+      name: id,
+      description: `Tool ${id}.`,
+      version: "1.0.0",
+      inputs: { type: "object", properties: { q: { type: "string" } } },
+      outputs: { type: "object", properties: {} },
+      ...(id === upsertId ? { tags: ["mutator"] } : {}),
+    })
+    await writeManifest(dir, "drivers", `${id}-cli`, "DRIVER.md", {
+      schema: "agentproto/driver/v1",
+      id: `${id}-cli`,
+      name: `${id} driver`,
+      description: "node -e driver.",
+      version: "1.0.0",
+      kind: "cli",
+      implements: [
+        {
+          tool: id,
+          version: "*",
+          metadata: {
+            cli: {
+              argv: ["-e", opts.script ?? `console.log(JSON.stringify({ ${label}: true, q: process.argv[1] }))`, "${input.q}"],
+              outputFormat: "json",
+            },
+          },
+        },
+      ],
+      metadata: { cli: { bin: process.execPath, ...(opts.passEnv ? { sandbox: { env: { pass: opts.passEnv } } } : {}) } },
+    })
+  }
+  return dir
+}
+
+async function withClient<T>(callerId: string | undefined, fn: (c: Client) => Promise<T>): Promise<T> {
+  const url = new URL(`${gateway.url}/mcp${callerId !== undefined ? `?callerSessionId=${encodeURIComponent(callerId)}` : ""}`)
+  const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+  await client.connect(new StreamableHTTPClientTransport(url))
+  try {
+    return await fn(client)
+  } finally {
+    await client.close()
+  }
+}
+
+const listTools = (callerId?: string) =>
+  withClient(callerId, async c => (await c.listTools()).tools.map(t => t.name))
+
+async function call(callerId: string | undefined, name: string, args: Record<string, unknown> = {}) {
+  return withClient(callerId, async c => {
+    const r = (await c.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+    return { isError: r.isError === true, text: r.content.map(x => x.text).join("\n") }
+  })
+}
+
+const install = (dir: string) => call(undefined, "app_install", { dir })
+
+async function toolCallRoute(appId: string, tool: string, callerId?: string, query = "") {
+  const res = await fetch(`${gateway.url}/apps/${encodeURIComponent(appId)}/tool-call${query}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(callerId !== undefined ? { "x-agentproto-caller-session-id": callerId } : {}),
+    },
+    body: JSON.stringify({ tool, args: { q: "z" } }),
+  })
+  const body = (await res.json()) as { content: Array<{ text: string }>; isError?: boolean }
+  return { status: res.status, isError: body.isError === true, text: body.content.map(c => c.text).join("\n") }
+}
+
+function spawnCaller(extra: Record<string, unknown> = {}): string {
+  const agentSession = (): AgentSessionLike =>
+    ({ sessionId: "acp", async *send() {}, async cancel() {}, async close() {} }) as AgentSessionLike
+  return gateway.sessions.spawnAgent({
+    workspaceSlug: "default",
+    cwd: workspace,
+    agentSession: agentSession(),
+    adapterSlug: "mock",
+    ...extra,
+  }).id
+}
+
+
+const DENY = (tool: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${tool}` }] })
+
+async function runAndWait(callerId: string | undefined, path: string): Promise<{ status: string; text: string }> {
+  const started = await call(callerId, "workflow_run_file", { path })
+  expect(started.isError, started.text).toBe(false)
+  const { runId } = JSON.parse(started.text) as { runId: string }
+  for (let i = 0; i < 100; i++) {
+    const s = JSON.parse((await call(undefined, "workflow_status", { runId })).text) as { status: string }
+    if (s.status !== "running" && s.status !== "queued") return { status: s.status, text: (await call(undefined, "workflow_status", { runId })).text }
+    await new Promise(r => setTimeout(r, 100))
+  }
+  throw new Error("the run did not end")
+}
+
+describe("a tool step is judged for the session that started the run", () => {
+  it("a daemon tool the session cannot call is not reachable through its run", async () => {
+    const caller = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    // the session itself is refused
+    const direct = await call(caller, "daemon_health")
+    expect(direct.isError).toBe(true)
+    expect(direct.text).toContain("tool_denied")
+    // a run it starts is refused the same way, and the failure names the tool
+    const dir = await mkdtemp(join(home, "wf-"))
+    const path = join(dir, "WORKFLOW.md")
+    await writeFile(path, "---\nname: Probe\nid: probe\ndescription: One tool step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: s\n    kind: tool\n    tool: daemon_health\n---\n", "utf8")
+    const run = await runAndWait(caller, path)
+    expect(run.status).toBe("failed")
+    expect(run.text).toContain("daemon_health")
+  })
+
+  it("an app tool the session cannot call is not reachable through its run", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const caller = spawnCaller({ toolDenyGrants: [DENY("crm_list")] })
+    const direct = await call(caller, "crm_list", { q: "x" })
+    expect(direct.isError).toBe(true)
+    expect(direct.text).toContain("tool_denied")
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    const run = await runAndWait(caller, join(dir, appMd.workflows[0]!.path))
+    expect(run.status).toBe("failed")
+    expect(run.text).toContain("crm.list")
+  })
+
+  it("the control: a session with no refusal runs both", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const caller = spawnCaller()
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    expect((await runAndWait(caller, join(dir, appMd.workflows[0]!.path))).status).toBe("done")
+  })
+})
+
+describe("the sessions behind a run, and the rules written for them", () => {
+  const installRules = (block: unknown, operators: Record<string, string>) => {
+    const input = { sealed: parseRulesBlock(block), unsealed: { state: "absent" as const } }
+    installCallGate(createCallGate({
+      loadRules: async (): Promise<LoadedRules | "unreadable"> => ({ input, sealMissing: false }),
+      chainOf: id => ({ agent: id !== undefined && operators[id] !== undefined ? { operator: operators[id] } : {}, launchers: [] }),
+      attestedOperatorOf: id => (id !== undefined ? operators[id] : undefined),
+      findApprovalForCall: () => undefined,
+    }))
+  }
+  afterEach(() => installCallGate(undefined))
+
+  it("a written deny for the session that started the run stops the step; a session the rules allow runs it", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const caller = spawnCaller()
+    const other = spawnCaller()
+    const target = appToolModeTarget("@test/crm", "crm.list")
+    installRules({ agents: { drafter: { rules: { [target]: { decision: "deny", exception: "none" } } }, mailer: { rules: { [target]: "allow" } } } }, { [caller]: "operator:drafter", [other]: "operator:mailer" })
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    const path = join(dir, appMd.workflows[0]!.path)
+    const denied = await runAndWait(caller, path)
+    expect(denied.status).toBe("failed")
+    expect(denied.text).toContain("crm.list")
+    const allowed = await runAndWait(other, path)
+    expect(allowed.status, allowed.text).toBe("done")
+  })
+
+  it("a written deny for the session stops a daemon tool step; a session the rules allow runs it", async () => {
+    const caller = spawnCaller()
+    const other = spawnCaller()
+    installRules({ agents: { drafter: { rules: { [nativeTarget("daemon_health")]: { decision: "deny", exception: "none" } } }, mailer: { rules: { [nativeTarget("daemon_health")]: "allow" } } } }, { [caller]: "operator:drafter", [other]: "operator:mailer" })
+    const dir = await mkdtemp(join(home, "wf-"))
+    const path = join(dir, "WORKFLOW.md")
+    await writeFile(path, "---\nname: Probe\nid: probe2\ndescription: One tool step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: s\n    kind: tool\n    tool: daemon_health\n---\n", "utf8")
+    const direct = await call(caller, "daemon_health")
+    const denied = await runAndWait(caller, path)
+    // the rule refuses the session itself and its run alike
+    expect(direct.isError, direct.text).toBe(true)
+    expect(denied.status, denied.text).toBe("failed")
+    const allowed = await runAndWait(other, path)
+    expect(allowed.status, allowed.text).toBe("done")
+  })
+
+  it("a retry by another session keeps the first session's refusals: the step must be allowed to both", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const first = spawnCaller({ toolDenyGrants: [DENY("crm_list")] })
+    const second = spawnCaller()
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    const run = await call(first, "workflow_run_file", { path: join(dir, appMd.workflows[0]!.path) })
+    const { runId } = JSON.parse(run.text) as { runId: string }
+    for (let i = 0; i < 100 && JSON.parse((await call(undefined, "workflow_status", { runId })).text).status === "running"; i++) await new Promise(r => setTimeout(r, 100))
+    expect(JSON.parse((await call(undefined, "workflow_status", { runId })).text).status).toBe("failed")
+    // the second session has no refusal of its own; its retry still fails for the first one's
+    const retried = await call(second, "workflow_retry", { runId })
+    expect(retried.isError, retried.text).toBe(false)
+    const again = JSON.parse(retried.text) as { runId: string }
+    for (let i = 0; i < 100 && JSON.parse((await call(undefined, "workflow_status", { runId: again.runId })).text).status === "running"; i++) await new Promise(r => setTimeout(r, 100))
+    expect(JSON.parse((await call(undefined, "workflow_status", { runId: again.runId })).text).status).toBe("failed")
+    // and the list written with the retry names both, first to last
+    const stored = JSON.parse((await call(undefined, "workflow_status", { runId: again.runId })).text) as { launchers?: Array<{ sessionId: string }> }
+    expect(stored.launchers?.map(l => l.sessionId) ?? []).toEqual([first, second])
+  })
+})
+
+describe("the call token of a tool step", () => {
+  const probe = (file: string) => `const fs=require("fs");const t=process.env.AGENTPROTO_APP_CALL_TOKEN||"";fs.writeFileSync(${JSON.stringify(file)},JSON.stringify({token:t,session:process.env.AGENTPROTO_CALLER_SESSION_ID||""}));console.log(JSON.stringify({listed:true}))`
+  const seen = async (passEnv: string[] | undefined, caller: (id: string) => string | undefined) => {
+    const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm", ...(passEnv ? { passEnv } : {}), script: probe(out) })
+    expect((await install(dir)).isError).toBe(false)
+    const session = spawnCaller()
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    const run = await runAndWait(caller(session), join(dir, appMd.workflows[0]!.path))
+    expect(run.status, run.text).toBe("done")
+    return { session, file: JSON.parse(await readFile(out, "utf8")) as { token: string; session: string } }
+  }
+
+  it("goes to a tool whose driver asks for it, for a run a session started, with that session; it is dead once the call is over", async () => {
+    const { session, file } = await seen(["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID"], id => id)
+    expect(file.token).toMatch(/^\S{20,}$/)
+    expect(file.session).toBe(session)
+    expect(verifyCallToken(file.token).ok).toBe(false)
+  })
+  it("is not given to a driver that does not ask for it", async () => {
+    expect((await seen(["AGENTPROTO_CALLER_SESSION_ID"], id => id)).file.token).toBe("")
+  })
+  it("is not given to a run no session started: the step runs as it always did", async () => {
+    const { file } = await seen(["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID"], () => undefined)
+    expect(file.token).toBe("")
+    expect(file.session).toBe("")
+  })
+})
+
+describe("what a step's tool does next is judged for the same sessions", () => {
+  const flow = async (id: string, step: string): Promise<string> => {
+    const dir = await mkdtemp(join(home, "wf-"))
+    const path = join(dir, "WORKFLOW.md")
+    await writeFile(path, `---\nname: ${id}\nid: ${id}\ndescription: One step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n${step}\n---\n`, "utf8")
+    return path
+  }
+  const finished = async (runId: string): Promise<{ status: string; text: string }> => {
+    for (let i = 0; i < 100; i++) {
+      const text = (await call(undefined, "workflow_status", { runId })).text
+      const status = (JSON.parse(text) as { status: string }).status
+      if (status !== "running" && status !== "queued") return { status, text }
+      await new Promise(r => setTimeout(r, 100))
+    }
+    throw new Error("the run did not end")
+  }
+  /** Every run the daemon knows. */
+  const runIdsOf = async (): Promise<string[]> => (JSON.parse((await call(undefined, "workflow_list", {})).text) as Array<{ runId: string }>).map(r => r.runId)
+
+  it("a run opened by a step carries the sessions behind the first: its own steps are refused too", async () => {
+    const caller = spawnCaller({ toolDenyGrants: [DENY("daemon_health")] })
+    const inner = await flow("inner", "  - id: s\n    kind: tool\n    tool: daemon_health")
+    const outer = await flow("outer", `  - id: o\n    kind: tool\n    tool: workflow_run_file\n    inputs:\n      path: ${JSON.stringify(inner)}`)
+    const first = await runAndWait(caller, outer)
+    expect(first.status, first.text).toBe("done")
+    const ids = await runIdsOf()
+    expect(ids.length).toBeGreaterThanOrEqual(2)
+    const ended = await Promise.all(ids.map(finished))
+    const opened = ended.find(r => r.text.includes("daemon_health") && r.status === "failed")
+    expect(opened, JSON.stringify(ended.map(e => e.status))).toBeDefined()
+    // the control: the same pair started by a session with no refusal ends done
+    const free = spawnCaller()
+    const before = new Set(ids)
+    expect((await runAndWait(free, outer)).status).toBe("done")
+    const fresh = (await runIdsOf()).filter(i => !before.has(i))
+    for (const r of await Promise.all(fresh.map(finished))) expect(r.status, r.text).toBe("done")
+  })
+
+  it("a run opened by a step reaches an app tool only if the sessions behind the first may", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(dir)).isError).toBe(false)
+    const appMd = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    const inner = join(dir, appMd.workflows[0]!.path)
+    const outer = await flow("outer2", `  - id: o\n    kind: tool\n    tool: workflow_run_file\n    inputs:\n      path: ${JSON.stringify(inner)}`)
+    const caller = spawnCaller({ toolDenyGrants: [DENY("crm_list")] })
+    expect((await runAndWait(caller, outer)).status).toBe("done")
+    const ended = await Promise.all((await runIdsOf()).map(finished))
+    expect(ended.some(r => r.status === "failed" && r.text.includes("crm.list"))).toBe(true)
+  })
+
+  it("an app tool reached from inside a step (app_tool_call, an exposed name) is judged by the written rules for each session behind the run", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const caller = spawnCaller()
+    const other = spawnCaller()
+    const target = appToolModeTarget("@test/crm", "crm.list")
+    const input = { sealed: parseRulesBlock({ agents: { drafter: { rules: { [target]: { decision: "deny", exception: "none" } } }, mailer: { rules: { [target]: "allow" } } } }), unsealed: { state: "absent" as const } }
+    const operators: Record<string, string> = { [caller]: "operator:drafter", [other]: "operator:mailer" }
+    installCallGate(createCallGate({
+      loadRules: async (): Promise<LoadedRules | "unreadable"> => ({ input, sealMissing: false }),
+      chainOf: id => ({ agent: id !== undefined && operators[id] !== undefined ? { operator: operators[id] } : {}, launchers: [] }),
+      attestedOperatorOf: id => (id !== undefined ? operators[id] : undefined),
+      findApprovalForCall: () => undefined,
+    }))
+    try {
+      // the call carries no caller of its own, as inside a step: the sessions behind the run follow it
+      const asStep = (sessions: string[]) => withRunLaunchers(sessions.map(sessionId => ({ sessionId, proved: false })), () => authorizeAppTool(tool, "@test/crm", { q: "x" }, {}))
+      await expect(asStep([caller])).rejects.toThrow()
+      await expect(asStep([other, caller])).rejects.toThrow()
+      await expect(asStep([other])).resolves.toBeUndefined()
+    } finally {
+      installCallGate(undefined)
+    }
+  })
+
+  it("each session behind the run is asked once, the sessions that are gone once together, and a call with no caller never loops", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const seen: Array<string | undefined> = []
+    const callGate = { check: async (c: { sessionId?: string }) => { seen.push(c.sessionId); return { kind: "pass", ruleIds: [] } } }
+    const asked = async (launchers: Array<{ sessionId: string; gone?: boolean }>) => {
+      seen.length = 0
+      await withRunLaunchers(launchers.map(l => ({ proved: false, ...l })), () => authorizeAppTool(tool, "@test/crm", {}, { callGate: callGate as never }))
+      return [...seen]
+    }
+    expect(await asked([{ sessionId: "sess_a" }])).toEqual(["sess_a"])
+    expect(await asked([{ sessionId: "sess_a" }, { sessionId: "sess_b" }])).toEqual(["sess_a", "sess_b"])
+    expect(await asked([{ sessionId: "sess_g", gone: true }, { sessionId: "sess_h", gone: true }])).toEqual([undefined])
+    expect(await asked([{ sessionId: "sess_a" }, { sessionId: "sess_g", gone: true }])).toEqual(["sess_a", undefined])
+  })
+
+  it("an app tool without an exposed name is refused by the general door, its target or its id; with one, only that name counts", async () => {
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const names = reachableNames(undefined, "crm.list", "@test/crm")
+    expect(names).toEqual(["app_tool_call", appToolModeTarget("@test/crm", "crm.list"), "crm.list"])
+    for (const n of names) {
+      await expect(withRunLaunchers([{ sessionId: "sess_g", proved: false, gone: true, denyGrants: [n.startsWith("app:") ? { principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: n }] } : DENY(n)] }], () => authorizeAppTool(tool, "@test/crm", {}, { reachable: names }))).rejects.toThrow(/refuse/i)
+    }
+    const exposed = reachableNames({ exposes: { prefix: "inv", tools: [{ id: "crm.list" }] } }, "crm.list", "@test/crm")
+    expect(exposed).toHaveLength(1)
+    expect(exposed).not.toContain("app_tool_call")
+  })
+
+  it("a session behind the run that is gone is never the owner; a call with no session behind it is unchanged", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const principals: Array<string | undefined> = []
+    const mode = (input: { principal?: string }) => { principals.push(input.principal); return undefined }
+    const run = async (launchers: Array<{ sessionId: string; proved: boolean; gone?: boolean }>) => {
+      principals.length = 0
+      await withRunLaunchers(launchers, () => authorizeAppTool(tool, "@test/crm", {}, { mode: mode as never }))
+      return [...principals]
+    }
+    expect(await run([])).toEqual(["owner"])
+    expect(await run([{ sessionId: "sess_live", proved: false }])).toEqual(["sess_live"])
+    expect(await run([{ sessionId: "sess_gone", proved: false, gone: true }])).toEqual(["unidentified"])
+    // the gate is told whose approvals to look for: the gone session's, and none for a call with no session behind it
+    const seen: Array<{ sessionId?: string; unidentified?: string }> = []
+    installCallGate({ check: async (c: { sessionId?: string; unidentified?: string }) => { seen.push({ sessionId: c.sessionId, unidentified: c.unidentified }); return { kind: "pass", ruleIds: [] } } } as never)
+    try {
+      await withRunLaunchers([{ sessionId: "sess_gone", proved: false, gone: true }], () => authorizeAppTool(tool, "@test/crm", {}, {}))
+      await authorizeAppTool(tool, "@test/crm", {}, {})
+    } finally {
+      installCallGate(undefined)
+    }
+    expect(seen).toEqual([{ sessionId: undefined, unidentified: "sess_gone" }, { sessionId: undefined, unidentified: undefined }])
+  })
+
+  it("a deny the session carried at launch still refuses what a step reaches, once the session is gone", async () => {
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const gone = (name: string) => [{ sessionId: "sess_gone", proved: false, gone: true, denyGrants: [DENY(name)] }]
+    // the exposed name is the real one (a prefix that is not the id's): only that name counts
+    await expect(withRunLaunchers(gone("inv_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).rejects.toThrow(/refuse/i)
+    await expect(withRunLaunchers(gone("crm_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).resolves.toBeUndefined()
+  })
+})
+
+describe("the call token of a step when a launcher goes away", () => {
+  const probe = (file: string) => `const fs=require("fs");const t=process.env.AGENTPROTO_APP_CALL_TOKEN||"";fs.writeFileSync(${JSON.stringify(file)},JSON.stringify({token:t,session:process.env.AGENTPROTO_CALLER_SESSION_ID||""}));console.log(JSON.stringify({listed:true}))`
+  const stepWith = async (sessions: { get(id: string): unknown }, onNote?: () => void) => {
+    const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm", passEnv: ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID"], script: probe(out) })
+    const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
+    const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
+      launchers: [{ sessionId: "sess_l", proved: true }],
+      sessions: sessions as never,
+      ...(onNote ? { note: onNote } : {}),
+    })
+    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    await execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never)
+    return JSON.parse(await readFile(out, "utf8")) as { token: string; session: string }
+  }
+
+  it("a launcher still there: the control gets a token and its session", async () => {
+    const seen = await stepWith({ get: () => ({}) })
+    expect(seen.token).not.toBe("")
+    expect(seen.session).toBe("sess_l")
+  })
+  it("a launcher gone before the step: no token and no stale session", async () => {
+    expect(await stepWith({ get: () => undefined })).toEqual({ token: "", session: "" })
+  })
+  it("a launcher revoked while the step waited: no token", async () => {
+    const { revokeCallTokensOf } = await import("../approvals/app-calls/tokens.js")
+    // the session is still listed, but a revocation lands after the step began (the mark is taken first of all)
+    let revoked = false
+    const sessions = { get: () => { if (!revoked) { revoked = true; revokeCallTokensOf("sess_l") } return {} } }
+    const seen = await stepWith(sessions)
+    expect(revoked).toBe(true)
+    expect(seen.token).toBe("")
+  })
+  it("a launcher that goes away while the manifest and bindings are read gets no token either", async () => {
+    let calls = 0
+    await stepWith({ get: () => { calls++; return {} } })
+    const total = calls
+    calls = 0
+    // the last look at the session, after everything was awaited, finds it gone
+    const seen = await stepWith({ get: () => (++calls >= total ? undefined : {}) })
+    expect(calls).toBeGreaterThanOrEqual(total)
+    expect(seen).toEqual({ token: "", session: "" })
+  })
+  it("a token never says the session is proved without naming it", async () => {
+    const { mintCallToken, verifyCallToken } = await import("../approvals/app-calls/tokens.js")
+    const t = mintCallToken({ appId: "@test/crm", toolId: "crm.list", sessionProved: true })
+    const v = verifyCallToken(t.token)
+    expect(v.ok && v.grant.sessionProved).toBe(false)
+  })
+})

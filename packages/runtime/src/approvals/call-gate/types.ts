@@ -15,6 +15,8 @@ export interface GateCall extends PolicyCall {
   site: GateSite
   /** The session making the call. Absent: nobody the daemon can name, so an unknown agent, never the owner. */
   sessionId?: string
+  /** The id of a session behind this call that is gone: the agent stays unidentified for the rules, but approvals are looked for, held and used in that session's name, never the operator's, and no exception is offered. */
+  unidentified?: string
   /** The exact content a request about this call pins. It is hashed like any payload, so an approval binds this call. */
   payload: unknown
   /** The path that exists today already refuses the call (a `deny` of hooks.json). An exception can lift it. */

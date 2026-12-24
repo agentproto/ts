@@ -97,7 +97,7 @@ export function mintCallToken(input: {
   const hash = hashOf(token)
   const ttl = Math.min(input.timeoutMs !== undefined && input.timeoutMs > 0 ? input.timeoutMs : APP_CALL_TOKEN_MAX_MS, APP_CALL_TOKEN_MAX_MS)
   live.set(hash, {
-    appId: input.appId, toolId: input.toolId, sessionProved: input.sessionProved, expiresAt: now + ttl, proof: "none", opened: 0,
+    appId: input.appId, toolId: input.toolId, sessionProved: input.sessionProved && input.sessionId !== undefined, expiresAt: now + ttl, proof: "none", opened: 0,
     ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
     ...(input.gateCall !== undefined ? { gateCall: input.gateCall } : {}),
     ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),

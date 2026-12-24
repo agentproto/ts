@@ -68,10 +68,12 @@ import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.j
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
 import { loadConfig } from "../config/config.js"
 import type { ProxyCallGuard } from "../mcp/proxy.js"
+import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
 import { importedTarget } from "./target-id.js"
 
 /** The daemon builds its call gate where it builds the first guard that reads it. */
@@ -174,11 +176,46 @@ async function requireApproval(
   }
 }
 
+/** What the guard is asked: a call, and, for a step of a run, the session behind the run it is being judged for. */
+type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string; unidentified?: string }
+
+/**
+ * A call that comes from a step of a workflow run has no caller of its own. It is judged for each session behind the run as that
+ * session calling it: the explicit refusals of all of them first (the copy taken at launch and what they are refused now), then
+ * the rules and approvals once per session still there, and once for the sessions that are gone (an unidentified caller). The
+ * call itself goes out as it always did, with no session identity: only the judging is done for them.
+ */
+function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>, registry: Pick<SessionsRegistry, "get">): ProxyCallGuard {
+  return async call => {
+    const launchers = call.context?.callerSessionId === undefined ? currentRunLaunchers() : undefined
+    if (launchers === undefined || launchers.length === 0) return inner(call)
+    const tool = `${call.alias}/${call.toolName}`
+    for (const l of launchers) {
+      const own = registry.get(l.sessionId)?.toolDenyGrants
+      const refusal = toolDenyRefusal([...snapshotGrantsOf(l), ...(own ?? [])], tool, l.sessionId)
+      if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
+    }
+    const live = launchers.filter(l => registry.get(l.sessionId) !== undefined)
+    for (const l of live) {
+      const answer = await inner({ ...call, forLauncher: l.sessionId })
+      if (!answer.allow) return answer
+    }
+    // Sessions that are gone are judged once, as an unidentified caller, which is also how the call is made; when none is gone and
+    // every session was asked, the call is not asked again in the name of nobody.
+    return live.length === launchers.length ? { allow: true } : inner({ ...call, unidentified: launchers.find(l => registry.get(l.sessionId) === undefined)!.sessionId })
+  }
+}
+
 export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCallGuard {
-  return async ({ alias, toolName, args, context }) => {
-    const callerSessionId = context?.callerSessionId
-    const callerScope = (opts.scopes ?? callerScopes).resolve(callerSessionId, opts.registry)
+  return forRunLaunchers(importedCallGuard(opts), opts.registry)
+}
+
+function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
+  return async ({ alias, toolName, args, context, forLauncher, unidentified }) => {
+    // The scope, and so the headers, are those of the call as it is made: a session it is only judged for adds no identity.
+    const callerScope = (opts.scopes ?? callerScopes).resolve(context?.callerSessionId, opts.registry)
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
+    const callerSessionId = context?.callerSessionId ?? forLauncher
     const caller = callerSessionId ? opts.registry.get(callerSessionId) : undefined
     const refusal = toolDenyRefusal(caller?.toolDenyGrants, `${alias}/${toolName}`, callerSessionId)
     const action = opts.actionGate?.decide({
@@ -193,7 +230,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
     // rules, and a line on the imported target wins over them, exactly as it
     // does for an app tool.
     const settings = opts.toolModes ?? (await configuredToolModes())
-    const resolved = resolveMode(settings, target, callerSessionId ?? "owner")
+    const resolved = resolveMode(settings, target, callerSessionId ?? (unidentified !== undefined ? "unidentified" : "owner"))
     // The hooks rules only speak when the table has not already answered `auto`, `bypass` or `approve`.
     const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
     const hooks = [toolName, `imported:${alias}/${toolName}`]
@@ -209,7 +246,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       site: "imported", target, payload: { alias, toolName, args },
       // The host built this site: an imported call is a tool, whatever the server calls it.
       category: "tool", categoryVerified: true,
-      ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+      ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : unidentified !== undefined ? { unidentified } : {}),
       ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
     })
     if (gated?.kind === "refuse") return { allow: false, reason: gated.refusal.message }
@@ -241,7 +278,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
     const proceed = { allow: true as const, ...(headers ? { headers } : {}) }
     // Who the approval request is for: the calling session, or the operator
     // for a host call.
-    const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
+    const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : unidentified !== undefined ? { sessionId: unidentified } : { operator: true }
     const noEngine = (why: string): { allow: false; reason: string } => ({
       allow: false,
       reason: `${toolName} on ${alias} ${why} but this daemon has no approvals engine; nothing was sent.`,
