@@ -62,13 +62,14 @@ export function surfaceNote(input: { tool: string; /** The names the tool is rea
 
 /**
  * A daemon tool step outside the recorded lists (allowTools, denyTools, profile) of a session that started the run is refused, as
- * the same session calling the tool through `createGuardedToolCall` would be. With no known starting session, nothing is refused.
+ * the same session calling the tool through `createGuardedToolCall` would be. A session that is gone is refused too; with no starting session at all, nothing is refused.
  */
 export function listsRefusal(input: { tool: string; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
   for (const l of input.launchers ?? []) {
-    const r = input.sessions.get(l.sessionId)?.toolRestrictions
-    if (r === undefined) continue
-    if (!toolListsAdmit(input.tool, effectiveToolLists({}, r))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
+    const row = input.sessions.get(l.sessionId)
+    // A session that is gone has no recorded lists to apply: refused, as a cron created by it is.
+    if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
+    if (!toolListsAdmit(input.tool, effectiveToolLists({}, row.toolRestrictions))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined
 }

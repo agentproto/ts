@@ -45,7 +45,7 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
-import { assertCreatorMayCall, principalOfCreator, type GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"

@@ -9,7 +9,7 @@ import { routineJobGuards } from "./routine-job-app.js"
 import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
-import { launcherRefusal, listsRefusal } from "../tools/launcher-gate.js"
+import { launcherRefusal, listsRefusal, surfaceNote } from "../tools/launcher-gate.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
@@ -24,8 +24,6 @@ import {
   resolveWorkflowToolHostEnv,
 } from "../apps/tools.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import { authorizeAppTool } from "../apps/tool-approval.js"
-import { declaredContractOf } from "../tools/guarded-call/declared-contract.js"
 import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
@@ -233,10 +231,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath), {
-        of: id => declaredContractOf(id, appRegistry.listApps()),
-        authorize: (tool, appId, args, signal) => authorizeAppTool(tool, appId, args, { approvals: getApprovalsEngine(), policy: defaultToolApprovalPolicy, signal, timeoutMs: deps.appToolApprovalTimeoutMs }),
-      })
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); const listed = listsRefusal({ tool, launchers, sessions: deps.sessions }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,

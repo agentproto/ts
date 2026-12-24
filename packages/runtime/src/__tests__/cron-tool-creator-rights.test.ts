@@ -1,17 +1,15 @@
 /**
- * A cron `kind:"tool"` action runs with its creator's rights, and a workflow `tool` step runs with the contract the tool declares.
+ * A cron `kind:"tool"` action runs with its creator's rights, and a workflow `tool` step is held to the tool lists of the session that started it.
  */
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { exposedToolName } from "@agentproto/app"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import { createCronScheduler } from "../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createGuardedToolCall } from "../tools/guarded-call/guarded-call.js"
-import { declaredContractOf } from "../tools/guarded-call/declared-contract.js"
 import { listsRefusal } from "../tools/launcher-gate.js"
 import { createDaemonToolRegistry } from "../tools/workflow-tool-registry.js"
 
@@ -128,54 +126,6 @@ describe("no caller reads the MCP SDK's _registeredTools but the guarded call's 
   })
 })
 
-describe("a workflow tool step runs under the contract the tool declares", () => {
-  const entry = { id: "do-thing", access: "approve", description: "does a thing" } as const
-  const apps = [{ appId: "acme", exposes: { prefix: "acme", tools: [entry] } }]
-  const appToolName = exposedToolName("acme", entry as never)
-  const handle = (tool: string) => ({ id: "wf", steps: [{ id: "s", kind: "tool", tool }] }) as unknown as WorkflowHandle
-  const result = { content: [{ type: "text", text: "{}" }] }
-
-  it("reads a native line and an app's exposes.tools line", () => {
-    expect(declaredContractOf("cron_get", apps)?.fields).toMatchObject({ approval: "auto", riskLevel: 0, mutates: [] })
-    expect(declaredContractOf(appToolName, apps)).toMatchObject({ access: "approve", appId: "acme", fields: { approval: "always" } })
-    expect(declaredContractOf("not_declared_anywhere", apps)).toBeUndefined()
-  })
-
-  it("an app tool declared approve opens an approval and does not run before it", async () => {
-    const dispatch = vi.fn(async () => result)
-    let release!: () => void
-    const authorize = vi.fn(() => new Promise<void>(r => { release = r }))
-    const reg = createDaemonToolRegistry(handle(appToolName), dispatch, undefined, undefined, undefined, undefined, { of: id => declaredContractOf(id, apps), authorize })
-    expect((reg.tools as Record<string, unknown>)[appToolName]).toMatchObject({ approval: "always" })
-    const run = reg.candidates[0]!.execute[appToolName]!({ input: { a: 1 }, signal: new AbortController().signal } as never)
-    await new Promise(r => setTimeout(r, 5))
-    expect(authorize).toHaveBeenCalledOnce()
-    expect(dispatch).not.toHaveBeenCalled()
-    release()
-    await run
-    expect(dispatch).toHaveBeenCalledWith(appToolName, { a: 1 })
-  })
-
-  it("a read-only native tool runs without an approval", async () => {
-    const dispatch = vi.fn(async () => result)
-    const authorize = vi.fn(async () => undefined)
-    const reg = createDaemonToolRegistry(handle("cron_get"), dispatch, undefined, undefined, undefined, undefined, { of: id => declaredContractOf(id, apps), authorize })
-    await reg.candidates[0]!.execute["cron_get"]!({ input: {}, signal: new AbortController().signal } as never)
-    expect(authorize).not.toHaveBeenCalled()
-    expect(dispatch).toHaveBeenCalledOnce()
-  })
-
-  it("a tool with no declaration keeps the blanket contract and runs without an approval", async () => {
-    const dispatch = vi.fn(async () => result)
-    const authorize = vi.fn(async () => undefined)
-    const reg = createDaemonToolRegistry(handle("undeclared_tool"), dispatch, undefined, undefined, undefined, undefined, { of: id => declaredContractOf(id, apps), authorize })
-    expect((reg.tools as Record<string, unknown>)["undeclared_tool"]).toMatchObject({ mutates: [], approval: "auto", riskLevel: 0 })
-    await reg.candidates[0]!.execute["undeclared_tool"]!({ input: {}, signal: new AbortController().signal } as never)
-    expect(authorize).not.toHaveBeenCalled()
-    expect(dispatch).toHaveBeenCalledOnce()
-  })
-})
-
 describe("a workflow started by a session the lists refuse", () => {
   const handle = { id: "wf", steps: [{ id: "s", kind: "tool", tool: "agent_start" }] } as unknown as WorkflowHandle
   const sessions = { get: (id: string) => (id === "sess_exec" ? ({ id, toolRestrictions: { denyTools: ["agent_start"] } } as never) : undefined) }
@@ -189,6 +139,12 @@ describe("a workflow started by a session the lists refuse", () => {
   it("cannot run an agent_start tool step", async () => {
     const { dispatch, step } = run([{ sessionId: "sess_exec", proved: true }])
     await expect(step()).rejects.toThrow(/refused to the session that started this run.*tool lists/)
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it("is refused when the starting session is gone", async () => {
+    const { dispatch, step } = run([{ sessionId: "sess_gone", proved: true }])
+    await expect(step()).rejects.toThrow(/no longer exists/)
     expect(dispatch).not.toHaveBeenCalled()
   })
 

@@ -341,7 +341,7 @@ import {
 import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
-import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
+import { createActionGate, createFileActionJournal, installActionGate, installedActionGate } from "./permissions/action-gate.js"
 export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
 export * from "./permissions/index.js"
 import { createImportedCallGuard, installDaemonCallGate } from "./permissions/imported-call-gate.js"
@@ -3736,7 +3736,7 @@ export async function createGateway(
   }
   const dispatchToolHint = (name: string): Promise<boolean | undefined> => inProcessBox.tools?.hint(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
   // The call a session's cron job or a principal-bound caller makes: restrictions recorded on the session, then the call gate.
-  const guardedToolCall = createGuardedToolCall({ tools: { call: dispatchTool, hint: dispatchToolHint }, sessions, actionGate: () => daemonActionGate })
+  const guardedToolCall = createGuardedToolCall({ tools: { call: dispatchTool, hint: dispatchToolHint }, sessions, actionGate: () => installedActionGate() })
 
   // AIP-41 event routines: the registrar resolves them, the wiring converts
   // each one to a reaction binding and swaps the runner's live set on every
