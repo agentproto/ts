@@ -4813,7 +4813,7 @@ export async function createGateway(
     surface?: string,
     credentialSessionId?: string,
     profileOverride?: readonly string[],
-    requestBaseUrl?: string, appCallToken?: string,
+    requestBaseUrl?: string, appCallToken?: string, bareClaim?: boolean,
   ) => {
     // Public base of THIS request (tunnel, rendezvous, link-guard), falling
     // back to the boot-time value for callers with no request (internal tool
@@ -5594,8 +5594,8 @@ export async function createGateway(
         ? {
             caller: {
               sessionId: callerSessionId,
-              optIn: callerContext?.exposedToolOptIn,
-              grants: exposedToolGrantsFor(appRegistry, callerContext?.meta),
+              optIn: bareClaim ? undefined : callerContext?.exposedToolOptIn,
+              grants: bareClaim ? undefined : exposedToolGrantsFor(appRegistry, callerContext?.meta),
             },
           }
         : {}),

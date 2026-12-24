@@ -1452,39 +1452,6 @@ export async function startHttpServer(
     return resolveCallerSessionId(req)
   }
 
-  /** Mirrors `parseCallerSessionIdQuery` for the `origin` query param
-   *  (#session-visibility) — the connecting client's source label
-   *  (cowork/vscode/codex/cron). A non-session bridge client that omits a
-   *  `?callerSessionId=` still names itself here, so a spawn it makes is
-   *  stamped with an origin instead of landing as a bare root. See
-   *  `mcpServerFactory`'s doc for the wire contract. */
-  function parseOriginQuery(url: string): string | undefined {
-    const qIdx = url.indexOf("?")
-    if (qIdx === -1) return undefined
-    const raw = new URLSearchParams(url.slice(qIdx + 1)).get("origin")
-    return raw && raw.length > 0 ? raw : undefined
-  }
-
-  /** Mirrors `parseCallerSessionIdQuery` for the `surface` query param —
-   *  see `RuntimeHttpServerOptions.mcpServerFactory`'s doc on `surface`. */
-  function parseSurfaceQuery(url: string): string | undefined {
-    const qIdx = url.indexOf("?")
-    if (qIdx === -1) return undefined
-    const raw = new URLSearchParams(url.slice(qIdx + 1)).get("surface")
-    return raw && raw.length > 0 ? raw : undefined
-  }
-
-  /** `?host=<label>` on an `/mcp` URL: the connecting client's product
-   *  (`claude-desktop`, `claude-cli`). Present only on connections the
-   *  daemon did not spawn — it is what lets an unknown `callerSessionId`
-   *  register as an `external` session instead of failing `no_caller_identity`. */
-  function parseHostQuery(url: string): string | undefined {
-    const qIdx = url.indexOf("?")
-    if (qIdx === -1) return undefined
-    const raw = new URLSearchParams(url.slice(qIdx + 1)).get("host")
-    return raw && /^[A-Za-z0-9._-]{1,64}$/.test(raw) ? raw : undefined
-  }
-
   /** The `?callerSessionId=` / `?host=` pair is an identity CLAIM, not proof:
    *  any local process can assert any id. It is honoured only where that
    *  claim is already as trustworthy as the rest of the MCP surface — a true
@@ -1502,6 +1469,20 @@ export async function startHttpServer(
 
   // console.error on purpose: stderr is the daemon.log file (see above).
   const attestationLog = createAttestationLogGate(line => console.error(line))
+
+  /** `GET /tools`, `POST /tools/<name>`: the `/mcp` tools over REST (tools/rest-call/route.ts). The origin rule is `/mcp`'s. */
+  async function handleTools(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (!authorizeMcp(req, res)) return
+    const raw = req.headers[SESSION_TOKEN_HEADER]
+    await serveTools(req, res, path, {
+      claim: resolveCallerSessionId(req),
+      tokenPresented: Boolean((Array.isArray(raw) ? raw[0] : raw)?.trim()),
+      credentialSession: credentialSessionOf(req),
+      claimClass: claimOnlyClassOf,
+      foreignCredential: extractDeviceToken(req) ? "device" : requestEmbedToken(req) ? "widget" : presentsAppLinkSession(req, opts.appLinkKeyPath) ? "link" : undefined,
+      buildServer: c => opts.mcpServerFactory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, requestHttpBaseUrl(req), appCallTokenOf(req), c.bareClaim),
+    })
+  }
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!authorizeMcp(req, res)) return
@@ -2439,6 +2420,10 @@ export async function startHttpServer(
         }
         if (path === "/mcp" || path.startsWith("/mcp/caller/")) {
           await handleMcp(req, res)
+          return
+        }
+        if (path === TOOLS_PATH || path.startsWith(`${TOOLS_PATH}/`)) {
+          await handleTools(req, res, path)
           return
         }
         if (path === "/conversations" && req.method === "GET") {
@@ -8956,6 +8941,8 @@ import { handleNativeInbound, handleProviderInbound, journaledInbound } from "..
 
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
+import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
+import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"
 
 /**
  * Map a `POST /sessions/:id/kill` body's optional `reason` field (the HTTP

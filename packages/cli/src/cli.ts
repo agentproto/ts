@@ -53,6 +53,7 @@ import { runMcpApp } from "./commands/mcp-app.js"
 import { runInstallMcp } from "./commands/install-mcp.js"
 import { runOnboard } from "./commands/onboard.js"
 import { runCron } from "./commands/cron.js"
+import { runCall, runTools } from "./commands/tools.js"
 import { runPack } from "./commands/pack.js"
 import { runApp } from "./commands/app.js"
 import { runAgent } from "./commands/agent.js"
@@ -186,6 +187,9 @@ Usage:
   agentproto cron      list [--json]
   agentproto cron      remove <id>
   agentproto cron      run    <id>
+  agentproto tools     [--json]            list the tools this caller may call, by MCP name
+  agentproto call      <name> [--<field> <value> ...] [--input @file.json] [--json]
+                                           call a daemon tool (exit 0 ok, 2 invalid input, 1 refused or failed)
   agentproto pack      skill --manifest <path> [--source <dir>] [--version <semver>]
                              [--bump patch|minor|major] [--dry-run] [--out <dir>]
   agentproto pack      build [dir]             build a skill-pack package: flat skills/ +
@@ -337,6 +341,8 @@ const VERBS = new Set([
   "install-mcp",
   "onboard",
   "cron",
+  "tools",
+  "call",
   "pack",
   "worktree",
   "branch",
@@ -482,6 +488,10 @@ async function main(argv: readonly string[]): Promise<number> {
       return runOnboard(rest)
     case "cron":
       return runCron(rest)
+    case "tools":
+      return runTools(rest)
+    case "call":
+      return runCall(rest)
     case "pack":
       return runPack(rest)
     case "app":
