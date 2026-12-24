@@ -112,7 +112,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall): PolicyCall => {
-    const { site: _s, sessionId: _i, payload: _p, hookDeny: _h, hardenOnly: _o, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
     return rest
   }
 
@@ -163,7 +163,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     }
     const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}) }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
-    const demandeur: Demandeur = demandeurOfRequester(call.sessionId === undefined ? { operator: true } : { sessionId: call.sessionId }, deps.attestedOperatorOf)
+    const demandeur: Demandeur = demandeurOfRequester(call.sessionId !== undefined ? { sessionId: call.sessionId } : call.unidentified !== undefined ? { sessionId: call.unidentified } : { operator: true }, deps.attestedOperatorOf)
     const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> =>
       deps.findApprovalForCall({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)), subjects })
 
@@ -189,7 +189,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
         if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id, exception: true }
       }
       // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
-      const recognisable = demandeur.sessionId !== undefined
+      const recognisable = call.sessionId !== undefined && demandeur.sessionId !== undefined
       const exception = recognisable ? denial.exception : "none"
       const refusalId = !denial.final && exception !== "none" && call.peek !== true
         ? remember({ sessionId: call.sessionId, target: call.target, payload: call.payload, subjects, rule: denial.rule, ruleIds: denial.ruleIds, exception, operationId })

@@ -21,6 +21,7 @@ import { installHarnessRequests } from "../harness-requests/installed.js"
 import { watchResolutions } from "../harness-requests/wire.js"
 import { journalHasRuleChange } from "./journal.js"
 import { installNativeLines, type NativeLinesReader } from "../native-lines/installed.js"
+import { createRefusalReminder, installRefusalReminder, watchForReminders, type ReminderRegistry } from "../refusal-reminder/index.js"
 
 export interface DaemonCallGateOptions {
   registry: { get(id: string): (IdentityRowWithParent & { mcpServers?: readonly MountEntry[] }) | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
@@ -36,6 +37,8 @@ export interface DaemonCallGateOptions {
   events?: Pick<SessionEventBus, "on">
   /** The daemon's own `/mcp` URL: with it, a harness tool served through a mount of the daemon is recognised (`daemon-served.ts`). */
   daemonMcpUrl?: string
+  /** The sessions registry, to give an agent the reason of a refusal that ended its turn (`refusal-reminder/`). Without it, nothing is reminded. */
+  reminders?: ReminderRegistry
 }
 
 /** The file read strictly: absent is no configuration, an unreadable or malformed one is not "no rules". */
@@ -126,6 +129,9 @@ export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   void requests?.sweepLeftovers().catch(err => (opts.log ?? console.warn)(`[harness-request] leftovers could not be closed: ${err instanceof Error ? err.message : String(err)}`))
   opts.events?.on("session:permission-resolved", ev => forgetRuledPermission(ev.permissionId))
   if (opts.events && requests) watchResolutions(opts.events, requests)
+  const reminder = opts.reminders !== undefined && opts.events !== undefined ? createRefusalReminder({ registry: opts.reminders, log: opts.log ?? (line => console.warn(line)) }) : undefined
+  installRefusalReminder(reminder)
+  if (reminder !== undefined && opts.events !== undefined) watchForReminders(opts.events, reminder)
   return gate
 }
 

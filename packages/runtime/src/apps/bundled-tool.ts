@@ -1,4 +1,5 @@
 import { loadAppBundledTools } from "@agentproto/app"
+import type { Grant } from "@agentproto/policy"
 import { runTool } from "@agentproto/driver"
 import { ToolError, validateInput } from "@agentproto/tool"
 import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
@@ -10,6 +11,7 @@ import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
 import type { InstalledApp } from "./registry.js"
 import { driverRequestedSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { reachableNames } from "./reachable-names.js"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 
 /**
@@ -27,7 +29,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
+  approvalContext?: { callerDenyGrants?: readonly Grant[]; appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -43,7 +45,8 @@ export async function runBundledAppTool(
   const declaresToken = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV)
   const linkSession = declaresToken && callerSessionId !== undefined && sessionProvedForLaunch(callerSessionId) ? callerSessionId : undefined
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
-    approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
+    reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
+    approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, ...(approvalContext?.callerDenyGrants ? { callerDenyGrants: approvalContext.callerDenyGrants } : {}),
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
     onApproved: (id, exception) => { approvalId = id; lifted = exception },
     onGateCall: c => { gateCall = c },

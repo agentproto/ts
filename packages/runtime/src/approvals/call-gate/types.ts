@@ -15,6 +15,8 @@ export interface GateCall extends PolicyCall {
   site: GateSite
   /** The session making the call. Absent: nobody the daemon can name, so an unknown agent, never the owner. */
   sessionId?: string
+  /** The id of a session behind this call that is gone: the agent stays unidentified for the rules, but approvals are looked for, held and used in that session's name, never the operator's, and no exception is offered. */
+  unidentified?: string
   /** The exact content a request about this call pins. It is hashed like any payload, so an approval binds this call. */
   payload: unknown
   /** The path that exists today already refuses the call (a `deny` of hooks.json). An exception can lift it. */
@@ -61,6 +63,6 @@ export type GateDecision = { operationId: string; reports: RuleReport[]; /** Whi
   /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
   | { kind: "approved"; id: string; /** The approval is an exception that lifted a `deny`, not an ordinary yes. */ exception?: true }
   /** Open this request, wait for it. */
-  | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true}
+  | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true }
   | { kind: "refuse"; refusal: GateRefusal }
 )

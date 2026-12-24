@@ -300,7 +300,7 @@ export async function applyPersist(
     return `secret:${persist.secret_slug}`
   }
   if ("cmd" in persist && persist.cmd) {
-    const cmd = persist.cmd.replace(/\$\{value\}/g, shellEscape(value))
+    const cmd = persist.cmd.replace(/\$\{value\}/g, () => shellEscape(value))
     const captured = await runShellCapturing(cmd, { timeoutMs: 60_000, interactive: false })
     if (captured.exitCode !== 0) throw new Error(`persist cmd exited ${captured.exitCode}`)
     return "cmd"

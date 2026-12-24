@@ -4351,7 +4351,7 @@ export async function createGateway(
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
@@ -5395,7 +5395,7 @@ export async function createGateway(
       },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
-      ...(callerSessionId ? { callerSessionId } : {}), denyTools,
+      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}),
       daemonWorkspace: workspace,
       appReadGrants,
       daemonMcpUrl,
@@ -5781,7 +5781,7 @@ export async function createGateway(
     internalToolServerPromise = undefined
   }
   dispatchToolBox.fn = async (name, inputs) => {
-    if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
+    if (!internalToolServerPromise) internalToolServerPromise = import("./orchestration/run-launchers-context.js").then(m => m.outsideRunLaunchers(() => mcpServerFactory())) // built out of any run's context: it lives longer than the first step that asks
     const internalServer = await internalToolServerPromise
     // `_registeredTools` is undeclared on `McpServer`'s public type — same
     // reach-in `tools/__tests__/tool-subset.test.ts` already uses to read tool

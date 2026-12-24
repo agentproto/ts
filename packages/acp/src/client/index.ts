@@ -223,6 +223,12 @@ export interface AcpClientOptions {
    * `toolName` (the title) alone.
    */
   permissionToolName?: (params: unknown) => string | undefined
+  /**
+   * The name the request itself declares for the tool, when the harness does that (OpenCode's `toolCall.name`). It rides on the
+   * `agent-prompt` event as `declaredToolName`, apart from `resolvedToolName`: a declared name is not proved, so a reader that
+   * takes `resolvedToolName` as an identity never sees it.
+   */
+  permissionDeclaredName?: (params: unknown) => string | undefined
   /** Protocol version to negotiate. Defaults to the SDK's current. */
   protocolVersion?: number
   /**
@@ -756,6 +762,7 @@ export async function createAcpClient(
       permissionHold: options.permissionHold ?? false,
       ...(options.rulesLook ? { rulesLook: options.rulesLook } : {}),
       ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
+      ...(options.permissionDeclaredName ? { permissionDeclaredName: options.permissionDeclaredName } : {}),
       pendingPermissions,
       nextRequestId: () => `perm_${++permissionSeq}`,
     }),
@@ -1621,6 +1628,7 @@ interface PermissionHoldContext {
   permissionHold: boolean
   rulesLook?: (params: unknown) => Promise<boolean>
   permissionToolName?: (params: unknown) => string | undefined
+  permissionDeclaredName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
   nextRequestId: () => string
 }
@@ -1689,6 +1697,13 @@ function holdPermissionRequest(
     resolvedToolName = undefined
   }
 
+  let declaredToolName: string | undefined
+  try {
+    declaredToolName = ctx.permissionDeclaredName?.(rawParams)
+  } catch {
+    declaredToolName = undefined
+  }
+
   const state = sessions.get(sessionId)
   if (state) {
     // `deliver`, not `enqueue`: an autonomous cycle (no prompt in flight)
@@ -1702,6 +1717,7 @@ function holdPermissionRequest(
       text,
       ...(toolName ? { toolName } : {}),
       ...(resolvedToolName ? { resolvedToolName } : {}),
+      ...(declaredToolName ? { declaredToolName } : {}),
       ...(rawInput !== undefined ? { rawInput } : {}),
       ...(meta !== undefined ? { _meta: meta } : {}),
     })

@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { dispatchDaemonToolFor, exposedImportRefusalFor } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -68,7 +68,7 @@ import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
-import type { AppReadGrantResolver } from "./read-grants.js"
+import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "../git/identity.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
@@ -426,70 +426,7 @@ export async function resolveAgentRefsForWorkflow(
   return refs
 }
 
-/**
- * Load the AIP-14/AIP-30 tool/driver bundles (BRIEF-D) that a `kind:"tool"`
- * step's driver scripts resolve against.
- *
- * F40 (AIP-58 dogfood): `workflowMdPath`, when given (a `workflow_run_file`
- * run), takes priority — the app root is resolved by walking UP from the
- * WORKFLOW.md's own directory ({@link findAppRootFromFile}), never from the
- * `app_install` registry. Without this, a WORKFLOW.md loaded from a git
- * worktree copy of an app still ran the INSTALLED copy's tool/driver
- * scripts (looked up by workflow id, which both copies declare identically)
- * — editing the worktree's DRIVER.md had no effect on the run it was
- * supposedly testing. No ancestor `.agentproto/APP.md` found ⇒ undefined
- * (a plain WORKFLOW.md with no owning app bundle), deliberately NOT falling
- * back to an id-based registry lookup — that fallback is exactly the bug.
- *
- * `workflowMdPath` omitted (a `workflow_start` run, addressed by workflow
- * id/app id, no file of its own) ⇒ the pre-F40 behaviour: the owning
- * installed app, found by `workflowId` in the registry.
- *
- * Either way this re-reads `<dir>/.agentproto/tools|drivers/*` off disk on
- * every call — the compiled `ToolHandle`/`DriverHandle` objects (with live
- * `execute` closures) aren't persisted on the `InstalledApp` record. Returns
- * undefined when the resolved dir bundles no tools/drivers either, so
- * `mergeAppAndDaemonToolRegistry` (workflow-tool-registry.ts) can treat
- * "nothing to merge" uniformly.
- */
-export async function resolveAppToolsForWorkflow(
-  appRegistry: AppRegistry,
-  workflowId: string,
-  workflowMdPath?: string,
-  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller" | "approvalTimeoutMs" | "appSecrets"> = {},
-): Promise<AppToolRegistry | undefined> {
-  const dir =
-    workflowMdPath !== undefined
-      ? findAppRootFromFile(dirname(resolve(workflowMdPath)))
-      : appRegistry.listApps().find(a => a.workflows.some(w => w.id === workflowId))?.dir
-  if (dir === undefined) return undefined
-  const { tools, drivers } = await loadAppBundledTools(dir)
-  if (tools.length === 0 && drivers.length === 0) return undefined
-  const toolsById: Record<string, ToolHandle> = {}
-  for (const tool of tools) toolsById[tool.id] = tool
-  const installed = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))
-  const appId = installed?.appId ?? `workflow:${workflowId}`
-  const gatedDrivers = drivers.map(driver => ({
-    ...driver,
-    execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
-      const tool = toolsById[normalizeToolId(id)]
-      if (!tool) return [id, execute]
-      return [id, async (args: Parameters<typeof execute>[0]) => {
-        await authorizeAppTool(tool, appId, (args.input ?? {}) as Record<string, unknown>, {
-          approvals: approvalDeps.approvals,
-          policy: approvalDeps.toolApprovalPolicy,
-          callerSessionId: approvalDeps.caller?.sessionId,
-          signal: args.signal,
-          timeoutMs: approvalDeps.approvalTimeoutMs,
-        })
-        if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        const granted = installed && await resolveToolBindings(installed, tool.id)
-        return executeWithSecrets(execute, withToolBindings(args, granted), { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
-      }]
-    })),
-  }))
-  return { tools: toolsById, candidates: gatedDrivers }
-}
+export { resolveAppToolsForWorkflow } from "./workflow-tools.js"
 
 /**
  * The owning app's resolved data dir as `runTool`'s `hostEnv` for a
@@ -875,7 +812,7 @@ async function dispatchAllowlistedAppTool(
   installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   const denied = gatewayToolRefusal(input.tool, { denyTools: deps.toolLists?.denyTools })
-  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`)
+  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`) ?? exposedImportRefusalFor(deps.caller, installed, input.tool)
   if (refused) return errorResult(refused)
 
   let args: Record<string, unknown>
@@ -989,12 +926,12 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
-    const result = await deps.dispatchTool(input.tool, dispatchArgs)
+    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap
@@ -1173,7 +1110,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -1615,7 +1552,7 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
-  denyTools?: ReadonlySet<string> // the mount's denied names, the session's record included
+  denyTools?: ReadonlySet<string>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4181,7 +4118,7 @@ export function registerAppTools(
         approvalTimeoutMs: opts.approvalTimeoutMs,
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
-        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(opts.callerDenyGrants ? { denyGrants: opts.callerDenyGrants } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
       }),

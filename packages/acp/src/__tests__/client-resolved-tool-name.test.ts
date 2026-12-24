@@ -95,4 +95,19 @@ describe("a held permission request carries the tool's own name next to its titl
     expect(evt.toolName).toBe("Write new.txt")
     expect("resolvedToolName" in evt).toBe(false)
   })
+
+  it("a name the request itself declares rides apart as declaredToolName, never as resolvedToolName", async () => {
+    const evt = await firstPrompt({ permissionDeclaredName: () => "shell" })
+    expect(evt.toolName).toBe("Write new.txt")
+    expect(evt.declaredToolName).toBe("shell")
+    expect("resolvedToolName" in evt).toBe(false)
+  })
+
+  it("no declared name, or a resolver that throws: no declaredToolName key, and the request is still held", async () => {
+    for (const permissionDeclaredName of [undefined, () => undefined, () => { throw new Error("boom") }]) {
+      const evt = await firstPrompt(permissionDeclaredName ? { permissionDeclaredName } : {})
+      expect("declaredToolName" in evt).toBe(false)
+      expect(evt.toolName).toBe("Write new.txt")
+    }
+  })
 })

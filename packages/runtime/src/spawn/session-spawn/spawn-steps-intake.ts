@@ -1,4 +1,6 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
+import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
+import { inheritedDenyGrants, mergeDenyGrants } from "../../sessions/launcher-grants.js"
 import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
@@ -1384,7 +1386,9 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   ctx.callerAgentManifestPath = callerAgentManifestPath
   ctx.callerAgentRoleHash = callerAgentRoleHash
   ctx.callerAgentToolsHash = callerAgentToolsHash
-  ctx.callerToolDenyGrants = callerToolDenyGrants
+  // Called from a step of a workflow run: the child also carries the explicit refusals of the sessions behind the run.
+  const inherited = inheritedDenyGrants(currentRunLaunchers())
+  ctx.callerToolDenyGrants = inherited.length > 0 ? mergeDenyGrants(callerToolDenyGrants, inherited) : callerToolDenyGrants
   ctx.callerExposedToolOptIn = callerExposedToolOptIn
   ctx.worktreeAutoProvisioned = worktreeAutoProvisioned
 }
