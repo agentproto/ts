@@ -572,7 +572,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // `antigravity` surface and EAGER (unless the caller explicitly opted into
   // deferred loading) so the essentials are always declared and reachable.
   const toolProfile =
-    ctx.input.allowTools && ctx.input.allowTools.length > 0
+    ctx.input.allowTools !== undefined
       ? undefined
       : antigravitySurfaceProfile(ctx.input.adapter, ctx.input.sandbox)
   const effectiveDeferredToolsOverride =
@@ -753,13 +753,13 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // `allowTools` (an AIP-42 agent's declared tools) mounts the gateway for
   // ANY adapter, scoped to exactly that list — the declaration is the
   // capability ask, same as a workflow agent step (`agentStepMcpServers`).
-  const allowTools = ctx.input.allowTools?.length ? ctx.input.allowTools : undefined
+  const allowTools = ctx.input.allowTools
   const allowToolsNotApplied = ctx.mcpServers || cloudResolved || ctx.input.sandbox !== undefined || !daemonMcpUrl
   // A continuation replays the list its carried mount already holds, and the record keeps it: nothing to warn about.
   const allowToolsCarried = allowTools !== undefined && ctx.input.carriedAllowTools?.join(",") === allowTools.join(",")
   if (allowTools && allowToolsNotApplied && !allowToolsCarried) {
     spawnWarnings.push(
-      `agent_start: tools allowlist (${allowTools.join(", ")}) not applied — ` +
+      `agent_start: tools allowlist (${allowTools.join(", ") || "none"}) not applied — ` +
         (cloudResolved
           ? "a managed cloud agent takes no MCP mounts (AIP-66 section 4)."
           : ctx.mcpServers
@@ -780,7 +780,8 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
     !ctx.mcpServers &&
     !cloudResolved &&
     daemonMcpUrl &&
-    (allowTools ? ctx.input.sandbox === undefined : shouldInjectDaemonSelfMount(ctx.input.adapter, ctx.input.sandbox))
+    // An empty allowlist mounts no gateway at all: the session starts with no daemon tool.
+    (allowTools ? allowTools.length > 0 && ctx.input.sandbox === undefined : shouldInjectDaemonSelfMount(ctx.input.adapter, ctx.input.sandbox))
   ) {
     ctx.mcpServers = [
       buildDaemonSelfMountEntry(daemonMcpUrl, {

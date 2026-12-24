@@ -34,6 +34,8 @@
  * cannot diverge again.
  */
 
+import { readFile } from "node:fs/promises"
+import matter from "gray-matter"
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
 import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
 
@@ -69,6 +71,18 @@ export interface AgentProjectionInput {
   body: string
   /** The agent's model AFTER role resolution (`resolveAgentModelRef`). */
   model?: string
+  /** Whether the manifest file itself has a `tools` list: a loaded handle reads an absent one as `[]`, which is not
+   *  the same as declaring none. Unset: a non-empty handle list counts as declared, an empty one does not. */
+  toolsDeclared?: boolean
+}
+
+/** `loaded` with `toolsDeclared` read from the manifest's own frontmatter; unreadable reads as not declared (unchanged behaviour). */
+export async function withToolsDeclared<T extends { path: string }>(loaded: T): Promise<T & { toolsDeclared: boolean }> {
+  try {
+    return { ...loaded, toolsDeclared: Array.isArray((matter(await readFile(loaded.path, "utf8")).data as { tools?: unknown }).tools) }
+  } catch {
+    return { ...loaded, toolsDeclared: false }
+  }
 }
 
 export interface AgentSpawnProjection {
@@ -87,7 +101,8 @@ export interface AgentSpawnProjection {
   skills?: string[]
   /** Gateway allowlist (`?allowTools=`): the daemon built-ins (`agentproto`
    *  server) the agent is offered, denied names already removed. Absent when
-   *  the manifest names none, or admits every built-in. */
+   *  the manifest declares no `tools` or admits every built-in; EMPTY when it
+   *  declares a list that admits none (the session gets no daemon tool). */
   tools?: string[]
   /** Per-server tool filters from the manifest's tool items, keyed by server
    *  name (`agentproto` = the daemon's own built-ins). `allowTools` absent =
@@ -136,6 +151,8 @@ function isMcpToolItem(r: unknown): r is McpToolItem {
 function projectToolServers(refs: readonly unknown[] | undefined): {
   servers: Record<string, ServerToolFilter>
   unprojected: number
+  /** The daemon tool names the manifest lists, whether or not a deny later removed them. */
+  cited: string[]
 } {
   const acc = new Map<string, { all: boolean; admitting: boolean; allow: Set<string>; deny: Set<string> }>()
   const slot = (server: string) => {
@@ -144,9 +161,11 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
     return s
   }
   let unprojected = 0
+  const cited = new Set<string>()
   for (const r of refs ?? []) {
     if (typeof r === "string") {
       if (r.trim().length > 0) {
+        cited.add(r.trim())
         const s = slot(BUILTIN_SERVER)
         s.admitting = true
         s.allow.add(r.trim())
@@ -166,7 +185,7 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
       if (!neutral) {
         s.admitting = true
         if (r.allow === undefined) s.all = true
-        else for (const n of realAllow ?? []) s.allow.add(n)
+        else for (const n of realAllow ?? []) { s.allow.add(n); if (r.server === BUILTIN_SERVER) cited.add(n) }
       }
       for (const n of realDeny) s.deny.add(n)
     } else {
@@ -182,7 +201,7 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
       ...(deny.length > 0 ? { denyTools: deny } : {}),
     }
   }
-  return { servers, unprojected }
+  return { servers, unprojected, cited: [...cited] }
 }
 
 /**
@@ -251,12 +270,20 @@ export function projectAgentToSpawn(
   // Tools always scope the daemon gateway — whatever else the harness does
   // with the manifest, the declared list is the agent's capability ask.
   const tools = projectToolServers(agent.handle.tools)
-  const gatewayAllow = tools.servers[BUILTIN_SERVER]?.allowTools ?? []
+  // A declared list that admits nothing (`tools: []`, or only entries with no gateway name) is an
+  // EMPTY allowlist, never an absent one: the session gets no daemon tool. An absent `tools` is unchanged.
+  const declared = (agent.toolsDeclared ?? (agent.handle.tools?.length ?? 0) > 0) ? agent.handle.tools ?? [] : undefined
+  const namesNothing = declared !== undefined && (declared.length === 0 || (Object.keys(tools.servers).length === 0 && tools.unprojected > 0))
+  const gatewayAllow = namesNothing ? [] : tools.servers[BUILTIN_SERVER]?.allowTools
   const toolsField = {
-    ...(gatewayAllow.length > 0 ? { tools: gatewayAllow } : {}),
+    ...(gatewayAllow !== undefined ? { tools: gatewayAllow } : {}),
     ...(Object.keys(tools.servers).length > 0 ? { servers: tools.servers } : {}),
   }
-  const unappliedFilters = unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true)
+  const noDaemonTool =
+    gatewayAllow?.length === 0
+      ? [`agent "${id}": the manifest admits no daemon tool${tools.cited.length > 0 ? ` (listed: ${tools.cited.join(", ")}, all denied)` : ""}: the session gets none.`]
+      : []
+  const unappliedFilters = [...unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true), ...noDaemonTool]
 
   if (caps.agentManifestOption) {
     return { ...base, options: { [caps.agentManifestOption]: agent.path }, ...toolsField, warnings: unappliedFilters }
@@ -287,12 +314,6 @@ export function projectAgentToSpawn(
     warnings.push(
       `agent "${id}": declared tools scope the daemon gateway only — this harness's own ` +
         "native tools stay available (no native tool allowlist).",
-    )
-  }
-  if (tools.servers[BUILTIN_SERVER]?.allowTools?.length === 0) {
-    warnings.push(
-      `agent "${id}": the manifest admits no daemon tool, but the gateway scope cannot express an ` +
-        "empty allowlist — not applied.",
     )
   }
   if (tools.unprojected > 0) {

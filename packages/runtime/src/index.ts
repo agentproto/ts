@@ -4928,13 +4928,13 @@ export async function createGateway(
     // unconditionally: an excluded name never reaches registration at
     // all, regardless of `alwaysOn`.
     if (denyTools && denyTools.size > 0) {
-      server = withToolExclusion(server, denyTools)
+      server = withToolExclusion(server, denyTools, { prune: true })
     }
     // Per-request ALLOWLIST from `?allowTools=a,b` — a workflow agent step's
     // mount, scoped to its AGENT.md `tools:` (sessions-registry-agent-host.ts
     // `agentStepMcpServers`). Only the named tools register at all.
-    if (allowTools && allowTools.size > 0) {
-      server = withToolSubset(server, allowTools)
+    if (allowTools) {
+      server = withToolSubset(server, allowTools, { prune: true })
     }
     // App state ledger write gate (app-state.ts's access rule): a request
     // identified as coming from a daemon-spawned agent session

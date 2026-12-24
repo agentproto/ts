@@ -46,10 +46,22 @@ export function toolListsAdmit(name: string, lists: ToolLists): boolean {
   return !lists.allowTools || isAllowedBySubset(lists.allowTools, name)
 }
 
+/**
+ * Remove the tools ALREADY registered on `server` that `lists` does not admit. A wrapper below only guards what is
+ * registered after it, so a tool registered earlier (the authoring and doctype tools, `self_inspect`) is dropped here.
+ */
+function pruneRegistered(server: McpServer, lists: ToolLists): void {
+  const registered = (server as unknown as { _registeredTools?: Record<string, { remove?: () => void }> })._registeredTools
+  for (const [name, tool] of Object.entries(registered ?? {})) if (!toolListsAdmit(name, lists)) tool.remove?.()
+}
+
 export function withToolSubset(
   server: McpServer,
   subset: ReadonlySet<string>,
+  /** `prune`: also remove what is already registered and not admitted. */
+  opts?: { prune?: boolean },
 ): McpServer {
+  if (opts?.prune) pruneRegistered(server, { allowTools: subset })
   return new Proxy(server, {
     get(target, prop, receiver) {
       // Both SDK registration entry points must be guarded: `tool()` AND
@@ -88,7 +100,10 @@ export function withToolSubset(
 export function withToolExclusion(
   server: McpServer,
   excluded: ReadonlySet<string>,
+  /** `prune`: also remove what is already registered and excluded. */
+  opts?: { prune?: boolean },
 ): McpServer {
+  if (opts?.prune) pruneRegistered(server, { denyTools: excluded })
   return new Proxy(server, {
     get(target, prop, receiver) {
       // Guard BOTH `tool()` and `registerTool()` — see withToolSubset. The
