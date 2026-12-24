@@ -210,6 +210,16 @@ describe("the other doors", () => {
   it("the page flag alone opens it, and only for the page route (control)", async () => {
     expect(ran_(await call(APP, NOTE, { pageCall: true }), NOTE)).toBe(true)
   })
+  it("a hand-written record naming a daemon tool or an imported id as page-only: the page does not reach it either", async () => {
+    const r = createAppRegistry()
+    r.upsertApp({ ...base(APP), ui: { path: "x", pageTools: ["demo_ping", "imported:fake/send"] } })
+    const dispatched: string[] = []
+    const deps = { pageCall: true, dispatchTool: async (t: string) => { dispatched.push(t); return "daemon" }, callImportedTool: async () => { dispatched.push("imported"); return "imported" } }
+    for (const tool of ["demo_ping", "imported:fake/send"]) {
+      expect(JSON.stringify(await performAppToolCall(r, { appId: APP, tool, args: {} }, deps as never))).toMatch(/not bundled/)
+    }
+    expect(dispatched).toEqual([])
+  })
   it("the exposed-tool door refuses it, and the gateway plan does not register it", async () => {
     const r = registryOf()
     expect(JSON.stringify(await performExposedToolCall(r, { appId: DUAL, id: NOTE }, {}))).toMatch(RESERVED)
