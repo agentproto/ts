@@ -727,7 +727,7 @@ export function createCronScheduler(opts: {
       }
       assertCronActionAllowed(action)
       const fire = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), action.tool, action.inputs ?? {}) ?? dispatchTool(action.tool, action.inputs ?? {})
-      const result = await (opts.runForJob ? opts.runForJob(job, fire) : fire())
+      const result = await (opts.runForJob?.(job, fire) ?? fire())
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
@@ -755,7 +755,7 @@ export function createCronScheduler(opts: {
     // its own location (cwd, workspaceSlug, or a preset that may pin one).
     if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = workspace
     const call = toAgentStartCall(fields, { origin: `cron:${job.id}`, context: `cron job '${job.id}'` })
-    const result = await dispatchTool(call.tool, call.inputs)
+    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await (opts.runForJob?.(job, fireAgent) ?? fireAgent())
     const { ok, summary } = summarizeToolResult(result)
     if (!ok) {
       throw new Error(`cron job '${job.id}': agent_start failed: ${summary}`)

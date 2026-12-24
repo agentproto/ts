@@ -13,6 +13,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
+import { effectiveToolLists } from "./session-restrictions/restrictions.js"
 
 /** Why the step must not run, or undefined when every launcher may call the tool. Waits when a rule asks a person. */
 export async function launcherRefusal(input: {
@@ -55,6 +56,19 @@ export function surfaceNote(input: { tool: string; /** The names the tool is rea
     if (r === undefined) continue
     const lists = { ...(r.allowTools ? { allowTools: new Set(r.allowTools) } : {}), ...(r.denyTools ? { denyTools: new Set(r.denyTools) } : {}) }
     if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is outside the tool lists of the session that started this run (${l.sessionId}); the step runs, because only explicit refusals refuse a step`
+  }
+  return undefined
+}
+
+/**
+ * A daemon tool step outside the recorded lists (allowTools, denyTools, profile) of a session that started the run is refused, as
+ * the same session calling the tool through `createGuardedToolCall` would be. With no known starting session, nothing is refused.
+ */
+export function listsRefusal(input: { tool: string; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
+  for (const l of input.launchers ?? []) {
+    const r = input.sessions.get(l.sessionId)?.toolRestrictions
+    if (r === undefined) continue
+    if (!toolListsAdmit(input.tool, effectiveToolLists({}, r))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined
 }

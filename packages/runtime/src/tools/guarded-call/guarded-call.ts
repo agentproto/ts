@@ -68,10 +68,12 @@ export function createGuardedToolCall(deps: {
   }
 }
 
-/** Refuses, at creation, a tool action whose creating session may not call the tool (the fire checks again). The operator is never refused. */
+/** Refuses, at creation, a tool (or agent) action whose creating session may not call the tool (the fire checks again). The operator is never refused. */
 export async function assertCreatorMayCall(guard: GuardedToolCall | undefined, action: { kind: string; tool?: string; inputs?: Record<string, unknown> }, creator: Parameters<typeof principalOfCreator>[0]): Promise<void> {
-  if (action.kind !== "tool" || !guard) return
+  // A `kind:"agent"` action lowers to `agent_start`, so it is judged as that tool.
+  const tool = action.kind === "tool" ? action.tool : action.kind === "agent" ? "agent_start" : undefined
+  if (!guard || tool === undefined) return
   const principal = principalOfCreator(creator)
-  const why = await guard.refusal(principal, action.tool!, action.inputs)
-  if (why !== undefined && principal.kind === "session") throw new ToolCallRefused(action.tool!, principal.sessionId, why)
+  const why = await guard.refusal(principal, tool, action.inputs)
+  if (why !== undefined && principal.kind === "session") throw new ToolCallRefused(tool, principal.sessionId, why)
 }

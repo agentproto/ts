@@ -12,6 +12,7 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createGuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { declaredContractOf } from "../tools/guarded-call/declared-contract.js"
+import { listsRefusal } from "../tools/launcher-gate.js"
 import { createDaemonToolRegistry } from "../tools/workflow-tool-registry.js"
 
 type Row = { toolRestrictions?: { denyTools?: string[]; allowTools?: string[] }; toolDenyGrants?: never[] }
@@ -50,7 +51,7 @@ describe("cron tool actions run as their creator", () => {
     rows.set("sess_exec", {})
     const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: executor })
     rows.set("sess_exec", { toolRestrictions: { denyTools: ["agent_start"] } })
-    const { result } = await scheduler.run(job.id)
+    const { result } = (await scheduler.run(job.id)) as { result: { ok: boolean; summary: string } }
     expect(result.ok).toBe(false)
     expect(result.summary).toMatch(/tool_refused_for_principal/)
     expect(handler).not.toHaveBeenCalled()
@@ -63,7 +64,7 @@ describe("cron tool actions run as their creator", () => {
     rows.set("sess_exec", {})
     const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: executor })
     rows.delete("sess_exec")
-    const { result } = await scheduler.run(job.id)
+    const { result } = (await scheduler.run(job.id)) as { result: { ok: boolean; summary: string } }
     expect(result.ok).toBe(false)
     expect(result.summary).toMatch(/no longer exists/)
     expect(handler).not.toHaveBeenCalled()
@@ -74,7 +75,7 @@ describe("cron tool actions run as their creator", () => {
     const { workspace, handler, scheduler } = setup()
     dirs.push(workspace)
     const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: { kind: "operator" } })
-    const { result } = await scheduler.run(job.id)
+    const { result } = (await scheduler.run(job.id)) as { result: { ok: boolean; summary: string } }
     expect(result.ok).toBe(true)
     expect(handler).toHaveBeenCalledWith("agent_start", action.inputs)
     scheduler.shutdown()
@@ -85,8 +86,34 @@ describe("cron tool actions run as their creator", () => {
     dirs.push(workspace)
     rows.set("sess_exec", { toolRestrictions: { denyTools: ["agent_prompt"] } })
     const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: executor })
-    expect((await scheduler.run(job.id)).result.ok).toBe(true)
+    expect((await scheduler.run(job.id)).result?.ok).toBe(true)
     expect(handler).toHaveBeenCalledOnce()
+    scheduler.shutdown()
+  })
+})
+
+describe("a kind:\"agent\" cron action is judged as agent_start", () => {
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+  const agentAction = { kind: "agent", adapter: "mock", prompt: "x" } as never
+
+  it("is refused at creation for a creator denied agent_start", async () => {
+    const { workspace, rows, handler, scheduler } = setup()
+    dirs.push(workspace)
+    rows.set("sess_exec", { toolRestrictions: { denyTools: ["agent_start"] } })
+    await expect(scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, createdBy: executor })).rejects.toThrow(/tool_refused_for_principal/)
+    expect(handler).not.toHaveBeenCalled()
+    scheduler.shutdown()
+  })
+
+  it("is refused at fire time when the restriction came after creation", async () => {
+    const { workspace, rows, handler, scheduler } = setup()
+    dirs.push(workspace)
+    rows.set("sess_exec", {})
+    const job = await scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, createdBy: executor })
+    rows.set("sess_exec", { toolRestrictions: { denyTools: ["agent_start"] } })
+    await expect(scheduler.run(job.id).then(r => r.result)).resolves.toMatchObject({ ok: false, summary: expect.stringMatching(/tool_refused_for_principal/) })
+    expect(handler).not.toHaveBeenCalled()
     scheduler.shutdown()
   })
 })
@@ -119,7 +146,7 @@ describe("a workflow tool step runs under the contract the tool declares", () =>
     let release!: () => void
     const authorize = vi.fn(() => new Promise<void>(r => { release = r }))
     const reg = createDaemonToolRegistry(handle(appToolName), dispatch, undefined, undefined, undefined, undefined, { of: id => declaredContractOf(id, apps), authorize })
-    expect(reg.tools[appToolName]).toMatchObject({ approval: "always" })
+    expect((reg.tools as Record<string, unknown>)[appToolName]).toMatchObject({ approval: "always" })
     const run = reg.candidates[0]!.execute[appToolName]!({ input: { a: 1 }, signal: new AbortController().signal } as never)
     await new Promise(r => setTimeout(r, 5))
     expect(authorize).toHaveBeenCalledOnce()
@@ -142,9 +169,32 @@ describe("a workflow tool step runs under the contract the tool declares", () =>
     const dispatch = vi.fn(async () => result)
     const authorize = vi.fn(async () => undefined)
     const reg = createDaemonToolRegistry(handle("undeclared_tool"), dispatch, undefined, undefined, undefined, undefined, { of: id => declaredContractOf(id, apps), authorize })
-    expect(reg.tools["undeclared_tool"]).toMatchObject({ mutates: [], approval: "auto", riskLevel: 0 })
+    expect((reg.tools as Record<string, unknown>)["undeclared_tool"]).toMatchObject({ mutates: [], approval: "auto", riskLevel: 0 })
     await reg.candidates[0]!.execute["undeclared_tool"]!({ input: {}, signal: new AbortController().signal } as never)
     expect(authorize).not.toHaveBeenCalled()
+    expect(dispatch).toHaveBeenCalledOnce()
+  })
+})
+
+describe("a workflow started by a session the lists refuse", () => {
+  const handle = { id: "wf", steps: [{ id: "s", kind: "tool", tool: "agent_start" }] } as unknown as WorkflowHandle
+  const sessions = { get: (id: string) => (id === "sess_exec" ? ({ id, toolRestrictions: { denyTools: ["agent_start"] } } as never) : undefined) }
+  const run = (launchers: { sessionId: string; proved: boolean }[] | undefined) => {
+    const dispatch = vi.fn(async () => ({ content: [{ type: "text", text: "{}" }] }))
+    const refuse = launchers === undefined ? undefined : async (tool: string) => listsRefusal({ tool, launchers, sessions })
+    const reg = createDaemonToolRegistry(handle, dispatch, refuse)
+    return { dispatch, step: () => reg.candidates[0]!.execute["agent_start"]!({ input: { adapter: "mock" }, signal: new AbortController().signal } as never) }
+  }
+
+  it("cannot run an agent_start tool step", async () => {
+    const { dispatch, step } = run([{ sessionId: "sess_exec", proved: true }])
+    await expect(step()).rejects.toThrow(/refused to the session that started this run.*tool lists/)
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it("runs as before when no starting session is known", async () => {
+    const { dispatch, step } = run(undefined)
+    await step()
     expect(dispatch).toHaveBeenCalledOnce()
   })
 })

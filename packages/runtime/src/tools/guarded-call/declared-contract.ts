@@ -4,7 +4,7 @@
  * its MCP name). A tool with neither keeps the blanket contract the step always had.
  */
 
-import { exposedToolName, type AppExposedToolAccess } from "@agentproto/app"
+import { exposedToolName, type AppExposedTool, type AppExposedToolAccess } from "@agentproto/app"
 import type { ToolHandle } from "@agentproto/tool"
 import { NATIVE_TOOL_DECLARATIONS } from "../native-exposure/declarations.js"
 
@@ -21,7 +21,7 @@ const FIELDS = (name: string): Record<AppExposedToolAccess, DeclaredContract["fi
   approve: { mutates: [`tool:${name}`], approval: "always", riskLevel: 2 },
 })
 
-type AppWithExposes = { appId: string; exposes?: { prefix?: string; tools?: readonly Parameters<typeof exposedToolName>[1][] } }
+type AppWithExposes = { appId: string; exposes?: { prefix?: string; tools?: readonly AppExposedTool[] } }
 
 /** The declaration of the daemon tool `name`, or undefined when none exists. An app's line wins: it is the more specific one. */
 export function declaredContractOf(name: string, apps: readonly AppWithExposes[]): DeclaredContract | undefined {
