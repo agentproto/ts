@@ -20,6 +20,9 @@ import { APP_CALL_TOKEN_ENV, clearCallTokens, verifyCallToken } from "../../appr
 import { runWithProof } from "../../operator-proof/context.js"
 import { appToolModeTarget } from "../../tool-mode/index.js"
 import { runBundledAppTool } from "../bundled-tool.js"
+import { revokeSessionTokens } from "../../sessions/credentials.js"
+import { driversPassEnv } from "../../approvals/app-calls/launch.js"
+import type { AppToolApprovals } from "../tool-approval.js"
 
 const APP = "@example/notes"
 let dir: string
@@ -33,7 +36,7 @@ async function writeManifest(kind: "tools" | "drivers", id: string, file: "TOOL.
 }
 
 /** A tool whose driver (a node process) records the token it was given, waits for a `go` file, then answers. */
-async function buildApp(opts: { pass: string[]; exit?: number }): Promise<void> {
+async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string; approval?: string }): Promise<void> {
   const script = [
     'var fs = require("fs");',
     `var d = ${JSON.stringify(dir)};`,
@@ -47,13 +50,13 @@ async function buildApp(opts: { pass: string[]; exit?: number }): Promise<void> 
     '}, 20);',
   ].join(" ")
   await writeManifest("tools", "send", "TOOL.md", {
-    schema: "agentproto/tool/v1", id: "send", name: "Send", description: "Sends a note.", version: "1.0.0", approval: "auto",
+    schema: "agentproto/tool/v1", id: "send", name: "Send", description: "Sends a note.", version: "1.0.0", approval: opts.approval ?? "auto",
     inputs: { type: "object", properties: {} },
     outputs: { type: "object", required: ["has"], properties: { echo: { type: ["string", "null"] }, has: { type: "boolean" } } },
   })
   await writeManifest("drivers", "send-cli", "DRIVER.md", {
     schema: "agentproto/driver/v1", id: "send-cli", name: "Send driver", description: "Records its token.", version: "1.0.0", kind: "cli",
-    implements: [{ tool: "send", version: "*", metadata: { cli: { argv: ["-e", script], outputFormat: "json" } } }],
+    implements: [{ tool: opts.toolRef ?? "send", version: "*", metadata: { cli: { argv: ["-e", script], outputFormat: "json" } } }],
     metadata: { cli: { bin: process.execPath, sandbox: { env: { pass: opts.pass } } } },
   })
 }
@@ -134,6 +137,55 @@ describe("a driver that asks for the token", () => {
     const { execFileSync } = await import("node:child_process")
     const ps = execFileSync("ps", ["-axo", "args"], { encoding: "utf8" })
     expect(ps).not.toContain(token)
+    release()
+    await pending
+  })
+})
+
+describe("the driver names the tool the way a DRIVER.md may", () => {
+  it.each(["send", "./tools/send", "tools/send", "./tools/send/TOOL.md"])("implements[].tool %s still gets the token", async ref => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], toolRef: ref })
+    const pending = run()
+    expect(await seenToken()).toMatch(/^apct_/)
+    release()
+    await pending
+  })
+
+  it("a driver that implements another tool is not read as asking", () => {
+    const drivers = [{ implements: [{ tool: "./tools/other" }], metadata: { cli: { sandbox: { env: { pass: [APP_CALL_TOKEN_ENV] } } } } }]
+    expect(driversPassEnv(drivers, "send", APP_CALL_TOKEN_ENV)).toBe(false)
+    expect(driversPassEnv(drivers, "other", APP_CALL_TOKEN_ENV)).toBe(true)
+  })
+})
+
+describe("a session that retires while the approval is awaited", () => {
+  const approvals = (during: () => void): AppToolApprovals => ({
+    request: () => ({ id: "a", status: "pending" }),
+    wait: async () => { during(); return { id: "a", status: "approved" } },
+    consume: () => undefined,
+  }) as unknown as AppToolApprovals
+  const runWith = (a: AppToolApprovals) => runBundledAppTool(dir, "send", {}, undefined, undefined, "sess_a", { appId: APP, approvals: a })
+
+  it("gets the token when nothing retired", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const pending = runWith(approvals(() => undefined))
+    expect(await seenToken()).toMatch(/^apct_/)
+    release()
+    await pending
+  })
+
+  it("is handed no token, and the call still runs", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const pending = runWith(approvals(() => { revokeSessionTokens("sess_a") }))
+    expect(await seenToken()).toBe("none")
+    release()
+    expect(await pending).toMatchObject({ found: true, output: { has: false } })
+  })
+
+  it("another session retiring changes nothing", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const pending = runWith(approvals(() => { revokeSessionTokens("sess_b") }))
+    expect(await seenToken()).toMatch(/^apct_/)
     release()
     await pending
   })

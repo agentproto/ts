@@ -14,7 +14,7 @@ import type { RulesInput } from "../../rules/types.js"
 import { revokeSessionTokens } from "../../../sessions/credentials.js"
 import { answerCallProof, handleAppCallProof } from "../proof.js"
 import { scrubCallTokenError, scrubCallTokens } from "../scrub.js"
-import { APP_CALL_TOKEN_HEADER, clearCallTokens, mintCallToken, verifyCallToken } from "../tokens.js"
+import { APP_CALL_TOKEN_HEADER, clearCallTokens, mintCallToken, revocationMark, revokedSince, revokeCallTokensOf, verifyCallToken } from "../tokens.js"
 
 const TARGET = "app:@example/notes/send"
 const none: RulesInput = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
@@ -233,12 +233,59 @@ describe("nothing leaks", () => {
     expect(masked.bytes.toString()).toBe("a [app-call-token] b")
   })
 
+  it("never runs an accessor, and a throwing one does not fail the call", () => {
+    const token = tok()
+    let ran = 0
+    const o: Record<string, unknown> = { t: token }
+    Object.defineProperty(o, "boom", { enumerable: true, get() { ran++; throw new Error("getter ran") } })
+    Object.defineProperty(o, "leak", { enumerable: true, get() { ran++; return token } })
+    const clean = scrubCallTokens(o)
+    expect(ran).toBe(0)
+    expect(clean.t).toBe("[app-call-token]")
+    expect(JSON.stringify(clean)).not.toContain(token)
+    const err = Object.assign(new Error(`e ${token}`), {})
+    Object.defineProperty(err, "detail", { get() { throw new Error("nope") } })
+    expect(() => scrubCallTokenError(err)).not.toThrow()
+  })
+
+  it("examines a non-enumerable property and a symbol-keyed one", () => {
+    const token = tok()
+    const sym = Symbol("s")
+    const o: Record<string | symbol, unknown> = { a: 1 }
+    Object.defineProperty(o, "hidden", { value: `h ${token}`, enumerable: false, writable: true, configurable: true })
+    o[sym] = [`s ${token}`]
+    const clean = scrubCallTokens(o)
+    expect(clean.hidden).toBe("h [app-call-token]")
+    expect(Object.getOwnPropertyDescriptor(clean, "hidden")?.enumerable).toBe(false)
+    expect(clean[sym]).toEqual(["s [app-call-token]"])
+  })
+
   it("keeps a class instance's type and masks its fields", () => {
     const token = tok()
     class Note { constructor(public text: string) {} }
     const clean = scrubCallTokens(new Note(`n ${token}`))
     expect(clean).toBeInstanceOf(Note)
     expect(clean.text).toBe("n [app-call-token]")
+  })
+})
+
+describe("the revocation mark", () => {
+  it("says whether a session was revoked after the mark, and only that session", () => {
+    const mark = revocationMark()
+    expect(revokedSince("sess_a", mark)).toBe(false)
+    revokeCallTokensOf("sess_a")
+    expect(revokedSince("sess_a", mark)).toBe(true)
+    expect(revokedSince("sess_b", mark)).toBe(false)
+    expect(revokedSince("sess_a", revocationMark())).toBe(false)
+  })
+
+  it("stays bounded and fails towards withholding a token, never towards giving one", () => {
+    const mark = revocationMark()
+    for (let i = 0; i < 5_000; i++) revokeCallTokensOf(`sess_${i}`)
+    // The earliest revocations were forgotten: every older mark now reads "revoked since".
+    expect(revokedSince("sess_0", mark)).toBe(true)
+    expect(revokedSince("never_seen", mark)).toBe(true)
+    expect(revokedSince("never_seen", revocationMark())).toBe(false)
   })
 })
 

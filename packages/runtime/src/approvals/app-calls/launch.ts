@@ -1,5 +1,6 @@
 /** What the daemon decides when it launches an app tool: whether to mint a call token, and what it can say about the session. */
 
+import { normalizeToolId } from "@agentproto/driver"
 import { currentCallerProof } from "../../operator-proof/context.js"
 import type { CallGate } from "../call-gate/gate.js"
 import type { GateCall } from "../call-gate/types.js"
@@ -17,7 +18,7 @@ export function driversPassEnv(
   name: string,
 ): boolean {
   return drivers.some(d => {
-    if (!d.implements.some(i => i.tool === toolId)) return false
+    if (!d.implements.some(i => normalizeToolId(i.tool) === toolId)) return false
     const pass = ((d.metadata?.cli as { sandbox?: { env?: { pass?: unknown } } } | undefined)?.sandbox?.env?.pass)
     return Array.isArray(pass) && pass.includes(name)
   })

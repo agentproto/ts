@@ -118,8 +118,34 @@ export function settleCallProof(raw: string, served: boolean): void {
   if (found !== undefined) found.proof = served ? "served" : "none"
 }
 
+/** How many sessions' revocations are remembered; past it the oldest are forgotten and read as "revoked since". */
+const REVOKED_MAX = 1024
+let epoch = 0
+let forgottenUpTo = 0
+const revokedAt = new Map<string, number>()
+
+/** A mark to compare against later: take it before waiting on anything (an approval), ask {@link revokedSince} after. */
+export function revocationMark(): number {
+  return epoch
+}
+
+/**
+ * Was `sessionId` revoked after `mark`? Bounded: when the table forgot a revocation newer than the mark the
+ * answer is yes, so a forgotten revocation can only withhold a token, never hand one to a retired session.
+ */
+export function revokedSince(sessionId: string, mark: number): boolean {
+  return forgottenUpTo > mark || (revokedAt.get(sessionId) ?? 0) > mark
+}
+
 /** Kills every token of a session (it retired). Returns how many died. */
 export function revokeCallTokensOf(sessionId: string): number {
+  revokedAt.delete(sessionId)
+  revokedAt.set(sessionId, ++epoch)
+  while (revokedAt.size > REVOKED_MAX) {
+    const [oldest, at] = revokedAt.entries().next().value as [string, number]
+    revokedAt.delete(oldest)
+    forgottenUpTo = Math.max(forgottenUpTo, at)
+  }
   let n = 0
   for (const [h, e] of live) {
     if (e.sessionId === sessionId) { live.delete(h); n++ }
@@ -130,4 +156,7 @@ export function revokeCallTokensOf(sessionId: string): number {
 /** Test seam: forget every token, as a daemon restart does. */
 export function clearCallTokens(): void {
   live.clear()
+  revokedAt.clear()
+  epoch = 0
+  forgottenUpTo = 0
 }
