@@ -116,6 +116,16 @@ describe("deferred loading follows the allow and deny lists", () => {
   }
   const names = (query: string) => session(query, async c => (await c.listTools()).tools.map(t => t.name).sort())
   const text = (r: unknown): string => JSON.stringify(r)
+  /** The tool names `tool_search` returns; none when the call is refused or answers something else. */
+  const searched = async (c: Client, query: string): Promise<string[]> => {
+    try {
+      const r = (await c.callTool({ name: "tool_search", arguments: { query } })) as { isError?: boolean; content?: { text?: string }[] }
+      if (r.isError === true) return []
+      return (JSON.parse(r.content?.[0]?.text ?? "{}") as { tools?: { name: string }[] }).tools?.map(t => t.name) ?? []
+    } catch {
+      return []
+    }
+  }
 
   it("no list: the discovery tools are offered, as before", async () => {
     const out = await names("?deferred=1")
@@ -134,9 +144,7 @@ describe("deferred loading follows the allow and deny lists", () => {
   it("a list naming one hidden tool keeps `tool_search` and `tool_call`, and they reach that tool only", async () => {
     expect(await names("?deferred=1&allowTools=role_list")).toEqual(["tool_call", "tool_search"])
     await session("?deferred=1&allowTools=role_list", async c => {
-      const found = text(await c.callTool({ name: "tool_search", arguments: { query: "select:role_list,workflow_list" } }))
-      expect(found).toContain("role_list")
-      expect(found).not.toContain("workflow_list")
+      expect(await searched(c, "select:role_list,workflow_list")).toEqual(["role_list"])
       expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).not.toBe(true)
       const other = await c.callTool({ name: "tool_call", arguments: { name: "workflow_list", arguments: {} } })
       expect(other.isError).toBe(true)
@@ -148,9 +156,7 @@ describe("deferred loading follows the allow and deny lists", () => {
   it("a wildcard entry is a prefix here as on the eager gateway: the matching hidden tools are found and reachable, the others are not", async () => {
     expect(await names("?deferred=1&allowTools=role_*")).toEqual(["tool_call", "tool_search"])
     await session("?deferred=1&allowTools=role_*", async c => {
-      const found = text(await c.callTool({ name: "tool_search", arguments: { query: "role" } }))
-      expect(found).toContain("role_list")
-      expect(found).not.toContain("workflow_list")
+      expect(await searched(c, "select:role_list,workflow_list")).toEqual(["role_list"])
       expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).not.toBe(true)
       expect((await c.callTool({ name: "tool_call", arguments: { name: "workflow_list", arguments: {} } })).isError).toBe(true)
     })
@@ -161,13 +167,71 @@ describe("deferred loading follows the allow and deny lists", () => {
     expect(await names("?deferred=1&allowTools=tool_call")).toEqual(["tool_call"])
   })
 
+  it("a prefix with an exact refusal on one of its tools: the refused tool is neither found nor reachable, its siblings stay", async () => {
+    const query = "?deferred=1&allowTools=workflow_*&denyTools=workflow_list"
+    await session(query, async c => {
+      expect(await searched(c, "select:workflow_list,workflow_status")).toEqual(["workflow_status"])
+      const refused = await c.callTool({ name: "tool_call", arguments: { name: "workflow_list", arguments: {} } })
+      expect(refused.isError).toBe(true)
+      expect(text(await c.callTool({ name: "tool_call", arguments: { name: "workflow_status", arguments: {} } }))).not.toContain("not found")
+    })
+  })
+
+  it("`tool_call` alone in the list is offered and opens no other tool; `tool_search` alone finds nothing else", async () => {
+    await session("?deferred=1&allowTools=tool_call", async c => {
+      expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).toBe(true)
+    })
+    await session("?deferred=1&allowTools=tool_search", async c => {
+      expect(await searched(c, "select:role_list")).toEqual([])
+    })
+  })
+
+  it("the same lists reach the same tools in deferred mode as on the direct mount, and what is listed can be called", async () => {
+    const probes = ["role_list", "daemon_health", "workflow_list", "session_list"]
+    const lists = [
+      "allowTools=",
+      "allowTools=role_list",
+      "allowTools=role_*",
+      "allowTools=role_*&denyTools=role_list",
+      "allowTools=workflow_list,daemon_health",
+      "allowTools=tool_search",
+      "allowTools=tool_call",
+      "denyTools=role_list",
+      "denyTools=tool_call,tool_search",
+    ]
+    const ok = async (c: Client, name: string, arguments_: Record<string, unknown>): Promise<boolean> => {
+      try {
+        return (await c.callTool({ name, arguments: arguments_ })).isError !== true
+      } catch {
+        return false
+      }
+    }
+    for (const list of lists) {
+      const direct = await session(`?${list}`, async c => (await Promise.all(probes.map(async t => ((await ok(c, t, {})) ? t : "")))).filter(Boolean))
+      const deferred = await session(`?deferred=1&${list}`, async c =>
+        (await Promise.all(probes.map(async t => ((await ok(c, t, {})) || (await ok(c, "tool_call", { name: t, arguments: {} })) ? t : "")))).filter(Boolean),
+      )
+      expect({ list, reached: deferred.sort() }).toEqual({ list, reached: direct.sort() })
+      if (list === "allowTools=role_list") expect(direct).toEqual(["role_list"])
+      if (list === "allowTools=") expect(direct).toEqual([])
+      // What the deferred listing shows is callable: a probe it lists is reached, and `tool_call` is listed only when it works.
+      const shown = await names(`?deferred=1&${list}`)
+      // A hidden tool the list reaches is found by `tool_search` whenever `tool_search` is offered, and no other one is.
+      if (shown.includes("tool_search")) {
+        const found = await session(`?deferred=1&${list}`, c => searched(c, `select:${probes.join(",")}`))
+        for (const t of probes.filter(p => !shown.includes(p))) expect({ list, hidden: t, found: found.includes(t) }).toEqual({ list, hidden: t, found: deferred.includes(t) })
+      }
+      for (const t of probes.filter(p => shown.includes(p))) expect({ list, shown: t, reached: deferred.includes(t) }).toEqual({ list, shown: t, reached: true })
+    }
+  })
+
   it("a list naming only an always-on tool offers neither discovery tool", async () => {
     expect(await names("?deferred=1&allowTools=daemon_health")).toEqual(["daemon_health"])
   })
 
   it("a denied tool is neither found nor reachable; a denied discovery tool is not offered or served", async () => {
     await session("?deferred=1&denyTools=role_list", async c => {
-      expect(text(await c.callTool({ name: "tool_search", arguments: { query: "select:role_list" } }))).not.toContain('"name":"role_list"')
+      expect(await searched(c, "select:role_list")).toEqual([])
       expect((await c.callTool({ name: "tool_call", arguments: { name: "role_list", arguments: {} } })).isError).toBe(true)
     })
     const out = await names("?deferred=1&denyTools=tool_call,tool_search")
