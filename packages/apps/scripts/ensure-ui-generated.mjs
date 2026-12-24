@@ -33,6 +33,7 @@ const GENERATED = [
   "src/work-board/panel.generated.ts",
   "src/review-panel/panel.generated.ts",
   "src/store/panel.generated.ts",
+  "src/approvals/panel.generated.ts",
 ]
 
 const missing = GENERATED.filter((rel) => !existsSync(join(pkgRoot, rel)))

@@ -1,0 +1,96 @@
+/**
+ * What the approvals panel shows, as HTML strings built from the daemon's inbox. Pure: no network, no DOM. The text of a request is
+ * cleaned by the reader (`cleanText`) and escaped here; nothing in an entry is ever trusted as markup.
+ */
+import { cleanText, labelOfValue, type InboxEntry, type InboxPage } from "@agentproto/approval-ui/read"
+
+export type Tab = "pending" | "questions" | "history"
+
+export function esc(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+}
+
+/** The entries one tab shows. Waiting: everything that waits but the questions. Questions: the held questions. History: what the daemon sent for it. */
+export function entriesOf(page: InboxPage, tab: Tab): InboxEntry[] {
+  if (tab === "history") return page.items
+  return page.items.filter(e => (tab === "questions" ? e.source === "question" : e.source !== "question"))
+}
+
+const REASONS: Record<string, string> = {
+  "harness-prompt": "The harness asked for permission",
+  "agent-question": "The agent asked a question",
+  "plan-approval": "The agent proposes a plan to approve",
+}
+
+export function reasonText(reason: string | undefined): string {
+  if (reason !== undefined && Object.hasOwn(REASONS, reason)) return REASONS[reason]!
+  return labelOfValue(undefined, "reason", reason).text
+}
+
+/** The one line a person reads first. Never empty. */
+export function titleOf(e: InboxEntry): string {
+  if (e.approval?.withheld !== undefined) return "A request of an app served on its own address. Its content is not shown here: open it in the app."
+  if (e.unreadableContent) return "This entry could not be read."
+  const text = e.approval?.title || e.prompt?.title || e.prompt?.text || e.prompt?.toolName
+  return text !== undefined && text.trim() !== "" ? cleanText(text, 200) : "Untitled request"
+}
+
+/** When it was opened, in the reader's own words; an unreadable date is shown as it is. */
+export function whenOf(iso: string | undefined): string {
+  if (iso === undefined || iso === "") return "unknown"
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? cleanText(iso, 40) : d.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
+}
+
+/** WHERE to answer. The panel itself never decides, and links nothing that does. */
+export function whereOf(e: InboxEntry): string {
+  if (e.state !== undefined && e.state !== "pending") return "Already answered."
+  if (e.approval?.withheld !== undefined) return "In the app it belongs to."
+  if (e.source === "harness-permission" || e.source === "question") {
+    return e.sessionId !== undefined ? `In the session ${cleanText(e.sessionId, 80)}.` : "In the session that asked."
+  }
+  return "From the message you received (Telegram) or its View page. This panel does not decide."
+}
+
+export function decidedByText(e: InboxEntry): string | undefined {
+  const d = e.decidedBy
+  if (!d) return undefined
+  const who = d.kind === "owner" ? "the owner" : d.kind === "delegate" ? `a delegate${d.operator ? ` of ${cleanText(d.operator, 80)}` : ""}` : "not established"
+  return `${who}${d.channel ? ` (${cleanText(d.channel, 40)})` : ""}`
+}
+
+export function renderEntry(e: InboxEntry, tab: Tab): string {
+  const withheld = e.approval?.withheld !== undefined
+  const state = labelOfValue(undefined, "state", e.state).text
+  const rows: Array<[string, string]> = [
+    ["Why", reasonText(e.reason)],
+    ["State", state],
+    ["Opened", whenOf(e.openedAt)],
+  ]
+  if (withheld && e.approval?.appId !== undefined) rows.push(["App", cleanText(e.approval.appId, 120)])
+  const by = decidedByText(e)
+  if (by !== undefined) rows.push(["Decided by", by])
+  rows.push(["Where to answer", whereOf(e)])
+  const dl = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
+  return `<article class="entry${withheld ? " withheld" : ""}" data-id="${esc(e.id)}"><h3>${esc(titleOf(e))}</h3><span class="tag">${esc(e.source)}</span><dl>${dl}</dl></article>`
+}
+
+export function emptyText(tab: Tab): string {
+  return tab === "history" ? "No decided request." : tab === "questions" ? "No question is waiting." : "Nothing is waiting."
+}
+
+export function renderList(entries: InboxEntry[], tab: Tab): string {
+  return entries.length === 0 ? `<div class="empty">${esc(emptyText(tab))}</div>` : entries.map(e => renderEntry(e, tab)).join("")
+}
+
+/** What the page says when the list could not be read. A failure never reads as an empty list. */
+export function problemText(kind: "too-old" | "forbidden" | "error" | "unreadable", status?: number): string {
+  switch (kind) {
+    case "too-old": return "This daemon is too old to list approvals here. Update the daemon."
+    case "forbidden": return "This page may not read the list. Open it directly on this computer, in a browser that opens *.localhost addresses."
+    case "unreadable": return "The daemon answered something this page could not read."
+    default: return `The list could not be read${status ? ` (HTTP ${status})` : ""}. Try again.`
+  }
+}
+
+export const HISTORY_NOTE = "Decided requests, newest opened first. The order is the opening date, not the date of the decision. Held prompts and questions keep no history."
