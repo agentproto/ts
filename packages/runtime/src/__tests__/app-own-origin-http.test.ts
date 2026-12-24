@@ -974,7 +974,9 @@ describe("an app recorded under the id of the approvals panel before it existed"
     try { again = createAppRegistry({ persistPath }) } finally { console.warn = warn }
     expect(again.getApp(PANEL_ID)).toBeUndefined()
     expect(again.listApps().map(a => a.appId).sort()).toEqual([OTHER, "@acme/third-desk"].sort())
-    expect((JSON.parse(file) as { apps: Array<{ appId: string }> }).apps.map(a => a.appId)).toContain(PANEL_ID)
+    // The file is read again AFTER the registry was reopened: that is what proves the record set aside survived the whole round.
+    const afterReopen = readFileSync(persistPath, "utf8")
+    expect((JSON.parse(afterReopen) as { apps: Array<{ appId: string }> }).apps.map(a => a.appId)).toContain(PANEL_ID)
     appRegistryOverride = reopened
     const dispatched: string[] = []
     dispatchOverride = async (tool, args) => { dispatched.push(`${tool} ${String(args.appId)}`); return { ran: tool } }
