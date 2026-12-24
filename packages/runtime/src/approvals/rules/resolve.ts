@@ -359,7 +359,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   // The subjects: the target first (a compound command split in place), then the others once each.
   const seen = new Set<string>([p.call.target])
   const subjects: Array<{ subject: PolicySubjectInput; match: string | undefined; doubt: boolean }> = []
-  const readings: Array<{ subject: PolicySubjectInput; text: string; doubtful: boolean; via: string; uncertain?: { raw: string; words: string } }> = []
+  const readings: Array<{ subject: PolicySubjectInput; text: string; doubtful: boolean; via: string; uncertain?: { raw: string; words: string; nameHidden: boolean } }> = []
   for (const s of all) {
     if (s !== p.call) {
       if (seen.has(s.target)) continue

@@ -99,7 +99,7 @@ export interface PolicySubjectInput {
   /** The text a `(glob)` is matched against (for a shell tool, the command line). */
   matchString?: string
   /** Set on the subject of an uncertain reading (`CommandReading.uncertain`): a rule that names a program plays on it when the name appears anywhere in these texts. */
-  uncertain?: { raw: string; words: string }
+  uncertain?: { raw: string; words: string; nameHidden: boolean }
   /** The match string is a shell command line: compound commands are split. */
   shell?: boolean
   /** The action the tool declares, when it does. */

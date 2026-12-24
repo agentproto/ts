@@ -17,10 +17,13 @@ export interface CommandReading {
    * Set when the part could not be read with certainty (an option no table establishes, an ambiguous prefix, a bound reached). It does not say where a command is: it keeps
    * the line as written and its words once the quotes are removed, and a rule plays on it, as a question, when the program it names appears anywhere in either.
    */
-  uncertain?: { raw: string; words: string }
+  uncertain?: { raw: string; words: string; nameHidden: boolean }
   /** What was set aside to get here, for the explanation (`sudo > bash -c`). Empty when only the way the program is written changed. */
   via: string
 }
+
+/** The opening of an ANSI-C quote (`$'`), with quotes and backslashes between the dollar and the quote (`$\\'`, `$"'"'`): what follows it is not decoded when a bound stops the careful reading. */
+const ANSI_C_OPENING = /\$[\\"']*'/
 
 /** Bounds: a longer line, a deeper nesting or more readings than this is read as doubtful, never skipped. */
 /** `work`: the total text the readings of one line may produce, however they are reached; past it the rest is read leniently, once. */
@@ -1032,6 +1035,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   /** The text of the line being read, as written: what an uncertain part keeps. */
   let lineText = command
   let uncertainParts = 0
+  /** Why the flat pass is being made, for the part it makes uncertain (it always reads past the depth). */
+  let lenientWhy = "nesting too deep"
   const seen = new Set<string>([...parts, command, command.trim()])
   let overflow = false
   // Past the bound the readings are not skipped: a reserve is kept for the lenient pass that reads what is left as doubtful.
@@ -1065,7 +1070,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     for (let i = 0; i < Math.min(words.length, READING_LIMITS.launchers * 2); i += 1) if (words[i] !== "" && !words[i]!.startsWith("-")) emit(words.slice(i), true, via)
   }
   /** A line that could not be followed: cut where a command may start, quotes ignored, and every command found is doubtful. */
-  const lenient = (text: string, via: string[], _depth: number): void => {
+  const lenient = (text: string, via: string[], _depth: number, why = "nesting too deep"): void => {
+    lenientWhy = why
     // Flat: the words are only looked at from each position on, nothing inside them is opened again.
     const depth = READING_LIMITS.depth + 1
     for (const piece of text.slice(0, READING_LIMITS.hard).split(/[;&|\n()`]|\$\(/)) {
@@ -1074,7 +1080,7 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     }
   }
   const sub = (text: string, doubtful: boolean, via: string[], depth: number): void => {
-    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.hard) return lenient(text, via, READING_LIMITS.depth)
+    if (depth > READING_LIMITS.depth || text.length > READING_LIMITS.hard) return lenient(text, via, READING_LIMITS.depth, depth > READING_LIMITS.depth ? "nesting too deep" : "line too long")
     commands(text, doubtful, via, depth)
   }
   function commands(text: string, doubtful: boolean, via: string[], depth: number): void {
@@ -1092,22 +1098,25 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     if (scan.uncertain) lenient(text, via, depth)
   }
   /** A part that could not be read with certainty: kept as written and as words, whatever was found in it (set once, in `peel`, on every way out). */
-  const keepUncertain = (words: string[], via: string[], raw: string): void => {
+  const keepUncertain = (words: string[], via: string[], raw: string, why: string): void => {
     if (uncertainParts >= READING_LIMITS.readings) { overflow = true; return }
     uncertainParts += 1
     const joined = words.join(" ")
-    out.push({ text: joined, doubtful: true, via: [...via, "an option that is not known"].join(" > "), uncertain: { raw, words: joined } })
+    // A name written as `$'...'` is not decoded when a bound stopped the careful reading: it cannot be ruled out, whatever the words say. Said once, here.
+    out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: joined, nameHidden: ANSI_C_OPENING.test(raw) } })
   }
   function peel(given: string[], doubtful: boolean, via: string[], depth: number): void {
     // The line this part was met in: reading it can read other lines (`-c`), which replace `lineText`.
     const raw = lineText
-    const state = { unsure: false }
-    try { peelOf(given, doubtful, via, depth, state) } finally { if (state.unsure) keepUncertain(given, via, raw) }
+    const state: { why?: string } = {}
+    try { peelOf(given, doubtful, via, depth, state) } finally { if (state.why !== undefined) keepUncertain(given, via, raw, state.why) }
   }
-  function peelOf(given: string[], doubtful: boolean, via: string[], depth: number, state: { unsure: boolean }): void {
-    if (depth > READING_LIMITS.depth) { state.unsure = true; return anywhere(given, via) }
+  /** `state.why`: set where something could not be read with certainty (the first reason stays), which makes the part uncertain. */
+  function peelOf(given: string[], doubtful: boolean, via: string[], depth: number, state: { why?: string }): void {
+    const unsure = (why: string): void => { state.why ??= why }
+    if (depth > READING_LIMITS.depth) { unsure(lenientWhy); return anywhere(given, via) }
     const chain = resolveChain(given)
-    if (chain.doubt) { doubtful = true; state.unsure = true }
+    if (chain.doubt) { doubtful = true; unsure("env -S that could not be read") }
     for (const alt of chain.alts) peel(alt, doubtful, via, depth + 1)
     for (const level of chain.levels) emit(level.words, doubtful, [...via, ...level.via])
     for (const line of chain.lines) sub(line, doubtful, via, depth + 1)
@@ -1115,7 +1124,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     switch (end.kind) {
       case "none": return
       case "expands": return anywhere(end.words, [...via, ...end.via])
-      case "unknown": case "deep": state.unsure = true; return anywhere(end.words, [...via, ...end.via])
+      case "unknown": unsure("an option that is not known"); return anywhere(end.words, [...via, ...end.via])
+      case "deep": unsure("too many launchers"); return anywhere(end.words, [...via, ...end.via])
       case "line": return end.text === "" ? undefined : sub(end.text, doubtful, [...via, ...end.via], depth + 1)
       case "program": break
     }
@@ -1125,12 +1135,12 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     const program = PROGRAMS.get(name)
     if (program !== undefined) {
       const stripped = afterGlobals(words, program)
-      if (stripped === "unknown") { for (let k = 1; k < Math.min(words.length, 8); k += 1) if (!words[k]!.startsWith("-")) emit([words[0]!, ...words.slice(k)], true, here) }
+      if (stripped === "unknown") { unsure("an option that is not known"); for (let k = 1; k < Math.min(words.length, 8); k += 1) if (!words[k]!.startsWith("-")) emit([words[0]!, ...words.slice(k)], true, here) }
       else if (stripped !== undefined) emit(stripped, doubtful, here)
     }
     if (SHELLS.has(name)) {
       const inv = shellInvocation(name, words.slice(1))
-      if (inv.unsure) state.unsure = true
+      if (inv.unsure) unsure("an option that is not known")
       // A shell that only checks the syntax runs nothing, unless its options are not all known.
       if (inv.noexec && !inv.unsure) return
       const shown = [...here, `${name} -c`]
@@ -1157,16 +1167,20 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   }
   try {
     arithLeft = 4 * Math.min(command.length, READING_LIMITS.hard) + 4096
-    if (command.length > READING_LIMITS.hard) lenient(command, [], READING_LIMITS.depth)
+    if (command.length > READING_LIMITS.hard) {
+      lenient(command, [], READING_LIMITS.depth, "line too long")
+      // Only the first part of the line was read: the line as a whole is kept as an uncertain part, so a name past the bound, or one that was not decoded, still asks.
+      keepUncertain([command], [], command, "line too long")
+    }
     else commands(command, false, [], 0)
     if (overflow) {
       // One last flat pass over the line itself, not charged to the budget: what was skipped is read as doubtful, never left out.
       limit = READING_LIMITS.readings + READING_LIMITS.reserve
       work = 0
-      lenient(command, ["too many readings"], READING_LIMITS.depth)
+      lenient(command, [], READING_LIMITS.depth, "too many readings")
       // A bound was reached: the whole line is kept as an uncertain part, whatever the readings above found.
       uncertainParts = 0
-      keepUncertain([command], ["too many readings"], command)
+      keepUncertain([command], [], command, "too many readings")
       for (const head of heads) {
         const text = `${head} `
         if (head !== "" && !seen.has(text)) { seen.add(text); out.push({ text, doubtful: true, via: "too many readings" }) }
@@ -1175,9 +1189,9 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
   } catch {
     // A reading that cannot be made is not a reason to fail the answer: what the line is cannot be told, so it is read leniently.
     try {
-      lenient(command, ["unreadable"], READING_LIMITS.depth)
+      lenient(command, [], READING_LIMITS.depth, "unreadable")
       uncertainParts = 0
-      keepUncertain([command], ["unreadable"], command)
+      keepUncertain([command], [], command, "unreadable")
     } catch { /* nothing more can be read */ }
   }
   return out

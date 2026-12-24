@@ -841,6 +841,74 @@ describe("a line that could not be read with certainty: the rule asks when the l
     })
   })
 
+  describe("a name written with $'...' that a bound stops us from decoding cannot be ruled out", () => {
+    const quoteOnce = (t: string): string => "'" + t.replace(/'/g, "'\\''") + "'"
+    const nest = (inner: string, levels: number): string => {
+      let line = inner
+      for (let k = 0; k < levels; k += 1) line = `bash -c ${quoteOnce(line)}`
+      return line
+    }
+    const hidden = "$'zz\\x63ible' x"
+    const filler = "a ".repeat(READING_LIMITS.hard / 2 + 10)
+    it("the certain path decodes it: the name is found and refused", () => {
+      refuses(star, hidden)
+      refuses(exact, "$'zz\\x63ible'")
+    })
+    it.each([5, 7, 9])("%i nested bash -c, past the depth: the rule asks (pattern and exact)", levels => {
+      asks(star, nest(hidden, levels))
+      asks(exact, nest("$'zz\\x63ible'", levels))
+    })
+    it("with quotes and backslashes between the dollar and the quote", () => {
+      asks(star, nest("$\\'zz\\x63ible' x", 7))
+      asks(star, nest("$\"'\"'zz\\x63ible' x", 7))
+    })
+    it("a line of more than 1 MiB: the name before the bound, and the name past it, both ask", () => {
+      for (const line of [`${hidden}; ${filler}`, `${filler}; ${hidden}`]) {
+        asks(star, line)
+        asks(exact, line.replace(" x", ""))
+      }
+    })
+    it("a line with no opening of that kind and no name asks nothing", () => {
+      expect(run(star, nest("echo hello", 7)).verdict).toBe("allow")
+      expect(run(star, `${filler}; echo hi`).verdict).toBe("allow")
+    })
+  })
+
+  describe("an option no table of the program knows, before its subcommand", () => {
+    const rules = sealed({ [`${SH}(git -C /x push *)`]: DENY }, "allow")
+    it("a rule on the full written line asks", () => {
+      asks(rules, "git -C /x --zzopt push origin")
+      asks(rules, "git --zzopt -C /x push origin")
+    })
+    it("witness: a line with only known options is not doubtful", () => {
+      const r = run(rules, "git -C /x status")
+      expect(r.verdict).toBe("allow")
+      expect(r.reading?.doubtful ?? false).toBe(false)
+      expect(run(rules, "git -C /x push origin").verdict).toBe("deny")
+    })
+  })
+
+  describe("the reason an uncertain part gives is the real one", () => {
+    const deepLine = ((): string => { let l = "zzcible x"; for (let k = 0; k < 7; k += 1) l = "bash -c '" + l.replace(/'/g, "'\\''") + "'"; return l })()
+    const uncertainVia = (line: string): string[] => commandReadings(line, splitCompound(line).parts).filter(r => r.uncertain !== undefined).map(r => r.via)
+    it("an option that is not known", () => {
+      expect(uncertainVia("sudo --zzopt zzcible")[0]).toContain("an option that is not known")
+    })
+    it("a bound on the readings", () => {
+      const line = `${Array.from({ length: 700 }, (_, k) => `sudo c${k} x`).join("; ")}; zzcible x`
+      expect([...new Set(uncertainVia(line))]).toEqual(["too many readings"])
+    })
+    it("the depth", () => {
+      expect(uncertainVia(deepLine).some(v => v.includes("too deep"))).toBe(true)
+    })
+    it("a line that is too long", () => {
+      expect(uncertainVia(`${"a ".repeat(READING_LIMITS.hard / 2 + 10)}; zzcible x`).some(v => v.includes("too long"))).toBe(true)
+    })
+    it("env -S that could not be read", () => {
+      expect(uncertainVia("env -S 'a \\q zzcible'").some(v => v.includes("env -S"))).toBe(true)
+    })
+  })
+
   describe("bounds", () => {
     it("a line whose readings go past the bound asks when it holds the name", () => {
       const command = `sudo ${Array.from({ length: 2000 }, (_, k) => `-j${"k".repeat(60)}${k}`).join(" ")} zzcible x`
