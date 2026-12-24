@@ -18,10 +18,13 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { loadConfig } from "../config/config.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
+import { operatorOfAgentName, previewForAgent, rulesView } from "../approvals/rules/view.js"
+import { readRulesSeal } from "../approvals/rules/seal.js"
 import { attestedIdentityOf } from "../sessions/attested-identity.js"
 import { loadRulesInput } from "../approvals/rules/source.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import type { RulesInput } from "../approvals/rules/types.js"
+import type { SealRead } from "../approvals/rules/seal.js"
 import { callerProfileSet } from "../accounts/profile-gate.js"
 import {
   decide,
@@ -57,6 +60,10 @@ export interface RegisterPermissionsToolsOptions {
   sharedProfiles?: readonly string[]
   /** Test seam: the rules the explanation reads. Omitted: the configuration and the daemon's seal. */
   rulesInput?: () => Promise<RulesInput> | RulesInput
+  /** Test seam: the seal the rules view reads. Omitted: the daemon's own seal. */
+  rulesSeal?: () => SealRead
+  /** The app call token header of this request: a caller that carries one and no session is an app, not the operator. */
+  appCallToken?: string
 }
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
@@ -81,6 +88,8 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     workspaceOfCwd,
     sharedProfiles,
     rulesInput,
+    rulesSeal,
+    appCallToken,
   } = opts
 
   server.tool(
@@ -103,6 +112,8 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           "A target id (app:<app>/<tool>, <alias>/<tool>, agentproto/<tool>...): explain the agent x tool rule for the principal instead of an action. " +
             "Read-only; shows the verdict, the rule, the reason, the responders and where the answer comes from (sealed rules, a stricter unsealed rule, or today's path).",
         ),
+      rules: z.boolean().optional().describe("Read-only view of the sealed rules, one row per rule (layer, target, verdict, responders, exception) with what the seal says about who sealed them and when, and the rules written by hand outside the seal shown apart with their real effect. Operator only."),
+      agent: z.string().min(1).optional().describe("With `target`: preview what the gate would say for this agent (its name, `drafter`, or `operator:drafter`) instead of a session. Operator only; a session may name its own agent. The agent is read as proved and launched by nobody; the answer lists what only a real session decides."),
       matchString: z.string().optional().describe("With `target`: the text a (glob) pattern is matched against, e.g. a shell command line."),
       shell: z.boolean().optional().describe("With `target`: matchString is a shell command, so a compound command is split."),
       category: z.string().min(1).optional().describe("With `target`: the call's category, for category: rules."),
@@ -127,6 +138,28 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
     },
     async input => {
       const callerId = callerScope?.ownerSessionId ?? callerSessionId
+      // The rules view and the preview by agent name read every agent's rules: the operator's lens only (a caller with no session and no app call token).
+      // An app is not the operator: it is refused unless it descends from a session, which keeps that session's limits. A session may name its own agent.
+      if (input.rules === true || input.agent !== undefined) {
+        const refuse = (error: string, message: string) => text({ ok: false, error, message }, true)
+        if (appCallToken !== undefined && callerId === undefined) return refuse("forbidden_app_caller", "an app call is not the operator: the rules view and the preview by agent name are not served to it")
+        if (input.rules === true && callerId !== undefined) return refuse("forbidden_rules_view", "the rules view is the operator's: a session may not read the rules of every agent")
+        if (input.rules === true && (input.agent !== undefined || input.target !== undefined || input.action !== undefined)) return refuse("invalid_input", "`rules` stands alone: give no `agent`, `target` or `action` with it")
+        if (input.agent !== undefined) {
+          if (input.target === undefined) return refuse("invalid_input", "`agent` previews a target: give `target` too")
+          if (input.asSessionId !== undefined) return refuse("invalid_input", "give `agent` or `asSessionId`, not both")
+          const operator = operatorOfAgentName(input.agent)
+          if (operator === undefined) return refuse("invalid_agent", `"${input.agent}" does not name an agent (an agent key such as "drafter", or "operator:drafter")`)
+          if (callerId !== undefined) {
+            const own = attestedIdentityOf(callerId, registry.get(callerId))
+            if (!own.identified || own.operator !== operator) return refuse("forbidden_agent", "a session may preview only its own agent")
+          }
+        }
+        if (input.rules === true) {
+          const rules = rulesInput ? await rulesInput() : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
+          return text({ ok: true, ...rulesView(rules, rulesSeal ? rulesSeal() : readRulesSeal(defaultApprovalsHomeDir())) })
+        }
+      }
       // `asSessionId` is the operator's lens (a caller with no session
       // identity). A session caller may only explain itself or a session in
       // its own subtree, so the tool cannot be used to probe other sessions'
@@ -169,6 +202,23 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
           input.profile && self.kind === "external"
             ? { kind: "operator", via: "anonymous-local" }
             : { kind: "session", session: self }
+      }
+      if (input.target !== undefined && input.agent !== undefined) {
+        const rules = rulesInput
+          ? await rulesInput()
+          : loadRulesInput(await loadConfig().catch(() => undefined), defaultApprovalsHomeDir())
+        const preview = await previewForAgent({
+          operator: operatorOfAgentName(input.agent)!,
+          rules,
+          call: {
+            target: input.target,
+            ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
+            ...(input.shell !== undefined ? { shell: input.shell } : {}),
+            ...(input.category !== undefined ? { category: input.category, categoryVerified: false } : {}),
+            ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
+          },
+        })
+        return text({ ok: true, target: input.target, preview })
       }
       if (input.target !== undefined) {
         const chain = agentChainOf(selfId, id => registry.get(id))

@@ -1,0 +1,193 @@
+/**
+ * The read side of the sealed rules, one row per rule, and the preview "what would happen for this agent and this tool".
+ * Nothing here writes, opens a request, keeps a count or leaves a trace: it reads the rules and asks the same gate the calls go through.
+ */
+
+import { canonicalOperatorRef } from "../../sessions/operator.js"
+import { createCallGate, type LoadedRules } from "../call-gate/gate.js"
+import type { GateCall, GateDecision } from "../call-gate/types.js"
+import { agentLayerKey } from "./parse.js"
+import type { SealRead } from "./seal.js"
+import type { AgentIdentity, ExceptionSpec, Layer, ParsedRules, Verdict, ResponderStep, RulesInput, RuleReport } from "./types.js"
+
+/** What is known about who wrote the rules. A seal keeps one author and one date for the whole block, never one per rule. */
+export type RulesProvenance =
+  | { state: "sealed"; author: string; channel: string; sealedAt: string; hash: string; perRule: "unknown" }
+  | { state: "absent" }
+  | { state: "corrupt"; reason: string }
+
+export interface RuleRow {
+  /** `<layer>:<pattern>`, the name the gate gives a rule it retains. */
+  id: string
+  layer: { name: string; kind: Layer["kind"]; extends?: string }
+  /** The pattern as written. */
+  target: string
+  /** False for a space this reader does not know: kept as written, never applied. */
+  understood: boolean
+  verdict: Verdict
+  /** The responders written on this rule itself; absent: the rule has none of its own (the layer's, or the default, answer). */
+  responders?: ResponderStep[]
+  exception?: ExceptionSpec
+  timeoutMs?: number
+  /** Read from an older `tools.modes` setting, not written as a rule. */
+  legacy?: true
+  /** Not recorded per rule: the seal keeps its author and date for the whole block. Never deduced. */
+  author: "unknown"
+  writtenAt: "unknown"
+}
+
+export interface LayerRow {
+  name: string
+  kind: Layer["kind"]
+  extends?: string
+  /** The `"*"` verdict of the layer, when written. */
+  star?: Verdict
+  responders?: ResponderStep[]
+  exception?: ExceptionSpec
+}
+
+/** A rule written by hand in the configuration, outside the seal, with the effect it really has. */
+export interface HandWrittenRow extends Omit<RuleRow, "author" | "writtenAt"> {
+  effect: string
+}
+
+export interface RulesView {
+  provenance: RulesProvenance
+  layers: LayerRow[]
+  rules: RuleRow[]
+  /** Rules in the configuration that are not (or no longer) the sealed ones. Shown apart: they never loosen anything. */
+  handWritten: { state: "none" } | { state: "unreadable"; reason: string } | { state: "rules"; rules: HandWrittenRow[] }
+  reports: RuleReport[]
+}
+
+const layerRowOf = (l: Layer): LayerRow => ({
+  name: l.name, kind: l.kind, ...(l.extends !== undefined ? { extends: l.extends } : {}),
+  ...(l.star !== undefined ? { star: l.star } : {}),
+  ...(l.approver !== undefined ? { responders: l.approver } : {}),
+  ...(l.exception !== undefined ? { exception: l.exception } : {}),
+})
+
+function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, "author" | "writtenAt">[] } {
+  const layers: LayerRow[] = []
+  const out: Omit<RuleRow, "author" | "writtenAt">[] = []
+  for (const l of rules.layers.values()) {
+    layers.push(layerRowOf(l))
+    for (const r of l.rules) {
+      out.push({
+        id: `${l.name}:${r.pattern.text}`,
+        layer: { name: l.name, kind: l.kind, ...(l.extends !== undefined ? { extends: l.extends } : {}) },
+        target: r.pattern.text, understood: r.pattern.understood, verdict: r.decision,
+        ...(r.approver !== undefined ? { responders: r.approver } : {}),
+        ...(r.exception !== undefined ? { exception: r.exception } : {}),
+        ...(r.timeoutMs !== undefined ? { timeoutMs: r.timeoutMs } : {}),
+        ...(r.legacy ? { legacy: true as const } : {}),
+      })
+    }
+  }
+  return { layers, rules: out }
+}
+
+/** What an unsealed rule really does at the gate: it can only tighten a call, never allow it, and the owner answers. */
+const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }): string =>
+  !r.understood ? "kept as written, not applied: its space is not known to this reader"
+  : r.verdict === "allow" ? "none: an unsealed `allow` never lets a call through"
+  : r.target === "*" ? "none: a `*` of the unsealed copy is not read; only a rule that names the call applies"
+  : r.verdict === "ask" ? "asks the owner for a call it names, when the sealed rules would let it through"
+  : "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception"
+
+/** The sealed rules, one row each, with what the seal says about who wrote them and what the configuration holds beside them. */
+export function rulesView(input: RulesInput, seal: SealRead): RulesView {
+  const provenance: RulesProvenance =
+    seal.kind === "ok" ? { state: "sealed", author: seal.seal.author, channel: seal.seal.channel, sealedAt: seal.seal.sealedAt, hash: seal.seal.hash, perRule: "unknown" }
+    : seal.kind === "corrupt" ? { state: "corrupt", reason: seal.reason }
+    : { state: "absent" }
+  const sealed = input.sealed.state === "ok" ? rowsOf(input.sealed.rules) : { layers: [], rules: [] }
+  const loose = input.unsealed
+  return {
+    provenance,
+    layers: sealed.layers,
+    rules: sealed.rules.map(r => ({ ...r, author: "unknown" as const, writtenAt: "unknown" as const })),
+    handWritten:
+      loose.state === "ok" ? { state: "rules", rules: rowsOf(loose.rules).rules.map(r => ({ ...r, effect: effectOf(r) })) }
+      : loose.state === "unreadable" ? { state: "unreadable", reason: loose.reason }
+      : { state: "none" },
+    reports: input.reports ?? [],
+  }
+}
+
+/** The key of an agent as a person names it (`drafter`) or as an operator reference (`operator:drafter`); undefined when it names nobody. */
+export function operatorOfAgentName(name: string): string | undefined {
+  const raw = name.trim()
+  return canonicalOperatorRef(raw.startsWith("operator:") || raw.startsWith("ws://") ? raw : `operator:${raw}`)
+}
+
+export interface AgentPreview {
+  agent: string
+  /** The agent is read as proved, and as launched by nobody: an agent this reader cannot tell about is not previewed. */
+  assumed: string[]
+  /** What depends on a real session and is therefore NOT in this preview. */
+  notForeseen: string[]
+  /** True when no rule is written for this agent's own layer: the answer is the common one. */
+  noOwnRule: boolean
+  /** Said in words when `noOwnRule`: the verdict is the common one. */
+  note?: string
+  decision: PreviewDecision
+  reports: RuleReport[]
+}
+
+export type PreviewDecision =
+  | { kind: "pass"; ruleIds: string[] }
+  | { kind: "refuse"; code: string; rule?: string; ruleIds: string[]; final: boolean; exception: "none" | string[] }
+  | { kind: "ask"; responders: string[]; fromDefaults: boolean; reason: string; rule?: string }
+  | { kind: "path" }
+
+export const ASSUMED = [
+  "the agent is read as launched with its operator PROVED: for a session whose operator was named without proof, its own `allow` would have no effect",
+  "the agent is read as launched by nobody, with no launcher's rule above it",
+]
+export const NOT_FORESEEN = [
+  "the launchers of a real session (a rule written for a launcher also holds its sub-agents)",
+  "refusals a session inherits, its tool restrictions and its scope",
+  "an approval or a refusal already given for a call, and what a session's own settings (hooks.json, permissionHold) do beside the rules",
+]
+
+const stepsText = (steps: ReadonlyArray<{ who?: string; all?: string[] }>): string[] => steps.map(s => s.who ?? `all(${(s.all ?? []).join(", ")})`)
+
+/** How a decision of the gate reads, without the payload, the operation id or any value of the call. */
+export function previewDecisionOf(d: GateDecision): PreviewDecision {
+  if (d.kind === "pass") return { kind: "pass", ruleIds: d.ruleIds }
+  if (d.kind === "refuse") {
+    const r = d.refusal
+    return { kind: "refuse", code: r.code, ...(r.rule !== undefined ? { rule: r.rule } : {}), ruleIds: r.ruleIds, final: r.final, exception: r.exception }
+  }
+  if (d.kind === "ask") {
+    const f = d.open.facts
+    return { kind: "ask", responders: stepsText(f.responders ?? []), fromDefaults: d.fromDefaults === true, reason: f.reason, ...(f.policyRuleId !== undefined ? { rule: f.policyRuleId } : {}) }
+  }
+  return { kind: "path" }
+}
+
+/**
+ * What the gate would say for an agent named by its operator and a call, asked of the real gate with `peek`: nothing is remembered, no approval is looked
+ * for or used, no request is offered, and the gate here has no journal, no counter and no engine to leave a trace in.
+ */
+export async function previewForAgent(opts: {
+  operator: string
+  rules: RulesInput
+  call: Omit<GateCall, "site" | "payload" | "peek">
+  loaded?: LoadedRules | "unreadable"
+}): Promise<AgentPreview> {
+  const agent: AgentIdentity = { operator: opts.operator }
+  const gate = createCallGate({
+    loadRules: async () => opts.loaded ?? { input: opts.rules, sealMissing: false },
+    chainOf: () => ({ agent, launchers: [] }),
+    attestedOperatorOf: () => undefined,
+    findApprovalForCall: () => undefined,
+  })
+  const decision = await gate.check({ ...opts.call, site: "daemon", payload: null, peek: true, sessionId: PREVIEW_SESSION })
+  const own = opts.rules.sealed.state === "ok" && opts.rules.sealed.rules.layers.has(agentLayerKey(opts.operator) ?? "")
+  return { agent: opts.operator, assumed: ASSUMED, notForeseen: NOT_FORESEEN, noOwnRule: !own, ...(own ? {} : { note: "no rule of its own for this agent: the answer is the common one (defaults, the shared layers, the `*` of defaults)" }), decision: previewDecisionOf(decision), reports: decision.reports }
+}
+
+/** A session id the gate is asked about; the preview's `chainOf` ignores it, and no row of any registry carries it. */
+const PREVIEW_SESSION = "preview:agent"

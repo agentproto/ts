@@ -134,7 +134,7 @@ export interface RegisterSessionToolsOptions {
    *  from this `/mcp` request's `?origin=` query, used as the default origin
    *  for a spawn that doesn't set its own. See
    *  `RegisterAgentToolsOptions.mcpBridgeOrigin`. */
-  mcpBridgeOrigin?: string
+  mcpBridgeOrigin?: string; appCallToken?: string
   /** Optional webhook notifier — when provided, per-session `notifyUrl`
    *  values from `agent_start` are registered on spawn and
    *  unregistered on exit via the session-event bus. */
