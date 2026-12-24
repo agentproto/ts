@@ -532,3 +532,56 @@ describe("what follows a construct is read whatever separates them", () => {
     for (const c of ["[[ a ", "case a in a) sudo rm x"]) expect(commandReadings(c, splitCompound(c).parts).some(x => x.doubtful), c).toBe(true)
   })
 })
+
+describe("the options of a shell and the string of env -S are read as the program reads them", () => {
+  it.each([
+    "bash --rcfile -n -c 'rm x'",
+    "bash --init-file -n -c 'rm x'",
+    "bash --rcfile -n <<< 'rm x'",
+    "bash -n +n -c 'rm x'",
+    "bash -o noexec +o noexec -c 'rm x'",
+    "bash -O extglob -c 'rm x'",
+    "bash -eo pipefail -c 'rm x'",
+    "bash -c 'rm x' -n",
+    "zsh -o noexec +o noexec -c 'rm x'",
+    "fish -C 'a' -c 'rm x'",
+    "env -S 'rm\\_x'",
+    "env --split-string='rm\\_-rf\\_x'",
+    "env -S 'bash -c \"rm x\"'",
+    "env -S 'A=1 rm x'",
+    "env -S '-i rm x'",
+    "env -S 'rm' x",
+    "env -S 'sudo rm x'",
+    "env -S 'echo hi' -S 'rm x'",
+    "env -S 'env -S \"rm x\"'",
+    "env -S 'rm ${HOME}'",
+    "env -S '\"rm\" x'",
+  ])("found: %j", command => {
+    expect(run(denyRm, command).verdict, command).toBe("deny")
+  })
+  it.each(["bash --unknown-option -n -c 'rm x'", "env -S 'rm \"unterminated'", "bash --unknown-option rm"])("doubtful, so a question and never a refusal: %j", command => {
+    const r = run(denyRmOnly, command)
+    expect(r.verdict, command).toBe("ask")
+    expect(r.reading?.doubtful, command).toBe(true)
+  })
+  it.each([
+    "bash --rcfile /dev/null -n -c 'rm x'",
+    "bash -n -c 'rm x'",
+    "bash --rcfile -n -n -c 'rm x'",
+    "bash -o noexec -c 'rm x'",
+    "bash -n -o pipefail -c 'rm x'",
+    "bash -c 'echo x' rm",
+    "bash -- -c 'rm x'",
+    "env -S 'echo hi; rm x'",
+    "env -S 'echo hi && rm x'",
+    "env -S 'echo hi | rm x'",
+    "env -S 'echo #rm x'",
+    "env -S 'echo\\c rm x'",
+    "env -S 'echo \"rm x\"'",
+    "env -S 'echo \\#' rm",
+  ])("not a command: %j", command => {
+    const r = run(denyRmAllow, command)
+    expect(r.verdict, command).toBe("allow")
+    expect(r.reading, command).toBeUndefined()
+  })
+})
