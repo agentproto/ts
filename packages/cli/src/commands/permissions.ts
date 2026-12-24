@@ -87,11 +87,12 @@ Usage:
 
 watch:
   --allow-tool/--deny-tool take an exact tool name or a \`*\` glob
-  (\`mcp__*\`). Patterns match the TOOL column \`permissions ls\` shows —
-  adapters surface the request's human-readable title there, which is not
-  always the internal tool identifier (claude-code's plan-mode exit
-  arrives as "Ready to code?", not ExitPlanMode). Check \`ls\` or rehearse
-  with --dry-run before trusting a pattern. Deny rules are checked BEFORE
+  (\`mcp__*\`). An approval matches the tool's own name (resolvedToolName:
+  Write, Bash, mcp__srv__tool), never the title shown in the TOOL column of
+  \`permissions ls\`. A request whose name is unknown (a harness that gives
+  none, or a daemon older than this field) is never approved
+  automatically, even by \`*\`: it stays parked. A refusal still matches
+  the name or the title. Rehearse with --dry-run before trusting a pattern. Deny rules are checked BEFORE
   allow rules; use --rules-json for explicit ordering. A request with no
   tool name never matches a tool pattern (even \`*\`) — only a session-only
   --rules-json rule can catch it.

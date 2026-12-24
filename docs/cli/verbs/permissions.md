@@ -166,6 +166,14 @@ Two rule forms:
 | Flag rules | `--allow-tool <pat>`, `--deny-tool <pat>`, optional `--session <id>`, optional `--always` | `--deny-tool` rules are evaluated **before** `--allow-tool` rules. Patterns are exact tool names or `*`-globs (e.g. `mcp__*`). |
 | JSON rules | `--rules-json <json\|@file>` | Full rule array; mutually exclusive with the flag rules. |
 
+**What a rule matches.** An approval (`--allow-tool`, an `approve` rule) matches the tool's **own name**
+(`Write`, `Bash`, `mcp__<server>__<tool>`) that the daemon reports as `resolvedToolName`, never the title
+the harness displays (`Write new.txt`, the command itself). A request whose name is not known stays parked,
+even for `--allow-tool "*"`: that is the case for a harness that does not give the tool's name, and for a
+daemon older than this field that does not send `resolvedToolName`. It is intended: such a request gets no
+automatic approval and waits for `permissions approve` or for a person. A refusal (`--deny-tool`, a `deny`
+rule) still matches the name **or** the title: refusing on a title is the safe side.
+
 A `--rules-json` rule looks like:
 
 ```json
