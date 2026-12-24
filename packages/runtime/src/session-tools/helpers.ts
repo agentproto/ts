@@ -501,6 +501,9 @@ export interface SessionListCompactItem {
   label?: string
   /** AIP-46 operator ref this session is bound to (compact form). */
   operator?: string
+  /** Whether the launch proved `operator` (the call carried the operator proof, or a proved session of the same operator made it).
+   *  Present with `operator`; false for a row that predates the proof. */
+  operatorProved?: boolean
   /** Present only when the caller passed `operatorDigests` and the session
    *  records an operator digest: true when they differ. */
   operatorStale?: boolean

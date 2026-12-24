@@ -60,7 +60,9 @@ export function attestedIdentityOf(id: string | undefined, row: IdentityRow | un
 
 /**
  * The operator ref of a session whose launch PROVED it, or undefined. Everything that lets a session act as its
- * operator (a delegation, a responder step, the demandeur of a request) reads this one.
+ * operator (a delegation, answering as a delegate, a responder step, the supervisor) reads this one. The author of a
+ * request is read by {@link recognisedOperatorOf}, and what keeps a delegate from answering for it by
+ * {@link namedOperatorOf}.
  */
 export function attestedOperatorOf(id: string | undefined, row: IdentityRow | undefined): string | undefined {
   const identity = attestedIdentityOf(id, row)
