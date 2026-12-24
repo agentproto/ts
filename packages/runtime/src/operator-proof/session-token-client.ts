@@ -29,7 +29,7 @@ function urlClaims(u: URL): string[] {
 }
 
 /** The shapes `fetch` accepts for headers (written out: this package has no DOM types). */
-export type CallHeaders = Record<string, string> | Array<[string, string]> | { get(name: string): string | null }
+export type CallHeaders = Record<string, string> | ReadonlyArray<ReadonlyArray<string>> | { get(name: string): string | null }
 
 function headerClaims(headers: CallHeaders | undefined): string[] {
   if (!headers) return []
@@ -38,7 +38,7 @@ function headerClaims(headers: CallHeaders | undefined): string[] {
     const v = (headers as { get(name: string): string | null }).get(CALLER_HEADER)
     if (v !== null) out.push(v)
   } else if (Array.isArray(headers)) {
-    for (const [k, v] of headers) if (k.toLowerCase() === CALLER_HEADER) out.push(v)
+    for (const e of headers) if (e[0]?.toLowerCase() === CALLER_HEADER && e[1] !== undefined) out.push(e[1])
   } else {
     for (const [k, v] of Object.entries(headers as Record<string, string>)) if (k.toLowerCase() === CALLER_HEADER) out.push(String(v))
   }
