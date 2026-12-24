@@ -307,7 +307,7 @@ export function commandGuardClassifier(
     }
     if (SCOPED_OK.indexOf(verb) >= 0) {
       const fileArg = verb === "test" && (rest.length > 0 || p.afterDashes.length > 0)
-      const heavyTypes = heavyScope && TYPE_CHECKS.indexOf(verb) >= 0 && argv.indexOf("--watch") < 0
+      const heavyTypes = heavyScope && TYPE_CHECKS.indexOf(verb) >= 0 && !hasAny(argv, ["--watch", "-w"])
       if ((scoped && !heavyTypes) || fileArg) return { kind: "targeted", verb }
       const heavy: CommandGuardClass = { kind: verb as CommandGuardClass["kind"], verb }
       if (!heavyTypes && !graphFilter(p.filters) && (recursive || workspaceRoot(cwd))) heavy.broad = true

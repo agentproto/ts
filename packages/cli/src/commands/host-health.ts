@@ -161,6 +161,8 @@ export interface HealthCheck {
 export interface DaemonProbe {
   reachable: boolean
   uptimeMs?: number
+  /** The daemon's own pid, from `GET /health`. */
+  pid?: number
   error?: string
 }
 
@@ -227,9 +229,17 @@ function counted(
   return { id, label, status, value, unit: "", display, threshold: { warn, crit, direction: "above" }, detail: detail(status) }
 }
 
-/** The daemon's own process in a full host report, or null when it is not listed. Pure. */
-export function daemonMemoryOf(report: Partial<Pick<HostLoadReport, "processes">>): { pid: number; bytes: number } | null {
-  const p = (report.processes ?? []).find(q => q.owner?.kind === "daemon")
+/**
+ * Memory of the daemon's own process, or null when unknown. Matched on the pid
+ * the daemon reports: the `daemon` owner of a sample also covers its children,
+ * and in a local sample it is the CLI process itself. Pure.
+ */
+export function daemonMemoryOf(input: {
+  report?: Partial<Pick<HostLoadReport, "processes">>
+  daemon?: DaemonProbe
+}): { pid: number; bytes: number } | null {
+  if (!input.daemon?.reachable || input.daemon.pid === undefined) return null
+  const p = (input.report?.processes ?? []).find(q => q.pid === input.daemon?.pid)
   return p ? { pid: p.pid, bytes: p.memoryBytes } : null
 }
 
@@ -332,7 +342,7 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
     })
   }
 
-  const daemonMemory = daemonMemoryOf(report)
+  const daemonMemory = daemonMemoryOf(input)
   if (!daemonMemory) {
     checks.push(skipped("daemon-memory", "daemon mem", " GB", "daemon process not in the sample"))
   } else {

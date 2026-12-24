@@ -71,6 +71,8 @@ const io = vi.hoisted(() => ({
   prompts: [] as string[],
   /** Host load report handed to the guard (only warnings/processes matter). */
   report: undefined as undefined | { warnings: unknown[]; processes?: unknown[] },
+  /** Pid the daemon reports in `GET /health`. */
+  daemonPid: undefined as undefined | number,
 }))
 
 vi.mock("../commands/_daemon-helpers.js", () => ({
@@ -110,7 +112,7 @@ vi.mock("../commands/_daemon-helpers.js", () => ({
 }))
 
 vi.mock("../commands/host.js", () => ({
-  gatherHealthInput: async () => (io.report ? { report: io.report } : {}),
+  gatherHealthInput: async () => (io.report ? { report: io.report, daemon: { reachable: true, pid: io.daemonPid } } : {}),
 }))
 
 vi.mock("../commands/host-health.js", async importOriginal => {
@@ -862,10 +864,10 @@ describe("runHostGuard — escalation on level change", () => {
   })
 
   it("alerts once per daemon process when the daemon is over 3 GB, even on an OK host", async () => {
-    const daemon = (pid: number, gb: number) => ({
-      warnings: [],
-      processes: [{ pid, memoryBytes: gb * 1024 ** 3, owner: { kind: "daemon" } }],
-    })
+    const daemon = (pid: number, gb: number) => {
+      io.daemonPid = pid
+      return { warnings: [], processes: [{ pid, memoryBytes: gb * 1024 ** 3, owner: { kind: "daemon" } }] }
+    }
     io.report = daemon(700, 2.9)
     await run()
     expect(io.escalations).toEqual([])

@@ -40,6 +40,8 @@ describe("heavy packages", () => {
     [["--filter=./packages/big", "check-types"]],
     [["--filter=@acme/big", "exec", "tsc", "--watch"]],
     [["--filter=@acme/big", "check-types", "--watch"]],
+    [["--filter=@acme/big", "check-types", "-w"]],
+    [["--filter=@acme/big", "check-types", "--watch=true"]],
     [["--filter=@acme/big", "exec", "tsc", "src/a.ts"]],
   ])("anything else stays targeted: %j", argv => {
     expect(heavy(...argv).kind).toBe("targeted")

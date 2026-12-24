@@ -367,8 +367,8 @@ export async function gatherHealthInput(o: { local: boolean; budgetMs?: number }
 
   let daemon: DaemonProbe
   try {
-    const h = await withTimeout(httpGetJson<{ uptimeMs?: unknown }>(`${found.url}/health`), HEALTH_PROBE_TIMEOUT_MS, "the daemon")
-    daemon = { reachable: true, ...(typeof h.uptimeMs === "number" ? { uptimeMs: h.uptimeMs } : {}) }
+    const h = await withTimeout(httpGetJson<{ uptimeMs?: unknown; pid?: unknown }>(`${found.url}/health`), HEALTH_PROBE_TIMEOUT_MS, "the daemon")
+    daemon = { reachable: true, ...(typeof h.uptimeMs === "number" ? { uptimeMs: h.uptimeMs } : {}), ...(typeof h.pid === "number" ? { pid: h.pid } : {}) }
   } catch (err) {
     daemon = { reachable: false, error: errText(err) }
   }

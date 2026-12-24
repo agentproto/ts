@@ -1188,7 +1188,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
     })
     health = computeHostHealth(input, DEFAULT_HEALTH_THRESHOLDS)
     scans = input.report ? filesystemScansOf(input.report) : []
-    daemonMemory = input.report ? daemonMemoryOf(input.report) : null
+    daemonMemory = daemonMemoryOf(input)
     sessions = await fetchSessions(found.url)
     await annotateWorktreeStates(sessions)
   } catch (err) {
