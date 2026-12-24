@@ -307,9 +307,10 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function errorStatus(code: ApprovalError["code"]): number {
+export function errorStatus(code: ApprovalError["code"]): number {
   switch (code) {
     case "approval_not_found":
+    case "refusal_unknown":
       return 404
     case "not_requester":
       return 403

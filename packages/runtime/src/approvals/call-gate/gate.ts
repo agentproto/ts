@@ -1,0 +1,262 @@
+/**
+ * The gate: one place that turns "this agent is about to call this target"
+ * into a decision, for every site (app tools, imported tools, the harness's
+ * own permission, the daemon's tools, created tools). Without an
+ * `approvals.rules` block it does not resolve anything: the site keeps the
+ * path it follows today, except that a `deny` of hooks.json refuses.
+ */
+
+import { randomUUID } from "node:crypto"
+
+import { canonicalPayloadFor, sha256Hex } from "../canonical.js"
+import { demandeurOfRequester, type Demandeur } from "../request-intake/demandeur.js"
+import { newOperationId } from "../request-intake/operation-id.js"
+import { normalizeSubjects } from "../request-intake/subjects.js"
+import type { ApprovalForCallQuery, RefusalQuery, RequestClass } from "../request-intake/lookup.js"
+import type { RequestIntake } from "../request-intake/admit.js"
+import { resolvePolicy } from "../rules/resolve.js"
+import type { AgentIdentity, ExceptionSpec, PolicyCall, PolicyResolution, ResponderStep, RuleReport, RulesInput, Verdict } from "../rules/types.js"
+import { ApprovalError, type ResponderStepRecord } from "../types.js"
+import type { ApprovalHostFacts } from "../classification.js"
+import { buildRefusal, codeOfResolution } from "./refusal.js"
+import { holdForApproval, type HoldEngine } from "./hold.js"
+import type { GateCall, GateDecision, GateOpen } from "./types.js"
+
+export interface LoadedRules {
+  input: RulesInput
+  /** No seal file, but the journal says rules were sealed once. */
+  sealMissing: boolean
+}
+
+export interface CallGateDeps {
+  /** Reads the configuration and the seal now. `"unreadable"`: the configuration could not be read. */
+  loadRules: () => Promise<LoadedRules | "unreadable">
+  chainOf: (sessionId: string | undefined) => { agent: AgentIdentity; launchers: AgentIdentity[] }
+  attestedOperatorOf: (sessionId: string) => string | undefined
+  /** The no that still binds this content for this requester, if any (a call under `allow` is held to it too). */
+  findRefusal?: (query: RefusalQuery) => { id: string } | undefined
+  findApprovalForCall: (query: ApprovalForCallQuery) => { record: { id: string; policyRuleId?: string; policyRuleIds?: string[] }; class: RequestClass } | undefined
+  /** Uses an approval once, for the session that holds it. Throws when the content differs or it was used. */
+  consume?: (id: string, sessionId: string | undefined, payload: unknown) => void
+  /** The engine a daemon tool opens its request on and waits on. */
+  engine?: HoldEngine
+  /** Told once about each distinct report (unsealed rules, a seal that went missing). */
+  onReport?: (report: RuleReport) => void
+  now?: () => number
+}
+
+/** What `approval_request` opens for an exception the agent asks for after a refusal. */
+export interface ExceptionOpening {
+  target: string
+  payload: unknown
+  title: string
+  preview: unknown
+  facts: ApprovalHostFacts
+  intake: RequestIntake
+}
+
+export interface CallGate {
+  check(call: GateCall): Promise<GateDecision>
+  /** The request for the refusal `refusalId`, for the session that was refused. Throws an `ApprovalError`. */
+  exception(refusalId: string, sessionId: string | undefined): ExceptionOpening
+  /** Opens the request an `ask` decision named and waits for the answer; uses the approval once it is yes. */
+  hold(call: GateCall, g: Extract<GateDecision, { kind: "ask" }>, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ allow: true } | { allow: false; reason: string }>
+  /** Uses the approval `check` found (`approved`), for a site that has no engine of its own. */
+  consume(id: string, sessionId: string | undefined, payload: unknown): void
+}
+
+const OWNER: ResponderStep[] = [{ who: "owner" }]
+const REFUSAL_TTL_MS = 60 * 60_000
+const REFUSALS_MAX = 256
+
+interface RefusalContext {
+  sessionId: string | undefined
+  target: string
+  payload: unknown
+  subjects: string[]
+  rule: string | undefined
+  ruleIds: string[]
+  exception: ExceptionSpec
+  operationId: string
+  at: number
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every(x => b.includes(x))
+
+const hasBlock = (input: RulesInput): boolean =>
+  input.sealed.state !== "absent" || input.unsealed.state !== "absent" || (input.reports ?? []).some(r => r.code === "seal_corrupt")
+
+/** The rules as the resolution reads them: one answer that asks the owner (nothing can be read, or the seal vanished). */
+function askOwner(reports: RuleReport[]): PolicyResolution {
+  return {
+    verdict: "ask", source: "unreadable", final: false, origin: { kind: "unreadable", copy: "none" }, origins: [{ kind: "unreadable", copy: "none" }],
+    ruleIds: [], reason: "unknown", step: 3, responders: OWNER, delegable: false, identified: false, doubt: false, reports,
+  }
+}
+
+function stepsOf(resolution: PolicyResolution): ResponderStepRecord[] {
+  return resolution.responders.map(step => (step.timeoutMs === undefined && resolution.timeoutMs !== undefined ? { ...step, timeoutMs: resolution.timeoutMs } : step))
+}
+
+export function createCallGate(deps: CallGateDeps): CallGate {
+  const now = deps.now ?? Date.now
+  const refusals = new Map<string, RefusalContext>()
+  const reported = new Set<string>()
+
+  const remember = (ctx: Omit<RefusalContext, "at">): string => {
+    for (const [id, c] of refusals) if (now() - c.at > REFUSAL_TTL_MS) refusals.delete(id)
+    while (refusals.size >= REFUSALS_MAX) refusals.delete(refusals.keys().next().value as string)
+    const id = `ref_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+    refusals.set(id, { ...ctx, at: now() })
+    return id
+  }
+
+  const policyCallOf = (call: GateCall): PolicyCall => {
+    const { site: _s, sessionId: _i, payload: _p, hookDeny: _h, hardenOnly: _o, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
+    return rest
+  }
+
+  async function verdictsOf(call: GateCall): Promise<Map<string, Verdict | undefined>> {
+    const out = new Map<string, Verdict | undefined>()
+    if (call.policyVerdict === undefined) return out
+    const refs = new Set<string>()
+    for (const s of [call, ...(call.subjects ?? [])]) {
+      for (const p of s.policies ?? []) refs.add(p)
+      if (s.declaredDefault?.startsWith("policy:")) refs.add(s.declaredDefault.slice("policy:".length))
+    }
+    for (const ref of refs) out.set(ref, await call.policyVerdict(ref).catch(() => undefined))
+    return out
+  }
+
+  /** Nothing can be read: the owner is asked, but a refusal the host already holds still refuses. */
+  const askOrRefuse = (call: GateCall, reports: RuleReport[]): PolicyResolution => {
+    const refused = resolvePolicy({ agent: {}, rules: { sealed: { state: "absent" }, unsealed: { state: "absent" } }, call: policyCallOf(call) })
+    return refused.final ? refused : askOwner(reports)
+  }
+
+  async function check(call: GateCall): Promise<GateDecision> {
+    const operationId = call.operationId ?? newOperationId()
+    const loaded = await deps.loadRules()
+    let reports: RuleReport[] = []
+    let resolution: PolicyResolution | undefined
+    if (loaded === "unreadable") {
+      reports = [{ code: "config_unreadable", message: "the configuration could not be read; the owner is asked instead of reading it as no rules" }]
+      resolution = askOrRefuse(call, reports)
+    } else {
+      reports = loaded.input.reports ?? []
+      if (hasBlock(loaded.input)) {
+        const chain = deps.chainOf(call.sessionId)
+        const verdicts = await verdictsOf(call)
+        resolution = resolvePolicy({
+          agent: chain.agent, launchers: chain.launchers, rules: loaded.input, call: policyCallOf(call),
+          deps: { policyVerdict: ref => verdicts.get(ref) },
+        })
+      }
+      if (loaded.sealMissing) {
+        // The sealed rules are gone: nothing can say what they allowed. A refusal still refuses; anything looser asks the owner.
+        if (!reports.some(r => r.code === "seal_corrupt")) reports = [...reports, { code: "seal_missing", message: "the rules seal is gone while the journal records sealed rules; the owner is asked" }]
+        if (resolution?.verdict !== "deny" && resolution?.final !== true) resolution = askOrRefuse(call, reports)
+      }
+    }
+    for (const r of reports) {
+      if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
+    }
+    const base = { operationId, reports }
+    const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
+    const demandeur: Demandeur = demandeurOfRequester(call.sessionId === undefined ? { operator: true } : { sessionId: call.sessionId }, deps.attestedOperatorOf)
+    const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> =>
+      deps.findApprovalForCall({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)), subjects })
+
+    // A refusal: a final one no rule changes, a rule's `deny`, or the `deny` of hooks.json (the stricter wins; a rule's own exception first).
+    let denial: { code: ReturnType<typeof codeOfResolution> | "hook_denied"; rule?: string; ruleIds: string[]; final: boolean; exception: ExceptionSpec } | undefined
+    if (resolution?.final === true) {
+      denial = { code: codeOfResolution(resolution), ruleIds: [], final: true, exception: "none" }
+    } else if (resolution?.verdict === "deny") {
+      denial = { code: "rule_denied", ...(resolution.rule !== undefined ? { rule: resolution.rule } : {}), ruleIds: resolution.ruleIds, final: false, exception: resolution.exception ?? OWNER }
+    } else if (call.hookDeny !== undefined) {
+      const rule = `hooks.json:${call.hookDeny.rule}`
+      denial = { code: "hook_denied", rule, ruleIds: [rule], final: false, exception: OWNER }
+    }
+    if (denial !== undefined) {
+      if (!denial.final && call.peek !== true) {
+        const approved = found()
+        // An exception is for the rule it departed from: a closed door (`none`), another rule, or a rule added since lifts nothing, and the approval is not used.
+        const sameRule = approved !== undefined
+          && denial.exception !== "none"
+          && denial.rule !== undefined // an answer with no rule name is never matched: no exception is recognised for it
+          && approved.record.policyRuleId === denial.rule
+          && sameSet(approved.record.policyRuleIds ?? [], denial.ruleIds)
+        if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id }
+      }
+      // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
+      const recognisable = demandeur.sessionId !== undefined
+      const exception = recognisable ? denial.exception : "none"
+      const refusalId = !denial.final && exception !== "none" && call.peek !== true
+        ? remember({ sessionId: call.sessionId, target: call.target, payload: call.payload, subjects, rule: denial.rule, ruleIds: denial.ruleIds, exception, operationId })
+        : undefined
+      return {
+        ...base, kind: "refuse",
+        refusal: buildRefusal({ code: denial.code, target: call.target, ...(denial.rule !== undefined ? { rule: denial.rule } : {}), ruleIds: denial.ruleIds, final: denial.final, exception, ...(refusalId !== undefined ? { refusalId } : {}) }),
+      }
+    }
+
+    // No rule names this call and no `"*"` was written: the answer is only the default of AIP-7, `ask`. A site that already holds the call itself (the harness prompt) keeps the path it follows today.
+    const onlyImpliedAsk = call.pathWithoutRule === true && resolution?.impliedDefault === true
+    if (resolution === undefined || resolution.verdict === undefined || call.hardenOnly === true || onlyImpliedAsk) return { ...base, kind: "path" }
+    if (resolution.verdict === "allow") {
+      // Every origin is judged, not the first: one subject that rests on rules nobody can read or nobody sealed is not an allow.
+      const doubtful = resolution.origins.some(o => o.kind === "unreadable" || o.copy === "unsealed")
+      if (!doubtful) {
+        // A no a human gave to this content still binds a call a rule lets through: the rule says who may call, not that a refused content may.
+        const refused = call.peek === true ? undefined : deps.findRefusal?.({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)) })
+        if (refused !== undefined) {
+          return { ...base, kind: "refuse", refusal: { code: "refused_content", target: call.target, ruleIds: resolution.ruleIds, final: false, exception: "none", message: `${call.target} is refused: this content was refused by request ${refused.id}; nothing was run. Reopen it with approval_request { reopens: "${refused.id}", reopenReason: "<new reason>" } and the same content.` } }
+        }
+        return { ...base, kind: "pass", ruleIds: resolution.ruleIds }
+      }
+      resolution = askOrRefuse(call, reports)
+    }
+    const approved = call.peek === true ? undefined : found()
+    if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id }
+    const steps = stepsOf(resolution)
+    const open: GateOpen = {
+      facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}) },
+      intake: {
+        operationId, reuse: true, enforceRefusal: true,
+        ...(subjects.length > 0 ? { subjects } : {}),
+        ...(resolution.ruleIds.length > 0 ? { policyRuleIds: resolution.ruleIds } : {}),
+      },
+    }
+    return { ...base, kind: "ask", open }
+  }
+
+  function exception(refusalId: string, sessionId: string | undefined): ExceptionOpening {
+    const ctx = refusals.get(refusalId)
+    if (ctx !== undefined && now() - ctx.at > REFUSAL_TTL_MS) refusals.delete(refusalId)
+    if (ctx === undefined || now() - ctx.at > REFUSAL_TTL_MS || sessionId === undefined || ctx.sessionId !== sessionId) {
+      throw new ApprovalError("refusal_unknown", "no such refusal for this session: make the call again to get a new one")
+    }
+    if (ctx.exception === "none") throw new ApprovalError("exception_closed", "this rule admits no exception (exception: none)")
+    const steps: ResponderStepRecord[] = ctx.exception
+    return {
+      target: ctx.target, payload: ctx.payload,
+      title: `Exception: ${ctx.target}`.slice(0, 200),
+      preview: { summary: `Let one call of ${ctx.target} through${ctx.rule !== undefined ? `, which rule ${ctx.rule} refuses` : ""}.`, target: ctx.target, ...(ctx.rule !== undefined ? { rule: ctx.rule } : {}) },
+      facts: { attested: true, source: { type: "host", id: "call-gate", verified: true }, control: "host", responders: steps },
+      intake: {
+        operationId: ctx.operationId, reuse: true, enforceRefusal: true, exception: { rule: ctx.rule ?? "unknown" },
+        ...(ctx.subjects.length > 0 ? { subjects: ctx.subjects } : {}),
+        ...(ctx.ruleIds.length > 0 ? { policyRuleIds: ctx.ruleIds } : {}),
+      },
+    }
+  }
+
+  return {
+    check, exception,
+    hold: async (call, g, opts) => (deps.engine === undefined ? { allow: false, reason: `${call.target} requires an approval but this daemon has no approvals engine; nothing was run.` } : holdForApproval(deps.engine, call, g, opts)),
+    consume: (id, sessionId, payload) => {
+      if (deps.consume === undefined) throw new Error("no approvals engine to use this approval")
+      deps.consume(id, sessionId, payload)
+    },
+  }
+}

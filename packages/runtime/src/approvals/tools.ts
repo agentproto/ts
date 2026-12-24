@@ -22,9 +22,10 @@ import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
-import { ApprovalError, type ApprovalApprover } from "./types.js"
+import { ApprovalError, type ApprovalApprover, type ResponderStepRecord } from "./types.js"
 import { personalFromCaller, refuseDaemonOnlyFields } from "./request-intake/caller-fields.js"
 import { newOperationId } from "./request-intake/operation-id.js"
+import { installedCallGate } from "./call-gate/installed.js"
 import { cappedExpiresAt, describeRequestableTarget } from "./requestable-targets.js"
 import { loadConfig } from "../config/config.js"
 import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
@@ -160,6 +161,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       control: z.unknown().optional().describe("Refused: the daemon computes it."),
       reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
       personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) unless the daemon is configured with exactly one declared human owner on an enabled approval channel that verifies who answers."),
+      exception: z.object({ refusal: z.string().min(1) }).strict().optional().describe("The ready request a refusal gave you (`request.input`): ask for one exception to the rule that refused your call. Send nothing else with it. The responders the rule names answer; a yes lets your next identical call through once. Refused (`exception_closed`) when the rule admits none."),
       reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
       reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
@@ -190,6 +192,17 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       }
       try {
         refuseDaemonOnlyFields(input)
+        if (input.exception !== undefined) {
+          // The content, the rule and the responders come from the refusal the daemon kept, never from this call.
+          // The refusal says everything: a field sent beside it would be dropped without a word.
+          const extra = Object.entries(input).find(([key, value]) => key !== "exception" && value !== undefined)
+          if (extra !== undefined) throw new ApprovalError("field_not_allowed", `send nothing else with \`exception\`: \`${extra[0]}\` is not read`)
+          const gate = installedCallGate()
+          if (gate === undefined) throw new ApprovalError("refusal_unknown", "no refusal is kept by this daemon")
+          const open = gate.exception(input.exception.refusal, callerSessionId)
+          const out = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, requester())
+          return jsonContent({ ...withCardMeta(out.record), ...(out.reused ? { reused: true } : {}) })
+        }
         const personal = personalFromCaller(input.personal)
         if ((input.reopens === undefined) !== (input.reopenReason === undefined)) {
           throw new ApprovalError("reopen_invalid", "reopens and reopenReason go together")
@@ -200,6 +213,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         let expiresAt = input.expiresAt
         let reach = input.reach
         let approver: ApprovalApprover | undefined
+        let ruleResponders: ResponderStepRecord[] | undefined
         if (input.target !== undefined) {
           // One shared validation: known target, payload in schema, text built by the daemon.
           const described = describeRequestableTarget(input.target, input.payload)
@@ -211,6 +225,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           // `reach: false` would keep the delegate from ever being told.
           if (reach === false) reach = undefined
           approver = await (opts.approverOfTarget ?? approverFromConfig)(input.target)
+          // With `approvals.rules`, the responders are the rule's for this agent and this target. A refusal of the target never closes the request: it stays open for the exception.
+          const ruled = await installedCallGate()?.check({ site: "daemon", target: input.target, payload, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}) })
+          if (ruled?.kind === "ask") ruleResponders = ruled.open.facts.responders
         } else if (kind === undefined || title === undefined || input.preview === undefined) {
           throw new Error("kind, title and preview are required without a target")
         }
@@ -236,6 +253,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
               ...(kind === CREATED_TOOL_APPROVAL_KIND
                 ? { category: "install" as const, control: "host" as const }
                 : { control: "none" as const, reason: "agent-request" as const, voluntary: true }),
+              ...(ruleResponders !== undefined ? { responders: ruleResponders } : {}),
             },
             ...(approver !== undefined ? { approver } : {}),
             title: title!,

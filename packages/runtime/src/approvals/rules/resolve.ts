@@ -82,6 +82,8 @@ interface Answer {
   delegable: boolean
   /** The answer comes from an unsealed rule. */
   unsealed?: boolean
+  /** The implicit `ask` of step 5: no rule names the call and no `"*"` was written. */
+  implied?: true
 }
 
 const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
@@ -196,7 +198,8 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
   }
   const starLayer = chain.find(l => l.star !== undefined)
   const star = starLayer?.star ?? "ask"
-  return { verdict: star, reason: "no-rule", origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, responders: star === "allow" ? [] : approver,
+  // A written `"*"` has an id of its own (`<layer>:*`), so an exception granted under it is not read as one for another rule-less answer.
+  return { verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
     ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
 }
 
@@ -370,6 +373,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     origin: entries[0]!, origins: entries,
     ...(ruleIds[0] !== undefined ? { rule: ruleIds[0] } : {}), ruleIds, reason: chosen.reason, step: chosen.step,
     responders: chosen.responders, delegable: chosen.delegable, doubt,
+    ...(retained.every(a => a.implied === true) ? { impliedDefault: true as const } : {}),
     ...(chosen.exception !== undefined ? { exception: chosen.exception } : {}),
     ...(chosen.timeoutMs !== undefined ? { timeoutMs: chosen.timeoutMs } : {}),
   }

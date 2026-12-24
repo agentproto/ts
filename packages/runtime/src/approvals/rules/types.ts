@@ -187,6 +187,10 @@ export type RuleReportCode =
   | "seal_corrupt"
   /** A rule of a space this reader does not know: kept, not applied. */
   | "rule_not_understood"
+  /** The configuration could not be read when the call came: the owner is asked, never "no rules". */
+  | "config_unreadable"
+  /** The seal file is gone while the journal says rules were sealed: the owner is asked. */
+  | "seal_missing"
 
 export interface RuleReport {
   code: RuleReportCode
@@ -205,7 +209,7 @@ export interface PolicyResolution {
   origin: OriginEntry
   /** The origin of every retained answer, each with the copy it came from; for an `allow`, of every subject. */
   origins: OriginEntry[]
-  /** The first rule retained, `<layer>:<pattern>`. For display; use `origin` to decide. */
+  /** The first rule retained, `<layer>:<pattern>`. A written `"*"` is named `<layer>:*` (the same name as a literal `"*"` rule of that layer: the same scope); the implicit `ask` of step 5, with no `"*"` written, has none. For display and for tying an exception to its rule; use `origin` to decide. */
   rule?: string
   /** Every rule retained (all subjects when everything is `allow`). */
   ruleIds: string[]
@@ -220,6 +224,8 @@ export interface PolicyResolution {
   delegable: boolean
   /** The agent could not be named by an attested operator reference. */
   identified: boolean
+  /** Every retained answer is the implicit `ask` of step 5: no rule names the call and no `"*"` was written (set by the resolution, whatever the origin says). */
+  impliedDefault?: true
   /** Doubt about a compound command: a text pattern could not loosen the result. */
   doubt: boolean
   reports: RuleReport[]

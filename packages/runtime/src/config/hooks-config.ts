@@ -24,8 +24,10 @@
  * action) when the rule matches, and resolves the held permission request
  * from its exit code — 0 → approve, non-zero (or an allowlist miss / exec
  * exception) → deny. This is the first real ENFORCING action the engine
- * ships (`"hold"`/`"deny"` degrade to the same human-hold path today — see
- * `sessions.ts`). It reuses `runShellGate` from `supervisor.ts` — the same
+ * ships (`"hold"` degrades to the human-hold path — see `sessions.ts`; `"deny"`
+ * REFUSES the call (a harness prompt only when the session holds its requests), with or without an `approvals.rules` block: no card is opened, the
+ * agent gets a stable refusal naming the rule and a ready request for an exception,
+ * and only the owner can admit one — see `approvals/call-gate/`). It reuses `runShellGate` from `supervisor.ts` — the same
  * allowlist check, cwd-anchor, and timeout the completion-policy
  * supervisor's turn-end gate already uses — so a hook-engine gate behaves
  * identically to a policy gate rather than being a second implementation.

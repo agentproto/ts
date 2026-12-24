@@ -17,7 +17,9 @@ import { installedActionGate, type ActionGate } from "../permissions/action-gate
 import { payloadSha256 } from "../approvals/canonical.js"
 import { appTarget } from "../permissions/target-id.js"
 import { maskedPreview } from "../approvals/masked-preview.js"
-import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
+import { CallGateRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate } from "../approvals/call-gate/index.js"
+import type { DeclaredDefault } from "../approvals/rules/types.js"
+import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolExecutionMode, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
@@ -60,12 +62,17 @@ export function declareAppToolActions(appId: string, tools: readonly ToolHandle[
   }
 }
 
+/** The default a tool declares, as the rules read it. */
+function declaredDefaultOf(approval: string): DeclaredDefault {
+  return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
+}
+
 /** Never execute without the declared policy and a human decision when required. */
 export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -79,51 +86,89 @@ export async function authorizeAppTool(
     callerSessionId: opts.callerSessionId,
     mutates: tool.mutates,
   })
-  // An explicit deny verdict from the action gate is applied in every mode.
+  // The content a request about this call pins; the same one the request below carries.
+  const payload = { appId, toolId: tool.id, version: tool.version ?? null, approval: tool.approval, inputHash: payloadSha256(args) }
+  const target = appToolModeTarget(appId, tool.id)
+  const agentSession = opts.callerSessionId ?? opts.origin?.rootSessionId
+  // An explicit deny verdict from the action gate is final, in every mode: it answers before any rule is read, and no rule or exception lifts it.
   if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
-  const resolved = await authorizeToolMode(opts, {
-    appId,
-    toolId: tool.id,
-    action: declaredToolAction(tool.metadata),
-    // A `policy:<name>` tool resolves a pin on the policy's own target
-    // (`policy:<name>`) too, after the tool and action pins.
-    ...(tool.approval.startsWith("policy:") ? { policy: tool.approval.slice("policy:".length) } : {}),
-    // The owner's bypass applies to the owner only: a session caller names
-    // itself, an in-process caller is the owner. A harness, workflow or cron
-    // call resolves to the root of its lineage, so a deep step can never
-    // receive a bypass its lineage does not have.
-    principal: principalOfOrigin(opts.origin, opts.callerSessionId ?? "owner"),
-    appDefault:
-      tool.approval === "on-mutate"
-        ? tool.mutates.length === 0 ? "auto" : "approve"
-        : toolModeForApprovalClass(tool.approval),
+  // One resolution for every site. No `approvals.rules` block: it says `path` and nothing below changes.
+  const gated = await (opts.callGate ?? installedCallGate())?.check({
+    site: "app", target, payload,
+    // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
+    ...(agentSession !== undefined ? { sessionId: agentSession } : {}),
+    declaredDefault: declaredDefaultOf(tool.approval),
+    mutates: tool.mutates.length > 0,
+    ...(declaredToolAction(tool.metadata) !== undefined ? { action: declaredToolAction(tool.metadata)! } : {}),
+    ...(tool.approval.startsWith("policy:") && opts.policy
+      ? { policyVerdict: async (ref: string) => { const d = await opts.policy!(ref, tool, args, appId); return d === "allow" ? "allow" as const : d === "approve" ? "ask" as const : "deny" as const } }
+      : {}),
   })
-  if (resolved?.mode === "bypass") {
-    // No verdict consulted, no prompt: the journal line is the audit trail.
-    gate?.bypassed?.({ site: "app", tool: appToolModeTarget(appId, tool.id), callerSessionId: opts.callerSessionId })
+  if (gated?.kind === "refuse") throw new CallGateRefusal(gated.refusal)
+  // Whoever the gate looked for the approval under is who asks and who consumes: the session of the call, else the root of its lineage.
+  const requester: ApprovalRequester = gated !== undefined && gated.kind !== "path" && agentSession !== undefined
+    ? { sessionId: agentSession }
+    : opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
+  if (gated?.kind === "approved") {
+    // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
+    if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
+    opts.approvals.consume(gated.id, requester, payload)
+    opts.onApproved?.(gated.id)
     return
   }
-  // The action gate's ask verdict forces a human decision in every mode but
-  // bypass, the tool's own default included: the early returns below skip it.
+  // The action gate's ask verdict forces a human decision in every mode but bypass, the tool's own default included.
   const ask = action?.verdict === "ask"
-  const userMode = resolved?.source === "app-default" ? undefined : resolved?.mode
-  if (userMode === "auto" && !ask) return
-  if (userMode === undefined && !ask) {
-    // No user setting: the tool's own declared class, unchanged.
-    if (tool.approval === "auto") return
-    if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
-    if (tool.approval.startsWith("policy:")) {
-      if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
-      decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
-      if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
-      if (decision === "allow") return
-      if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
+  if (gated?.kind === "pass") {
+    logPass(opts.log, target, gated)
+    if (!ask) return
+  }
+  let resolved: Awaited<ReturnType<typeof authorizeToolMode>>
+  let userMode: ToolExecutionMode | undefined
+  if (gated?.kind === "ask" || gated?.kind === "pass") {
+    // A rule answered (and `tools.modes` is part of the rules): the older path is not consulted.
+    resolved = undefined
+  } else {
+    resolved = await authorizeToolMode(opts, {
+      appId,
+      toolId: tool.id,
+      action: declaredToolAction(tool.metadata),
+      // A `policy:<name>` tool resolves a pin on the policy's own target
+      // (`policy:<name>`) too, after the tool and action pins.
+      ...(tool.approval.startsWith("policy:") ? { policy: tool.approval.slice("policy:".length) } : {}),
+      // The owner's bypass applies to the owner only: a session caller names
+      // itself, an in-process caller is the owner. A harness, workflow or cron
+      // call resolves to the root of its lineage, so a deep step can never
+      // receive a bypass its lineage does not have.
+      principal: principalOfOrigin(opts.origin, opts.callerSessionId ?? "owner"),
+      appDefault:
+        tool.approval === "on-mutate"
+          ? tool.mutates.length === 0 ? "auto" : "approve"
+          : toolModeForApprovalClass(tool.approval),
+    })
+    if (resolved?.mode === "bypass") {
+      // No verdict consulted, no prompt: the journal line is the audit trail.
+      gate?.bypassed?.({ site: "app", tool: appToolModeTarget(appId, tool.id), callerSessionId: opts.callerSessionId })
+      return
+    }
+  }
+  userMode = resolved?.source === "app-default" ? undefined : resolved?.mode
+  if (gated?.kind !== "ask") {
+    if (userMode === "auto" && !ask) return
+    if (userMode === undefined && !ask && gated?.kind !== "pass") {
+      // No user setting: the tool's own declared class, unchanged.
+      if (tool.approval === "auto") return
+      if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
+      if (tool.approval.startsWith("policy:")) {
+        if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
+        decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
+        if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+        if (decision === "allow") return
+        if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
+      }
     }
   }
   if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
-  const requester: ApprovalRequester = opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
-  // Store only a digest of the input, never a copy of secret-bearing arguments.
-  const payload = { appId, toolId: tool.id, version: tool.version ?? null, approval: tool.approval, inputHash: payloadSha256(args) }
+  // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
   const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
@@ -143,7 +188,9 @@ export async function authorizeAppTool(
       source: { type: "app", id: appId, verified: true },
       control: "host",
       reason: ask ? "unknown" : userMode === undefined ? "declared-default" : "shared-rule",
+      ...factsOf(gated),
     },
+    ...(intakeOf(gated) ? { intake: intakeOf(gated)! } : {}),
     ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),
     card: { tool: { name: tool.name, ...(tool.description ? { description: tool.description } : {}), ...(tool.metadata ? { metadata: tool.metadata } : {}) }, args },
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },

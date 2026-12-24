@@ -341,3 +341,97 @@ current responder is announced (`approval:responder`).
 - **Owner proof by link.** A personal request needs an owner who can really answer. The verified
   approval link does so only with `approvals.uiBaseUrl` AND the stored bot token of
   `approvals.permissionTelegramAlias` (`telegram_bot_token_set`); otherwise the request is refused `owner_unknown`.
+
+## Rules at the call sites (`approvals.rules`)
+
+Every place the daemon lets a tool through, asks about it or refuses it asks one
+gate (`approvals/call-gate/`): app tools, imported MCP tools, the harness's own
+permission prompt, the daemon's own tools (`agentproto/<tool>`) and the
+requestable targets of `approval_request`. Without an `approvals.rules` block the
+gate resolves nothing and every site follows the path it always did, with one
+change: a `deny` of `.agentproto/hooks.json` refuses the call (it no longer opens
+a card).
+
+- **Verdicts.** `allow` lets the call through (one journal line naming the rule;
+  nothing is opened). `ask` opens one request for the call with the rule's
+  responders (`facts.responders`), under the call's own `operationId`: the action
+  gate's `ask` and the rule's `ask` land on one card. `deny` refuses.
+- **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
+  `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
+  one can be asked for, `request`: the input to give `approval_request`
+  (`{ exception: { refusal } }`). A refusal the host already holds (the action gate's
+  `deny`, a `toolDenyGrants` entry) is answered by each site first, with its own pre-gate answer, before any rule is read
+  and with or without a block: no rule and no exception lifts it. The gate's `explicit_denial` code is only its second
+  protection, for a site that passes it one. An unknown target space is final too.
+  A caller the daemon cannot recognise is offered none.
+- **An exception** is a request of its own class, answered by the responders of the
+  rule's `exception`; a yes lets the next identical call (same requester, target and
+  content) through once, then the rule refuses again. A no binds that content
+  (`refused_content`) until it is reopened.
+- **Never the owner by default.** A call with no attested agent is an unknown agent
+  (the strictest answer over all layers, the owner alone answers); it is never read
+  as the owner.
+- **What does not change.** A written `allow` never loosens a refusal that
+  already holds; `bypass` of `tools.modes` reads `allow` once a block exists, and a
+  closer or more precise rule wins. A created tool (`created_tool_call`) is always
+  asked: a rule may only refuse it. The tools that ask for, wait on and answer
+  approvals (`approval_*`, `permissions_respond`, `workflow_escalation_resolve`) are
+  never held by a rule, so no approval can wait on another.
+- **Unreadable.** A configuration that cannot be read, or a seal file that is gone
+  while the journal records `approval.rule_changed` (the spec's `approval:rule-changed`, in the audit grammar), asks the owner;
+  so does a seal that cannot be read (`seal_corrupt`: unreadable JSON, a missing field, a wrong hash), journal trace or not.
+  A refusal stays a refusal. It is never read as "no rules".
+- **Harness prompts.** Only a session that holds its permission requests
+  (`permissionHold`) can be answered by the daemon: elsewhere the ACP client answers
+  the harness by itself before the daemon looks, so a rule cannot apply and the
+  session says so (`rules could not apply … does not hold its permission requests`);
+  nothing is parked and nothing is called refused. On a held prompt a rule `allow`
+  approves it, a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps
+  the wait it already has (the full card and the translation into each harness are not
+  enforced yet). An exception is bound to the exact input of the call by its digest, never
+  stored in clear: the same tool with other content is refused again. An error while
+  checking never approves: the prompt stays held and the error is written in the
+  session. A tool the daemon serves itself (`mcp__agentproto__*`) is looked at here like any
+  other, under the target `harness:<harness>/mcp__agentproto__<tool>`: a rule that names it allows, asks (reserved for the
+  rule's responders) or refuses it, with a refusal id for an exception. The daemon's own site then decides for its own
+  target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
+  `/mcp` with no session are not gated yet.
+- **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
+  harden a rule, never loosen one. One rule covers every case: while a `gate` command runs, the prompt is marked
+  `checking` from the start to the end of the command, whatever the rules say, so a delegate answering through
+  `permissions_respond` is told to `retry` (this includes a prompt no rule names: a delegate now waits for the command
+  there too, a deliberate hardening). The first reading of the rules only serves to refuse at once (`deny`); any other
+  answer waits for the command. A command that fails or says nothing refuses the prompt, with nothing consumed, even
+  where a rule or an exception allows it. A command that passes is followed by a second reading, the only one that
+  counts: `refuse` refuses; `ask` reserves the prompt for the responders it names (or for the owner alone when it names
+  nobody) and keeps it held, the session saying why; `pass` approves; an exception is consumed and approved only when it is
+  the one the first reading found, otherwise the prompt stays held for the owner alone; with no rule left, nothing
+  changes. A reading of the rules that fails leaves the prompt held for the owner alone, and a failing command still
+  refuses. The owner (a human, through `POST /permissions/:id` or a reach channel) can answer at any time, during the
+  command too: that is deliberate, and the command then settles nothing.
+- **Who answers a held prompt under an `ask`.** An orchestrator answering through
+  `permissions_respond` inside its delegation may approve it only if the rule named
+  `delegate`, `supervisor` or its own `operator://<ref>` as the current responder
+  (`owner` and joint groups are never a delegate's: `not_a_responder`); a no stays
+  allowed. Without a rule asking, nothing changes. What an answer does is read from the
+  option that is sent, never from the word beside it: `{ decision: "deny", optionId: <an
+  option that allows> }` is refused as `invalid_input` (and is recorded as the approval it is
+  if it reaches the registry another way); only a `reject*` / `deny*` option or a
+  cancellation counts as a refusal; anything else, including an option with no `kind`,
+  counts as an approval. A delegate grants a
+  reserved prompt once only: "always" (`scope: "always"`, or an `allow_always` option, or a
+  request that offers nothing else) answers `once_only`, because the harness would stop asking
+  and the rule would not be read again. The owner may still choose "always"; that is a limit
+  of this version. A local call to `POST /permissions/:id` with no identity is read as the
+  operator's today, which is not enforced yet.
+- **A content a human refused** still binds a call a rule lets through
+  (`refused_content`): the rule says who may call, not that refused content may be sent.
+- **Limit.** The daemon's own tools are gated for a session. A call
+  on the root `/mcp` with no session (the CLI, the interface) is not gated: it is the
+  operator's call until an operator proof exists; once it does, a call with proof stays
+  ungated and one without it becomes an unknown agent.
+
+- **A call no rule names.** Once an `approvals.rules` block exists, an imported tool that no rule and no `"*"`
+  names asks the owner (AIP-7, step 5: no declared default, then `"*"`, else `ask`); a `hooks.json` `allow` does not
+  loosen it, because that file lives in the workspace and an agent can write it. Write a `"*"` or a rule to change
+  this. A harness prompt that no *written* rule names keeps the path it has today (the harness already asks).

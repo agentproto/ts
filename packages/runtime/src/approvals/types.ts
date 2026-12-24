@@ -264,6 +264,7 @@ export type ApprovalErrorCode =
   | "no_agent_identity"
   | "refused_content"
   | "exception_closed"
+  | "refusal_unknown"
   | "personal_only"
   | "field_not_allowed"
   | "reopen_invalid"

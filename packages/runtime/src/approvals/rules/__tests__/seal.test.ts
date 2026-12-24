@@ -42,7 +42,7 @@ describe("sealing", () => {
     const seal = await sealRules(dir, sealedBlock, proof(), () => new Date("2026-12-23T10:00:01.000Z"))
     expect(seal).toMatchObject({ block: sealedBlock, hash: hashRulesBlock(sealedBlock), author: "owner", channel: "ui_card", sealedAt: "2026-12-23T10:00:01.000Z" })
     expect(readRulesSeal(dir)).toEqual({ kind: "ok", seal })
-    expect(audit.at(-1)).toMatchObject({ action: "approval:rule-changed", actorId: "owner", payload: { channel: "ui_card", hash: seal.hash } })
+    expect(audit.at(-1)).toMatchObject({ action: "approval.rule_changed", actorId: "owner", payload: { channel: "ui_card", hash: seal.hash } })
   })
 })
 

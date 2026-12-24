@@ -15,27 +15,24 @@
  * namespaced (`imported:<alias>/send_message`, the id form `app_tool_call`
  * already uses) so a rule can be scoped to one import.
  *
- * The fallback decision is `"allow"`: with no hooks.json, a log-only file, or
- * no matching rule, nothing is held and the call is dispatched untouched.
- * Any non-allow action (`hold`, `deny`, `gate`) routes to the human hold: this
- * seam has no shell-gate runner and does not auto-deny real work.
+ * Order of the decision, first to last: (1) an explicit refusal is final and
+ *  answers first: an AIP-38 deny grant, or the action gate's `deny` verdict;
+ *  no rule and no exception lifts it, with or without an `approvals.rules`
+ *  block. (2) A `deny` of hooks.json refuses the call (the owner can still
+ *  admit an exception through `approval_request`); it is no longer a card.
+ *  (3) The call gate (`approvals/call-gate/`) applies the written
+ *  `approvals.rules`: `allow` lets the call through, `ask` opens one request
+ *  for the rule's responders, `deny` refuses with a stable code. (4) The
+ *  remaining hooks rules and the `tools.modes` pin below.
  *
- * Node scope (AIP-34): the guard derives the CALLER's scope itself and hands
- * it to the proxy as per-call headers (`x-agentproto-caller-session`, and
- * `x-agentproto-caller-node` when the session's ground lies in a declared
- * node), which the proxy sends to http/sse servers on this machine or ones
- * that opted in. A call that names a session the daemon does not know is
- * refused before anything is dispatched, hooks or not; a call that names no
- * session is a host call and is dispatched with no headers.
- *
- * Every non-allow hooks rule (`hold`, `gate`, `deny` and `approve`) routes
- *  through the same pinned approval from the approvals engine: the request kind
- *  is `imported-tool:<alias>/<tool>` and its payload is `{alias, toolName,
- *  args}`. This seam no longer opens a plain pending permission: no rule here
- *  reaches `registry.requestToolPermission`. A `deny` hooks rule stays a human
- *  decision (a request), never a silent refusal: the only hard refusals at
- *  this seam are the deny grants (`tool-deny-gate.ts`) and the action gate's
- *  `deny` verdict. The guard never decides for the human: it waits for a
+ * Without an `approvals.rules` block the gate changes nothing: with no
+ *  hooks.json, a log-only file, or no matching rule the call is dispatched
+ *  untouched. With a block, a tool that no rule names and no written `"*"`
+ *  covers asks the owner (AIP-7, step 5). Every other non-allow hooks action
+ *  (`hold`, `gate`, `approve`) opens the same pinned approval from the
+ *  approvals engine: the request kind is `imported-tool:<alias>/<tool>` and
+ *  its payload is `{alias, toolName, args}`. This seam never opens a plain
+ *  pending permission. The guard never decides for the human: it waits for a
  *  decision, consumes the approval against the payload recomputed from the
  *  arguments about to be sent, and only then allows the call. A refusal, an
  *  expiry, a timeout, an engine error, or a consume that fails (already used,
@@ -43,13 +40,13 @@
  *  Without an engine, a matching rule refuses the call.
  *
  * `tools.modes` pin (the daemon config's per-target table): a line on the
- *  imported target `<alias>/<tool>` wins over the hooks rule, exactly as it
- *  does for an app tool. `auto` runs the call with nothing opened, `approve`
+ *  imported target `<alias>/<tool>` wins over a `hold`/`gate`/`approve` hooks
+ *  rule, exactly as it does for an app tool, but never over a refusal above.
+ *  `auto` runs the call with nothing opened, `approve`
  *  asks through the engine (the line's `approver` rides on the request, so
  *  REACH can route it), `bypass` runs the call without a prompt and without a
- *  verdict (journalled on the action gate; an explicit `deny` verdict from
- *  it still applies). `bypass` binds to the daemon's owner only: a session
- *  caller never receives it.
+ *  verdict (journalled on the action gate). `bypass` binds to the daemon's
+ *  owner only: a session caller never receives it.
  *
  * The action gate's `ask` verdict (a classified effectful call, or the gate
  *  in `enforce`) forces a human decision in every mode but `bypass`, even
@@ -57,7 +54,7 @@
  *
  * Deny grants (T3b): a caller whose descriptor carries `toolDenyGrants` (from
  * its AGENT manifest's `tools` deny items) is refused a `<alias>/<tool>` they
- * name, with a reason naming the tool and the grant, before hooks or the
+ * name, with a reason naming the tool and the grant, before hooks, rules or the
  * human hold. Deny-only: no grants, no evaluation.
  */
 
@@ -65,6 +62,7 @@ import type { ActionGate } from "./action-gate.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
 import { maskedPreview } from "../approvals/masked-preview.js"
+import { buildRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate, type GateDecision } from "../approvals/call-gate/index.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
@@ -75,6 +73,9 @@ import type { createSubsessionMinter } from "../subsession-minter.js"
 import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { importedTarget } from "./target-id.js"
+
+/** The daemon builds its call gate where it builds the first guard that reads it. */
+export { installDaemonCallGate } from "../approvals/call-gate/daemon.js"
 
 export interface ImportedCallGuardOptions {
   registry: Pick<SessionsRegistry, "get">
@@ -97,6 +98,10 @@ export interface ImportedCallGuardOptions {
   /** The `tools.modes` record backing the per-target mode table. Unset: read
    *  from the daemon config. Tests inject a record directly. */
   toolModes?: Readonly<Record<string, StoredToolModeSetting>>
+  /** The one resolution of the rules. Unset: the daemon's installed gate, and without one the path of old. */
+  callGate?: CallGate
+  /** Where the one line of a call a rule let through goes. Default: the console. */
+  log?: (line: string) => void
 }
 
 /** The config-backed `tools.modes` record, the same one `tool_modes_set` writes. */
@@ -114,7 +119,7 @@ async function requireApproval(
   engine: NonNullable<ImportedCallGuardOptions["approvals"]>,
   call: { alias: string; toolName: string; args: unknown },
   requester: ApprovalRequester,
-  opts: { totalTimeoutMs: number | undefined; ttlMs: number; approver?: ToolApprover },
+  opts: { totalTimeoutMs: number | undefined; ttlMs: number; approver?: ToolApprover; gated?: GateDecision },
 ): Promise<ApproveOutcome> {
   const { alias, toolName, args } = call
   const label = `${toolName} on ${alias}`
@@ -128,7 +133,8 @@ async function requireApproval(
     const outcome = await requestHumanApproval(engine, {
       kind: `imported-tool:${alias}/${toolName}`,
       target: importedTarget(alias, toolName),
-      facts: { attested: true, source: { type: "imported", id: alias, verified: true }, control: "host" },
+      facts: { attested: true, source: { type: "imported", id: alias, verified: true }, control: "host", ...factsOf(opts.gated) },
+      ...(intakeOf(opts.gated) ? { intake: intakeOf(opts.gated)! } : {}),
       ...(opts.approver !== undefined ? { approver: opts.approver } : {}),
       title: `Approve ${label}`,
       card: { tool: { name: toolName }, args },
@@ -161,6 +167,8 @@ async function requireApproval(
     engine.consume(outcome.id, requester, { alias, toolName, args })
     return { allow: true }
   } catch (err) {
+    // A refused content says which request refused it and how to reopen it: the agent needs that sentence.
+    if (err instanceof ApprovalError && err.code === "refused_content") return { allow: false, reason: `${label}: ${err.message}; nothing was sent.` }
     const detail = err instanceof ApprovalError ? err.code : err instanceof Error ? err.message : String(err)
     return { allow: false, reason: `${label}: approval could not be used (${detail}); nothing was sent.` }
   }
@@ -180,8 +188,34 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       grantRefusal: refusal?.reason,
       readOnlyHint: opts.readOnlyHint?.(alias, toolName),
     })
+    const target = importedTarget(alias, toolName)
+    // The per-target mode table (`tools.modes`) is consulted before the hooks
+    // rules, and a line on the imported target wins over them, exactly as it
+    // does for an app tool.
+    const settings = opts.toolModes ?? (await configuredToolModes())
+    const resolved = resolveMode(settings, target, callerSessionId ?? "owner")
+    // The hooks rules only speak when the table has not already answered `auto`, `bypass` or `approve`.
+    const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
+    const hooks = [toolName, `imported:${alias}/${toolName}`]
+      .map(name => decideRule(hookRules, { tool: name }, "allow"))
+      .filter(d => d.decision !== "allow")
+    // A `deny` of hooks.json refuses. It is no longer a card for a human: the owner can still admit an exception.
+    const hookDeny = hooks.find(d => d.decision === "deny")?.rule
+    // An explicit refusal (AIP-38 grant, action-gate `deny`) is final and answers first, before a `deny` of hooks.json and before any rule: nothing lifts it.
     if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
     if (action?.verdict === "deny") return { allow: false, reason: `${action.reason}; nothing was sent.` }
+    const gate = opts.callGate ?? installedCallGate()
+    const gated = await gate?.check({
+      site: "imported", target, payload: { alias, toolName, args },
+      // The host built this site: an imported call is a tool, whatever the server calls it.
+      category: "tool", categoryVerified: true,
+      ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+      ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
+    })
+    if (gated?.kind === "refuse") return { allow: false, reason: gated.refusal.message }
+    if (gate === undefined && hookDeny !== undefined) {
+      return { allow: false, reason: buildRefusal({ code: "hook_denied", target, rule: `hooks.json:${hookDeny.id}`, final: false, exception: [{ who: "owner" }] }).message }
+    }
 
     let headers = callerHeaders(callerScope)
     let aip59 = false
@@ -205,25 +239,6 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       }
     }
     const proceed = { allow: true as const, ...(headers ? { headers } : {}) }
-    const target = importedTarget(alias, toolName)
-    // The per-target mode table (`tools.modes`) is consulted before the hooks
-    // rules, and a line on the imported target wins over them, exactly as it
-    // does for an app tool.
-    const settings = opts.toolModes ?? (await configuredToolModes())
-    const resolved = resolveMode(settings, target, callerSessionId ?? "owner")
-    if (resolved?.mode === "bypass") {
-      // No verdict consulted, no prompt: the journal line is the audit trail.
-      opts.actionGate?.bypassed?.({ site: "imported", tool: target, callerSessionId })
-      return proceed
-    }
-    const auto = resolved?.mode === "auto"
-    if (auto && action?.verdict !== "ask") {
-      // The table's own answer: the call runs with nothing opened, whatever
-      // the hooks rules on it would otherwise ask. Only the action gate's
-      // `ask` verdict still reaches the engine under `auto`.
-      return proceed
-    }
-
     // Who the approval request is for: the calling session, or the operator
     // for a host call.
     const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
@@ -232,39 +247,60 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       reason: `${toolName} on ${alias} ${why} but this daemon has no approvals engine; nothing was sent.`,
     })
 
+    // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
+    if (gated?.kind === "approved") {
+      if (!opts.approvals) return noEngine("holds an approval")
+      try {
+        opts.approvals.consume(gated.id, requester, { alias, toolName, args })
+        return proceed
+      } catch (err) {
+        return { allow: false, reason: `${toolName} on ${alias}: the approval could not be used (${err instanceof Error ? err.message : String(err)}); nothing was sent.` }
+      }
+    }
+    const ruled = gated?.kind === "pass" || gated?.kind === "ask"
+    if (gated?.kind === "pass") logPass(opts.log, target, gated)
+    if (!ruled && resolved?.mode === "bypass") {
+      // No verdict consulted, no prompt: the journal line is the audit trail.
+      opts.actionGate?.bypassed?.({ site: "imported", tool: target, callerSessionId })
+      return proceed
+    }
+    const auto = resolved?.mode === "auto"
+    if (!ruled && auto && action?.verdict !== "ask") {
+      // The table's own answer: the call runs with nothing opened, whatever
+      // the hooks rules on it would otherwise ask. Only the action gate's
+      // `ask` verdict still reaches the engine under `auto`.
+      return proceed
+    }
+
     let ttlMs = DEFAULT_APPROVAL_TTL_MS
     let approver: ToolApprover | undefined
     let why: string | undefined
-    if (resolved?.mode === "approve") {
+    const rule = hooks[0]?.rule
+    if (gated?.kind === "ask") {
+      // A rule asks, and names who answers; the hooks rules on the same call join the same request.
+      ttlMs = rule?.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
+      why = `requires an approval (rule "${gated.open.facts.policyRuleId ?? "approvals.rules"}")`
+    } else if (!ruled && resolved?.mode === "approve") {
       // The table asked: the hooks rules on the same call are overridden.
-      ttlMs = DEFAULT_APPROVAL_TTL_MS
       approver = resolved.approver
       why = `is pinned to "approve" on ${target}`
+    } else if (hooks.length > 0) {
+      // Every non-allow, non-deny rule (`hold`, `gate`, `approve`) opens the same engine approval. The first matching rule names the request.
+      ttlMs = rule?.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
+      why = `requires an approval (rule "${rule?.id}")`
+    } else if (action?.verdict === "ask") {
+      // The action gate asked for a decision on a classified effectful
+      // call (or the gate runs in `enforce`): the hooks rules stay silent.
+      why = `was classified as needing a decision by the action gate (${action.reason ?? "no reason given"})`
     } else {
-      const rules = loadHooksConfig(caller?.cwd ?? opts.workspace)
-      const matched = (auto ? [] : [toolName, `imported:${alias}/${toolName}`])
-        .map(name => decideRule(rules, { tool: name }, "allow"))
-        .filter(d => d.decision !== "allow")
-      if (matched.length > 0) {
-        // Every non-allow rule (`hold`, `gate`, `deny`, `approve`) opens the
-        // same engine approval; a `deny` rule is a human decision here, never
-        // a silent refusal. The first matching rule names the request.
-        const rule = matched[0]!.rule
-        ttlMs = rule?.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
-        why = `requires an approval (rule "${rule?.id}")`
-      } else if (action?.verdict === "ask") {
-        // The action gate asked for a decision on a classified effectful
-        // call (or the gate runs in `enforce`): the hooks rules stay silent.
-        why = `was classified as needing a decision by the action gate (${action.reason ?? "no reason given"})`
-      } else {
-        return proceed
-      }
+      return proceed
     }
     if (!opts.approvals) return noEngine(why ?? "requires an approval")
     const approved = await requireApproval(opts.approvals, { alias, toolName, args }, requester, {
       totalTimeoutMs: opts.timeoutMs,
       ttlMs,
       ...(approver !== undefined ? { approver } : {}),
+      ...(gated !== undefined ? { gated } : {}),
     })
     return approved.allow ? proceed : approved
   }

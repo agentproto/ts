@@ -255,14 +255,13 @@ describe("approve rules at the imported-call guard", () => {
     expect(engine.get(record!.id)?.status).toBe("expired")
   })
 
-  it("an approve rule wins over a deny rule matching the same call: still pinned, never a plain prompt", async () => {
+  it("a deny rule matching the same call as an approve rule refuses it: the stricter wins, no card", async () => {
     writeHooks(workspace, [{ ...APPROVE_TRANSFER, id: "deny-bare", match: { tool: "create_transfer" }, action: "deny" }, APPROVE_TRANSFER])
-    const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" })
-    const pending = await waitForPendingApproval(engine)
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
-    await call
+    const out = await proxy.callTool("payments", "create_transfer", { to: "acct-1" })
+    expect(out.ok).toBe(false)
     expect(upstream).not.toHaveBeenCalled()
+    expect(engine.list({ status: "pending" })).toHaveLength(0)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
   })
 
   it("binds the request to the calling session", async () => {

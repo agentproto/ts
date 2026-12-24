@@ -82,7 +82,7 @@ export class SealRefused extends Error {
 
 /**
  * Seal a block. Refused without a minted {@link HumanProof} and for a block
- * that cannot be read. The audit line `approval:rule-changed` is written first:
+ * that cannot be read. The audit line `approval.rule_changed` (the spec's `approval:rule-changed`, in the audit grammar `<entity>.<verb>`) is written first:
  * when it cannot be written, nothing is sealed.
  */
 export async function sealRules(dir: string, block: unknown, proof: HumanProof, now: () => Date = () => new Date()): Promise<RulesSeal> {
@@ -100,7 +100,7 @@ export async function sealRules(dir: string, block: unknown, proof: HumanProof, 
     actorId: proof.actor,
     entityType: "approval_rules",
     entityId: "approvals.rules",
-    action: "approval:rule-changed",
+    action: "approval.rule_changed",
     payload: {
       channel: proof.channel,
       decidedAt: proof.decidedAt,

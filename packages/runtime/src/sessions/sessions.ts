@@ -66,6 +66,8 @@ import {
 } from "../terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
+import { effectiveDecision, expectHookGate, gateHarnessPrompt, settleHookGate } from "../approvals/call-gate/session-permissions.js"
+import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
@@ -2526,8 +2528,8 @@ export function createSessionsRegistry(opts?: {
     // a resolved request visible.
     pendingPermissions.delete(id)
     const chosenOptionId = "optionId" in selected ? selected.optionId : undefined
-    // The request is resolved either way — the agent's turn resumes, so it is
-    // no longer awaiting a human. Mirrors how a new turn clears these.
+    const effective = effectiveDecision(pending.options, selected, input.decision)
+    // Resolved either way: the agent's turn resumes and no longer awaits a human.
     delete rt.desc.awaitingInput
     rt.desc.awaitingQuestion = undefined
     refreshAwaitingPermission(rt)
@@ -2544,7 +2546,7 @@ export function createSessionsRegistry(opts?: {
         type: "session:permission-resolved",
         sessionId: pending.sessionId,
         permissionId: id,
-        decision: input.decision,
+        decision: effective,
         ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
         ...(rt.desc.label ? { label: rt.desc.label } : {}),
         ts: new Date().toISOString(),
@@ -2555,7 +2557,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordEvent(pending.sessionId, {
       kind: "permission-resolved",
       toolCallId: id,
-      decision: input.decision,
+      decision: effective,
       ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
     })
     schedulePersist()
@@ -2563,12 +2565,12 @@ export function createSessionsRegistry(opts?: {
       // The driver had already resolved this request (race with a
       // session-death cancel). Report success anyway — the inbox entry is
       // gone and the caller's intent is moot.
-      return { ok: true, permission: pending, decision: input.decision, ...(chosenOptionId ? { optionId: chosenOptionId } : {}) }
+      return { ok: true, permission: pending, decision: effective, ...(chosenOptionId ? { optionId: chosenOptionId } : {}) }
     }
     return {
       ok: true,
       permission: pending,
-      decision: input.decision,
+      decision: effective,
       ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
     }
   }
@@ -3655,12 +3657,7 @@ export function createSessionsRegistry(opts?: {
             kind: agentPromptQuestionKind(evt),
           }
         }
-        // The rule table (`.agentproto/hooks.json`) generalizes the old
-        // `permissionHold` boolean into a per-tool/command decision. An
-        // empty or log-only rule set (today's default — see hooks-config.ts)
-        // falls through to `fallback`, reproducing the pre-engine behavior
-        // exactly: no `.agentproto/hooks.json` or a log-only one changes
-        // nothing about whether a request is held.
+        // The rule table (`.agentproto/hooks.json`) decides per tool/command; none, or log-only, changes nothing.
         const { command, args } = extractCommandArgs(evt.rawInput)
         const workspace = rt.desc.cwd ?? process.cwd()
         const hookRules = loadHooksConfig(workspace)
@@ -3669,13 +3666,8 @@ export function createSessionsRegistry(opts?: {
           { tool: evt.toolName ?? "", command, args },
           rt.permissionHold ? "hold" : "allow",
         )
-        // Permission-hold sessions park the request in the cross-session inbox
-        // so a human/orchestrator can approve/deny it out-of-band. The RPC is
-        // held open by the driver until `respondPermission` resolves it. A
-        // "deny" decision degrades to the same hold-for-human path — this PR
-        // ships the rule-engine + config substrate, not an auto-deny action
-        // that blocks real work (see hooks-config.ts); no shipped default
-        // config produces "deny" today.
+        // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
+        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness, toolName: evt.toolName, toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, held: rt.permissionHold === true, hookDeny: decision === "deny" ? rule?.id : undefined, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
           // action:"gate" auto-resolves the held request itself, from a
           // shell command's exit code, instead of waiting on a human — but
@@ -3698,11 +3690,11 @@ export function createSessionsRegistry(opts?: {
               appendLine(
                 rt,
                 passed
-                  ? `\x1b[32m[gate] passed (${detail}) — approving\x1b[0m`
+                  ? `\x1b[32m[gate] passed (${detail})\x1b[0m`
                   : `\x1b[31m[gate] failed (${detail}) — denying\x1b[0m`,
                 passed ? "stdout" : "stderr",
               )
-              return resolvePendingPermission(toolCallId, { decision: passed ? "approve" : "deny" })
+              return settleHookGate(harnessGate, toolCallId, passed, { parked: () => pendingPermissions.has(toolCallId), answer: d => resolvePendingPermission(toolCallId, { decision: d }), say: l => appendLine(rt, `\x1b[33m${l}\x1b[0m`, "stdout") })
             })
             .catch(err => {
               appendLine(
@@ -3711,12 +3703,12 @@ export function createSessionsRegistry(opts?: {
                 "stderr",
               )
             })
-        } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve") {
+        } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve" || rt.permissionHold === true) {
           // A "gate" decision with no toolCallId to resolve can't auto-approve
           // or auto-deny (there is nothing to call `respondPermission` with),
           // so it degrades to the same hold-for-human path as "hold"/"deny"
           // rather than silently hanging the request forever.
-          registerPendingPermission(rt, evt)
+          if (decision !== "deny" || rt.permissionHold) registerPendingPermission(rt, evt)
           appendLine(rt, `\x1b[33m[permission] ${evt.text ?? evt.toolName ?? "requesting permission"}\x1b[0m`, "stdout")
         } else {
           appendLine(rt, `\x1b[33m[awaiting input]\x1b[0m`, "stdout")
