@@ -69,7 +69,8 @@ export function translateRules(input: TranslateInput): Translation {
 
   const hPrefix = `harness:${input.harness}/`
   const ids = [input.agent, ...(input.launchers ?? [])]
-  const identified = input.agent.operator !== undefined
+  // The engine reads every layer for any identity of the chain that has no `operator` (the agent itself or a launcher): one such identity is enough.
+  const identified = ids.every(i => i.operator !== undefined)
 
   const classify = (p: ParsedPattern): Kind => {
     if (!p.understood) return { k: "unknown" }

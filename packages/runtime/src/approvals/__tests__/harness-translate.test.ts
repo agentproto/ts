@@ -59,6 +59,24 @@ describe("what a rule becomes: an `ask` line, never an `allow` or a `deny`", () 
     expect(lines(launched)).toEqual(["*"])
   })
 
+  it("a launcher with no operator: the engine reads every layer for it, so a rule of a layer that belongs to nobody of the chain is asked", () => {
+    const block = { agents: { other: { rules: { [`${H}Bash`]: NO_EXC } }, drafter: { rules: { [`${H}Read`]: "allow" } } }, defaults: { "*": "allow" } }
+    const launched = (l: AgentIdentity) => lines(translateRules({ harness: "claude-code", agent: proved, launchers: [l], rules: sealed(block) }))
+    expect(launched(nobody)).toEqual(["Bash"])
+    expect(launched({ operator: "operator:boss" })).toEqual([])
+    expect(launched({ operator: "operator:ghost" })).toEqual([])
+    const starred = { agents: { other: { "*": "ask" } } }
+    expect(lines(translateRules({ harness: "claude-code", agent: proved, launchers: [nobody], rules: sealed(starred) }))).toEqual(["*"])
+  })
+
+  it("a chain that is entirely named: a rule of an agent that is not in it gives no line", () => {
+    const block = { defaults: { rules: { [`${H}Read`]: "allow" } }, agents: { other: { "*": "deny", rules: { [`${H}Bash`]: NO_EXC, [`${H}Write`]: "ask" } }, stranger: { rules: { [`${H}Edit`]: "ask" } } } }
+    for (const [agent, launchers] of [[proved, []], [unproved, []], [proved, [BOSS]], [unproved, [BOSS, { operator: "operator:ghost" }]]] as const) {
+      const t = translateRules({ harness: "claude-code", agent, launchers: [...launchers], rules: sealed(block) })
+      expect([lines(t), t.retainByRules]).toEqual([[], false])
+    }
+  })
+
   it("a group and an agent of the same name stay apart", () => {
     const block = { groups: { drafter: { rules: { [`${H}Write[path=a]`]: "ask", [`${H}Read`]: "deny" } } }, agents: { drafter: { extends: "group:drafter", rules: { [`${H}Write[path=a]`]: "ask" } } } }
     const t = run(block)
@@ -206,10 +224,12 @@ const CORPUS: Array<[string, unknown]> = [
   ["the daemon's own targets", { defaults: { rules: { "agentproto/config_set": "deny", "app:crm/send_mail": "ask", [`${H}Read`]: "allow" } } }],
   ["an exact command and a prefix of it", { defaults: { rules: { [`${H}Bash(git push)`]: NO_EXC, [`${H}Bash(git push *)`]: "ask" } } }],
   ["Read denied alone", { defaults: { rules: { [`${H}Read`]: NO_EXC } } }],
+  ["review 3: a rule of a layer that belongs to nobody of the chain, with a launcher that has no operator", { agents: { other: { rules: { [`${H}Bash`]: NO_EXC, [`${H}Write`]: "ask" } } } }],
 ]
 const AGENTS: Array<[string, AgentIdentity, AgentIdentity[]]> = [
   ["proved", proved, []], ["unproved", unproved, []], ["unnamed", nobody, []],
   ["proved, launched", proved, [BOSS]], ["unproved, launched", unproved, [BOSS]],
+  ["proved, launched by an agent with no operator", proved, [nobody]], ["proved, launched by an operator with no layer", proved, [{ operator: "operator:ghost" }]],
 ]
 const withBoss = (block: unknown, strict: boolean): unknown => ({
   ...(block as object),
@@ -217,7 +237,7 @@ const withBoss = (block: unknown, strict: boolean): unknown => ({
 })
 
 describe("every call the engine asks or refuses is asked by a line, or declared", () => {
-  const cases = CORPUS.flatMap(([name, block]) => AGENTS.map(([who, agent, launchers], i) => [`${name} / ${who}`, i >= 3 ? withBoss(block, true) : block, agent, launchers] as const))
+  const cases = CORPUS.flatMap(([name, block]) => AGENTS.map(([who, agent, launchers], i) => [`${name} / ${who}`, i === 3 || i === 4 ? withBoss(block, true) : block, agent, launchers] as const))
   it.each(cases)("%s", (_n, block, agent, launchers) => {
     expect(lost(sealed(block), agent, [...launchers])).toEqual([])
   })
@@ -243,6 +263,7 @@ describe("every call the engine asks or refuses is asked by a line, or declared"
     for (let i = 0; i < n; i += 1) rules[PATTERNS[Math.floor(r() * PATTERNS.length)]!] = DECISIONS[Math.floor(r() * DECISIONS.length)]
     return { rules, ...(r() < 0.25 ? { "*": ["allow", "ask", "deny"][Math.floor(r() * 3)]! } : {}) }
   }
+  const IDENTITIES: AgentIdentity[] = [proved, unproved, nobody, BOSS, { operator: "operator:boss", unproved: true }, { operator: "operator:ghost" }, { operator: "operator:other" }, { operator: "operator:lead" }]
   const NAMES = ["Bash", "Read", "Write", "Edit", "Glob", "mcp__srv__ok", "Bash(rm *)", "mcp__*", "*"]
   it("six hundred rule sets, five agents each", () => {
     const r = rng(20261224)
@@ -256,13 +277,20 @@ describe("every call the engine asks or refuses is asked by a line, or declared"
       const block = {
         defaults: d,
         ...(r() < 0.5 ? { groups: { drafter: g } } : {}),
-        agents: { drafter: { ...a, ...(r() < 0.5 ? { extends: "group:drafter" } : {}) }, boss },
+        // `other` and `lead` belong to nobody unless the chain names them; `ghost` has no layer at all.
+        agents: { drafter: { ...a, ...(r() < 0.5 ? { extends: "group:drafter" } : {}) }, boss, ...(r() < 0.5 ? { other: layerOf(r, 2) } : {}), ...(r() < 0.3 ? { lead: layerOf(r, 2) } : {}) },
       }
       const unsealedBlock = r() < 0.3 ? parseRulesBlock({ defaults: layerOf(r, 2) }) : { state: "absent" as const }
       const rules: RulesInput = { sealed: parseRulesBlock(block), unsealed: unsealedBlock }
       if (rules.sealed.state === "ok") readable += 1
-      for (const [who, agent, launchers] of AGENTS) {
-        const wrong = lost(rules, agent, launchers)
+      // The fixed list of chains, and chains drawn at random: an agent and 0 to 3 launchers, each proved, not proved, with no operator, or with an operator no layer names.
+      const chain = (): [string, AgentIdentity, AgentIdentity[]] => {
+        const pick = (): AgentIdentity => IDENTITIES[Math.floor(r() * IDENTITIES.length)]!
+        const launchers = Array.from({ length: Math.floor(r() * 4) }, pick)
+        return ["random", pick(), launchers]
+      }
+      for (const [who, agent, launchers] of [...AGENTS, chain(), chain(), chain(), chain()]) {
+        const wrong = lost(rules, agent, launchers).map(w => `${w} [chain ${JSON.stringify([agent, ...launchers])}]`)
         if (wrong.length > 0) failures.push(`#${n} ${who}: ${JSON.stringify(block)} unsealed=${JSON.stringify(unsealedBlock.state === "ok" ? [...unsealedBlock.rules.layers.values()].map(l => l.rules.map(x => `${x.pattern.text}:${x.decision}`)) : "-")} => ${wrong.slice(0, 3).join("; ")}`)
         // Settings the operator already wrote: nothing of them is removed, and every line of ours is there.
         const t = translateRules({ harness: "claude-code", agent, launchers, rules })
