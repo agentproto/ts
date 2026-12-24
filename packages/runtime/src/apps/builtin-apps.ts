@@ -50,6 +50,8 @@ import {
   SESSION_CHAT_APP_ID,
   resolveInstalledAppId,
   workBoardApp,
+  approvalsPanelApp,
+  APPROVALS_PANEL_APP_ID,
   makeWorkBoardApp,
   reviewPanelApp,
   makeReviewPanelApp,
@@ -73,16 +75,16 @@ export const STORE_PANEL_APP_ID = storeApp.id ?? "@agentproto/store"
 
 /**
  * Built-in apps that must be served on an origin of their own: never on the daemon's usual host, whatever `apps.isolated` says (even empty,
- * invalid or unreadable). None carries the mark yet; an app is added here by the change that gives it a page.
+ * invalid or unreadable). The approvals panel is the first: it is served from `resolveBuiltinPanelUi` only (no MCP tool), and an installed app can never take its id.
  */
-export const OWN_ORIGIN_PANEL_APPS: readonly string[] = []
+export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
 
 /**
  * The reads a panel of `OWN_ORIGIN_PANEL_APPS` may make on its own host outside `/apps/<id>/…`: its app id, then the EXACT paths (GET, no query
  * in the path) the edge lets through for it (`http/edge.ts`). Nothing else is served there, and no write. The list of an id that is not in
  * `OWN_ORIGIN_PANEL_APPS` is never read.
  */
-export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = {}
+export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox"] }
 
 export interface BuiltinPanelAppsOps {
   listSessions(filter?: "running" | "all"): SessionDescriptor[]
@@ -360,7 +362,7 @@ export function resolveBuiltinPanelUi(
   if (appId === storeApp.id) {
     return { html: storeApp.ui?.html ?? "", tools: STORE_UI_TOOLS }
   }
-  const handle = [sessionsPanelApp, agentsOverviewApp, bureauSessionsApp, sessionStoryApp, workBoardApp, reviewPanelApp].find(
+  const handle = [sessionsPanelApp, agentsOverviewApp, bureauSessionsApp, sessionStoryApp, workBoardApp, reviewPanelApp, approvalsPanelApp].find(
     h => h.id === appId,
   )
   if (!handle?.ui) return undefined

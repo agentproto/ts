@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>agentproto approvals</title>
+<link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <button class="tab" id="tab-pending" data-tab="pending">Waiting</button>
+    <button class="tab" id="tab-questions" data-tab="questions">Questions</button>
+    <button class="tab" id="tab-history" data-tab="history">History</button>
+    <button class="tbtn" id="refresh-btn" title="Refresh">&#8635;</button>
+  </div>
+  <div id="note"></div>
+  <div id="list"></div>
+  <button class="tbtn" id="more-btn" hidden>Load more</button>
+  <div id="statusbar">Loading&#8230;</div>
+</div>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

@@ -41,8 +41,8 @@ describe("`apps.isolated`", () => {
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/apps\.isolated/)
   })
-  it("no built-in app carries the mark yet", () => {
-    expect(OWN_ORIGIN_PANEL_APPS).toEqual([])
+  it("the approvals panel is the one built-in app that carries the mark", () => {
+    expect(OWN_ORIGIN_PANEL_APPS).toEqual(["@agentproto/approvals"])
   })
 })
 

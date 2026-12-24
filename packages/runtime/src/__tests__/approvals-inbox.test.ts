@@ -375,6 +375,44 @@ describe("history, filters, paging", () => {
     expect(new Set(seen).size).toBe(4)
   })
 
+  it("decided=true lists the five decided statuses and never a pending request, a held prompt or a question", () => {
+    const base = Array.from({ length: 6 }, (_, i) => open(`r${i}`))
+    const statuses = ["pending", "approved", "denied", "expired", "consumed", "cancelled"] as const
+    const records = base.map((r, i) => ({ ...r, status: statuses[i]! }) as ApprovalRecord)
+    const sourcesOf = { permissions: () => [prompt("perm_1")], linkedApprovalIds: () => [] }
+    const page = buildInbox(sourcesOf, f => records.filter(r => f?.status === undefined || r.status === f.status), { filter: {}, decided: true, limit: 50 })
+    expect(page.items.map(i => i.source)).toEqual(Array(5).fill("approval"))
+    expect(page.items.map(i => (i as any).approval.status).sort()).toEqual(["approved", "cancelled", "consumed", "denied", "expired"])
+    expect(page.items.some(i => i.id === base[0]!.id || i.id === "perm_1")).toBe(false)
+    // The other filters combine with it; the order is the one of opening, newest first.
+    const times = page.items.map(i => i.openedAt)
+    expect(times).toEqual([...times].sort().reverse())
+  })
+
+  it("decided=true pages without repeating or skipping, and is refused with a value but true, or with status or state", async () => {
+    const made = [open("a"), open("b"), open("c"), open("d"), open("e")]
+    open("still waiting")
+    for (const [i, r] of made.entries()) await engine.decideByChannel(r.id, i % 2 === 0 ? "deny" : "approve", "web_click", { ipAddress: "x", userAgent: "y" })
+    held = [prompt("perm_1")]
+    const seen: string[] = []
+    let cursor: string | undefined
+    for (let i = 0; i < 6; i++) {
+      const r = await get(`/approvals/inbox?decided=true&limit=2${cursor ? `&cursor=${cursor}` : ""}`)
+      expect(r.status).toBe(200)
+      seen.push(...(r.json.items as any[]).map(x => x.id))
+      cursor = r.json.nextCursor
+      if (!cursor) break
+    }
+    expect([...seen].sort()).toEqual(made.map(r => r.id).sort())
+    expect(new Set(seen).size).toBe(5)
+    for (const q of ["decided=false", "decided=1", "decided=yes", "decided=true&status=approved", "decided=true&state=denied", "decided=true&status=pending"]) {
+      const r = await get(`/approvals/inbox?${q}`)
+      expect(r.status, q).toBe(400)
+      expect(r.json.error).toBe("invalid_filter")
+    }
+    expect((await get("/approvals/inbox?decided=")).status).toBe(200)
+  })
+
   it("refuses a limit or cursor it cannot read", async () => {
     for (const q of ["limit=0", "limit=201", "limit=x", "cursor=%%%", "status=nope"]) expect((await get(`/approvals/inbox?${q}`)).status).toBe(400)
   })

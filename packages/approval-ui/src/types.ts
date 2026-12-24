@@ -43,6 +43,10 @@ export interface ApprovalItem {
   preview?: unknown
   requestedAt?: string
   expiresAt?: string
+  /** The app the request names, when the daemon said so. */
+  appId?: string
+  /** Set (any text; the daemon writes `app_isolated`) when the daemon listed the request but left its content out for this reader: the title, preview and requester are not here, and the page says to open it in the app. */
+  withheld?: string
 }
 
 export type ApprovalDecision = "approve" | "deny"

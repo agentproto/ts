@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Cheap existence gate for the three gitignored `panel.generated.ts` modules
- * (work-board / review-panel / store), run from the package's
+ * Cheap existence gate for the four gitignored `panel.generated.ts` modules
+ * (work-board / review-panel / store / approvals), run from the package's
  * prebuild/precheck-types/pretest/pretest:watch hooks.
  *
  * Why a check instead of an unconditional `generate:ui`: since #1940 every
- * apps `build` / `check-types` / `test` used to re-run three Vite builds even
+ * apps `build` / `check-types` / `test` used to re-run the Vite builds even
  * when no UI source had changed. Under turbo the `generate:ui` task (see
  * ../turbo.json) produces the files ahead of build/check-types/test and is
  * cached on its inputs, so by the time a hook fires the files already exist
@@ -33,6 +33,7 @@ const GENERATED = [
   "src/work-board/panel.generated.ts",
   "src/review-panel/panel.generated.ts",
   "src/store/panel.generated.ts",
+  "src/approvals/panel.generated.ts",
 ]
 
 const missing = GENERATED.filter((rel) => !existsSync(join(pkgRoot, rel)))

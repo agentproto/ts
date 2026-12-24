@@ -1410,6 +1410,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@agentproto/approval-ui':
+        specifier: workspace:*
+        version: link:../approval-ui
       '@agentproto/bridge':
         specifier: workspace:*
         version: link:../bridge

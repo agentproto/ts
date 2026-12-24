@@ -167,12 +167,12 @@
     "access": "public"
   },
   "scripts": {
-    "generate:ui": "pnpm run build:ui && pnpm run build:ui:reviews && pnpm run build:ui:store",
+    "generate:ui": "pnpm run build:ui && pnpm run build:ui:reviews && pnpm run build:ui:store && pnpm run build:ui:approvals",
     "predev": "pnpm run generate:ui",
     "dev": "tsup --watch",
     "prebuild": "node scripts/ensure-ui-generated.mjs",
     "build": "tsup && tsc -p tsconfig.build.json",
-    "clean": "rm -rf dist src/work-board/panel.generated.ts src/review-panel/panel.generated.ts src/store/panel.generated.ts",
+    "clean": "rm -rf dist src/work-board/panel.generated.ts src/review-panel/panel.generated.ts src/store/panel.generated.ts src/approvals/panel.generated.ts",
     "precheck-types": "node scripts/ensure-ui-generated.mjs",
     "check-types": "tsc --noEmit",
     "pretest": "node scripts/ensure-ui-generated.mjs",
@@ -184,7 +184,9 @@
     "build:ui:store": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs",
     "build:ui:store:check": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs --check",
     "build:ui:reviews": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs",
-    "build:ui:reviews:check": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs --check"
+    "build:ui:reviews:check": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs --check",
+    "build:ui:approvals": "tsc --noEmit -p src/approvals/ui/tsconfig.json && node scripts/build-approvals-ui.mjs",
+    "build:ui:approvals:check": "tsc --noEmit -p src/approvals/ui/tsconfig.json && node scripts/build-approvals-ui.mjs --check"
   },
   "dependencies": {
     "@agentproto/agent": "workspace:*",
@@ -197,6 +199,7 @@
     "@mastra/core": ">=1.0.0"
   },
   "devDependencies": {
+    "@agentproto/approval-ui": "workspace:*",
     "@agentproto/bridge": "workspace:*",
     "@agentproto/tooling": "workspace:*",
     "@mastra/core": "1.86.0",
