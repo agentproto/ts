@@ -578,6 +578,8 @@ describe("the options of a shell and the string of env -S are read as the progra
   it.each([
     "bash --unknown-option -n -c 'rm x'", "env -S 'rm \"unterminated'", "bash --unknown-option rm",
     // A letter, a long option or a value whose role the table of THAT shell does not establish is read as a line, doubtful.
+    // The macOS and GNU `env` end a `#` comment with the value, not with the line; the lines after a newline are still read, doubtful, in case another `env` thinks otherwise.
+    "env -S $'#c\\nrm x'", "env -S $'A=1 #c\\nrm x'",
     "bash -Z'rm x'", "bash --unknown='rm x'", "dash --debug -c 'rm x'", "zsh --nonexistent='rm x' -n", "ksh -R 'rm x' -n", "fish -s 'rm x'", "fish --unknown 'rm x'",
   ])("doubtful, so a question and never a refusal: %j", command => {
     const r = run(denyRmOnly, command)

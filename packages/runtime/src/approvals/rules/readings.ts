@@ -559,7 +559,7 @@ const baseName = (w: string): string => w.slice(w.lastIndexOf("/") + 1)
 /** A program name that expands before it is found: its value is not the text. Only the last segment counts: `~/bin/rm` runs a program called `rm`. */
 const expands = (w: string): boolean => w !== "[" && /[$`*?[\]{}~]/.test(w)
 
-type Consumed = { rest: string[]; shell?: string; lookup?: true; doubt?: true } | "unknown"
+type Consumed = { rest: string[]; shell?: string; lookup?: true; doubt?: true; tails?: string[] } | "unknown"
 
 /**
  * The words of a launcher's own options and positionals consumed; `unknown` when one of them is not known (its value, if any, cannot be told from the command).
@@ -573,12 +573,14 @@ function consumeLauncher(given: string[], spec: LauncherSpec): Consumed {
   let lookup = false
   let doubt = false
   let splits = 0
+  const tails: string[] = []
   let positional = spec.positional ?? 0
   /** Put the split value of the option read at `i` (it took `used` words) in its place. Undefined: past the bound. */
   const putBack = (value: string, used: number): boolean => {
     if ((splits += 1) > READING_LIMITS.launchers) return false
     const split = envSplit(value)
     if (split.unsure) doubt = true
+    if (split.tail !== undefined) { doubt = true; tails.push(split.tail) }
     words = [...words.slice(0, i), ...split.words, ...words.slice(i + used)]
     return true
   }
@@ -634,7 +636,7 @@ function consumeLauncher(given: string[], spec: LauncherSpec): Consumed {
     break
   }
   const rest = words.slice(i)
-  return { rest, ...(shell ? { shell: rest.join(" ") } : {}), ...(lookup ? { lookup: true as const } : {}), ...(doubt ? { doubt: true as const } : {}) }
+  return { rest, ...(shell ? { shell: rest.join(" ") } : {}), ...(lookup ? { lookup: true as const } : {}), ...(doubt ? { doubt: true as const } : {}), ...(tails.length > 0 ? { tails } : {}) }
 }
 
 /** What the arguments of a shell say it will do. */
@@ -812,11 +814,12 @@ const ENV_ESCAPES: Readonly<Record<string, string>> = { f: "\f", n: "\n", r: "\r
  * `\c` ends the string; an argument that starts with `#` ends it; `${NAME}` is a value that is not known; `;`, `&&`, `|`, `<`, `>` are ordinary characters.
  * What neither manual allows (a lone `$`, an unknown escape, a quote left open) is read as best it can and is `unsure`.
  */
-function envSplit(text: string): { words: string[]; unsure: boolean } {
+function envSplit(text: string): { words: string[]; unsure: boolean; tail?: string } {
   const words: string[] = []
   let cur = ""
   let inWord = false
   let unsure = false
+  let tail: string | undefined
   const endWord = (): void => { if (inWord) { words.push(cur); cur = ""; inWord = false } }
   /** A `${NAME}` at `at`: the index after it, or -1. */
   const braced = (at: number): number => (text[at + 1] === "{" ? text.indexOf("}", at + 2) : -1)
@@ -824,7 +827,12 @@ function envSplit(text: string): { words: string[]; unsure: boolean } {
   scan: while (i < text.length) {
     const ch = text[i]!
     if (/[ \t\n\v\f\r]/.test(ch)) { endWord(); i += 1; continue }
-    if (ch === "#" && !inWord) break
+    if (ch === "#" && !inWord) {
+      // Both `env` programs checked (macOS, GNU 9.12) end the comment with the value, not with the line. What follows a newline is read as one more line, doubtful: another `env` may think otherwise.
+      const nl = text.indexOf("\n", i)
+      if (nl >= 0 && text.slice(nl + 1).trim() !== "") tail = text.slice(nl + 1)
+      break
+    }
     if (ch === "\\") {
       const n = text[i + 1]
       i += 2
@@ -877,7 +885,7 @@ function envSplit(text: string): { words: string[]; unsure: boolean } {
     i += 1
   }
   endWord()
-  return { words, unsure }
+  return { words, unsure, ...(tail !== undefined ? { tail } : {}) }
 }
 
 /** One word list read through the launchers in front of it: the one place the program that really runs is found. */
@@ -935,6 +943,7 @@ function resolveChain(given: string[]): Chain {
       if (alt !== undefined) alts.push(alt)
     }
     if (taken.doubt === true) doubt = true
+    for (const tail of taken.tails ?? []) lines.push(tail)
     if (taken.shell !== undefined) return { levels, end: { kind: "line", text: taken.shell, via: [...via] }, inputReaches, lines, doubt, alts }
     words = taken.rest
   }
