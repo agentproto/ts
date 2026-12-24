@@ -345,7 +345,7 @@ describe("listAdaptersWithCatalog — structured hint fields", () => {
     expect(billingCredentialHint("x", undefined).commands.apiKey).toContain("<provider>")
   })
 
-  it("rows with a catalog hint or an import failure carry no hintCommands", async () => {
+  it("a catalog-hint row carries hint and traits, but no hintCode and no hintCommands; every listed row keeps the billing invariant", async () => {
     const catalog = [
       {
         slug: "totally-not-a-real-adapter-xyz",
@@ -356,7 +356,18 @@ describe("listAdaptersWithCatalog — structured hint fields", () => {
       },
     ]
     const listed = await listAdaptersWithCatalog(catalog)
-    expect(listed.every((a) => a.hintCommands === undefined)).toBe(true)
+    const fake = listed.find((a) => a.slug === "totally-not-a-real-adapter-xyz")
+    expect(fake?.hint).toBe("a · b")
+    expect(fake?.traits).toEqual(["a", "b"])
+    expect(fake?.hintCode).toBeUndefined()
+    expect(fake?.hintCommands).toBeUndefined()
+    // Holds for whichever installed adapters this machine lists, whatever
+    // credentials they have: commands exist exactly with the billing code,
+    // and such a row never carries traits.
+    for (const row of listed) {
+      expect(row.hintCommands !== undefined, row.slug).toBe(row.hintCode === "billing-credential-missing")
+      if (row.hintCode === "billing-credential-missing") expect(row.traits, row.slug).toBeUndefined()
+    }
   })
 
   it("an unresolvable row has hintCode import-failed and no traits", { timeout: 15_000 }, async () => {

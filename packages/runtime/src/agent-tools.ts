@@ -2544,7 +2544,7 @@ export function registerAgentTools(
       "`agent_start` when the model doesn't already know what's available. " +
       "COMPACT BY DEFAULT (and sized to fit the MCP result budget): each " +
       "entry carries only `slug`, `name`, `version`, `protocol`, `installed`, " +
-      "`status`, `hint`, `hintCode`, `traits`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
+      "`status`, `hint`, `hintCode`, `hintCommands`, `traits`, `deprecated`, `modes`, `modelCount` — pass `full: true` " +
       "(or `compact: false`) for the full " +
       "manifest projection (model ids/details, commands/modes — hundreds of " +
       "KB; page through it with `limit`/`cursor`). Rows come under " +
