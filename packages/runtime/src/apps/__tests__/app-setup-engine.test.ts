@@ -244,6 +244,22 @@ describe("check", () => {
     expect(r.steps[0]!.error?.code).toBe("setup_failed")
   })
 
+  it("a check whose `when` is false is not-applicable and is never written to the ledger", async () => {
+    const gated: AppSetupStep = { id: "gated", kind: "check", check: { tool: { id: "daemon_health" } }, when: { step: "where", equals: "cloud" } }
+    const store = memStore()
+    const r = await run([CHOICE, gated], store, { answers: { where: "none" } })
+    expect(statusOf(r, "gated")).toBe("not-applicable")
+    expect(store.record?.steps.some(s => s.id === "gated")).toBe(false)
+  })
+
+  it("a command that is killed or times out is reported with its real message", async () => {
+    const cmdCheck: AppSetupStep = { id: "bin", kind: "check", check: { cmd: { run: "sleep 99" } } }
+    const r = await run([cmdCheck], memStore(), { allowSetupCmd: true }, { runCommand: async () => { throw new Error("command ended by SIGTERM (timeout 30s)") } })
+    expect(r.errors[0]).toMatchObject({ code: "setup_failed", stepId: "bin" })
+    expect(r.errors[0]!.message).toContain("SIGTERM (timeout 30s)")
+    expect(r.errors[0]!.message).not.toContain("failed to start")
+  })
+
   it("a command check needs explicit consent, and yes does not give it", async () => {
     const cmdCheck: AppSetupStep = { id: "bin", kind: "check", check: { cmd: { run: "true" } } }
     let ran = 0

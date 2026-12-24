@@ -180,6 +180,29 @@ describe("app setup tools on a two-step app", () => {
     expect(dispatched).toBe(0)
   })
 
+  it("an app without setup answers ready, and keeps the dryRun the caller asked for", async () => {
+    const appDir = join(root, "app3")
+    await defineApp({
+      id: "@example/plain-app",
+      name: "Plain App",
+      agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "A worker.", model: "claude-sonnet-5" }), body: "Work." }],
+    }).emit(appDir)
+    initDataRoot(root)
+    setAppDataPlan({ dataRoot: root })
+    const appRegistry = createAppRegistry()
+    await performInstall(appDir, appRegistry, async () => [], async () => null, { skipDaemonChecks: true, workspacesConfigPath: join(root, "workspaces.json") })
+    const server = new McpServer({ name: "plain", version: "0" })
+    registerAppSetupTools(server, { appRegistry, callerScope: HOST_CALLER, dispatchTool: async () => ({ ok: true }) })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await server.connect(st)
+    const client = new Client({ name: "plain-client", version: "0" })
+    await client.connect(ct)
+    const run = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: { appId: "@example/plain-app", ...args } }).then(json)
+    expect(await run("app_setup_run", { dryRun: true })).toMatchObject({ state: "ready", dryRun: true })
+    expect(await run("app_setup_run", {})).toMatchObject({ state: "ready", dryRun: false })
+    expect(await run("app_setup_status", {})).toMatchObject({ state: "ready", dryRun: true })
+  })
+
   it("app_setup_status records nothing", async () => {
     const { client } = await boot()
     await client.callTool({ name: "app_setup_status", arguments: { appId: "@example/demo-app" } })

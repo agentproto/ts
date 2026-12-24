@@ -153,7 +153,7 @@ export function registerAppSetupTools(server: McpServer, opts: RegisterAppSetupT
     } catch (err) {
       return errorResult(`${tool}: cannot read the app's setup: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (!steps) return emptyResult(app.appId, dryRunOnly)
+    if (!steps) return emptyResult(app.appId, parsed.input.dryRun === true || dryRunOnly)
     try {
       return await runFor(app, steps, parsed.input, opts)
     } catch (err) {

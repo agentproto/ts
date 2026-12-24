@@ -99,7 +99,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
   }
   const record = (step: AppSetupStep, status: SetupStepStatus, extra: Partial<SetupLedgerStep> = {}): void => {
     // A check is never ledgered: it is evaluated again on every pass.
-    if (step.kind === "check" && status !== "not-applicable") return
+    if (step.kind === "check") return
     const at = now()
     touched.set(step.id, {
       id: step.id,

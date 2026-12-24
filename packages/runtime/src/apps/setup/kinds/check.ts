@@ -53,7 +53,7 @@ export const checkKind: StepKind<AppSetupCheckStep> = {
       try {
         exitCode = (await deps.runCommand(run)).exitCode
       } catch (err) {
-        return fail(`command failed to start: ${err instanceof Error ? err.message : String(err)}`)
+        return fail(`command failed: ${err instanceof Error ? err.message : String(err)}`)
       }
       return exitCode === exit_code ? { status: "done", live: true } : fail(`command exited ${exitCode}, expected ${exit_code}.`)
     }
