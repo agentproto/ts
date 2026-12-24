@@ -14,6 +14,10 @@
  * `agent:<cardKey>`. Reading only lists them: switching them on is not done here.
  * The `routines` of a card are exactly what the card loader returns (an
  * `extends` parent's routines are not merged in).
+ *
+ * Only the walk's winning cards are read. An app card shadowed by a workspace
+ * card with the same bare agent id is not: the workspace card overrides that
+ * agent, and reading both would fire the override and the original.
  */
 
 import { readFile, realpath, stat } from "node:fs/promises"
@@ -50,6 +54,8 @@ export interface AgentRoutineRead {
   readonly errors: ReadonlyArray<{ file: string; error: string }>
   /** Owners whose card (or one of its routine files) could not be read: their jobs are kept. */
   readonly unreadable: ReadonlySet<string>
+  /** The app list could not be read: app cards were not seen, so no `agent:app/` owner may be pruned. */
+  readonly appAgentsUnreadable: boolean
   /** A card could not be read and its owner is unknown (never read before): ownerless jobs are kept. */
   readonly unknownUnreadable: boolean
   /** The walk itself failed: every agent owner is unreadable this pass. */
@@ -71,11 +77,16 @@ async function resolveEntryFile(ref: string, cardDir: string, root: string): Pro
   const base = ref.startsWith("./") ? cardDir : root
   const target = resolve(base, ref)
   if (!inside(base, target)) throw new EntryError(`routine path '${ref}' leaves ${ref.startsWith("./") ? "the card's folder" : "its root"}`)
-  let real: string
+  const where = ref.startsWith("./") ? "the card's folder" : "its root"
   try {
-    real = await realpath(target)
-    if (!inside(await realpath(base), real)) throw new EntryError(`routine path '${ref}' leaves ${ref.startsWith("./") ? "the card's folder" : "its root"}`)
-    return (await stat(real)).isDirectory() ? join(target, "ROUTINE.md") : target
+    const realBase = await realpath(base)
+    const real = await realpath(target)
+    if (!inside(realBase, real)) throw new EntryError(`routine path '${ref}' leaves ${where}`)
+    if (!(await stat(real)).isDirectory()) return real
+    // A folder: the ROUTINE.md inside may itself be a link out, so it is resolved and checked again.
+    const file = await realpath(join(real, "ROUTINE.md"))
+    if (!inside(realBase, file)) throw new EntryError(`routine path '${ref}' leaves ${where}`)
+    return file
   } catch (err) {
     if (err instanceof EntryError) throw err
     if (isMissing(err)) throw new EntryError(`routine path '${ref}' does not exist`)
@@ -97,9 +108,11 @@ export function createAgentRoutineReader(opts: {
     const unreadable = new Set<string>()
     let unknownUnreadable = false
     let apps: readonly AgentRoutineApp[] = []
+    let appsFailed = false
     try {
       apps = opts.apps?.() ?? []
     } catch (err) {
+      appsFailed = true
       errors.push({ file: "apps", error: `app agents not readable: ${msg(err)}` })
     }
     let walk: Awaited<ReturnType<typeof walkAgentCards>>
@@ -107,7 +120,7 @@ export function createAgentRoutineReader(opts: {
       walk = await walkAgentCards({ workspace: opts.workspace, apps, ...(opts.loadAgent ? { loadAgent: opts.loadAgent } : {}) })
     } catch (err) {
       errors.push({ file: join(opts.workspace, ".agents"), error: `agent cards not readable: ${msg(err)}` })
-      return { entries: [], errors, unreadable, unknownUnreadable: false, walkFailed: true }
+      return { entries: [], errors, unreadable, unknownUnreadable: false, walkFailed: true, appAgentsUnreadable: appsFailed }
     }
     for (const conflict of walk.conflicts) errors.push({ file: conflict.cards[0]?.path ?? conflict.key, error: `agent '${conflict.key}': ${conflict.error}; only the first card is read` })
     for (const card of walk.unreadable) {
@@ -123,7 +136,7 @@ export function createAgentRoutineReader(opts: {
 
     const appDirs = new Map(apps.map(app => [app.appId, app]))
     const seen = new Set(walk.cards.map(card => card.path))
-    for (const path of [...ownerByPath.keys()]) if (!seen.has(path) && !walk.unreadable.some(u => u.path === path)) ownerByPath.delete(path)
+    for (const path of [...ownerByPath.keys()]) if (!seen.has(path) && !walk.unreadable.some(u => u.path === path) && !(appsFailed && ownerByPath.get(path)?.startsWith("agent:app/"))) ownerByPath.delete(path)
 
     const claimed = new Set(read?.claimedFiles ?? [])
     const found: AgentRoutineEntry[] = []
@@ -211,6 +224,6 @@ export function createAgentRoutineReader(opts: {
         for (const entry of group) errors.push({ file: entry.file, error: `routine name '${name}' is declared more than once (${group.map(g => g.owner).join(", ")}); none of them is registered` })
       }
     }
-    return { entries, errors, unreadable, unknownUnreadable, walkFailed: false }
+    return { entries, errors, unreadable, unknownUnreadable, walkFailed: false, appAgentsUnreadable: appsFailed }
   }
 }

@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest"
 import { join } from "node:path"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import type { CronJob, CronScheduler } from "../automation/cron-scheduler.js"
 import { createRoutineRegistrar } from "../automation/routine-registrar.js"
@@ -83,12 +83,13 @@ function setup(kind: Kind, routines: unknown[], agentId = "coach") {
   const apps = () => (kind === "app" ? [{ appId: "notes", appDir, workflows: [], agents: [{ id: agentId, path: cardPath }] }] : [])
   const cardKey = kind === "app" ? `app/notes/${agentId}` : agentId
   const cron = fakeCron()
+  const reader = createAgentRoutineReader({ workspace, apps })
   const make = (extra: Partial<Parameters<typeof createRoutineRegistrar>[0]> = {}) =>
     createRoutineRegistrar({
       workspace,
       cronScheduler: cron,
       dispatchTool: async () => ({}),
-      agentRoutines: createAgentRoutineReader({ workspace, apps }),
+      agentRoutines: reader,
       ...extra,
     })
   return { workspace, root, cardPath, cardDir: join(cardPath, ".."), cardKey, cron, make, registrar: make() }
@@ -150,17 +151,48 @@ describe.each<Kind>(["workspace", "app"])("agent routines of a %s card", kind =>
   })
 
   it("keeps the owner state when the card becomes unreadable, and reports it", async () => {
-    const f = setup(kind, ["./a.md"])
-    write(join(f.cardDir, "a.md"), cronFm("a"))
+    const f = setup(kind, ["./aa.md"])
+    write(join(f.cardDir, "aa.md"), cronFm("aa"))
+    const name = `agent:${f.cardKey}/aa`
+    const owner = `agent:${f.cardKey}`
+    // One pass while the card reads, so the reader knows which owner the card path belongs to.
+    const first = await f.registrar.reconcile()
+    expect(first.skipped).toEqual([{ id: name, reason: "agent routine, registered disabled" }])
+    // A job this card owns (a later lot creates them), recorded in the state file as after a restart.
+    await f.cron.create({ label: `routine:${name}`, schedule: "0 4 * * *", recurring: true, action: { kind: "tool", tool: "ping", inputs: {} }, createdBy: { kind: "system" } })
     const statePath = join(tmp(), "state.json")
+    writeFileSync(statePath, JSON.stringify({ registered: [name], owners: { [name]: owner } }))
     const registrar = f.make({ statePath })
-    await registrar.reconcile()
     writeFileSync(f.cardPath, "---\nid: [unclosed\n---\n")
     const r = await registrar.reconcile()
-    expect(r.errors.map(e => e.error).join("\n")).toContain("not readable")
-    expect(r.errors.some(e => e.file === f.cardPath)).toBe(true)
-    // Nothing dropped: no job is removed for the unreadable card's owner.
+    expect(r.errors.some(e => e.file === f.cardPath && e.error.includes("not readable"))).toBe(true)
     expect(r.removed).toEqual([])
+    expect(f.cron.list().map(j => j.label)).toEqual([`routine:${name}`])
+    expect(JSON.parse(readFileSync(statePath, "utf8")).owners).toEqual({ [name]: owner })
+  })
+
+  it("refuses to trigger an agent routine, while a workspace routine can still be triggered", async () => {
+    const f = setup(kind, [{ inline: cronFm("daily") }])
+    write(join(f.workspace, ".routines/ws/ROUTINE.md"), cronFm("ws"))
+    const calls: string[] = []
+    const registrar = f.make({ dispatchTool: async tool => (calls.push(tool), { content: [{ text: "ok" }] }) })
+    await expect(registrar.trigger(`agent:${f.cardKey}/daily`)).rejects.toThrow(/agent routine and is off/)
+    expect(calls).toEqual([])
+    expect((await registrar.trigger("ws")).ok).toBe(true)
+    expect(calls).toEqual(["ping"])
+  })
+
+  it("does not follow a symlink out of the card's folder, for a file or a folder entry", async () => {
+    const f = setup(kind, ["./link.md", "./linkdir", "./ok.md"])
+    const outside = tmp()
+    write(join(outside, "ROUTINE.md"), cronFm("escaped"))
+    symlinkSync(join(outside, "ROUTINE.md"), join(f.cardDir, "link.md"))
+    mkdirSync(join(f.cardDir, "linkdir"))
+    symlinkSync(join(outside, "ROUTINE.md"), join(f.cardDir, "linkdir", "ROUTINE.md"))
+    write(join(f.cardDir, "ok.md"), cronFm("ok"))
+    const r = await f.registrar.reconcile()
+    expect(f.registrar.list().map(x => x.id)).toEqual([`agent:${f.cardKey}/ok`])
+    expect(r.errors.filter(e => e.error.includes("leaves the card's folder"))).toHaveLength(2)
   })
 })
 
@@ -173,6 +205,54 @@ describe("agent routines: one file, one source", () => {
     expect(f.registrar.list().map(x => x.id)).toEqual(["dup", "agent:coach/own"])
     expect(r.errors.map(e => e.error).join("\n")).toContain("already declared by another source")
     expect(f.cron.list().map(j => j.label)).toEqual(["routine:dup"])
+  })
+})
+
+describe("agent routines: shadowed and unlisted apps", () => {
+  it("reads only the workspace card when it shadows an app's agent with the same id", async () => {
+    const workspace = tmp()
+    const appDir = tmp()
+    write(join(workspace, ".agents/coach/AGENT.md"), card("coach", [{ inline: cronFm("mine") }]))
+    const p = write(join(appDir, "coach/AGENT.md"), card("coach", [{ inline: cronFm("theirs") }]))
+    const registrar = createRoutineRegistrar({
+      workspace,
+      cronScheduler: fakeCron(),
+      dispatchTool: async () => ({}),
+      agentRoutines: createAgentRoutineReader({ workspace, apps: () => [{ appId: "notes", appDir, workflows: [], agents: [{ id: "coach", path: p }] }] }),
+    })
+    await registrar.reconcile()
+    expect(registrar.list().map(x => x.id)).toEqual(["agent:coach/mine"])
+  })
+
+  it("prunes no app agent owner when the app list cannot be read", async () => {
+    const workspace = tmp()
+    const appDir = tmp()
+    const p = write(join(appDir, "coach/AGENT.md"), card("coach", [{ inline: cronFm("daily") }]))
+    let failing = false
+    const cron = fakeCron()
+    const registrar = createRoutineRegistrar({
+      workspace,
+      cronScheduler: cron,
+      dispatchTool: async () => ({}),
+      agentRoutines: createAgentRoutineReader({
+        workspace,
+        apps: () => {
+          if (failing) throw new Error("registry unreadable")
+          return [{ appId: "notes", appDir, workflows: [], agents: [{ id: "coach", path: p }] }]
+        },
+      }),
+    })
+    await registrar.reconcile()
+    const name = "agent:app/notes/coach/daily"
+    await cron.create({ label: `routine:${name}`, schedule: "0 4 * * *", recurring: true, action: { kind: "tool", tool: "ping", inputs: {} }, createdBy: { kind: "system" } })
+    failing = true
+    const r = await registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes("app agents not readable"))).toBe(true)
+    expect(r.removed).toEqual([])
+    expect(cron.list().map(j => j.label)).toEqual([`routine:${name}`])
+    failing = false
+    const back = await registrar.reconcile()
+    expect(back.removed).toHaveLength(1)
   })
 })
 

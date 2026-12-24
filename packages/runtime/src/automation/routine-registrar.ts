@@ -19,7 +19,7 @@
  * runtime yet.
  */
 
-import { readdirSync, readFileSync, existsSync } from "node:fs"
+import { readdirSync, readFileSync, existsSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
@@ -307,6 +307,8 @@ export function createRoutineRegistrar(opts: {
     appsUnreadable: boolean
     /** The agent walk failed, or a card could not be read and its owner is unknown. */
     agentsUnreadable: boolean
+    /** The app list could not be read: no app card was seen, so no `agent:app/` owner may be pruned. */
+    appAgentsUnreadable: boolean
   }> => {
     const parsed: ParsedRoutine[] = []
     const errors: ReconcileResult["errors"] = []
@@ -369,13 +371,22 @@ export function createRoutineRegistrar(opts: {
       }
     }
     let agentsUnreadable = false
+    let appAgentsUnreadable = false
     if (opts.agentRoutines) {
-      const claimedFiles = new Set(parsed.map(p => resolve(p.file)))
+      const canonical = (file: string): string => {
+        try {
+          return realpathSync(file)
+        } catch {
+          return resolve(file)
+        }
+      }
+      const claimedFiles = new Set(parsed.map(p => canonical(p.file)))
       try {
         const read = await opts.agentRoutines({ claimedFiles })
         errors.push(...read.errors)
         for (const owner of read.unreadable) unreadable.add(owner)
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
+        appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
           declared.set(entry.name, entry.owner)
           parsed.push({ file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry })
@@ -385,7 +396,7 @@ export function createRoutineRegistrar(opts: {
         errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
       }
     }
-    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable }
+    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable }
   }
 
   const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
@@ -397,7 +408,7 @@ export function createRoutineRegistrar(opts: {
 
   return {
     reconcile: createReconcileGate(async reconcileOpts => {
-      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable } = await parseAll()
+      const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable } = await parseAll()
       lastParsed = parsed
 
       const registered: string[] = []
@@ -537,12 +548,12 @@ export function createRoutineRegistrar(opts: {
       // settled on a later pass. One unreadable app routine file does not
       // qualify: its host id is already declared, so the job is not this one's.
       const sourceUnreadable = (owner: string): boolean =>
-        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:")) || (agentsUnreadable && owner.startsWith("agent:"))
+        unreadable.has(owner) || (appsUnreadable && owner.startsWith("app:")) || (agentsUnreadable && owner.startsWith("agent:")) || (appAgentsUnreadable && owner.startsWith("agent:app/"))
       const keptJobs = new Map<string, string>()
       for (const [id, job] of existingByRoutineId) {
         if (desiredIds.has(id)) continue
         const owner = declared.get(id) ?? knownOwners.get(id)
-        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable || agentsUnreadable
+        const keep = owner !== undefined ? sourceUnreadable(owner) : unreadable.has(WORKSPACE_OWNER) || appsUnreadable || agentsUnreadable || appAgentsUnreadable
         if (keep) {
           if (owner !== undefined) keptJobs.set(id, owner)
           continue
@@ -607,8 +618,12 @@ export function createRoutineRegistrar(opts: {
         throw new Error(
           parseError
             ? `routine '${routineId}' failed to parse: ${parseError.error}`
-            : `routine '${routineId}' not found under ${routinesDir}`,
+            : `routine '${routineId}' not found`,
         )
+      }
+      // Every agent routine is off for now, and a trigger must not run what is off.
+      if (found.agent) {
+        throw new Error(`routine '${routineId}' is an agent routine and is off: a person must switch it on first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)
