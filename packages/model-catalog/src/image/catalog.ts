@@ -14,7 +14,7 @@
 export interface ImageModelDefinition {
   id: string
   name: string
-  /** Replicate model ID (e.g. "google/nano-banana-pro") */
+  /** Provider-side model ID (e.g. "google/nano-banana-pro" on Replicate, "openai/gpt-image-2.6-sunburst" on OpenRouter) */
   providerId: string
   provider: string
   capabilities: {
@@ -24,8 +24,13 @@ export interface ImageModelDefinition {
   }
   referenceImages: {
     supported: boolean
-    /** Replicate input field name for reference images */
-    fieldName: "image_input" | "input_images" | "input_image" | "none"
+    /** Provider request field name for reference images */
+    fieldName:
+      | "image_input"
+      | "input_images"
+      | "input_image"
+      | "input_references"
+      | "none"
     maxCount: number
     /** true for models that accept a single URI string (not array) */
     singular: boolean
@@ -445,6 +450,61 @@ export const IMAGE_MODEL_CATALOG: Record<string, ImageModelDefinition> = {
     },
     description: "OpenAI native image gen (text-aware, edit-capable)",
     agentVisible: true,
+  },
+
+  // ─── OpenAI GPT Image 2.6 Sunburst, served by OpenRouter ─────────────────
+  // Explicit opt-in only (agentVisible: false): never part of the default lists.
+  // Limits and formats: https://openrouter.ai/api/v1/images/models (read
+  // 2026-12-24) — input_references 0..16; aspect_ratio enum minus "auto",
+  // which is not a ratio.
+  // `baseCost` is a rough per-image reference, not what is billed: real billing
+  // is per token (see OPENROUTER_IMAGE_PRICING["openai/gpt-image-2.6-sunburst"]).
+  // Derivation: output image token price $0.00003 (OpenRouter endpoints page
+  // https://openrouter.ai/api/v1/images/models/openai/gpt-image-2.6-sunburst/endpoints,
+  // 2026-12-24) × 1,756 tokens (GPT-Image-2.6, high quality, 1024×1024,
+  // https://developers.openai.com/api/docs/guides/image-generation,
+  // "Calculating costs", 2026-12-24) = $0.05268. Inputs are not included.
+  "gpt-image-2.6-sunburst": {
+    id: "gpt-image-2.6-sunburst",
+    name: "OpenAI GPT Image 2.6 Sunburst",
+    providerId: "openai/gpt-image-2.6-sunburst",
+    provider: "openrouter",
+    capabilities: { generate: true, edit: true },
+    referenceImages: {
+      supported: true,
+      fieldName: "input_references",
+      maxCount: 16,
+      singular: false,
+    },
+    aspectRatio: {
+      supported: [
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9",
+        "4:5",
+        "5:4",
+        "2:1",
+        "1:2",
+        "3:1",
+        "1:3",
+      ],
+      default: "1:1",
+    },
+    output: "string",
+    pricing: {
+      costPerImage: 0.05268,
+      costTier: "medium",
+      billingUnit: "per_image",
+      baseCost: 0.05268,
+    },
+    description:
+      "OpenAI GPT Image 2.6 Sunburst via OpenRouter (detail-heavy, text-rich, edit-capable)",
+    agentVisible: false,
   },
 
   // ─── Google Imagen (native Gemini API, provider="google") ────────────────
