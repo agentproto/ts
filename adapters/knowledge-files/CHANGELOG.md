@@ -1,5 +1,11 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.12
+
+### Patch Changes
+
+- @agentproto/knowledge-engine@0.4.11
+
 ## 0.5.11
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @agentproto/eval
 
+## 1.1.4
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+- Updated dependencies [19245c8]
+- Updated dependencies [957b861]
+- Updated dependencies [933276c]
+- Updated dependencies [0de520a]
+  - @agentproto/driver@0.6.0
+  - @agentproto/workflow-runtime@0.24.0
+
 ## 1.1.3
 
 ### Patch Changes

@@ -1,5 +1,22 @@
 # @agentproto/sdk
 
+## 0.1.1
+
+### Patch Changes
+
+- 42217df: The ACP client and server now run on `@agentclientprotocol/sdk` 2.x, still speaking ACP v1 on the wire.
+
+  `AcpClient.connection` is now the SDK's `ClientConnection` and `AcpServer.connection` its `AgentConnection`, because SDK 2.0 removed `ClientSideConnection` and `AgentSideConnection`: call `connection.agent.request(method, params)` instead of a named method. `AcpClientOptions.handlers` keeps its shape and is exported as `AcpClientHandlers`. A `usage_update` with a negative or fractional `used` or `size` is now dropped by the SDK, and a terminal request the client has no handler for is answered with "method not found". The ACP server now also answers `initialize`, `authenticate`, `session/new` and `session/load`, which it does not implement, with "method not found" instead of an internal error.
+
+- 1ad37c6: Guard variables written in the user's Codex config (`[shell_environment_policy.set]`), for the Codex app for instance, no longer change the Codex sessions the daemon guards. Those sessions keep the guard settings the daemon gave them, or the host's.
+- cb85f67: The command guard now covers the commands of Codex sessions and the terminals the daemon opens.
+
+  Codex runs each command in a login shell, which put the real tools back ahead of the guard's PATH shims. A guarded Codex session now also gets the daemon's PATH through `shell_environment_policy.set.PATH` in its `CODEX_CONFIG`; the user's Codex config file is only read, its other variables still apply, and a `PATH` it sets stays behind the shims. Codex sessions follow the host's configured guard mode, like other agents.
+
+  Terminals (`terminal_start`, the terminal panel, a restart into a terminal) get the installed shims first on PATH, with the caller `terminal` in the journal and in `observe` mode unless their caller or the daemon's env sets `AGENTPROTO_COMMAND_GUARD`: they are journaled, never blocked.
+
+  `@agentproto/sdk` now declares `smol-toml`, which the bundled harness imports.
+
 ## 0.1.0
 
 ### Minor Changes

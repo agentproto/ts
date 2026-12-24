@@ -1,5 +1,11 @@
 # @agentproto/guardpoint
 
+## 0.2.1
+
+### Patch Changes
+
+- b4dba77: Add package homepage metadata and installation/basic usage documentation.
+
 ## 0.2.0
 
 ### Minor Changes

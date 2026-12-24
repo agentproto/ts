@@ -1,5 +1,28 @@
 # @agentproto/run
 
+## 0.5.0
+
+### Minor Changes
+
+- c73eaa8: In `app_call`, the calling app is proven by its call token.
+
+  A valid call token (header `x-agentproto-app-call` on `/mcp`) names the calling app: `callerAppId` becomes optional with a token, and a different value is refused. A token that is malformed, unknown, expired or from another daemon is refused, never read as no token. A step of a workflow calls as the app that owns the workflow file. Without either, `callerAppId` is a declaration: it is counted and written once per pair of apps (without the content of the call), and the operator-only setting `tools.appCallDeclared` (`report` by default, `on`) refuses it.
+
+  The session behind a token stays behind the run the call starts, at any depth of calls: its explicit refusals and the rules written for it judge the provider's tools as if it called them, and its own refusal of `app_call` applies to the call.
+
+  The provider's tools are told the calling app by `AGENTPROTO_CALLER_APP_ID` and `AGENTPROTO_CALLER_APP_PROVED`, always set by the daemon (empty when no app called), and `WorkflowRun` gains an optional `callerApp` field (`{ appId, proved }`); a record without it reads as before. The token is never written to the run, the journal, an error or the provider.
+
+- eaeb5b9: A session started by another session inherits the explicit tool refusals of its launchers, read at each call along the chain the written rules use, with a copy taken at the start that survives a restart and a gone launcher. The new `tools.inheritDeny` setting (`report` by default, `on`; operator only) decides whether the refusal is enforced or only reported once per session and tool. A session records the launcher the daemon attested apart from its lineage parent, and a workflow run keeps what each launcher inherited apart from its own refusals (`RunLauncher.inheritedDenyGrants`), applied under the same setting.
+- 547196b: A workflow run keeps the sessions that started it (`WorkflowRun.launchers`, with their proof level and the explicit tool refusals they carried), and each tool step is judged for each of them when it runs. A retry or a resume reads the list written with the run and adds the session that retried; an agent step starts its session with the same refusals; an app tool step whose driver asks for them receives the call token and the session. A run no session started behaves as before.
+
+### Patch Changes
+
+- Updated dependencies [19245c8]
+- Updated dependencies [957b861]
+- Updated dependencies [933276c]
+- Updated dependencies [0de520a]
+  - @agentproto/workflow-runtime@0.24.0
+
 ## 0.4.2
 
 ### Patch Changes

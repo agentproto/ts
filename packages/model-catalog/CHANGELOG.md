@@ -1,5 +1,19 @@
 # @agentproto/model-catalog
 
+## 0.22.0
+
+### Minor Changes
+
+- 47e0dfa: Add `gpt-image-2.6-sunburst` (OpenAI GPT Image 2.6 Sunburst, served by OpenRouter) to the image catalog. It accepts up to 16 reference images and is not agent-visible, so it is only used when chosen explicitly; default image lists and routing are unchanged. Its per-image `baseCost` is a reference value; real billing is per token.
+
+  The `referenceImages.fieldName` union (in `ImageModelDefinition`, `ImageReferenceImagesSchema` and the catalog-sync image generator) now also accepts `"input_references"`, the request field OpenRouter uses for reference images.
+
+- d49e43b: Map variable OpenRouter pricing to an explicit `variablePricing` flag: expose cache/reasoning metadata when supplied, treat 0/0 placeholders on variable-priced routes as unpriced (not free) in pricing, diffing, snapshots, usage and billing fallback paths, and label them as "variable pricing" in CLI and UI renderers.
+
+### Patch Changes
+
+- 63da4cd: Sync generated catalog data from the pinned provider sources.
+
 ## 0.21.0
 
 ### Minor Changes

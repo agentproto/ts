@@ -1,5 +1,35 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.13.0
+
+### Minor Changes
+
+- 8b3b3f2: Follow-ups: a wait nobody answers goes back to its owner instead of being shown again. New optional `followups.represent.reengageAfter` (for example `"P2D"`): past that delay the daemon stops presenting the card and sends the owning agent one notice for all its silent waits, in active hours and within `maxPerDay`. Off by default.
+
+  Also fixed: an agent can close (`withdrawn`, with a reason) a wait whose approval expired unanswered; a card snoozed past its expiry wakes its owner at the date the human chose; the commitment opened by a yes closes `kept` when the approval is consumed; due notices say how to close each entry.
+
+### Patch Changes
+
+- 965e370: Teach `ap-sentinel` how to keep a watch honest: `sentinel_watch` refuses a made-up `types` name (an older daemon stores it and the watch stays silent); the list of event types `local-gh` really sends (a push and a comment send none); who is watched automatically (the session that opened the PR and its direct parent); how to prove a watch is alive; and what to tell the person waiting. The `sentinel_watch` tool reference gains the same pitfalls, and `drive-agents` routes to the skill. The sentinels guide no longer says a failing check is reported when a watch is created, and says where an event goes when its target session is closed or crashed.
+- 560d9fe: `agentproto approvals panel` opens the approvals panel in the browser with its "Rules" tab able to read the rules. It asks the daemon for a one-time code (valid 60 seconds, used once) with this machine's operator proof and puts it in the address's fragment, so a browser never sends it to a server; the page exchanges it for a token that reads the rules for 15 minutes, kept in the page's memory only. The address is shown only when the browser could not be opened, or with `--print`. The command is the operator's: it is refused inside an agent session.
+- d22d127: Remove the Code Team and Content Team apps from `@agentproto/apps`. The `codeTeam` and `contentTeam` exports, the `@agentproto/apps/code-team` and `@agentproto/apps/content-team` subpaths and their agents and workflows are gone, and `agentproto-apps-sync` no longer emits them or lists them in the catalog. The package is still 0.x, where a minor carries breaking changes.
+
+  Migration: stop importing them. If you still want either team, copy its agents and workflows from the last published version into your own app and declare it with `@agentproto/app`.
+
+  `agentproto-apps-sync` only writes; it removes nothing. A machine that already ran it keeps the `code-team` and `content-team` folders and any installed copy until they are removed by hand (uninstall the apps and delete `<base-dir>/code-team` and `<base-dir>/content-team`). A fresh sync rewrites the catalog, so the two entries disappear from it; only the folders and the installation remain. The mastra-agent adapter test drops its Code Team case, and the `ap-apps` skill examples use a placeholder app id.
+
+- 991a560: Follow-ups: the delay before an agent is told about its silent waits, and what the notice asks it to do, can be set per agent. New optional `followups.represent.reengageByAgent` (`{ "<agent label>": { after?, note? } }`, `after: false` turns it off for that agent) and `followups.represent.reengageNote`. Two rules stay in every notice: silence is not an agreement, and one message per subject with no second attempt.
+
+  Also fixed for that notice: a wait whose agent cannot be started is flagged `orphaned`, a notice sent late says so, and its failed attempts no longer count against the notice of a later expiry.
+
+- 3bf9f1e: List the `operator-credential` CLI verb in the agentproto skill pack's verb table as an operator-only exception.
+- 1210407: `sentinel_list`, `GET /sentinels` and `agentproto sentinel list` take filters `sessionId`, `status` and `subject` (AND), leave expired records out unless asked for (`status` naming them, or `includeEnded`), return the newest 50 by default (`limit`, `0` = no cut) and say what they left out (`total`, `endedOmitted`, `truncated`). `feeds` is returned by `sentinel_list` only when no filter is given, or with `includeFeeds`. `agentproto sentinel list --json` still prints the bare array and writes what was left out to stderr.
+
+  `sentinel_watch` (create and join, MCP and `POST /sentinels`) drops empty or blank names from `types` before anything is stored or checked, so `types: [""]` behaves like no types given instead of storing a watch that never matches.
+
+- 12fb4a3: `sentinel_watch` (MCP and `POST /sentinels`) now refuses a `types` name no provider of the subject can send (`unknown_types`, nothing created, the message lists the real names), refuses a request where none of the types can arrive through the chosen provider (`types_never_sent`), and returns `emits` and `neverSent` on success. Providers declare what they send through the new optional `emittedTypes(subject)`. `agentproto sentinel watch` prints the `neverSent` list as a warning. local-gh's shared poller now also reports failed workflow runs outside a PR, so a repo watch can ask for `github.workflow_run.completed` (one extra `gh run list` per snapshot, only while a live repo-wide watch can receive it; a PR-only feed still costs one `gh` call per snapshot). A `github:` name without an event and action (`github.pull_request`, `github.foo`) is refused.
+- d374c7d: The `ap-git-hygiene` skill and the review-lanes reference now follow a standing merge go-ahead when the repo's `AGENTS.md` records one: an agent merges a PR that passes every check listed there, instead of asking for a yes on each PR. Auto-merge stays off limits.
+
 ## 0.12.1
 
 ### Patch Changes

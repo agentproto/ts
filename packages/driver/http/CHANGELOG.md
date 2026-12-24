@@ -1,5 +1,12 @@
 # @agentproto/driver-http
 
+## 0.3.7
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.3.6
 
 ### Patch Changes
