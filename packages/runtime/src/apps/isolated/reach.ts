@@ -146,7 +146,7 @@ const fromWorkflowRun = (a: Record<string, unknown>): string[] => { if (runApp =
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
 const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
-export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean; /** The job as the scheduler holds it, for `jobOwnerUnknown`. */ jobOf?(jobId: string): { createdBy?: { kind: string }; label?: string } | undefined }
+export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean; /** The job as the scheduler holds it, for `jobOwnerUnknown`. */ jobOf(jobId: string): { createdBy?: { kind: string }; label?: string } | undefined }
 let routines: RoutineLookup | undefined
 /** How the daemon names the app a routine or a job was made for (the registrar's, never read from a name); returns a function that puts back what was there. */
 export function installRoutines(r: RoutineLookup | undefined): () => void { const before = routines; routines = r; return () => { if (routines === r) routines = before } }
@@ -176,7 +176,7 @@ export const jobOwnerUnknown = (job: { createdBy?: { kind: string }; label?: str
 const fromJobId = (a: Record<string, unknown>): string[] => {
   const id = String(a.jobId ?? "")
   const known = routines ? jobApps(routines, id) : []
-  return orEvery(routines !== undefined && known.length === 0 && routines.jobOf !== undefined && jobOwnerUnknown(routines.jobOf(id), routines.settled()) ? [...known, ...everyIsolated()] : known)
+  return orEvery(routines !== undefined && known.length === 0 && jobOwnerUnknown(routines.jobOf(id), routines.settled()) ? [...known, ...everyIsolated()] : known)
 }
 // "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
 export const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])

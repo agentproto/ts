@@ -61,7 +61,7 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: record, appRoutines: () => { if (!control.readable) throw new Error("apps not readable"); return [src(RULES)] }, appRoutineEnabled: () => control.enabled })
   const reg = registrar
   const restoreIso = restore
-  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled() })
+  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled(), jobOf: id => inner.get(id) })
   restore = () => { restoreRoutines(); restoreIso?.() }
   if (reconcile) await registrar.reconcile()
   const job = scheduler.list().find(j => j.label === `routine:${RULES}/nightly`)!

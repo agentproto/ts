@@ -89,7 +89,7 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
   const uninstallIso = installIsolation(isolation ? isolatedInput(appRegistry, isolation) : undefined)
   installRunApps(fakeRunner ? (runId: string) => (fakeRunner!.status as (r: string) => { appId?: string } | undefined)(runId)?.appId : undefined)
-  const uninstallRoutines = installRoutines(fakeRegistrar ? { appsOfRoutine: ref => (ref.startsWith(`${RULES}/`) ? [RULES] : []), appsOfJob: id => (id === "job-rules" ? [RULES] : []), routineOfJob: () => undefined, settled: () => true } : undefined)
+  const uninstallRoutines = installRoutines(fakeRegistrar ? { appsOfRoutine: ref => (ref.startsWith(`${RULES}/`) ? [RULES] : []), appsOfJob: id => (id === "job-rules" ? [RULES] : []), routineOfJob: () => undefined, settled: () => true, jobOf: () => undefined } : undefined)
   const uninstall = () => { uninstallIso(); installRunApps(undefined); uninstallRoutines() }
   try {
     return await fn({
