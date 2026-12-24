@@ -12,6 +12,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
+import { APP_CALL_TOKEN_HEADER } from "../approvals/app-calls/tokens.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
@@ -796,6 +797,101 @@ describe("the routine and cron routes follow the app a routine or a job was made
       const op = await rig.call("/cron/job-rules", { method: "PATCH", body, headers: operatorCredentialHeaders({ url, method: "PATCH", body, env: {} }) })
       expect(op.status, op.body).toBe(200)
       expect(effects).toEqual([`enable ${OTHER}/nightly`, "update job-rules"])
+    })
+  })
+})
+
+describe("the reads a required panel declares are the only thing served on its host outside /apps/<id>/", () => {
+  const PANEL = "@acme/panel-desk"
+  const INBOX = "/approvals/inbox"
+  const same = { "sec-fetch-site": "same-origin" }
+  const withPanel = (ids: unknown, extra: Partial<IsolationInput> = {}): IsolationInput => ({ setting: readIsolationSetting(ids === undefined ? undefined : { isolated: ids }), required: [PANEL], reads: { [PANEL]: [INBOX] }, ...extra })
+  const onPanel = (rig: Rig, path: string, init: Init = {}) => rig.call(path, { ...init, host: rig.label(PANEL), headers: { ...same, ...(init.headers ?? {}) } })
+  let engines = 0
+  const withApprovals = async (isolation: IsolationInput | undefined, fn: (rig: Rig, ids: { mine: string; other: string; none: string }) => Promise<void>): Promise<void> => {
+    approvals = createApprovalsEngine({ homeDir: join(dir, `panel-reads-${++engines}`), sessionEvents: createSessionEventBus() })
+    try {
+      const make = (extra: Record<string, unknown>) => approvals!.request({ kind: "k", title: "SECRET-TITLE", preview: { summary: "SECRET-PREVIEW" }, payload: { n: "SECRET-PAYLOAD" }, ...extra } as never, { operator: true }).id
+      const ids = { mine: make({ appId: RULES }), other: make({ appId: OTHER }), none: make({}) }
+      await withServer(isolation, rig => fn(rig, ids))
+    } finally { approvals!.dispose(); approvals = undefined }
+  }
+  const refusedAt = (a: Answer) => a.status === 403 && /forbidden_isolated_route|forbidden_origin/.test(a.body)
+
+  it("a browser's own GET (Sec-Fetch-Site: same-origin, no Origin) is served; its own Origin is too", async () => {
+    await withApprovals(withPanel([]), async rig => {
+      const a = await onPanel(rig, `${INBOX}?limit=5`)
+      expect(a.status, a.body).toBe(200)
+      const b = await onPanel(rig, INBOX, { headers: { origin: rig.own(PANEL) } })
+      expect(b.status, b.body).toBe(200)
+    })
+  })
+  it("every other route, method, proof of origin and spelling of the path is refused on the host of the panel", async () => {
+    await withApprovals(withPanel([]), async (rig, ids) => {
+      const paths = ["/approvals", "/approvals/rules", "/approvals/rules/preview", `/approvals/${ids.other}`, `/approvals/${ids.other}/decision`, "/sessions", "/mcp", "/workflows", "/health", "/", "/apps",
+        `${INBOX}/`, `/${INBOX}`, `${INBOX}/..%2Frules`, "/approvals/%69nbox", "/Approvals/inbox", "/approvals/INBOX", `${INBOX};x`, `${INBOX}%00`, `${INBOX}/x`, "/approvals/inbox2", "/x/../approvals/inbox", `${INBOX}?crossApp=${encodeURIComponent(RULES)}`, `${INBOX}?crossApp=`]
+      for (const p of paths) expect(refusedAt(await onPanel(rig, p)), p).toBe(true)
+      for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
+        const a = await onPanel(rig, INBOX, { method, ...(["POST", "PUT", "PATCH"].includes(method) ? { body: "{}" } : {}) })
+        expect(refusedAt(a), method).toBe(true)
+      }
+      for (const headers of [{ "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "none" }, { origin: "http://evil.example" }, { origin: rig.own(OTHER) }, { origin: `http://127.0.0.1:${rig.port}` }, { origin: "null" }]) {
+        expect(refusedAt(await rig.call(INBOX, { host: rig.label(PANEL), headers })), JSON.stringify(headers)).toBe(true)
+        expect(refusedAt(await onPanel(rig, INBOX, { headers })), JSON.stringify(headers)).toBe(true)
+      }
+      // No proof presented on this host opens another route: not the daemon's token, not an operator's credentials, not an app's call token.
+      const bearer = { authorization: "Bearer test-bearer", [APP_CALL_TOKEN_HEADER]: "x", ...operatorCredentialHeaders({ url: `http://${rig.label(PANEL)}/approvals/rules`, method: "GET", env: {} }) }
+      for (const p of ["/approvals/rules", "/approvals", "/sessions", `/approvals/${ids.other}`]) expect(refusedAt(await onPanel(rig, p, { headers: bearer })), p).toBe(true)
+    })
+  })
+  it("the list is for the app of the host: another isolated app's host, a required panel without a declaration, and an unlisted host read nothing", async () => {
+    await withApprovals(withPanel([RULES]), async rig => {
+      expect(refusedAt(await rig.call(INBOX, { host: rig.label(RULES), headers: same }))).toBe(true)
+      expect((await onPanel(rig, INBOX)).status).toBe(200)
+    })
+    await withApprovals(withPanel([], { reads: {} }), async rig => {
+      expect(refusedAt(await onPanel(rig, INBOX))).toBe(true)
+    })
+    await withApprovals(withPanel([], { reads: { "@acme/not-required": [INBOX] } }), async rig => {
+      expect(refusedAt(await onPanel(rig, INBOX))).toBe(true)
+    })
+  })
+  it("the usual host and another app's page answer as they did before the panel existed", async () => {
+    const answers: string[][] = []
+    for (const isolation of [{ setting: readIsolationSetting({ isolated: [RULES] }) }, withPanel([RULES])]) {
+      await withApprovals(isolation, async rig => {
+        const out: string[] = []
+        for (const [p, init] of [[INBOX, {}], ["/approvals", {}], ["/approvals/rules", {}], [ui(OTHER), {}], [tool(OTHER), post], [INBOX, { headers: same }]] as Array<[string, Init]>) {
+          const a = await rig.call(p, init)
+          out.push(`${p} ${a.status} ${/^\{/.test(a.body) ? Object.keys(JSON.parse(a.body)).sort().join(",") : "html"}`)
+        }
+        const w = await rig.call(INBOX, { host: rig.label(RULES), headers: same })
+        out.push(`rules-host ${w.status}`)
+        answers.push(out)
+      })
+    }
+    expect(answers[1]).toEqual(answers[0])
+  })
+  it("with a setting that cannot be read, the read is refused with 503 like the pages, and nothing else is opened", async () => {
+    await withApprovals(withPanel("nope"), async rig => {
+      const a = await onPanel(rig, INBOX)
+      expect(a.status, a.body).toBe(503)
+      expect(a.body).toMatch(/apps_isolated_setting_invalid/)
+      expect((await onPanel(rig, "/approvals")).status).not.toBe(200)
+      expect((await rig.call(INBOX)).status, "the usual host is not asked").not.toBe(503)
+    })
+  })
+  it("a browser's own read has no Origin: the content of an isolated app's request is withheld, the others are whole", async () => {
+    await withApprovals(withPanel([RULES]), async (rig, ids) => {
+      const a = await onPanel(rig, INBOX)
+      expect(a.status, a.body).toBe(200)
+      expect(a.body).toContain(ids.mine)
+      expect(JSON.stringify(JSON.parse(a.body))).not.toMatch(new RegExp(`${ids.mine}[^}]*SECRET`))
+      const mine = (JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>).find(i => i.id === ids.mine)!
+      expect(mine.approval.withheld).toBe("app_isolated")
+      expect(mine.approval.title).toBeUndefined()
+      const other = (JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>).find(i => i.id === ids.other)!
+      expect(other.approval.title).toBe("SECRET-TITLE")
     })
   })
 })

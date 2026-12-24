@@ -431,6 +431,28 @@ export function createRoutineRegistrar(opts: {
       ? { workspaceRoot: p.app.appDir, routineDir: dirname(p.file), bundledWorkflows: p.app.workflows }
       : { workspaceRoot: workspace, routineDir: dirname(p.file) }
 
+  // Closed over the registrar, never called through `this`: a method handed to another module (`appsOfJob` of the lookup) keeps working detached.
+  const appsOfRoutine = (ref: string): string[] => {
+    const owners = [...(seenOwners.get(ref) ?? []), ...lastParsed.filter(p => p.frontmatter.id === ref).map(p => p.owner), ...(knownOwners.has(ref) ? [knownOwners.get(ref)] : [])]
+    return [...new Set(owners.map(appOfOwner).filter((a): a is string => a !== undefined))]
+  }
+
+  const routineOfJob = (jobId: string): string | undefined => {
+    if (reading) return undefined
+    // The scheduler handed to the registrar may itself ask whose a job is (to hide its output): the label is read once, not again from there.
+    reading = true
+    try {
+      const label = cronScheduler.get(jobId)?.label
+      return label?.startsWith(JOB_LABEL_PREFIX) ? label.slice(JOB_LABEL_PREFIX.length) : undefined
+    } finally { reading = false }
+  }
+
+  const appsOfJob = (jobId: string): string[] => {
+    const made = appOfJobId.get(jobId)
+    const ref = routineOfJob(jobId)
+    return [...new Set([...(made !== undefined ? [made] : []), ...(ref !== undefined ? appsOfRoutine(ref) : [])])]
+  }
+
   return {
     reconcile: createReconcileGate(async reconcileOpts => {
       inFlight++
@@ -691,26 +713,11 @@ export function createRoutineRegistrar(opts: {
       return passed && inFlight === 0
     },
 
-    appsOfRoutine(ref) {
-      const owners = [...(seenOwners.get(ref) ?? []), ...lastParsed.filter(p => p.frontmatter.id === ref).map(p => p.owner), ...(knownOwners.has(ref) ? [knownOwners.get(ref)] : [])]
-      return [...new Set(owners.map(appOfOwner).filter((a): a is string => a !== undefined))]
-    },
+    appsOfRoutine,
 
-    routineOfJob(jobId) {
-      if (reading) return undefined
-      // The scheduler handed to the registrar may itself ask whose a job is (to hide its output): the label is read once, not again from there.
-      reading = true
-      try {
-        const label = cronScheduler.get(jobId)?.label
-        return label?.startsWith(JOB_LABEL_PREFIX) ? label.slice(JOB_LABEL_PREFIX.length) : undefined
-      } finally { reading = false }
-    },
+    routineOfJob,
 
-    appsOfJob(jobId) {
-      const made = appOfJobId.get(jobId)
-      const ref = this.routineOfJob(jobId)
-      return [...new Set([...(made !== undefined ? [made] : []), ...(ref !== undefined ? this.appsOfRoutine(ref) : [])])]
-    },
+    appsOfJob,
 
     actingApp(job) {
       if (!job.label?.startsWith(JOB_LABEL_PREFIX)) return undefined

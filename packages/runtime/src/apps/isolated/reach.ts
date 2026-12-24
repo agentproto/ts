@@ -21,7 +21,7 @@ import matter from "gray-matter"
 import { readFile } from "node:fs/promises"
 import { join as joinPath, resolve as resolvePath } from "node:path"
 
-import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
+import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, settingIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
 import { appUiToolId } from "../ui-apps.js"
 import { expandAppDataPlanPath } from "../data-plan.js"
 import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
@@ -49,8 +49,11 @@ export function runWithReach<T>(req: IncomingMessage, fn: () => T): T {
 export const inRequest = (): boolean => storage.getStore() !== undefined
 
 let installed: IsolationInput | undefined
-/** Whether any app is served on its own origin (or the setting is unreadable, which closes every app). */
-export const anyIsolated = (): boolean => isolatedIdsOf(installed).length > 0 || isolationInvalid(installed)
+/**
+ * Whether any app of the operator's setting is served on its own origin (or the setting is unreadable, which closes every app). A required
+ * panel does not count: it cannot be installed and has no data, routine or workflow, so it gives no reason to close on doubt.
+ */
+export const anyIsolated = (): boolean => settingIdsOf(installed).length > 0 || isolationInvalid(installed)
 /** Whether this app is served on its own origin under the setting the daemon booted with. */
 export const isIsolatedApp = (appId: string): boolean => isolatedTargetOf(installed, appId) !== undefined
 /** The daemon's reading of `apps.isolated`, set once at boot. Returns a function that puts back what was there. */
@@ -162,8 +165,8 @@ export const jobApps = (l: RoutineLookup, jobId: string): string[] => {
 const orEvery = (known: string[]): string[] => (routines === undefined || !routines.settled() ? [...new Set([...known, ...everyIsolated()])] : known)
 const fromRoutineRef = (a: Record<string, unknown>): string[] => { const ref = String(a.ref ?? ""); return orEvery(routines ? routineApps(routines, ref) : []) }
 const fromJobId = (a: Record<string, unknown>): string[] => { const id = String(a.jobId ?? ""); return orEvery(routines ? jobApps(routines, id) : []) }
-// "Every app": each isolated one, or the closed setting itself when it cannot be read.
-const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...isolatedIdsOf(installed)])
+// "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
+const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
 const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
 const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
 
@@ -231,7 +234,7 @@ export function appDoorRefusal(tool: string, args: unknown): DoorRefusal | undef
   if (door === undefined || "public" in door) return undefined
   const a = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
   const ids = door.apps(a)
-  if (ids.length === 0 && door.unknownFromPage === true && storage.getStore()?.origin !== undefined && (isolatedIdsOf(installed).length > 0 || isolationInvalid(installed))) return refusal()
+  if (ids.length === 0 && door.unknownFromPage === true && storage.getStore()?.origin !== undefined && (settingIdsOf(installed).length > 0 || isolationInvalid(installed))) return refusal()
   for (const id of ids) {
     const r = isolatedAppRefusal(id, { ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
     if (r) return r

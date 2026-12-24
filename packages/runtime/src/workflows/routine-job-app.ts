@@ -30,7 +30,7 @@ export interface OutputDeps {
 }
 
 /**
- * Whose output a job's records hold: `{ app }` for a job made for an app's routine, `"unknown"` for a job that may be one but whose
+ * Whose output a job's records hold: `{ apps }` (every app it may belong to) for a job made for an app's routine, `"unknown"` for a job that may be one but whose
  * app is not known yet (the history is read back from disk before the registrar's first pass), `undefined` for any other job.
  * `job` is undefined for a run whose job is gone.
  */
