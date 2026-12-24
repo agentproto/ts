@@ -33,7 +33,11 @@ export interface RulesSnapshot {
 }
 
 export async function readRulesSnapshot(configPath: string, stateDir: string): Promise<RulesSnapshot> {
-  const config = await readConfigStrict(configPath)
+  return snapshotOf(await readConfigStrict(configPath), stateDir)
+}
+
+/** The same reading, from a configuration already read (a caller that needs the file itself beside the rules reads it once). */
+export function snapshotOf(config: object | "unreadable", stateDir: string): RulesSnapshot {
   const seal = readRulesSeal(stateDir)
   if (config === "unreadable") return { loaded: "unreadable", seal }
   const input = loadRulesInput(config, stateDir, seal)
