@@ -44,7 +44,7 @@ const conversations = (): ConversationStore => ({ async open() {}, async appendT
 const TOKEN = "test-daemon-token"
 const run = { runId: "run_1", workflowId: "wf", status: "running" }
 
-async function withServer(fn: (base: string, seen: { touched: string[]; calls: string[] }) => Promise<void>): Promise<void> {
+async function withServer(fn: (base: string, seen: { touched: string[]; calls: string[] }) => Promise<void>, over: { token?: boolean } = {}): Promise<void> {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
   const seen = { touched: [] as string[], calls: [] as string[] }
   // Anything behind a route records that it was reached; a refused write must leave this empty.
@@ -61,7 +61,7 @@ async function withServer(fn: (base: string, seen: { touched: string[]; calls: s
   const http = await startHttpServer({
     port,
     auth: { mode: "none" },
-    token: TOKEN,
+    ...(over.token === false ? {} : { token: TOKEN }),
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations: conversations(),
     events: createRuntimeEvents(),
@@ -120,20 +120,38 @@ describe("HTTP write routes go through one browser-origin check by default", () 
     })
   })
 
-  it("serve a request with no Origin, an allowed origin or the per-boot token as before", async () => {
+  it("serve a request with no Origin, an allowed origin or the per-boot token as before, with the real status and the write done", async () => {
     await withServer(async (base, seen) => {
       const port = new URL(base).port
+      // The status each route answers when it is served, and what it did.
+      const served: Record<string, number> = {
+        "POST /workflows": 201,
+        "POST /workflows/run_1/cancel": 200,
+        "POST /workflows/run_1/escalation/resolve": 200,
+        "POST /heartbeat/tick": 202,
+        "POST /not-a-route-yet": 404,
+        "PUT /also-not-a-route": 404,
+      }
+      const behind: Record<string, string> = { "/routine-defs": "routineRegistrar.", "/policies": "supervisor.", "/sentinels": "sentinels.", "/llm-endpoint": "llmEndpoint." }
       for (const w of WRITES) {
-        for (const headers of [{}, { origin: `http://localhost:${port}` }, { origin: "https://elsewhere.example", authorization: `Bearer ${TOKEN}` }]) {
+        for (const headers of [{}, { origin: `http://localhost:${port}` }, { origin: "https://elsewhere.example", authorization: `Bearer ${TOKEN}` }] as Array<Record<string, string>>) {
+          const label = `${w[0]} ${w[1]} ${JSON.stringify(headers)}`
+          const callsBefore = seen.calls.length
+          const touchedBefore = seen.touched.length
           const res = await send(base, w, headers)
           const body = (await res.json().catch(() => ({}))) as { error?: string }
-          expect(body.error, `${w[0]} ${w[1]} ${JSON.stringify(headers)}`).not.toBe("forbidden_origin")
+          expect(body.error, label).not.toBe("forbidden_origin")
+          const key = `${w[0]} ${w[1]}`
+          if (key in served) expect(res.status, label).toBe(served[key])
+          if (key in served && served[key] !== 404) expect(seen.calls.length, label).toBe(callsBefore + 1)
+          const family = Object.keys(behind).find(f => w[1].startsWith(f))
+          // The route was reached: it used its service, or it answered its own validation (400) first.
+          if (family) expect(seen.touched.slice(touchedBefore).some(t => t.startsWith(behind[family]!)) || res.status === 400, label).toBe(true)
+          if (family) expect(res.status, label).not.toBe(404)
         }
       }
-      expect(seen.calls).toContain("start")
-      expect(seen.calls).toContain("cancel")
-      expect(seen.calls).toContain("resolve")
-      expect(seen.calls).toContain("tick")
+      expect(seen.calls.filter(c => c === "start")).toHaveLength(3)
+      expect(seen.calls.filter(c => c === "tick")).toHaveLength(3)
     })
   })
 
@@ -198,11 +216,65 @@ describe("the listed routes keep their own gate", () => {
     })
   })
 
+  it("answer the pairing request as before from a foreign origin, and refuse any other write under /device-pair", async () => {
+    await withServer(async base => {
+      const open = await fetch(`${base}/device-pair/request`, { method: "POST", headers: json, body: "{}" })
+      const foreign = await fetch(`${base}/device-pair/request`, { method: "POST", headers: { ...json, origin: "https://elsewhere.example" }, body: "{}" })
+      expect(foreign.status).toBe(open.status)
+      expect(((await foreign.json().catch(() => ({}))) as { error?: string }).error).not.toBe("forbidden_origin")
+      for (const path of ["/device-pair/invented", "/device-pair/request/x", "/device-pair"]) {
+        const res = await fetch(`${base}${path}`, { method: "POST", headers: { ...json, origin: "https://elsewhere.example" }, body: "{}" })
+        expect(res.status, path).toBe(403)
+        expect(((await res.json()) as { error?: string }).error).toBe("forbidden_origin")
+      }
+    })
+  })
+
+  it("check the token-gated families too when no token is configured: a foreign origin is refused with 403 and nothing is touched; no Origin is served as before", async () => {
+    await withServer(async (base, seen) => {
+      const writes: Array<[string, string]> = [["POST", "/sessions/s1/prompt"], ["POST", "/workspaces"], ["PUT", "/bundles/x"], ["POST", "/user-presets"], ["PATCH", "/config"], ["POST", "/pairings/offer"], ["POST", "/sandboxes/exec"], ["POST", "/providers/reload"]]
+      for (const [method, path] of writes) {
+        const res = await fetch(`${base}${path}`, { method, headers: { ...json, origin: "https://elsewhere.example" }, body: "{}" })
+        expect(res.status, `${method} ${path}`).toBe(403)
+        expect(((await res.json()) as { error?: string }).error).toBe("forbidden_origin")
+      }
+      expect(seen.touched).toEqual([])
+      for (const [method, path] of writes) {
+        const res = await fetch(`${base}${path}`, { method, headers: json, body: "{}" })
+        const body = (await res.json().catch(() => ({}))) as { error?: string }
+        expect(body.error, `${method} ${path}`).not.toBe("forbidden_origin")
+        expect(res.status, `${method} ${path}`).not.toBe(401)
+      }
+    }, { token: false })
+  })
+
+  it("leave /inbound, /mcp and /approvals to their own answer for a foreign origin, never the shared one", async () => {
+    await withServer(async base => {
+      for (const path of ["/inbound", "/mcp", "/approvals"]) {
+        const res = await fetch(`${base}${path}`, { method: "POST", headers: { ...json, origin: "https://elsewhere.example" }, body: "{}" })
+        const body = (await res.json().catch(() => ({}))) as { error?: string }
+        expect(body.error, path).not.toBe("forbidden_origin")
+        expect(res.status, path).not.toBe(200)
+      }
+    })
+  })
+
+  it("keep the view registration of a panel host served from a foreign origin with no token, while another token-gated family answers 403", async () => {
+    await withServer(async base => {
+      const foreign = { ...json, origin: "https://elsewhere.example" }
+      const views = await fetch(`${base}/mcp-app-sandbox/views`, { method: "POST", headers: foreign, body: JSON.stringify({ html: "<p>x</p>" }) })
+      expect(((await views.json().catch(() => ({}))) as { error?: string }).error).not.toBe("forbidden_origin")
+      const other = await fetch(`${base}/workspaces`, { method: "POST", headers: foreign, body: "{}" })
+      expect(other.status).toBe(403)
+    }, { token: false })
+  })
+
   it("lists each exemption with a reason, and the check applies to anything else", () => {
     for (const e of WRITE_ORIGIN_EXEMPTIONS) {
       expect(e.reason.length).toBeGreaterThan(10)
       expect(writeNeedsOriginCheck("POST", e.path)).toBe(false)
-      expect(writeNeedsOriginCheck("POST", `${e.path}/x`)).toBe(false)
+      expect(writeNeedsOriginCheck("POST", `${e.path}/x`)).toBe(e.exact === true)
+      expect(writeNeedsOriginCheck("POST", e.path, false)).toBe(e.needsToken === true)
     }
     expect(writeNeedsOriginCheck("POST", "/mcpx")).toBe(true)
     expect(writeNeedsOriginCheck("POST", "/workflows")).toBe(true)

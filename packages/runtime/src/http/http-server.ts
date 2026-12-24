@@ -2364,6 +2364,7 @@ export async function startHttpServer(
           return
         }
 
+        if (writeNeedsOriginCheck(req.method, path, !!opts.token) && !presentsPerBootToken(req) && guardBrowserOrigin(req, res)) return
         if (deviceRoute(req.method ?? "GET", path) !== undefined) {
           await handleDeviceRoute(req, res, req.method ?? "GET", path, {
             ...(opts.approvals ? { approvals: opts.approvals } : {}),
@@ -2380,8 +2381,7 @@ export async function startHttpServer(
         // origins, a widget embed token and the bearer; a link-session credential
         // keeps its own path. Exempt: `/health` (public probe), `/apps/*`, `/mcp*`
         // and `/approvals*` (their own origin/token gates). Every write (not GET, HEAD, OPTIONS) goes
-        // through the same check unless `write-origin-exemptions.ts` lists its route.
-        if (writeNeedsOriginCheck(req.method, path) && !presentsPerBootToken(req) && guardBrowserOrigin(req, res)) return
+        // through the same check (applied before the device routes) unless `write-origin-exemptions.ts` lists its route.
         if (
           (req.method === "GET" || req.method === "HEAD") &&
           path !== "/health" &&
