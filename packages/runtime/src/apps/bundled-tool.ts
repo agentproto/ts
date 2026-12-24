@@ -8,6 +8,7 @@ import { appManifestOf } from "./approval-manifest.js"
 import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
 import { callerAppEnv } from "./app-call-caller.js"
+import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
 import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
@@ -62,7 +63,7 @@ export async function runBundledAppTool(
     // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
     const declared = appManifestOf(approvalContext?.installed)
     const call = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV) && !(callerSessionId !== undefined && revokedSince(callerSessionId, mark))
-      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}) })
+      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}), launchers: currentRunLaunchers()?.map(({ gone: _gone, ...l }) => l) })
       : undefined
     // Retired while the manifest or the approval was awaited: no token, so nothing could consume what was held.
     if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")

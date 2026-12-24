@@ -23,7 +23,7 @@ import { createAppRegistry, type InstalledApp } from "../apps/registry.js"
 import { registerAppTools } from "../apps/tools.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
-import { currentRunApp, currentRunLaunchers, withRunApp } from "../orchestration/run-launchers-context.js"
+import { currentRunApp, currentRunLaunchers, withRunApp, withRunLaunchers } from "../orchestration/run-launchers-context.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { resetInheritDenyMode } from "../tools/inherit-deny.js"
@@ -293,5 +293,105 @@ describe("a call that only declares its caller", () => {
     expect(declaredCallCounts()).toHaveLength(DECLARED_PAIRS_MAX)
     expect(declaredCallCounts().some(c => c.declaredApp === "@t/app0")).toBe(false)
     expect(declaredCallCounts().some(c => c.declaredApp === `@t/app${DECLARED_PAIRS_MAX + 49}`)).toBe(true)
+  })
+})
+
+describe("a workflow opened from a step of another app", () => {
+  const args = { appId: PROVIDER, workflow: "do-it" }
+  it("a run no app owns declares its caller, a run another app owns calls as that app, and the step after it is the first app's again", async () => {
+    setConfig({ appCallDeclared: "on" })
+    await withRunApp(CONSUMER, async () => {
+      const outsideApp = await withRunApp(undefined, () => callApp("mcp tool", undefined, { ...args, callerAppId: CONSUMER }))
+      expect(outsideApp.text).toMatch(/only declared/)
+      expect(await withRunApp(undefined, async () => currentRunApp())).toBeUndefined()
+      const otherApp = await withRunApp(THIRD, () => callApp("mcp tool", undefined, args))
+      expect(otherApp.isError, otherApp.text).toBe(false)
+      expect(seen.at(-1)!.args.callerApp).toEqual({ appId: THIRD, proved: true })
+      const back = await callApp("mcp tool", undefined, args)
+      expect(back.isError, back.text).toBe(false)
+      expect(seen.at(-1)!.args.callerApp).toEqual({ appId: CONSUMER, proved: true })
+      expect(currentRunApp()).toBe(CONSUMER)
+    })
+  })
+})
+
+describe("every session behind the run the calling tool is a step of", () => {
+  const args = { appId: PROVIDER, workflow: "do-it" }
+  const own = (tool: string): Grant => deny(tool)
+  const launcher = (sessionId: string, extra: Record<string, unknown> = {}) => ({ sessionId, proved: true, ...extra })
+  const tokenWith = (sessionId: string, launchers: ReturnType<typeof launcher>[]) => mintCallToken({ appId: CONSUMER, toolId: "send", sessionId, sessionProved: true, launchers: launchers as never }).token
+  const ids = () => (seen[0]!.launchers as Array<{ sessionId: string }>).map(l => l.sessionId)
+
+  it("the run it starts keeps them all, with the refusals each carried, one that is gone included", async () => {
+    setConfig({ inheritDeny: "on" })
+    const s2 = sessionFor("none")
+    const copy = [own("do_it_tool")]
+    const res = await callApp("mcp tool", tokenWith(s2, [launcher("sess_gone", { denyGrants: copy }), launcher(s2)]), args)
+    expect(res.isError, res.text).toBe(false)
+    expect(ids()).toEqual(["sess_gone", s2])
+    expect((seen[0]!.launchers as Array<{ denyGrants?: unknown[] }>)[0]!.denyGrants).toEqual(copy)
+    const live = sessionFor("own")
+    seen.length = 0
+    const again = await callApp("mcp tool", tokenWith(s2, [launcher(live), launcher(s2), launcher(live)]), args)
+    expect(again.isError, again.text).toBe(true)
+  })
+
+  it("a refusal of app_call itself by any of them stops the call: a live one, a gone one (its copy), one that inherited it under on and not under report", async () => {
+    const s2 = sessionFor("none")
+    setConfig({ inheritDeny: "on" })
+    const gone = await callApp("mcp tool", tokenWith(s2, [launcher("sess_gone", { denyGrants: [own("app_call")] }), launcher(s2)]), args)
+    expect(gone.isError).toBe(true)
+    expect(gone.text).toMatch(/app_call/)
+    const inherited = (): ReturnType<typeof tokenWith> => tokenWith(s2, [launcher("sess_gone", { inheritedDenyGrants: [own("app_call")] }), launcher(s2)])
+    expect((await callApp("mcp tool", inherited(), args)).isError).toBe(true)
+    resetInheritDenyMode()
+    setConfig({ inheritDeny: "report" })
+    seen.length = 0
+    const report = await callApp("mcp tool", inherited(), args)
+    expect(report.isError, report.text).toBe(false)
+    expect((seen[0]!.launchers as Array<{ inheritedDenyGrants?: unknown[] }>)[0]!.inheritedDenyGrants).toHaveLength(1)
+  })
+
+  it("the ones of the run's own context are kept too, and none is listed twice", async () => {
+    setConfig({})
+    const s2 = sessionFor("none")
+    const res = await withRunLaunchers([{ sessionId: "sess_ctx", proved: false }], () => callApp("mcp tool", tokenWith(s2, [launcher(s2)]), args))
+    expect(res.isError, res.text).toBe(false)
+    expect(ids().sort()).toEqual(["sess_ctx", s2].sort())
+  })
+})
+
+describe("the error code", () => {
+  it("is in the answer beside the text, for the refusals of the caller and for the ones of the provider", async () => {
+    setConfig({ appCallDeclared: "on" })
+    const code = async (token: string | undefined, a: Record<string, unknown>) => (JSON.parse((await callApp("mcp tool", token, { appId: PROVIDER, workflow: "do-it", ...a })).text) as { errorCode?: string; error: string })
+    expect((await code("apct_forged", {})).errorCode).toBe("token-invalid")
+    expect((await code(mintCallToken({ appId: CONSUMER, toolId: "t", sessionProved: false }).token, { callerAppId: THIRD })).errorCode).toBe("caller-mismatch")
+    expect((await code(undefined, {})).errorCode).toBe("caller-missing")
+    expect((await code(undefined, { callerAppId: CONSUMER })).errorCode).toBe("declaration-refused")
+    expect((await code(mintCallToken({ appId: OTHER, toolId: "t", sessionProved: false }).token, {})).errorCode).toBe("not-declared")
+    expect((await code(mintCallToken({ appId: CONSUMER, toolId: "t", sessionProved: false }).token, { workflow: "nope" })).errorCode).toBe("workflow-not-allowed")
+    const s = sessionFor("own")
+    expect((await code(mintCallToken({ appId: CONSUMER, toolId: "t", sessionId: s, sessionProved: true }).token, {})).errorCode).toBe("session-refused")
+    const refused = await code(undefined, { callerAppId: CONSUMER })
+    expect(refused.error).toMatch(/only declared/)
+  })
+})
+
+describe("the token header on /mcp", () => {
+  it("opens nothing but app_call: the tool list and the answer of another tool are the same with it and without it", async () => {
+    const withHeader = async (headers: Record<string, string>) => {
+      const client = new Client({ name: "c", version: "0" })
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }))
+      try {
+        const names = (await client.listTools()).tools.map(t => t.name).sort()
+        const listed = (await client.callTool({ name: "app_list", arguments: {} })) as { isError?: boolean; content: Array<{ text?: string }> }
+        return { names, listed: JSON.stringify(listed) }
+      } finally {
+        await client.close()
+      }
+    }
+    const token = mintCallToken({ appId: CONSUMER, toolId: "send", sessionId: sessionFor("none"), sessionProved: true }).token
+    expect(await withHeader({ [APP_CALL_TOKEN_HEADER]: token })).toEqual(await withHeader({}))
   })
 })

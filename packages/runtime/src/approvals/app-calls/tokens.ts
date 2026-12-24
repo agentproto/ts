@@ -14,6 +14,7 @@ import { createHash, randomBytes } from "node:crypto"
 
 import type { AppManifestCategories } from "../classification.js"
 import type { GateCall } from "../call-gate/types.js"
+import type { RunLauncher } from "@agentproto/run"
 
 /** The environment variable a driver lists in `sandbox.env.pass` to receive the token. */
 export const APP_CALL_TOKEN_ENV = "AGENTPROTO_APP_CALL_TOKEN"
@@ -58,6 +59,8 @@ export interface AppCallGrant {
   reservedApprovalId?: string
   /** What the app's manifest declared about its approval requests when the call started. Absent: the manifest has no `approvals` block. */
   declared?: AppManifestCategories
+  /** Every session behind the run this call is a step of, as the daemon knew them at launch (their refusals included). Internal: never in the token, never in an answer. */
+  launchers?: readonly RunLauncher[]
   expiresAt: number
 }
 
@@ -93,6 +96,7 @@ export function mintCallToken(input: {
   approvalException?: true
   reservedApprovalId?: string
   declared?: AppManifestCategories
+  launchers?: readonly RunLauncher[]
   /** The tool's own timeout; the token never outlives {@link APP_CALL_TOKEN_MAX_MS}. */
   timeoutMs?: number
   now?: number
@@ -110,6 +114,7 @@ export function mintCallToken(input: {
     ...(input.approvalException ? { approvalException: true as const } : {}),
     ...(input.reservedApprovalId !== undefined ? { reservedApprovalId: input.reservedApprovalId } : {}),
     ...(input.declared !== undefined ? { declared: input.declared } : {}),
+    ...(input.launchers !== undefined && input.launchers.length > 0 ? { launchers: input.launchers } : {}),
   })
   return { token, end: () => void live.delete(hash) }
 }

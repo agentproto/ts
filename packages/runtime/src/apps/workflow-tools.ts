@@ -137,7 +137,7 @@ export async function resolveAppToolsForWorkflow(
           const sid = sessionOf(callFor)
           // No token for a launcher that is gone or that retired while the approval was awaited: a token without a live session would read as the operator's.
           const call = launchers.length > 0 && declaresToken && callFor !== undefined && sid !== undefined && !revokedSince(callFor.sessionId, mark)
-            ? mintCallToken({ appId, toolId: tool.id, sessionProved: callFor?.proved === true, timeoutMs: tool.timeoutMs, ...(sid !== undefined ? { sessionId: sid } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(appManifestOf(installed) ? { declared: appManifestOf(installed)! } : {}) })
+            ? mintCallToken({ appId, toolId: tool.id, sessionProved: callFor?.proved === true, timeoutMs: tool.timeoutMs, ...(sid !== undefined ? { sessionId: sid } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(appManifestOf(installed) ? { declared: appManifestOf(installed)! } : {}), launchers })
             : undefined
           if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")
           const hostEnv = {

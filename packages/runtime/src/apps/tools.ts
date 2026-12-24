@@ -502,11 +502,11 @@ function textResult(body: unknown): { content: { type: "text"; text: string }[] 
   return { content: [{ type: "text", text: JSON.stringify(body) }] }
 }
 
-function errorResult(text: string): {
+function errorResult(text: string, errorCode?: string): {
   content: { type: "text"; text: string }[]
   isError: true
 } {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text }) }], isError: true }
+  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
 }
 
 function notEnabled(tool: string): ReturnType<typeof errorResult> {
@@ -1185,8 +1185,7 @@ export type AppCallErrorCode =
   | "not-enabled"
   | "token-invalid"
   | "caller-mismatch"
-  | "caller-missing"
-  | "declaration-refused"
+  | "caller-missing" | "declaration-refused" | "session-refused"
 
 export type AppCallResult =
   | { readonly ok: true; readonly output: unknown; readonly runId: string; readonly durationMs: number }
@@ -4136,7 +4135,7 @@ export function registerAppTools(
       "behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to " +
       "the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / " +
       "provider-not-installed / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
-      "caller-mismatch / caller-missing / declaration-refused).",
+      "caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     {
       callerAppId: z.string().optional().describe("The installed consumer app making the call. Optional with a valid call token (header x-agentproto-app-call), which names the app itself; a different value is refused."),
       appId: z.string().describe("The provider app id — must be in the caller's requires.apps."),
@@ -4158,9 +4157,9 @@ export function registerAppTools(
     },
     async input => {
       const via = await appCallVia({ token: opts.appCallToken, declaredApp: input.callerAppId, targetApp: input.appId, sessions: opts.registry, args: input })
-      if (!via.ok) return errorResult(via.error)
+      if (!via.ok) return errorResult(via.error, via.errorCode)
       const result = await via.within(() => performAppCall(appRegistry, input, { ...(workflowRunner ? { workflowRunner } : {}), caller: via.caller }))
-      if (!result.ok) return errorResult(result.error)
+      if (!result.ok) return errorResult(result.error, result.errorCode)
       return textResult({ ok: true, output: result.output, runId: result.runId, durationMs: result.durationMs })
     },
   )
