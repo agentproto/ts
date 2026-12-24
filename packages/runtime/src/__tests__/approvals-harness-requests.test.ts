@@ -49,7 +49,7 @@ const until = async (cond: () => boolean, what: string): Promise<void> => {
   throw new Error(`never became true: ${what}`)
 }
 const ficheOf = (): ReturnType<ApprovalsEngine["list"]>[number] | undefined => engine.list().find(r => r.target === "harness:claude/Write")
-const park = (over: Record<string, unknown> = {}) => parkHeld(registry, { cwd: workspace, harness: "claude", nameProved: true, toolName: "Write", rawInput: { path: "a.txt", content: "A" }, ...over })
+const park = (over: Record<string, unknown> = {}) => parkHeld(registry, { cwd: workspace, harness: "claude", toolName: "Write", rawInput: { path: "a.txt", content: "A" }, ...over })
 const audit = (): Array<Record<string, any>> => {
   const path = join(home, "audit", "audit-log.jsonl")
   return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)) : []
