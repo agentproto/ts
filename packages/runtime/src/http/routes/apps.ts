@@ -1,4 +1,5 @@
 import { isSameApp } from "@agentproto/apps"
+import { markRefusedByRule } from "../../apps/cross-app-count.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
@@ -65,6 +66,7 @@ export async function handleAppUiToolCall(
   if (crossCall) {
     const refusal = crossAppCallRefusal(appRegistry, crossCall, body.tool)
     if (refusal) {
+      markRefusedByRule(res)
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
       res.end(JSON.stringify({ error: "cross_app_refused", code: refusal.code, message: `cross-app call refused: ${refusal.message}` }))
       return

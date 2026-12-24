@@ -621,6 +621,8 @@ export interface RuntimeHttpServerOptions {
    *  and GET /scopes/:scopeId/apps routes for applying apps to scopes. Same
    *  service the MCP `app_apply/app_unapply/app_list_applied` tools use. */
   appRegistry?: AppRegistry
+  /** Counts which apps' pages call which app (`apps/cross-app-count.ts`); the gateway's own. Absent: nothing is counted. */
+  pageCalls?: import("../apps/cross-app-count.js").PageCallCounter
   /** Optional — mirrors the install logic from app-tools.ts, threaded through
    *  so both the MCP verb and the HTTP route can call it. Required when
    *  `appRegistry` is wired. */

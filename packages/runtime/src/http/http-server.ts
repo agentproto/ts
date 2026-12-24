@@ -262,7 +262,7 @@ import {
   BundleValidationError,
   type Bundle,
 } from "../bundles.js"
-import { appCallTokenOf } from "../approvals/app-calls/tokens.js"; import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"; import { callerRefusalsNow } from "../tools/inherit-deny.js"
+import { appCallTokenOf } from "../approvals/app-calls/tokens.js"; import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"; import { callerRefusalsNow } from "../tools/inherit-deny.js"; import { countPageCall } from "../apps/cross-app-count.js"
 import type { WorktreeProvisioner } from "../git/isolation.js"
 
 import { contextContinuityInputSchema } from "../spawn/field-schemas.js"
@@ -5254,7 +5254,7 @@ export async function startHttpServer(
         // GET itself is NOT — it's the P0 tunnel-auth gate's one static-shell
         // exemption (`tunnelBearerAllowed`'s doc), so a phone can load the
         // page before it has anywhere to put the bearer.
-        if (opts.appRegistry && path.startsWith("/apps/")) {
+        if (opts.appRegistry && path.startsWith("/apps/") && countPageCall(req, res, path, opts.pageCalls)) {
           // Optional trailing slash: a basepath-mounted @tanstack/react-router
           // app (session-chat) rewrites the address bar to ".../ui/" on first
           // render regardless of `trailingSlash`, so a reload requests it.

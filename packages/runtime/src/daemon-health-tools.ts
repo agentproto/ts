@@ -19,8 +19,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import type { SandboxSessionStats } from "./sessions/types.js"
 import { loadInstanceId } from "./http/instance-id.js"
+import type { PageCallReport } from "./apps/cross-app-count.js"
+import { z } from "zod"
 
 export interface RegisterDaemonHealthToolsOptions {
+  /** The counts of pages that call an app (`apps/cross-app-count.ts`), read only when asked for. */
+  appPageCalls?: () => Promise<PageCallReport>
+  /** The caller is an app (a call token and no session): it is not served the counts. */
+  appPageCallsRefused?: boolean
   workspace: string
   registered: readonly string[]
   startedAt: number
@@ -143,8 +149,8 @@ export function registerDaemonHealthTools(
       "`instanceId`. `alive` is always true when the tool returns successfully; if " +
       "the daemon is unreachable the failure is observed as a thrown/failed tool " +
       "call at the transport level, not as a false field.",
-    {},
-    async () => {
+    { appPageCalls: z.boolean().optional().describe("Also return which apps' pages call which app, counted so far (ids and numbers only). Refused to an app call that has no session.") },
+    async input => {
       const pausedJobs = opts.pausedCronJobs?.() ?? []
       const accountHealth = await (opts.accountHealth?.() ?? Promise.resolve([])).catch(() => [])
       return text({
@@ -175,6 +181,9 @@ export function registerDaemonHealthTools(
         accountHealth,
         cron: { paused: pausedJobs.length, pausedJobs },
         ...(opts.sandboxSessions ? { sandboxSessions: opts.sandboxSessions() } : {}),
+        ...(input.appPageCalls === true && opts.appPageCalls
+          ? { appPageCalls: opts.appPageCallsRefused === true ? { refused: "an app call is not served the page-call counts" } : await opts.appPageCalls().catch(() => ({ unreadable: true })) }
+          : {}),
       })
     },
   )

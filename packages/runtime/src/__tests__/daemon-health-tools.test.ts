@@ -206,4 +206,34 @@ describe("daemon_health", () => {
     expect(tools.map(t => t.name)).toContain("daemon_health")
     await close()
   })
+
+  describe("the page-call counts (`appPageCalls`)", () => {
+    const report = { version: 1 as const, since: "2026-12-24T00:00:00.000Z", rows: [], dropped: 0, totals: { same: 3, other: 0, unknown: 0, "non-browser": 0 } }
+    const call = async (extra: Partial<Parameters<typeof registerDaemonHealthTools>[1]>, args: Record<string, unknown>) => {
+      const { client, close } = await buildHarness(workspace, [], startedAt, false, false, 0, extra)
+      const body = JSON.parse(textOf(await client.callTool({ name: "daemon_health", arguments: args }))) as Record<string, unknown>
+      await close()
+      return body
+    }
+    it("is not in the usual answer, and is not read unless asked for", async () => {
+      let reads = 0
+      const body = await call({ appPageCalls: async () => { reads += 1; return report } }, {})
+      expect(body).not.toHaveProperty("appPageCalls")
+      expect(reads).toBe(0)
+    })
+    it("is returned when asked for", async () => {
+      expect((await call({ appPageCalls: async () => report }, { appPageCalls: true })).appPageCalls).toEqual(report)
+    })
+    it("is refused to an app call with no session, and is not even read", async () => {
+      let reads = 0
+      const body = await call({ appPageCalls: async () => { reads += 1; return report }, appPageCallsRefused: true }, { appPageCalls: true })
+      expect(body.appPageCalls).toEqual({ refused: expect.stringContaining("app call") })
+      expect(reads).toBe(0)
+    })
+    it("a read that fails does not fail the probe", async () => {
+      const body = await call({ appPageCalls: async () => { throw new Error("disk") } }, { appPageCalls: true })
+      expect(body.alive).toBe(true)
+      expect(body.appPageCalls).toEqual({ unreadable: true })
+    })
+  })
 })
