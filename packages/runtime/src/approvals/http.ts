@@ -1,6 +1,6 @@
 /**
  * HTTP twins over the approvals engine — for non-MCP clients (a product
- * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`,
+ * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`,
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
  * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
@@ -44,7 +44,7 @@
 
 import { appDoorRefusal, isolatedAppRefusal } from "../apps/isolated/reach.js"
 import { listSeenBy, seenBy, isWithheldFor, type MayRead } from "./isolated-view.js"
-import { handleRulesRead, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
+import { handleRulesGrantMint, handleRulesRead, RULES_GRANT_PATH, RULES_PATH, RULES_PREVIEW_PATH, type RulesReadSources } from "./rules-read/route.js"
 import { APP_CALL_PROOF_PATH, handleAppCallProof } from "./app-calls/proof.js"
 import { APP_CALL_TOKEN_HEADER } from "./app-calls/tokens.js"
 import { handleAttestedConsume, handleAttestedOpen } from "./app-calls/open.js"
@@ -82,6 +82,7 @@ import { cappedExpiresAt } from "./requestable-targets.js"
 import { answerBodyTooLarge, readApprovalBody } from "./bounded-body.js"
 import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { handleInbox, INBOX_PATH } from "./inbox/route.js"
+import type { RulesGrants } from "./rules-read/grants.js"
 import type { InboxSources } from "./inbox/inbox.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 import { daemonOnlyFieldSupplied } from "./request-intake/caller-fields.js"
@@ -140,6 +141,8 @@ export interface ApprovalsHttpAuth {
   presentsLinkSession?: boolean
   /** Where `GET /approvals/rules` and `/rules/preview` read the rules from. Absent ⇒ the configuration file and the engine's own folder. */
   rulesRead?: RulesReadSources
+  /** The store of the rules panel's codes and tokens. Absent ⇒ the daemon's own (empty at every start). */
+  rulesGrants?: RulesGrants
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -486,7 +489,8 @@ async function handleApprovalsRoutes(
     return true
   }
 
-  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead)
+  if (path === RULES_GRANT_PATH) return handleRulesGrantMint(req, res, auth.rulesGrants)
+  if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead, auth.rulesGrants)
   // A request of an app served on its own origin leaves with its content withheld for a reader that may not reach the app (`isolated-view.ts`).
   const may: MayRead = appId => isolatedAppRefusal(appId) === undefined || webClickGate(req, auth) === undefined
   const shown = <R extends ApprovalRecord>(r: R) => seenBy(r, may)
