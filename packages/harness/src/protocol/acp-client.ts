@@ -271,6 +271,12 @@ export interface AcpProtocolOptions {
    */
   rulesLook?: RulesLook
   /**
+   * Release, under `permissionHold`: a request this look says `true` for is not held but goes to the handler above, once, as
+   * without the hold. For a question that only a native line of the daemon raised and that no rule speaks about. A look that
+   * throws, or says `false`, leaves the request held. Never a verdict. Forwarded to `createAcpClient({ permissionRelease })`.
+   */
+  holdRelease?: RulesLook
+  /**
    * Opt into mid-turn steering via a concurrent `session/prompt` for a
    * harness that does not advertise the ACP `_session/steering` extension
    * but folds a mid-turn user message into its running turn (opencode).
@@ -353,6 +359,20 @@ export function createAcpProtocolArm(
         // Permission-hold mode: surface + park requests for the daemon inbox
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
+        ...(options.permissionHold && options.holdRelease
+          ? {
+              permissionRelease: async (params: unknown) => {
+                const p = params as AcpPermissionRequestParams
+                return options.holdRelease!({
+                  toolName: resolvePermissionToolName(p, announced),
+                  ...(announced.dialect ? { declaredToolName: announced.dialect.fromRequest(p.toolCall) } : {}),
+                  toolCallId: p.toolCall?.toolCallId,
+                  rawInput: p.toolCall?.rawInput,
+                  options: (p.options ?? []).filter((o): o is { optionId: string; kind?: string } => typeof o?.optionId === "string"),
+                })
+              },
+            }
+          : {}),
         ...(options.rulesLook
           ? {
               rulesLook: async (params: unknown) => {

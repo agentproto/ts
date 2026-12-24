@@ -116,6 +116,11 @@ export interface PolicySubjectInput {
 export interface PolicyCall extends PolicySubjectInput {
   /** The top-level input of the call, for `[field]` patterns. */
   input?: Record<string, unknown>
+  /**
+   * The input cannot be read (an OpenCode `execute` fetch: the address is inside the program). A rule on a field of it may apply, so the call is
+   * read as a doubtful one: at least a question, and a `deny` that cannot be read becomes a question, never a refusal.
+   */
+  inputUnknown?: boolean
   subjects?: PolicySubjectInput[]
 }
 

@@ -164,6 +164,47 @@ describe("a built-in agent's refusal that held without our line holds with it", 
   })
 })
 
+describe("which written questions only our line raised, with the built-in agents in play", () => {
+  it("an agent's built-in refusal asks nothing: the question on `edit`, born of our line (the plan folder's exception, asked), is releasable like any other", () => {
+    expect(ask(undefined, ["edit"]).report.releasable).toEqual(["edit"])
+    expect(ask(undefined, ["edit", "webfetch", "shell"]).report.releasable).toEqual(["edit", "webfetch", "shell"])
+  })
+
+  it("a question that existed without us is never released: an operator's ask, in the general block or in a built-in agent's own block", () => {
+    expect(ask(undefined, ["edit"], [f("g", { permission: { edit: "ask" } })]).report.releasable).toEqual([])
+    expect(ask(undefined, ["edit"], [f("g", { agent: { explore: { permission: { edit: "ask" } } } })]).report.releasable).toEqual([])
+    expect(ask(undefined, ["edit"], [f("g", { agent: { plan: { permission: { edit: { "/x/*": "ask" } } } } })]).report.releasable).toEqual([])
+  })
+
+  it("`read` (asked for a `.env` by default) and a star line release nothing", () => {
+    expect(ask(undefined, ["read"]).report.releasable).toEqual([])
+    expect(ask(undefined, ["*"]).report.releasable).toEqual([])
+  })
+})
+
+describe("a markdown agent may carry a question of its own, which is not read: nothing is released", () => {
+  const md = (...names: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-md-rel-"))
+    mkdirSync(join(dir, ".opencode", "agents"), { recursive: true })
+    for (const n of names) writeFileSync(join(dir, ".opencode", "agents", `${n}.md`), "---\ndescription: mine\n---\nbody\n")
+    return readOpencodeConfigs({ projectFiles: ["opencode.json", ".opencode/opencode.json"] } as never, dir, {})
+  }
+  it("a built-in name and a name of no built-in: the line is written, releasable is empty, and the report says why", () => {
+    for (const name of ["explore", "zzmine"]) {
+      const { report } = ask(undefined, ["shell"], md(name))
+      expect(report.written).toEqual(["shell"])
+      expect(report.releasable).toEqual([])
+      expect(report.releaseHeldBy).toBe("markdown-agents")
+    }
+  })
+  it("the witness, with no markdown file: unchanged", () => {
+    const { report } = ask(undefined, ["shell"], md())
+    expect(report.releasable).toEqual(["shell"])
+    expect(report.releaseHeldBy).toBeUndefined()
+  })
+})
+
+
 // Each case is a synchronous walk that can take several seconds on a loaded CI machine (the first one fills the shared memos): the default 5 s is too short.
 describe("crossing built-in agents, keys, operator layers and our lines, against an independent reader", { timeout: 60_000 }, () => {
   // The cases are synchronous: yield to the event loop after each one, or vitest's worker messaging times out ("Timeout calling onTaskUpdate") when they run back to back.

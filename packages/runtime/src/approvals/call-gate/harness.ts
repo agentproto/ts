@@ -88,7 +88,8 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
   const callOf = (peek: boolean) => ({
     site: "harness" as const, target, sessionId: p.sessionId, payload, pathWithoutRule: true as const,
     ...(p.command !== undefined ? { matchString: p.command, shell: true as const } : {}),
-    ...(input !== undefined ? { input } : {}),
+    // An `execute` fetch: its input is the program, not the fetch; the address is unknown, so a rule on a field of it is read as doubtful (a question, never a refusal).
+    ...(p.viaExecute ? { inputUnknown: true as const } : input !== undefined ? { input } : {}),
     ...(p.hookDeny !== undefined ? { hookDeny: { rule: p.hookDeny } } : {}),
     ...(peek ? { peek: true as const } : {}),
   })

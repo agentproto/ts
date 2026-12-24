@@ -125,7 +125,7 @@ export interface PatternSubject {
   input?: Record<string, unknown> | undefined
 }
 
-export function patternMatches(pattern: ParsedPattern, subject: PatternSubject, ignoreGlob = false): boolean {
+export function patternMatches(pattern: ParsedPattern, subject: PatternSubject, ignoreGlob = false, ignoreField = false): boolean {
   if (!pattern.understood) return false
   if (ignoreGlob && pattern.glob !== undefined) return false
   switch (pattern.toolKind) {
@@ -141,7 +141,7 @@ export function patternMatches(pattern: ParsedPattern, subject: PatternSubject, 
       if (!subject.key.startsWith(pattern.toolValue)) return false
       break
   }
-  if (pattern.field !== undefined) {
+  if (pattern.field !== undefined && !ignoreField) {
     const input = subject.input
     const value = input !== undefined && Object.hasOwn(input, pattern.field) ? input[pattern.field] : undefined
     if (pattern.fieldValue === undefined) {

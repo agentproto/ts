@@ -30,7 +30,7 @@ export interface NativeLinesView {
   /** The session has a look that no rule needs any more: harmless. */
   retentionNoLongerNeeded?: true
   /** OpenCode: what its adapter did with the lines, said plainly (a limit hides a rule's line; an operator's `deny` is kept). */
-  adapter?: { keptByOperatorDeny: string[]; /** No line was written because a config layer denies the tool and a stronger one does not: the tool is NOT refused by that, and OpenCode's question is not asked. */ notAskedLayerDeny: string[]; agentsTouched: string[]; /** Keys an agent refused before our general line, written back in its own block. */ restoredInAgents: Record<string, string[]>; /** Agents a markdown file defines: no block of ours. */ agentsNotWritten: string[]; /** Lines written in an agent's own block and not in the config-level one. */ onlyInAgentBlocks: string[]; limit?: string; notRead: string[] }
+  adapter?: { keptByOperatorDeny: string[]; /** No line was written because a config layer denies the tool and a stronger one does not: the tool is NOT refused by that, and OpenCode's question is not asked. */ notAskedLayerDeny: string[]; agentsTouched: string[]; /** Keys an agent refused before our general line, written back in its own block. */ restoredInAgents: Record<string, string[]>; /** Agents a markdown file defines: no block of ours. */ agentsNotWritten: string[]; /** Present when a markdown agent file keeps every question held under `permissionHold`: its own questions are not read. */ releaseHeldByMarkdownAgents?: true; /** Lines written in an agent's own block and not in the config-level one. */ onlyInAgentBlocks: string[]; limit?: string; notRead: string[] }
   note?: string
 }
 
@@ -103,7 +103,7 @@ export async function nativeLinesView(sessionId: string): Promise<{ nativeLines?
       ...(retention === "not-yet" ? { retentionNotYetApplied: true as const } : {}),
       ...(retention === "no-longer" ? { retentionNoLongerNeeded: true as const } : {}),
       ...(was.adapter !== undefined
-        ? { adapter: { keptByOperatorDeny: [...was.adapter.keptDeny], notAskedLayerDeny: [...(was.adapter.coveredDeny ?? [])], agentsTouched: [...was.adapter.agents], restoredInAgents: Object.fromEntries(Object.entries(was.adapter.restoredDeny ?? {}).map(([k, v]) => [k, [...v]])), agentsNotWritten: [...(was.adapter.agentsNotWritten ?? [])], onlyInAgentBlocks: [...new Set(Object.values(was.adapter.agentLines ?? {}).flat())].filter(k => !was.adapter!.written.includes(k)), ...(limitText(was.adapter) !== undefined ? { limit: limitText(was.adapter)! } : {}), notRead: OPENCODE_NOT_READ } }
+        ? { adapter: { keptByOperatorDeny: [...was.adapter.keptDeny], notAskedLayerDeny: [...(was.adapter.coveredDeny ?? [])], agentsTouched: [...was.adapter.agents], restoredInAgents: Object.fromEntries(Object.entries(was.adapter.restoredDeny ?? {}).map(([k, v]) => [k, [...v]])), agentsNotWritten: [...(was.adapter.agentsNotWritten ?? [])], ...(was.adapter.releaseHeldBy === "markdown-agents" ? { releaseHeldByMarkdownAgents: true as const } : {}), onlyInAgentBlocks: [...new Set(Object.values(was.adapter.agentLines ?? {}).flat())].filter(k => !was.adapter!.written.includes(k)), ...(limitText(was.adapter) !== undefined ? { limit: limitText(was.adapter)! } : {}), notRead: OPENCODE_NOT_READ } }
         : {}),
       ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
     },

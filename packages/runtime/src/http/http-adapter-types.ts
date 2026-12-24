@@ -106,6 +106,8 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
     nativeSettings?: { permissions: { ask?: string[]; deny?: string[]; allow?: string[] } }
     /** Hold by rules, for a session that does not hold its permission requests: `true` holds the request (a written rule speaks about it), `false` leaves the answer it always had. Never a verdict. */
     rulesLook?: (request: { toolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }) => Promise<boolean>
+    /** Under `permissionHold` only: `true` releases the request to the handler the mode would have used (a question only a native line raised, no rule speaking); `false` keeps it held. Never a verdict. */
+    holdRelease?: (request: { toolName?: string | undefined; declaredToolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }) => Promise<boolean>
     /** FULLY-RESOLVED billing-auth spec forwarded from `agent_start` to the
      *  driver's `runtime.start({ auth })`, computed by the runtime's
      *  `resolveAuthSpec` (provider, ordered mode, setEnv/scrub, credential

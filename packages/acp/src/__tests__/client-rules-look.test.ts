@@ -108,3 +108,52 @@ describe("createAcpClient — hold by rules (rulesLook)", () => {
     expect(init.clientCapabilities?.elicitation).toBeUndefined()
   })
 })
+
+describe("createAcpClient — release under permissionHold (permissionRelease)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    capturedHandlersFactory = undefined
+    mockInitialize.mockResolvedValue({ agentCapabilities: {} })
+    mockNewSession.mockResolvedValue({ sessionId: "sess-hold" })
+    mockPrompt.mockReturnValue(new Promise(() => {}))
+    mockCancel.mockResolvedValue({})
+  })
+
+  it("a request the release look frees goes to the handler once, with no agent-prompt", async () => {
+    const answer = { outcome: { outcome: "selected", optionId: "a" } }
+    const requestPermission = vi.fn().mockResolvedValue(answer)
+    const release = vi.fn().mockResolvedValue(true)
+    const client = await createAcpClient({ ...fakeStreams(), permissionHold: true, permissionRelease: release, handlers: { requestPermission } as never })
+    const session = await client.newSession({ cwd: "/tmp" })
+    // An open prompt stream: an agent-prompt event, if one were emitted, would be the next thing it yields.
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const next = iter.next()
+    expect(await capturedHandlersFactory!().requestPermission(PERM_PARAMS)).toEqual(answer)
+    expect(release).toHaveBeenCalledWith(PERM_PARAMS)
+    expect(requestPermission).toHaveBeenCalledTimes(1)
+    expect(await Promise.race([next, new Promise<string>(r => setTimeout(() => r("no event"), 50))])).toBe("no event")
+  })
+
+  it.each([
+    ["says false", async () => false],
+    ["throws", async () => { throw new Error("report unreadable") }],
+  ])("a release look that %s leaves the request held", async (_label, release) => {
+    const requestPermission = vi.fn()
+    const client = await createAcpClient({ ...fakeStreams(), permissionHold: true, permissionRelease: release, handlers: { requestPermission } as never })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    void capturedHandlersFactory!().requestPermission(PERM_PARAMS)
+    const { value } = await iter.next()
+    expect((value as { kind: string }).kind).toBe("agent-prompt")
+    expect(requestPermission).not.toHaveBeenCalled()
+  })
+
+  it("without permissionHold the release look is never consulted", async () => {
+    const release = vi.fn().mockResolvedValue(true)
+    const requestPermission = vi.fn().mockResolvedValue({ outcome: { outcome: "cancelled" } })
+    const client = await createAcpClient({ ...fakeStreams(), permissionRelease: release, handlers: { requestPermission } as never })
+    await client.newSession({ cwd: "/tmp" })
+    await capturedHandlersFactory!().requestPermission(PERM_PARAMS)
+    expect(release).not.toHaveBeenCalled()
+  })
+})

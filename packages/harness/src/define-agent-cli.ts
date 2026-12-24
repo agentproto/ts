@@ -1256,6 +1256,7 @@ export function createAgentCliRuntime(
         permissionMode === "plan" || config?.mode === "plan"
           ? createPlanModePermissionHandler(opts?.permissionAllow)
           : undefined,
+        opts?.permissionHold ? opts?.holdRelease : undefined,
       )
       arm._stderrTail = () => stderrBuf.join("\n")
       arm._onStderrLine = listener => {
@@ -1585,6 +1586,7 @@ async function buildProtocolArm(
   permissionHold?: boolean,
   rulesLook?: RulesLook,
   onPermissionRequest?: AcpPermissionHandler,
+  holdRelease?: RulesLook,
 ): Promise<AgentCliClient> {
   switch (def.protocol) {
     case "acp":
@@ -1599,6 +1601,7 @@ async function buildProtocolArm(
         ...(onPermissionRequest ? { onPermissionRequest } : {}),
         ...(permissionHold ? { permissionHold: true } : {}),
         ...(rulesLook ? { rulesLook } : {}),
+        ...(holdRelease ? { holdRelease } : {}),
         ...(def.capabilities?.steeringViaConcurrentPrompt
           ? { concurrentPromptSteering: true }
           : {}),

@@ -11,7 +11,7 @@ import { SESSION_ID_ENV } from "../../sessions/env.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import { installedNativeLines } from "./installed.js"
-import { NATIVE_HARNESSES, nativeLinesFor, rulesLookFor } from "./calc.js"
+import { NATIVE_HARNESSES, nativeLinesFor, releaseFor, rulesLookFor } from "./calc.js"
 import { appliedFrom, appliedFromAdapter, appliedWithoutLines, recordAppliedLines, type AdapterLinesReport } from "./applied.js"
 
 type StartOptions = Parameters<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>["startSession"]>[0]
@@ -63,11 +63,15 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         if (lines.settings === undefined) {
           log(`[native-lines] ${sessionId}: a rule has no native line; ` + (held ? "every request is already held by the operator's permissionHold, so the daemon judges it when the harness asks" : "it applies only when the harness asks the question"))
         }
+        // Held by the operator: a question only our own line raised is released (the report is read when the request comes, once the session exists).
+        let started: { nativeLinesReport?: { releasable?: string[] } } | undefined
         const session = await adapter.startSession({
           ...opts,
+          ...(held && slug === "opencode" ? { holdRelease: releaseFor(gate, sessionId, slug, reader, () => started?.nativeLinesReport?.releasable, () => opts.cwd) } : {}),
           ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
           ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId, slug, reader) }),
         })
+        started = session as typeof started
         // Recorded once the harness has started: a start that failed leaves the previous record as it was.
         const heldBy = held ? "operator" : "rules"
         const report = (session as { nativeLinesReport?: AdapterLinesReport }).nativeLinesReport
