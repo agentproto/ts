@@ -178,6 +178,10 @@
           "maximum": 65535,
           "description": "Preferred local port hint for `app serve`."
         },
+        "hidden": {
+          "type": "boolean",
+          "description": "Keep the app out of the panel launcher without uninstalling it. Absent or false = listed."
+        },
         "csp": {
           "type": "object",
           "additionalProperties": false,

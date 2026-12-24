@@ -55,6 +55,11 @@
       "file": "aip-53/draft/APP.schema.json",
       "field": "$defs.appRequirement.oneOf.1.properties.optional",
       "reason": "optional app dependencies: an absent `requires.apps` provider marked `optional: true` blocks nothing and grants nothing, a present one is honored like a required one; pending upstream spec PR"
+    },
+    {
+      "file": "aip-53/draft/APP.schema.json",
+      "field": "properties.ui.properties.hidden",
+      "reason": "launcher visibility: ui.hidden keeps an app out of the panel launcher without uninstalling it; pending upstream spec PR"
     }
   ]
 }

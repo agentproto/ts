@@ -130,6 +130,9 @@ export interface InstalledApp {
     readonly title?: string
     readonly description?: string
     readonly tools?: readonly string[]
+    /** `ui.hidden`: the app is left out of the panel launcher (still
+     *  installed, still listed by `app_list`). Absent = listed. */
+    readonly hidden?: boolean
     /** AIP-53 link-token scoping (app-link-token.ts): argument-level
      *  refinement of `tools`, keyed by tool id, enforced only for calls
      *  made under a valid scoped link/session token. See

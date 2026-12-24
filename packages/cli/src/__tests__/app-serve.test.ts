@@ -530,6 +530,22 @@ describe("callDaemonTool", () => {
     expect(called).toHaveLength(0)
   })
 
+  it("forwards another app's exposed tool by its MCP name only when the served app's ui.tools lists it (or declares none)", async () => {
+    const called: string[] = []
+    const fakeClient = {
+      callTool: (params: { name: string }) => {
+        called.push(params.name)
+        return Promise.resolve({ content: [{ type: "text", text: "ok" }] })
+      },
+    }
+    const getClient = () => Promise.resolve(fakeClient as unknown as Client)
+    const body = { name: "ledger_list_entries", args: {} }
+    expect((await callDaemonTool(getClient, body, ["ledger_list_entries"]))[0]).toBe(200)
+    expect((await callDaemonTool(getClient, body, undefined))[0]).toBe(200)
+    expect((await callDaemonTool(getClient, body, ["app_run"]))[0]).toBe(403)
+    expect(called).toEqual(["ledger_list_entries", "ledger_list_entries"])
+  })
+
   it("checks the inner tool of an app_tool_call meta-call against the allowlist, not the wrapper name", async () => {
     // The scaffolded UI bridge (create-agentproto-app templates, vscode app
     // panel) always sends `callTool("app_tool_call", { appId, tool, args })`.

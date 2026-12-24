@@ -151,6 +151,13 @@ export interface AppUiDefinition {
    * back to auto-assignment when taken or when no port is given.
    */
   readonly port?: number
+  /**
+   * Keep this app out of the panel launcher (the host's list of openable
+   * app panels) without uninstalling it. A hidden app keeps its tools,
+   * routines, data and its entry in the installed-apps list; only the
+   * launcher surfaces skip it. Absent or `false` = listed as before.
+   */
+  readonly hidden?: boolean
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]
