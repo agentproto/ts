@@ -168,8 +168,25 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
   // OpenCode's rule list, read from scratch: the measured built-in rules, then every general block (layer after layer), then every block of the agent
   // (layer after layer), then the two trailing denies; each block flattened in key order; the LAST rule that matches the tool and the resource decides.
   const canon = (k: string): string => (k === "bash" ? "shell" : k === "write" || k === "apply_patch" ? "edit" : k)
-  const re = (p: string): RegExp => new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$")
+  const reCache = new Map<string, RegExp>()
+  const re = (p: string): RegExp => {
+    let r = reCache.get(p)
+    if (r === undefined) { r = new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$"); reCache.set(p, r) }
+    return r
+  }
+  // The generals and the owns are constants: their flattened rules are read once.
+  const rulesMemo = new WeakMap<object, Array<[string, string, string]>>()
   const rulesOf = (block: unknown): Array<[string, string, string]> => {
+    if (block && typeof block === "object") {
+      const hit = rulesMemo.get(block)
+      if (hit !== undefined) return hit
+      const made = rulesOfRaw(block)
+      rulesMemo.set(block, made)
+      return made
+    }
+    return rulesOfRaw(block)
+  }
+  const rulesOfRaw = (block: unknown): Array<[string, string, string]> => {
     const out: Array<[string, string, string]> = []
     const b: B = typeof block === "string" ? { "*": block } : block && typeof block === "object" ? (block as B) : {}
     for (const [k, v] of Object.entries(b)) {
@@ -199,7 +216,10 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
   const owns: B[] = [{}, { edit: "allow" }, { edit: "deny" }, { shell: "deny" }, { "*": "allow" }, { question: "allow" }, { "*": "deny", shell: "allow" }, { webfetch: "allow" }, { "*": { "*.env": "deny" } }, { "*": { "*": "allow", "*.env": "deny" } }]
   const lineSets: string[][] = [["shell"], ["edit"], ["write"], ["*"], ["webfetch"], ["read"], ["shell", "write", "webfetch"], ["*", "edit"]]
 
-  const run = (name: "global-pair" | "file-inline"): number => {
+  // What the operator held does not depend on what we write: its decisions are read once per case and shared by every set of lines.
+  const wasMemo = new Map<string, string[]>()
+  const tally = { "file-inline": 0, "global-pair": 0 }
+  const run = (name: "global-pair" | "file-inline", lines: string[], only: string): number => {
     let checked = 0
     const build = (agent: string, gFile: B, gInl: B, oFile: B, oInl: B, lines: string[], second?: B) => {
       const fileBlocks: B[] = [{ ...(Object.keys(gFile).length ? { permission: gFile } : {}), ...(Object.keys(oFile).length ? { agent: { [agent]: { permission: oFile } } } : {}) }]
@@ -212,7 +232,7 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
       return { files, inline, out }
     }
     const hasAllow = (v: unknown): boolean => v === "allow" || (!!v && typeof v === "object" && Object.values(v as B).includes("allow"))
-    const verify = (agent: string, orders: B[][], produced: B, inlineBefore: B, lines: string[]): void => {
+    const verify = (caseKey: string, agent: string, orders: B[][], produced: B, inlineBefore: B): void => {
       // A value `allow` of a key our lines ask is written nowhere: only the operator's own entries, as they were, may still say it.
       const mine = (blk: B | undefined, before: B | undefined): void => {
         for (const [k, v] of Object.entries(blk ?? {})) {
@@ -223,17 +243,23 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
       }
       mine(produced.permission as B | undefined, inlineBefore.permission as B | undefined)
       for (const [n, def] of Object.entries((produced.agent as B | undefined) ?? {})) mine((def as B).permission as B | undefined, ((inlineBefore.agent as B | undefined)?.[n] as B | undefined)?.permission as B | undefined)
-      for (const order of orders) {
+      for (const [oIdx, order] of orders.entries()) {
         const base = (agent in MEASURED ? MEASURED[agent]! : [["*", "*", "allow"]]) as Array<[string, string, string]>
         const layersOf = (blocks: B[], inl: B) => {
           const general = [...blocks.map(b => b.permission), inl.permission]
           const own = [...blocks.map(b => (b.agent as B | undefined)?.[agent] && ((b.agent as B)[agent] as B).permission), (inl.agent as B | undefined)?.[agent] && ((inl.agent as B)[agent] as B).permission]
           return [...base, ...general.flatMap(rulesOf), ...own.flatMap(rulesOf), ...TRAILING]
         }
-        const was = layersOf(order, inlineBefore)
+        const wasKey = `${name}|${caseKey}|${oIdx}`
+        let wasDecisions = wasMemo.get(wasKey)
+        if (wasDecisions === undefined) {
+          const was = layersOf(order, inlineBefore)
+          wasDecisions = probes.map(([tool, res]) => decide(was, canon(tool), res))
+          wasMemo.set(wasKey, wasDecisions)
+        }
         const now = layersOf(order, produced)
-        for (const [tool, res] of probes) {
-          const a = decide(was, canon(tool), res)
+        for (const [i, [tool, res]] of probes.entries()) {
+          const a = wasDecisions[i]!
           const b = decide(now, canon(tool), res)
           if ((a === "deny") !== (b === "deny")) throw new Error(JSON.stringify({ agent, lines, tool, res, was: a, now: b, order, inlineBefore, produced }))
           checked++
@@ -241,29 +267,36 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
       }
     }
     if (name === "file-inline") {
-      for (const lines of lineSets) for (const agent of AGENTS) for (let gi = 0; gi < generals.length; gi++) for (let gj = 0; gj < generals.length; gj++) for (let oi = 0; oi < owns.length; oi++) for (let oj = 0; oj < owns.length; oj++) {
+      for (const agent of AGENTS.filter(a => a === only)) for (let gi = 0; gi < generals.length; gi++) for (let gj = 0; gj < generals.length; gj++) for (let oi = 0; oi < owns.length; oi++) for (let oj = 0; oj < owns.length; oj++) {
         if ((gi * 7 + gj * 3 + oi * 5 + oj) % 5 !== 0) continue
         const { files, inline, out } = build(agent, generals[gi]!, generals[gj]!, owns[oi]!, owns[oj]!, lines)
-        verify(agent, [files.map(x => x.value)], parse(out.env ?? JSON.stringify(inline)), inline, lines)
+        verify(`${agent}|${gi}|${gj}|${oi}|${oj}`, agent, [files.map(x => x.value)], parse(out.env ?? JSON.stringify(inline)), inline)
       }
     } else {
-      for (const lines of lineSets) for (const agent of AGENTS) for (let gi = 0; gi < generals.length; gi++) for (let gj = 0; gj < generals.length; gj++) for (let oi = 0; oi < owns.length; oi++) {
+      for (const agent of AGENTS.filter(a => a === only)) for (let gi = 0; gi < generals.length; gi++) for (let gj = 0; gj < generals.length; gj++) for (let oi = 0; oi < owns.length; oi++) {
         if ((gi * 5 + gj * 3 + oi) % 4 !== 0) continue
         const second: B = { ...(Object.keys(generals[gj]!).length ? { permission: generals[gj] } : {}), ...(oi % 2 ? { agent: { [agent]: { permission: owns[oi] } } } : {}) }
         const { files, inline, out } = build(agent, generals[gi]!, {}, owns[(oi + 3) % owns.length]!, {}, lines, second)
         const values = files.map(x => x.value)
-        verify(agent, [values, [...values].reverse()], parse(out.env ?? JSON.stringify(inline)), inline, lines)
+        verify(`${agent}|${gi}|${gj}|${oi}`, agent, [values, [...values].reverse()], parse(out.env ?? JSON.stringify(inline)), inline)
       }
     }
+    tally[name] += checked
     return checked
   }
 
-  it("a file and the inline value: every probe that was refused is refused, every one that was not is not", { timeout: 120_000 }, () => {
-    expect(run("file-inline")).toBeGreaterThan(20000)
+  // One test per set of lines and per agent: no synchronous block lasts long. The totals below are the number of checks the single loops made before the split.
+  const cells = lineSets.flatMap(lines => AGENTS.map(agent => [lines, agent] as const))
+  it.each(cells)("a file and the inline value, lines %j, agent %s: every probe that was refused is refused, every one that was not is not", (lines, agent) => {
+    expect(run("file-inline", [...lines], agent)).toBeGreaterThan(0)
   })
 
-  it("two global files, in either order: the same, and when their order matters nothing is written", { timeout: 120_000 }, () => {
-    expect(run("global-pair")).toBeGreaterThan(20000)
+  it.each(cells)("two global files, in either order, lines %j, agent %s: the same, and when their order matters nothing is written", (lines, agent) => {
+    expect(run("global-pair", [...lines], agent)).toBeGreaterThan(0)
+  })
+
+  it("nothing was lost by splitting: the same number of checks as the two single loops made", () => {
+    expect(tally).toEqual({ "file-inline": 4264960, "global-pair": 1068416 })
   })
 
   it("the browser denies the agents end with stay after every line we write (measured: they come after the general block)", () => {

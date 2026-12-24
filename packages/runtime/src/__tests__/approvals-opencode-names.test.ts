@@ -212,6 +212,26 @@ describe("a real OpenCode prompt is read by the rules under the tool's own decla
     expect(await stays(other)).toBe(true)
   })
 
+  const WRAPPED = ["timeout 5 zzcible x", 'bash -c "zzcible x"', "echo $(zzcible x)"]
+  it.each(WRAPPED)("a `deny` on a command plays on an OpenCode question when the command is wrapped: %s", async command => {
+    rules = rulesOf({ "harness:opencode/shell(zzcible *)": "deny" })
+    await expect((await replay("shell", { command })).answered).resolves.toEqual({ optionId: "reject" })
+  })
+
+  it.each(WRAPPED)("an `ask` on a command plays on an OpenCode question when the command is wrapped: %s", async command => {
+    rules = rulesOf({ "harness:opencode/shell(zzcible *)": "ask" })
+    const r = await replay("shell", { command })
+    await until(() => cards().length === 1, "the request")
+    expect(await stays(r)).toBe(true)
+  })
+
+  it("a reading that is in doubt asks a person: it neither refuses nor authorizes", async () => {
+    rules = rulesOf({ "harness:opencode/shell(zzcible *)": "deny" })
+    const r = await replay("shell", { command: "$TOOL zzcible x" })
+    await until(() => cards().length === 1, "the request")
+    expect(await stays(r)).toBe(true)
+  })
+
   it("the address of `webfetch` is read by the rules (`[url=...]`): deny refuses it, ask asks", async () => {
     rules = rulesOf({ "harness:opencode/webfetch[url=http://127.0.0.1:23456/ping]": "deny" })
     await expect((await replay("webfetch")).answered).resolves.toEqual({ optionId: "reject" })
