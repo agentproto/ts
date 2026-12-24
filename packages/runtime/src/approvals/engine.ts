@@ -71,7 +71,7 @@ import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
-import { openWakeFor } from "./resumption/open-wake.js"
+import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
 import {
   defaultApprovalsHomeDir,
@@ -114,6 +114,7 @@ import {
   type ApprovalApprover,
   type ApprovalReachOption,
   type ApprovalRecord,
+  type ApprovalResumption,
   type ApprovalRequester,
   type ApprovalStatus,
   type ApprovalLateWakeTarget,
@@ -337,6 +338,12 @@ export interface ApprovalsEngine {
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined>
+  /** Move a record's `resumption` forward (decided, delivered, resumed; `manual` with a reason keeps it at
+   *  decided). Never backwards, never on a record that is still pending or carries no `resume` contract.
+   *  Returns whether anything changed. Written to disk before it returns. */
+  recordResumption(id: string, next: ApprovalResumption): boolean
+  /** Where this engine keeps its records (and the delivery files next to them). */
+  readonly homeDir: string
   /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
   isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
   /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
@@ -759,6 +766,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
       ...(wakeTarget ? { wake: wakeTarget } : {}),
+      ...resumeFieldFor(requester, wakeTarget, id, now),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.appId ? { appId: input.appId } : {}),
       channels: requestedChannels,
@@ -829,7 +837,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     })
   }
 
-  const { addLateWake, armWake, disarmWake, moveLateWake, removeLateWake } = createResumptionOps({ approvals, liveGet, persist: record => writeApprovalRecord(homeDir, record) })
+  const { armWake, disarmWake, recordResumption, addLateWake, moveLateWake, removeLateWake } = createResumptionOps({ approvals, liveGet, persist: record => writeApprovalRecord(homeDir, record) })
 
   /** The synchronous half of a decide: validate + mutate + persist, with
    *  NO await in this function — see the module doc. Returns the mutated
@@ -1419,6 +1427,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     addLateWake,
     armWake,
     disarmWake,
+    recordResumption,
+    homeDir,
     isOwnerDecision,
     moveLateWake,
     removeLateWake,

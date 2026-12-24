@@ -165,6 +165,8 @@ export interface ApprovalRecord {
   consumedBy?: { sessionId: string; viaAgent: boolean }
   /** Opt-in: re-prompt this session or agent when a human decides. */
   wake?: ApprovalWakeTarget
+  /** Durable-delivery contract; see {@link ApprovalResumeContract}. Absent on every older record. */
+  resume?: ApprovalResumeContract
   /** Sessions that asked to be woken by a detached `approval_wait`, besides
    *  `wake`. Stored on disk, never returned by the engine's reads (`getLateWake`
    *  reads it): it names other sessions and jobs. Absent on every older record. */
@@ -204,7 +206,7 @@ export interface ApprovalRecord {
   /** For a harness or workflow target: whether the answer reached it. Read by the state; written by the producer of that answer. */
   applied?: "transmitted" | "not_applied"
   /** How the answer reaches the conversation that asked. Read by the state. */
-  resumption?: { state: "decided" | "delivered" | "resumed"; manual?: boolean }
+  resumption?: ApprovalResumption
   /** Created by the daemon when a call enters it; a caller cannot choose it. Read by the state. */
   operationId?: string
   /** Other targets the same call touches, computed by the daemon and written once when the request opens. Never from a caller. */
@@ -247,6 +249,32 @@ export interface ApprovalRecord {
   /** Set only by `recordDelegatedAnswer`: the request was answered elsewhere and this cancel
    *  records it. Never derived from the free-text `cancelReason`. */
   delegatedAnswer?: true
+}
+
+/** Where an answer stands on its way back to the conversation that asked (AIP-7 1.5, "Answer, delivery and
+ *  resumption"). `decided`: the request left `pending`. `delivered`: the transport accepted the message
+ *  (never proof the conversation read it). `resumed`: proof the conversation took it up. Only moves forward.
+ *  `manual`: the origin cannot be reached; the state stays `decided` and `reason` says why. */
+export interface ApprovalResumption {
+  state: "decided" | "delivered" | "resumed"
+  manual?: boolean
+  /** Why the origin could not be reached, with `manual`. Daemon-written text, never a caller's. */
+  reason?: string
+  /** The stable key of the one delivery; a replay carries the same key. */
+  deliveryId?: string
+}
+
+/** Written when the request opens, before anything is announced, for a request a proven session opened with
+ *  its wake on. Its presence is also the marker that this record takes part in durable delivery: a record
+ *  decided before this existed carries none and is never replayed. The action itself is pinned by the
+ *  record's own `payloadHash`, `target` and `operationId`; the suspended step is the origin conversation's
+ *  own turn. */
+export interface ApprovalResumeContract {
+  /** The conversation that asked, proven from the session credential. */
+  origin: { sessionId: string }
+  /** Stable key of the answer's delivery. */
+  deliveryId: string
+  openedAt: string
 }
 
 /** Longest `reason` a cancel may carry. */

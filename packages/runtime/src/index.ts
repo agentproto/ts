@@ -4184,7 +4184,7 @@ export async function createGateway(
   // crashed child's live parent, without ever interrupting a busy one. See
   // supervisor-notify.ts's header doc for the full contract.
   wireSupervisorNotify({ registry: sessions, sessionEvents })
-  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } } })
+  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
   // Follow-up ledger (followups/): durable commitments and waits owned by an
   // agent identity. Every pending approval is projected as a wait, and the
   // ledger arms its own timers from its records, so they survive a restart.

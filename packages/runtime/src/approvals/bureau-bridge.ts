@@ -80,6 +80,7 @@ export interface BureauApprovalBridgeOptions {
     | "listRelayOutbox"
     | "markRelayed"
     | "isRelayed"
+    | "addLateWake"
   >
   sessionEvents: SessionEventBus
   resolveImport: BureauImportResolver
@@ -475,6 +476,11 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
           if (existing.kind !== PROTECTED_BROWSER_APPROVAL_KIND || existing.originSessionId !== sessionId ||
             existing.approverOperator !== designatedOperator || pinned?.inputSha256 !== details.inputSha256 ||
             pinned.baseUrl !== target.baseUrl) return call.result
+        }
+        // A pending request found again may have been opened by another session: this one is told too, as a late
+        // target (its notice carries no title). A request it opened itself already wakes it.
+        if (existing && sessionId && existing.wake?.sessionId !== sessionId) {
+          opts.engine.addLateWake(existing.id, { sessionId, jobId: `bureau-reuse:${sessionId}` })
         }
         const record =
           existing ??
