@@ -376,6 +376,21 @@ reason `host-restart` (an approval nobody had handed to a run is marked
 the tool keeps its earlier behaviour: the run is marked `failed` and the decision
 is ledgered once.
 
+The request has the engine's default lifetime, and the step has its own clock
+(`timeout_ms`). A request can therefore lapse while the step still waits: the
+step stays parked and is then answered through `workflow_escalation_resolve`. An
+approval that lapsed before it could be handed to the run is never applied (it is
+marked `not_applied`, reason `expired`) and the step stays parked the same way.
+The request is only ever a second door: if no request can be opened (no approvals
+engine yet, or an error), the step parks all the same and the tool answers it.
+
+Who decided and why travel with the answer: a delegated decision is ledgered
+`by: "delegated"` with its operator as `who`, and the reason given with a decision
+reaches the run as the `note` (event and ledger).
+
+After a restart only the oldest of several parallel steps is still shown
+(`awaitingApproval` is a single durable record); the run cannot resume anyway.
+
 This step reads no rule yet and enforces no responder: the `approvers` the step
 declares are shown on the request, labelled "not enforced". The request is
 opened for the session that launched the run when there is one, and for the

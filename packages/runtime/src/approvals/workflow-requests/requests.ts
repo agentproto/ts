@@ -36,7 +36,7 @@ export interface WorkflowRequestInput {
   artifacts?: readonly string[]
   requester: ApprovalRequester
   /** The request was answered: the run takes the decision (once). Returns whether the parked step was still there. */
-  decide(decision: { approved: boolean; who: string }): boolean
+  decide(decision: { approved: boolean; who: string; note?: string }): boolean
 }
 
 /** How a request ends without an answer of its own, as the daemon writes it. */
@@ -103,8 +103,18 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     if (link.state !== "open") return
     if (outcome.outcome !== "decided" || (outcome.status !== "approved" && outcome.status !== "denied")) return void forget(link)
     link.state = "deciding"
-    const who = engine.get(outcome.id)?.decision?.actorId ?? "owner"
-    const taken = i.decide({ approved: outcome.status === "approved", who })
+    const fresh = engine.get(outcome.id)
+    // The answer is for the step as it was: an approval that lapsed before it could be handed over is never applied; the step stays parked for the tool door.
+    if (outcome.status === "approved" && (fresh === undefined || (fresh.expiresAt !== undefined && Date.parse(fresh.expiresAt) <= Date.now()))) {
+      engine.recordApplied(outcome.id, "not_applied", "expired")
+      link.state = "done"
+      forget(link)
+      return log(`[workflow-request] the approval for step ${i.stepId} lapsed before it could be handed to the run; the step stays parked`)
+    }
+    // Who decided is what the record attests: a delegated answer names its operator, so the ledger never writes it as a human's.
+    const d = fresh?.decision
+    const who = d?.by ?? d?.actorId ?? "owner"
+    const taken = i.decide({ approved: outcome.status === "approved", who, ...(d?.reason !== undefined ? { note: d.reason } : {}) })
     link.state = "done"
     forget(link)
     // The record is used up only once the run took the answer. A step already answered elsewhere leaves it unused.
@@ -180,9 +190,16 @@ export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngi
     }
   }
   boot(200)
+  const say = log ?? ((line: string) => console.warn(line))
+  const hurt = (what: string, err: unknown): void => say(`[workflow-request] ${what} (${err instanceof Error ? err.message : String(err)})`)
+  // Never throws: without an engine the step stays parked and is answered through the tool.
   return {
-    open: i => { void sweep().catch(() => undefined); return get().open(i) },
-    resolved: (id, how) => get().resolved(id, how),
-    sweepLeftovers: sweep,
+    open: i => {
+      try { void sweep().catch(() => undefined); return get().open(i) } catch (err) { hurt(`no request could be opened for step ${i.stepId}; the step stays parked`, err); return undefined }
+    },
+    resolved: (id, how) => {
+      try { get().resolved(id, how) } catch (err) { hurt(`the request of ${id} could not be closed`, err) }
+    },
+    sweepLeftovers: () => sweep().catch(() => 0),
   }
 }

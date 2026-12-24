@@ -75,7 +75,8 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         signal.removeEventListener("abort", onAbort)
         syncAwaiting(state)
         persist?.()
-        requests?.resolved(approvalId, how)
+        // The request is a view: nothing it does may keep the answer from the run.
+        try { requests?.resolved(approvalId, how) } catch { /* the step is answered; the request closes on its own clock */ }
         sessionEvents.emit({
           type: "workflow:approval-resolved",
           runId: state.run.runId,
@@ -117,7 +118,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
       })
       if (req.timeoutMs !== undefined) timer = setTimeout(() => finish({ approved: false, who: "timeout" }, "timeout"), req.timeoutMs)
       signal.addEventListener("abort", onAbort, { once: true })
-      requests?.open({
+      try { requests?.open({
         runId: state.run.runId,
         approvalId,
         workflowId: req.workflowId,
@@ -133,6 +134,6 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
           entry.resolve(decision)
           return true
         },
-      })
+      }) } catch { /* no request: the step stays parked for the tool door */ }
     })
 }

@@ -1,6 +1,11 @@
 /**
- * Two `approval` steps parked at once (a `parallel` step) each keep their own entry: answering one never
- * answers, overwrites or hides the other. Without an `approvalId` the answer is ambiguous and is refused.
+ * Approval steps of a workflow run and the request each one opens in the approvals engine.
+ *
+ * - Two steps parked at once (a `parallel` step) keep their own entries; an answer names its step by `approvalId`.
+ * - The request and `workflow_escalation_resolve` are two doors to one answer: the first wins, the other closes
+ *   without effect. Who decided and why (`by`, `reason`) reach the run and the app ledger.
+ * - Nothing the request does can stop the step from parking or from being answered through the tool.
+ * - A restart closes the request (`host-restart`) and never resumes the run.
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
@@ -9,9 +14,11 @@ import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { RuntimeWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
-import { createApprovalsEngine } from "../approvals/engine.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { readAppStateEvents } from "../apps/state.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
-import { createLazyWorkflowRequests, createWorkflowRequests } from "../approvals/workflow-requests/requests.js"
+import { createLazyWorkflowRequests, createWorkflowRequests, type WorkflowRequests, type WorkflowRequestsEngine } from "../approvals/workflow-requests/requests.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
@@ -75,6 +82,7 @@ const inRootTmpBase = join(
   "node_modules",
 )
 
+const APP_ID = "@test/approval-app"
 let tmpDir: string
 afterEach(() => { if (tmpDir) rmSync(tmpDir, { recursive: true, force: true }) })
 
@@ -94,7 +102,11 @@ async function until(check: () => boolean, what: string): Promise<void> {
   if (!check()) throw new Error(`never: ${what}`)
 }
 
-function setup(compile: (handle: { id: string }) => RuntimeWorkflow = compileParallel, withEngine = false) {
+function setup(
+  compile: (handle: { id: string }) => RuntimeWorkflow = compileParallel,
+  withEngine: boolean | ((engine: ApprovalsEngine) => WorkflowRequests) = false,
+  extra: { app?: boolean; persist?: boolean } = {},
+) {
   tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-links-"))
   const path = join(tmpDir, "WORKFLOW.md")
   writeFileSync(path, "---\nname: Parallel\nid: parallel-wf\ndescription: Two approvals.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: signoff\n    kind: approval\n    prompt: Approve?\n    approvers:\n      - role: maintainer\n    timeout_ms: 600000\n---\n", "utf8")
@@ -107,11 +119,16 @@ function setup(compile: (handle: { id: string }) => RuntimeWorkflow = compilePar
     channels: [WEB_CLICK_CHANNEL, UI_CARD_CHANNEL],
     owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
   })
-  const requests = withEngine ? createWorkflowRequests({ engine }) : undefined
-  const runner = createWorkflowRunner({ registry: makeMockRegistry(), sessionEvents: bus, resolveAgentAdapter: makeMockAdapter(), compileWorkflow: compile, ...(requests ? { approvalRequests: requests } : {}) })
+  const requests = typeof withEngine === "function" ? withEngine(engine) : withEngine ? createWorkflowRequests({ engine }) : undefined
+  const appRegistry = extra.app ? createAppRegistry() : undefined
+  appRegistry?.upsertApp({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data"), agents: [], workflows: [{ id: "parallel-wf", path }], unvalidatedAgentTools: [] })
+  const persistPath = extra.persist ? join(tmpDir, "workflow-runs.json") : undefined
+  const runnerOpts = { registry: makeMockRegistry(), resolveAgentAdapter: makeMockAdapter(), compileWorkflow: compile, ...(appRegistry ? { appRegistry } : {}), ...(persistPath ? { persistPath } : {}) }
+  const runner = createWorkflowRunner({ ...runnerOpts, sessionEvents: bus, ...(requests ? { approvalRequests: requests } : {}) })
   const requested = (): Array<{ approvalId: string; stepId: string }> =>
     events.flatMap(e => e.type === "workflow:approval-requested" ? [{ approvalId: e.approvalId, stepId: e.stepId }] : [])
-  return { runner, path, requested, engine }
+  const ledger = async () => (await readAppStateEvents({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data") })).events.filter(e => e.kind === "approval")
+  return { runner, path, requested, engine, ledger, events, runnerOpts, persistPath }
 }
 
 describe("parallel approval steps", () => {
@@ -244,5 +261,118 @@ describe("requests built before the engine exists", () => {
     ready = true
     await until(() => engine.get(card.id)?.status === "cancelled", "the leftover closed")
     expect(engine.get(card.id)).toMatchObject({ cancelReason: "host-restart" })
+  })
+})
+
+/** The engine as the request sees it, with what a delegated or refused decision would carry (the daemon has no delegate for a workflow request yet). */
+const dressed = (engine: ApprovalsEngine, extra: { by?: string; reason?: string; expiresAt?: string }): WorkflowRequestsEngine => ({
+  ...engine,
+  get: id => {
+    const r = engine.get(id)
+    if (!r) return r
+    return { ...r, ...(extra.expiresAt ? { expiresAt: extra.expiresAt } : {}), ...(r.decision ? { decision: { ...r.decision, ...(extra.by ? { by: extra.by } : {}), ...(extra.reason ? { reason: extra.reason } : {}) } } : {}) }
+  },
+})
+const through = (extra: Parameters<typeof dressed>[1]) => (engine: ApprovalsEngine): WorkflowRequests => createWorkflowRequests({ engine: dressed(engine, extra) })
+
+async function ledgered(read: () => Promise<Array<{ by?: unknown; payload?: unknown }>>): Promise<Array<{ by?: unknown; payload?: unknown }>> {
+  let l = await read()
+  for (let i = 0; i < 100 && l.length === 0; i++) { await new Promise(res => setTimeout(res, 20)); l = await read() }
+  return l
+}
+
+describe("who decided and why reach the run", () => {
+  it("a delegated decision is ledgered by=delegated, with its operator as who", async () => {
+    const { runner, path, engine, ledger } = setup(single, through({ by: "delegated:operator:editor" }), { app: true })
+    const started = await runner.startFromFile({ path, appRunId: "apprun_1" })
+    await until(() => cardOf(engine) !== undefined, "the request")
+    await engine.decideByChannel(cardOf(engine)!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+    const l = await ledgered(ledger)
+    expect(l).toHaveLength(1)
+    expect(l[0]).toMatchObject({ by: "delegated", payload: { approved: true, who: "delegated:operator:editor" } })
+  })
+
+  it("a refusal with a reason carries it as the note, on the event and in the ledger", async () => {
+    const { runner, path, engine, ledger, events } = setup(single, through({ reason: "the diff is not reviewed" }), { app: true })
+    const started = await runner.startFromFile({ path, appRunId: "apprun_1" })
+    await until(() => cardOf(engine) !== undefined, "the request")
+    await engine.decideByChannel(cardOf(engine)!.id, "deny", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+    const l = await ledgered(ledger)
+    expect(l[0]).toMatchObject({ payload: { approved: false, note: "the diff is not reviewed" } })
+    expect(events.find(e => e.type === "workflow:approval-resolved")).toMatchObject({ approved: false, note: "the diff is not reviewed" })
+  })
+})
+
+describe("an approval that lapsed before it was handed over", () => {
+  it("is not applied: the step stays parked and the tool door still answers it", async () => {
+    const { runner, path, requested, engine } = setup(single, through({ expiresAt: new Date(Date.now() - 60_000).toISOString() }))
+    const started = await runner.startFromFile({ path })
+    await until(() => cardOf(engine) !== undefined, "the request")
+    const card = cardOf(engine)!
+    await engine.decideByChannel(card.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => engine.get(card.id)?.applied === "not_applied", "not applied")
+    expect(engine.get(card.id)).toMatchObject({ appliedReason: "expired" })
+    expect(runner.status(started.runId)?.status).toBe("awaiting-approval")
+    expect(runner.resolveApproval(started.runId, { approvalId: requested()[0]!.approvalId, approved: true, who: "ann" })).toEqual({ ok: true })
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+  })
+})
+
+describe("nothing the request does stops the step", () => {
+  const broken: WorkflowRequests = {
+    open: () => { throw new Error("no engine") },
+    resolved: () => { throw new Error("no engine") },
+    sweepLeftovers: async () => { throw new Error("no engine") },
+  }
+  it("an engine that never exists: the step parks, the tool answers, the run finishes", async () => {
+    const { runner, path, requested } = setup(single, () => createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") }))
+    const started = await runner.startFromFile({ path })
+    await until(() => requested().length === 1, "the step parked")
+    expect(runner.status(started.runId)?.status).toBe("awaiting-approval")
+    expect(runner.resolveApproval(started.runId, { approvalId: requested()[0]!.approvalId, approved: true, who: "ann" })).toEqual({ ok: true })
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+  })
+
+  it("requests that throw on open and on close: the answer is still taken", async () => {
+    const { runner, path, requested } = setup(single, () => broken)
+    const started = await runner.startFromFile({ path })
+    await until(() => requested().length === 1, "the step parked")
+    expect(runner.resolveApproval(started.runId, { approvalId: requested()[0]!.approvalId, approved: true, who: "ann" })).toEqual({ ok: true })
+    await until(() => runner.status(started.runId)?.status === "done", "run done")
+  })
+})
+
+describe("a daemon restart", () => {
+  it("the engine and the runner rebuilt on the same folders: the request is closed, the run stays parked and is never resumed", async () => {
+    const first = setup(single, true, { app: true, persist: true })
+    const started = await first.runner.startFromFile({ path: first.path, appRunId: "apprun_1" })
+    await until(() => cardOf(first.engine) !== undefined, "the request")
+    const card = cardOf(first.engine)!
+    await first.runner.flush()
+
+    // A new daemon over the same folders.
+    const engine2 = createApprovalsEngine({
+      homeDir: join(tmpDir, "approvals"),
+      sessionEvents: createSessionEventBus(),
+      channels: [WEB_CLICK_CHANNEL, UI_CARD_CHANNEL],
+      owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
+    })
+    const runner2 = createWorkflowRunner({ ...first.runnerOpts, sessionEvents: createSessionEventBus(), approvalRequests: createLazyWorkflowRequests(() => engine2) })
+    await until(() => engine2.get(card.id)?.status === "cancelled", "the request closed at start")
+    expect(engine2.get(card.id)).toMatchObject({ cancelReason: "host-restart" })
+    // The run is where it was; the closed request cannot answer it.
+    const parked = runner2.status(started.runId)
+    expect(parked?.status).toBe("awaiting-approval")
+    await expect(engine2.decideByChannel(card.id, "approve", WEB_CLICK_CHANNEL, OWNER)).rejects.toThrow()
+    expect(runner2.status(started.runId)?.status).toBe("awaiting-approval")
+
+    // A late answer through the tool keeps today's behaviour: the run fails, the decision is ledgered once.
+    expect(runner2.resolveApproval(started.runId, { approvalId: parked!.awaitingApproval!.approvalId, approved: true, who: "ann" })).toEqual({ ok: true })
+    expect(runner2.status(started.runId)).toMatchObject({ status: "failed" })
+    const l = await ledgered(first.ledger)
+    expect(l).toHaveLength(1)
+    engine2.dispose()
   })
 })
