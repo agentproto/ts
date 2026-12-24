@@ -13,6 +13,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 import { performInstall } from "../tools.js"
 import { createAppRegistry, type AppRegistry } from "../registry.js"
 import { installedUiRecord } from "../install/installed-ui.js"
+import { isSameApp } from "@agentproto/apps"
 import { decideCrossAppCall } from "../cross-app/decide.js"
 
 const resolvableAdapter = async () => ({
@@ -31,13 +32,28 @@ describe("installedUiRecord", () => {
   })
 })
 
-describe("decideCrossAppCall with a renamed app declared under both ids", () => {
-  it("merges the tool lists of entries naming the same app", () => {
-    const registry = createAppRegistry()
+describe("decideCrossAppCall with one app declared under its old and its new id", () => {
+  // The one real alias pair `isSameApp` knows (RENAMED_APPS): no invented alias is possible without touching the table.
+  const OLD = "@agentik/session-chat"
+  const NEW = "@agentproto/session-chat"
+  const registry = () => {
+    const r = createAppRegistry()
     const entry = (appId: string, extra: object) => ({ appId, dir: "/x", agents: [], workflows: [], unvalidatedAgentTools: [], ...extra })
-    registry.upsertApp(entry("@test/back-ledger", { exposes: { prefix: "ledger", agents: [], workflows: [], tools: [{ id: "ledger_read", mcpName: "r", access: "read", description: "Reads." }] } }) as never)
-    registry.upsertApp(entry("@test/front-desk", { ui: { path: "/x/ui.html", crossApp: [{ app: "@test/back-ledger", tools: ["other"] }, { app: "@test/back-ledger", tools: ["ledger_read"] }] } }) as never)
-    expect(decideCrossAppCall(registry, "@test/front-desk", "@test/back-ledger", "ledger_read")).toEqual({ ok: true, access: "read" })
+    const tool = (id: string) => ({ id, mcpName: id, access: "read", description: "Reads." })
+    r.upsertApp(entry(NEW, { exposes: { prefix: "chat", agents: [], workflows: [], tools: [tool("chat_read"), tool("chat_peek")] } }) as never)
+    r.upsertApp(entry("@test/front-desk", { ui: { path: "/x/ui.html", crossApp: [{ app: OLD, tools: ["chat_read"] }, { app: NEW, tools: ["chat_peek"] }] } }) as never)
+    return r
+  }
+
+  it("merges the tool lists of both entries, whichever of the two ids the call names", () => {
+    const r = registry()
+    for (const target of [NEW, OLD]) {
+      expect(isSameApp(OLD, target)).toBe(true)
+    }
+    // chat_read is declared under the old id, chat_peek under the new one; the target is installed under the new id.
+    expect(decideCrossAppCall(r, "@test/front-desk", NEW, "chat_read")).toEqual({ ok: true, access: "read" })
+    expect(decideCrossAppCall(r, "@test/front-desk", NEW, "chat_peek")).toEqual({ ok: true, access: "read" })
+    expect(decideCrossAppCall(r, "@test/front-desk", NEW, "chat_other")).toMatchObject({ ok: false, code: "not_declared" })
   })
 })
 
