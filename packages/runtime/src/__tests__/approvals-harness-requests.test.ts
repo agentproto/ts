@@ -299,14 +299,14 @@ describe("the wait is as long as the harness prompt's own", () => {
 })
 
 /** One session whose agent asks twice at once for the same tool with the same input (two sub-agents). */
-function twins() {
+function twins(count = 2) {
   const responded: Array<{ id: string; optionId?: string }> = []
   const waiting = new Set<() => void>()
   const options = [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }]
   const session: AgentSessionLike = {
     sessionId: "acp-twins", pid: 1,
     async *send() {
-      for (const id of ["twin-1", "twin-2"]) yield { kind: "agent-prompt", toolCallId: id, toolName: "Write", text: "?", options, rawInput: { path: "a.txt", content: "A" } }
+      for (const id of Array.from({ length: count }, (_, k) => `twin-${k + 1}`)) yield { kind: "agent-prompt", toolCallId: id, toolName: "Write", text: "?", options, rawInput: { path: "a.txt", content: "A" } }
       await new Promise<void>(r => waiting.add(r))
       yield { kind: "turn-end", reason: "completed" }
     },
@@ -570,11 +570,11 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
     router.start()
   })
   afterEach(() => router.stop())
-  const start = async () => {
-    const t = twins()
+  const start = async (count = 2) => {
+    const t = twins(count)
     const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, harness: "claude", adapterSlug: "claude-code", agentSession: t.session, permissionHold: true })
     void registry.sendPrompt(desc.id, "go").catch(() => {})
-    await until(() => registry.listPendingPermissions({ sessionId: desc.id }).length === 2, "both prompts held")
+    await until(() => registry.listPendingPermissions({ sessionId: desc.id }).length === count, "all prompts held")
     await until(() => sent.length >= 1, "the first announcement")
     await settle()
     return { ...t, sessionId: desc.id }
@@ -622,6 +622,51 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
     await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.length === 2, "both answered")
     await settle()
+    expect(kinds()).toEqual(["approval"])
+  })
+
+  const pending = () => fiches().filter(r => r.status === "pending")
+
+  it("three identical prompts, yes, yes, yes: three requests one after the other, three answers, one announcement each", async () => {
+    const t = await start(3)
+    expect(kinds()).toEqual(["approval"])
+    for (let n = 1; n <= 3; n++) {
+      await until(() => pending().length === 1 && fiches().length === n, `request ${n}`)
+      await engine.decideByChannel(pending()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+      await until(() => t.responded.length === n, `answer ${n}`)
+    }
+    await settle()
+    expect(t.responded.map(r => r.id)).toEqual(["twin-1", "twin-2", "twin-3"])
+    expect(t.responded.every(r => r.optionId === "allow_once")).toBe(true)
+    expect(kinds()).toEqual(["approval", "approval", "approval"])
+    await until(() => fiches().every(r => r.status === "consumed"), "all approvals used")
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId })).toHaveLength(0)
+  })
+
+  it("the second answered directly while queued: the third still gets its request", async () => {
+    const t = await start(3)
+    await registry.respondPermission("twin-2", { decision: "deny" })
+    await engine.decideByChannel(pending()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => fiches().length === 2 && pending().length === 1, "the third request")
+    await settle()
+    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-3"])
+    expect(kinds()).toEqual(["approval", "approval"])
+    await engine.decideByChannel(pending()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.some(r => r.id === "twin-3" && r.optionId === "allow_once"), "the third answer")
+  })
+
+  it("the session ends with three prompts: no request opens afterwards and nothing is left waiting", async () => {
+    const t = await start(3)
+    registry.kill(t.sessionId)
+    await until(() => registry.listPendingPermissions({ sessionId: t.sessionId }).length === 0, "prompts cancelled")
+    await settle()
+    expect(fiches()).toHaveLength(1)
+    expect(fiches()[0]!.status).toBe("cancelled")
+    for (const id of ["twin-1", "twin-2", "twin-3"]) {
+      expect(requests.waiting(id)).toBe(false)
+      expect(requests.has(id)).toBe(false)
+    }
+    await expect(requests.whenQueueLeft("twin-3")).resolves.toBeUndefined()
     expect(kinds()).toEqual(["approval"])
   })
 })

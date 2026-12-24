@@ -97,20 +97,34 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
     leaving.delete(permissionId)
     for (const resume of waiters ?? []) resume()
   }
-  const isWaiting = (permissionId: string): boolean => [...queued.values()].some(list => list.some(w => w.permissionId === permissionId))
+  /** Prompts taken off the queue whose rules are about to be read again, or are being read. */
+  const reading = new Set<string>()
+  const isWaiting = (permissionId: string): boolean => reading.has(permissionId) || [...queued.values()].some(list => list.some(w => w.permissionId === permissionId))
 
-  /** The request of this link is over: the next identical prompt, if it is still held, reads the rules again and gets its own. */
+  /**
+   * The request of this link is over. Every prompt that waited behind it leaves the queue, and each one still held reads the rules again,
+   * in order, one after the other: the first opens its request, the next ones find it and queue behind it by themselves. Each prompt leaves
+   * the queue (`left`) only after its own reading, whatever that reading came to.
+   */
   const release = (link: Link, approvalId: string | undefined): void => {
     forget(link)
     if (approvalId === undefined) return
-    const next = queued.get(approvalId)?.shift()
-    if (queued.get(approvalId)?.length === 0) queued.delete(approvalId)
-    if (next === undefined) return
-    if (!next.parked() || next.again === undefined) return left(next.permissionId)
-    // The prompt leaves the queue once its rules were read again and its request, if any, is open: only then is it announced, as the request or as itself.
-    void next.again()
-      .catch(err => next.say(`[permission] the request for ${next.toolName} could not be opened (${err instanceof Error ? err.message : String(err)}); the prompt stays held`))
-      .finally(() => left(next.permissionId))
+    const waiting = queued.get(approvalId)
+    queued.delete(approvalId)
+    if (waiting === undefined) return
+    for (const next of waiting) reading.add(next.permissionId)
+    void (async () => {
+      for (const next of waiting) {
+        try {
+          if (next.parked() && next.again !== undefined) await next.again()
+        } catch (err) {
+          next.say(`[permission] the request for ${next.toolName} could not be opened (${err instanceof Error ? err.message : String(err)}); the prompt stays held`)
+        } finally {
+          reading.delete(next.permissionId)
+          left(next.permissionId)
+        }
+      }
+    })()
   }
 
   const forget = (link: Link): void => {
