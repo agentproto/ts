@@ -76,3 +76,31 @@ export function renderTopbar({
     ${demoLabel ? `<span class="demo-label">${escapeHtml(demoLabel)}</span>` : ""}
     <label class="tiny muted">${escapeHtml(kitLabel)} <select class="kit-switch" aria-label="${escapeHtml(kitAriaLabel)}">${kits.map(kit => `<option value="${escapeHtml(kit.value)}">${escapeHtml(kit.label)}</option>`).join("")}</select></label>`
 }
+
+/**
+ * Bottom tab bar for phones (hidden by CSS on wider screens). An item with a
+ * `route` renders a link to `#/<route>`; an item without one renders a button,
+ * for an action such as opening a "more" sheet.
+ */
+export function renderTabbar(activeRoute, counts, { items = [], label = "Main navigation" } = {}) {
+  const tabs = items
+    .map(item => {
+      const icon = item.icon ?? ""
+      const value = typeof item.count === "number" ? item.count : counts?.[item.count]
+      const pip =
+        item.count !== undefined && value !== undefined && value !== null && value !== 0 && value !== ""
+          ? item.countLabel
+            ? `<span class="as-pip"><span aria-hidden="true">${escapeHtml(value)}</span><span class="sr-only">${escapeHtml(item.countLabel)}</span></span>`
+            : `<span class="as-pip">${escapeHtml(value)}</span>`
+          : ""
+      const inner = `${icon}<span>${escapeHtml(item.label)}</span>${pip}`
+      if (!item.route) {
+        const action = item.action ? ` data-action="${escapeHtml(item.action)}"` : ""
+        return `<button type="button" class="as-tab"${action}>${inner}</button>`
+      }
+      const active = item.route === activeRoute
+      return `<a class="as-tab" href="#/${escapeHtml(item.route)}"${active ? ' aria-current="page"' : ""}>${inner}</a>`
+    })
+    .join("")
+  return `<nav class="as-tabbar" aria-label="${escapeHtml(label)}">${tabs}</nav>`
+}
