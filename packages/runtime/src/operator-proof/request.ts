@@ -163,7 +163,8 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
       .then(allowed => {
         if (allowed) return run()
         refused = true
-        safely(() => observeReservedAct(route.act, handle.current(), route.label))
+        // A body over the held limit was answered 413: no proof was judged, it is not a reserved-act call.
+        if (!handle.tap?.overflowed()) safely(() => observeReservedAct(route.act, handle.current(), route.label))
       })
       .catch(() => (res.headersSent ? undefined : sendRefusalError(res)))
   }

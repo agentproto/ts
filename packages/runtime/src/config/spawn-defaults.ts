@@ -286,7 +286,7 @@ export interface SpawnDefaultsConfig {
     /** `defaults.identity.requireProof` - actions a caller must be proven to
      *  invoke. Empty (default): nothing is refused. Only `"session:spawn"` is
      *  evaluated. Ignored while `sessionTokens` is `"off"` (rule 8). */
-    requireProof?: Array<"session:spawn">
+    requireProof?: Array<"session:spawn">; anonymousOperator?: "allow" | { refuse: string[] } // `defaults.identity.anonymousOperator`, see operator-proof/policy.ts
   }
   /** `defaults.permissionGrants` - extra Claude Code `permissions.allow`
    *  rules per session label, written into the isolated settings of a

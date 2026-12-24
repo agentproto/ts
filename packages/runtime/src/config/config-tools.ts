@@ -915,7 +915,9 @@ export function registerConfigTools(server: McpServer, deps: ConfigToolsDeps, ca
       "root /mcp server only; a scoped child orchestrator cannot call " +
       "this. A session caller cannot write `defaults.messaging.*`, " +
       "`defaults.identity.*` or `defaults.tasks.operatorDelegates` " +
-      "(`operator_only`): only the operator may.",
+      "(`operator_only`): only the operator may. " +
+      "`defaults.identity.anonymousOperator` also needs the operator " +
+      "proof, so an anonymous local call cannot change it either.",
     {
       key: z.string().describe("Dotted registry path, e.g. \"daemon.label\"."),
       value: z.any().optional().describe("The new value. Mutually exclusive with `unset`."),

@@ -10,6 +10,7 @@ import WebSocket from "ws"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { createRuntimeEvents } from "../../events.js"
 import { loadConfig, saveConfig } from "../../config/config.js"
+import { validateConfig } from "../../config/config-schema.js"
 import { startHttpServer } from "../../http/http-server.js"
 import { createSessionsRegistry } from "../../sessions/sessions.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
@@ -45,6 +46,24 @@ describe("an unknown key next to `refuse`", () => {
     expect([...(await refusedActs())].sort()).toEqual(["config_write", "permission_answer"])
     writeSetting({ refuse: ["permission_answer"], extra: 1 })
     expect([...(await refusedActs())].sort()).toEqual(["config_write", "permission_answer"])
+    vi.restoreAllMocks()
+  })
+})
+
+describe("a malformed value in the whole-config schema", () => {
+  it("does not stop the config from loading nor the other keys from applying, and the safe fallback keeps the last valid acts", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const cfgPath = join(home, "config.json")
+    let t = 0
+    resetAnonymousOperatorPolicy({ now: () => (t += 2000) })
+    writeFileSync(cfgPath, JSON.stringify({ daemon: { label: "box-1" }, defaults: { identity: { anonymousOperator: { refuse: ["config_write"] } } } }))
+    expect([...(await refusedActs())]).toEqual(["config_write"])
+    expect(validateConfig(await loadConfig(cfgPath)).ok).toBe(true)
+    writeFileSync(cfgPath, JSON.stringify({ daemon: { label: "box-1" }, defaults: { identity: { anonymousOperator: { refuse: ["bogus"], extra: 1 } } } }))
+    const cfg = await loadConfig(cfgPath)
+    expect(cfg.daemon?.label).toBe("box-1")
+    expect(validateConfig(cfg).ok).toBe(false)
+    expect([...(await refusedActs())]).toEqual(["config_write"])
     vi.restoreAllMocks()
   })
 })
@@ -129,6 +148,10 @@ describe("routes seen by the gate", () => {
       sock.on("error", () => (data ? undefined : reject(new Error("no answer"))))
     })
     expect(status).toBe(413)
+    await new Promise(r => setTimeout(r, 30))
+    const act = reservedActsReport().reservedActs.permission_answer!
+    expect(act.calls).toBe(0)
+    expect(act.wouldBeRefused).toBe(0)
   })
 })
 

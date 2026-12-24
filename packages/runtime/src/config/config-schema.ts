@@ -30,7 +30,7 @@ import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-conf
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
-import { ANONYMOUS_OPERATOR_CONFIG_KEYS } from "../operator-proof/config-key.js"
+import { ANONYMOUS_OPERATOR_CONFIG_KEYS, ANONYMOUS_OPERATOR_SCHEMA } from "../operator-proof/config-key.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
@@ -309,7 +309,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
     identity: z
       .object({
         sessionTokens: z.enum(["off", "shadow", "enforce"]).optional(),
-        requireProof: z.array(z.literal("session:spawn")).optional(),
+        requireProof: z.array(z.literal("session:spawn")).optional(), anonymousOperator: ANONYMOUS_OPERATOR_SCHEMA.optional(),
       })
       .passthrough()
       .optional(),

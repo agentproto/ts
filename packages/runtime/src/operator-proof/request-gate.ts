@@ -19,7 +19,12 @@ import { refuseIf, type OperatorProofRequired } from "./decision.js"
 import { peekRefusedActs, refusedActs } from "./policy.js"
 import { EMPTY_BODY_SHA256 } from "./proof.js"
 
-/** The largest body held while waiting for its proof: the largest body any route accepts. */
+/**
+ * The largest body held while waiting for its proof. The proof covers the whole
+ * body, so a request that carries one has to be kept in memory until it can be
+ * checked; a bigger body to a closed act is answered 413 (not counted as a
+ * reserved-act call). It is a limit of this gate, not what any route accepts.
+ */
 export const MAX_HELD_BODY_BYTES = 32 * 1024 * 1024
 
 export interface BodyTap {

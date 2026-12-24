@@ -12,10 +12,13 @@ export function touchesAnonymousOperator(key: string): boolean {
   return key === ANONYMOUS_OPERATOR_KEY || ANONYMOUS_OPERATOR_KEY.startsWith(`${key}.`) || key.startsWith(`${ANONYMOUS_OPERATOR_KEY}.`)
 }
 
+/** The shape of the value, shared by the whole-config schema and the registry entry. */
+export const ANONYMOUS_OPERATOR_SCHEMA = z.union([z.literal("allow"), z.object({ refuse: z.array(z.enum(REFUSABLE_ACT_IDS as [string, ...string[]])) }).strict()])
+
 export const ANONYMOUS_OPERATOR_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   {
     path: ANONYMOUS_OPERATOR_KEY,
-    schema: z.union([z.literal("allow"), z.object({ refuse: z.array(z.enum(REFUSABLE_ACT_IDS as [string, ...string[]])) }).strict()]),
+    schema: ANONYMOUS_OPERATOR_SCHEMA,
     apply: "hot",
     writable: true,
     section: "defaults",
