@@ -193,9 +193,28 @@ function stringifyValue(v: unknown): string {
  *   - Sections nest: inner text is interpolated recursively.
  */
 export function interpolateTemplate(template: string, b: Bindings): string {
-  let out = template
+  // Single pass: `done` holds what has been consumed so far. Author-written
+  // text is `raw` (its tags are replaced at the end); anything produced from a
+  // value or a rendered section is `lit` and is emitted verbatim, never
+  // scanned again for sections or tags.
+  const done: Array<{ lit: boolean; s: string }> = []
+  const joined = () => done.map((x) => x.s).join("")
+  const cut = (n: number) => {
+    let left = n
+    for (let i = 0; i < done.length; i++) {
+      const seg = done[i]!
+      if (left >= seg.s.length) {
+        left -= seg.s.length
+        continue
+      }
+      seg.s = seg.s.slice(0, left)
+      done.length = i + 1
+      return
+    }
+  }
+  let rest = template
   for (;;) {
-    const m = out.match(SECTION_RE)
+    const m = rest.match(SECTION_RE)
     if (!m) break
     const kind = m[1]!
     const name = m[2]!
@@ -204,8 +223,9 @@ export function interpolateTemplate(template: string, b: Bindings): string {
     const truthy = kind === "#" ? Boolean(value) : !value
     const start = m.index!
     const end = start + m[0].length
-    const before = out.slice(0, start)
-    const after = out.slice(end)
+    done.push({ lit: false, s: rest.slice(0, start) })
+    const before = joined()
+    const after = rest.slice(end)
     // Standalone-line detection: only whitespace between the tag and the
     // enclosing newlines on both sides.
     const lineStart = before.lastIndexOf("\n") + 1
@@ -227,17 +247,27 @@ export function interpolateTemplate(template: string, b: Bindings): string {
     }
     // Only a standalone section swallows its own line's leading whitespace;
     // an inline one keeps everything before it on the line.
-    out =
-      (standalone ? before.slice(0, lineStart) : before) +
-      replacement +
-      (standalone
-        ? (truthy ? (nl === -1 ? after : after.slice(nl)) : after.slice(nl + 1))
-        : after)
+    if (standalone) cut(lineStart)
+    done.push({ lit: true, s: replacement })
+    rest = standalone
+      ? truthy
+        ? nl === -1
+          ? after
+          : after.slice(nl)
+        : after.slice(nl + 1)
+      : after
   }
-  return out.replace(TAG_RE, (whole, name: string) => {
-    const v = resolveTagName(name, b)
-    return v === undefined ? whole : stringifyValue(v)
-  })
+  done.push({ lit: false, s: rest })
+  return done
+    .map((seg) =>
+      seg.lit
+        ? seg.s
+        : seg.s.replace(TAG_RE, (whole, name: string) => {
+            const v = resolveTagName(name, b)
+            return v === undefined ? whole : stringifyValue(v)
+          }),
+    )
+    .join("")
 }
 
 /**
