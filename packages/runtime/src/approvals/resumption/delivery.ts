@@ -245,6 +245,8 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     if (found.revive) {
       const refusal = await opts.continuityRefusal?.(found.session)
       if (refusal !== undefined) return unreachable(`${found.session.id} cannot be revived with its conversation: ${refusal}`)
+      // The delivery may have been stopped, or the answer read back, while the check was running: no conversation is launched for it then.
+      if (!stillQueued(approvalId)) return
       if (!opts.restartSession) return unreachable(`${found.session.id} is stopped and this daemon cannot restart it`)
       try {
         to = await opts.restartSession(found.session.id)
