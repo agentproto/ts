@@ -559,16 +559,30 @@ const baseName = (w: string): string => w.slice(w.lastIndexOf("/") + 1)
 /** A program name that expands before it is found: its value is not the text. Only the last segment counts: `~/bin/rm` runs a program called `rm`. */
 const expands = (w: string): boolean => w !== "[" && /[$`*?[\]{}~]/.test(w)
 
-type Consumed = { rest: string[]; shell?: string; split?: string; lookup?: true } | "unknown"
+type Consumed = { rest: string[]; shell?: string; lookup?: true; doubt?: true } | "unknown"
 
-/** The words of a launcher's own options and positionals consumed; `unknown` when one of them is not known (its value, if any, cannot be told from the command). */
-function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
+/**
+ * The words of a launcher's own options and positionals consumed; `unknown` when one of them is not known (its value, if any, cannot be told from the command).
+ * The value of `env -S` / `--split-string` is split as `env` splits it and put back IN PLACE of the option and its value, and the options are read again
+ * from there: `env -S 'echo hi' -S 'echo bye'` runs `echo` with `hi -S echo bye` (GNU env 9.12 and macOS `env` both print that). Bounded: past the bound, `unknown`.
+ */
+function consumeLauncher(given: string[], spec: LauncherSpec): Consumed {
+  let words = given
   let i = 0
   let shell = false
   let lookup = false
-  let split: string | undefined
+  let doubt = false
+  let splits = 0
   let positional = spec.positional ?? 0
-  while (i < words.length) {
+  /** Put the split value of the option read at `i` (it took `used` words) in its place. Undefined: past the bound. */
+  const putBack = (value: string, used: number): boolean => {
+    if ((splits += 1) > READING_LIMITS.launchers) return false
+    const split = envSplit(value)
+    if (split.unsure) doubt = true
+    words = [...words.slice(0, i), ...split.words, ...words.slice(i + used)]
+    return true
+  }
+  outer: while (i < words.length) {
     const w = words[i]!
     if (w === "--") {
       i += 1
@@ -582,7 +596,10 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
       if (spec.longValue?.includes(name)) {
         const value = eq >= 0 ? w.slice(eq + 1) : words[i + 1]
         if (value === undefined) return "unknown"
-        if (name === spec.splitLong) split = value
+        if (name === spec.splitLong) {
+          if (!putBack(value, eq < 0 ? 2 : 1)) return "unknown"
+          continue
+        }
         i += eq < 0 ? 2 : 1
         continue
       }
@@ -600,9 +617,12 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
         if (spec.value.includes(ch)) {
           const attached = w.slice(k + 1)
           const value = attached !== "" ? attached : words[i + 1]
-          if (attached === "") used = 2
           if (value === undefined) return "unknown"
-          if (spec.splitValue?.includes(ch)) split = value
+          if (spec.splitValue?.includes(ch)) {
+            if (!putBack(value, attached !== "" ? 1 : 2)) return "unknown"
+            continue outer
+          }
+          if (attached === "") used = 2
           break
         }
         return /^-\d+$/.test(w) && spec.value.includes("n") ? { rest: words.slice(i + 1) } : "unknown"
@@ -614,68 +634,158 @@ function consumeLauncher(words: string[], spec: LauncherSpec): Consumed {
     break
   }
   const rest = words.slice(i)
-  return { rest, ...(shell ? { shell: rest.join(" ") } : {}), ...(split !== undefined ? { split } : {}), ...(lookup ? { lookup: true as const } : {}) }
+  return { rest, ...(shell ? { shell: rest.join(" ") } : {}), ...(lookup ? { lookup: true as const } : {}), ...(doubt ? { doubt: true as const } : {}) }
 }
 
 /** What the arguments of a shell say it will do. */
 interface ShellInvocation {
   /** The shell only checks the syntax (`-n`, `-o noexec`): nothing it is given runs. */
   noexec: boolean
-  /** The command line given with `-c`. */
+  /** The command line given with `-c` (a shell whose `-c` takes the first word after the options). */
   commandString?: string
+  /** Command lines given as the value of an option (fish `-c`, `--command`, `-C`, `--init-command`): each is read like a `-c` line. */
+  lines: string[]
+  /** A command was given as the value of an option, so what follows the options is not a script (fish `-c`). */
+  commanded: boolean
+  /** Words that may be a command line because the role of the option they follow is not established by this shell's table: read as doubtful. */
+  maybe: string[]
   /** The script file it runs. */
   scriptFile?: string
   /** It reads its commands from its input. */
   readsInput: boolean
-  /** An option that is not in the tables, or a value missing: the answer is not certain. */
+  /** An option that is not in the table of this shell, or a value missing: the answer is not certain. */
   unsure: boolean
   /** The words after the options. */
   rest: string[]
 }
 
-/** Long options that take no value, and those that take one, by what the shells here document (`bash`, `zsh`, `fish`; `sh`/`dash`/`ksh` have none). */
-const SHELL_FLAG_LONG: ReadonlySet<string> = new Set(["debugger", "dump-po-strings", "dump-strings", "help", "login", "noediting", "noprofile", "norc", "posix", "pretty-print", "restricted", "verbose", "version", "interactive", "private", "profile-startup", "no-config", "no-prng", "print-rusage-self", "print-debug-categories"])
-const SHELL_VALUE_LONG: ReadonlySet<string> = new Set(["rcfile", "init-file", "init-command", "debug", "debug-output", "features", "profile"])
+/**
+ * What one shell documents of its options, from its own manual (bash(1) INVOCATION, zsh(1) and zshoptions(1), fish(1), dash(1), ksh(1)). A role is
+ * established only by being in the table of THAT shell: an option, a letter or a value that is not there is `unsure`, and what it may carry is read as a
+ * line, doubtful. Silent roles: a script file, the arguments after a `-c` line, the value of `-o`/`-O`/`--rcfile`/`--init-file` and the like.
+ */
+interface ShellSpec {
+  /** Short options with no value (`-e`). `c`, `s`, `n` are read apart. */
+  flag: string
+  /** Short options whose value is a name or a file, never a command (`-o noexec`). */
+  value: string
+  /** Short options whose value is a command line (fish `-c`, `-C`). */
+  line: string
+  longFlag: readonly string[]
+  longValue: readonly string[]
+  longLine: readonly string[]
+}
+
+const BASH_SPEC: ShellSpec = {
+  flag: "abefhiklmnprstuvxBCDEHIPT",
+  value: "oO",
+  line: "",
+  longFlag: ["debug", "debugger", "dump-po-strings", "dump-strings", "help", "login", "noediting", "noprofile", "norc", "posix", "pretty-print", "protected", "restricted", "verbose", "version"],
+  longValue: ["rcfile", "init-file"],
+  longLine: [],
+}
+const DASH_SPEC: ShellSpec = { flag: "abCefhIilmnpsuvxEVq", value: "o", line: "", longFlag: [], longValue: [], longLine: [] }
+const SHELL_SPECS: Readonly<Record<string, ShellSpec>> = {
+  bash: BASH_SPEC,
+  // `sh` is bash on macOS and on some systems, dash or another on the rest: both tables are accepted.
+  sh: { flag: BASH_SPEC.flag + "IVq", value: "o", line: "", longFlag: BASH_SPEC.longFlag, longValue: BASH_SPEC.longValue, longLine: [] },
+  dash: DASH_SPEC,
+  ash: DASH_SPEC,
+  // zshoptions(1), "Single Letter Options"; `-o`/`-O` take an option name; the GNU-style long options of zsh name an option and are not in the table.
+  zsh: { flag: "0123456789BCDEFGHIJKLMNPQRSTUVWXYZadefghiklmnprstuvwxy", value: "oO", line: "", longFlag: ["help", "version"], longValue: [], longLine: [] },
+  ksh: { flag: "abefhikmnprstuvxBCDEHIPTl", value: "o", line: "", longFlag: [], longValue: [], longLine: [] },
+  // fish(1): `-c`/`--command` and `-C`/`--init-command` are command lines, repeatable; `-d -D -f -o -p` and their long forms take a name or a file.
+  fish: {
+    flag: "ilnNPvh", value: "dDfop", line: "cC",
+    longFlag: ["interactive", "login", "no-config", "no-execute", "private", "version", "help", "print-rusage-self", "print-debug-categories"],
+    longValue: ["debug", "debug-output", "features", "debug-stack-frames", "profile", "profile-startup"],
+    longLine: ["command", "init-command"],
+  },
+}
 
 /**
- * The one reading of the options of a shell: which ones take a value (`-o`/`-O`/`+o`/`+O`, `--rcfile`, `--init-file`, and for fish `-C -d -o -f -D`),
- * `--` and `-` that end them, `-c` (the first word after the options is the command line, the rest are its arguments), `-s` (the input is read, the words are
- * arguments), a script file, `-n`/`+n`/`-o noexec`/`+o noexec` (the last one wins). A letter group is read letter by letter.
+ * The one reading of the options of a shell, by the table of that shell: which ones take a value, `--` and `-` that end them, `-c` (the first word after the options
+ * is the command line, the rest are its arguments; for fish the value of `-c`), `-s` (the input is read, the words are arguments), a script file,
+ * `-n`/`+n`/`-o noexec`/`+o noexec` (the last one wins). A letter group is read letter by letter; a letter or a long option that is not in the table is `unsure`
+ * and what is attached to it (`-Xrm x`, `--opt=rm x`) may be a line.
  */
 function shellInvocation(shell: string, args: string[]): ShellInvocation {
   const fish = shell === "fish"
+  const spec = SHELL_SPECS[shell] ?? DASH_SPEC
   let c = false
   let s = false
   let noexec = false
   let unsure = false
+  let commanded = false
+  const lines: string[] = []
+  const maybe: string[] = []
   let i = 0
+  /** The value of an option read at `args[i]`: attached (`-Cx`, `--opt=x`) or the next word, which is then consumed. */
+  const valueOf = (attached: string | undefined): string | undefined => {
+    if (attached !== undefined && attached !== "") return attached
+    i += 1
+    const next = args[i]
+    if (next === undefined) unsure = true
+    return next
+  }
   for (; i < args.length; i += 1) {
     const w = args[i]!
     if (w === "--" || w === "-") { i += 1; break }
     if (w.startsWith("--")) {
       const eq = w.indexOf("=")
       const name = w.slice(2, eq < 0 ? undefined : eq)
-      if (SHELL_VALUE_LONG.has(name)) { if (eq < 0) { i += 1; if (i >= args.length) unsure = true } } else if (name === "no-execute") noexec = true
-      else if (fish && name === "command") c = true
-      else if (!SHELL_FLAG_LONG.has(name)) unsure = true
+      const attached = eq < 0 ? undefined : w.slice(eq + 1)
+      if (spec.longLine.includes(name)) {
+        const value = eq >= 0 ? attached : valueOf(undefined)
+        if (value !== undefined) lines.push(value)
+        if (name === "command") { c = true; commanded = true }
+      } else if (spec.longValue.includes(name)) {
+        if (eq < 0) valueOf(undefined)
+      } else if (name === "no-execute" && fish) noexec = true
+      else if (!spec.longFlag.includes(name)) {
+        unsure = true
+        if (attached !== undefined && attached !== "") maybe.push(attached)
+      }
       continue
     }
-    if (w[0] !== "-" && w[0] !== "+") break
+    // `+x` is an option for the other shells, and an ordinary word for fish.
+    if (w[0] !== "-" && !(w[0] === "+" && !fish)) break
     const on = w[0] === "-"
-    for (const ch of w.slice(1)) {
-      if (ch === "o" || ch === "O" || (fish && "CdfD".includes(ch))) {
-        const value = args[i + 1]
-        i += 1
-        if (value === undefined) unsure = true
-        else if (ch === "o" && !fish && value === "noexec") noexec = on
-      } else if (ch === "c") c = on || c
-      else if (ch === "s") s = on || s
+    for (let k = 1; k < w.length; k += 1) {
+      const ch = w[k]!
+      const attached = w.slice(k + 1)
+      if (spec.line.includes(ch)) {
+        const value = valueOf(attached)
+        if (value !== undefined) lines.push(value)
+        if (ch === "c") { c = true; commanded = true }
+        break
+      }
+      if (spec.value.includes(ch)) {
+        // A name or a file. fish takes what is attached as the value (`-ofile`); bash and the others take the next word whatever follows the letter in the group
+        // (`-oe pipefail` is `-o pipefail -e`, checked with bash 3.2 and 5).
+        if (fish) {
+          valueOf(attached)
+          break
+        }
+        const value = valueOf(undefined)
+        if (ch === "o" && value === "noexec") noexec = on
+        continue
+      }
+      if (ch === "c" && !fish) c = on || c
+      else if (ch === "s" && !fish) s = on || s
       else if (ch === "n") noexec = on
+      else if (!spec.flag.includes(ch)) {
+        // Not in the table of this shell: it may take a value, and what is attached to it, or follows it, may be a line.
+        unsure = true
+        if (attached !== "") maybe.push(attached)
+        break
+      }
     }
   }
   const rest = args.slice(i)
-  const base = { noexec, unsure, rest }
-  if (c) return { ...base, ...(rest[0] !== undefined ? { commandString: rest[0] } : {}), readsInput: false }
+  const base = { noexec, unsure, rest, lines, commanded, maybe }
+  if (c && !fish) return { ...base, ...(rest[0] !== undefined ? { commandString: rest[0] } : {}), readsInput: false }
+  if (commanded) return { ...base, readsInput: false }
   if (s || rest.length === 0) return { ...base, readsInput: !noexec }
   return { ...base, scriptFile: rest[0]!, readsInput: false }
 }
@@ -824,14 +934,8 @@ function resolveChain(given: string[]): Chain {
       const alt = withoutOptionalNumbers(words)
       if (alt !== undefined) alts.push(alt)
     }
+    if (taken.doubt === true) doubt = true
     if (taken.shell !== undefined) return { levels, end: { kind: "line", text: taken.shell, via: [...via] }, inputReaches, lines, doubt, alts }
-    if (taken.split !== undefined) {
-      // `env -S 'cmd args'`: split as `env` splits it, the words stand after `env` as if they had been written there (they may be options, assignments, a launcher or the command).
-      const split = envSplit(taken.split)
-      if (split.unsure) doubt = true
-      words = [words[0]!, ...split.words, ...taken.rest]
-      continue
-    }
     words = taken.rest
   }
   // Launchers all the way down: past the bound, whatever follows may be the command.
@@ -980,9 +1084,13 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
       const inv = shellInvocation(name, words.slice(1))
       // A shell that only checks the syntax runs nothing, unless its options are not all known.
       if (inv.noexec && !inv.unsure) return
-      if (inv.commandString !== undefined) sub(inv.commandString, doubtful || inv.unsure, [...here, `${name} -c`], depth + 1)
+      const shown = [...here, `${name} -c`]
+      if (inv.commandString !== undefined) sub(inv.commandString, doubtful || inv.unsure, shown, depth + 1)
+      for (const line of inv.lines) sub(line, doubtful || inv.unsure, shown, depth + 1)
+      // What an option the table of this shell does not know may carry is read as a line, doubtful.
+      for (const w of inv.maybe.slice(0, 8)) sub(w, true, [...here, `${name} (unknown options)`], depth + 1)
       // Options that are not known: every word after them may be the line, so each is read, as doubtful.
-      else if (inv.unsure) for (const w of inv.rest.slice(0, 8)) sub(w, true, [...here, `${name} (unknown options)`], depth + 1)
+      if (inv.commandString === undefined && !inv.commanded && inv.unsure) for (const w of inv.rest.slice(0, 8)) sub(w, true, [...here, `${name} (unknown options)`], depth + 1)
       return
     }
     // A trap's command runs later, but it is a command line given as text.

@@ -552,14 +552,34 @@ describe("the options of a shell and the string of env -S are read as the progra
     "env -S '-i rm x'",
     "env -S 'rm' x",
     "env -S 'sudo rm x'",
-    "env -S 'echo hi' -S 'rm x'",
+    "env -S 'rm' -S 'x'",
+    "env -S '-i' -S 'rm x'",
+    "env -S 'A=1' rm x",
+    "env --split-string 'rm' --split-string=x",
+    "env -iS 'rm x'",
+    "bash --debug -c 'rm x'",
+    "bash --debugger --norc --posix -c 'rm x'",
+    "fish -C 'rm x' -c 'true'",
+    "fish --init-command 'rm x' -c 'true'",
+    "fish --init-command='rm x' -c true",
+    "fish -C'rm x' -c true",
+    "fish --command='rm x'",
+    "fish --command 'rm x'",
+    "fish -c'rm x'",
+    "fish -C true -C 'rm x' -c true",
+    "fish -d 'x' -c 'rm x'",
+    "sh --debug -c 'rm x'",
     "env -S 'env -S \"rm x\"'",
     "env -S 'rm ${HOME}'",
     "env -S '\"rm\" x'",
   ])("found: %j", command => {
     expect(run(denyRm, command).verdict, command).toBe("deny")
   })
-  it.each(["bash --unknown-option -n -c 'rm x'", "env -S 'rm \"unterminated'", "bash --unknown-option rm"])("doubtful, so a question and never a refusal: %j", command => {
+  it.each([
+    "bash --unknown-option -n -c 'rm x'", "env -S 'rm \"unterminated'", "bash --unknown-option rm",
+    // A letter, a long option or a value whose role the table of THAT shell does not establish is read as a line, doubtful.
+    "bash -Z'rm x'", "bash --unknown='rm x'", "dash --debug -c 'rm x'", "zsh --nonexistent='rm x' -n", "ksh -R 'rm x' -n", "fish -s 'rm x'", "fish --unknown 'rm x'",
+  ])("doubtful, so a question and never a refusal: %j", command => {
     const r = run(denyRmOnly, command)
     expect(r.verdict, command).toBe("ask")
     expect(r.reading?.doubtful, command).toBe(true)
@@ -579,6 +599,18 @@ describe("the options of a shell and the string of env -S are read as the progra
     "env -S 'echo\\c rm x'",
     "env -S 'echo \"rm x\"'",
     "env -S 'echo \\#' rm",
+    "env -S 'echo hi' -S 'rm x'",
+    "env -S 'echo' -S 'rm x'",
+    "env -S 'A=1' -S 'rm x'",
+    "env -S 'echo' -S 'rm' -S 'x'",
+    "env -S 'A=1' -S 'rm' -S 'x'",
+    "fish -c 'echo' rm x",
+    "fish -d 'rm x' -c 'echo'",
+    "fish -o 'rm x' -c 'echo'",
+    "fish --debug-output 'rm x' -c 'echo'",
+    "bash --rcfile 'rm x' -c 'echo'",
+    "zsh -o 'rm x' -c 'echo'",
+    "fish -n -C 'rm x'",
   ])("not a command: %j", command => {
     const r = run(denyRmAllow, command)
     expect(r.verdict, command).toBe("allow")
