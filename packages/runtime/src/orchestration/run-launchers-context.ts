@@ -36,5 +36,17 @@ export function withRunLaunchers<T>(launchers: readonly ContextLauncher[] | (() 
 
 /** Run `fn` outside any run's context: for what is built once on a step's call and then outlives it (servers, timers, listeners). */
 export function outsideRunLaunchers<T>(fn: () => T): T {
-  return storage.exit(() => outsideProof(fn))
+  return storage.exit(() => appStorage.exit(() => outsideProof(fn)))
+}
+
+const appStorage = new AsyncLocalStorage<string | undefined>()
+
+/** The installed app that owns the workflow whose step this code runs under (worked out by the daemon from the workflow file, never from inputs); undefined outside such a step or for a workflow no app owns. */
+export function currentRunApp(): string | undefined {
+  return appStorage.getStore()
+}
+
+/** Run `fn` as a step of a workflow that `appId` owns, or of one no app owns (`undefined`): the context is always set, so a run opened from a step of another app never reads that app as its own. */
+export function withRunApp<T>(appId: string | undefined, fn: () => T): T {
+  return appStorage.run(appId, fn)
 }

@@ -181,10 +181,11 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
         },
       ],
-      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, `data-unavailable`, `data-missing`, ...).",
+      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, `data-unavailable`, `data-missing`, ...).",
       pitfalls: [
         "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
-        "`callerAppId` is a declaration check, not a security boundary: any local process can name any installed caller.",
+        "The calling app is proved by the call token the daemon gave the app's tool (send it in the `x-agentproto-app-call` header of the `/mcp` request; `callerAppId` is then optional and a different value is refused), or by the workflow the call comes from. A token that is not valid is refused, never read as no token. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`.",
+        "The session behind a token stays behind the run the call starts: its explicit refusals and the rules written for it judge the provider's tools as if it called them. The provider's tools are told the calling app by `AGENTPROTO_CALLER_APP_ID` and `AGENTPROTO_CALLER_APP_PROVED` (`1` proved, `0` declared, both empty when no app called), set by the daemon.",
         "`timeoutMs` defaults to 60000 and is capped at 300000.",
         "The provider's data root must carry its marker: `data-unavailable` (no marker or a foreign one) and `data-missing` (initialized data dir or its marker gone) refuse the call before the workflow starts.",
       ],

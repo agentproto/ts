@@ -6,6 +6,7 @@
 
 import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
+import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
 import { launcherRefusal, surfaceNote } from "../tools/launcher-gate.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
@@ -212,9 +213,9 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // the same id, logged here. The run's own `workflowMdPath` takes
     // priority over the `app_install` registry — see
     // `resolveAppToolsForWorkflow`'s doc.
-    compileWorkflow: async (handle, workflowMdPath, launchers) => {
+    compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })))
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,
@@ -232,11 +233,12 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
       // (AGENTPROTO_APP_DATA_DIR) - the same path the app_data_* plane
       // resolves against. A workflow no installed app owns compiles
       // without one, exactly as before.
-      const toolHostEnv = resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath)
+      // The app that called this run (`app_call`) is told to its app tools by two variables the daemon always sets, empty when none called.
+      const toolHostEnv = { ...resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath), ...callerAppEnv(callerApp) }
       return compileWorkflow(handle, {
         ...merged,
         onWarn: line => console.warn(`[workflow] ${line}`),
-        ...(toolHostEnv !== undefined ? { hostEnv: toolHostEnv } : {}),
+        hostEnv: toolHostEnv,
         agentRefs: await resolveAgentRefsForWorkflow(
           appRegistry,
           handle.id,
