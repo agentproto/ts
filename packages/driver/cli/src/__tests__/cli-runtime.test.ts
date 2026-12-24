@@ -378,7 +378,7 @@ describe("defineCliDriver — a variable only the host sets for a call never com
   })
 })
 
-describe("defineCliDriver — metadata.cli.input", () => {
+describe("defineCliDriver: metadata.cli.input", () => {
   // Echoes what the child got: its argv after the script, and its whole stdin.
   const ECHO_STDIN =
     "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>process.stdout.write(JSON.stringify({argv:process.argv.slice(1),stdin:d})))"
