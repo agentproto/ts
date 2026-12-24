@@ -101,6 +101,8 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  Adapters/arms with no permission surface ignore it. Default false. */
     permissionHold?: boolean
     /** Native permission lines for the session (Claude Code's `permissions` block), computed by the daemon from its rules and sent in `_meta.claudeCode.options.settings`. Absent: nothing is sent. */
+    /** Who the session is for the rules, when its descriptor does not exist yet (a launch, a restart): read by the wrapper that computes the native lines and never passed on to an adapter. */
+    launchIdentity?: import("../approvals/native-lines/launch-identity.js").LaunchIdentity
     nativeSettings?: { permissions: { ask?: string[]; deny?: string[]; allow?: string[] } }
     /** Hold by rules, for a session that does not hold its permission requests: `true` holds the request (a written rule speaks about it), `false` leaves the answer it always had. Never a verdict. */
     rulesLook?: (request: { toolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }) => Promise<boolean>

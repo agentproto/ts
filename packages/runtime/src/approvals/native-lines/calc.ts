@@ -11,6 +11,7 @@ import type { CallGate } from "../call-gate/gate.js"
 import { translateRules, type Translation } from "../harness-translate/index.js"
 import type { RulesInput } from "../rules/types.js"
 import type { NativeLinesReader } from "./installed.js"
+import type { LaunchIdentity } from "./launch-identity.js"
 
 export const NATIVE_HARNESS = "claude-code"
 
@@ -23,6 +24,8 @@ export interface NativeLines {
   /** Absent when no written rule touches this agent: nothing is sent, the session starts exactly as before. */
   settings?: NativeLinesSettings
   translation: Translation
+  /** True when a rule is kept for the daemon to judge when the harness asks (the fiche shows it), whether or not a line was written. */
+  retained: boolean
   /** Said once at the start of the session when its lines are not what its rules say: the rules could not be read, or their seal is missing. */
   note?: string
 }
@@ -30,9 +33,9 @@ export interface NativeLines {
 const UNREADABLE: RulesInput = { sealed: { state: "unreadable", reason: "the rules could not be read at launch" }, unsealed: { state: "absent" } }
 
 /** The lines for the session `sessionId`, from the rules and the chain of identities read now. */
-export async function nativeLinesFor(reader: NativeLinesReader, sessionId: string): Promise<NativeLines> {
+export async function nativeLinesFor(reader: NativeLinesReader, sessionId: string, launch?: LaunchIdentity): Promise<NativeLines> {
   const loaded = await reader.loadRules()
-  const { agent, launchers } = reader.chainOf(sessionId)
+  const { agent, launchers } = reader.chainOf(sessionId, launch)
   const translation = translateRules({
     harness: NATIVE_HARNESS, agent, launchers,
     rules: loaded === "unreadable" ? UNREADABLE : loaded.input,
@@ -41,6 +44,7 @@ export async function nativeLinesFor(reader: NativeLinesReader, sessionId: strin
   const note = loaded === "unreadable" ? "the rules could not be read" : loaded.sealMissing ? "the seal of the rules is missing" : undefined
   return {
     translation,
+    retained: translation.retainByRules,
     ...(translation.entries.length > 0 ? { settings: { permissions: { ask: translation.entries.map(e => e.text) } } } : {}),
     ...(note !== undefined ? { note } : {}),
   }

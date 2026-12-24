@@ -20,7 +20,7 @@ import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-re
 import { installHarnessRequests } from "../harness-requests/installed.js"
 import { watchResolutions } from "../harness-requests/wire.js"
 import { journalHasRuleChange } from "./journal.js"
-import { installNativeLines } from "../native-lines/installed.js"
+import { installNativeLines, type NativeLinesReader } from "../native-lines/installed.js"
 
 export interface DaemonCallGateOptions {
   registry: { get(id: string): (IdentityRowWithParent & { mcpServers?: readonly MountEntry[] }) | undefined; /** With it, the start says in one line how many sessions carry an operator that was not proved. */ list?(): readonly IdentityRowWithParent[] }
@@ -64,7 +64,7 @@ const stamp = (path: string): string => {
 }
 
 /** The rules and the chain of identities as the daemon reads them: shared by the gate and by what computes a session's native lines. */
-export function daemonRulesReader(opts: DaemonCallGateOptions): Pick<CallGateDeps, "loadRules" | "chainOf"> {
+export function daemonRulesReader(opts: DaemonCallGateOptions): NativeLinesReader {
   // Every gated call reads the rules: the answer is kept while none of the three files it comes from changed.
   let cached: { key: string; value: LoadedRules } | undefined
   const stateDir = (): string => opts.stateDir ?? defaultApprovalsHomeDir()
@@ -86,7 +86,9 @@ export function daemonRulesReader(opts: DaemonCallGateOptions): Pick<CallGateDep
       cached = { key, value }
       return value
     },
-    chainOf: id => agentChainOf(id, key => opts.registry.get(key)),
+    // A launch that has no descriptor yet gives its identity: it stands for the row the descriptor will be written with.
+    chainOf: (id, launch) => agentChainOf(id, key => (launch !== undefined && key === id ? { kind: "agent-cli", ...launch } : opts.registry.get(key))),
+    knows: id => opts.registry.get(id) !== undefined,
   }
 }
 
@@ -96,7 +98,7 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   const unproved = (opts.registry.list?.() ?? []).filter(r => r.kind !== "external" && r.operator !== undefined && r.operatorProved !== true).length
   if (unproved > 0) log(`[call-gate] ${unproved} session(s) carry an operator that was not proved at launch: the rules written for that operator hold them back but never let them through, and they answer as nobody's delegate. permissions_explain shows each one.`)
   return createCallGate({
-    ...daemonRulesReader(opts),
+    ...(({ loadRules, chainOf }) => ({ loadRules, chainOf }))(daemonRulesReader(opts)),
     attestedOperatorOf: id => recognisedOperatorOf(id, opts.registry.get(id)),
     findApprovalForCall: opts.findApprovalForCall,
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),

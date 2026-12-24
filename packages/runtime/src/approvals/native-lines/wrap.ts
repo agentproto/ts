@@ -2,6 +2,9 @@
  * The one place the native lines are applied: a wrapper around the adapter resolver, so a launch, a restart, a resume and a boot reattach
  * (every one resolves the adapter and calls `startSession`) get the same lines, computed once from the rules read at that moment. It does
  * nothing for any adapter but Claude Code, and nothing for a session no written rule touches (its `startSession` input is passed on as is).
+ *
+ * The identity the rules read is the one the launch gives (`launchIdentity`) when the session has no descriptor yet, else the
+ * descriptor's. It is never read from the environment: the agent or the caller can put anything there.
  */
 
 import { SESSION_ID_ENV } from "../../sessions/env.js"
@@ -10,30 +13,52 @@ import { installedCallGate } from "../call-gate/installed.js"
 import { installedNativeLines } from "./installed.js"
 import { NATIVE_HARNESS, nativeLinesFor, rulesLookFor } from "./calc.js"
 
+type StartOptions = Parameters<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>["startSession"]>[0]
+
+/** The launch identity is for this wrapper alone: an adapter never receives it. */
+function withoutLaunchIdentity(opts: StartOptions): StartOptions {
+  if (opts.launchIdentity === undefined) return opts
+  const { launchIdentity: _given, ...rest } = opts
+  return rest
+}
+
 export function withNativeLines(resolve: AgentAdapterResolver, log: (line: string) => void = line => console.warn(line)): AgentAdapterResolver {
   return async slug => {
     const adapter = await resolve(slug)
-    if (adapter === null || slug !== NATIVE_HARNESS) return adapter
+    if (adapter === null) return adapter
+    if (slug !== NATIVE_HARNESS) return { ...adapter, startSession: opts => adapter.startSession(withoutLaunchIdentity(opts)) }
     return {
       ...adapter,
-      async startSession(opts) {
+      async startSession(given) {
+        const opts = withoutLaunchIdentity(given)
         const reader = installedNativeLines()
         const gate = installedCallGate()
         const sessionId = opts.env?.[SESSION_ID_ENV]
         if (reader === undefined || gate === undefined || sessionId === undefined) return adapter.startSession(opts)
+        // No descriptor and no identity given: the session is read as one with no identity, and that is said, never silent.
+        if (given.launchIdentity === undefined && !reader.knows(sessionId)) {
+          log(`[native-lines] ${sessionId}: started with no identity and no descriptor; its lines are computed as for a session with no identity`)
+        }
         let lines
         try {
-          lines = await nativeLinesFor(reader, sessionId)
+          lines = await nativeLinesFor(reader, sessionId, given.launchIdentity)
         } catch (err) {
           // Not read: the session starts as it did before, and says why.
           log(`[native-lines] ${sessionId}: the rules could not be turned into lines (${err instanceof Error ? err.message : String(err)}); the session starts without them`)
           return adapter.startSession(opts)
         }
-        if (lines.settings === undefined) return adapter.startSession(opts)
         if (lines.note !== undefined) log(`[native-lines] ${sessionId}: ${lines.note}; this session asks the daemon about every tool call`)
+        // Nothing to send and nothing the rules keep for the daemon: the session starts as it did before.
+        if (lines.settings === undefined && !lines.retained) return adapter.startSession(opts)
+        // A rule that cannot be spelled as a line is kept for the daemon: no line, but the look and the hold stay, and it is said.
+        if (lines.settings === undefined) log(`[native-lines] ${sessionId}: a rule has no native line; it applies only when the harness asks the question`)
         // An operator's `permissionHold` keeps priority: everything is held already, only the lines are added.
         const held = opts.permissionHold === true
-        const session = await adapter.startSession({ ...opts, nativeSettings: lines.settings, ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId) }) })
+        const session = await adapter.startSession({
+          ...opts,
+          ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
+          ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId) }),
+        })
         return held ? session : Object.assign(session, { heldByRules: true })
       },
     }

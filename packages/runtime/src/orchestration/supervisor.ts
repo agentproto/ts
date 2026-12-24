@@ -1265,7 +1265,7 @@ export function createCompletionPolicySupervisor(opts: {
         const judgeSessionId = mintSessionId()
         const agentSession = await resolved.startSession({
           cwd,
-          configDir: adapterConfigDirFor(judgeSessionId),
+          configDir: adapterConfigDirFor(judgeSessionId), launchIdentity: {}, // a judge has no operator and no launcher
           ...(spec.model ? { model: spec.model } : {}),
           env: await withSessionCommandGuardEnv({
             ...loadWorktreeSessionEnv(cwd), // the worktree's session env file, same layering as session-spawn.ts's localSpawnEnv

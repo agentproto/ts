@@ -8,6 +8,7 @@
  * delegate to the workflow-runtime's step-walker.
  */
 
+import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
@@ -619,8 +620,10 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       sessionId: stepSessionId,
       ...(opts.agentTools !== undefined ? { agentTools: opts.agentTools } : {}),
     })
+    // Who this step is for the rules: one object, read before the descriptor exists and written on it below.
+    const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
     const agentSession = await resolved.startSession({
-      cwd,
+      cwd, launchIdentity: launchId,
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
@@ -655,9 +658,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       adapterConfigDir: adapterConfigDirFor(stepSessionId),
       label: this.stepLabel(adapter, opts),
       origin: "workflow",
-      ...(this.opts?.parentSessionId !== undefined
-        ? { parentSessionId: this.opts.parentSessionId }
-        : {}),
+      ...launchId,
       ...(this.opts?.run || boundary
         ? {
             meta: {

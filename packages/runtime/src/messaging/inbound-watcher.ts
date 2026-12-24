@@ -282,7 +282,7 @@ export function createInboundWatcher(opts: {
       const contactSessionId = mintSessionId()
       const agentSession = await resolved.startSession({
         cwd: state.input.cwd,
-        configDir: adapterConfigDirFor(contactSessionId),
+        configDir: adapterConfigDirFor(contactSessionId), launchIdentity: {}, // a contact session has no operator and no launcher
         ...(mcpServers ? { mcpServers } : {}),
         env: await withSessionCommandGuardEnv({
           [SESSION_ID_ENV]: contactSessionId,

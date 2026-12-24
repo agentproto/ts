@@ -200,15 +200,20 @@ function defaultPermissionHandlerForMode(
     : autoAllowPermissionHandler
 }
 
-/** Whether the handler would approve the request (it selects an option that allows). A throw or a cancel is not an approval. */
-async function acceptsRequest(handler: AcpPermissionHandler, params: AcpPermissionRequestParams): Promise<boolean> {
+/**
+ * Asks the handler once for a request a rule speaks about. Its refusal (or cancellation, or a throw, which is not an approval)
+ * is returned to be used as the answer; an approval returns undefined: the request is held and the rules judge it.
+ */
+async function consultedOnce(handler: AcpPermissionHandler, params: AcpPermissionRequestParams): Promise<AcpPermissionOutcome | undefined> {
+  const refused: AcpPermissionOutcome = { outcome: { outcome: "cancelled" } }
   try {
     const answer = await handler(params)
-    if (answer.outcome.outcome !== "selected") return false
+    if (answer.outcome.outcome !== "selected") return answer
     const chosen = answer.outcome.optionId
-    return (params.options ?? []).some(o => o.optionId === chosen && typeof o.kind === "string" && o.kind.startsWith("allow"))
+    const allows = (params.options ?? []).some(o => o.optionId === chosen && typeof o.kind === "string" && o.kind.startsWith("allow"))
+    return allows ? undefined : answer
   } catch {
-    return false
+    return refused
   }
 }
 
@@ -251,11 +256,11 @@ export interface AcpProtocolOptions {
   /**
    * Hold by rules: without `permissionHold`, each permission request first goes to this look; `true` holds it
    * (a rule speaks about it), `false` leaves it to the handler above. Forwarded to `createAcpClient({ rulesLook })`.
-   * The handler above (`onPermissionRequest`, or the one of the requested mode) is asked once more before the look is
-   * consulted: when it would refuse the request (plan mode refuses a write, a command, the plan exit), the refusal stays
-   * and the look is not called, so a rule never makes a session more permissive than it is. It is therefore called a
-   * second time for the same request and must answer from the request alone, with no side effect (the plan-mode
-   * handlers do).
+   * Contract of the handler (`onPermissionRequest`, or the one of the requested mode): it is called AT MOST ONCE per
+   * request. When no rule speaks, the request goes to it, once, as without this option. When a rule speaks (or the look
+   * fails), it is consulted once: a refusal is its answer and is used as it is, so a rule never makes a session more
+   * permissive than it is (plan mode still refuses a write, a command and the plan exit); an approval leaves the place
+   * to the hold, and the rules judge. A handler therefore needs no extra care about being called twice.
    */
   rulesLook?: RulesLook
   /**
@@ -323,6 +328,8 @@ export function createAcpProtocolArm(
         defaultPermissionHandlerForMode(options.requestedMode)
       // The tool's own name for each permission request, from the `tool_call` announcements of this connection.
       const announced = createToolCallAnnouncements()
+      // The refusals the handler gave while the look was consulted, by request: handed back, not asked again.
+      const refusals = new WeakMap<object, AcpPermissionOutcome>()
       client = await createAcpClient({
         output,
         input,
@@ -339,17 +346,26 @@ export function createAcpProtocolArm(
           ? {
               rulesLook: async (params: unknown) => {
                 const p = params as AcpPermissionRequestParams
-                // A rule never makes a session more permissive than it is today: when the handler that answers this request
-                // without the look would refuse it (plan mode refuses a write, a command and the plan exit), its refusal stays.
-                // The look only matters for what that handler would have accepted. The handler is asked once more here, so it
-                // must answer from the request alone (the plan-mode handlers do).
-                if (!(await acceptsRequest(permissionHandler, p))) return false
-                return options.rulesLook!({
-                  toolName: resolvePermissionToolName(p, announced),
-                  toolCallId: p.toolCall?.toolCallId,
-                  rawInput: p.toolCall?.rawInput,
-                  options: (p.options ?? []).filter((o): o is { optionId: string; kind?: string } => typeof o?.optionId === "string"),
-                })
+                // The rules are read first. When none speaks, nothing is consulted here: the request goes to the handler it always
+                // went to, which is then called once. When one speaks (or the look fails), the handler is consulted ONCE, and a
+                // refusal is its answer and is used as it is (plan mode refuses a write, a command and the plan exit): a rule never
+                // makes a session more permissive than it is. An approval leaves the place to the hold: the rules judge.
+                let speaks: boolean
+                try {
+                  speaks = await options.rulesLook!({
+                    toolName: resolvePermissionToolName(p, announced),
+                    toolCallId: p.toolCall?.toolCallId,
+                    rawInput: p.toolCall?.rawInput,
+                    options: (p.options ?? []).filter((o): o is { optionId: string; kind?: string } => typeof o?.optionId === "string"),
+                  })
+                } catch {
+                  speaks = true
+                }
+                if (!speaks) return false
+                const answer = await consultedOnce(permissionHandler, p)
+                if (answer === undefined) return true
+                refusals.set(p, answer)
+                return false
               },
             }
           : {}),
@@ -367,7 +383,12 @@ export function createAcpProtocolArm(
         // (via `AcpClientOptions.handlers`), which is assignable to
         // `AcpPermissionRequestParams` — so no cast is needed on either side.
         handlers: {
-          requestPermission: async (params: AcpPermissionRequestParams) => permissionHandler(params),
+          // A refusal the look already got from the handler is the answer: the handler is not asked a second time.
+          requestPermission: async (params: AcpPermissionRequestParams) => {
+            const given = refusals.get(params)
+            if (given !== undefined) { refusals.delete(params); return given }
+            return permissionHandler(params)
+          },
           ...(permissionHandler.observeUpdate || options.permissionHold || options.rulesLook
             ? { sessionUpdate: async (params: unknown) => { announced.observeUpdate(params); permissionHandler.observeUpdate?.(params) } }
             : {}),

@@ -46,6 +46,7 @@ beforeEach(() => {
   const reader = {
     loadRules: async (): Promise<LoadedRules | "unreadable"> => ({ input: rules, sealMissing: false }),
     chainOf: () => ({ agent: { operator: "operator:drafter" }, launchers: [] }),
+    knows: () => true,
   }
   const gate = createCallGate({
     ...reader, attestedOperatorOf: () => undefined, findApprovalForCall: q => engine.findApprovalForCall(q),

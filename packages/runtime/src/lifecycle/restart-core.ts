@@ -55,7 +55,7 @@ import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection }
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/boundary.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"; import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
@@ -1668,7 +1668,7 @@ async function restartAgentSessionOnce(
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
-      configDir: restartConfigDir,
+      configDir: restartConfigDir, launchIdentity: launchIdentityOf(prev),
       ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
       ...(effEffort ? { effort: effEffort } : {}),
       ...(effPosture !== undefined ? { posture: effPosture } : {}),

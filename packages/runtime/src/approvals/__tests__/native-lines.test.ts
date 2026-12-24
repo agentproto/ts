@@ -35,6 +35,7 @@ let gate: CallGate
 const reader = {
   loadRules: async (): Promise<LoadedRules | "unreadable"> => (rules === "unreadable" ? "unreadable" : { input: rules, sealMissing: false }),
   chainOf: () => ({ agent: { operator: "operator:drafter" }, launchers: [] }),
+  knows: () => true,
 }
 
 beforeEach(() => {
@@ -78,6 +79,34 @@ describe("the lines of a session", () => {
     expect(rec.calls[0]?.nativeSettings).toEqual({ permissions: { ask: ["*"] } })
     expect(logged).toHaveLength(1)
     expect(logged[0]).toContain("could not be read")
+  })
+})
+
+describe("a rule that no line can spell", () => {
+  const CATEGORY = sealed({ defaults: { rules: { "category:money": "deny" } } })
+
+  it("sends no line, but keeps the look and the hold, and says so in one log line", async () => {
+    rules = CATEGORY
+    const lines = await nativeLinesFor(reader, "sess_a")
+    expect([lines.settings, lines.retained]).toEqual([undefined, true])
+    const rec = recording()
+    const logged: string[] = []
+    const a = await withNativeLines(rec.resolver, line => logged.push(line))("claude-code")
+    const session = await a!.startSession({ cwd: tmp, env: { [SESSION_ID_ENV]: "sess_a" } } as never)
+    expect(rec.calls[0]).not.toHaveProperty("nativeSettings")
+    expect(typeof rec.calls[0]?.rulesLook).toBe("function")
+    expect((session as { heldByRules?: boolean }).heldByRules).toBe(true)
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain("only when the harness asks the question")
+  })
+
+  it("an operator's permissionHold keeps priority: no look, no flag, no line", async () => {
+    rules = CATEGORY
+    const rec = recording()
+    const a = await withNativeLines(rec.resolver, () => {})("claude-code")
+    const session = await a!.startSession({ cwd: tmp, permissionHold: true, env: { [SESSION_ID_ENV]: "sess_a" } } as never)
+    expect(rec.calls[0]).not.toHaveProperty("rulesLook")
+    expect((session as { heldByRules?: boolean }).heldByRules).toBeUndefined()
   })
 })
 
