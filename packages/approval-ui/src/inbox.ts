@@ -56,6 +56,8 @@ export interface InboxEntry {
   approval?: ApprovalItem
   /** The held prompt, for a harness permission or a question. */
   prompt?: InboxPrompt
+  /** True when the entry is listed but its content (`approval`, or the held prompt) could not be read: show it as unreadable, never as empty. Absent otherwise. */
+  unreadableContent?: true
 }
 
 export interface InboxPage {
@@ -129,7 +131,10 @@ export function readInboxEntry(raw: unknown): InboxEntry | undefined {
   const sessionId = str(raw.sessionId)
   const answer = isRecord(raw.answer) && str(raw.answer.method) !== undefined && str(raw.answer.path) !== undefined ? { method: str(raw.answer.method)!, path: str(raw.answer.path)! } : undefined
   const approval = source === "approval" ? readApproval(raw.approval) : undefined
-  const prompt = source === "approval" ? undefined : readPrompt(raw.permission)
+  // Only these two sources carry a held prompt; any other keeps its common fields and no prompt is made up for it.
+  const holdsPrompt = source === "harness-permission" || source === "question"
+  const prompt = holdsPrompt ? readPrompt(raw.permission) : undefined
+  const unreadableContent = (source === "approval" && !approval) || (holdsPrompt && !prompt)
   return {
     source,
     id,
@@ -142,6 +147,7 @@ export function readInboxEntry(raw: unknown): InboxEntry | undefined {
     ...(sessionId !== undefined ? { sessionId } : {}),
     ...(approval ? { approval } : {}),
     ...(prompt ? { prompt } : {}),
+    ...(unreadableContent ? { unreadableContent: true as const } : {}),
   }
 }
 
@@ -165,7 +171,7 @@ export function readInbox(body: unknown): InboxPage {
   }
 }
 
-/** The approvals of a page, as the list component takes them. The held prompts are not approvals: they are read from `prompt`. */
+/** The approvals of a page, as the list component takes them. The held prompts are not approvals: they are read from `prompt`. An approval whose content could not be read is not here: it stays in `items`, flagged `unreadableContent`. */
 export function approvalsOfInbox(page: InboxPage): ApprovalItem[] {
   return page.items.flatMap(e => (e.approval ? [e.approval] : []))
 }

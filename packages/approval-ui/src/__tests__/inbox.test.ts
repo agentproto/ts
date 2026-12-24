@@ -73,6 +73,26 @@ describe("readInbox on a body it cannot trust", () => {
     expect(by({ kind: "owner", operator: 3, channel: "web" })).toEqual({ kind: "owner", channel: "web" })
   })
 
+  it("keeps an entry whose content is unreadable, flagged, and does not count it as missing from the list", () => {
+    const page = readInbox({ items: [
+      { source: "approval", id: "a1", approval: "no" },
+      { source: "harness-permission", id: "p1", permission: 5 },
+      { source: "question", id: "q1" },
+      { source: "approval", id: "a2", approval: { id: "a2", title: "T", requestedAt: "2026-12-24T10:00:00.000Z", view: { category: "send", state: "pending" } } },
+    ] })
+    expect(page.items.map(i => [i.id, i.unreadableContent])).toEqual([["a1", true], ["p1", true], ["q1", true], ["a2", undefined]])
+    expect(page.unreadable).toBeUndefined()
+    expect(approvalsOfInbox(page).map(a => a.id)).toEqual(["a2"])
+    expect(readInbox(REAL_INBOX).items.some(i => i.unreadableContent)).toBe(false)
+  })
+
+  it("reads a held prompt for a harness permission and a question only: an unknown source gets none, and none is made up", () => {
+    const page = readInbox({ items: [{ source: "future-source", id: "x_1", state: "pending", reason: "r", permission: { text: "Allow?", options: [{ optionId: "a" }] } }] })
+    expect(page.items[0]).toEqual({ source: "future-source", id: "x_1", state: "pending", reason: "r" })
+    expect(page.items[0]!.prompt).toBeUndefined()
+    expect(page.items[0]!.unreadableContent).toBeUndefined()
+  })
+
   it("keeps an entry of a source it does not know, and tolerates malformed members", () => {
     expect(readInbox({ items: [{ source: "future-source", id: "x_1", state: "pending" }] }).items).toEqual([{ source: "future-source", id: "x_1", state: "pending" }])
     const page = readInbox({ items: [{ source: "approval", id: "a1", answer: { method: "POST" }, approval: "no" }, { source: "question", id: "q1", permission: 5 }] })
