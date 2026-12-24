@@ -368,6 +368,19 @@ describe("the page says what it showed", () => {
     const { id } = await propose(e, DENY)
     expect((await decideFromLink(e, id, { decision: "deny" })).status).toBe(200)
   })
+
+  it("the web_click route brings no verified person and ignores the hash: a yes there with the right hash is still refused", async () => {
+    const e = boot()
+    const { id } = await propose(e, DENY)
+    const res: { status?: number; body?: string } = {}
+    const body = { decision: "approve", viewedPayloadHash: e.get(id)!.payloadHash }
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: "POST", url: `/approvals/${id}/decision`, headers: { "content-type": "application/json", origin: "https://ui.example", authorization: "Bearer tok" }, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage
+    const r = { writeHead(st: number) { res.status = st; return r }, getHeader: () => undefined, setHeader() {}, end(t?: string) { res.body = t } }
+    await handleApprovals(req, r as unknown as ServerResponse, `/approvals/${id}/decision`, e, { token: "tok", webOrigins: ["https://ui.example"] })
+    if (res.status !== 403) throw new Error(`got ${res.status} ${res.body}`)
+    expect(e.get(id)?.status).toBe("pending")
+    expect(readRulesSeal(home).kind).toBe("absent")
+  })
 })
 
 describe("names the agent wrote are shown escaped", () => {

@@ -179,7 +179,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`{ id, status, changes }`, or `{ error, message }` with `error` `identity_required`, `rules_unreadable`, `seal_corrupt` or `proposal_open` (with `approvalId`).",
+        "`{ id, status, changes }`, or `{ error, message }` with `error` `identity_required`, `rules_unreadable`, `seal_corrupt`, `config_unreadable` or `proposal_open` (with `approvalId`); the engine's own refusal code is returned the same way, and `approvals engine not available` when there is no engine.",
       pitfalls: [
         "Send the whole block: there is no partial change. The request is bound to that exact block and to the sealed rules it starts from; if the seal moved before the owner answered, the yes writes nothing and the record says `seal_changed` (or `copy_changed` when the unsealed rules in the configuration changed).",
         "The owner answers in person, on the approval page that shows the whole change; a short card cannot approve it. A delegate, a rule or an `allow` never answers it.",

@@ -447,7 +447,9 @@ a card).
   it (the approval page); a short card answers `full_view_required` and points to the page. A no can come from
   anywhere. The page says what it showed: its decision carries `viewedPayloadHash`, the hash of the content it
   displayed, and the daemon counts it as a full view only when it equals the request's own `payloadHash`. A page
-  that sends none, or another, gets `full_view_required`. No page in this repository does yet (the approval
+  that sends none, or another, gets `full_view_required`. Only the decision by the approval link carries this field,
+  because only the link brings a verified person: the `web_click` route (an origin and a bearer token, no person) ignores
+  it, never proves the owner, and a personal request such as this one is refused there whatever it sends. No page in this repository does yet (the approval
   components show a generic preview and say what they left out), so a proposal cannot be approved until a page that
   shows `preview.block`, `changes` and `lostFromUnsealedCopy` in full sends the hash: this is on purpose. The names
   and patterns in the summary come from the agent and are shown as escaped JSON strings (control characters,
