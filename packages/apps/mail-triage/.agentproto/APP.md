@@ -21,6 +21,24 @@ exposes:
       description: >-
         Returns the triage rules as the exact queries to run, in order, each
         with the guard and the cap already applied.
+    - id: mailtriage.run.open
+      mcpName: run_open
+      access: write
+      description: >-
+        Creates the report of a triage pass in the started state and returns
+        its id.
+    - id: mailtriage.run.record
+      mcpName: run_record
+      access: write
+      description: >-
+        Completes a pass with its report, updates the index and the waiting
+        list.
+    - id: mailtriage.run.list
+      mcpName: run_list
+      access: read
+      description: >-
+        Lists passes with filters, plus the totals for the day, the week and
+        the month and the health of the triage.
 data:
   dictionary: .agentproto/DATA.md
   seed: .agentproto/seed
