@@ -335,6 +335,11 @@ describe("nothing the request does stops the step", () => {
     await until(() => runner.status(started.runId)?.status === "done", "run done")
   })
 
+  it("the start-up sweep of requests without an engine answers 0 and never throws", async () => {
+    const lazy = createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") })
+    await expect(lazy.sweepLeftovers()).resolves.toBe(0)
+  })
+
   it("requests that throw on open and on close: the answer is still taken", async () => {
     const { runner, path, requested } = setup(single, () => broken)
     const started = await runner.startFromFile({ path })

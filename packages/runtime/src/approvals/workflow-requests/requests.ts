@@ -200,6 +200,8 @@ export function createLazyWorkflowRequests(getEngine: () => WorkflowRequestsEngi
     resolved: (id, how) => {
       try { get().resolved(id, how) } catch (err) { hurt(`the request of ${id} could not be closed`, err) }
     },
-    sweepLeftovers: () => sweep().catch(() => 0),
+    sweepLeftovers: async () => {
+      try { return await sweep() } catch (err) { hurt("leftover requests could not be swept", err); return 0 }
+    },
   }
 }
