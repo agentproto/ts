@@ -15,6 +15,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 /** config.json's documented default daemon port. Mirrors the
@@ -246,8 +247,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
  * else `~/.agentproto/runtime.json`.
  */
 export function readHomeRuntimeJson(): Promise<RuntimeJsonRead> {
-  const own = process.env.AGENTPROTO_HOME
-  return readRuntimeFile(own !== undefined && own.trim() !== "" ? resolve(own, "runtime.json") : resolve(homedir(), ".agentproto", "runtime.json"))
+  return readRuntimeFile(resolve(agentprotoHome(), "runtime.json"))
 }
 
 export async function readRuntimeJsonWithStatus(workspacePath: string): Promise<RuntimeJsonRead> {
