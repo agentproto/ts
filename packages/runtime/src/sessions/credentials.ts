@@ -25,6 +25,7 @@
  *    the registry no longer knows.
  */
 
+import { revokeCallTokensOf } from "../approvals/app-calls/tokens.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -186,6 +187,8 @@ export function revokeSessionTokens(sessionId: string): number {
     }
   }
   if (revoked > 0) persistCredentials()
+  // The call tokens of the session's running app tools die with it.
+  revokeCallTokensOf(sessionId)
   return revoked
 }
 

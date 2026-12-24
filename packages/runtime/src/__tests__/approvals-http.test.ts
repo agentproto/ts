@@ -18,6 +18,10 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { clearCallTokens, mintCallToken } from "../approvals/app-calls/tokens.js"
+import { createCallGate } from "../approvals/call-gate/gate.js"
+import { installCallGate } from "../approvals/call-gate/installed.js"
+import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { resolveApprovalOrigin } from "../approvals/origin.js"
 import type { ConversationStore } from "../conversations/conversations.js"
@@ -531,6 +535,32 @@ function freePort(): Promise<number> {
     })
   })
 }
+
+describe("POST /apps/call-proof through the real server", () => {
+  const TARGET = "app:@example/notes/send"
+  afterEach(() => { installCallGate(undefined); clearCallTokens() })
+
+  it("answers a launched call once under a written allow rule, and refuses a forwarded request, a false token and a second ask", async () => {
+    installCallGate(createCallGate({
+      loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { [TARGET]: "allow" } } }), unsealed: { state: "absent" } }, sealMissing: false }),
+      chainOf: () => ({ agent: {}, launchers: [] }),
+      attestedOperatorOf: () => undefined,
+      findApprovalForCall: () => undefined,
+    }))
+    const { token } = mintCallToken({ appId: "@example/notes", toolId: "send", sessionId: "sess_a", sessionProved: false, gateCall: { site: "app", target: TARGET, payload: { n: 1 }, sessionId: "sess_a", declaredDefault: "always", mutates: true } })
+    await withServer([], async base => {
+      const ask = (headers: Record<string, string>) => fetch(`${base}/apps/call-proof`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" })
+      expect((await ask({ "x-forwarded-for": "203.0.113.5", "x-agentproto-app-call": token })).status).toBe(403)
+      expect((await ask({ "x-agentproto-app-call": `apct_${"Z".repeat(43)}` })).status).toBe(403)
+      expect((await ask({})).status).toBe(403)
+      const good = await ask({ "x-agentproto-app-call": token })
+      expect(good.status).toBe(200)
+      expect(await good.json()).toMatchObject({ proof: "rule", decidedBy: "rule", session: { proved: false } })
+      expect((await ask({ "x-agentproto-app-call": token })).status).toBe(403)
+      expect((await fetch(`${base}/apps/call-proof`)).status).toBe(405)
+    })
+  })
+})
 
 function noopConversations(): ConversationStore {
   return {
