@@ -1387,10 +1387,8 @@ export function registerOrchestrationTools(
         .max(49_000)
         .optional()
         .describe(
-          "Max blocking wait in ms. Default 25 000. Stays under MCP request timeout. Bounds only the " +
-            "blocking part: once the call is detached (see the detach threshold) the wait lasts until the " +
-            "event, the follow's lifetime or a cancel, whatever this says. A value below the detach " +
-            "threshold keeps the synchronous answer.",
+          "Max blocking wait in ms (default 25 000). Bounds only the blocking part: a detached call waits for its event, " +
+            "the follow's lifetime or a cancel.",
         ),
       event: z
         .enum(["turn-end", "awaiting-input", "exited", "any"])
@@ -1405,7 +1403,7 @@ export function registerOrchestrationTools(
         .min(0)
         .optional()
         .describe(
-          "Event-ring cursor (from a prior session_events_poll nextCursor); a matching already-emitted event returns immediately."
+          "Cursor from `session_events_poll` `nextCursor`; an event already emitted returns at once."
         ),
     },
     async (input, extra) => {

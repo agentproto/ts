@@ -149,7 +149,7 @@ export function registerDaemonHealthTools(
       "`instanceId`. `alive` is always true when the tool returns successfully; if " +
       "the daemon is unreachable the failure is observed as a thrown/failed tool " +
       "call at the transport level, not as a false field.",
-    { appPageCalls: z.boolean().optional().describe("Also return which apps' pages call which app, counted so far (ids and numbers only). Refused to an app call that carries no session token.") },
+    { appPageCalls: z.boolean().optional().describe("Also return page-to-app call counts.") },
     async input => {
       const pausedJobs = opts.pausedCronJobs?.() ?? []
       const accountHealth = await (opts.accountHealth?.() ?? Promise.resolve([])).catch(() => [])
