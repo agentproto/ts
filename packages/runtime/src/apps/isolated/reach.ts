@@ -155,9 +155,9 @@ export function installRoutines(r: RoutineLookup | undefined): () => void { cons
 // An id is also read for what it says: `<appId>/…` of an isolated app names that app. A source more only ever closes.
 const namedByRef = (ref: string): string[] => (isolationInvalid(installed) ? [""] : [...isolatedIdsOf(installed)].filter(id => ref.startsWith(`${id}/`)))
 /** Every app that may own a routine: what the registrar knows, and what the id itself says. */
-export const routineApps = (l: RoutineLookup, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
+export const routineApps = (l: Pick<RoutineLookup, "appsOfRoutine">, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
 /** The same for a job: its own record, and the routine its label names. */
-export const jobApps = (l: RoutineLookup, jobId: string): string[] => {
+export const jobApps = (l: Pick<RoutineLookup, "appsOfJob" | "routineOfJob">, jobId: string): string[] => {
   const ref = l.routineOfJob(jobId)
   return [...new Set([...l.appsOfJob(jobId), ...(ref !== undefined ? namedByRef(ref) : [])])]
 }
