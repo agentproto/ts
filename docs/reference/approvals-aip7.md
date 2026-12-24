@@ -411,6 +411,9 @@ a card).
   prompt's own card is sent only when no request exists for it (no rule, or a request that could not be opened). Two identical
   prompts at once (same session, tool and input) each get their own request, one after the other: the second reads the rules
   again once the first is closed, and one yes is never taken for both.
+  The yes of such a request answers its own prompt and no other call: a repeat of the call never finds it (not at the door, not
+  by reuse), so it opens a request of its own, even while the first yes is still being sent. A request still open is found, as
+  are voluntary requests and exceptions, which are unchanged.
   No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny` or an `allow`, or when no rules block
   exists: those behave as before. `permission:<id>` keeps answering the prompt.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may

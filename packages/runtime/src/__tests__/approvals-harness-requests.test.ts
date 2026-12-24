@@ -21,6 +21,7 @@ import { createSessionEventBus, type SessionEventBus } from "../sessions/event-b
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { parkHeld } from "./helpers/held-permission.js"
 import { createReachRouter } from "../reach/index.js"
+import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"
 import { noteDelegatedAnswer } from "../approvals/delegated.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
@@ -38,6 +39,7 @@ let registry: SessionsRegistry
 let requests: HarnessRequests
 let rules: RulesInput
 let engineFor: () => HarnessRequestsEngine
+let gate: ReturnType<typeof createCallGate>
 
 const until = async (cond: () => boolean, what: string): Promise<void> => {
   for (let i = 0; i < 400; i++) {
@@ -54,7 +56,7 @@ const audit = (): Array<Record<string, any>> => {
 }
 
 function install(): void {
-  const gate = createCallGate({
+  gate = createCallGate({
     loadRules: async (): Promise<LoadedRules | "unreadable"> => ({ input: rules, sealMissing: false }),
     chainOf: () => ({ agent: {}, launchers: [] }),
     attestedOperatorOf: () => undefined,
@@ -432,5 +434,121 @@ describe("a delegated answer is written before the request is closed", () => {
     // What the tool does right after the answer: the audit of the delegate, through the default link.
     await noteDelegatedAnswer({ approvals: engine }, { kind: "delegate", sessionId: "sess_boss" }, { kind: "harness-permission", id: held.pending.id, sessionId: held.sessionId }, "approve")
     expect(engine.get(fiche.id)).toMatchObject({ status: "cancelled", cancelReason: "delegated", delegatedAnswer: true })
+  })
+})
+
+/** One session whose agent asks again and again for the same tool with the same input, one prompt at a time, on demand. */
+function sequence(slowFor?: string) {
+  const responded: Array<{ id: string; optionId?: string }> = []
+  const queue: Array<{ id: string; options: Array<{ optionId: string; name: string; kind?: string }> }> = []
+  let wake: (() => void) | undefined
+  let closed = false
+  const session: AgentSessionLike = {
+    sessionId: "acp-seq", pid: 1,
+    async *send() {
+      for (;;) {
+        while (queue.length > 0) {
+          const next = queue.shift()!
+          yield { kind: "agent-prompt", toolCallId: next.id, toolName: "Write", text: "?", options: next.options, rawInput: { path: "a.txt", content: "A" } }
+        }
+        if (closed) break
+        await new Promise<void>(r => { wake = r })
+      }
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    async respondPermission(id, resolution) {
+      if (id === slowFor) await new Promise(r => setTimeout(r, 150))
+      responded.push({ id, ...("optionId" in resolution ? { optionId: resolution.optionId } : {}) })
+      return true
+    },
+    async cancel() {}, async close() { closed = true; wake?.() },
+  }
+  const ONCE = [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }]
+  return { session, responded, emit: (id: string, options = ONCE) => { queue.push({ id, options }); wake?.() }, ONCE }
+}
+
+describe("a yes of the harness answers its own prompt and no other call", () => {
+  const fiches = () => engine.list().filter(r => r.target === "harness:claude/Write")
+  const open = async (t: ReturnType<typeof sequence>) => {
+    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, harness: "claude", adapterSlug: "claude-code", agentSession: t.session, permissionHold: true })
+    void registry.sendPrompt(desc.id, "go").catch(() => {})
+    return desc.id
+  }
+
+  it("an approval that was not applied is never found by the next identical call: a new request opens, nothing is sent before the answer", async () => {
+    const t = sequence()
+    const sessionId = await open(t)
+    t.emit("a1", [{ optionId: "always", name: "Always", kind: "allow_always" }, { optionId: "no", name: "No", kind: "reject_once" }])
+    await until(() => fiches().length === 1, "the first request")
+    const first = fiches()[0]!
+    await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => engine.get(first.id)?.applied === "not_applied", "not applied")
+    await registry.respondPermission("a1", { decision: "deny" })
+    await until(() => t.responded.length === 1, "the first prompt closed")
+    t.emit("a2")
+    await until(() => fiches().length === 2, "a new request")
+    const second = fiches().find(r => r.id !== first.id)!
+    expect(second.status).toBe("pending")
+    expect(t.responded).toEqual([{ id: "a1", optionId: "no" }])
+    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["a2"])
+    await engine.decideByChannel(second.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "the second answer")
+    expect(t.responded[1]).toEqual({ id: "a2", optionId: "allow_once" })
+  })
+
+  it("a slow driver: a second identical prompt that arrives before the send ends has its own request and stays held", async () => {
+    const t = sequence("b1")
+    const sessionId = await open(t)
+    t.emit("b1")
+    await until(() => fiches().length === 1, "the first request")
+    const first = fiches()[0]!
+    await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    // The send to the driver is under way (it takes 150 ms): the same call asks again.
+    await until(() => engine.get(first.id)?.applied === undefined && registry.listPendingPermissions({ sessionId }).length === 0, "the send under way")
+    t.emit("b2")
+    await until(() => fiches().length === 2, "the second request")
+    const second = fiches().find(r => r.id !== first.id)!
+    expect(second.status).toBe("pending")
+    await until(() => t.responded.length === 1, "the first send ends")
+    expect(t.responded).toEqual([{ id: "b1", optionId: "allow_once" }])
+    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["b2"])
+    await until(() => engine.get(first.id)?.status === "consumed", "the first approval used")
+    expect(engine.get(second.id)?.status).toBe("pending")
+    await engine.decideByChannel(second.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => t.responded.length === 2, "the second answer")
+  })
+
+  it("a prompt that waits behind an identical one is not lost when the first is decided meanwhile", async () => {
+    const t = sequence("c1")
+    const sessionId = await open(t)
+    t.emit("c1")
+    await until(() => fiches().length === 1, "the first request")
+    t.emit("c2")
+    await until(() => registry.listPendingPermissions({ sessionId }).length === 2, "both held")
+    await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    await until(() => fiches().length === 2, "the second request")
+    await until(() => t.responded.length === 1, "the first send ends")
+    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["c2"])
+    expect(fiches().filter(r => r.status === "pending")).toHaveLength(1)
+  })
+
+  it("an exception granted on a harness target stays usable once, and a voluntary request is found as before", async () => {
+    rules = sealed({ defaults: { rules: { "harness:claude/Write": { decision: "deny", exception: ["owner"] } } } })
+    const io = () => { const state = { answers: [] as Array<[string, string | undefined]> }; return { state, io: { parked: () => true, park: () => {}, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]) }, say: () => {} } } }
+    const prompt = (id: string) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: id, command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined })
+    const first = io()
+    await gateHarnessPrompt(gate, prompt("e1"), first.io)
+    const refusalId = /"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!
+    const open = gate.exception(refusalId, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    expect(engine.get(record.id)?.control).not.toBe("harness")
+    const used = io()
+    await gateHarnessPrompt(gate, prompt("e2"), used.io)
+    expect(used.state.answers.map(a => a[0])).toEqual(["approve"])
+    expect(engine.get(record.id)?.status).toBe("consumed")
+    const again = io()
+    await gateHarnessPrompt(gate, prompt("e3"), again.io)
+    expect(again.state.answers.map(a => a[0])).toEqual(["deny"])
   })
 })

@@ -18,6 +18,14 @@ export function requestClassOf(r: Pick<ApprovalRecord, "voluntary" | "personal" 
   return r.voluntary ? "voluntary" : "ordinary"
 }
 
+/**
+ * The yes of an ordinary request the harness holds answers its own prompt and no other call. It is sent to that prompt and used up there;
+ * a repeat of the call opens its own request. An open one is still found (a prompt waiting behind an identical one depends on it); a
+ * voluntary request, a personal one and an exception carry no control `harness` of this kind and are found as before.
+ */
+export const isHarnessYes = (r: Pick<ApprovalRecord, "control" | "status" | "voluntary" | "personal" | "reason">): boolean =>
+  r.control === "harness" && r.status === "approved" && requestClassOf(r) === "ordinary"
+
 export function targetOfRecord(r: Pick<ApprovalRecord, "target" | "kind">): string | undefined {
   return r.target ?? targetOfKind(r.kind)
 }
@@ -48,7 +56,7 @@ export function findReusable(records: Iterable<ApprovalRecord>, q: ReuseQuery): 
   let best: ApprovalRecord | undefined
   for (const r of records) {
     if (r.status !== "pending" && r.status !== "approved") continue
-    if (!statuses.includes(r.status) || r.consumedAt !== undefined || hasLapsed(r)) continue
+    if (!statuses.includes(r.status) || r.consumedAt !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
     if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
     if (requestClassOf(r) !== q.class || r.reopens !== q.reopens) continue
     if (!subjectsCovered(r.subjects, q.subjects)) continue
@@ -119,7 +127,7 @@ export function findApprovalForCall(
   if (!canBeRecognised(q.demandeur)) return undefined
   let best: ApprovalRecord | undefined
   for (const r of records) {
-    if (r.status !== "approved" || r.consumedAt !== undefined || hasLapsed(r)) continue
+    if (r.status !== "approved" || r.consumedAt !== undefined || hasLapsed(r) || isHarnessYes(r)) continue
     if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
     if (!subjectsCovered(r.subjects, q.subjects)) continue
     if (!isSameDemandeur(demandeurOfRecord(r), q.demandeur)) continue
