@@ -21,7 +21,8 @@ export function problemTextFor(problem: Problem, message?: string): string {
     case "old": return "This daemon is too old to show the rules here. Update the daemon."
     case "unreadable": return "The daemon answered something this page could not read."
     case "bad-input": return message !== undefined && message !== "" ? message : "The daemon refused what was typed."
-    default: return `The rules could not be read. If this page was just opened, it may have lost its code: ${AGAIN}`
+    case "code-lost": return `The read that carried the code failed, and the code is spent. ${AGAIN}`
+    default: return "The rules could not be read. Try again."
   }
 }
 
@@ -75,6 +76,14 @@ export function noRulesText(p: RulesPage): string {
   return "The sealed set holds no rule."
 }
 
+/** Why no layer is shown, said whenever none is. */
+export function noLayersText(p: RulesPage): string {
+  if (!p.configurationReadable) return "No layer could be shown: the configuration cannot be read."
+  if (p.provenance.state === "absent") return "No rule is sealed, so there is no layer to show."
+  if (p.provenance.state === "corrupt") return "No layer could be shown: the seal cannot be read."
+  return "The sealed set holds no layer."
+}
+
 export function renderRules(p: RulesPage): string {
   const out: string[] = [note(provenanceText(p.provenance), "prov")]
   for (const w of p.words) out.push(note(w, "warn"))
@@ -85,7 +94,8 @@ export function renderRules(p: RulesPage): string {
   else if (p.unreadableRules === 0) out.push(note(noRulesText(p)))
   if (p.unreadableRules > 0) out.push(note(`${count(p.unreadableRules, "rule")} could not be read and ${p.unreadableRules === 1 ? "is" : "are"} not shown.`))
   out.push(`<h2>Layers</h2>`)
-  out.push(p.layers.length > 0 ? p.layers.map(renderLayer).join("") : note("No layer is shown."))
+  if (p.layers.length > 0) out.push(p.layers.map(renderLayer).join(""))
+  else if (p.unreadableLayers === 0) out.push(note(noLayersText(p)))
   if (p.unreadableLayers > 0) out.push(note(`${count(p.unreadableLayers, "layer")} could not be read and ${p.unreadableLayers === 1 ? "is" : "are"} not shown.`))
   out.push(`<h2>Written by hand in the configuration</h2>`)
   if (p.hand.state === "none") out.push(note("None."))
@@ -97,15 +107,23 @@ export function renderRules(p: RulesPage): string {
   return out.join("")
 }
 
+/** Every answer of the preview is given on the agent and the tool alone: the page sends no input and no command. */
+const JUDGING = "judging by the agent and the tool alone"
+/**
+ * Said in "cannot judge" whatever the daemon lists. The page gives the daemon neither the input of the tool nor its command, so a rule that
+ * looks at a field (`[field]`) or at a pattern (`(pattern)`) is not evaluated, and a call such a rule would refuse can read "Would pass".
+ */
+export const NO_INPUT_NOTE = "no input and no command were given, so the rules that look at them were not evaluated"
+
 export function decisionText(p: PreviewPage): string {
   const d = p.decision
-  if (d.kind === "pass") return `Would pass${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.`
+  if (d.kind === "pass") return `Would pass, ${JUDGING}${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.`
   if (d.kind === "refuse") {
     const lift = d.final ? " This refusal is final: no exception can lift it." : d.exception === "none" ? " No exception can be admitted." : d.exception.length > 0 ? ` An exception may be admitted by ${d.exception.join(", ")}.` : ""
-    return `Would be refused (${d.code})${d.rule !== undefined ? `, by ${d.rule}` : ""}.${lift}`
+    return `Would be refused (${d.code}), ${JUDGING}${d.rule !== undefined ? `, by ${d.rule}` : ""}.${lift}`
   }
-  if (d.kind === "ask") return `Would ask ${d.responders.length > 0 ? d.responders.join(", ") : "the owner"}${d.fromDefaults ? " (the default responders)" : ""}${d.rule !== undefined ? `, by ${d.rule}` : ""}.${d.reason !== "" ? ` ${d.reason}` : ""}`
-  return "The rules do not decide this call: it keeps its existing path."
+  if (d.kind === "ask") return `Would ask ${d.responders.length > 0 ? d.responders.join(", ") : "the owner"}, ${JUDGING}${d.fromDefaults ? " (the default responders)" : ""}${d.rule !== undefined ? `, by ${d.rule}` : ""}.${d.reason !== "" ? ` ${d.reason}` : ""}`
+  return `The rules do not decide this call, ${JUDGING}: it keeps its existing path.`
 }
 
 export function renderPreview(p: PreviewPage): string {
@@ -116,6 +134,6 @@ export function renderPreview(p: PreviewPage): string {
     ...p.reports.map(r => note(r, "warn")),
     ...p.notes.map(n => note(n, "warn")),
     `<h4>This preview takes for granted</h4>${list(p.assumed)}`,
-    `<h4>This preview cannot judge</h4>${list(p.notForeseen)}`,
+    `<h4>This preview cannot judge</h4>${list([NO_INPUT_NOTE, ...p.notForeseen])}`,
   ].join("")
 }

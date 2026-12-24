@@ -14,7 +14,7 @@ const TABS: readonly Shown[] = ["pending", "questions", "history", "rules"]
 // The one-time code of the address is taken, and the fragment erased, before anything else runs: it never stays in the address bar or the history.
 const CODE = takeCode(window.location, window.history)
 /** The problems after which the grant is over: the rules and the preview shown are removed. */
-const GRANT_OVER: readonly Problem[] = ["required", "code-used", "code-expired", "code-invalid", "ended", "invalid"]
+const GRANT_OVER: readonly Problem[] = ["required", "code-used", "code-expired", "code-invalid", "code-lost", "ended", "invalid"]
 type Panel = { kind: "idle" } | { kind: "loading" } | { kind: "html"; html: string } | { kind: "problem"; problem: Problem; message?: string }
 
 function getEl(id: string): HTMLElement {

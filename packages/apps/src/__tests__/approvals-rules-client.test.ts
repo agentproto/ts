@@ -87,7 +87,7 @@ describe("the client", () => {
   it("never presents the code twice, even when the first presentation failed", async () => {
     const { seen, fetchImpl } = rig([{ throws: true }, first])
     const c = createRulesClient(fetchImpl, CODE)
-    expect(await c.rules()).toEqual({ ok: false, problem: "error" })
+    expect(await c.rules()).toEqual({ ok: false, problem: "code-lost" })
     expect(await c.rules()).toMatchObject({ ok: false })
     expect(seen).toHaveLength(1)
   })
@@ -150,17 +150,17 @@ describe("the client", () => {
   it("an answer to the code that carries no token is a failure, not a grant", async () => {
     const { fetchImpl } = rig([{ body: rulesBody() }])
     const c = createRulesClient(fetchImpl, CODE)
-    expect(await c.rules()).toEqual({ ok: false, problem: "error" })
+    expect(await c.rules()).toEqual({ ok: false, problem: "code-lost" })
     expect(c.granted()).toBe(false)
   })
 
   it("a failed read that carried the code ends the grant with its own answer: the next read never says that no code was given", async () => {
     const table: Array<[string, Reply, string]> = [
       ["a daemon that does not know the route", { status: 404, body: {} }, "old"],
-      ["a bad request", { status: 400, body: { message: "no" } }, "error"],
-      ["a server error", { status: 500, body: {} }, "error"],
-      ["a network error", { throws: true }, "error"],
-      ["an answer with no token", { body: rulesBody() }, "error"],
+      ["a bad request", { status: 400, body: { message: "no" } }, "code-lost"],
+      ["a server error", { status: 500, body: {} }, "code-lost"],
+      ["a network error", { throws: true }, "code-lost"],
+      ["an answer with no token", { body: rulesBody() }, "code-lost"],
       ["a refusal that names nothing", { status: 403, body: {} }, "invalid"],
     ]
     for (const [name, reply, after] of table) {
@@ -184,7 +184,17 @@ describe("the client", () => {
     const old = createRulesClient(rig([{ status: 404, body: {} }]).fetchImpl, CODE)
     expect(await old.rules()).toEqual({ ok: false, problem: "old" })
     const server = createRulesClient(rig([{ status: 500, body: {} }]).fetchImpl, CODE)
-    expect(await server.rules()).toEqual({ ok: false, problem: "error" })
+    expect(await server.rules()).toEqual({ ok: false, problem: "code-lost" })
+    // With the token held, a failed read is only a failed read: the token stays, and the next read is made with it.
+    const held = rig([first, { status: 500, body: {} }, { body: rulesBody() }])
+    const heldClient = createRulesClient(held.fetchImpl, CODE)
+    await heldClient.rules()
+    expect(await heldClient.rules()).toEqual({ ok: false, problem: "error" })
+    expect(heldClient.granted()).toBe(true)
+    expect((await heldClient.rules()).ok).toBe(true)
+    expect(held.seen[2]!.headers[GRANT_HEADER]).toBe(TOKEN)
+    expect(problemTextFor("error")).toBe("The rules could not be read. Try again.")
+    expect(problemTextFor("code-lost")).toMatch(/code is spent.*agentproto approvals panel/)
     const odd = createRulesClient(rig([{ ...first, body: { ok: true } }]).fetchImpl, CODE)
     expect(await odd.rules()).toEqual({ ok: false, problem: "unreadable" })
     const bad = createRulesClient(rig([first, { status: 400, body: { error: "invalid_agent", message: "\"x\" does not name an agent" } }]).fetchImpl, CODE)

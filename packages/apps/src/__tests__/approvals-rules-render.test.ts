@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest"
 
 import { readPreview, readRules } from "../approvals/ui/rules-read.js"
-import { decisionText, noRulesText, renderPreview, renderRules } from "../approvals/ui/rules-render.js"
+import { NO_INPUT_NOTE, decisionText, noLayersText, noRulesText, renderPreview, renderRules } from "../approvals/ui/rules-render.js"
 import { previewBody, rulesBody } from "./approvals-rules-fixtures.js"
 
 const EVIL = `<img src=x onerror="alert(1)"><script>alert(2)</script>"'&`
@@ -79,6 +79,19 @@ describe("showing the rules", () => {
     expect(html).not.toContain("The sealed set holds no rule.")
   })
 
+  it("says why no layer is shown, as it does for the rules", () => {
+    const none = (over: Record<string, unknown>) => renderRules(readRules(rulesBody({ rules: [], layers: [], ...over }))!)
+    expect(none({})).toContain("The sealed set holds no layer.")
+    expect(none({ provenance: { state: "absent" } })).toContain("there is no layer to show")
+    expect(none({ provenance: { state: "corrupt", reason: "x" } })).toContain("No layer could be shown: the seal cannot be read.")
+    expect(none({ state: { configuration: "unreadable", sealMissing: false, words: [] } })).toContain("No layer could be shown: the configuration cannot be read.")
+    expect(noLayersText(readRules(rulesBody())!)).toBe("The sealed set holds no layer.")
+    const unread = renderRules(readRules(rulesBody({ layers: [3] }))!)
+    expect(unread).toContain("1 layer could not be read and is not shown.")
+    expect(unread).not.toContain("holds no layer")
+    expect(unread).not.toContain("No layer is shown.")
+  })
+
   it("inserts nothing it received without escaping it", () => {
     noInjection(renderRules(readRules(hostile(rulesBody({ state: { configuration: "readable", sealMissing: false, words: ["x <img src=x onerror=1>"] } })))!))
     noInjection(renderRules(readRules(hostile(rulesBody({ provenance: { state: "corrupt", reason: EVIL }, handWritten: { state: "unreadable", reason: EVIL } })))!))
@@ -87,12 +100,12 @@ describe("showing the rules", () => {
 
 describe("the preview", () => {
   const kinds: Array<[string, Record<string, unknown>, RegExp]> = [
-    ["pass", { kind: "pass", ruleIds: ["defaults:*"] }, /Would pass, by defaults:\*/],
-    ["a final refusal", { kind: "refuse", code: "rule_deny", rule: "drafter:app:crm/send_mail", ruleIds: [], final: true, exception: "none" }, /Would be refused \(rule_deny\).*final: no exception can lift it/],
+    ["pass", { kind: "pass", ruleIds: ["defaults:*"] }, /Would pass, judging by the agent and the tool alone, by defaults:\*/],
+    ["a final refusal", { kind: "refuse", code: "rule_deny", rule: "drafter:app:crm/send_mail", ruleIds: [], final: true, exception: "none" }, /Would be refused \(rule_deny\), judging by the agent and the tool alone.*final: no exception can lift it/],
     ["a refusal with an exception", { kind: "refuse", code: "rule_deny", ruleIds: [], final: false, exception: ["owner"] }, /exception may be admitted by owner/],
-    ["ask", { kind: "ask", responders: ["owner", "delegate"], fromDefaults: true, reason: "a rule asks" }, /Would ask owner, delegate \(the default responders\)\. a rule asks/],
-    ["ask by a rule", { kind: "ask", responders: ["owner"], fromDefaults: false, reason: "a rule asks", rule: "drafter:app:crm/send_mail" }, /Would ask owner, by drafter:app:crm\/send_mail\. a rule asks/],
-    ["the existing path", { kind: "path" }, /keeps its existing path/],
+    ["ask", { kind: "ask", responders: ["owner", "delegate"], fromDefaults: true, reason: "a rule asks" }, /Would ask owner, delegate, judging by the agent and the tool alone \(the default responders\)\. a rule asks/],
+    ["ask by a rule", { kind: "ask", responders: ["owner"], fromDefaults: false, reason: "a rule asks", rule: "drafter:app:crm/send_mail" }, /Would ask owner, judging by the agent and the tool alone, by drafter:app:crm\/send_mail\. a rule asks/],
+    ["the existing path", { kind: "path" }, /judging by the agent and the tool alone: it keeps its existing path/],
   ]
   it("says what would happen for every kind of decision, and ALWAYS what it takes for granted and cannot judge", () => {
     for (const [name, decision, re] of kinds) {
@@ -101,6 +114,9 @@ describe("the preview", () => {
       const html = renderPreview(page)
       expect(html, name).toContain("This preview takes for granted")
       expect(html, name).toContain("This preview cannot judge")
+      // Whatever the daemon lists, the page says that it gave no input and no command.
+      expect(html, name).toContain(NO_INPUT_NOTE)
+      expect(html, name).toContain("the rules that look at them were not evaluated")
       expect(html, name).toContain("the launchers of a real session")
       expect(html, name).toContain("the agent is read as launched by nobody")
     }

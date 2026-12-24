@@ -19,8 +19,10 @@ export type Problem =
   | "ended" | "invalid"
   /** The daemon does not know these reads. */
   | "old"
-  /** The reading failed (network, server): nothing is known about the grant. */
+  /** A read made with the token failed (network, server): the token is still held, a new read may work. */
   | "error"
+  /** The read that carried the code failed: the code is spent and no token came back. */
+  | "code-lost"
   /** The daemon answered something this page could not read. */
   | "unreadable"
   /** The preview was refused for what was typed; `message` says what. */
@@ -85,7 +87,7 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
     try {
       res = await fetchImpl(path, { headers, cache: "no-store" })
     } catch {
-      if (presentedCode) end("error")
+      if (presentedCode) { end("code-lost"); return { ok: false, problem: "code-lost" } }
       return { ok: false, problem: "error" }
     }
     let body: unknown
@@ -102,18 +104,18 @@ export function createRulesClient(fetchImpl: FetchLike, code: string | undefined
     }
     if (res.status === 400) {
       // What carried the code is spent: the next read says the read failed, never that no code was given.
-      if (presentedCode) end("error")
+      if (presentedCode) end("code-lost")
       const m = (body as { message?: unknown } | undefined)?.message
       return { ok: false, problem: "bad-input", ...(typeof m === "string" ? { message: m.slice(0, 300) } : {}) }
     }
     if (res.status !== 200) {
-      if (presentedCode) end("error")
+      if (presentedCode) { end("code-lost"); return { ok: false, problem: "code-lost" } }
       return { ok: false, problem: "error" }
     }
     if (presentedCode) {
       const given = res.headers.get(GRANT_HEADER)
       const ttl = Number(res.headers.get(GRANT_TTL_HEADER))
-      if (given === null || given === "") { end("error"); return { ok: false, problem: "error" } }
+      if (given === null || given === "") { end("code-lost"); return { ok: false, problem: "code-lost" } }
       token = given
       expiresAt = now() + (Number.isFinite(ttl) && ttl > 0 ? ttl : 900) * 1000
     }
