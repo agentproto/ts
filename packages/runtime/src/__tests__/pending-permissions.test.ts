@@ -759,6 +759,21 @@ describe("pending-permissions inbox — REST routes", () => {
     registry.shutdown()
   })
 
+  it("GET /permissions carries the tool's own name next to the title, and no key when it was not established", async () => {
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const named = holdSession("acp-named", "perm-named", undefined, "Write new.txt", undefined, { resolvedToolName: "Write" })
+    const bare = holdSession("acp-bare", "perm-bare", undefined, "Write new.txt")
+    await spawnAndPark(registry, named)
+    await spawnAndPark(registry, bare)
+    await withServer(registry, async base => {
+      const list = (await (await fetch(`${base}/permissions`)).json()) as { permissions: Array<Record<string, unknown>> }
+      const byId = (id: string) => list.permissions.find(p => p.id === id)!
+      expect(byId("perm-named")).toMatchObject({ toolName: "Write new.txt", resolvedToolName: "Write" })
+      expect("resolvedToolName" in byId("perm-bare")).toBe(false)
+    })
+    registry.shutdown()
+  })
+
   it("GET /permissions serves an ETag that ignores ageMs and 304s on a repeat", async () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const fake = holdSession("acp-http-etag", "perm-http-etag")

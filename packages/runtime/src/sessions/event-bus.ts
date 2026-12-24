@@ -292,7 +292,7 @@ export interface SessionPermissionRequestEvent {
   type: "session:permission-request"
   sessionId: string
   permissionId: string
-  toolName?: string
+  toolName?: string; resolvedToolName?: string // the title shown to a person / the tool's own name, when the harness established it
   text: string
   label?: string
   ts: string

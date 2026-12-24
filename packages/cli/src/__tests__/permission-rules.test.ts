@@ -16,9 +16,11 @@ import {
   type MatchableEntry,
 } from "../commands/_permission-rules.js"
 
+// A harness that names its tools: the title and the tool's own name are the same unless a test says otherwise.
 const entry = (over: Partial<MatchableEntry> = {}): MatchableEntry => ({
   id: "perm_1",
   sessionId: "s-abc",
+  ...(over.toolName !== undefined ? { resolvedToolName: over.toolName } : {}),
   ...over,
 })
 
@@ -50,6 +52,15 @@ describe("matchEntry", () => {
     expect(matchEntry(rules, entry({ toolName: "Read" }))).not.toBeNull()
   })
 
+  it("an empty name is not a name: `*` never approves it, and a refusal on `*` does not read it as one", () => {
+    const allow = compileRulesFromFlags({ allow: ["*"], deny: [] })
+    expect(matchEntry(allow, entry({ toolName: "Write new.txt", resolvedToolName: "" }))).toBeNull()
+    expect(matchEntry(allow, entry({ toolName: "", resolvedToolName: "" }))).toBeNull()
+    const deny = compileRulesFromFlags({ allow: [], deny: ["*"] })
+    expect(matchEntry(deny, entry({ toolName: "", resolvedToolName: "" }))).toBeNull()
+    expect(matchEntry(deny, entry({ toolName: "Write new.txt", resolvedToolName: "" }))?.decision).toBe("deny")
+  })
+
   it("rule sessionId matches the entry's sessionId or its label; mismatch → null", () => {
     const rules = compileRulesFromFlags({ allow: ["*"], deny: [], session: "worker-1" })
     expect(
@@ -69,6 +80,32 @@ describe("matchEntry", () => {
     if (!parsed.ok) throw new Error(parsed.error)
     expect(matchEntry(parsed.rules, entry({ toolName: "ReadFile" }))?.decision).toBe("approve")
     expect(matchEntry(parsed.rules, entry({ toolName: "Bash" }))?.decision).toBe("deny")
+  })
+
+  it("an approval is given on the tool's own name only: a title is not an identity", () => {
+    const rules = compileRulesFromFlags({ allow: ["Write", "*", "Write new.txt"], deny: [] })
+    // The title alone (a harness that gave no name): never approved, even by `*`.
+    expect(matchEntry(rules, entry({ toolName: "Write new.txt", resolvedToolName: undefined }))).toBeNull()
+    // The name is what matches, whatever the title says.
+    expect(matchEntry(rules, entry({ toolName: "Write new.txt", resolvedToolName: "Write" }))?.decision).toBe("approve")
+    // A rule written for the title does not approve a call whose real name is another.
+    const byTitle = compileRulesFromFlags({ allow: ["Write new.txt"], deny: [] })
+    expect(matchEntry(byTitle, entry({ toolName: "Write new.txt", resolvedToolName: "Write" }))).toBeNull()
+    expect(matchEntry(byTitle, entry({ toolName: "Write new.txt", resolvedToolName: undefined }))).toBeNull()
+  })
+
+  it("a refusal may still match the title, as well as the name", () => {
+    const byTitle = compileRulesFromFlags({ allow: [], deny: ["rm *"] })
+    expect(matchEntry(byTitle, entry({ toolName: "rm -f zz", resolvedToolName: "Bash" }))?.decision).toBe("deny")
+    expect(matchEntry(byTitle, entry({ toolName: "rm -f zz", resolvedToolName: undefined }))?.decision).toBe("deny")
+    const byName = compileRulesFromFlags({ allow: [], deny: ["Bash"] })
+    expect(matchEntry(byName, entry({ toolName: "rm -f zz", resolvedToolName: "Bash" }))?.decision).toBe("deny")
+    expect(matchEntry(byName, entry({ toolName: "Bash", resolvedToolName: undefined }))?.decision).toBe("deny")
+  })
+
+  it("a deny that names the title still comes before an allow of the name", () => {
+    const rules = compileRulesFromFlags({ allow: ["Write"], deny: ["Write new.txt"] })
+    expect(matchEntry(rules, entry({ toolName: "Write new.txt", resolvedToolName: "Write" }))?.decision).toBe("deny")
   })
 
   it("a session-only rules-json rule is the explicit opt-in for nameless entries", () => {

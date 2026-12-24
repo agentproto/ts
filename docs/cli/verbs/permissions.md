@@ -80,10 +80,14 @@ perm_1      ses_abc123      Write               12s    Allow "Write"?
 perm_2      ses_def456      Bash                3s     Allow "Bash"?
 ```
 
-`--json` emits the full records (id, sessionId, toolCallId, toolName, text,
+`--json` emits the full records (id, sessionId, toolCallId, toolName, resolvedToolName, text,
 options, requestedAt, plus the AIP-45 typed fields `request`
 (`tool-permission` \| `question` \| `plan-approval`), `question` and
 `planApproval` when present, the owning session's adapter/title and age).
+`toolName` is the title the harness displays (`Write new.txt`, the command itself): not an identity.
+`resolvedToolName` is the tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), present only when the
+harness established it. The TOOL column shows the title, so to find the name to use in an `--allow-tool`
+pattern, read `resolvedToolName` in `ls --json`.
 The tool's raw input (e.g. the Bash command string) is included as `rawInput`
 and rendered as a truncated preview in the text table. `--session <id>` filters to one session.
 
@@ -165,6 +169,14 @@ Two rule forms:
 |------|-------|-------|
 | Flag rules | `--allow-tool <pat>`, `--deny-tool <pat>`, optional `--session <id>`, optional `--always` | `--deny-tool` rules are evaluated **before** `--allow-tool` rules. Patterns are exact tool names or `*`-globs (e.g. `mcp__*`). |
 | JSON rules | `--rules-json <json\|@file>` | Full rule array; mutually exclusive with the flag rules. |
+
+**What a rule matches.** An approval (`--allow-tool`, an `approve` rule) matches the tool's **own name**
+(`Write`, `Bash`, `mcp__<server>__<tool>`) that the daemon reports as `resolvedToolName`, never the title
+the harness displays (`Write new.txt`, the command itself). A request whose name is not known stays parked,
+even for `--allow-tool "*"`: that is the case for a harness that does not give the tool's name, and for a
+daemon older than this field that does not send `resolvedToolName`. It is intended: such a request gets no
+automatic approval and waits for `permissions approve` or for a person. A refusal (`--deny-tool`, a `deny`
+rule) still matches the name **or** the title: refusing on a title is the safe side.
 
 A `--rules-json` rule looks like:
 

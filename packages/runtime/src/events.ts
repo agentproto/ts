@@ -152,7 +152,10 @@ export interface PermissionRequestedEvent {
   at: string
   permissionId: string
   sessionId: string
+  /** The title shown to a person; not an identity. */
   toolName?: string
+  /** The tool's own name, when the harness established it. */
+  resolvedToolName?: string
 }
 
 export interface PermissionResolvedEvent {
