@@ -26,7 +26,7 @@ export function registryDirFor(daemonEnv) {
   return join(home, ".agentproto", "daemons")
 }
 
-async function tokenOf(path, port, isPidAlive) {
+async function tokenOf(path, port, isPidAlive, expectedPid) {
   let meta
   try {
     meta = JSON.parse(await readFile(path, "utf8"))
@@ -36,13 +36,15 @@ async function tokenOf(path, port, isPidAlive) {
   if (typeof meta?.token !== "string" || meta.token === "") return null
   if (meta.port !== undefined && Number(meta.port) !== Number(port)) return null
   if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return null
+  // The process this caller started is the one that wrote the file (the daemon serves in the process it was started as): an older entry of a reused pid is not.
+  if (expectedPid !== undefined && meta.pid !== expectedPid) return null
   return meta.token
 }
 
 /** The token of the daemon on `port`, or null while no file holds a valid one. */
-export async function pickDaemonToken({ port, registryDir, runtimeJsonPath, isPidAlive = defaultIsPidAlive }) {
+export async function pickDaemonToken({ port, registryDir, runtimeJsonPath, isPidAlive = defaultIsPidAlive, expectedPid }) {
   for (const path of [join(registryDir, `${port}.json`), runtimeJsonPath]) {
-    const token = await tokenOf(path, port, isPidAlive)
+    const token = await tokenOf(path, port, isPidAlive, expectedPid)
     if (token) return token
   }
   return null

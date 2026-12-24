@@ -1923,7 +1923,7 @@ export class DaemonClient {
   private async readWorkspaceToken(port: string | undefined): Promise<string | undefined> {
     if (!port) return undefined
     // Before anything is asked of the server: it names the file to read, so it must be this machine's.
-    if (!isLocalAddress(this.url, "0.0.0.0", this.machine)) return undefined
+    if (!isLocalAddress(hostOf(this.url), "0.0.0.0", this.machine)) return undefined
     try {
       // /health is a public liveness probe (no auth), so fetch it DIRECTLY
       // rather than through this.health() → request() → resolveToken(), which
@@ -1938,7 +1938,7 @@ export class DaemonClient {
       // This file is keyed by workspace, not port: a different daemon on the
       // same root may have written it. Only trust it when it names our port.
       if (metaPort(meta) !== Number(port)) return undefined
-      if (!isLocalAddress(this.url, (meta as { bind?: unknown } | undefined)?.bind, this.machine)) return undefined
+      if (!isLocalAddress(hostOf(this.url), (meta as { bind?: unknown } | undefined)?.bind, this.machine)) return undefined
       if (typeof meta?.pid === "number" && !isPidAlive(meta.pid)) return undefined
       return metaToken(meta)
     } catch {
@@ -2088,11 +2088,19 @@ async function readPortRegistryToken(
   const meta = await readTokenMeta(join(root, "daemons", `${port}.json`))
   // An entry that names another port, or describes a daemon at another address, is not this daemon's.
   if (typeof meta?.port === "number" && String(meta.port) !== port) return undefined
-  if (!isLocalAddress(daemonUrl, (meta as { bind?: unknown } | undefined)?.bind, machine)) return undefined
+  if (!isLocalAddress(hostOf(daemonUrl), (meta as { bind?: unknown } | undefined)?.bind, machine)) return undefined
   // A registry entry outlives a daemon that died without cleaning up; a dead
   // pid means its token is stale. A meta with no pid stays trusted.
   if (typeof meta?.pid === "number" && !isPidAlive(meta.pid)) return undefined
   return metaToken(meta)
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ""
+  }
 }
 
 /** The addresses and the name of this machine. Injected by tests. */
@@ -2112,22 +2120,24 @@ const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
 const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
 
 /**
- * The URL's host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon
- * bound to every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
  */
-export function isLocalAddress(daemonUrl: string, bind: unknown, machine: MachineAddresses): boolean {
-  let host: string
-  try {
-    host = bareHost(new URL(daemonUrl).hostname)
-  } catch {
-    return false
-  }
-  if (LOOPBACK_HOSTS.has(host)) return true
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (host === "") return false
   const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
-  if (!WILDCARD_BINDS.has(b)) return host === b
-  if (machine.addresses.some(a => bareHost(a) === host)) return true
-  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
-  return host === name || host === `${name}.local`
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
 }
 
 /**

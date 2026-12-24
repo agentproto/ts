@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -74,11 +76,18 @@ describe("checkSessionAlive", () => {
 describe("resolveDaemonToken", () => {
   let homeDir: string
 
+  let prevAgentprotoHome: string | undefined
+
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), "agentproto-relay-test-"))
+    // A machine that exports AGENTPROTO_HOME must not make these tests read its real home: cleared here, put back below.
+    prevAgentprotoHome = process.env["AGENTPROTO_HOME"]
+    delete process.env["AGENTPROTO_HOME"]
   })
 
   afterEach(async () => {
+    if (prevAgentprotoHome === undefined) delete process.env["AGENTPROTO_HOME"]
+    else process.env["AGENTPROTO_HOME"] = prevAgentprotoHome
     await rm(homeDir, { recursive: true, force: true })
   })
 
@@ -194,6 +203,17 @@ describe("resolveDaemonToken", () => {
     expect(await resolveDaemonToken("http://192.168.1.20:18790", { homeDir, fetchImpl, machine })).toBeUndefined()
   })
 
+  it("a wildcard-bound daemon is found at the URL built from its bind; a daemon bound to one address is never found at loopback", async () => {
+    const dir = join(homeDir, ".agentproto", "daemons")
+    const down = fakeFetch(() => ({ status: 500 }))
+    await entry(dir, 18790, { bind: "0.0.0.0", token: "wide" })
+    expect(await resolveDaemonToken("http://0.0.0.0:18790", { homeDir, fetchImpl: down, machine })).toBe("wide")
+    expect(await resolveDaemonToken("http://[::]:18790", { homeDir, fetchImpl: down, machine })).toBe("wide")
+    await entry(dir, 18790, { bind: "192.168.1.20", token: "one-address" })
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl: down, machine })).toBeUndefined()
+    expect(await resolveDaemonToken("http://192.168.1.20:18790", { homeDir, fetchImpl: down, machine })).toBe("one-address")
+  })
+
   it("isLocalAddress: a bind that is one address accepts that address", () => {
     expect(isLocalAddress("192.168.1.20", "192.168.1.20", machine)).toBe(true)
     expect(isLocalAddress("192.168.1.21", "192.168.1.20", machine)).toBe(false)
@@ -230,4 +250,20 @@ describe("createPublicTunnel", () => {
     expect(headers["content-type"]).toBe("application/json")
     expect(JSON.parse(String(seen?.body))).toMatchObject({ targetPort: 8790 })
   })
+})
+
+// The table every copy of the rule must answer the same way (scripts/lib/local-address-cases.json).
+const LOCAL_TABLE = JSON.parse(readFileSync(fileURLToPath(new URL("../../../scripts/lib/local-address-cases.json", import.meta.url)), "utf8")) as {
+  machine: { addresses: string[]; hostname: string }
+  hosts: string[]
+  binds: Record<string, string>
+}
+
+describe("isLocalAddress: the table shared by the four clients (relay)", () => {
+  for (const [bind, row] of Object.entries(LOCAL_TABLE.binds)) {
+    it(`bind ${bind}`, () => {
+      const got = LOCAL_TABLE.hosts.map(host => (isLocalAddress(host, bind === "absent" ? undefined : bind, LOCAL_TABLE.machine) ? "Y" : "N")).join("")
+      expect(got).toBe(row)
+    })
+  }
 })

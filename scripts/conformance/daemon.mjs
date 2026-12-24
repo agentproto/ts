@@ -98,7 +98,7 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
       if (Date.now() > deadline) throw new Error(`daemon not healthy after 120s: ${output.slice(-5).join(" | ")}`)
       try {
         const res = await fetch(`http://127.0.0.1:${port}/health`)
-        if (res.ok) token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMeta })
+        if (res.ok) token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMeta, expectedPid: child.pid })
       } catch {
         // not up yet
       }

@@ -22,6 +22,9 @@ import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credenti
  *  (daemon.ts, mcp-bridge.ts, install-mcp.ts). */
 const DEFAULT_DAEMON_PORT = 18790
 
+/** Where a daemon's own entry lives, as the help messages say it. */
+export const DAEMON_ENTRY_PATH = "$AGENTPROTO_HOME/daemons/<port>.json, else ~/.agentproto/daemons/<port>.json"
+
 export interface DaemonEndpoint {
   url: string
   token?: string
@@ -63,17 +66,24 @@ const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
 const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
 
 /**
- * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
- * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
  */
 export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
   const host = bareHost(rawHost)
-  if (LOOPBACK_HOSTS.has(host)) return true
+  if (host === "") return false
   const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
-  if (!WILDCARD_BINDS.has(b)) return host === b
-  if (machine.addresses.some(a => bareHost(a) === host)) return true
-  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
-  return host === name || host === `${name}.local`
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
 }
 
 /**
@@ -115,7 +125,14 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
     let token: string | undefined = process.env.AGENTPROTO_DAEMON_TOKEN
     // No token in the environment: the registry entry of this port (a local address only), then the workspaces' own files.
     if (!token) token = await registryTokenFor(url)
-    if (!token) {
+    // Only a local address walks the workspaces: a token is never looked for on behalf of a remote URL.
+    let local = false
+    try {
+      local = isLocalAddress(new URL(url).hostname, "0.0.0.0", realMachine())
+    } catch {
+      local = false
+    }
+    if (!token && local) {
       // Walk every registered workspace looking for a runtime.json
       // whose url matches — that gives us the matching token without
       // forcing the user to copy it manually.
@@ -143,7 +160,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // explicit hand-placed file should win over auto-discovery); PID
   // liveness keeps a leftover from hijacking a running daemon.
   const registryStale: DaemonDiscoveryReport["stale"] = []
-  const homeRead = await readRuntimeJsonWithStatus(homedir())
+  const homeRead = await readHomeRuntimeJson()
   if (homeRead.endpoint) {
     return { found: await withRegistryToken(homeRead.endpoint), stale: [] }
   }
@@ -207,8 +224,20 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   return { found: null, stale }
 }
 
+/**
+ * The home's own runtime.json: `$AGENTPROTO_HOME/runtime.json` when that is set (a daemon given its own home never reads the default one),
+ * else `~/.agentproto/runtime.json`.
+ */
+export function readHomeRuntimeJson(): Promise<RuntimeJsonRead> {
+  const own = process.env.AGENTPROTO_HOME
+  return readRuntimeFile(own !== undefined && own.trim() !== "" ? resolve(own, "runtime.json") : resolve(homedir(), ".agentproto", "runtime.json"))
+}
+
 export async function readRuntimeJsonWithStatus(workspacePath: string): Promise<RuntimeJsonRead> {
-  const path = resolve(workspacePath, ".agentproto", "runtime.json")
+  return readRuntimeFile(resolve(workspacePath, ".agentproto", "runtime.json"))
+}
+
+async function readRuntimeFile(path: string): Promise<RuntimeJsonRead> {
   let stat: Awaited<ReturnType<typeof fs.stat>>
   try {
     stat = await fs.stat(path)

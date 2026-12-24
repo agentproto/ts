@@ -140,17 +140,24 @@ const WILDCARD = new Set(["0.0.0.0", "::", ""])
 const bare = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
 
 /**
- * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
- * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
  */
-export function isLocalAddress(host: string, bind: unknown, machine: MachineAddresses): boolean {
-  const h = bare(host)
-  if (LOOPBACK.has(h)) return true
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bare(rawHost)
+  if (host === "") return false
   const b = typeof bind === "string" ? bare(bind) : "127.0.0.1"
-  if (!WILDCARD.has(b)) return h === b
-  if (machine.addresses.some(a => bare(a) === h)) return true
-  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
-  return h === name || h === `${name}.local`
+  if (WILDCARD.has(b)) {
+    if (LOOPBACK.has(host) || (host !== "" && WILDCARD.has(host))) return true
+    if (machine.addresses.some(a => bare(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK.has(b)) return LOOPBACK.has(host)
+  return host === b
 }
 
 /** The entry describes the daemon at this URL: same port, a local address, a live pid. */

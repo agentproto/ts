@@ -114,17 +114,24 @@ const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
 const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
 
 /**
- * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
- * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
  */
 export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
   const host = bareHost(rawHost)
-  if (LOOPBACK_HOSTS.has(host)) return true
+  if (host === "") return false
   const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
-  if (!WILDCARD_BINDS.has(b)) return host === b
-  if (machine.addresses.some(a => bareHost(a) === host)) return true
-  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
-  return host === name || host === `${name}.local`
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
 }
 
 /**
@@ -195,7 +202,9 @@ export async function discoverDaemonEndpoint(
   const cwdRuntime = await withToken(await endpointFromRuntimeJson(resolvePath(cwd, ".agentproto", "runtime.json"), isPidAlive))
   if (cwdRuntime) return cwdRuntime
 
-  const homeRuntime = await withToken(await endpointFromRuntimeJson(resolvePath(homeDir, ".agentproto", "runtime.json"), isPidAlive))
+  // With `$AGENTPROTO_HOME` set the home is that directory: the default home's file is never read.
+  const homeRuntimePath = ownHome !== undefined && ownHome.trim() !== "" ? resolvePath(ownHome, "runtime.json") : resolvePath(homeDir, ".agentproto", "runtime.json")
+  const homeRuntime = await withToken(await endpointFromRuntimeJson(homeRuntimePath, isPidAlive))
   if (homeRuntime) return homeRuntime
 
   let names: string[]

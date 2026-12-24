@@ -53,7 +53,7 @@ import type {
   BranchGcVerdictRecorder,
 } from "@agentproto/runtime"
 import { repoRootOf } from "./worktree.js"
-import { daemonFetch, discoverDaemon, printNoDaemonError, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
+import { daemonFetch, discoverDaemon, printNoDaemonError, type DaemonDiscoveryReport, DAEMON_ENTRY_PATH } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto branch — classify and clean up a repo's branches
 
@@ -360,7 +360,7 @@ export async function runBranchGcApprove(args: readonly string[], deps: BranchGc
     return 1
   }
   if (!report.found.token) {
-    process.stderr.write(`${verb}: the daemon at ${report.found.url} has no bearer token on record (its daemons/<port>.json entry); cannot prove operator.\n`)
+    process.stderr.write(`${verb}: the daemon at ${report.found.url} has no bearer token on record (its entry: ${DAEMON_ENTRY_PATH}); cannot prove operator.\n`)
     return 1
   }
   const headers: Record<string, string> = { authorization: `Bearer ${report.found.token}` }

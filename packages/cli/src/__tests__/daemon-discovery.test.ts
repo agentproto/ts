@@ -6,7 +6,9 @@ import {
   writeDaemonRegistryEntry,
   type RuntimeMeta,
 } from "@agentproto/runtime"
+import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
+import { fileURLToPath } from "node:url"
 import { discoverDaemon, isLocalAddress } from "../commands/_daemon-helpers.js"
 
 // discoverDaemon resolves everything under os.homedir(), which libuv
@@ -15,6 +17,7 @@ import { discoverDaemon, isLocalAddress } from "../commands/_daemon-helpers.js"
 let prevHome: string | undefined
 let prevUrl: string | undefined
 let prevToken: string | undefined
+let prevAgentprotoHome: string | undefined
 let home: string
 
 function meta(over: Partial<RuntimeMeta>): RuntimeMeta {
@@ -55,6 +58,9 @@ beforeEach(async () => {
   prevHome = process.env.HOME
   prevUrl = process.env.AGENTPROTO_DAEMON_URL
   prevToken = process.env.AGENTPROTO_DAEMON_TOKEN
+  // A machine that exports AGENTPROTO_HOME must not make these tests read its real home: cleared here, put back below.
+  prevAgentprotoHome = process.env.AGENTPROTO_HOME
+  delete process.env.AGENTPROTO_HOME
   delete process.env.AGENTPROTO_DAEMON_URL
   delete process.env.AGENTPROTO_DAEMON_TOKEN
   home = await mkdtemp(join(tmpdir(), "agp-disc-"))
@@ -68,6 +74,8 @@ afterEach(async () => {
   else process.env.AGENTPROTO_DAEMON_URL = prevUrl
   if (prevToken === undefined) delete process.env.AGENTPROTO_DAEMON_TOKEN
   else process.env.AGENTPROTO_DAEMON_TOKEN = prevToken
+  if (prevAgentprotoHome === undefined) delete process.env.AGENTPROTO_HOME
+  else process.env.AGENTPROTO_HOME = prevAgentprotoHome
   await rm(home, { recursive: true, force: true })
 })
 
@@ -154,6 +162,42 @@ describe("discoverDaemon", () => {
     expect(isLocalAddress("192.168.1.20", "192.168.1.20", machine)).toBe(true)
   })
 
+  it("a wildcard-bound daemon is found at the URL built from its bind; a daemon bound to one address is never found at loopback", async () => {
+    await writeDaemonRegistryEntry(meta({ port: 18790, bind: "0.0.0.0", token: "wide" }))
+    process.env.AGENTPROTO_DAEMON_URL = "http://0.0.0.0:18790"
+    expect((await discoverDaemon()).found?.token).toBe("wide")
+    await writeDaemonRegistryEntry(meta({ port: 18790, bind: "192.168.1.20", token: "one-address" }))
+    process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18790"
+    expect((await discoverDaemon()).found?.token).toBeUndefined()
+  })
+
+  it("a remote AGENTPROTO_DAEMON_URL takes no token, even when a workspace's runtime.json carries the same URL", async () => {
+    const ws = join(home, "ws")
+    await mkdir(join(ws, ".agentproto"), { recursive: true })
+    await writeFile(join(ws, ".agentproto", "runtime.json"), JSON.stringify(meta({ port: 18790, bind: "203.0.113.9", token: "workspace-token" })), "utf8")
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(join(home, ".agentproto", "workspaces.json"), JSON.stringify({ version: 1, active: "ws", workspaces: [{ slug: "ws", path: ws }] }), "utf8")
+    process.env.AGENTPROTO_DAEMON_URL = "http://203.0.113.9:18790"
+    expect((await discoverDaemon()).found).toEqual({ url: "http://203.0.113.9:18790" })
+  })
+
+  it("with AGENTPROTO_HOME set, the default home's runtime.json is never read: only the isolated home is found", async () => {
+    await writeHomeRuntimeJson({ port: 18790, token: "default-home-daemon" })
+    const own = join(home, "isolated")
+    await mkdir(own, { recursive: true })
+    await writeFile(join(own, "runtime.json"), JSON.stringify(meta({ port: 18795, token: "isolated-daemon" })), "utf8")
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = own
+    try {
+      expect((await discoverDaemon()).found).toMatchObject({ url: "http://127.0.0.1:18795", token: "isolated-daemon" })
+      await rm(join(own, "runtime.json"))
+      expect((await discoverDaemon()).found).toBeNull()
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+    }
+  })
+
   it("an entry whose pid is dead hands back no token for its port", async () => {
     await writeDaemonRegistryEntry(meta({ port: 18790, token: "stale", pid: 2 ** 22 + 12345 }))
     process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18790"
@@ -184,4 +228,20 @@ describe("discoverDaemon", () => {
     expect(report.found?.token).toBe("registry-tok")
     expect(report.stale.some(s => s.pid === deadPid)).toBe(true)
   })
+})
+
+// The table every copy of the rule must answer the same way (scripts/lib/local-address-cases.json).
+const LOCAL_TABLE = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../scripts/lib/local-address-cases.json", import.meta.url)), "utf8")) as {
+  machine: { addresses: string[]; hostname: string }
+  hosts: string[]
+  binds: Record<string, string>
+}
+
+describe("isLocalAddress: the table shared by the four clients (CLI)", () => {
+  for (const [bind, row] of Object.entries(LOCAL_TABLE.binds)) {
+    it(`bind ${bind}`, () => {
+      const got = LOCAL_TABLE.hosts.map(host => (isLocalAddress(host, bind === "absent" ? undefined : bind, LOCAL_TABLE.machine) ? "Y" : "N")).join("")
+      expect(got).toBe(row)
+    })
+  }
 })

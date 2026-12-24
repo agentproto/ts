@@ -70,3 +70,15 @@ test("the registry directory follows the daemon's environment, not the driver's"
   assert.equal(registryDirFor({ HOME: "/h" }), "/h/.agentproto/daemons")
   assert.equal(registryDirFor({ AGENTPROTO_HOME: "  ", HOME: "/h" }), "/h/.agentproto/daemons")
 })
+
+test("with the pid of the process that was started, an entry of another pid is not read even if that pid is alive", async () => {
+  const t = setup()
+  try {
+    t.write(join(t.registryDir, "18790.json"), { port: 18790, pid: 1, token: "older-daemon-same-pid-reused" })
+    assert.equal(await pickDaemonToken({ ...common(t), isPidAlive: () => true, expectedPid: 7 }), null)
+    t.write(join(t.registryDir, "18790.json"), { port: 18790, pid: 7, token: "started-daemon" })
+    assert.equal(await pickDaemonToken({ ...common(t), isPidAlive: () => true, expectedPid: 7 }), "started-daemon")
+  } finally {
+    t.done()
+  }
+})

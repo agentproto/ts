@@ -230,7 +230,7 @@ async function waitForDaemonToken(deadlineMs) {
     try {
       const res = await fetch(healthUrl)
       if (res.ok) {
-        const token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMetaPath })
+        const token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMetaPath, ...(process.platform === "win32" ? {} : { expectedPid: daemon.pid }) })
         if (token) return token
       }
     } catch {
