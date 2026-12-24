@@ -304,19 +304,19 @@ describe("loadAppBundledTools", () => {
         }),
       )
       const invented = "invented-in-the-daemons-environment"
-      process.env[name] = invented
+      vi.stubEnv(name, invented)
       try {
         const { drivers } = await loadAppBundledTools(dir)
         for (const secrets of [{}, { [name]: "invented-in-the-store" }]) {
-          const run = drivers[0]!.execute.greet!({ input: { name: "World" }, context: {}, driverCtx: { secrets, authState: "authed" }, signal: new AbortController().signal })
-          await expect(run).rejects.toThrow(new RegExp(`'${name}' is a variable the daemon sets for a call`))
-          await run.catch((e: Error) => {
-            expect(e.message).not.toContain(invented)
-            expect(e.message).not.toContain("invented-in-the-store")
-          })
+          const error = await Promise.resolve(
+            drivers[0]!.execute.greet!({ input: { name: "World" }, context: {}, driverCtx: { secrets, authState: "authed" }, signal: new AbortController().signal }),
+          ).then(() => undefined, (e: unknown) => e as Error)
+          expect(error?.message).toMatch(new RegExp(`'${name}' is a variable the daemon sets for a call`))
+          expect(error?.message).not.toContain(invented)
+          expect(error?.message).not.toContain("invented-in-the-store")
         }
       } finally {
-        delete process.env[name]
+        vi.unstubAllEnvs()
       }
     },
   )

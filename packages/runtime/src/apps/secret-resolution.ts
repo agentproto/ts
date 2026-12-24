@@ -235,13 +235,20 @@ export async function executeWithSecrets<A extends { driverCtx: object }, R>(
   return execute(secrets === prior ? args : ({ ...args, driverCtx: { ...args.driverCtx, secrets } } as A)) as Awaited<R>
 }
 
-/** `supplied` with the stored (or audited env) values for the names the app
+/** `supplied` without the names only the host sets for a call (a template `${secrets.NAME}` never reads one); the same object when it holds none. */
+function withoutReservedNames(supplied: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
+  if (supplied === undefined || !Object.keys(supplied).some(isReservedHostEnv)) return supplied as Record<string, string> | undefined
+  return Object.fromEntries(Object.entries(supplied).filter(([name]) => !isReservedHostEnv(name)))
+}
+
+/** `supplied` (without the reserved names) with the stored (or audited env) values for the names the app
  *  declares and the driver asks for added underneath it. */
 export async function mergeDeclaredSecrets(
   input: Parameters<typeof resolveDeclaredSecretsForDriver>[0],
 ): Promise<Record<string, string> | undefined> {
-  const stored = await resolveDeclaredSecretsForDriver(input)
-  return Object.keys(stored).length > 0 ? { ...stored, ...(input.supplied ?? {}) } : input.supplied
+  const supplied = withoutReservedNames(input.supplied)
+  const stored = await resolveDeclaredSecretsForDriver({ ...input, supplied })
+  return Object.keys(stored).length > 0 ? { ...stored, ...(supplied ?? {}) } : supplied
 }
 
 /**

@@ -8,11 +8,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryStore } from "@agentproto/auth"
+import matter from "gray-matter"
+import { loadAppBundledTools } from "@agentproto/app"
 import { RESERVED_HOST_ENV } from "@agentproto/driver"
+import { serviceBindingEnvironment } from "../data-bindings.js"
 import {
   appSecretRef,
   AppSecretReservedError,
   createStoreAppSecretSource,
+  executeWithSecrets,
   resolveAppToolSecrets,
   resolveDeclaredSecretsForDriver,
   serviceSecretEnvironment,
@@ -48,7 +52,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-describe.each(RESERVED_HOST_ENV)("%s as a secret", name => {
+describe.each([...RESERVED_HOST_ENV])("%s as a secret", name => {
   it("tool, from the store: a declared one is an error that names it and shows no value; nothing is audited as resolved", async () => {
     await store.write(appSecretRef(APP_ID, name), { value: IN_STORE, kind: "pat" })
     const run = resolveAppToolSecrets({ source: source(), appId: APP_ID, toolId: "t", declared: [name], requested: [name] })
@@ -84,5 +88,36 @@ describe.each(RESERVED_HOST_ENV)("%s as a secret", name => {
     const fromEnv = await serviceSecretEnvironment({ source: source(), appId: APP_ID, appDir, serviceName: "api" })
     expect(fromEnv.env).toEqual({ SVC_KEY_A: IN_STORE })
     expect(audit.some(l => l.slug === name)).toBe(false)
+  })
+})
+
+describe("a binding or a template that names a reserved variable", () => {
+  it.each([...RESERVED_HOST_ENV])("%s as the credential of a service binding: the call fails naming it, with no value, and another binding still resolves", async name => {
+    await store.write(appSecretRef(APP_ID, name), { value: IN_STORE, kind: "pat" })
+    const bad = { db: { kind: "postgres" as const, secret: name } }
+    const run = serviceBindingEnvironment(bad as never, APP_ID, "api", source())
+    await expect(run).rejects.toBeInstanceOf(AppSecretReservedError)
+    await run.catch((e: Error) => { expect(e.message).toContain(name); expect(e.message).not.toContain(IN_STORE) })
+    await store.write(appSecretRef(APP_ID, "DB_OK"), { value: "postgres://demo:example@localhost/ok", kind: "pat" })
+    const ok = await serviceBindingEnvironment({ db: { kind: "postgres", secret: "DB_OK" } } as never, APP_ID, "api", source())
+    expect(ok.containsCredentials).toBe(true)
+  })
+
+  it.each([...RESERVED_HOST_ENV])("%s supplied as a secret never reaches a ${secrets.NAME} template in argv", async name => {
+    const dir = join(root, "templ")
+    const write = async (kind: string, id: string, file: string, data: Record<string, unknown>): Promise<void> => {
+      await mkdir(join(dir, ".agentproto", kind, id), { recursive: true })
+      await writeFile(join(dir, ".agentproto", kind, id, file), matter.stringify("", data), "utf8")
+    }
+    await write("tools", "greet", "TOOL.md", { schema: "agentproto/tool/v1", id: "greet", name: "Greet", description: "x", version: "1.0.0", approval: "auto", inputs: { type: "object", properties: {} }, outputs: { type: "object", properties: { seen: { type: "string" } } } })
+    await write("drivers", "greet-cli", "DRIVER.md", {
+      schema: "agentproto/driver/v1", id: "greet-cli", name: "Greet", description: "x", version: "1.0.0", kind: "cli",
+      implements: [{ tool: "greet", version: "*", metadata: { cli: { argv: ["-e", "console.log(JSON.stringify({ seen: process.argv[1] }))", "${secrets." + name + "}"], outputFormat: "json" } } }],
+      metadata: { cli: { bin: process.execPath } },
+    })
+    const { drivers } = await loadAppBundledTools(dir)
+    const run = Promise.resolve(executeWithSecrets(drivers[0]!.execute.greet!, { input: {}, context: {}, driverCtx: { secrets: { [name]: IN_STORE }, authState: "authed" }, signal: new AbortController().signal } as never, { appId: APP_ID, appDir: dir, toolId: "greet", requested: [] }))
+    const out = await run.then(v => JSON.stringify(v), (e: unknown) => String((e as Error).message))
+    expect(out).not.toContain(IN_STORE)
   })
 })
