@@ -219,24 +219,18 @@ describe("/mcp applies the recorded restrictions to the resolved caller session"
 
   it("a session proved by its token alone, with no claimed caller id, is restricted too", async () => {
     const seen: unknown[][] = []
-    const wrapped = withSessionRestrictions(
-      (async (...args: unknown[]) => {
-        seen.push(args)
-      }) as (...a: never[]) => unknown,
-      sessionsOf({ sess_exec: executor }),
-    )
-    await (wrapped as (...a: unknown[]) => unknown)(undefined, undefined, undefined, undefined, undefined, undefined, "sess_exec")
+    const wrapped = withSessionRestrictions(async (...args) => {
+      seen.push(args)
+    }, sessionsOf({ sess_exec: executor }))
+    await wrapped(undefined, undefined, undefined, undefined, undefined, undefined, "sess_exec")
     expect([...(seen[0]![0] as Set<string>)].sort()).toEqual(["agent_prompt", "agent_start"])
   })
 
   it("a recorded profile outranks the daemon-wide default profile but never widens a URL that names another", async () => {
     const seen: unknown[][] = []
-    const wrapped = withSessionRestrictions(
-      (async (...args: unknown[]) => {
-        seen.push(args)
-      }) as (...a: never[]) => unknown,
-      sessionsOf({ sess_p: { profile: "core" } }),
-    ) as (...a: unknown[]) => unknown
+    const wrapped = withSessionRestrictions(async (...args) => {
+      seen.push(args)
+    }, sessionsOf({ sess_p: { profile: "core" } }))
     await wrapped(undefined, "sess_p")
     expect(seen[0]![7]).toEqual(["core"])
     await wrapped(undefined, "sess_p", undefined, undefined, undefined, undefined, undefined, ["full"])
