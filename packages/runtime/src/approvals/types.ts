@@ -216,6 +216,8 @@ export interface ApprovalRecord {
   subjects?: string[]
   /** Every rule retained when several subjects resolved to equally strict answers (`policyRuleId` is the first). */
   policyRuleIds?: string[]
+  /** Set once, on an approved record not yet consumed: it is held for the call of this session that was launched on it, and no other call may consume it. */
+  reservedFor?: { sessionId: string; at: string }
   /** Only the human owner may answer. An agent may ask for it, never waive it. */
   personal?: true
   /** The refused request this one brings a new reason for. It goes to whoever said no. */

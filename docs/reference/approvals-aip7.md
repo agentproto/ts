@@ -567,6 +567,44 @@ a card).
   loosen it, because that file lives in the workspace and an agent can write it. Write a `"*"` or a rule to change
   this. A harness prompt that no *written* rule names keeps the path it has today (the harness already asks).
 
+### One card under an `ask` rule
+
+The tool that acts (B) has an `ask` rule; another tool of the app (A) opened the
+request about B's target and a person said yes. B's call then names that
+approval so the daemon does not ask a second time:
+
+- The call passes `approvalId` as a **top-level argument** of the tool, by
+  convention. The daemon never guesses: with no name, or an approval that does
+  not fit, it opens its own card as before, even when exactly one valid
+  approval exists. The name gives no right by itself.
+- The named approval must be approved, unconsumed, unexpired and unreserved;
+  the same app; the tool's own target (the app opens its request with it);
+  control `service`; opened with a call token (a verified source of this very
+  app); requested by the session proved for this call; an ordinary request; and
+  carry the same rule ids and responders as the rule gives today
+  (a rule that changed since is no link).
+- **The tool must declare `approvalId` as a top-level input** (its zod
+  `inputSchema` or its JSON Schema `inputs`; an absent or unreadable schema
+  counts as not declared). A tool that declares it commits to consume the named
+  approval, with the content it is about to run, **before acting**, and to
+  refuse to act otherwise: the daemon does not compare the content, and a tool
+  that ignores the argument would run any content with no card. Declaring the
+  call token alone is not enough (a tool may take it only for the proof of a
+  written rule).
+- It only applies when B's driver lists `AGENTPROTO_APP_CALL_TOKEN` (the app
+  must be able to consume) and the session of the call was proved at launch. An
+  unproved session keeps the daemon's card.
+- The daemon holds the approval for that call: `reservedFor` is written to disk
+  before the call starts, so a restart releases nothing. The call token carries
+  `reservedApprovalId`, and a consume with any other token is refused
+  (`403 approval_reserved`). The app consumes it, with the content it judges.
+- If the tool never starts (cancelled, or the session retired, before the
+  driver runs) the hold is given back. Once the tool has started the approval
+  is the call's: if the app does not use it, it stays held until it expires and
+  a later call opens a new card.
+- A `deny` is unchanged and is checked first; a rule that became `allow` lets
+  the call through and the approval stays unspent.
+
 ### Writing and reopening (`approval_rules_propose`, reopening a refusal)
 
 - **Proposing rules.** A session whose operator the daemon attested calls `approval_rules_propose { rules }`

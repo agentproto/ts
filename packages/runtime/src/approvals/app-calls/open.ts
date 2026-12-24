@@ -189,6 +189,10 @@ export async function consumeWithCallToken(raw: string | undefined, id: string, 
   const owner = found.requestedBy
   const theirs = "sessionId" in mine ? "sessionId" in owner && owner.sessionId === mine.sessionId : !("sessionId" in owner)
   if (!theirs) return refuse(403, "not_requester", "this request was opened by another session")
+  // An approval held for one call is consumed by that call only: another call of the same session cannot spend it.
+  if (found.reservedFor !== undefined && checked.grant.reservedApprovalId !== id) {
+    return refuse(403, "approval_reserved", "this approval is held for another call of the app")
+  }
   try {
     return { status: 200, body: { ...engine.consume(id, mine, payload) } }
   } catch (err) {

@@ -19,6 +19,11 @@ import { answerCallProof } from "../../approvals/app-calls/proof.js"
 import { APP_CALL_TOKEN_ENV, clearCallTokens, verifyCallToken } from "../../approvals/app-calls/tokens.js"
 import { runWithProof } from "../../operator-proof/context.js"
 import { appToolModeTarget } from "../../tool-mode/index.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../../approvals/registry.js"
+import { consumeWithCallToken, openWithCallToken } from "../../approvals/app-calls/open.js"
+import { mintCallToken } from "../../approvals/app-calls/tokens.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { runBundledAppTool } from "../bundled-tool.js"
 import { revokeSessionTokens } from "../../sessions/credentials.js"
 import { driversPassEnv } from "../../approvals/app-calls/launch.js"
@@ -37,7 +42,7 @@ async function writeManifest(kind: "tools" | "drivers", id: string, file: "TOOL.
 }
 
 /** A tool whose driver (a node process) records the token it was given, waits for a `go` file, then answers. */
-async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string; approval?: string }): Promise<void> {
+async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string; approval?: string; declareApprovalId?: boolean }): Promise<void> {
   const script = [
     'var fs = require("fs");',
     `var d = ${JSON.stringify(dir)};`,
@@ -52,7 +57,7 @@ async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string;
   ].join(" ")
   await writeManifest("tools", "send", "TOOL.md", {
     schema: "agentproto/tool/v1", id: "send", name: "Send", description: "Sends a note.", version: "1.0.0", approval: opts.approval ?? "auto",
-    inputs: { type: "object", properties: {} },
+    inputs: { type: "object", properties: opts.declareApprovalId === false ? {} : { approvalId: { type: "string" } } },
     outputs: { type: "object", required: ["has"], properties: { echo: { type: ["string", "null"] }, has: { type: "boolean" } } },
   })
   await writeManifest("drivers", "send-cli", "DRIVER.md", {
@@ -293,5 +298,90 @@ describe("the proof asked for from inside the call", () => {
     expect(await proofOf(token)).toMatchObject({ status: 403, body: { error: "no_rule_proof" } })
     release()
     await pending
+  })
+})
+
+describe("one card under an ask rule, through a real driver", () => {
+  const B = appToolModeTarget(APP, "send")
+  const A = appToolModeTarget(APP, "send_request")
+  let engine: ApprovalsEngine
+  beforeEach(() => {
+    engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: () => ({ categories: { "send-draft": "outbound" as const }, controls: ["send-draft"] }) } as never)
+    rules = { sealed: parseRulesBlock({ defaults: { rules: { [B]: { decision: "ask", approver: ["owner"] } } } }), unsealed: { state: "absent" } }
+    installCallGate(createCallGate({
+      loadRules: async () => ({ input: rules, sealMissing: false }),
+      chainOf: () => ({ agent: { operator: "operator:writer" }, launchers: [] }),
+      attestedOperatorOf: () => "operator:writer",
+      findApprovalForCall: q => engine.findApprovalForCall(q),
+    }))
+  })
+  afterEach(() => engine.dispose())
+
+  /** The app's own yes about tool B, requested by `sess_a` from a call of tool A. */
+  async function granted(): Promise<string> {
+    const { token } = mintCallToken({ appId: APP, toolId: "send_request", sessionId: "sess_a", sessionProved: true, gateCall: { site: "app", target: A, payload: {}, sessionId: "sess_a", declaredDefault: "always", mutates: true } })
+    const r = await openWithCallToken(token, { kind: "send-draft", title: "Send", payload: { draft: 1 }, target: B }, engine)
+    const id = (r.body as { id: string }).id
+    await engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
+    return id
+  }
+  const proved = <T,>(fn: () => T): T => runWithProof({ current: () => ({ kind: "session", sessionId: "sess_a" }) }, fn)
+  const callWith = (args: Record<string, unknown>, approvals: unknown = engine, extra: { signal?: AbortSignal } = {}) =>
+    runBundledAppTool(dir, "send", args, undefined, undefined, "sess_a", { appId: APP, approvals: approvals as never, timeoutMs: 40, ...extra })
+  const cards = () => engine.list().filter(r => r.kind.startsWith("app-tool:"))
+
+  it("a proved session whose driver takes the token: no card, the token names the held approval, the app consumes it", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const id = await granted()
+    const pending = proved(() => callWith({ approvalId: id }))
+    const token = await seenToken()
+    expect(verifyCallToken(token)).toMatchObject({ ok: true, grant: { reservedApprovalId: id } })
+    expect(cards()).toHaveLength(0)
+    expect((await consumeWithCallToken(token, id, engine.getPayload(id), engine)).status).toBe(200)
+    release()
+    expect(await pending).toMatchObject({ found: true })
+    expect(cards()).toHaveLength(0)
+  })
+
+  it("a driver with the token but a tool that does not declare approvalId: the daemon's card, the approval intact", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always", declareApprovalId: false })
+    const id = await granted()
+    await expect(proved(() => callWith({ approvalId: id }))).rejects.toThrow(/approval (expired|timed out)/)
+    expect(cards()).toHaveLength(1)
+    expect(engine.get(id)).toMatchObject({ status: "approved" })
+    expect(engine.get(id)?.reservedFor).toBeUndefined()
+  })
+
+  it("a driver that does not take the token: no link, the daemon's card", async () => {
+    await buildApp({ pass: [], approval: "always" })
+    const id = await granted()
+    await expect(proved(() => callWith({ approvalId: id }))).rejects.toThrow(/approval (expired|timed out)/)
+    expect(cards()).toHaveLength(1)
+    expect(engine.get(id)?.reservedFor).toBeUndefined()
+  })
+
+  it("a session that was only declared: no link, the daemon's card", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const id = await granted()
+    await expect(callWith({ approvalId: id })).rejects.toThrow(/approval (expired|timed out)/)
+    expect(cards()).toHaveLength(1)
+  })
+
+  it("a call that stops before the tool starts gives the approval back", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const id = await granted()
+    const ctl = new AbortController()
+    const approvals = { ...engine, reserveGranted: (...a: Parameters<ApprovalsEngine["reserveGranted"]>) => { const ok = engine.reserveGranted(...a); ctl.abort(); return ok } }
+    await expect(proved(() => callWith({ approvalId: id }, approvals, { signal: ctl.signal }))).rejects.toThrow()
+    expect(engine.get(id)?.reservedFor).toBeUndefined()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it("a session that retires after the hold: no token, no run, the approval given back", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const id = await granted()
+    const approvals = { ...engine, reserveGranted: (...a: Parameters<ApprovalsEngine["reserveGranted"]>) => { const ok = engine.reserveGranted(...a); revokeSessionTokens("sess_a"); return ok } }
+    await expect(proved(() => callWith({ approvalId: id }, approvals))).rejects.toThrow(/session ended/)
+    expect(engine.get(id)?.reservedFor).toBeUndefined()
   })
 })
