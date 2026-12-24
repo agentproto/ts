@@ -1,84 +1,68 @@
 /**
- * The pure translator: the rules as the daemon computes them for ONE agent and ONE harness (`resolvePolicy`, never the raw rules)
- * become the lines the harness applies by itself, plus what stays with the daemon. A line is written only when the harness
- * applying it alone gives exactly what the daemon would answer: a native `allow` never accepts more than the rule (the call would
- * never reach the daemon), a native `deny` never covers a call the rules let through (Claude Code's `deny` always wins, and a tool
- * family is covered as a whole). Anything the harness cannot apply that way is an `ask` of the named tool, or of every tool: it may
- * cover more, and the question goes to the daemon, which decides. What no line can reach says so (`onlyIfAsked`).
- * Whether the session must send its requests to the daemon (`retainByRules`) follows from what the daemon would ask or refuse and
- * the lines do not apply entirely by themselves.
+ * The pure translator: the rules written for ONE agent and ONE harness become the `ask` lines the harness applies by itself, plus what
+ * stays with the daemon. Only `ask` lines are written, never an `allow` or a `deny`.
+ *
+ * Principle: when in doubt, a written `ask` or `deny` is never dropped. An `ask` that is too wide costs one question to the daemon, which
+ * decides; a native `allow` or `deny` that is too wide would contradict the rules without the daemon seeing it. So every `ask` or `deny`
+ * rule of a layer that can apply to the agent or to a launcher gives its own line, or an `ask` of its tool, or an `ask` of every tool when
+ * it cannot be spelled; no engine answer is needed to decide that. A lone `allow` gives nothing. What no line can reach says so (`onlyIfAsked`).
+ * `retainByRules` follows: any line, or any rule no line can reach, means the session must send its requests to the daemon.
  */
 
-import { agentLayerKey, layerChain, resolvePolicy } from "../rules/index.js"
-import type { Layer, ParsedPattern, ParsedRules, PolicyCall, PolicyResolution, Rule, Verdict } from "../rules/types.js"
-import { ASK_EVERY_TOOL, coveredByAllow, coveredByDeny, renderClaudeLine } from "./claude-code.js"
-import type { NativeLine, NativeVerdict, Translation, TranslateInput, Untranslatable, UntranslatableReason } from "./types.js"
+import { agentLayerKey, layerChain } from "../rules/index.js"
+import type { Layer, ParsedPattern, ParsedRules, Rule } from "../rules/types.js"
+import { ASK_EVERY_TOOL, renderClaudeAsk } from "./claude-code.js"
+import type { NativeLine, Translation, TranslateInput, Untranslatable, UntranslatableReason } from "./types.js"
 
 const VERIFIED = new Set(["claude-code"])
-const SAMPLE = "zz_sample_7f3a"
 
 type Kind =
   | { k: "ignore" } | { k: "daemon" } | { k: "unknown" } | { k: "star" } | { k: "every" } | { k: "category" }
   | { k: "tool"; kind: "exact" | "prefix"; name: string }
 
-interface HarnessRule {
-  id: string
-  text: string
-  kind: "exact" | "prefix"
-  name: string
-  pat: ParsedPattern
-  decision: Verdict
-  own: boolean
-  sample: PolicyCall
-}
-
-/** Does the tool matcher `a` include every call of `b`'s tool? */
-const covers = (a: HarnessRule, b: HarnessRule): boolean => (a.kind === "prefix" ? b.name.startsWith(a.name) : b.kind === "exact" && b.name === a.name)
-
 export function translateRules(input: TranslateInput): Translation {
   const entries: NativeLine[] = []
   const untranslatable: Untranslatable[] = []
+  const noted = new Set<string>()
   let severe = false
-  const note = (ruleId: string, pattern: string, reason: UntranslatableReason, isSevere: boolean, extra: { onlyIfAsked?: boolean; coveredBy?: string } = {}): void => {
-    if (!untranslatable.some(u => u.ruleId === ruleId && u.reason === reason)) {
+  /** `key` is internal (it holds the layer kind, so a group and an agent of the same name stay apart); `ruleId` is the shown `<layer>:<pattern>`. */
+  const note = (key: string, ruleId: string, pattern: string, reason: UntranslatableReason, isSevere: boolean, extra: { onlyIfAsked?: boolean; coveredBy?: string } = {}): void => {
+    if (!noted.has(`${key}|${reason}`)) {
+      noted.add(`${key}|${reason}`)
       untranslatable.push({ ruleId, pattern, reason, onlyIfAsked: extra.onlyIfAsked === true, ...(extra.coveredBy !== undefined ? { coveredBy: extra.coveredBy } : {}) })
     }
     if (isSevere) severe = true
   }
   const finish = (): Translation => {
-    // One line per text; the strictest verdict wins (Claude Code reads `deny`, then `ask`, then `allow`).
-    const rank: Record<NativeVerdict, number> = { allow: 0, ask: 1, deny: 2 }
     const merged = new Map<string, NativeLine>()
-    for (const e of entries) {
-      const prior = merged.get(e.text)
-      if (prior === undefined || rank[e.verdict] > rank[prior.verdict]) merged.set(e.text, e)
-    }
+    for (const e of entries) if (!merged.has(e.text)) merged.set(e.text, e)
     return {
-      entries: [...merged.values()].sort((a, b) => a.tool.localeCompare(b.tool) || (a.spec ?? "").localeCompare(b.spec ?? "") || a.verdict.localeCompare(b.verdict) || a.ruleId.localeCompare(b.ruleId)),
+      entries: [...merged.values()].sort((a, b) => a.tool.localeCompare(b.tool) || (a.spec ?? "").localeCompare(b.spec ?? "") || a.ruleId.localeCompare(b.ruleId)),
       untranslatable: untranslatable.sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.reason.localeCompare(b.reason)),
-      retainByRules: severe || [...merged.values()].some(e => e.verdict === "ask"),
+      retainByRules: severe || merged.size > 0,
     }
   }
 
   const verified = VERIFIED.has(input.harness)
+  type Src = { key: string; id: string; pattern: string; from: "ask" | "deny" }
   /** Ask about every tool: the daemon then sees each call, and answers the way it does today for any call no rule names. */
-  const askEveryTool = (ruleId: string, pattern: string, reason: UntranslatableReason): void => {
-    if (!verified) return note(ruleId, pattern, "harness_form_unverified", true, { onlyIfAsked: true })
-    entries.push({ ...ASK_EVERY_TOOL, verdict: "ask", ruleId })
-    note(ruleId, pattern, reason, true, { coveredBy: ASK_EVERY_TOOL.text })
+  const askEveryTool = (s: Src, reason: UntranslatableReason): void => {
+    if (!verified) return note(s.key, s.id, s.pattern, "harness_form_unverified", true, { onlyIfAsked: true })
+    entries.push({ ...ASK_EVERY_TOOL, verdict: "ask", ruleId: s.id, from: s.from })
+    note(s.key, s.id, s.pattern, reason, true, { coveredBy: ASK_EVERY_TOOL.text })
   }
-  /** Ask about the named tool (wider than a rule on a field, a command or a case it cannot express). Without a spellable name nothing can ask for it. */
-  const askTool = (ruleId: string, pattern: string, reason: UntranslatableReason, kind: "exact" | "prefix", name: string): void => {
-    const line = verified ? renderClaudeLine(kind, name, undefined, false, "ask") : undefined
-    if (line === undefined) return note(ruleId, pattern, verified ? reason : "harness_form_unverified", true, { onlyIfAsked: true })
-    entries.push({ ...line, verdict: "ask", ruleId })
-    note(ruleId, pattern, reason, true, { coveredBy: line.text })
+  /** Ask about the named tool (wider than a rule on a field, a command or a case it cannot express); a name that cannot be spelled asks every tool. */
+  const askTool = (s: Src, reason: UntranslatableReason, kind: "exact" | "prefix", name: string): void => {
+    const line = verified ? renderClaudeAsk(kind, name) : undefined
+    if (line === undefined) return askEveryTool(s, reason)
+    entries.push({ ...line, verdict: "ask", ruleId: s.id, from: s.from })
+    note(s.key, s.id, s.pattern, reason, true, { coveredBy: line.text })
   }
 
   const { sealed, unsealed } = input.rules
   // Nothing can be read: the gate asks the owner about everything, and every tool must ask.
   if (sealed.state === "unreadable" || (sealed.state === "absent" && unsealed.state === "unreadable") || input.sealMissing === true) {
-    askEveryTool("rules", "*", "unsealed_or_unreadable")
+    askEveryTool({ key: "rules", id: "rules", pattern: "*", from: "ask" }, "unsealed_or_unreadable")
     return finish()
   }
   if (sealed.state === "absent" && unsealed.state === "absent") return finish()
@@ -86,11 +70,10 @@ export function translateRules(input: TranslateInput): Translation {
   const hPrefix = `harness:${input.harness}/`
   const ids = [input.agent, ...(input.launchers ?? [])]
   const identified = input.agent.operator !== undefined
-  const ownKey = agentLayerKey(input.agent.operator)
 
   const classify = (p: ParsedPattern): Kind => {
     if (!p.understood) return { k: "unknown" }
-    // A lone `*` is the fallback (an unsealed copy never reads it); a prefix that names every tool of the harness is a rule like any other.
+    // A lone `*` is the fallback (an unsealed copy never reads it); a prefix that reaches every tool of the harness is a rule like any other.
     if (p.toolKind === "any") return { k: "star" }
     if (p.toolKind === "category") return { k: "category" }
     const v = p.toolValue
@@ -99,147 +82,96 @@ export function translateRules(input: TranslateInput): Translation {
       return v.startsWith(hPrefix) ? { k: "tool", kind: "exact", name: v.slice(hPrefix.length) } : { k: "ignore" }
     }
     if (v.startsWith(hPrefix)) return v.length === hPrefix.length ? { k: "every" } : { k: "tool", kind: "prefix", name: v.slice(hPrefix.length) }
-    if (hPrefix.startsWith(v) && v.startsWith("harness")) return { k: "every" }
+    // A shorter prefix (`h*`, `harness:cl*`) covers this harness whole.
+    if (v.length > 0 && hPrefix.startsWith(v)) return { k: "every" }
     return v.startsWith("harness:") ? { k: "ignore" } : { k: "daemon" }
   }
 
   /** The layers the agent's answer can come from (its own chain and its launchers'), or every layer when it cannot be named. */
+  const chains = (rules: ParsedRules): Layer[][] => {
+    if (!identified) return [[...rules.layers.values()]]
+    return [...ids.map(i => agentLayerKey(i.operator)), undefined].map(key => layerChain(rules, key !== undefined && rules.layers.has(key) ? key : undefined))
+  }
   const layersOf = (rules: ParsedRules): Layer[] => {
-    if (!identified) return [...rules.layers.values()]
     const out = new Map<string, Layer>()
-    for (const key of [...ids.map(i => agentLayerKey(i.operator)), undefined]) {
-      for (const l of layerChain(rules, key !== undefined && rules.layers.has(key) ? key : undefined)) out.set(`${l.kind}:${l.name}`, l)
-    }
+    for (const chain of chains(rules)) for (const l of chain) out.set(`${l.kind}:${l.name}`, l)
     return [...out.values()]
   }
-  const writtenStars = (rules: ParsedRules): Array<{ id: string; verdict: Verdict }> => {
-    const out = new Map<string, Verdict>()
-    const chains = identified ? ids.map(i => agentLayerKey(i.operator)).concat([undefined]).map(k => layerChain(rules, k !== undefined && rules.layers.has(k) ? k : undefined)) : [[...rules.layers.values()]]
-    for (const chain of chains) {
-      const own = identified ? chain.find(l => l.star !== undefined) : undefined
-      for (const l of identified ? (own ? [own] : []) : chain) if (l.star !== undefined) out.set(`${l.name}:*`, l.star)
-    }
-    return [...out].map(([id, verdict]) => ({ id, verdict }))
+  /**
+   * Every `"*"` of a layer in a chain that can apply which is not an `allow`. Not only the nearest: the engine skips the `allow` star of an identity
+   * that is not proved (`stepsThreeToFive`) and then reads the next one, so a farther `ask` or `deny` star can decide. An `allow` star gives nothing.
+   */
+  const writtenStars = (rules: ParsedRules): Array<{ key: string; id: string; verdict: "ask" | "deny" }> => {
+    const out = new Map<string, { key: string; id: string; verdict: "ask" | "deny" }>()
+    for (const chain of chains(rules)) for (const l of chain) if (l.star !== undefined && l.star !== "allow") out.set(`${l.kind}:${l.name}`, { key: `${l.kind}:${l.name}:*`, id: `${l.name}:*`, verdict: l.star })
+    return [...out.values()]
   }
 
-  const resolve = (call: PolicyCall): PolicyResolution => resolvePolicy({ agent: input.agent, ...(input.launchers ? { launchers: input.launchers } : {}), rules: input.rules, call })
-  const verdictOf = (r: PolicyResolution): Verdict => (r.verdict === undefined || r.impliedDefault === true ? "allow" : r.verdict)
-
-  // A sample that no written pattern names, so that a rule is never judged on another rule's call.
-  let blob = ""
-  for (const state of [sealed, unsealed]) if (state.state === "ok") for (const l of state.rules.layers.values()) for (const r of l.rules) blob += `${r.pattern.text}\n`
-  let sample = SAMPLE
-  while (blob.includes(sample)) sample += "q"
-
-  const harnessRules: HarnessRule[] = []
   const walk = (rules: Rule[], layer: Layer, copy: "sealed" | "unsealed"): void => {
     for (const r of rules) {
-      const id = `${layer.name}:${r.pattern.text}`
+      // A written `allow` gives nothing: a lone `allow` is the daemon's to apply.
+      if (r.decision === "allow") continue
       const text = r.pattern.text
+      const s: Src = { key: `${layer.kind}:${layer.name}:${text}`, id: `${layer.name}:${text}`, pattern: text, from: r.decision }
       const kind = classify(r.pattern)
-      const strict = r.decision !== "allow"
-      if (copy === "unsealed") {
-        // An unsealed rule only ever makes a call stricter, and only when it names the call.
-        if (!strict) continue
-        if (kind.k === "tool") askTool(id, text, "unsealed_or_unreadable", kind.kind, kind.name)
-        else if (kind.k === "every") askEveryTool(id, text, "unsealed_or_unreadable")
-        else if (kind.k === "category") note(id, text, "unsealed_or_unreadable", true, { onlyIfAsked: true })
-        continue
-      }
-      if (!identified) {
-        if (kind.k === "tool") { if (strict) askTool(id, text, "agent_not_identified", kind.kind, kind.name); else note(id, text, "agent_not_identified", false) }
-        else if (kind.k === "star" || kind.k === "every") { if (strict) askEveryTool(id, text, "agent_not_identified"); else note(id, text, "agent_not_identified", false) }
-        else if (kind.k === "category") note(id, text, "agent_not_identified", strict, { onlyIfAsked: strict })
-        continue
-      }
+      // An unsealed rule only ever makes a call stricter; a rule of an agent that cannot be named is asked at its tool: the daemon sorts it out.
+      const coarse = copy === "unsealed" || !identified
+      const reason: UntranslatableReason = copy === "unsealed" ? "unsealed_or_unreadable" : "agent_not_identified"
       switch (kind.k) {
         case "ignore": break
-        case "unknown": note(id, text, "pattern_not_understood", false); break
-        case "daemon": note(id, text, "daemon_door", false); break
-        case "star": case "every": if (strict) askEveryTool(id, text, "star_fallback"); else note(id, text, "star_fallback", false); break
-        case "category": note(id, text, "category_pattern", strict, { onlyIfAsked: strict }); break
+        case "unknown": note(s.key, s.id, text, "pattern_not_understood", false); break
+        case "daemon": note(s.key, s.id, text, "daemon_door", false); break
+        case "star": case "every": askEveryTool(s, coarse ? reason : "star_fallback"); break
+        case "category": note(s.key, s.id, text, coarse ? reason : "category_pattern", true, { onlyIfAsked: true }); break
         case "tool": {
-          if (!verified) { note(id, text, "harness_form_unverified", strict, { onlyIfAsked: strict }); break }
+          if (!verified) { note(s.key, s.id, text, "harness_form_unverified", true, { onlyIfAsked: true }); break }
           const p = r.pattern
-          const target = hPrefix + (kind.kind === "prefix" ? `${kind.name}${sample}` : kind.name)
-          const call: PolicyCall = { target, ...(p.glob !== undefined ? { matchString: p.globStar === true ? `${p.glob}${sample}` : p.glob, shell: true as const } : {}) }
-          harnessRules.push({ id, text, kind: kind.kind, name: kind.name, pat: p, decision: r.decision, own: `${layer.kind}:${layer.name}` === ownKey, sample: call })
+          if (coarse) askTool(s, reason, kind.kind, kind.name)
+          else if (p.field !== undefined) askTool(s, "field_pattern", kind.kind, kind.name)
+          else {
+            const line = renderClaudeAsk(kind.kind, kind.name, p.glob, p.globStar === true)
+            if (line === undefined) askTool(s, "glob_not_expressible", kind.kind, kind.name)
+            else entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision })
+          }
         }
       }
     }
   }
   if (sealed.state === "ok") for (const l of layersOf(sealed.rules)) walk(l.rules, l, "sealed")
   if (unsealed.state === "ok") for (const l of layersOf(unsealed.rules)) walk(l.rules, l, "unsealed")
-  // A written `"*"` that asks or refuses is never an allow or a deny line: it is the daemon's fallback for every tool, so every tool asks.
-  if (sealed.state === "ok") for (const s of writtenStars(sealed.rules)) { if (s.verdict !== "allow") askEveryTool(s.id, "*", identified ? "star_fallback" : "agent_not_identified"); else note(s.id, "*", identified ? "star_fallback" : "agent_not_identified", false) }
-  if (!identified || !verified) return finish()
-
-  const seen = new Set<string>()
-  const rulesToDo = harnessRules.filter(r => !seen.has(r.id) && seen.add(r.id)).sort((a, b) => a.id.localeCompare(b.id))
-  const answer = new Map<string, PolicyResolution>(rulesToDo.map(r => [r.id, resolve(r.sample)]))
-  const hasField = (r: HarnessRule): boolean => r.pat.field !== undefined
-  const verdictAt = (r: HarnessRule): Verdict => verdictOf(answer.get(r.id)!)
-  const noException = (r: HarnessRule): boolean => answer.get(r.id)!.exception === "none"
-  /** A written `allow` that applies: not the path a call follows when nothing names it (a held prompt then waits for the owner, and a native `allow` would take that away). */
-  const writtenAllow = (res: PolicyResolution): boolean => res.verdict === "allow" && res.impliedDefault !== true
-  const generic = (tool: string): PolicyResolution => resolve({ target: hPrefix + tool })
-  const line = (r: HarnessRule, verdict: NativeVerdict): boolean => {
-    const rendered = renderClaudeLine(r.kind, r.name, r.pat.glob, r.pat.globStar === true, verdict)
-    if (rendered === undefined) return false
-    entries.push({ ...rendered, verdict, ruleId: r.id })
-    return true
-  }
-
-  for (const r of rulesToDo) {
-    const strict = r.decision !== "allow"
-    if (hasField(r)) { if (strict) askTool(r.id, r.text, "field_pattern", r.kind, r.name); else note(r.id, r.text, "field_pattern", false); continue }
-    const v = verdictAt(r)
-    if (r.decision === "allow") {
-      if (r.pat.glob !== undefined) { note(r.id, r.text, "glob_not_expressible", false); continue }
-      if (!writtenAllow(answer.get(r.id)!)) { note(r.id, r.text, r.own && input.agent.unproved === true ? "unproved_allow" : "broader_rule_wins", false); continue }
-      // Every rule about a call this line would cover must say yes too, or the native `allow` would let it through unasked.
-      if (rulesToDo.some(o => o !== r && covers(r, o) && (hasField(o) ? o.decision !== "allow" : !writtenAllow(answer.get(o.id)!)))) { note(r.id, r.text, "broader_rule_wins", false); continue }
-      // A name that stands for a family of tools (Read: Grep and Glob; Edit: Write and NotebookEdit) pre-approves them all.
-      if (r.kind === "exact" && coveredByAllow(r.name).some(t => !writtenAllow(generic(t)))) { note(r.id, r.text, "tool_family", false); continue }
-      if (!line(r, "allow")) note(r.id, r.text, r.kind === "prefix" ? "glob_not_expressible" : "glob_not_expressible", false)
-      continue
-    }
-    // An `ask` or a `deny` that another rule overrides is not this rule's to apply.
-    if (v !== r.decision) { note(r.id, r.text, "overridden", false); continue }
-    if (r.decision === "deny" && r.pat.glob === undefined && noException(r)
-      && !rulesToDo.some(o => o !== r && covers(r, o) && (hasField(o) ? o.decision !== "deny" : verdictAt(o) !== "deny" || !noException(o)))
-      && (r.kind !== "exact" || coveredByDeny(r.name).every(t => { const g = generic(t); return g.verdict === "deny" && g.exception === "none" }))) {
-      if (line(r, "deny")) continue
-    }
-    // `ask`, a `deny` that admits an exception, a `deny` on a command pattern, one a softer rule sits under, or one that would stop a tool of the family the rules let through:
-    // an `ask` that goes to the daemon. A command pattern the harness cannot spell is asked at the tool.
-    if (!line(r, "ask")) askTool(r.id, r.text, "glob_not_expressible", r.kind, r.name)
+  // A written `"*"` that asks or refuses is the daemon's fallback for every tool, so every tool asks. (An unsealed copy never reads its `"*"`.)
+  if (sealed.state === "ok") {
+    for (const st of writtenStars(sealed.rules)) askEveryTool({ key: st.key, id: st.id, pattern: "*", from: st.verdict }, identified ? "star_fallback" : "agent_not_identified")
   }
   return finish()
 }
 
-/** A session that cannot send its requests to the daemon applies no `ask`: they are listed instead. */
+/**
+ * A session that cannot send its requests to the daemon applies no `ask`: they are listed instead, each as a rule that only applies if the
+ * harness asks. A `deny` written in them is NOT applied then (no line refuses it): the list says so, and the session fiche must show it.
+ */
 export function withoutAsk(t: Translation): Translation {
-  const asks = t.entries.filter(e => e.verdict === "ask")
+  const gone = new Set(t.entries.map(e => e.text))
+  const standIn = t.untranslatable.map((u): Untranslatable => {
+    if (u.coveredBy === undefined || !gone.has(u.coveredBy)) return u
+    const { coveredBy: _line, ...rest } = u
+    return { ...rest, onlyIfAsked: true }
+  })
   return {
-    entries: t.entries.filter(e => e.verdict !== "ask"),
-    untranslatable: [...t.untranslatable, ...asks.map(e => ({ ruleId: e.ruleId, pattern: e.text, reason: "ask_not_applied" as const, onlyIfAsked: true }))],
+    entries: [],
+    untranslatable: [...standIn, ...t.entries.map((e): Untranslatable => ({ ruleId: e.ruleId, pattern: e.text, reason: e.from === "deny" ? "deny_not_applied" : "ask_not_applied", onlyIfAsked: true }))],
     retainByRules: t.retainByRules,
   }
 }
 
 export interface NativeSettings { deny?: readonly string[]; ask?: readonly string[]; allow?: readonly string[] }
 
-/** The settings with the lines added. Only adds: a line already there is never removed, and an `allow` never overrides an existing `deny` or `ask` of the same tool. */
-export function mergeEntries(existing: NativeSettings, t: Translation): { deny: string[]; ask: string[]; allow: string[]; dropped: Untranslatable[] } {
-  const out = { deny: [...(existing.deny ?? [])], ask: [...(existing.ask ?? [])], allow: [...(existing.allow ?? [])], dropped: [] as Untranslatable[] }
-  const stricter = [...out.deny, ...out.ask]
-  const nameOf = (text: string): string => text.split("(")[0]!
-  const covered = (tool: string): boolean => stricter.some(s => { const n = nameOf(s); return n === tool || (n.endsWith("*") && tool.startsWith(n.slice(0, -1))) })
-  for (const e of t.entries) {
-    const list = out[e.verdict]
-    if (e.verdict === "allow" && covered(e.tool)) { out.dropped.push({ ruleId: e.ruleId, pattern: e.text, reason: "existing_native_rule_wins", onlyIfAsked: false }); continue }
-    if (!list.includes(e.text)) list.push(e.text)
-  }
+/**
+ * The settings with our `ask` lines added. Only adds, never removes: an operator's `deny` always wins over our `ask` (nothing to report), and our
+ * `ask` beats an operator's `allow` (the daemon is then asked).
+ */
+export function mergeEntries(existing: NativeSettings, t: Translation): { deny: string[]; ask: string[]; allow: string[] } {
+  const out = { deny: [...(existing.deny ?? [])], ask: [...(existing.ask ?? [])], allow: [...(existing.allow ?? [])] }
+  for (const e of t.entries) if (!out.ask.includes(e.text)) out.ask.push(e.text)
   return out
 }
