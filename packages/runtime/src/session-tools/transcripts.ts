@@ -560,8 +560,7 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       .min(1)
       .optional()
       .describe(
-        "Keep only the commands with this exact scope (the harness' own " +
-          "scope label, \"user\", \"project\", …).",
+        "Only commands with this exact scope (\"user\", \"project\", …).",
       ),
   })
   registerPaginatedListTool<z.infer<typeof sessionCommandsSchema>, SessionCommandItem>({
