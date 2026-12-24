@@ -77,6 +77,12 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
   const inputOf = (i: WorkflowRequestInput): HumanApprovalRequest => {
     const target = workflowTarget(i.workflowId, i.stepId)
     const declared = i.approvers.length > 0 ? i.approvers.join(", ") : "none declared"
+    // A written `ask` rule names responders the engine and the tool door enforce; the step's own `approvers` stay declared only.
+    const responders = i.open?.facts.responders
+    const enforced = responders !== undefined && responders.length > 0
+      ? responders.map(r => ("who" in r ? r.who : `all of ${r.all.join(" + ")}`)).join(" → ")
+      : undefined
+    const rule = i.open?.facts.policyRuleId
     return {
       kind: WORKFLOW_REQUEST_KIND, target, title: `Approve step ${i.stepId} of ${i.workflowId}`,
       facts: { attested: true, source: { type: "workflow", id: i.workflowId, verified: true }, control: "workflow", ...i.open?.facts },
@@ -86,9 +92,9 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
           name: `Step ${i.stepId}`,
           description: "The run waits for this answer. If the daemon restarts first, this request is closed and the run will not resume.",
         },
-        args: { prompt: i.prompt, "declared approvers (not enforced)": declared, ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
+        args: { prompt: i.prompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared, ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
       },
-      preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], note: "Declared approvers are not enforced; the run will not resume after a daemon restart." },
+      preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], ...(enforced !== undefined ? { responders: enforced } : {}), note: `${enforced !== undefined ? "The responders of the rule are enforced; the declared approvers are not" : "Declared approvers are not enforced"}; the run will not resume after a daemon restart.` },
       payload: payloadOf(i),
     }
   }

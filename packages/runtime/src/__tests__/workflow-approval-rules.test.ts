@@ -154,7 +154,7 @@ async function until(check: () => boolean, what: string): Promise<void> {
   if (!check()) throw new Error(`never: ${what}`)
 }
 
-function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean } = {}) {
+function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean; checkThrows?: boolean } = {}) {
   tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-rules-"))
   const path = join(tmpDir, "WORKFLOW.md")
   writeFileSync(path, "---\nname: Rules\nid: rules-wf\ndescription: One approval.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: signoff\n    kind: approval\n    prompt: Approve?\n    approvers:\n      - role: maintainer\n    timeout_ms: 600000\n---\n", "utf8")
@@ -175,7 +175,9 @@ function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean } = {
     attestedOperatorOf: id => ROWS[id]?.operator,
     findApprovalForCall: q => engine.findApprovalForCall(q),
   })
-  const requests = opts.noEngine ? createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") }, undefined, () => gate) : createWorkflowRequests({ engine, gate: () => gate })
+  // `checkThrows`: the gate itself fails (not a rules file that cannot be read): the step is ruled `unreadable` by the hook's catch.
+  const readGate = opts.checkThrows ? { ...gate, check: async () => { throw new Error("the gate failed") } } as unknown as typeof gate : gate
+  const requests = opts.noEngine ? createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") }, undefined, () => readGate) : createWorkflowRequests({ engine, gate: () => readGate })
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data"), agents: [], workflows: [{ id: "rules-wf", path }], unvalidatedAgentTools: [] })
   const runner = createWorkflowRunner({
@@ -348,12 +350,67 @@ describe("rules that cannot be read", () => {
   })
 })
 
+describe("the gate itself fails", () => {
+  it("the step is ruled unreadable: never approved, the request is for a human only, no delegate through either door", async () => {
+    const b = boot(sealed({ defaults: { "*": "allow" } }), { checkThrows: true })
+    const started = await startedBy(b)
+    await until(() => b.cardOf() !== undefined, "the request")
+    expect(b.runner.status(started.runId)?.status).toBe("awaiting-approval")
+    const card = b.cardOf()!
+    // request door: no delegate, whichever session it is
+    for (const [operator, sessionId] of [["operator:editor", "sess_ed"], ["operator:other", "sess_other"], ["operator:writer", "sess_req2"]] as const)
+      await expect(b.engine.decideByDelegate(card.id, { operator, sessionId }, "approve")).rejects.toThrow()
+    // tool door: the launcher, a named-looking delegate and another delegate are all refused
+    const approvalId = b.runner.status(started.runId)!.awaitingApproval!.approvalId
+    for (const as of ["sess_req", "sess_ed", "sess_other"]) expect(await b.resolveAs(as, { runId: started.runId, approvalId, approved: true }), as).toHaveProperty("error")
+    expect(b.runner.status(started.runId)?.status).toBe("awaiting-approval")
+    expect(await b.resolveAs(undefined, { runId: started.runId, approvalId, approved: true })).toMatchObject({ ok: true })
+  })
+})
+
+describe("what the card says about who answers", () => {
+  it("with an ask rule the card names the enforced responders and still labels the declared approvers as not enforced", async () => {
+    const b = boot(sealed({ defaults: { rules: { [TARGET]: { decision: "ask", approver: ["operator://editor"] } } } }))
+    await startedBy(b)
+    await until(() => b.cardOf() !== undefined, "the request")
+    const text = JSON.stringify(b.cardOf())
+    expect(text).toMatch(/responders enforced/)
+    expect(text).toMatch(/operator:\/\/editor/)
+    expect(text).toMatch(/declared approvers \(not enforced\)/)
+    expect(text).toMatch(/the declared approvers are not/)
+  })
+
+  it("without a rule the card only says the declared approvers are not enforced", async () => {
+    const b = boot(sealed({ defaults: { "*": "allow" } }))
+    await startedBy(b)
+    await until(() => b.cardOf() !== undefined, "the request")
+    const text = JSON.stringify(b.cardOf())
+    expect(text).not.toMatch(/responders enforced/)
+    expect(text).toMatch(/declared approvers \(not enforced\)/)
+    expect(text).toMatch(/Declared approvers are not enforced/)
+  })
+})
+
 describe("a run with no launching session (a schedule, the CLI)", () => {
   it("is read as an agent the daemon cannot name: a rule that names the step still approves it", async () => {
     const b = boot(sealed({ defaults: { rules: { [TARGET]: "allow" } } }))
     const started = await b.runner.startFromFile({ path: b.path, appRunId: "apprun_1" })
     await until(() => b.runner.status(started.runId)?.status === "done", "run done")
     expect(b.cardOf()).toBeUndefined()
+  })
+})
+
+describe("a run with no launching session and an ask rule", () => {
+  it("opens the request for the owner alone: the responders the rule names are not applied", async () => {
+    const b = boot(sealed({ defaults: { rules: { [TARGET]: { decision: "ask", approver: ["operator://editor"] } } } }))
+    const started = await b.runner.startFromFile({ path: b.path, appRunId: "apprun_1" })
+    await until(() => b.cardOf() !== undefined, "the request")
+    const card = b.cardOf()!
+    await expect(b.engine.decideByDelegate(card.id, { operator: "operator:editor", sessionId: "sess_ed" }, "approve")).rejects.toThrow()
+    const approvalId = b.runner.status(started.runId)!.awaitingApproval!.approvalId
+    expect(await b.resolveAs("sess_ed", { runId: started.runId, approvalId, approved: true })).toHaveProperty("error")
+    expect(b.runner.status(started.runId)?.status).toBe("awaiting-approval")
+    expect(await b.resolveAs(undefined, { runId: started.runId, approvalId, approved: true })).toMatchObject({ ok: true })
   })
 })
 
