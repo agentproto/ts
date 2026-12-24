@@ -4,7 +4,7 @@
  * definition builds now (`RoutineRegistrar.actingApp`), has that identity: a job edited through `cron_update` or `PATCH /cron/:id`, or
  * renamed, has none. A fire a request asks for (`cron_run`) is the request's, and an app that is not isolated is left as it always was.
  */
-import { anyIsolated, inRequest, isIsolatedApp, jobApps } from "../apps/isolated/reach.js"
+import { anyIsolated, everyIsolated, inRequest, isIsolatedApp, jobApps, jobOwnerUnknown } from "../apps/isolated/reach.js"
 import type { CronJob } from "../automation/cron-scheduler.js"
 import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
@@ -37,12 +37,7 @@ export interface OutputDeps {
 export function outputOwner(jobId: string, job: CronJob | undefined, deps: OutputDeps): { apps: string[] } | "unknown" | undefined {
   const apps = deps.appsOfJob(jobId).filter(isIsolatedApp)
   if (apps.length > 0) return { apps }
-  if (!anyIsolated()) return undefined
-  if (job === undefined) return deps.settled() ? undefined : "unknown"
-  if (job.createdBy?.kind !== "system") return undefined
-  // A job the registrar made keeps `createdBy`, but not the link to its app once it is renamed: it no longer reads `routine:`, so its owner is not known.
-  if (!job.label?.startsWith("routine:")) return "unknown"
-  return deps.settled() ? undefined : "unknown"
+  return anyIsolated() && jobOwnerUnknown(job, deps.settled()) ? "unknown" : undefined
 }
 
 const KEPT = "output kept with the app"
@@ -61,6 +56,6 @@ export function routineJobGuards(registrar: () => RoutineRegistrar | undefined, 
     runForJob: <T>(job: CronJob, fn: () => Promise<T>): Promise<T> => runRoutineJob(job, fn, { actingApp: j => registrar()?.actingApp(j) }),
     announceOn: (bus: SessionEventBus): SessionEventBus => ({ ...bus, emit: ev => bus.emit(announcedEvent(ev, ownerOf)) }),
     /** For a caller of the scheduler's readers: true when the job's returned text is not for this caller. */
-    hidden: (jobId: string): boolean => { const o = ownerOf(jobId); return o === "unknown" || (o !== undefined && o.apps.some(a => isolatedAppRefusal(a) !== undefined)) },
+    hidden: (jobId: string): boolean => { const o = ownerOf(jobId); const apps = o === "unknown" ? everyIsolated() : o?.apps; return apps !== undefined && apps.some(a => isolatedAppRefusal(a) !== undefined) },
   }
 }

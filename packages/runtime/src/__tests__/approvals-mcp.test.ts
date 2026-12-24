@@ -23,6 +23,8 @@ import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "..
 import { isolationInputOf } from "../http/edge.js"
 import { readIsolationSetting } from "../apps/isolated/settings.js"
 import { installIsolation, runWithReach } from "../apps/isolated/reach.js"
+import { runWithProof } from "../operator-proof/context.js"
+import type { CallerProof } from "../operator-proof/caller.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
 
 let home: string
@@ -401,10 +403,14 @@ describe("Approvals MCP: a decide ticket used for a request of an app served on 
       client = await connectClient()
       const rec = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, appId: APP } as never, { kind: "agent", sessionId: "s1" } as never)
       const { ticket } = engine.mintCardTicket(rec.id)
-      const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as never
+      const page = { headers: { origin: "http://other.example" }, socket: { localPort: 4711 } } as never
       const refused = parse(await runWithReach(page, () => client.callTool({ name: "approval_card_decide", arguments: { approvalId: rec.id, decision: "approve", ticket } })))
       expect(JSON.stringify(refused)).toContain("app_isolated")
       expect(engine.get(rec.id)?.status).toBe("pending")
+      // The refusal comes from the reach and does not spend the ticket: the same ticket, used by a proven operator with no Origin, decides.
+      const operator = { headers: {}, socket: { localPort: 4711 } } as never
+      const decided = parse(await runWithReach(operator, () => runWithProof({ current: () => ({ kind: "operator" }) as CallerProof }, () => client.callTool({ name: "approval_card_decide", arguments: { approvalId: rec.id, decision: "approve", ticket } }))))
+      expect(decided.status).toBe("approved")
     } finally { restore() }
   })
 })
