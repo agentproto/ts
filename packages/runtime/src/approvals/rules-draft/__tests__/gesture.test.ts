@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { hashRulesBlock } from "../../rules/seal.js"
-import { applyGesture, parseGesture, type Gesture } from "../gesture.js"
+import { GESTURE_LIMITS, applyGesture, parseGesture, sameRules, type Gesture } from "../gesture.js"
 
 const gesture = (raw: unknown): Gesture => {
   const parsed = parseGesture(raw)
@@ -95,5 +95,46 @@ describe("the block a gesture makes", () => {
     const big: Record<string, unknown> = {}
     for (let i = 0; i < 3000; i++) big[`app:t${i}/${"x".repeat(100)}`] = "ask"
     expect(applyGesture({ defaults: { rules: big } }, gesture(agentSet))).toMatchObject({ ok: false, code: "block_too_large" })
+  })
+  it("counts the size of the block in bytes, not in characters", () => {
+    // Characters stay under the limit; the bytes of the same text do not.
+    const groups: Record<string, unknown> = {}
+    for (let i = 0; i < 1500; i++) groups[`g${i}${"\u00e9".repeat(100)}`] = {}
+    const base = { groups }
+    const text = JSON.stringify(base)
+    expect(text.length).toBeLessThan(GESTURE_LIMITS.block)
+    expect(Buffer.byteLength(text, "utf8")).toBeGreaterThan(GESTURE_LIMITS.block)
+    expect(applyGesture(base, gesture(agentSet))).toMatchObject({ ok: false, code: "block_too_large" })
+    expect(applyGesture({ groups: { g: {} } }, gesture(agentSet))).toMatchObject({ ok: true })
+  })
+})
+
+describe("when two blocks say the same", () => {
+  const object = (rule: unknown) => ({ agents: { drafter: { rules: { "app:crm/send_mail": rule, "app:crm/read": { decision: "allow" } } } } })
+  it("reads a rule that is a verdict and nothing else as the bare verdict, in both directions", () => {
+    expect(sameRules(object({ decision: "deny" }), object("deny"))).toBe(true)
+    expect(sameRules(object("deny"), object({ decision: "deny" }))).toBe(true)
+    expect(sameRules(object({ decision: "deny" }), object({ decision: "deny" }))).toBe(true)
+  })
+  it("keeps a rule that has one field more as a different rule", () => {
+    for (const extra of [{ approver: ["owner"] }, { exception: "none" }, { timeoutMs: 1000 }]) {
+      expect(sameRules(object({ decision: "ask", ...extra }), object("ask")), JSON.stringify(extra)).toBe(false)
+      expect(sameRules(object("ask"), object({ decision: "ask", ...extra })), JSON.stringify(extra)).toBe(false)
+    }
+    expect(sameRules(object("deny"), object("ask"))).toBe(false)
+  })
+  it("compares groups and defaults too, and never rewrites what it compares", () => {
+    const a = { defaults: { rules: { x: { decision: "deny" } } }, groups: { g: { rules: { y: { decision: "ask" } } } } }
+    const b = { defaults: { rules: { x: "deny" } }, groups: { g: { rules: { y: "ask" } } } }
+    const copy = JSON.stringify(a)
+    expect(sameRules(a, b)).toBe(true)
+    expect(JSON.stringify(a)).toBe(copy)
+    expect(sameRules(a, { ...b, defaults: { rules: { x: "ask" } } })).toBe(false)
+  })
+  it("leaves the other rules of the block as they were when a gesture is applied", () => {
+    const base = { agents: { drafter: { rules: { "app:crm/send_mail": { decision: "deny" }, "app:crm/read": { decision: "allow" } } } } }
+    const r = applyGesture(base, gesture(agentSet))
+    if (!r.ok) throw new Error(r.message)
+    expect(r.block).toEqual({ agents: { drafter: { rules: { "app:crm/send_mail": "deny", "app:crm/read": { decision: "allow" } } } } })
   })
 })

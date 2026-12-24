@@ -21,7 +21,7 @@ import { hashRulesBlock, type SealRead } from "../rules/seal.js"
 import { loadRulesInput } from "../rules/source.js"
 import { operatorOfAgentName, previewForAgent, type PreviewDecision } from "../rules/view.js"
 import { parsePattern } from "../rules/pattern.js"
-import { agentOfLayer, applyGesture, parseGesture, type Gesture } from "./gesture.js"
+import { agentOfLayer, applyGesture, parseGesture, sameRules, type Gesture } from "./gesture.js"
 
 /** What the before/after does not judge: the page sends no input and no command, so a rule that reads one is not evaluated. */
 export const NOT_JUDGED = [
@@ -62,7 +62,7 @@ export interface Draft {
   /** The block that would be sealed, and its hash. */
   block: unknown
   hash: string
-  /** The seal it starts from (`none` when nothing is sealed) and the block of the configuration it would replace (`none` when there is none). */
+  /** The hash of the sealed block it starts from (never `none`: a draft is made on sealed rules only), and the hash of the block of the configuration it would replace (`none` when the configuration holds none). */
   baseHash: string
   copyHash: string
   /** What identifies this exact change: the block, and the two copies it replaces. */
@@ -160,7 +160,7 @@ export async function buildDraft(deps: DraftDeps, rawGesture: unknown, meta: { i
   const block = built.block
   const hash = hashRulesBlock(block)
   const baseHash = snapshot.seal.seal.hash
-  if (hash === baseHash) return refusal("no_change", "the sealed rules already say this: there is nothing to confirm")
+  if (sameRules(snapshot.seal.seal.block, block)) return refusal("no_change", "the sealed rules already say this: there is nothing to confirm")
 
   const diff = diffRules(snapshot.seal.seal.block, block)
   const copyDiff = copy.state === "block" && copyHash !== baseHash ? diffRules(copy.block, block) : undefined

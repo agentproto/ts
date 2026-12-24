@@ -99,6 +99,7 @@ describe("what the real gate says before and after", () => {
     expect(d.diff.loosens).toHaveLength(1)
   })
   it("always says the input and the command are not judged", async () => {
+    await seal()
     expect((await draftOf(deny)).notJudged.join(" ")).toContain("not judged")
   })
 })
@@ -127,6 +128,14 @@ describe("doubt closes", () => {
   it("refuses when the seal cannot be read", async () => {
     writeFileSync(join(deps.stateDir, RULES_SEAL_FILE), "{ not json")
     expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "seal_corrupt" })
+  })
+  it("refuses when the seal is gone while the journal keeps the trace of a change", async () => {
+    mkdirSync(join(deps.stateDir, "audit"))
+    writeFileSync(join(deps.stateDir, "audit", "audit-log.jsonl"), `${JSON.stringify({ action: "approval.rule_changed", entityId: "approvals.rules" })}\n`)
+    expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "seal_missing" })
+    // Nothing else was said first: not "nothing is sealed", not "unsealed rules".
+    writeConfig({ approvals: { rules: { defaults: { "*": "allow" } } } })
+    expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "seal_missing" })
   })
   it("refuses while a rules write is left half done", async () => {
     writeFileSync(join(deps.stateDir, RULES_APPLY_MARKER), "{}")
@@ -175,6 +184,15 @@ describe("a change that changes nothing", () => {
   it("is refused rather than made into something to confirm", async () => {
     await seal({ agents: { drafter: { rules: { [SEND]: "deny" } } } })
     expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "no_change" })
+  })
+  it("is refused too when the sealed rule is the object form of the same verdict, and the draft leaves that form to the other rules", async () => {
+    await seal({ agents: { drafter: { rules: { [SEND]: { decision: "deny" } } } } })
+    expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "no_change" })
+  })
+  it("is a real change when the sealed rule has one field more than the verdict", async () => {
+    await seal({ agents: { drafter: { rules: { [SEND]: { decision: "deny", exception: "none" } } } } })
+    const d = await buildDraft(deps, deny, META)
+    expect(d).toMatchObject({ ok: true })
   })
   it("is not refused when the same verdict comes with other words (responders)", async () => {
     await seal({ agents: { drafter: { rules: { [SEND]: "ask" } } } })

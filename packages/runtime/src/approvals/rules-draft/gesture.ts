@@ -7,9 +7,11 @@
  */
 
 import { parseRulesBlock } from "../rules/parse.js"
+import { hashRulesBlock } from "../rules/seal.js"
 import { operatorOfAgentName } from "../rules/view.js"
 import type { Verdict } from "../rules/types.js"
 
+/** `block` is counted in bytes of the JSON text (UTF-8), `pattern`, `name` and `responder` in characters. */
 export const GESTURE_LIMITS = { pattern: 200, name: 120, responders: 8, responder: 200, block: 262_144 } as const
 
 export type GestureLayer = { kind: "defaults" } | { kind: "group" | "agent"; name: string }
@@ -175,6 +177,31 @@ export function applyGesture(base: unknown, gesture: Gesture): { ok: true; block
   }
   const read = parseRulesBlock(block)
   if (read.state === "unreadable") return refuse("invalid_rule", read.reason)
-  if (JSON.stringify(block).length > GESTURE_LIMITS.block) return refuse("block_too_large", "the rules would be too large")
+  if (Buffer.byteLength(JSON.stringify(block), "utf8") > GESTURE_LIMITS.block) return refuse("block_too_large", "the rules would be too large")
   return { ok: true, block }
 }
+
+/**
+ * A rule written as an object with a verdict and nothing else says what the bare verdict says. Only for comparing: the rules of a block are never rewritten.
+ * A rule with any other field (responders, exception, timeout) is not reduced, and stays a different rule.
+ */
+const bare = (rule: unknown): unknown =>
+  isRecord(rule) && Object.keys(rule).length === 1 && typeof rule.decision === "string" ? rule.decision : rule
+
+const compared = (block: unknown): unknown => {
+  if (!isRecord(block)) return block
+  const layer = (l: unknown): unknown => {
+    if (!isRecord(l) || !isRecord(l.rules)) return l
+    return { ...l, rules: Object.fromEntries(Object.entries(l.rules).map(([k, v]) => [k, bare(v)])) }
+  }
+  const out: Record<string, unknown> = { ...block }
+  if (block.defaults !== undefined) out.defaults = layer(block.defaults)
+  for (const section of ["groups", "agents"] as const) {
+    const layers = block[section]
+    if (isRecord(layers)) out[section] = Object.fromEntries(Object.entries(layers).map(([k, v]) => [k, layer(v)]))
+  }
+  return out
+}
+
+/** Do two blocks say the same, once a rule written `{ "decision": v }` is read as `v`? (The comparison behind `no_change`; neither block is changed.) */
+export const sameRules = (a: unknown, b: unknown): boolean => hashRulesBlock(compared(a)) === hashRulesBlock(compared(b))
