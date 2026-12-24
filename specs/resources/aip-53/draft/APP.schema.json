@@ -182,6 +182,19 @@
           "type": "boolean",
           "description": "Keep the app out of the panel launcher without uninstalling it. Absent or false = listed."
         },
+        "crossApp": {
+          "type": "array",
+          "description": "Tools of other installed apps this screen may call through the bridge's callAppTool. The target must expose each tool in exposes.tools; a write tool must also be in the target's ui.tools; an approve tool is refused across apps in this version. Gives the app's agent nothing.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["app", "tools"],
+            "properties": {
+              "app": { "type": "string", "minLength": 1 },
+              "tools": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        },
         "csp": {
           "type": "object",
           "additionalProperties": false,

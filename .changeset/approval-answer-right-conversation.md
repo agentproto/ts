@@ -1,0 +1,9 @@
+---
+"@agentproto/runtime": minor
+---
+
+The answer to an approval request now reaches the conversation that asked, and only that one.
+
+The wake no longer falls back to the newest live session carrying the same agent label: the target is the session that asked, or its continuation the daemon proved. A conversation a daemon restart left stopped is restarted and told of a decision (approved or refused) only when its own conversation comes back: the same row running again, or a real resume; a blank fallback is refused and nothing is sent. Only a stop with no reason, `daemon-restart`, `crashed` or `idle-reaped` is revived; a deliberate end, an archive, a spent budget, a full context window or a gone sandbox is never restarted. An expired or cancelled request never restarts a stopped conversation (a log line instead). A silent Desktop conversation whose inbox is still open stays reachable. A notice that cannot be sent, or that the recipient refuses, is logged instead of dropped.
+
+Every request opened by a proven session now wakes it, from one place in the engine: `approval_request` (an `exception` request included, which refuses `wake`), the Bureau bridge, and the in-process waiting sites, which add the wake only if their wait stops while the request stays open. `approval_request` wakes the calling session by default (`wake: false` opts out) and reports `wakeSet: false` with a reason for a caller with no proven session. `POST /approvals` no longer takes the wake target from the body and says so in the response (`wakeIgnored`). The notice is in English and names who decided (the owner when proven, a delegate by its agent reference, otherwise a person and the channel; never an account id), the outcome and the scope, and quotes the title and the reason as bounded data, not as instructions.

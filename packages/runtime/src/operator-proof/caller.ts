@@ -20,6 +20,15 @@
 
 export type CallerProof =
   | { kind: "operator" }
+  /**
+   * The call came through a paired device's channel (`origin`: `paired:<code>`).
+   * It proves the call went through that device, never that the operator wanted
+   * it, nor that the owner is present: any script served on the page origin of a
+   * paired phone is `paired` too. It never proves an operator identity at launch,
+   * never seals rules, and never changes `defaults.identity.anonymousOperator`.
+   * Code that tests for `operator` must not accept it unless it chose to.
+   */
+  | { kind: "paired"; origin: string }
   | { kind: "session"; sessionId: string }
   | { kind: "scope" }
   | { kind: "claim"; claimedSessionId: string }
@@ -34,7 +43,7 @@ export interface CallerEvidence {
   /** Does the request come straight from this machine (no proxy header)? */
   loopbackDirect: boolean
   /** Is the proof valid for THIS request (host, port, method, target, body, time)? */
-  verifyOperatorProof: (proof: string) => boolean
+  verifyOperatorProof: (proof: string) => boolean | { paired: string }
   sessionToken?: string
   /** The session id the call claims (query, path or header), when present. */
   claimedSessionId?: string
@@ -53,7 +62,9 @@ export function callerProof(e: CallerEvidence): CallerProof {
   }
   if (e.operatorProof !== undefined) {
     if (!e.loopbackDirect) return { kind: "invalid", of: "operator-proof" }
-    return e.verifyOperatorProof(e.operatorProof) ? { kind: "operator" } : { kind: "invalid", of: "operator-proof" }
+    const verdict = e.verifyOperatorProof(e.operatorProof)
+    if (verdict === false) return { kind: "invalid", of: "operator-proof" }
+    return verdict === true ? { kind: "operator" } : { kind: "paired", origin: verdict.paired }
   }
   if (e.claimedSessionId !== undefined) return { kind: "claim", claimedSessionId: e.claimedSessionId }
   return { kind: "anonymous" }
@@ -70,7 +81,7 @@ export function actsAsOperatorToday(p: CallerProof): boolean {
 
 /**
  * Would a host that stopped serving unproven callers as the operator refuse
- * this call? Everything except a proven operator, a proven session and a verified scope.
+ * this call? Everything except a proven operator, a paired device, a proven session and a verified scope.
  *
  * Read the counts with care: this is what a closed act WOULD refuse, act by
  * act. A zero here for one act does not make the next one safe to close; the
@@ -79,5 +90,5 @@ export function actsAsOperatorToday(p: CallerProof): boolean {
  * is never refused whatever the count says.
  */
 export function wouldBeRefused(p: CallerProof): boolean {
-  return p.kind !== "operator" && p.kind !== "session" && p.kind !== "scope"
+  return p.kind !== "operator" && p.kind !== "paired" && p.kind !== "session" && p.kind !== "scope"
 }

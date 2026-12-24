@@ -18,7 +18,6 @@ import { z } from "zod"
 
 import { nativeTarget } from "../permissions/target-id.js"
 
-import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
@@ -32,6 +31,9 @@ import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { registerDelegatedDecideTool } from "./delegate-tool.js"
+import { applyRulesChange, registerRulesProposeTool, settleRulesChange } from "./rules-change/index.js"
+import type { RulesChangeHooks } from "./rules-change/engine-glue.js"
+import { defaultApprovalsHomeDir } from "./store.js"
 import { createApprovalWaitAdapter } from "./wait-adapter.js"
 import { isWaitRelease, registerWaitAdapter } from "../tool-jobs/wait-adapters.js"
 import type { ApprovalRecord, ApprovalRequester, DelegateCaller } from "./types.js"
@@ -59,7 +61,17 @@ export interface RegisterApprovalToolsOptions {
   /** The approver pinned for a target in `tools.modes`, or `undefined` for a
    *  human. Defaults to reading the daemon configuration. Tests inject it. */
   approverOfTarget?: (target: string) => Promise<ApprovalApprover | undefined> | ApprovalApprover | undefined
+  /** The operator the daemon attested for a session. With it, `approval_rules_propose` is offered; without it the tool is not registered. */
+  operatorOf?: (sessionId: string) => string | undefined
+  /** The approvals state directory (where the seal lives). Defaults to the daemon's own. */
+  rulesStateDir?: string
 }
+
+/** What the engine runs for a rules proposal (`ApprovalsEngineOptions.rulesChange`): the application after the owner's yes, and the settling of one a stop interrupted. */
+export const rulesChangeApplier = (stateDir?: string): RulesChangeHooks => ({
+  apply: (record, payload, proof) => applyRulesChange({ stateDir: stateDir ?? defaultApprovalsHomeDir() }, record, payload, proof),
+  settle: (record, payload) => settleRulesChange({ stateDir: stateDir ?? defaultApprovalsHomeDir() }, record, payload),
+})
 
 /** `tools.modes[target]` by exact key: `approve` with approver `agent` or `any` hands the
  *  request to a delegate; absent, `auto` or `bypass` leaves it to a human. Never approves. */
@@ -118,6 +130,14 @@ function withPayload(engine: ApprovalsEngine, record: ApprovalRecord): Record<st
 export function registerApprovalTools(server: McpServer, opts: RegisterApprovalToolsOptions): void {
   const { engine, callerSessionId, workspace } = opts
   const requester = (): ApprovalRequester => (callerSessionId ? { sessionId: callerSessionId } : { operator: true })
+  // What the stored request really does, so the caller is never promised a re-prompt that will not come.
+  // A repeat finds a request that may carry no wake, or one for another session; the shared
+  // `claude-desktop` name is not a conversation, and a caller with no session is not anyone to wake.
+  const wakeReport = (record: ApprovalRecord, reused: boolean): { wakeSet: boolean; wakeReason?: string } => {
+    const woken = callerSessionId !== undefined && record.wake?.sessionId === callerSessionId
+    if (woken) return { wakeSet: true }
+    return { wakeSet: false, wakeReason: reused ? "reused_request_not_waking_this_session" : callerSessionId === undefined ? "unidentified" : "shared_identity" }
+  }
   const notAvailable = jsonContent({ error: "approvals engine not available" })
   /** What `approval_wait` returns for a record: also what a detached wait settles its job with. */
   const waitResult = (record: ApprovalRecord | undefined): McpTextResult =>
@@ -161,14 +181,17 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       control: z.unknown().optional().describe("Refused: the daemon computes it."),
       reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
       personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) unless the daemon is configured with exactly one declared human owner on an enabled approval channel that verifies who answers."),
-      exception: z.object({ refusal: z.string().min(1) }).strict().optional().describe("The ready request a refusal gave you (`request.input`): ask for one exception to the rule that refused your call. Send nothing else with it. The responders the rule names answer; a yes lets your next identical call through once. Refused (`exception_closed`) when the rule admits none."),
+      exception: z.object({ refusal: z.string().min(1) }).strict().optional().describe("The ready request a refusal gave you (`request.input`): ask for one exception to the rule that refused your call. Send nothing else with it, `wake` included: an exception always wakes the session that asked, because it is how a blocked agent gets going again. The responders the rule names answer; a yes lets your next identical call through once. Refused (`exception_closed`) when the rule admits none."),
       reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
       reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
       wake: z
         .boolean()
         .optional()
-        .describe("When true, the daemon re-prompts YOUR session as soon as a human decides, instead of you polling."),
+        .describe(
+          "On by default: the daemon re-prompts YOUR session (or its proven continuation) when the request is decided, expires or is cancelled, instead of you polling. " +
+            "Pass false to opt out. A caller with no proven session (or the shared claude-desktop identity) gets `wakeSet: false` and a reason.",
+        ),
       consumableByAgent: z
         .boolean()
         .optional()
@@ -201,7 +224,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           if (gate === undefined) throw new ApprovalError("refusal_unknown", "no refusal is kept by this daemon")
           const open = gate.exception(input.exception.refusal, callerSessionId)
           const out = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, requester())
-          return jsonContent({ ...withCardMeta(out.record), ...(out.reused ? { reused: true } : {}) })
+          // An exception is how a blocked agent gets going again: it always wakes the session that asked.
+          return jsonContent({ ...withCardMeta(out.record), ...(out.reused ? { reused: true } : {}), ...wakeReport(out.record, out.reused) })
         }
         const personal = personalFromCaller(input.personal)
         if ((input.reopens === undefined) !== (input.reopenReason === undefined)) {
@@ -263,9 +287,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             // On an attested path (a requestable target, the created tool) the daemon knows the origin: a model-chosen appId is ignored.
             ...(input.appId !== undefined && !(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND) ? { appId: input.appId } : {}),
             ...(expiresAt !== undefined ? { expiresAt } : {}),
-            ...(input.wake && callerSessionId && callerSessionId !== SHARED_CLAUDE_DESKTOP_ID
-              ? { wake: { sessionId: callerSessionId } }
-              : {}),
+            // The engine wakes the proven requesting session unless told not to (`resumption/open-wake.ts`).
+            ...(input.wake === false ? { wake: false as const } : {}),
             ...(reach !== undefined ? { reach } : {}),
             ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
             // One call, one request: a repeat finds the open request or the approval not yet consumed, and a no still binds the content.
@@ -281,19 +304,10 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           },
           requester(),
         )
-        // A wake that was asked for and not stored says why, instead of promising
-        // a re-prompt that never comes: the shared `claude-desktop` name is not a
-        // conversation, and a caller with no session is not anyone to wake.
-        // `wakeSet` tells what the stored request really does: a repeat finds a request that may carry no
-        // wake, or one for another session.
-        const woken = callerSessionId !== undefined && record.wake?.sessionId === callerSessionId
-        const wakeReason = reused
-          ? "reused_request_not_waking_this_session"
-          : callerSessionId === undefined ? "unidentified" : "shared_identity"
         return jsonContent({
           ...withCardMeta(record),
           ...(reused ? { reused: true } : {}),
-          ...(input.wake === true ? { wakeSet: woken, ...(woken ? {} : { wakeReason }) } : {}),
+          ...(input.wake !== false ? wakeReport(record, reused) : {}),
         })
       } catch (err) {
         if (err instanceof ApprovalError) {
@@ -386,6 +400,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       }
     },
   )
+  if (opts.operatorOf) {
+    registerRulesProposeTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), operatorOf: opts.operatorOf, stateDir: () => opts.rulesStateDir ?? defaultApprovalsHomeDir() })
+  }
   if (opts.delegate) {
     registerDelegatedDecideTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), ...(opts.credentialSessionId ? { credentialSessionId: opts.credentialSessionId } : {}), callerOf: opts.delegate })
   }

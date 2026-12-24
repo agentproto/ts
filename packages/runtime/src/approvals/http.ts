@@ -65,7 +65,6 @@ import {
   type ApprovalRecord,
   type ApprovalReachOption,
   type ApprovalRequester,
-  type ApprovalWakeTarget,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { approvalViewOf } from "./classification.js"
@@ -324,6 +323,7 @@ export function errorStatus(code: ApprovalError["code"]): number {
     case "personal_only":
     case "owner_unknown":
     case "not_owner":
+    case "full_view_required":
     case "target_mismatch":
     case "subject_not_covered":
       return 403
@@ -372,6 +372,18 @@ async function handleApprovalLink(
 
   const body = await readJsonBody(req)
   const decision = isJsonRecord(body) ? body.decision : undefined
+  if (decision === "reopen") {
+    // The owner changes a refusal from the page: the link's verified actor is the only proof, and the engine checks it is the owner.
+    if (!auth.linkChannel) return deny("channel_disabled")
+    try {
+      const record = await engine.reopen(link.approvalId, auth.linkChannel, { ipAddress: ip ?? "unknown", userAgent: String(req.headers["user-agent"] ?? "unknown"), ...(actorId ? { actorId } : {}) })
+      logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
+      json(res, 200, record)
+    } catch (err) {
+      deny(err instanceof ApprovalError ? err.code : "reopen_failed")
+    }
+    return
+  }
   if (decision !== "approve" && decision !== "deny") {
     logAppLinkApprovalAccess({ request: link, allowed: false, reason: "invalid_decision", ...(ip ? { ip } : {}) })
     json(res, 400, { error: "invalid_decision", message: 'body.decision must be "approve" or "deny"' })
@@ -387,22 +399,30 @@ async function handleApprovalLink(
       ipAddress: ip ?? "unknown",
       userAgent: typeof userAgentHeader === "string" ? userAgentHeader : "unknown",
       ...(actorId ? { actorId } : {}),
+      // The page says what it showed: the hash of the content it displayed, equal to the request's own. A page that sends none, or another, has not shown it all.
+      ...(isJsonRecord(body) && typeof body.viewedPayloadHash === "string" && body.viewedPayloadHash === current.payloadHash ? { fullView: true as const } : {}),
     })
     logAppLinkApprovalAccess({ request: link, allowed: true, ...(ip ? { ip } : {}) })
     json(res, 200, record)
-  } catch {
+  } catch (err) {
+    if (err instanceof ApprovalError && err.code === "full_view_required") {
+      logAppLinkApprovalAccess({ request: link, allowed: false, reason: "full_view_required", ...(ip ? { ip } : {}) })
+      json(res, 403, { error: "full_view_required", message: err.message })
+      return
+    }
     // A decide that lost a race with another channel, or any engine refusal.
     deny("decide_failed")
   }
 }
 
-function parseWake(value: unknown): ApprovalWakeTarget | undefined {
-  if (!isJsonRecord(value)) return undefined
-  const sessionId = typeof value.sessionId === "string" ? value.sessionId.trim() : ""
-  const agent = typeof value.agent === "string" ? value.agent.trim() : ""
-  if (!sessionId && !agent) return undefined
-  return { ...(sessionId ? { sessionId } : {}), ...(agent ? { agent } : {}) }
-}
+/** What `POST /approvals` says about a `wake` in the body: it never chooses who is woken. This route
+ *  has no proven session (the requester is the operator), so a target named here is a claim, not a
+ *  proof. The caller is told, in the response, instead of having the field dropped in silence. */
+const WAKE_IGNORED = {
+  reason: "unproven_target",
+  message:
+    "wake was not applied: this route proves no conversation. A session opens its own waking request through the approval_request tool.",
+} as const
 
 /** `reach` on `POST /approvals`: absent, `false`, or `{ urgency }`. This is
  *  producer code, so `urgency: "now"` is accepted here (and only here). */
@@ -489,7 +509,7 @@ export async function handleApprovals(
       json(res, 400, { error: "field_not_allowed", message: `${forbidden} is written by the daemon; remove it from the request` })
       return true
     }
-    const wake = parseWake(body.wake)
+    const wakeIgnored = body.wake !== undefined && body.wake !== false
     const reach = parseReach(body.reach)
     if (!reach.ok) {
       json(res, 400, {
@@ -527,7 +547,6 @@ export async function handleApprovals(
           ...(checked.described
             ? { expiresAt: cappedExpiresAt(typeof body.expiresAt === "string" ? body.expiresAt : undefined, checked.described.maxTtlMs) }
             : typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
-          ...(wake ? { wake } : {}),
           // `reach: false` would keep a requestable target's request from ever being announced.
           ...(reach.reach !== undefined && !(checked.described && reach.reach === false) ? { reach: reach.reach } : {}),
           ...(originSession.originSessionId ? { originSessionId: originSession.originSessionId } : {}),
@@ -536,7 +555,7 @@ export async function handleApprovals(
         },
         requester,
       )
-      json(res, 201, record)
+      json(res, 201, wakeIgnored ? { ...record, wakeIgnored: WAKE_IGNORED } : record)
     } catch (err) {
       json(res, 400, { error: err instanceof Error ? err.message : String(err) })
     }

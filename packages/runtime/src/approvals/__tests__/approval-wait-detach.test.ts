@@ -58,10 +58,11 @@ const fakeJob = (callerSessionId: string): FakeJob => {
 }
 const asText = (r: ApprovalRecord | undefined): string => JSON.stringify({ status: r?.status ?? "missing" })
 
+// A request wakes the session that opened it, so "wake: X" is opened BY X, and "no wake" opts out.
 const ask = (wake?: { sessionId: string }, extra: { expiresAt?: string } = {}) =>
   engine.request(
-    { kind: "send", title: "Send it", preview: {}, payload: { x: 1 }, ...(wake ? { wake } : {}), ...extra },
-    { sessionId: "sess_req" },
+    { kind: "send", title: "Send it", preview: {}, payload: { x: 1 }, ...(wake ? {} : { wake: false as const }), ...extra },
+    { sessionId: wake?.sessionId ?? "sess_req" },
   )
 
 beforeEach(() => {
@@ -121,7 +122,7 @@ describe("expiry timer", () => {
     expect(events).toEqual([rec.id])
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ to: "sess_a" })
-    expect(sent[0]!.text).toContain("expirée")
+    expect(sent[0]!.text).toContain("expired without a decision")
     // The lazy check afterwards does not emit a second one.
     engine.get(rec.id)
     expect(events).toHaveLength(1)
@@ -164,6 +165,55 @@ describe("expiry timer", () => {
     expect(sent.map(s => s.to)).toEqual(["sess_a"])
   })
 
+  it("a request that expires during start-up neither restarts a stopped requester nor trips on a hook not yet defined", async () => {
+    const rec = engine.request(
+      { kind: "send", title: "Send it", preview: {}, payload: { x: 9 }, expiresAt: new Date(Date.now() + 1000).toISOString() },
+      { sessionId: "sess_req" },
+    )
+    expect(engine.get(rec.id)?.wake).toEqual({ sessionId: "sess_req" })
+    engine.dispose()
+    vi.setSystemTime(Date.now() + 5000)
+    bus = createSessionEventBus()
+    engine = build()
+    sessions.set("sess_req", { ...live("sess_req"), status: "exited" })
+    const logs: string[] = []
+    const restarts: string[] = []
+    wireApprovalWake({
+      registry: makeRegistry(),
+      sessionEvents: bus,
+      getApproval: id => engine.get(id),
+      log: line => logs.push(line),
+      // The shape of the start-up hazard: a hook whose body reads something declared later in the gateway.
+      restartSession: id => {
+        restarts.push(id)
+        throw new ReferenceError("Cannot access 'later' before initialization")
+      },
+    })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(engine.get(rec.id)?.status).toBe("expired")
+    expect(restarts).toEqual([])
+    expect(sent).toEqual([])
+    expect(logs.some(l => l.includes(rec.id) && l.includes("not restarted"))).toBe(true)
+  })
+
+  it("a refused request for a stopped requester whose restart hook throws is logged, never lost silently", async () => {
+    const rec = ask({ sessionId: "sess_req" })
+    sessions.set("sess_req", { ...live("sess_req"), status: "exited" })
+    const logs: string[] = []
+    wireApprovalWake({
+      registry: makeRegistry(),
+      sessionEvents: bus,
+      getApproval: id => engine.get(id),
+      log: line => logs.push(line),
+      restartSession: () => {
+        throw new ReferenceError("Cannot access 'later' before initialization")
+      },
+    })
+    await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(logs.some(l => l.includes(rec.id) && l.includes("before initialization"))).toBe(true)
+  })
+
   it("a restored pending record gets its timer at boot", async () => {
     const rec = ask(undefined, { expiresAt: new Date(Date.now() + 60_000).toISOString() })
     engine.dispose()
@@ -177,9 +227,9 @@ describe("expiry timer", () => {
 
 describe("every terminal state wakes, once per session", () => {
   const outcomes: Array<[string, (id: string) => Promise<unknown>, string, string]> = [
-    ["approved", id => engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, evidence), "décidée : approved", "approved"],
-    ["refused", id => engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, evidence), "décidée : refused", "denied"],
-    ["cancelled", id => engine.cancel(id, { sessionId: "sess_req" }), "annulée", "cancelled"],
+    ["approved", id => engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, evidence), "decided: approved", "approved"],
+    ["refused", id => engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, evidence), "decided: refused", "denied"],
+    ["cancelled", id => engine.cancel(id, { sessionId: "sess_req" }), "cancelled", "cancelled"],
   ]
   for (const [name, act, word, status] of outcomes) {
     it(`${name}: the detached wait settles its job once and prompts nobody`, async () => {
@@ -197,7 +247,7 @@ describe("every terminal state wakes, once per session", () => {
       engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "gone" })
       await act(rec.id)
       expect(sent).toHaveLength(1)
-      expect(sent[0]!.text).toContain(`[Approbation ${rec.id} ${word}]`)
+      expect(sent[0]!.text).toContain(`[Approval ${rec.id} ${word}]`)
     })
   }
 
@@ -279,7 +329,7 @@ describe("delegated answer", () => {
     engine.addLateWake(rec.id, { sessionId: "sess_b", jobId: "gone" })
     await engine.recordDelegatedAnswer({ subject, outcome: "allow", approvalIds: [rec.id] })
     expect(sent.map(s => s.to)).toEqual(["sess_b"])
-    expect(sent[0]!.text).toContain("réponse déléguée")
+    expect(sent[0]!.text).toContain("delegated answer")
   })
 })
 
@@ -290,7 +340,7 @@ describe("notice texts and who is told", () => {
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
     const byTarget = Object.fromEntries(sent.map(m => [m.to, m.text]))
     expect(byTarget["sess_req"]).toContain("Send it")
-    expect(byTarget["sess_b"]).toContain(`[Approbation ${rec.id} décidée : approved]`)
+    expect(byTarget["sess_b"]).toContain(`[Approval ${rec.id} decided: approved]`)
     expect(byTarget["sess_b"]).not.toContain("Send it")
   })
 
@@ -299,7 +349,7 @@ describe("notice texts and who is told", () => {
     await engine.cancel(rec.id, { operator: true }, { operatorOverride: true, reason: "delegated" })
     expect(engine.get(rec.id)!.delegatedAnswer).toBeUndefined()
     expect(sent).toHaveLength(1)
-    expect(sent[0]!.text).toContain(`[Approbation ${rec.id} annulée]`)
+    expect(sent[0]!.text).toContain(`[Approval ${rec.id} cancelled]`)
     expect(sent[0]!.text).not.toContain("déléguée")
   })
 

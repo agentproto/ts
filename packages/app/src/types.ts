@@ -109,6 +109,14 @@ export interface AppUiBuildConfig {
   readonly sources?: readonly string[]
 }
 
+/** One entry of `ui.crossApp`: another app and the tools of it a screen may call. */
+export interface AppCrossAppDeclaration {
+  /** The other app's id (`@scope/name`, or a bare name), as in `requires.apps`. */
+  readonly app: string
+  /** Tool ids from the other app's `exposes.tools`. */
+  readonly tools: readonly string[]
+}
+
 /**
  * A single HTML surface an app ships alongside its agents — the artifact a
  * host renders (e.g. an embedded panel). `html` is the full document; `emit`
@@ -158,6 +166,18 @@ export interface AppUiDefinition {
    * launcher surfaces skip it. Absent or `false` = listed as before.
    */
   readonly hidden?: boolean
+  /**
+   * Tools of OTHER installed apps this screen may call through
+   * `window.McpApp`'s `callAppTool(appId, tool, args)`. Distinct from
+   * `requires.apps`: it names tools, never workflows, and gives the app's
+   * agent nothing. The target must also expose each tool in its own
+   * `exposes.tools`, and a `write` tool must additionally be in the target's
+   * own `ui.tools`; an `approve` tool is refused across apps in this
+   * version. The daemon decides on the route's app id, which a page declares
+   * but does not prove; this is not a sandbox between local pages. Absent =
+   * a screen cannot target another app.
+   */
+  readonly crossApp?: readonly AppCrossAppDeclaration[]
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]

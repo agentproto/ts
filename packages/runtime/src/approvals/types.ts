@@ -62,6 +62,9 @@ export type ApprovalRequester = { sessionId: string; agentId?: string } | { oper
 export interface ApprovalWakeTarget {
   sessionId?: string
   agent?: string
+  /** Set only when `armWake` put this target on a record whose in-process wait stopped. `disarmWake` removes
+   *  a target carrying it and never one the caller asked for. */
+  armedByWait?: true
 }
 
 /** A session that joined a pending approval after it was requested, through a
@@ -216,6 +219,8 @@ export interface ApprovalRecord {
   reopenReason?: string
   /** The owner changed a refusal: the record keeps its decision, the refusal no longer binds. */
   reopened?: { at: string; channel: ApprovalChannel; actorId?: string }
+  /** A rules proposal the owner approved: whether anything was written, and why not. */
+  rulesOutcome?: { applied: boolean; reason?: string; message?: string }
   /** The ordered responders as the rule wrote them (daemon code only). Absent: the single `approver` of old. */
   responders?: ResponderStepRecord[]
   /** The responder being asked now (`owner`, `operator://<ref>`, `supervisor`, `delegate`). Absent during a group step and when none is left. */
@@ -272,6 +277,7 @@ export type ApprovalErrorCode =
   | "subject_not_covered"
   | "owner_unknown"
   | "not_owner"
+  | "full_view_required"
 
 export class ApprovalError extends Error {
   readonly name = "ApprovalError" as const

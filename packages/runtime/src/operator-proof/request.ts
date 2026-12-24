@@ -102,7 +102,8 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
         verifyOperatorProof: p => {
           const body = digest?.()
           if (!bound || body === undefined) return false
-          return sharedOperatorCredentialStore().verifyProof(p, { method, host: bound.host, port: bound.port, target, bodySha256: body })
+          const checked = sharedOperatorCredentialStore().checkProof(p, { method, host: bound.host, port: bound.port, target, bodySha256: body })
+          return checked === undefined ? false : checked.kind === "operator" ? true : { paired: checked.origin }
         },
         ...(sessionToken !== undefined ? { sessionToken } : {}),
         ...(claim !== undefined ? { claimedSessionId: claim } : {}),

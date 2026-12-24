@@ -1006,6 +1006,7 @@ export function buildBridgeScript(route: string): string {
         updateModelContext: function () {
           return Promise.resolve({});
         },
+        callAppTool: function () { return Promise.reject(new Error("callAppTool: a cross-app call needs the daemon's own /apps/:appId/ui route, which checks the declaration; app serve cannot, so nothing is sent.")); },
         openLink: function (url) {
           window.open(url, "_blank");
           return Promise.resolve({});

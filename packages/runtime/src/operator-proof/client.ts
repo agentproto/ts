@@ -155,6 +155,8 @@ export function operatorCredentialHeaders(opts: {
   env?: Readonly<Record<string, string | undefined>>
   path?: string
   nowMs?: number
+  /** Marks a call relayed from a paired device (`paired:<short code>`); part of what is signed. */
+  origin?: string
 }): Record<string, string> {
   if (insideDaemonSession(opts.env ?? process.env)) return {}
   if (urlNamesCallerSession(opts.url)) return {}
@@ -180,8 +182,10 @@ export function operatorCredentialHeaders(opts: {
       bodySha256: opts.body === undefined ? EMPTY_BODY_SHA256 : sha256Hex(opts.body),
     },
     opts.nowMs,
+    opts.origin,
   )
   return { [OPERATOR_CREDENTIAL_HEADER]: proof }
 }
 
-export { keyOfSecret, sha256Hex, verifyOperatorProof } from "./proof.js"
+export { PROXY_FORWARDING_HEADERS } from "./loopback.js"
+export { checkOperatorProof, keyOfSecret, ORIGIN_SHAPE, sha256Hex, verifyOperatorProof } from "./proof.js"

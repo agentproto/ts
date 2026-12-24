@@ -168,6 +168,22 @@ describe("a content a human refused", () => {
     await expect(call(second, { pr: 6 })).rejects.toMatchObject({ refusal: { code: "refused_content" } })
   })
 
+  it("the owner reopening a refusal lifts it for that content only: the rule still applies at the next call", async () => {
+    rules = sealed({ defaults: { rules: { [TARGET]: "allow" } } })
+    const s = boot()
+    const v = s.engine.request(
+      { kind: "send", target: TARGET, title: "merge", preview: {}, payload: callPayload({ pr: 20 }), facts: { voluntary: true }, intake: { operationId: "op_r1", reuse: true, enforceRefusal: true } },
+      { sessionId: "sess_req" },
+    )
+    await s.engine.decideByChannel(v.id, "deny", WEB_CLICK_CHANNEL, OWNER)
+    await expect(call(s, { pr: 20 })).rejects.toMatchObject({ refusal: { code: "refused_content" } })
+    await s.engine.reopen(v.id, WEB_CLICK_CHANNEL, OWNER)
+    await expect(call(s, { pr: 20 })).resolves.toBeUndefined()
+    // The same content under a rule that denies it: reopening lifted the refusal of a human, not the rule.
+    rules = sealed({ defaults: { rules: { [TARGET]: "deny" } } })
+    await expect(call(s, { pr: 20 })).rejects.toMatchObject({ refusal: { code: "rule_denied" } })
+  })
+
   it("a voluntary request the owner accepted is found by the call that follows: no second card", async () => {
     rules = sealed({ defaults: { rules: { [TARGET]: { decision: "ask", approver: ["owner"] } } } })
     const s = boot()

@@ -416,7 +416,7 @@ import {
   type ReachTeller,
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
-import { registerApprovalTools } from "./approvals/tools.js"
+import { registerApprovalTools, rulesChangeApplier } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
 import { configDelegationHolders, configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
@@ -4170,7 +4170,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
@@ -4185,7 +4185,7 @@ export async function createGateway(
   // crashed child's live parent, without ever interrupting a busy one. See
   // supervisor-notify.ts's header doc for the full contract.
   wireSupervisorNotify({ registry: sessions, sessionEvents })
-  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id) })
+  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } } })
   // Follow-up ledger (followups/): durable commitments and waits owned by an
   // agent identity. Every pending approval is projected as a wait, and the
   // ledger arms its own timers from its records, so they survive a restart.
@@ -5062,7 +5062,7 @@ export async function createGateway(
       engine: approvalsEngine,
       workspace,
       ...(activeProfiles?.includes("delegate") ? { delegate: (id: string) => delegateCallerOfSession(id, sessions.get(id)), ...(credentialSessionId ? { credentialSessionId } : {}) } : {}),
-      ...(callerSessionId ? { callerSessionId } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}), operatorOf: id => attestedOperatorOf(id, sessions.get(id)), ...(approvalsHomeDir ? { rulesStateDir: approvalsHomeDir } : {}),
     })
     // Follow-ups: an agent may open, read, close with evidence and re-date
     // within the bound; it has no path to answer a wait for its human.

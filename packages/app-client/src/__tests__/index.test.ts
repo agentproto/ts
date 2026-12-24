@@ -268,3 +268,47 @@ describe("McpToolError", () => {
     expect(err.message).toContain("my-tool")
   })
 })
+
+describe("callAppTool (cross-app)", () => {
+  function stubHost(bridge: Partial<McpAppBridge>): void {
+    window.McpApp = { connect: () => Promise.resolve(bridge as McpAppBridge) }
+  }
+
+  it("host mode forwards the app id, tool and args to the bridge and unwraps the envelope", async () => {
+    const callAppTool = vi.fn(() => Promise.resolve({ structuredContent: { n: 2 } }))
+    stubHost({ callAppTool })
+    const conn = await connectMcpApp()
+    expect(await conn.callAppTool<{ n: number }>("@acme/ledger", "list", { a: 1 })).toEqual({ n: 2 })
+    expect(callAppTool).toHaveBeenCalledWith("@acme/ledger", "list", { a: 1 })
+  })
+
+  it("host mode with a bridge that has no cross-app call rejects, and never falls back to callTool", async () => {
+    const callTool = vi.fn(() => Promise.resolve({}))
+    stubHost({ callTool })
+    const conn = await connectMcpApp()
+    await expect(conn.callAppTool("@acme/ledger", "list")).rejects.toThrow(/no cross-app call/)
+    expect(callTool).not.toHaveBeenCalled()
+  })
+
+  it("a plain Error from the bridge (an HTTP refusal) is wrapped in McpToolError with its message", async () => {
+    stubHost({ callAppTool: () => Promise.reject(new Error("cross-app call refused: not declared")) })
+    const conn = await connectMcpApp()
+    const err = await conn.callAppTool("@acme/ledger", "list").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(McpToolError)
+    expect((err as McpToolError).detail).toBe("cross-app call refused: not declared")
+  })
+
+  it("a refusal envelope from the daemon rejects with McpToolError", async () => {
+    stubHost({ callAppTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] }) })
+    const conn = await connectMcpApp()
+    await expect(conn.callAppTool("@acme/ledger", "list")).rejects.toBeInstanceOf(McpToolError)
+  })
+
+  it("standalone mode rejects without sending anything", async () => {
+    const fetchStub = vi.fn()
+    vi.stubGlobal("fetch", fetchStub)
+    const conn = await connectMcpApp()
+    await expect(conn.callAppTool("@acme/ledger", "list")).rejects.toThrow(/cross-app calls need/)
+    expect(fetchStub).not.toHaveBeenCalled()
+  })
+})

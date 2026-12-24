@@ -60,6 +60,11 @@
       "file": "aip-53/draft/APP.schema.json",
       "field": "properties.ui.properties.hidden",
       "reason": "launcher visibility: ui.hidden keeps an app out of the panel launcher without uninstalling it; pending upstream spec PR"
+    },
+    {
+      "file": "aip-53/draft/APP.schema.json",
+      "field": "properties.ui.properties.crossApp",
+      "reason": "ui.crossApp declares the tools of other apps a screen may call through the bridge; pending upstream spec PR"
     }
   ]
 }

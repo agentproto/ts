@@ -67,7 +67,11 @@ import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
+import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
+import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
+import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
+import { openWakeFor } from "./resumption/open-wake.js"
 import {
   defaultApprovalsHomeDir,
   loadAllApprovals,
@@ -138,8 +142,10 @@ export interface ApprovalRequestInput {
    *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.channels}). */
   channels?: readonly ApprovalChannel[]
   expiresAt?: string
-  /** Re-prompt this session or agent label when a human decides. */
-  wake?: ApprovalWakeTarget
+  /** Who to re-prompt when the request ends. A session requester always wakes its own session unless
+   *  this is `false`; an operator requester wakes only a target trusted in-process code names here
+   *  (`resumption/open-wake.ts`). */
+  wake?: ApprovalWakeTarget | false
   /** REACH opt-out or urgency, stored on the record as given. */
   reach?: ApprovalReachOption
   /** A later session of the same agent identity may consume it. Refused
@@ -162,6 +168,8 @@ export interface ApprovalRequestInput {
   /** One call, one request: the operation, subjects, repeat and refusal rules. Daemon code only;
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
+  /** Only the daemon's rules-proposal tool holds one; the kind `rules_change` opens with nothing else. */
+  ruleChangeMark?: RulesChangeMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -223,6 +231,8 @@ export interface ApprovalsEngineOptions {
   owner?: OwnerProof
   /** What to set so that the owner can be recognised, said in the refusal of a personal request. Written by the surface module that knows the channel. */
   ownerHint?: string
+  /** Applies an approved rules proposal and settles one a stop interrupted (`rules-change/engine-glue.ts`). */
+  rulesChange?: RulesChangeHooks
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -267,6 +277,8 @@ export interface ApprovalDecideEvidence {
    *  link's verified user, a chat adapter's verified member). Stored on the
    *  decision record and carried by `approval:decided`. */
   actorId?: string
+  /** The surface showed the whole request (the approval page). A request that needs it cannot be approved without. */
+  fullView?: true
 }
 
 export interface ApprovalsEngine {
@@ -324,6 +336,15 @@ export interface ApprovalsEngine {
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
   wait(id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined>
+  /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
+  isOwnerDecision(channel: ApprovalChannel, actorId: string | undefined): boolean
+  /** Arm the wake of a PENDING record that was opened without one (a site that held the call and
+   *  stopped waiting while the request stays open). Only the requesting session itself can be armed:
+   *  false, changing nothing, when the record is missing, not pending, already carries a wake, or was
+   *  not opened by that session. */
+  armWake(id: string, sessionId: string): boolean
+  /** Undo `armWake` when a new in-process wait takes the request over; never removes a requested wake. */
+  disarmWake(id: string, sessionId: string): boolean
   /** Add a wake target to an existing PENDING record, next to `wake` (which is
    *  never touched). One per session: adding again for the same session
    *  replaces it. Returns false, changing nothing, when the record is missing
@@ -602,6 +623,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     isDisposed: () => disposed,
   })
 
+  const rulesGlue = createRulesChangeGlue(opts.rulesChange)
+
   const openRequest = (
     input: ApprovalRequestInput,
     requester: ApprovalRequester,
@@ -609,6 +632,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
+    rulesGlue.assertMayOpen(input)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -710,6 +734,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...input.card,
     }) : undefined
 
+    const wakeTarget = openWakeFor(requester, input.wake)
     let record: ApprovalRecord = {
       id,
       kind: input.kind,
@@ -732,7 +757,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.facts?.voluntary ? { voluntary: true as const } : {}),
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
-      ...(input.wake ? { wake: input.wake } : {}),
+      ...(wakeTarget ? { wake: wakeTarget } : {}),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.appId ? { appId: input.appId } : {}),
       channels: requestedChannels,
@@ -810,6 +835,25 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...existing,
       lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
     }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const armWake = (id: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false
+    if (!("sessionId" in existing.requestedBy) || existing.requestedBy.sessionId !== sessionId || openWakeFor(existing.requestedBy, undefined) === undefined) return false
+    const record: ApprovalRecord = { ...existing, wake: { sessionId, armedByWait: true } }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const disarmWake = (id: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending" || !existing.wake?.armedByWait || existing.wake.sessionId !== sessionId) return false
+    const { wake: _armed, ...record } = existing
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
     return true
@@ -932,6 +976,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         const consent = { who: "owner", step: final.responderStep?.index ?? 0, channel: record.decision.channel, decidedAt: record.decision.decidedAt, signaturePath }
         final = { ...final, consents: [...(final.consents ?? []), consent] }
       }
+      const rulesOutcome = signaturePath && record.decision ? await rulesGlue.afterApproval(final, getPayload(final.id), isOwnerDecision(record.decision.channel, record.decision.actorId)) : undefined
+      if (rulesOutcome) final = { ...(approvals.get(final.id) ?? final), rulesOutcome }
       approvals.set(final.id, final)
       writeApprovalRecord(homeDir, final)
       emit("approval:decided", final)
@@ -974,6 +1020,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!needsTicket && proof) throw new CardTicketError("mismatch", "this channel does not accept decision tickets")
     const signedUrlToken = proof ? takeCardTicket(id, proof.ticket) : randomBytes(16).toString("hex")
     const pre = liveGet(id)
+    if (pre?.kind === RULES_CHANGE_KIND && decision === "approve" && !evidence.fullView) throw new ApprovalError("full_view_required", "this change is read and approved on the approval page, which shows all of it: open the link there")
     if (pre?.status === "pending" && pre.pendingResponders !== undefined && pre.channels.includes(channel)) {
       // A group step: the owner, if a member, brings its own consent only.
       const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
@@ -1397,6 +1444,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     request: (input, requester) => publicRecord(request(input, requester)),
     openRequest: (input, requester) => {
       const out = openRequest(input, requester)
+      rulesGlue.noteOpened(input, out.record)
       return { record: publicRecord(out.record), reused: out.reused }
     },
     findReusable: query => publicRecord(findReusable(liveRecords(), query)),
@@ -1422,6 +1470,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
+    armWake,
+    disarmWake,
+    isOwnerDecision,
     moveLateWake,
     removeLateWake,
     getLateWake: id => [...(approvals.get(id)?.lateWake ?? [])],
@@ -1448,6 +1499,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
   // Boot: a restored pending record gets its timer too. One that already lapsed fires on the
   // next tick; a host with subscribers wired later defers this to `armBootTimers`.
+  for (const settled of rulesGlue.settleAtStart([...approvals.values()], getPayload)) {
+    approvals.set(settled.id, settled)
+    writeApprovalRecord(homeDir, settled)
+  }
   if (!opts.deferBootTimers) armBootTimers()
   return engine
 }

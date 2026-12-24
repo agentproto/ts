@@ -23,6 +23,7 @@ const STATUS: Record<ApprovalErrorCode, number> = {
   subject_not_covered: 403,
   owner_unknown: 403,
   not_owner: 403,
+  full_view_required: 403,
 }
 
 describe("the HTTP status of an approval error", () => {
