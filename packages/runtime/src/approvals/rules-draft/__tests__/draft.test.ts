@@ -9,6 +9,8 @@ vi.mock("@agentproto/governance-engine", () => ({ recordAuditEvent: async () => 
 import { RULES_APPLY_MARKER } from "../../rules-change/apply.js"
 import { createHumanProof } from "../../rules/human-proof.js"
 import { hashRulesBlock, RULES_SEAL_FILE, sealRules } from "../../rules/seal.js"
+import { snapshotOf } from "../../call-gate/rules-read.js"
+import { previewForAgent } from "../../rules/view.js"
 import { createDraft } from "../create.js"
 import { buildDraft, type DraftDeps } from "../draft.js"
 import { createDraftStore } from "../store.js"
@@ -16,10 +18,12 @@ import { createDraftStore } from "../store.js"
 const proof = () => createHumanProof({ channel: "test", actor: "owner", decidedAt: "2026-12-24T10:00:00.000Z" })
 const SEND = "app:crm/send_mail"
 const deny = { kind: "set", layer: { kind: "agent", name: "drafter" }, target: SEND, verdict: "deny" }
+const OTHER = { agents: { other: { rules: { "app:x/y": "ask" } } } }
 const META = { id: "rd_test", owner: "reader-1", now: 1_000, ttlMs: 600_000 }
 
 let dir: string
 let deps: DraftDeps
+const seal = (block: unknown = OTHER) => sealRules(deps.stateDir, block, proof())
 const writeConfig = (config: unknown): void => writeFileSync(deps.configPath, JSON.stringify(config))
 const filesOf = (): string[] => readdirSync(dir).sort()
 const draftOf = async (raw: unknown) => {
@@ -35,13 +39,14 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
-describe("a draft on rules that were never written", () => {
+describe("a draft on sealed rules", () => {
   it("builds the block, the difference and the hashes, and writes nothing", async () => {
+    await seal()
     const before = [filesOf(), readdirSync(deps.stateDir)]
     const d = await draftOf(deny)
-    expect(d.block).toEqual({ agents: { drafter: { rules: { [SEND]: "deny" } } } })
+    expect(d.block).toEqual({ agents: { ...OTHER.agents, drafter: { rules: { [SEND]: "deny" } } } })
     expect(d.hash).toBe(hashRulesBlock(d.block))
-    expect(d).toMatchObject({ baseHash: "none", copyHash: "none", id: "rd_test", owner: "reader-1", createdAt: 1_000, expiresAt: 601_000 })
+    expect(d).toMatchObject({ baseHash: hashRulesBlock(OTHER), copyHash: "none", id: "rd_test", owner: "reader-1", createdAt: 1_000, expiresAt: 601_000 })
     expect(d.changeHash).toMatch(/^[0-9a-f]{64}$/)
     expect(d.diff.tightens).toHaveLength(1)
     expect(d.diffText).toContain("Tightens")
@@ -49,6 +54,7 @@ describe("a draft on rules that were never written", () => {
     expect([filesOf(), readdirSync(deps.stateDir)]).toEqual(before)
   })
   it("gives the same change hash for the same change, and another for another", async () => {
+    await seal()
     const a = await draftOf(deny)
     expect((await draftOf(deny)).changeHash).toBe(a.changeHash)
     expect((await draftOf({ ...deny, verdict: "ask" })).changeHash).not.toBe(a.changeHash)
@@ -79,6 +85,7 @@ describe("what the real gate says before and after", () => {
     expect(d.preview?.because).toContain("does not alter the answer")
   })
   it("asks for an agent and a tool when the gesture names none and the pattern covers many", async () => {
+    await seal()
     const d = await draftOf({ kind: "set", layer: { kind: "defaults" }, target: "app:crm/*", verdict: "ask" })
     expect(d.preview).toBeUndefined()
     const named = await draftOf({ kind: "set", layer: { kind: "defaults" }, target: "app:crm/*", verdict: "ask", preview: { agent: "drafter", target: SEND } })
@@ -108,6 +115,7 @@ describe("what is shown of a copy that differs", () => {
 
 describe("doubt closes", () => {
   it("refuses a gesture it cannot read, and a block it cannot build", async () => {
+    await seal()
     expect(await buildDraft(deps, { kind: "set" }, META)).toMatchObject({ ok: false, code: "invalid_gesture" })
     expect(await buildDraft(deps, { kind: "remove", layer: { kind: "defaults" }, target: "x" }, META)).toMatchObject({ ok: false, code: "no_such_rule" })
     expect(await buildDraft(deps, { ...deny, layer: { kind: "agent", name: "Not An Agent!" } }, META)).toMatchObject({ ok: false, code: "invalid_rule" })
@@ -142,7 +150,40 @@ describe("doubt closes", () => {
   })
 })
 
+describe("when nothing is sealed", () => {
+  it("makes no draft: a first set of rules is decided whole", async () => {
+    const r = await buildDraft(deps, deny, META)
+    expect(r).toMatchObject({ ok: false, code: "no_sealed_rules" })
+    expect(readdirSync(deps.stateDir)).toEqual([])
+  })
+  it("says copy_unsealed, not this, when the configuration already holds rules", async () => {
+    writeConfig({ approvals: { rules: { defaults: { "*": "allow" } } } })
+    expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "copy_unsealed" })
+  })
+  it("is right: with the real gate, a call no rule names goes its own path before a seal and is asked after one", async () => {
+    const call = { target: "app:other/tool" }
+    const read = () => snapshotOf({}, deps.stateDir).loaded
+    const without = await previewForAgent({ operator: "operator:drafter", loaded: read(), call })
+    expect(without.decision.kind).toBe("path")
+    await seal({ agents: { drafter: { rules: { [SEND]: "deny" } } } })
+    const withSeal = await previewForAgent({ operator: "operator:drafter", loaded: read(), call })
+    expect(withSeal.decision.kind).toBe("ask")
+  })
+})
+
+describe("a change that changes nothing", () => {
+  it("is refused rather than made into something to confirm", async () => {
+    await seal({ agents: { drafter: { rules: { [SEND]: "deny" } } } })
+    expect(await buildDraft(deps, deny, META)).toMatchObject({ ok: false, code: "no_change" })
+  })
+  it("is not refused when the same verdict comes with other words (responders)", async () => {
+    await seal({ agents: { drafter: { rules: { [SEND]: "ask" } } } })
+    expect(await buildDraft(deps, { ...deny, verdict: "ask", responders: ["owner"] }, META)).toMatchObject({ ok: true })
+  })
+})
+
 describe("keeping a draft", () => {
+  beforeEach(async () => { await seal() })
   it("keeps one per owner, the new one replacing the old, and a refusal keeps the old one", async () => {
     const store = createDraftStore()
     const first = await createDraft(deps, store, "reader-1", deny)

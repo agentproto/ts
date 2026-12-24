@@ -40,15 +40,21 @@ export interface RulesChangePayload {
 
 export type ConfigCopy = { state: "none" } | { state: "block"; block: unknown } | { state: "unreadable"; reason: string }
 
+/** The `approvals.rules` block of a configuration already read and known to be an object. The one reading of the copy: applying a change and preparing one must agree on it. */
+export function configCopyOf(config: object): ConfigCopy {
+  const approvals: unknown = Object.hasOwn(config, "approvals") ? (config as { approvals?: unknown }).approvals : undefined
+  if (typeof approvals !== "object" || approvals === null || !Object.hasOwn(approvals, "rules")) return { state: "none" }
+  const block = (approvals as { rules?: unknown }).rules
+  return block === undefined ? { state: "none" } : { state: "block", block }
+}
+
 /** The `approvals.rules` block the configuration holds now, read strictly. */
 export function readConfigCopy(path: string): ConfigCopy {
   if (!existsSync(path)) return { state: "none" }
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { state: "unreadable", reason: "the configuration is not an object" }
-    const approvals = (parsed as { approvals?: unknown }).approvals
-    const block = typeof approvals === "object" && approvals !== null ? (approvals as { rules?: unknown }).rules : undefined
-    return block === undefined ? { state: "none" } : { state: "block", block }
+    return configCopyOf(parsed)
   } catch (err) {
     return { state: "unreadable", reason: err instanceof Error ? err.message : String(err) }
   }

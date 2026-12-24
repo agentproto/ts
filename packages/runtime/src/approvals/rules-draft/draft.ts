@@ -15,7 +15,7 @@ import { join } from "node:path"
 
 import { payloadSha256 } from "../canonical.js"
 import { readConfigStrict, snapshotOf } from "../call-gate/rules-read.js"
-import { NO_SEAL, RULES_APPLY_MARKER, copyHashOf, type ConfigCopy } from "../rules-change/apply.js"
+import { RULES_APPLY_MARKER, configCopyOf, copyHashOf } from "../rules-change/apply.js"
 import { describeDiff, diffRules, shown, type RulesDiff } from "../rules-change/diff.js"
 import { hashRulesBlock, type SealRead } from "../rules/seal.js"
 import { loadRulesInput } from "../rules/source.js"
@@ -31,7 +31,7 @@ export const NOT_JUDGED = [
 
 export type DraftRefusalCode =
   | "invalid_gesture" | "no_such_rule" | "invalid_rule" | "block_too_large"
-  | "config_unreadable" | "seal_corrupt" | "seal_missing" | "write_unfinished" | "copy_unsealed"
+  | "config_unreadable" | "seal_corrupt" | "seal_missing" | "write_unfinished" | "copy_unsealed" | "no_sealed_rules" | "no_change"
 
 export interface DraftRefusal { ok: false; code: DraftRefusalCode; message: string }
 
@@ -82,16 +82,6 @@ export interface DraftDeps {
 }
 
 const refusal = (code: DraftRefusalCode, message: string): DraftRefusal => ({ ok: false, code, message })
-
-const sealedBlockOf = (seal: SealRead): unknown => (seal.kind === "ok" ? seal.seal.block : undefined)
-
-/** The configuration's own `approvals.rules`, read as `readConfigCopy` reads it. */
-function copyOf(config: object): ConfigCopy {
-  const approvals: unknown = Object.hasOwn(config, "approvals") ? (config as { approvals?: unknown }).approvals : undefined
-  if (typeof approvals !== "object" || approvals === null || !Object.hasOwn(approvals, "rules")) return { state: "none" }
-  const block = (approvals as { rules?: unknown }).rules
-  return block === undefined ? { state: "none" } : { state: "block", block }
-}
 
 /** The configuration as it would be once the candidate is both sealed and written to its copy. */
 function configWith(config: object, block: unknown): object {
@@ -154,20 +144,25 @@ export async function buildDraft(deps: DraftDeps, rawGesture: unknown, meta: { i
   if (snapshot.loaded === "unreadable" || snapshot.loaded.sealMissing) return refusal("seal_missing", "the rules seal is gone while the journal keeps the trace of sealed rules: nothing is prepared on it")
   if (existsSync(join(deps.stateDir, RULES_APPLY_MARKER))) return refusal("write_unfinished", "a rules write was left half done: it finishes at the next call, then ask again")
 
-  const copy = copyOf(config)
+  const copy = configCopyOf(config)
   const copyHash = copyHashOf(copy)
   if (copyHash === "unreadable") return refusal("config_unreadable", "the rules in the configuration cannot be read")
   // Rules written in the configuration and never sealed would be sealed by this change; the page does not carry that over silently.
   if (snapshot.seal.kind === "absent" && copy.state === "block") return refusal("copy_unsealed", "the configuration holds rules nobody sealed: they are looked at and sealed by a proposal, not by a gesture")
 
-  const baseBlock = sealedBlockOf(snapshot.seal) ?? {}
-  const built = applyGesture(baseBlock, gesture)
+  if (snapshot.seal.kind !== "ok") {
+    // Nothing sealed: the gate resolves nothing and every call follows its present path. The first seal, even of one rule, gives every call that no rule names the
+    // implicit `ask`, so it changes the answer for all of them and the preview of one tool would not say so. A first set of rules is decided whole, by a proposal.
+    return refusal("no_sealed_rules", "nothing is sealed yet: a first set of rules changes the answer for every call that no rule names, so it is decided whole, by a proposal, not by a gesture")
+  }
+  const built = applyGesture(snapshot.seal.seal.block, gesture)
   if (!built.ok) return built
   const block = built.block
   const hash = hashRulesBlock(block)
-  const baseHash = snapshot.seal.kind === "ok" ? snapshot.seal.seal.hash : NO_SEAL
+  const baseHash = snapshot.seal.seal.hash
+  if (hash === baseHash) return refusal("no_change", "the sealed rules already say this: there is nothing to confirm")
 
-  const diff = diffRules(snapshot.seal.kind === "ok" ? snapshot.seal.seal.block : undefined, block)
+  const diff = diffRules(snapshot.seal.seal.block, block)
   const copyDiff = copy.state === "block" && copyHash !== baseHash ? diffRules(copy.block, block) : undefined
 
   let preview: DraftPreview | undefined
