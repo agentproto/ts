@@ -3777,7 +3777,7 @@ export async function createGateway(
   }
   const listRegisteredToolIds = async (): Promise<string[]> => {
     if (!listToolIdsBox.fn) {
-      throw new Error("app_install: tool registry not ready yet (daemon still booting)")
+      throw new Error("tool registry not ready yet (daemon still booting)")
     }
     return listToolIdsBox.fn()
   }
@@ -4020,7 +4020,7 @@ export async function createGateway(
     getAppRegistry: () => appRegistry,
     getApprovalsEngine: () => approvalsEngine,
     ...(opts.appToolApprovalTimeoutMs !== undefined ? { appToolApprovalTimeoutMs: opts.appToolApprovalTimeoutMs } : {}),
-    resolveModelRoleId,
+    resolveModelRoleId, listRegisteredToolIds,
   }); const restoreRunApps = installRunApps(runId => workflowRunner?.status(runId, { resolveOutputs: false })?.appId)
 
   // The review host's verdict-recovery config, read per recovery so a config

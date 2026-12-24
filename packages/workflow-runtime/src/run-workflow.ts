@@ -1443,9 +1443,24 @@ async function execStepBody(
   switch (step.kind) {
     case "tool": {
       const input = step.input(b)
+      // An optional step first asks, inside the same time limit and signal as the call, whether the tool
+      // is registered right now (not at install or compile time). Only an absent tool is tolerated: a
+      // failed question, a timeout or a cancel fails the step. The step is announced before the question.
+      const absent = { unavailable: true, tool: step.tool.id }
       const runIt = (): Promise<unknown> =>
-        withStepTimeout(step.id, step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS, signal, (sig) =>
-          runTool({
+        withStepTimeout(step.id, step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS, signal, async (sig) => {
+          const optional = step.optional
+          if (optional) {
+            const registered = await new Promise<boolean>((resolve, reject) => {
+              const onAbort = (): void => reject(sig.reason ?? new Error("aborted"))
+              if (sig.aborted) return onAbort()
+              sig.addEventListener("abort", onAbort, { once: true })
+              optional.isRegistered(sig).then(resolve, reject).finally(() => sig.removeEventListener("abort", onAbort))
+            }).catch(err => { throw signal?.aborted ? new WorkflowCancelledError(step.id) : err })
+            if (signal?.aborted) throw new WorkflowCancelledError(step.id)
+            if (!registered) return absent
+          }
+          return runTool({
             tool: step.tool,
             candidates: step.candidates,
             input,
@@ -1454,8 +1469,8 @@ async function execStepBody(
             secrets: step.secrets,
             ...(step.hostEnv !== undefined ? { hostEnv: step.hostEnv } : {}),
             signal: sig,
-          }),
-        )
+          })
+        })
       if (!isCacheEnabled(ctx, step)) {
         ctx.onStepStart?.(step.id)
         return runIt()
@@ -1464,6 +1479,8 @@ async function execStepBody(
       if (c.hit) return cacheHit(ctx, step, c.output)
       ctx.onStepStart?.(step.id)
       const out = await runIt()
+      // An absence is never cached: the next run asks again.
+      if (out === absent) return out
       await ctx.cache!.set(c.key, await buildCacheEntry(ctx, out, c.hash))
       return out
     }

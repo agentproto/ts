@@ -65,6 +65,11 @@ export const defineWorkflow = createDoctype<WorkflowDefinition, WorkflowHandle>(
           )
         }
       }
+      if (step.optional !== undefined && (step.kind !== "tool" || typeof step.optional !== "boolean")) {
+        throw new Error(
+          `defineWorkflow (AIP-15): step '${typeof step.id === "string" ? step.id : "(unid)"}' 'optional' must be a boolean and is only valid on a tool step`,
+        )
+      }
       if (step.kind === "agent" && step.model !== undefined && typeof step.model !== "string") {
         throw new Error(
           `defineWorkflow (AIP-15): agent step '${typeof step.id === "string" ? step.id : "(unid)"}' model must be a string (a run-time selector is only available on the TS-authored runtime step)`,

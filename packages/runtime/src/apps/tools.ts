@@ -50,7 +50,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { appCallVia } from "./app-call-caller.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { appCallVia } from "./app-call-caller.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
@@ -1892,7 +1892,7 @@ export async function performInstall(
   const registeredIds = new Set(skipDaemonChecks ? [] : await listRegisteredToolIds())
   for (const workflow of skipDaemonChecks ? [] : handle.workflows) {
     const { tools } = createDaemonToolRegistry(workflow, async () => undefined)
-    const missing = Object.keys(tools).filter(id => !registeredIds.has(id) && !appToolIds.has(id))
+    const { missing, warnings } = missingWorkflowTools(workflow, Object.keys(tools), id => registeredIds.has(id) || appToolIds.has(id)); installWarnings.push(...warnings)
     if (missing.length > 0) missingByWorkflow[workflow.id] = missing
   }
   if (Object.keys(missingByWorkflow).length > 0) {
