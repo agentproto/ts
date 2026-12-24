@@ -68,6 +68,31 @@ describe("an agent step of a run a session started", () => {
     })
     expect(error).toMatch(/agent_start/)
   })
+  it("started under report, the session still keeps what the launchers inherited, inert until the setting is on, whatever became of the launcher", async () => {
+    const { inheritedFor } = await import("../tools/inherit-deny.js")
+    const { resetInheritDenyMode } = await import("../tools/inherit-deny.js")
+    resetInheritDenyMode()
+    const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
+    const resolveAgentAdapter: AgentAdapterResolver = vi.fn(async () => ({ startSession: vi.fn(async () => fakeSession()), commandPreview: "fake" }))
+    // the launcher is gone: its own refusal and what it inherited both travel in the run record
+    const launchers: RunLauncher[] = [{ sessionId: "sess_gone", proved: false, denyGrants: [OWN], inheritedDenyGrants: [deny("branch_gc")] }]
+    const host = new SessionsRegistryAgentHost(registry, createSessionEventBus(), resolveAgentAdapter, { daemonMcpUrl: "http://127.0.0.1:1/mcp", run: { runId: "wfrun_1", workflowId: "wf", launchers } })
+    const spawned = vi.spyOn(registry, "spawnAgent")
+    host.sendPromptAndWait = vi.fn(async () => {})
+    const workflow = { id: "wf", name: "wf", steps: [{ id: "review", kind: "agent", agent: { ref: "@app/reviewer" }, prompt: "review it" }] } as unknown as WorkflowHandle
+    const compiled = compileWorkflow(workflow, { tools: {}, candidates: [], agentRefs: { "@app/reviewer": { adapter: "claude-code", tools: ["file_read"] } } })
+    try {
+      await runWorkflow({ workflow: compiled, agents: host, input: {} })
+      const d = spawned.mock.results[0]?.value as { id: string; toolDenyGrants?: unknown[]; inheritedToolDenyGrants?: unknown[] }
+      // under report: only the launcher's own refusals bind the step's session; the inherited ones are kept, apart
+      expect(d.toolDenyGrants).toEqual([OWN])
+      expect(d.inheritedToolDenyGrants).toEqual([deny("branch_gc")])
+      // the setting is turned on later: they apply
+      expect(inheritedFor(registry, d.id, { mode: async () => "on" })?.grants()).toEqual([deny("branch_gc")])
+    } finally {
+      registry.shutdown()
+    }
+  })
   it("a run no session started changes nothing", async () => {
     const { spawned } = await runStep(undefined)
     expect(spawned && "toolDenyGrants" in spawned).toBe(false)

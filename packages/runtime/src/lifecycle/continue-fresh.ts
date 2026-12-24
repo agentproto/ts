@@ -559,7 +559,7 @@ async function continueAgentSessionFreshOnce(
     prompt: renderCheckpointPrompt(checkpoint),
     // Preserve lineage so the fresh session nests under the same parent
     // rather than becoming a detached root.
-    ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}),
+    ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
     // A predecessor that was explicitly rooted (`attach: false`) stays detached
     // across the handoff. Carried as the internal `detached` flag rather than
     // `attach: false`, which would also drop the lineage above.
@@ -619,7 +619,7 @@ async function continueAgentSessionFreshOnce(
   if (prev.operatorLabel) registry.setOperatorLabel(fresh.id, prev.operatorLabel)
   if (prev.labelAddressing) registry.setLabelAddressing(fresh.id, prev.labelAddressing)
   if (prev.operator) registry.setOperator(fresh.id, prev.operator, prev.operatorDigest, prev.operatorProved)
-  if (prev.toolDenyGrants) registry.setToolDenyGrants(fresh.id, prev.toolDenyGrants)
+  if (prev.toolDenyGrants || prev.inheritedToolDenyGrants) registry.setToolDenyGrants(fresh.id, prev.toolDenyGrants, prev.inheritedToolDenyGrants)
   if (prev.exposedToolOptIn) registry.setExposedToolOptIn(fresh.id, prev.exposedToolOptIn)
   // `pinned` (and its `pinnedOrder` slot) survives a continuation exactly like
   // `keepAlive` above: it is the only flag exempting a keepAlive row from the

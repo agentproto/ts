@@ -687,12 +687,10 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
   operatorDigest?: string
   /** True only when the launch proved {@link operator}; absent or not `true` is not proved (see `attested-identity.ts`). Daemon-written, copied only by a restart or continuation. */
   operatorProved?: boolean
-  /** The AIP-38 `tool:invoke` deny grants of the AGENT manifest's `tools` deny
-   *  items (`{kind: mcp, server, deny: [...]}`), computed once at spawn. The
-   *  `/mcp` gateway and the imported-call guard refuse a denied `<server>/<name>`
-   *  per call. Deny-only; absent when the manifest has no deny item. Copied onto
-   *  a continuation successor (restart, continue-fresh), never taken from a request. */
+  /** The AIP-38 `tool:invoke` deny grants of the AGENT manifest's `tools` deny items, computed once at spawn. The `/mcp` gateway and the imported-call guard refuse a denied `<server>/<name>` per call. Copied onto a continuation successor, never taken from a request. */
   toolDenyGrants?: Grant[]
+  /** The explicit refusals of the sessions that launched this one, copied when it started so they keep applying once a launcher is gone; carried like {@link toolDenyGrants}. */
+  inheritedToolDenyGrants?: Grant[]
   /** The tool names, allowlist and profile the spawn decided for this session; the gateway applies them to every request naming it. */
   toolRestrictions?: SessionToolRestrictions
   /** The tool names the AGENT manifest opted into with
@@ -1223,11 +1221,10 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  per-parent child quota (orchestrator WP4). Persisted so the tree
    *  survives a daemon restart. */
   parentSessionId?: string
-  /** This session asked to stay OFF its spawner's lineage (`attach: false`):
-   *  a deliberately detached root, recorded by the daemon at spawn so a
-   *  parentless row can be told apart from one the operator started. Not
-   *  caller-settable. Persisted with the descriptor. */
+  /** `attach: false`: a deliberately detached root, recorded by the daemon so a parentless row can be told apart from one the operator started. Not caller-settable. */
   detached?: boolean
+  /** The session the daemon attested started this one (its trusted caller, never the `parentSessionId` hint), kept apart from the lineage so a detached or re-attached spawn does not lose it. */
+  launchedBySessionId?: string
   /** A REMOTE parent: this session lives in a BOX daemon's registry while its
    *  parent lives in the HOST daemon's registry (see
    *  `docs/lineage-handover.md`, "Known gap - sessions running INSIDE a box"

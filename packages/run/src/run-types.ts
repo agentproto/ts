@@ -66,6 +66,8 @@ export interface RunLauncher {
   proved: boolean
   /** The explicit tool refusals the session carried then; they keep applying if the session is gone later. */
   denyGrants?: readonly object[]
+  /** The refusals the session inherited from the sessions that launched it, kept apart from its own: whether they apply is the operator's `tools.inheritDeny` setting. */
+  inheritedDenyGrants?: readonly object[]
 }
 
 export interface WorkflowRun {

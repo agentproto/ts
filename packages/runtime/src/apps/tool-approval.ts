@@ -12,8 +12,9 @@
 import type { ToolHandle } from "@agentproto/tool"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import { grantsOfCaller, type InheritedNow } from "../tools/inherit-deny.js"
 import type { Grant } from "@agentproto/policy"
+import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
@@ -77,7 +78,7 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[] }
+type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow }
 
 /**
  * Never execute without the declared policy and a human decision when required.
@@ -92,8 +93,9 @@ export async function authorizeAppTool(tool: ToolHandle, appId: string, args: Re
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // The names an explicit refusal may use: the tool's real exposed name when the caller knows the installed app (then only it counts).
   const names = opts.reachable ?? reachableNames(undefined, tool.id, appId)
-  for (const l of launchers) {
-    const refusal = names.map(n => toolDenyRefusal(snapshotGrantsOf(l), n, l.sessionId)).find(r => r !== undefined)
+  const now = await launchersNow(launchers)
+  for (const l of now.launchers) {
+    const refusal = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
     if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
   }
   const units: Array<string | undefined> = launchers.filter(l => l.gone !== true).map(l => l.sessionId)
@@ -115,8 +117,9 @@ async function judgeAppTool(
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A tool the session is refused by any name it answers to is refused here, through every door, before any rule is read or any question asked.
-  if (opts.callerSessionId !== undefined && opts.callerDenyGrants !== undefined && opts.callerDenyGrants.length > 0) {
-    const refusal = (opts.reachable ?? reachableNames(undefined, tool.id, appId)).map(n => toolDenyRefusal(opts.callerDenyGrants, n, opts.callerSessionId)).find(r => r !== undefined)
+  if (opts.callerSessionId !== undefined && ((opts.callerDenyGrants?.length ?? 0) > 0 || opts.callerInherited !== undefined)) {
+    const caller = { denyGrants: opts.callerDenyGrants, inherited: opts.callerInherited }
+    const refusal = (opts.reachable ?? reachableNames(undefined, tool.id, appId)).map(n => toolDenyRefusal(grantsOfCaller(caller, n, opts.callerSessionId), n, opts.callerSessionId)).find(r => r !== undefined)
     if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
   }
   // A TOOL.md may declare the action it performs; register it (idempotent) so

@@ -23,9 +23,7 @@ import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 import { clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { nativeTarget } from "../permissions/target-id.js"
-import { WEB_CLICK_CHANNEL as CLICK } from "../approvals/registry.js"
-import { createActionGate } from "../permissions/action-gate.js"
-import { installActionGate } from "../permissions/action-gate.js"
+import { createActionGate, installActionGate } from "../permissions/action-gate.js"
 import { withToolDenyGate } from "../tools/tool-deny-gate.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
@@ -38,6 +36,10 @@ const DENY = (name: string) => ({ principal: "*", effect: "deny", actions: [{ ac
 let dir: string
 const hinted = new Set<string>() // the daemon tools registered as read-only
 
+/** The sentence a caller of the route receives: the error inside the result, once. */
+const errorOf = (body: string): string => JSON.parse((JSON.parse(body) as { content: Array<{ text: string }> }).content[0]!.text).error as string
+const SENT_REFUSAL = 'app_tool_call: imported "fake".send: an explicit deny (policy input 0, grant 0) refuses agentproto/crm_send; nothing was sent.'
+
 /** What the daemon does for an imported tool: the real guard (with the names the installed apps expose it under) decides, and only then is the call sent. */
 const importedThroughGuard = (
   registry: ReturnType<typeof createSessionsRegistry>, appRegistry: ReturnType<typeof createAppRegistry>, engine: ReturnType<typeof createApprovalsEngine>,
@@ -46,7 +48,8 @@ const importedThroughGuard = (
   const guard = createImportedCallGuard({ registry, workspace: dir, approvals: engine, exposedNames: (alias, tool) => importedExposedNames(appRegistry.listApps(), alias, tool) })
   return async (alias: string, tool: string, args: unknown, sessionId?: string) => {
     const verdict = await guard({ alias, toolName: tool, args, ...(sessionId ? { context: { callerSessionId: sessionId } } : {}) } as never)
-    if (!verdict.allow) return { isError: true, content: [{ type: "text", text: verdict.reason }] }
+    // As `callImportedAppTool` (index.ts) does: a refusal is thrown, with the same words.
+    if (!verdict.allow) throw new Error(`app_tool_call: imported "${alias}".${tool}: ${verdict.reason}`)
     sent.push({ alias, tool, sessionId })
     return { content: [{ type: "text", text: "sent" }] }
   }
@@ -144,7 +147,7 @@ async function withDaemon(fn: (api: {
     approvals: engine,
     appRegistry,
     meta: { workspace: process.cwd(), registered: [] },
-    appToolCallDeps: { callImportedTool: importedThroughGuard(registry, appRegistry, engine, imported), dispatchTool: Object.assign(async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } }, { readOnlyHintOf: async (tool: string) => (hinted.has(tool) ? true : undefined) }) },
+    appToolCallDeps: { callImportedTool: importedThroughGuard(registry, appRegistry, engine, imported), dispatchTool: async (tool: string) => { dispatched.push(tool); return { content: [{ type: "text", text: "pong" }] } }, dispatchToolHint: async (tool: string) => (hinted.has(tool) ? true : undefined) },
   } as never)
   const base = `http://127.0.0.1:${port}`
   try {
@@ -236,7 +239,8 @@ describe("an imported tool an app exposes by name and also lists in ui.tools", (
     await withDaemon(async api => {
       const refused = api.session([DENY("crm_send")])
       const r = await api.postTo(CRM, "imported:fake/send", { id: refused })
-      expect(r.text).toContain("an explicit deny (policy input 0, grant 0) refuses agentproto/crm_send; nothing was sent.")
+      // The words the caller receives, with the verb's name said once.
+      expect(errorOf(r.text)).toBe(SENT_REFUSAL)
       expect(api.imported).toEqual([])
     })
   })
@@ -256,7 +260,7 @@ describe("an imported tool an app exposes by name and also lists in ui.tools", (
       const d = sessions.spawnAgent({ workspaceSlug: "default", cwd: process.cwd(), agentSession: quietSession(), adapterSlug: "claude-code", label: "s" })
       sessions.setToolDenyGrants(d.id, [DENY("crm_send")] as never)
       const refused = await performAppToolCall(appRegistry, { appId: CRM, tool: "imported:fake/send" }, { callImportedTool: importedThroughGuard(sessions, appRegistry, engine, sent), caller: { sessionId: d.id, denyGrants: [DENY("crm_send")] as never } } as never)
-      expect(JSON.stringify(refused)).toContain("an explicit deny (policy input 0, grant 0) refuses agentproto/crm_send; nothing was sent.")
+      expect(errorOf(JSON.stringify(refused))).toBe(SENT_REFUSAL)
       expect(sent).toEqual([])
     } finally {
       engine.dispose()
@@ -304,7 +308,7 @@ describe("a daemon tool the app lists, under a rule written for the session", ()
       expect(api.pending()).toBe(1)
       expect(api.dispatched).toEqual([])
       const [card] = api.engine.list({ status: "pending" })
-      await api.engine.decideByChannel(card!.id, "approve", CLICK, { ipAddress: "127.0.0.1", userAgent: "test" })
+      await api.engine.decideByChannel(card!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test" })
       const r = await call
       expect(r.text).toContain("pong")
       expect(api.dispatched).toEqual(["demo_ping"])

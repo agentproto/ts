@@ -141,6 +141,23 @@ describe("an imported call made by a step", () => {
       expect(JSON.stringify(res)).toContain(REFUSAL("pay_list"))
       expect(upstream).not.toHaveBeenCalled()
     })
+    it("the installed apps are asked for the names only when the caller, or a launcher, is refused something", async () => {
+      const asked: string[] = []
+      const spy = createImportedCallGuard({ registry, workspace, timeoutMs: 5_000, approvals: engine, exposedNames: (a, t) => { asked.push(`${a}/${t}`); return NAMES[`${a}/${t}`] ?? [] } })
+      const free = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: ({ sessionId: "acp", async *send() {}, async cancel() {}, async close() {} }) as AgentSessionLike, adapterSlug: "mock" }).id
+      // no refusal anywhere: a session, no session, a step of a run started by a session
+      expect((await direct(spy, free)).allow).toBe(true)
+      expect((await direct(spy)).allow).toBe(true)
+      proxy.setCallGuard(spy)
+      expect((await asStep([free], () => proxy.callTool("payments", "list", {}))).ok).toBe(true)
+      expect(asked).toEqual([])
+      // a refusal (own): asked, for the call itself and for a step
+      const refused = refusedSession("pay_list")
+      expect((await direct(spy, refused)).allow).toBe(false)
+      expect(asked).toEqual(["payments/list"])
+      expect((await asStep([refused], () => proxy.callTool("payments", "list", {}))).ok).toBe(false)
+      expect(asked).toEqual(["payments/list", "payments/list"])
+    })
     it("controls: a refusal for another tool, no session, and an app that is not installed change nothing", async () => {
       expect((await direct(guardWith(true), refusedSession("pay_other"))).allow).toBe(true)
       expect((await direct(guardWith(true))).allow).toBe(true)

@@ -262,7 +262,7 @@ import {
   BundleValidationError,
   type Bundle,
 } from "../bundles.js"
-import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
+import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"; import { callerRefusalsNow } from "../tools/inherit-deny.js"
 import type { WorktreeProvisioner } from "../git/isolation.js"
 
 import { contextContinuityInputSchema } from "../spawn/field-schemas.js"
@@ -5383,7 +5383,7 @@ export async function startHttpServer(
                         sessionId: toolCallerId,
                         optIn: toolCallerDesc?.exposedToolOptIn,
                         grants: exposedToolGrantsFor(opts.appRegistry, toolCallerDesc?.meta),
-                        denyGrants: toolCallerDesc?.toolDenyGrants,
+                        ...(await callerRefusalsNow(toolCallerDesc?.toolDenyGrants, opts.sessions ?? { get: () => undefined }, toolCallerId)),
                       },
                     }
                   : {}),

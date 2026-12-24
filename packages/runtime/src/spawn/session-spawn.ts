@@ -1369,7 +1369,7 @@ async function spawnAgentSessionOnce(
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         ...ctx.resumeLineageFields,
         onCancel: () => provisionAbort.abort(),
@@ -1402,7 +1402,7 @@ async function spawnAgentSessionOnce(
         ...(descriptorMcpServers ? { mcpServers: descriptorMcpServers } : {}),
         ...(spawnDefaults.skills.length > 0 ? { skills: spawnDefaults.skills } : {}),
         ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
-        ...(parentSessionId ? { parentSessionId } : {}),
+        ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
         ...(attachDecision.detached || ctx.input.detached ? { detached: true } : {}),
         ...(ctx.input.remoteParent ? { remoteParent: ctx.input.remoteParent } : {}),
         ...(ctx.input.credentialRelay ? { credentialRelay: ctx.input.credentialRelay } : {}),
@@ -1745,7 +1745,7 @@ async function spawnAgentSessionOnce(
         id: mintedSessionId,
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator ? { ...(recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}), operatorProved: ctx.recordedOperatorProved === true } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         workspaceSlug: resolvedSlug,
         cwd: ctx.cwd,
@@ -1757,7 +1757,7 @@ async function spawnAgentSessionOnce(
         ...(ctx.input.label ? { label: ctx.input.label } : {}),
         ...(ctx.input.title ? { title: ctx.input.title } : {}),
         ...(ctx.input.model ? { model: ctx.input.model } : {}),
-        ...(parentSessionId ? { parentSessionId } : {}),
+        ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
         ...(ctx.input.maxCostUsd !== undefined ? { maxCostUsd: ctx.input.maxCostUsd } : {}),
         ...(ctx.input.costBudget !== undefined ? { costBudget: ctx.input.costBudget } : {}),
       })
@@ -1971,7 +1971,7 @@ async function spawnAgentSessionOnce(
       ctx.unstageSpawningCaller = stageSpawningCaller(mintedSessionId, {
         meta: spawnDescriptorMeta(),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}), ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
       })
       const localStart = await startLocalAgentSession(
         await localStartOptions(ctx.cwd, () => {
@@ -2055,7 +2055,7 @@ async function spawnAgentSessionOnce(
       id: mintedSessionId,
       ...ctx.launchIdentity,
       ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
-      ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+      ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.inheritedToolDenyGrants ? { inheritedToolDenyGrants: ctx.inheritedToolDenyGrants } : {}),
       ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
       ...(ctx.input.replaces ? { replaces: ctx.input.replaces } : {}),

@@ -5,24 +5,54 @@
 
 import type { RunLauncher } from "@agentproto/run"
 import type { Grant } from "@agentproto/policy"
-import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { toolDenyRefusal } from "../tools/tool-deny-refusal.js"
+import { configuredInheritDenyMode, noteInheritedForRun, type InheritDenyMode } from "../tools/inherit-deny.js"
+import { inheritedRefusalsOf, unionGrants, type RefusalRow } from "./inherited-refusals.js"
 
-/** The refusals a launcher carried at launch. The run record types them loosely (`@agentproto/run` does not depend on the policy package); this is the one place that reads them back as grants. */
-export function snapshotGrantsOf(l: RunLauncher): Grant[] {
+/** What a launcher carried at launch as its own, as grants. The run record types them loosely (`@agentproto/run` does not depend on the policy package); this is the one place that reads them back. */
+function ownSnapshotOf(l: RunLauncher): Grant[] {
   return (l.denyGrants ?? []) as Grant[]
 }
 
-/** Every refusal the launchers carried, once each. */
-export function inheritedDenyGrants(launchers: readonly RunLauncher[] | undefined): Grant[] {
-  const seen = new Set<string>()
-  const out: Grant[] = []
-  for (const l of launchers ?? []) {
-    for (const g of snapshotGrantsOf(l)) {
-      const key = JSON.stringify(g)
-      if (!seen.has(key)) { seen.add(key); out.push(g) }
-    }
-  }
-  return out
+/** What a launcher inherited, as grants, whether or not the setting applies it. */
+export function inheritedSnapshotOf(l: RunLauncher): Grant[] {
+  return (l.inheritedDenyGrants ?? []) as Grant[]
+}
+
+/** The setting as one call read it, and the launchers as that call saw them (their refusals as the sessions have them now). */
+export interface LaunchersNow {
+  readonly launchers: readonly RunLauncher[]
+  readonly mode: InheritDenyMode
+}
+
+/**
+ * The refusals that apply for a launcher: its own, and what it inherited only when the setting is `on`. The single
+ * conversion of a launcher's refusals to grants, so a run and a session read the setting the same way. The setting is passed
+ * in: a call reads it once (`launchersNow`) and hands that value to everything that judges the call.
+ */
+export function snapshotGrantsOf(l: RunLauncher, mode: InheritDenyMode): Grant[] {
+  const own = ownSnapshotOf(l)
+  return mode === "on" && l.inheritedDenyGrants?.length ? unionGrants(own, inheritedSnapshotOf(l)) : own
+}
+
+/** `snapshotGrantsOf`, and under `report` one line when the inherited refusals alone would refuse `tool`. */
+export function grantsJudgedFor(l: RunLauncher, tool: string, mode: InheritDenyMode): Grant[] {
+  noteInheritedForRun(ownSnapshotOf(l), inheritedSnapshotOf(l), tool, l.sessionId, mode)
+  return snapshotGrantsOf(l, mode)
+}
+
+/** What the launchers inherited, once each, whatever the setting: the copy a session started for the run keeps (inert under `report`). */
+export function inheritedCopyOf(launchers: readonly RunLauncher[] | undefined): Grant[] {
+  return unionGrants([], (launchers ?? []).flatMap(inheritedSnapshotOf))
+}
+
+/**
+ * What the launchers carried as their own, once each, whatever the setting: the only refusals a session started for the run
+ * takes as its own. What they inherited goes apart (`inheritedCopyOf`), so turning the setting back to `report` releases it
+ * while the launchers' own refusals keep binding.
+ */
+export function ownDenyGrants(launchers: readonly RunLauncher[] | undefined): Grant[] {
+  return unionGrants([], (launchers ?? []).flatMap(ownSnapshotOf))
 }
 
 /** `own` and `inherited`, once each. */
@@ -32,15 +62,32 @@ export function mergeDenyGrants(own: readonly Grant[] | undefined, inherited: re
 }
 
 /** The first launcher that is explicitly refused `tool`, with the reason. */
-export function launcherRefusedTool(launchers: readonly RunLauncher[] | undefined, tool: string): { sessionId: string; reason: string } | undefined {
-  for (const l of launchers ?? []) {
-    const r = toolDenyRefusal(snapshotGrantsOf(l), tool, l.sessionId)
+export function launcherRefusedTool(now: LaunchersNow, tool: string): { sessionId: string; reason: string } | undefined {
+  for (const l of now.launchers) {
+    const r = toolDenyRefusal(grantsJudgedFor(l, tool, now.mode), tool, l.sessionId)
     if (r !== undefined) return { sessionId: l.sessionId, reason: r.reason }
   }
   return undefined
 }
 
-/** What a launcher is refused now: the copy taken at launch and, while the session still exists, what it is refused today. */
-export function refusalsOf(l: RunLauncher, sessions: { get(id: string): { toolDenyGrants?: readonly Grant[] } | undefined }): Grant[] {
-  return mergeDenyGrants(snapshotGrantsOf(l), sessions.get(l.sessionId)?.toolDenyGrants ?? [])
+type Rows = { get(id: string): (RefusalRow & { toolDenyGrants?: readonly Grant[] }) | undefined }
+
+/** The launcher with what its session is refused today added to the copy taken at launch, own and inherited each kept apart. */
+export function refreshedLauncher(l: RunLauncher, sessions: Rows): RunLauncher {
+  const row = sessions.get(l.sessionId)
+  const inherited = mergeDenyGrants(inheritedSnapshotOf(l), row === undefined ? [] : inheritedRefusalsOf(l.sessionId, id => sessions.get(id)))
+  const own = mergeDenyGrants(ownSnapshotOf(l), row?.toolDenyGrants ?? [])
+  const { denyGrants: _o, inheritedDenyGrants: _i, ...rest } = l
+  return { ...rest, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}) }
+}
+
+/**
+ * The launchers as the sessions have them now, and the `tools.inheritDeny` setting, each read once for the call. The setting is
+ * read only when a launcher carries refusals it inherited (as launched, or as its session has them now): what the setting decides
+ * is whether those apply, so with none there is nothing to read. `sessions` is omitted for launchers already refreshed.
+ */
+export async function launchersNow(launchers: readonly RunLauncher[] | undefined, sessions?: Rows): Promise<LaunchersNow> {
+  const list = (launchers ?? []).map(l => (sessions === undefined ? l : refreshedLauncher(l, sessions)))
+  const mode = list.some(l => inheritedSnapshotOf(l).length > 0) ? await configuredInheritDenyMode() : "report"
+  return { launchers: list, mode }
 }
