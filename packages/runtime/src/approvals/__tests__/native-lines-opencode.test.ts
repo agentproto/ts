@@ -145,6 +145,16 @@ describe("an OpenCode launch with ask lines", () => {
     expect(view.onlyIfAsked.map(r => r.reason)).toEqual(["builtin_agents_unknown"])
   })
 
+  it("a markdown file named like a built-in agent: no line, the limit names the agent and the file", async () => {
+    rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
+    report = { written: [], keptDeny: [], unknownKeys: [], agents: [], limit: { kind: "builtin-agent-overridden", agents: ["explore"], files: ["/p/.opencode/agents/explore.md"] } }
+    const out = await launch({ operator: "operator:drafter" })
+    const view = (await nativeLinesView(out.descriptor.id)).nativeLines!
+    expect(view.lines).toEqual([])
+    expect(view.adapter?.limit).toContain("explore.md")
+    expect(view.onlyIfAsked.map(r => r.reason)).toEqual(["builtin_agent_overridden"])
+  })
+
   it("what was put back in an agent's block, and the agents a markdown file defines, are said", async () => {
     rules = sealed({ agents: { drafter: { rules: { [`${H}shell`]: RM } } } })
     report = { written: ["shell"], keptDeny: [], unknownKeys: [], agents: ["explore"], restoredDeny: { explore: ["shell"] }, agentsNotWritten: ["plan"] }

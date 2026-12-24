@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { opencodeBuiltinAgents, readOpencodeConfigs, withOpencodeAskLines, type OpencodeBuiltinAgents } from "../opencode-permission.js"
+import { OPENCODE_BUILTIN_VERSION, opencodeBuiltinAgents, readOpencodeConfigs, withOpencodeAskLines, type OpencodeBuiltinAgents } from "../opencode-permission.js"
 
 type B = Record<string, unknown>
 const parse = (s: string | undefined) => JSON.parse(s ?? "{}")
@@ -54,6 +54,16 @@ describe("the built-in agents of the pinned OpenCode, as measured", () => {
   })
 })
 
+describe("the measured table follows the pinned version", () => {
+  it("the version the table was measured on is the one the adapter pins: a bump without a new measure fails here", () => {
+    const manifest = readFileSync(new URL("../../../../adapters/opencode/OPENCODE.md", import.meta.url), "utf8")
+    const pinned = [...manifest.matchAll(/@opencode\/cli@(\d+\.\d+\.\d+)/g)].map(m => m[1])
+    expect(pinned.length).toBeGreaterThan(0)
+    for (const v of pinned) expect(v).toBe(OPENCODE_BUILTIN_VERSION)
+    expect(manifest).toContain(`range: "=${OPENCODE_BUILTIN_VERSION}"`)
+  })
+})
+
 describe("a built-in agent's refusal that held without our line holds with it", () => {
   it("an `edit` line: explore, plan, summary and title get their refusal back; build, general and compaction are left alone", () => {
     const { env, report } = ask(undefined, ["edit"])
@@ -61,7 +71,7 @@ describe("a built-in agent's refusal that held without our line holds with it", 
     expect(Object.keys(agent).sort()).toEqual(["explore", "plan", "summary", "title"])
     expect(agent.explore!.permission).toEqual({ edit: "deny" })
     expect(agent.summary!.permission).toEqual({ edit: "deny" })
-    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "allow" } })
+    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "ask" } })
     expect(report.restoredDeny).toEqual({ explore: ["edit"], plan: ["edit"], summary: ["edit"], title: ["edit"] })
     expect(report.written).toEqual(["edit"])
   })
@@ -76,7 +86,7 @@ describe("a built-in agent's refusal that held without our line holds with it", 
     expect(agent.explore!.permission).toMatchObject({ shell: "ask", webfetch: "ask", external_directory: "ask" })
     // `subagent` stays refused by the restored `*: deny`: no entry of its own
     expect(agent.explore!.permission.subagent).toBeUndefined()
-    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "allow" } })
+    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "ask" } })
     expect(agent.build).toBeUndefined()
     expect(agent.compaction).toBeUndefined()
   })
@@ -115,15 +125,34 @@ describe("a built-in agent's refusal that held without our line holds with it", 
     expect(parse(back.env).agent.plan).toBeDefined()
   })
 
-  it("an agent a markdown file defines or overrides is not written, and the report names it", () => {
+  const mdFiles = (...names: string[]) => {
     const dir = mkdtempSync(join(tmpdir(), "oc-md-"))
     mkdirSync(join(dir, ".opencode", "agents"), { recursive: true })
-    writeFileSync(join(dir, ".opencode", "agents", "explore.md"), "---\ndescription: mine\n---\nbody\n")
-    const files = readOpencodeConfigs({ projectFiles: ["opencode.json", ".opencode/opencode.json"] } as never, dir, {})
+    for (const n of names) writeFileSync(join(dir, ".opencode", "agents", `${n}.md`), "---\ndescription: mine\n---\nbody\n")
+    return readOpencodeConfigs({ projectFiles: ["opencode.json", ".opencode/opencode.json"] } as never, dir, {})
+  }
+
+  it("a markdown file named like a built-in agent that has a refusal to put back: no line at all, the limit names the agent and the file", () => {
+    const files = mdFiles("explore")
     const { env, report } = ask(undefined, ["edit"], files)
-    expect(parse(env).agent.explore).toBeUndefined()
-    expect(parse(env).agent.plan).toBeDefined()
+    expect(env).toBeUndefined()
+    expect(report.written).toEqual([])
+    expect(report.limit).toMatchObject({ kind: "builtin-agent-overridden", agents: ["explore"] })
+    expect((report.limit as { files: string[] }).files[0]).toMatch(/explore\.md$/)
+  })
+
+  it("the same file when nothing is to be put back for that agent (explore allows shell): the lines stay written", () => {
+    const { env, report } = ask(undefined, ["shell"], mdFiles("explore"))
+    expect(parse(env).permission.shell).toBe("ask")
+    expect(report.limit).toBeUndefined()
     expect(report.agentsNotWritten).toEqual(["explore"])
+  })
+
+  it("a markdown file with the name of no built-in agent, or an agent disabled in JSON: nothing changes", () => {
+    const { env, report } = ask(undefined, ["edit"], mdFiles("zzmine"))
+    expect(report.limit).toBeUndefined()
+    expect(parse(env).agent.explore).toBeDefined()
+    expect(parse(ask(undefined, ["edit"], [f("g", { agent: { explore: { disable: true } } })]).env).agent.explore).toBeUndefined()
   })
 
   it("a name that is neither a built-in nor defined by the operator is never created", () => {
@@ -180,7 +209,18 @@ describe("crossing built-in agents, keys, operator layers and our lines, against
       const out = withOpencodeAskLines(Object.keys(inline).length ? JSON.stringify(inline) : undefined, lines, files, known())
       return { files, inline, out }
     }
+    const hasAllow = (v: unknown): boolean => v === "allow" || (!!v && typeof v === "object" && Object.values(v as B).includes("allow"))
     const verify = (agent: string, orders: B[][], produced: B, inlineBefore: B, lines: string[]): void => {
+      // A value `allow` of a key our lines ask is written nowhere: only the operator's own entries, as they were, may still say it.
+      const mine = (blk: B | undefined, before: B | undefined): void => {
+        for (const [k, v] of Object.entries(blk ?? {})) {
+          if (!hasAllow(v) || !(lines.includes("*") || lines.some(l => l === k || canon(l) === canon(k)))) continue
+          if (before && JSON.stringify(before[k]) === JSON.stringify(v)) continue
+          throw new Error(JSON.stringify({ allowWritten: k, v, agent, lines, produced, inlineBefore }))
+        }
+      }
+      mine(produced.permission as B | undefined, inlineBefore.permission as B | undefined)
+      for (const [n, def] of Object.entries((produced.agent as B | undefined) ?? {})) mine((def as B).permission as B | undefined, ((inlineBefore.agent as B | undefined)?.[n] as B | undefined)?.permission as B | undefined)
       for (const order of orders) {
         const base = (agent in MEASURED ? MEASURED[agent]! : [["*", "*", "allow"]]) as Array<[string, string, string]>
         const layersOf = (blocks: B[], inl: B) => {

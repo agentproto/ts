@@ -148,7 +148,7 @@ export function mergeOpencodePermission(
  * softens it (measured: with `edit: ask` a build session's explore sub-agent got its `edit` through the handler and the file changed), while an agent's own
  * block in the config comes after ours and holds.
  */
-const OPENCODE_BUILTIN_VERSION = "2.6.7"
+export const OPENCODE_BUILTIN_VERSION = "2.6.7"
 const OPENCODE_DEFAULTS: Block = { "*": "allow", read: { "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" } }
 const builtinAgents = (planDir: string): Readonly<Record<string, Block>> => ({
   build: { question: "allow" },
@@ -211,12 +211,14 @@ export interface OpencodeAskReport {
   /** Agents that exist but whose block was not written: a markdown file defines or overrides them, and a block of ours could change what that file says. */
   agentsNotWritten: string[]
   /** Why nothing was written, when that is so: a config file that is not strict JSON (comments?) hides a possible `deny`; the inline value is not a JSON object. */
-  limit?: { kind: "config-unreadable"; files: string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: string[] } | { kind: "builtin-agents-unknown"; reason: "version" | "home" | "platform"; version?: string }
+  limit?: { kind: "config-unreadable"; files: string[] } | { kind: "inline-not-json" } | { kind: "config-order-unknown"; files: string[] } | { kind: "builtin-agent-overridden"; agents: string[]; files: string[] } | { kind: "builtin-agents-unknown"; reason: "version" | "home" | "platform"; version?: string }
 }
 
 type Block = Record<string, unknown>
 const isObject = (v: unknown): v is Block => typeof v === "object" && v !== null && !Array.isArray(v)
 const asBlock = (v: unknown): Block => (typeof v === "string" ? { "*": v } : isObject(v) ? { ...v } : {})
+/** An allow is asked where our lines ask the key: nothing is allowed behind our question. A deny stays, whatever it is nested in. */
+const asAsked = (v: unknown): unknown => (v === "allow" ? "ask" : isObject(v) ? Object.fromEntries(Object.entries(v).map(([p, a]) => [p, a === "allow" ? "ask" : a])) : v)
 const isDeny = (v: unknown): boolean => v === "deny" || (isObject(v) && Object.values(v).includes("deny"))
 
 /** What each of the config files holds, read as strict JSON. A file that exists and is not a JSON object is `unreadable` (JSONC with comments, for one). */
@@ -334,7 +336,7 @@ function overlay(layers: readonly Block[], keys: readonly string[], keptDeny: Se
       const refused = denied(layers, k, strongest)
       const after = globs.some(g => meets(g, k))
       if (!refused && !after) continue
-      out[k] = effective(layers, k)
+      out[k] = asAsked(effective(layers, k))
       if (refused && !covered(layers, k, strongest)) keptDeny.add(k)
       else coveredKeys.add(k)
       if (refused && isGlob(k)) globs.push(k)
@@ -343,10 +345,7 @@ function overlay(layers: readonly Block[], keys: readonly string[], keptDeny: Se
   return out
 }
 
-const hasDeny = (v: unknown): boolean => v === "deny" || (isObject(v) && Object.values(v).includes("deny"))
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
-/** An allow is asked where our lines ask the key: nothing is allowed behind our question. A deny stays, whatever it is nested in. */
-const asAsked = (v: unknown): unknown => (v === "allow" ? "ask" : isObject(v) ? Object.fromEntries(Object.entries(v).map(([p, a]) => [p, a === "allow" ? "ask" : a])) : v)
 
 /**
  * What an agent must say after our general lines so that what it refused before them is still refused (`before`: the agent's rule list without our lines;
@@ -366,15 +365,15 @@ function restore(before: readonly Block[], after: readonly Block[], asked: reado
   const out: Block = {}
   const starBefore = effective(before, "*")
   const starAfter = effective(after, "*")
-  const replay = hasDeny(starBefore) && !sameValue(starBefore, starAfter)
+  const replay = isDeny(starBefore) && !sameValue(starBefore, starAfter)
   if (replay) out["*"] = starBefore
   for (const name of names) {
     const was = effective(before, name)
     if (was === undefined) continue
-    const target = replay && (asked.includes("*") || asked.some(a => meets(a, name))) ? asAsked(was) : was
+    const target = asked.includes("*") || asked.some(a => meets(a, name)) ? asAsked(was) : was
     // Only what the agent would not answer as before: what `*` and the keys written so far already give is not written again.
     const got = effective([...after, out], name)
-    if (replay ? !sameValue(got, target) : hasDeny(was) && !sameValue(got, was)) out[name] = target
+    if (replay ? !sameValue(got, target) : isDeny(was) && !sameValue(got, target)) out[name] = target
   }
   return out
 }
@@ -443,7 +442,9 @@ export function withOpencodeAskLines(
       }
     }
   }
-  const markdownAgents = new Set(files.flatMap(f => ("markdownAgent" in f ? [f.markdownAgent] : [])))
+  const markdownFiles = new Map<string, string[]>()
+  for (const f of files) if ("markdownAgent" in f) markdownFiles.set(f.markdownAgent, [...(markdownFiles.get(f.markdownAgent) ?? []), f.file])
+  const markdownAgents = new Set(markdownFiles.keys())
   const kept = new Set<string>()
   const coveredKeys = new Set<string>()
   const ours = overlay(permLayers, known, kept, coveredKeys, inline.permission !== undefined)
@@ -456,9 +457,9 @@ export function withOpencodeAskLines(
   const permLayersWithOurs = inline.permission !== undefined ? [...permLayers.slice(0, -1), block] : [...permLayers, block]
   const asked = Object.keys(ours).filter(k => ours[k] === "ask")
   // Every agent that exists: the built-in ones of the table and the ones the operator defines, minus the disabled ones and the ones a markdown file defines.
+  const overridden: string[] = []
   for (const name of new Set([...effectiveAgents.keys(), ...Object.keys(table)])) {
     if (disabled.get(name) === true) continue
-    if (markdownAgents.has(name)) { report.agentsNotWritten.push(name); continue }
     const perm = effectiveAgents.get(name) ?? {}
     const own = agentLayers.get(name) ?? []
     const base: Block[] = table[name] !== undefined ? [OPENCODE_DEFAULTS, table[name]!] : [OPENCODE_DEFAULTS]
@@ -467,6 +468,13 @@ export function withOpencodeAskLines(
     const mine = reached.length === 0 ? {} : overlay([...permLayers, ...own], reached, new Set(), coveredKeys)
     // A refusal the agent had before our general line (its built-in one, or a layer's) comes back after it, with the value it had.
     const restored = restore([...base, ...permLayers, ...own], [...base, ...permLayersWithOurs, ...own, mine], asked)
+    // A markdown file that carries the name of an agent: its own block is not ours to write. If that agent has a refusal to put back, a general line would
+    // soften it and nothing can restore it: no line at all, and the limit names the file.
+    if (markdownAgents.has(name)) {
+      if (table[name] !== undefined && Object.keys(restored).length > 0) overridden.push(name)
+      else report.agentsNotWritten.push(name)
+      continue
+    }
     const lines: Block = { ...mine }
     for (const [k, v] of Object.entries(restored)) { delete lines[k]; lines[k] = v }
     if (Object.keys(lines).length === 0) continue
@@ -478,9 +486,10 @@ export function withOpencodeAskLines(
     next.agent = agents
     report.agents.push(name)
     report.agentLines[name] = Object.keys(mine).filter(k => mine[k] === "ask" && restored[k] === undefined)
-    const back = Object.keys(restored).filter(k => hasDeny(restored[k]))
+    const back = Object.keys(restored).filter(k => isDeny(restored[k]))
     if (back.length > 0) report.restoredDeny[name] = back
   }
+  if (overridden.length > 0) return { env: prior, report: { ...report, agents: [], agentLines: {}, restoredDeny: {}, agentsNotWritten: [], limit: { kind: "builtin-agent-overridden", agents: overridden, files: overridden.flatMap(n => markdownFiles.get(n) ?? []) } } }
   if (Object.keys(ours).length === 0 && report.agents.length === 0) return keptAll()
   report.written = Object.keys(ours).filter(k => ours[k] === "ask")
   report.keptDeny = [...kept].sort()

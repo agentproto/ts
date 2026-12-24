@@ -41,6 +41,7 @@ const limitText = (a: NonNullable<AppliedLines["adapter"]>): string | undefined 
   a.limit === undefined ? undefined
   : a.limit.kind === "config-unreadable" ? `no line was written: an OpenCode config file could not be read as strict JSON (a comment or a trailing comma?): ${a.limit.files.join(", ")}; the rules apply only when OpenCode asks`
   : a.limit.kind === "config-order-unknown" ? `no line was written: several global OpenCode config files carry a permission for these tools and OpenCode's order between them could not be established: ${a.limit.files.join(", ")}; the rules apply only when OpenCode asks`
+  : a.limit.kind === "builtin-agent-overridden" ? `no line was written: a markdown file defines a built-in OpenCode agent (${a.limit.agents.join(", ")}: ${a.limit.files.join(", ")}) that refuses a tool our line would soften, and its block is not ours to write; the rules apply only when OpenCode asks`
   : a.limit.kind === "builtin-agents-unknown" ? `no line was written: the built-in agents of this OpenCode are only known for the version measured (${a.limit.reason === "version" ? `this one is ${a.limit.version ?? "not pinned"}` : `the ${a.limit.reason} could not be established`}), and a general line would soften what they refuse; the rules apply only when OpenCode asks`
   : "no line was written: the inline OpenCode config is not a JSON object"
 

@@ -196,7 +196,7 @@ describe("the order of the config files, and a deny seen in any layer", () => {
   it("a star keeps the effective value of a key one layer denies and another covers: never a deny the harness would not apply", () => {
     const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("far", { shell: "deny", read: "deny" }), f("near", { shell: "allow" })])
     const perm = parse(env).permission
-    expect(perm.shell).toBe("allow")
+    expect(perm.shell).toBe("ask")
     expect(perm.read).toBe("deny")
     expect(Object.keys(perm).indexOf("*")).toBeLessThan(Object.keys(perm).indexOf("shell"))
     expect(report.keptDeny).toEqual(["read"])
@@ -222,14 +222,14 @@ describe("an effective value is written for a key a layer denies: never the raw 
 
   it("A: a file denies bash, a nearer file allows by `*`, a rule on every tool: bash is written as allowed, not denied", () => {
     const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("far", { bash: "deny" }), f("near", { "*": "allow" })])
-    expect(parse(env).permission).toEqual({ "*": "ask", bash: "allow" })
+    expect(parse(env).permission).toEqual({ "*": "ask", bash: "ask" })
     expect(report.coveredDeny).toEqual(["bash"])
     expect(report.keptDeny).toEqual([])
   })
 
   it("B: the family takes one value: `shell: allow, bash: deny` then `shell: allow` is allowed for both names", () => {
     const { env } = withOpencodeAskLines(undefined, ["*"], [f("a", { shell: "allow", bash: "deny" }), f("b", { shell: "allow" })])
-    expect(parse(env).permission).toEqual({ "*": "ask", shell: "allow", bash: "allow" })
+    expect(parse(env).permission).toEqual({ "*": "ask", shell: "ask", bash: "ask" })
   })
 
   it("C: a deny in a pattern under bash is not softened by a shell line: the key is kept, the report says so", () => {
@@ -241,7 +241,7 @@ describe("an effective value is written for a key a layer denies: never the raw 
 
   it("D: patterns of two layers are one list: the deny of the first stays after a star line, with the allow of the second", () => {
     const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("a", { bash: { "zzcible *": "deny" } }), f("b", { bash: { "ls *": "allow" } })])
-    expect(parse(env).permission).toEqual({ "*": "ask", bash: { "zzcible *": "deny", "ls *": "allow" } })
+    expect(parse(env).permission).toEqual({ "*": "ask", bash: { "zzcible *": "deny", "ls *": "ask" } })
     expect(report.keptDeny).toEqual(["bash"])
   })
 
@@ -320,14 +320,14 @@ describe("a permission key is read as a glob (measured: sh*, ?hell and *ell deny
 
   it("a denied glob followed by an allow of a simple key it covers: after a star line the allow is put back after it", () => {
     const { env, report } = withOpencodeAskLines(undefined, ["*"], [f("a", { "srv_*": "deny", srv_x: "allow" })])
-    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["srv_x", "allow"]])
+    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["srv_x", "ask"]])
     expect(report.keptDeny).toEqual(["srv_*"])
     expect(report.coveredDeny).toEqual(["srv_x"])
   })
 
   it("two globs are taken to overlap: the later one keeps its value after the first", () => {
     const { env } = withOpencodeAskLines(undefined, ["*"], [f("a", { "s*": "allow", "srv_*": "deny", "sx*": "allow" })])
-    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["sx*", "allow"]])
+    expect(Object.entries(parse(env).permission)).toEqual([["*", "ask"], ["srv_*", "deny"], ["sx*", "ask"]])
   })
 })
 
@@ -408,9 +408,9 @@ describe("one matching function for the global files and for a key: aliases, glo
 
   it("a denied glob that meets an alias: the later allow of the alias is put back after the glob", () => {
     const one = (permission: unknown) => withOpencodeAskLines(undefined, ["*"], [{ file: "a", value: { permission } }])
-    expect(Object.entries(parse(one({ "sh*": "deny", bash: "allow" }).env).permission)).toEqual([["*", "ask"], ["sh*", "deny"], ["bash", "allow"]])
-    expect(Object.entries(parse(one({ "w*": "deny", edit: "allow" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["edit", "allow"]])
-    expect(Object.entries(parse(one({ "w*": "deny", apply_patch: "allow" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["apply_patch", "allow"]])
+    expect(Object.entries(parse(one({ "sh*": "deny", bash: "ask" }).env).permission)).toEqual([["*", "ask"], ["sh*", "deny"], ["bash", "ask"]])
+    expect(Object.entries(parse(one({ "w*": "deny", edit: "ask" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["edit", "ask"]])
+    expect(Object.entries(parse(one({ "w*": "deny", apply_patch: "ask" }).env).permission)).toEqual([["*", "ask"], ["w*", "deny"], ["apply_patch", "ask"]])
   })
 })
 
