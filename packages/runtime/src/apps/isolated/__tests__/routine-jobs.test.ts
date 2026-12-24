@@ -68,7 +68,8 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   return { scheduler, inner, events, registrar, job, seen, src, dir, file }
 }
 const noOrigin = { headers: {}, socket: { localPort: 4711 } } as unknown as IncomingMessage
-const asOperator = <T,>(fn: () => T): T => runWithReach(noOrigin, () => runWithProof({ current: () => ({ kind: "operator" }) as CallerProof }, fn))
+const operatorProof: CallerProof = { kind: "operator" }
+const asOperator = <T,>(fn: () => T): T => runWithReach(noOrigin, () => runWithProof({ current: () => operatorProof }, fn))
 const page = { headers: { origin: "http://other.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
 
 describe("a routine an app declares fires with no request, and acts for that app only while the job is the registrar's own", () => {
@@ -275,7 +276,7 @@ describe("what is announced about such a job, and the window before the registra
       const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
       await inner.run(lost.id); await inner.run(plain.id)
       const read = (id: string) => JSON.stringify([scheduler.get(id), scheduler.runs({ jobId: id })])
-      const asRequest = <T,>(r: IncomingMessage | undefined, proof: CallerProof, fn: () => T): T => runWithReach(r as IncomingMessage, () => runWithProof({ current: () => proof }, fn))
+      const asRequest = <T,>(r: IncomingMessage, proof: CallerProof, fn: () => T): T => runWithReach(r, () => runWithProof({ current: () => proof }, fn))
       const operator: CallerProof = { kind: "operator" }
       const anonymous: CallerProof = { kind: "anonymous" }
       expect(asRequest(noOrigin, operator, () => read(lost.id))).toMatch(/SECRET-OF-APP/)
@@ -289,7 +290,7 @@ describe("what is announced about such a job, and the window before the registra
     const { scheduler, inner } = await rig()
     const server = createServer((req, res) => {
       const path = new URL(req.url ?? "/", "http://x").pathname
-      void runWithReach(req, () => runWithProof({ current: () => ({ kind: "operator" }) as CallerProof }, () => handleCron(req, res, path, scheduler))).then(handled => { if (!handled) { res.writeHead(404); res.end() } })
+      void runWithReach(req, () => runWithProof({ current: () => operatorProof }, () => handleCron(req, res, path, scheduler))).then(handled => { if (!handled) { res.writeHead(404); res.end() } })
     })
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
     try {

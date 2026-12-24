@@ -12,7 +12,7 @@ import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js
 import { launcherRefusal, surfaceNote } from "../tools/launcher-gate.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
-import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS, type CronScheduler } from "../automation/cron-scheduler.js"
+import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
 import { createSessionTurnObserver } from "../automation/cron-turn-observer.js"
 import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
@@ -96,6 +96,8 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
   cronScheduler: CronScheduler
   routineRegistrar: RoutineRegistrar
   stopRoutineReconcile: () => void
+  /** The job as the scheduler itself holds it, with no view that hides output in between. */
+  jobOf: (jobId: string) => CronJob | undefined
 } {
   // Cron scheduler — singleton per daemon, persisted to
   // ~/.agentproto/cron-jobs.json. Jobs survive daemon restarts;
@@ -149,7 +151,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     onMissing: deps.onMissing,
   })
   registrarRef = routineRegistrar
-  return { cronScheduler, routineRegistrar, stopRoutineReconcile }
+  return { cronScheduler, routineRegistrar, stopRoutineReconcile, jobOf: id => innerScheduler.get(id) }
 }
 
 export interface WorkflowRunnerForDeps {
