@@ -7,7 +7,7 @@
  * gate, so a rule written for `Write` is checked against what a Claude Code session really produces.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
@@ -211,6 +211,26 @@ describe("a name that could not be established (no announcement): the title is n
     installDaemonMounts(() => ["agentproto"])
     rules = sealed({ defaults: { rules: { "agentproto/session_list": "ask" } } })
     const r = await replay("mcp-daemon", { announce: false, noMeta: true, title: "mcp__agentproto__session_list" })
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    let settled = false
+    void r.answered.then(() => { settled = true })
+    await new Promise(res => setTimeout(res, 50))
+    expect(settled).toBe(false)
+  })
+})
+
+describe("a hooks.json rule matches the tool's own name", () => {
+  const writeHooks = (): void => {
+    mkdirSync(join(tmp, ".agentproto"), { recursive: true })
+    writeFileSync(join(tmp, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: [{ id: "no-write", plane: "semantic", match: { tool: "Write" }, action: "deny" }] }))
+  }
+  it("a rule `match.tool: Write` refuses the prompt titled \"Write new.txt\" (before, it matched the title and so nothing)", async () => {
+    writeHooks()
+    await expect((await replay("write")).answered).resolves.toEqual({ optionId: "reject" })
+  })
+  it("a prompt whose name could not be established keeps the title: that rule does not reach it", async () => {
+    writeHooks()
+    const r = await replay("write", { announce: false, noMeta: true })
     await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
     let settled = false
     void r.answered.then(() => { settled = true })
