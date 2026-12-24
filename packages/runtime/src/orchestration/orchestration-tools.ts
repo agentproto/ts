@@ -69,6 +69,7 @@ import {
   ACTIVITY_KINDS,
   ACTIVITY_SOURCES,
   ACTIVITY_STATES,
+  activityTailFields,
   type ActivityListFilter,
 } from "./activity-projection.js"
 
@@ -128,9 +129,7 @@ const compactActivityRecord = (a: ActivityRecord) => ({
   ...(a.waitingOn !== undefined ? { waitingOn: a.waitingOn } : {}),
   startedAt: a.startedAt,
   ...(a.endedAt !== undefined ? { endedAt: a.endedAt } : {}),
-  ...(a.staleSince !== undefined ? { staleSince: a.staleSince } : {}),
-  ...(a.taskId !== undefined ? { taskId: a.taskId } : {}),
-  ...(a.turn !== undefined ? { turn: a.turn } : {}),
+  ...activityTailFields(a),
 })
 
 /**

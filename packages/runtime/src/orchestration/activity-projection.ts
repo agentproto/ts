@@ -127,6 +127,13 @@ export interface ActivityRecordBase {
   turn?: ActivityTurnInfo
 }
 
+/** The optional tail of a compact `activities_list` row. */
+export const activityTailFields = (a: ActivityRecordBase) => ({
+  ...(a.staleSince !== undefined ? { staleSince: a.staleSince } : {}),
+  ...(a.taskId !== undefined ? { taskId: a.taskId } : {}),
+  ...(a.turn !== undefined ? { turn: a.turn } : {}),
+})
+
 /** Where a turn activity is in its life — mirrors the wording of its title. */
 export type ActivityTurnPhase = "running" | "completed" | "interrupted" | "permission" | "input"
 

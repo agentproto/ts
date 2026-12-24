@@ -57,6 +57,33 @@ import { TRAIT_SEPARATOR } from "./catalog.js"
  *  A client may translate known codes; the English `hint` stays the fallback. */
 export type AdapterHintCode = "billing-credential-missing" | "import-failed"
 
+/**
+ * The "no billing credential" hint, built from the same two commands the row
+ * sends as `hintCommands`, so the text and the structured pieces cannot drift.
+ */
+export function billingCredentialHint(
+  slug: string,
+  provider: string | undefined,
+): { hint: string; commands: AdapterHintCommands } {
+  const commands: AdapterHintCommands = {
+    apiKey: `agentproto auth provider set ${provider ?? "<provider>"} <api-key> --harness ${slug}`,
+    subscription: `agentproto config set defaults.harnesses.${slug}.auth.source claude-code-oauth`,
+  }
+  const hint =
+    `no billing credential configured — API key: ` +
+    `\`${commands.apiKey}\`; ` +
+    `subscription: log in to the harness CLI, then ` +
+    `\`${commands.subscription}\` ` +
+    `(see \`agentproto auth --help\`)`
+  return { hint, commands }
+}
+
+/** The two exact commands inside a `billing-credential-missing` hint (no backticks). */
+export interface AdapterHintCommands {
+  apiKey: string
+  subscription: string
+}
+
 /** Slash-command declared in an adapter manifest (AIP-45 `commands[]`). */
 export interface AgentCliCommand {
   name: string
@@ -1375,6 +1402,7 @@ export async function listAdaptersWithCatalog(
     status: "supported" | "available" | "ready" | "unresolvable"
     hint?: string
     hintCode?: AdapterHintCode
+    hintCommands?: AdapterHintCommands
     traits?: string[]
   })[]
 > {
@@ -1421,14 +1449,12 @@ export async function listAdaptersWithCatalog(
     // "ready" for a false requiresSetup, meaning the auth-required check is
     // the only path left that can land it on "available". Give the operator
     // something runnable instead of a bare status.
-    const authHint =
+    const billing =
       !stale && e.status === "available" && e.info?.authRequired === true
-        ? `no billing credential configured — API key: ` +
-          `\`agentproto auth provider set ${e.info?.provider ?? "<provider>"} <api-key> --harness ${e.slug}\`; ` +
-          `subscription: log in to the harness CLI, then ` +
-          `\`agentproto config set defaults.harnesses.${e.slug}.auth.source claude-code-oauth\` ` +
-          `(see \`agentproto auth --help\`)`
+        ? billingCredentialHint(e.slug, e.info?.provider)
         : undefined
+    const authHint = billing?.hint
+    const authCommands = billing?.commands
     return {
       slug: e.slug,
       name: e.name,
@@ -1454,7 +1480,11 @@ export async function listAdaptersWithCatalog(
             hintCode: "import-failed" as const,
           }
         : authHint !== undefined
-          ? { hint: authHint, hintCode: "billing-credential-missing" as const }
+          ? {
+              hint: authHint,
+              hintCode: "billing-credential-missing" as const,
+              hintCommands: authCommands,
+            }
           : e.hint !== undefined
             ? {
                 hint: e.hint,
@@ -1477,6 +1507,7 @@ export type AdapterListing = AdapterInfo & {
   status: "supported" | "available" | "ready" | "unresolvable"
   hint?: string
   hintCode?: AdapterHintCode
+  hintCommands?: AdapterHintCommands
   traits?: string[]
   source?: "acp-config" | "acp-catalog"
 }

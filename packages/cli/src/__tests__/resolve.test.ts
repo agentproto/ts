@@ -8,6 +8,7 @@ import {
   isBrowserServiceAdapter,
   listInstalledAdapters,
   listAdaptersWithCatalog,
+  billingCredentialHint,
   toAuthDescriptor,
   _importPackageManuallyForTests,
   _looksLikeStaleNegativePackageJsonCacheForTests,
@@ -326,6 +327,38 @@ describe("listAdaptersWithCatalog — structured hint fields", () => {
     expect(entry?.traits).toBeUndefined()
   })
 
+  it("the billing hint keeps its exact English text and contains both commands", () => {
+    const { hint, commands } = billingCredentialHint("claude-code", "anthropic")
+    expect(commands).toEqual({
+      apiKey: "agentproto auth provider set anthropic <api-key> --harness claude-code",
+      subscription: "agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth",
+    })
+    expect(hint).toBe(
+      "no billing credential configured — API key: " +
+        "`agentproto auth provider set anthropic <api-key> --harness claude-code`; " +
+        "subscription: log in to the harness CLI, then " +
+        "`agentproto config set defaults.harnesses.claude-code.auth.source claude-code-oauth` " +
+        "(see `agentproto auth --help`)",
+    )
+    expect(hint).toContain(commands.apiKey)
+    expect(hint).toContain(commands.subscription)
+    expect(billingCredentialHint("x", undefined).commands.apiKey).toContain("<provider>")
+  })
+
+  it("rows with a catalog hint or an import failure carry no hintCommands", async () => {
+    const catalog = [
+      {
+        slug: "totally-not-a-real-adapter-xyz",
+        name: "Fake Adapter",
+        description: "does not exist",
+        packageName: "@agentproto/adapter-totally-not-a-real-adapter-xyz",
+        ...traitsHint("a", "b"),
+      },
+    ]
+    const listed = await listAdaptersWithCatalog(catalog)
+    expect(listed.every((a) => a.hintCommands === undefined)).toBe(true)
+  })
+
   it("an unresolvable row has hintCode import-failed and no traits", { timeout: 15_000 }, async () => {
     _resetLastKnownGoodForTests()
     await resolveAdapter("opencode")
@@ -333,6 +366,7 @@ describe("listAdaptersWithCatalog — structured hint fields", () => {
       const entry = (await listAdaptersWithCatalog(CATALOG)).find((a) => a.slug === "opencode")
       expect(entry?.status).toBe("unresolvable")
       expect(entry?.hintCode).toBe("import-failed")
+      expect(entry?.hintCommands).toBeUndefined()
       expect(entry?.traits).toBeUndefined()
     })
   })

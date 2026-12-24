@@ -294,6 +294,16 @@ describe("activities_list (tool-transformer migration)", () => {
     await c.close()
   })
 
+  it("a turn activity keeps its structured `turn` field in the compact row", async () => {
+    const turn = { number: 2, phase: "running", sessionName: "Add VAT" }
+    const c = await client({
+      activityProjector: { ...stubProjector, list: () => [{ ...ACTIVITY, turn }] },
+    })
+    const def = parse(await c.callTool({ name: "activities_list", arguments: {} }))
+    expect(def.activities[0].turn).toEqual(turn)
+    await c.close()
+  })
+
   it("fields filters page items; page-walk covers the default list exactly", async () => {
     const c = await client(opts)
     const page = parse(
