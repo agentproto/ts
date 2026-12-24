@@ -198,7 +198,8 @@ describe("the confirmation route", () => {
   it("refuses any Origin and any app call token, and any other kind of request", async () => {
     const e = boot()
     const { id } = await propose(e, DENY)
-    for (const headers of [{ origin: "http://127.0.0.1:1" }, { origin: "null" }, { origin: "" }, { [APP_CALL_TOKEN_HEADER]: "x" }]) {
+    const cases: Array<Record<string, string>> = [{ origin: "http://127.0.0.1:1" }, { origin: "null" }, { origin: "" }, { [APP_CALL_TOKEN_HEADER]: "x" }]
+    for (const headers of cases) {
       expect((await route("GET", `/approvals/rules/request/${id}`, operator, { headers })).status, JSON.stringify(headers)).toBe(403)
     }
     const plain = e.openRequest({ kind: "plain", title: "t", preview: {}, payload: { a: 1 } }, { operator: true }).record

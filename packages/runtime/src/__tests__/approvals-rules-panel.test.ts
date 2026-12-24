@@ -25,7 +25,7 @@ import { createDraftStore } from "../approvals/rules-draft/store.js"
 import { createRulesGrants } from "../approvals/rules-read/grants.js"
 import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER } from "../approvals/rules-read/route.js"
 import { APP_CALL_TOKEN_HEADER } from "../approvals/app-calls/tokens.js"
-import { labelOfApp } from "../apps/settings.js"
+import { labelOfApp } from "../apps/isolated/settings.js"
 
 const SEND = "app:crm/send_mail"
 const BASE = { agents: { other: { rules: { "app:x/y": "ask" } } } }
