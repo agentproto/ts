@@ -26,7 +26,7 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
-import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { isLoopbackDirect } from "../operator-proof/loopback.js"
 import type { McpAppSandbox } from "../sandbox/mcp-app.js"
@@ -39,6 +39,8 @@ export interface IsolationInput {
   required?: readonly string[]
   /** Per panel in `required`: the exact paths it may read on its own host outside `/apps/<id>/…` (GET). Default `OWN_ORIGIN_PANEL_READS`. */
   reads?: Readonly<Record<string, readonly string[]>>
+  /** Per panel in `required`: the exact paths it may call with POST on its own host, from its own origin. Default `OWN_ORIGIN_PANEL_POSTS`. */
+  posts?: Readonly<Record<string, readonly string[]>>
   /** The id an app is served under (an old name resolves to the installed id). Default: the id as it is. */
   canonical?: (id: string) => string
   /** Is this id an app of the daemon (installed or built-in)? Default: none is. */
@@ -93,6 +95,8 @@ interface Isolation {
   ofSetting: readonly string[]
   /** Canonical panel id -> the exact paths it reads on its own host. Only the ids that are required panels. */
   reads: ReadonlyMap<string, readonly string[]>
+  /** The same, for the exact POST paths. */
+  posts: ReadonlyMap<string, readonly string[]>
   canonical: (id: string) => string
   known: (id: string) => boolean
 }
@@ -102,6 +106,8 @@ const built = new WeakMap<object, Isolation>()
 const vetted = new WeakMap<IncomingMessage, string>()
 /** The subset of `vetted` that is a declared panel read (exact path, GET, same origin) on the host of its panel. */
 const vettedReads = new WeakSet<IncomingMessage>()
+/** The subset of `vetted` that is a declared panel POST (exact path, own origin) on the host of its panel. */
+const vettedPosts = new WeakSet<IncomingMessage>()
 /** Requests on the usual host with no `Origin` that must prove an operator once their body is read. */
 const needsOperator = new WeakSet<IncomingMessage>()
 
@@ -120,6 +126,10 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
   for (const [id, paths] of Object.entries(input?.reads ?? OWN_ORIGIN_PANEL_READS)) {
     if (required.some(r => canonical(r) === canonical(id))) reads.set(canonical(id), paths)
   }
+  const posts = new Map<string, readonly string[]>()
+  for (const [id, paths] of Object.entries(input?.posts ?? OWN_ORIGIN_PANEL_POSTS)) {
+    if (required.some(r => canonical(r) === canonical(id))) posts.set(canonical(id), paths)
+  }
   const out: Isolation = {
     ...(setting.state === "invalid" ? { invalid: setting.reason } : table.state === "invalid" ? { invalid: table.reason } : {}),
     byLabel: table.state === "ok" ? table.byLabel : new Map(),
@@ -127,6 +137,7 @@ function isolationOf(input: IsolationInput | undefined): Isolation {
     // A required panel the operator also wrote in the setting is still a panel: it is not counted here (it stays in `ids`, on its own host).
     ofSetting: setting.state === "ok" ? setting.ids.filter(id => !required.some(r => canonical(r) === canonical(id))) : [],
     reads,
+    posts,
     canonical,
     known: input?.known ?? (() => false),
   }
@@ -224,7 +235,7 @@ function onLocalhostName(req: IncomingMessage): boolean {
 }
 
 /** Is this raw path one that some panel declared as a read? */
-const isPanelReadPath = (iso: Isolation, path: string): boolean => [...iso.reads.values()].some(paths => paths.includes(path))
+const isPanelReadPath = (iso: Isolation, path: string): boolean => [...iso.reads.values(), ...iso.posts.values()].some(paths => paths.includes(path))
 
 /**
  * Steps 1 to 5 above. True when the request was answered here.
@@ -263,6 +274,13 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
     const mine = ownOrigin(own.id, own.port)
     const origin = req.headers.origin
     // The one thing served outside `/apps/<id>/…`: a read the panel of this host declared (exact path, GET, same origin). Judged for THIS host's app only.
+    if (!hit && crossTarget === null && prefixes.length === 0 && iso.posts.get(ownId)?.includes(path) === true && req.method === "POST") {
+      // A POST of the panel's own page: the browser sets `Origin` and a page cannot forge it, so only the panel's own origin passes.
+      if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a call of the panel of this origin must come from that origin")
+      vetted.set(req, mine)
+      vettedPosts.add(req)
+      return false
+    }
     if (!hit && crossTarget === null && prefixes.length === 0 && iso.reads.get(ownId)?.includes(path) === true) {
       if (req.method !== "GET") return refuse(res, 403, "forbidden_isolated_route", "this origin serves the reads its panel declared with GET only")
       // A browser sends no `Origin` on a GET of the same origin; it says `Sec-Fetch-Site: same-origin`. A foreign `Origin`, or neither, is refused.
@@ -326,6 +344,8 @@ export function edgeUpgradeRefusal(req: IncomingMessage, mcpSandbox: McpAppSandb
 export const edgeVetted = (req: IncomingMessage): boolean => vetted.has(req)
 /** The edge let this request through as a read its panel declared, on that panel's own host. True for no other request. */
 export const edgeVettedRead = (req: IncomingMessage): boolean => vettedReads.has(req)
+/** The edge let this request through as a POST its panel declared, from that panel's own origin, on that panel's own host. True for no other request. */
+export const edgeVettedPost = (req: IncomingMessage): boolean => vettedPosts.has(req)
 
 /** True when this request had to prove an operator and, now that its body was read, did not: the route answers 403 itself. */
 export function operatorProofMissing(req: IncomingMessage): boolean {

@@ -20,8 +20,9 @@ import { join } from "node:path"
 import { CONFIG_FILE_PATH, saveConfig, type AgentprotoConfig } from "../../config/config.js"
 import { payloadSha256 } from "../canonical.js"
 import type { HumanProof } from "../rules/human-proof.js"
-import { hashRulesBlock, readRulesSeal, sealRules } from "../rules/seal.js"
+import { hashRulesBlock, readRulesSeal, sealRules, SealRefused } from "../rules/seal.js"
 import type { ApprovalRecord } from "../types.js"
+import { diffRules, describeDiff } from "./diff.js"
 import type { RulesChangeOutcome } from "./kind.js"
 
 export const RULES_APPLY_MARKER = "rules-apply.json"
@@ -127,9 +128,14 @@ async function apply(deps: RulesApplyDeps, record: ApprovalRecord, payload: unkn
   writeFileSync(tmp, JSON.stringify({ hash: p.hash, block: p.block, copyHash: p.copyHash }) + "\n", { encoding: "utf8", mode: 0o600 })
   renameSync(tmp, markerPath(deps.stateDir))
   try {
-    await sealRules(deps.stateDir, p.block, proof)
+    const before = readRulesSeal(deps.stateDir)
+    await sealRules(deps.stateDir, p.block, proof, undefined, {
+      diff: describeDiff(diffRules(before.kind === "ok" ? before.seal.block : undefined, p.block)),
+      requestId: record.id,
+    })
   } catch (err) {
     rmSync(markerPath(deps.stateDir), { force: true })
+    if (err instanceof SealRefused && err.code === "history_failed") return { applied: false, reason: "history_failed", message: err.message }
     return { applied: false, reason: "apply_failed", message: `the rules could not be sealed: ${err instanceof Error ? err.message : String(err)}` }
   }
   try {

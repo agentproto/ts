@@ -70,7 +70,7 @@ import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
-import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
+import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
@@ -288,6 +288,8 @@ export interface ApprovalDecideEvidence {
   actorId?: string
   /** The surface showed the whole request (the approval page). A request that needs it cannot be approved without. */
   fullView?: true
+  /** The mark of a decision given at the terminal (`rules-change/terminal-mark.ts`); the engine reads it through its rules glue and nothing else. */
+  terminal?: unknown
   /** Why the person refused. Read on a refusal only; anything but text is ignored, and the text is masked and bounded ({@link refusalReason}). */
   reason?: string
 }
@@ -485,7 +487,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   // never widens it.
   const enabledChannels: ApprovalChannel[] = []
   for (const channel of opts.channels ?? []) {
-    if (!enabledChannels.includes(channel)) enabledChannels.push(channel)
+    // The terminal is never enabled by a list: a request carries it only when the daemon opened it as a rules change.
+    if (channel !== OPERATOR_TERMINAL_CHANNEL && !enabledChannels.includes(channel)) enabledChannels.push(channel)
   }
 
   const { ticketChannel } = opts
@@ -627,7 +630,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   /** The decision is the owner's only when the host says so. */
   const isOwnerDecision = (channel: ApprovalChannel, actorId: string | undefined): boolean =>
-    opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId)
+    rulesGlue.isTerminalOwner(channel, actorId) || (opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId))
 
   /** The enabled channels on which the owner can be recognised. */
   const ownerChannels = (): ApprovalChannel[] => enabledChannels.filter(c => opts.owner?.channels.includes(c) === true)
@@ -667,7 +670,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: liveRecords(), recognisedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
+        { records: liveRecords(), recognisedOperatorOfSession, ...rulesGlue.admitChannels(input, enabledChannels, ownerChannels()), ownerHint: opts.ownerHint },
         input.intake,
         requester,
         {
@@ -1004,7 +1007,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
       if (out) return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
     }
-    const record = decideCore(id, decision, channel, evidence.actorId, decision === "deny" ? refusalReason(evidence.reason) : undefined)
+    const record = decideCore(id, decision, channel, rulesGlue.actorFor(channel, evidence), decision === "deny" ? refusalReason(evidence.reason) : undefined)
     return finishDecide(record, evidence, signedUrlToken)
   }
 
