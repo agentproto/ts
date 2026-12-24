@@ -400,6 +400,13 @@ export interface AdapterListEntry {
    *  notice — the lister computes it from the adapter's status). Absent
    *  when the adapter has nothing special to say. */
   hint?: string
+  /** Machine-readable reason behind `hint` for the two computed hints, so a
+   *  client can show its own wording; `hint` stays the English fallback.
+   *  Absent for every other hint. */
+  hintCode?: "billing-credential-missing" | "import-failed"
+  /** The pieces of a static catalog `hint` (e.g. `["multi-provider", "ACP",
+   *  "resumable"]`). Absent when the row shows another hint. */
+  traits?: string[]
   /**
    * How this adapter's spawn ROUTE relates to the chosen model (AIP-45
    * launch-menu drill-down): `"free"` = the route is an independent choice;
