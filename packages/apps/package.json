@@ -157,6 +157,7 @@
   "files": [
     "dist",
     "repo-maintenance",
+    "mail-triage",
     "session-steward",
     "model-catalog-watch",
     "README.md",
