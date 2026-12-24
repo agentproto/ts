@@ -13,8 +13,9 @@ import { parseRulesBlock } from "../../rules/parse.js"
 import type { RulesInput } from "../../rules/types.js"
 import { revokeSessionTokens } from "../../../sessions/credentials.js"
 import { answerCallProof, handleAppCallProof } from "../proof.js"
+import { openWithCallToken } from "../open.js"
 import { scrubCallTokenError, scrubCallTokens } from "../scrub.js"
-import { APP_CALL_TOKEN_HEADER, clearCallTokens, mintCallToken, revocationMark, revokedSince, revokeCallTokensOf, verifyCallToken } from "../tokens.js"
+import { APP_CALL_MAX_REQUESTS, APP_CALL_TOKEN_HEADER, clearCallTokens, mintCallToken, revocationMark, revokedSince, revokeCallTokensOf, verifyCallToken } from "../tokens.js"
 
 const TARGET = "app:@example/notes/send"
 const none: RulesInput = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
@@ -248,6 +249,24 @@ describe("nothing leaks", () => {
     expect(() => scrubCallTokenError(err)).not.toThrow()
   })
 
+  it("copies an array by descriptor: indices, extra keys, length, and never runs an accessor", () => {
+    const token = tok()
+    let ran = 0
+    const a: unknown[] = [`i ${token}`, 2]
+    ;(a as unknown as Record<string, unknown>).extra = `x ${token}`
+    Object.defineProperty(a, 2, { enumerable: true, configurable: true, get() { ran++; return token } })
+    a.length = 5
+    const clean = scrubCallTokens(a) as unknown[] & { extra?: string }
+    expect(ran).toBe(0)
+    expect(Array.isArray(clean)).toBe(true)
+    expect(clean.length).toBe(5)
+    expect(clean[0]).toBe("i [app-call-token]")
+    expect(clean[1]).toBe(2)
+    expect(clean.extra).toBe("x [app-call-token]")
+    expect(2 in clean).toBe(false)
+    expect(JSON.stringify(clean)).not.toContain(token)
+  })
+
   it("examines a non-enumerable property and a symbol-keyed one", () => {
     const token = tok()
     const sym = Symbol("s")
@@ -286,6 +305,29 @@ describe("the revocation mark", () => {
     expect(revokedSince("sess_0", mark)).toBe(true)
     expect(revokedSince("never_seen", mark)).toBe(true)
     expect(revokedSince("never_seen", revocationMark())).toBe(false)
+  })
+})
+
+describe("the places of requests", () => {
+  const stubEngine = (fail: () => boolean) => ({ request: () => { if (fail()) throw new Error("engine says no"); return { id: "apr_x", operationId: "op_other" } } }) as never
+
+  it("a request that fails gives its place back; a repeat of an open one takes none", async () => {
+    rules = none
+    const { token } = mint()
+    let failing = true
+    const engine = stubEngine(() => failing)
+    for (let i = 0; i < 9; i++) expect((await openWithCallToken(token, { kind: "k", title: "t", payload: { i } }, engine, gate())).status).toBe(400)
+    failing = false
+    // The stub returns another operation than the one asked for: every answer is a repeat, none takes a place.
+    for (let i = 0; i < 9; i++) expect((await openWithCallToken(token, { kind: "k", title: "t", payload: { i } }, engine, gate())).status).toBe(201)
+  })
+
+  it("answers 429 only once every place is really taken", async () => {
+    const { token } = mint()
+    const created = { request: (input: { intake: { operationId: string } }) => ({ id: "apr_y", operationId: input.intake.operationId }) } as never
+    const statuses: number[] = []
+    for (let i = 0; i < APP_CALL_MAX_REQUESTS + 2; i++) statuses.push((await openWithCallToken(token, { kind: "k", title: "t", payload: { i } }, created, gate())).status)
+    expect(statuses).toEqual([...Array(APP_CALL_MAX_REQUESTS).fill(201), 429, 429])
   })
 })
 

@@ -186,7 +186,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
           && denial.rule !== undefined // an answer with no rule name is never matched: no exception is recognised for it
           && approved.record.policyRuleId === denial.rule
           && sameSet(approved.record.policyRuleIds ?? [], denial.ruleIds)
-        if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id }
+        if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id, exception: true }
       }
       // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
       const recognisable = demandeur.sessionId !== undefined
@@ -217,7 +217,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       resolution = askOrRefuse(call, reports)
     }
     const approved = call.peek === true ? undefined : found()
-    if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id }
+    if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id, ...(approved.class === "exception" ? { exception: true as const } : {}) }
     const steps = stepsOf(resolution)
     const open: GateOpen = {
       facts: { reason: resolution.reason, ...(resolution.rule !== undefined ? { policyRuleId: resolution.rule } : {}), ...(steps.length > 0 ? { responders: steps } : {}) },

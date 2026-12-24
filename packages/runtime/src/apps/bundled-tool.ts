@@ -1,6 +1,7 @@
 import { loadAppBundledTools } from "@agentproto/app"
 import { runTool } from "@agentproto/driver"
 import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
+import { appManifestOf } from "./approval-manifest.js"
 import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
@@ -27,24 +28,27 @@ export async function runBundledAppTool(
   callerSessionId?: string,
   approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
+  // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
+  // must not be handed a token afterwards.
+  const mark = revocationMark()
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
-  // A session that retires while the approval is awaited must not be handed a token afterwards.
-  const mark = revocationMark()
   let approvalId: string | undefined
+  let lifted: true | undefined
   let gateCall: GateCall | undefined
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
-    onApproved: id => { approvalId = id },
+    onApproved: (id, exception) => { approvalId = id; lifted = exception },
     onGateCall: c => { gateCall = c },
   })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
   const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
   // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
+  const declared = appManifestOf(approvalContext?.installed)
   const call = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV) && !(callerSessionId !== undefined && revokedSince(callerSessionId, mark))
-    ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}) })
+    ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(declared ? { declared } : {}) })
     : undefined
   try {
     const hostEnv: Record<string, string> = {
