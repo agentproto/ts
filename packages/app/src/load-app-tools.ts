@@ -43,7 +43,7 @@ import {
   parseDriverManifest,
   type DriverManifest,
 } from "@agentproto/driver/manifest"
-import { normalizeToolId, type DriverHandle, type ExecuteFn } from "@agentproto/driver"
+import { isReservedHostEnv, normalizeToolId, type DriverHandle, type ExecuteFn } from "@agentproto/driver"
 import { defineCliDriver, type CliDriverDefinition } from "@agentproto/driver-cli"
 import { defineHttpDriver, type HttpDriverDefinition } from "@agentproto/driver-http"
 import { AppLoadError } from "./errors.js"
@@ -113,6 +113,10 @@ function wrapExecuteWithSecretCheck(
       const priorSecrets = (args.driverCtx as { secrets?: Record<string, string> }).secrets ?? {}
       const resolved: Record<string, string> = {}
       for (const name of secretNames) {
+        // A variable the daemon sets for a call is never a secret: not read from the caller's secrets, not from the environment.
+        if (isReservedHostEnv(name)) {
+          throw new Error(`driver '${driverId}': '${name}' is a variable the daemon sets for a call and cannot be a required secret (declared in DRIVER.md 'auth.state.env').`)
+        }
         const value =
           priorSecrets[name] ?? (process.env.AGENTPROTO_APP_SECRETS_ENV_FALLBACK === "0" ? undefined : process.env[name])
         if (!value) {

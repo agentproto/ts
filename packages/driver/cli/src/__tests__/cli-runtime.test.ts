@@ -340,25 +340,40 @@ describe("defineCliDriver hostEnv (docs/design/app-bundled-tool-data-dir.md)", (
   })
 })
 
-describe("defineCliDriver — a variable only the host sets for a call never comes from the host's own environment", () => {
-  const NAMES = ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID"]
+describe("defineCliDriver — a variable only the host sets for a call never comes from the host's own environment, a secret or sandbox.env.set", () => {
+  const NAMES = ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID", "AGENTPROTO_CALLER_APP_ID", "AGENTPROTO_CALLER_APP_PROVED"]
   afterEach(() => vi.unstubAllEnvs())
-  // The tool answers which of the names it was given and whether each equals the value the host handed for the call, never the values.
-  const run = async (hostEnv: Record<string, string> | undefined) => {
-    const tool = defineTool({ id: "env-tool", description: "reports which names it received", inputSchema: z.object({}), outputSchema: z.record(z.string(), z.string()) })
-    const script = `var out = {}; ${JSON.stringify([...NAMES, "AGENTPROTO_OTHER"])}.forEach(function (n) { out[n] = process.env[n] === undefined ? "absent" : process.env[n] === "from-host-for-this-call" ? "host" : "inherited" }); console.log(JSON.stringify(out))`
+  const VALUES = { env: "invented-in-the-hosts-environment", secret: "invented-in-a-secret", set: "invented-in-sandbox-set", host: "from-host-for-this-call" } as const
+  // The tool reports, per name, where its value came from (by comparing with the invented values), never the value.
+  const run = async (opts: { hostEnv?: Record<string, string>; secrets?: Record<string, string>; set?: Record<string, string>; names?: string[] }) => {
+    const names = opts.names ?? [...NAMES, "AGENTPROTO_OTHER"]
+    const tool = defineTool({ id: "env-tool", description: "reports where each name came from", inputSchema: z.object({}), outputSchema: z.record(z.string(), z.string()) })
+    const script = `var by = ${JSON.stringify(Object.fromEntries(Object.entries(VALUES).map(([k, v]) => [v, k])))}; var out = {}; ${JSON.stringify(names)}.forEach(function (n) { var v = process.env[n]; out[n] = v === undefined ? "absent" : (by[v] || "other") }); console.log(JSON.stringify(out))`
     const driver = defineCliDriver({
       id: "env-cli", name: "env", description: "x", kind: "cli", bin: process.execPath,
       output: { defaultFormat: "json", exitCodes: { 0: "ok" } },
-      sandbox: { env: { pass: [...NAMES, "AGENTPROTO_OTHER"] } },
+      sandbox: { env: { pass: names, ...(opts.set ? { set: opts.set } : {}) } },
       implements: [{ tool: "./tools/env-tool/TOOL.md", version: "^1", metadata: { cli: { argv: ["-e", script] } } }],
     })
-    return (await runTool({ tool, candidates: [driver], input: {}, ...(hostEnv !== undefined ? { hostEnv } : {}) })) as Record<string, string>
+    return (await runTool({ tool, candidates: [driver], input: {}, ...(opts.hostEnv ? { hostEnv: opts.hostEnv } : {}), ...(opts.secrets ? { secrets: opts.secrets } : {}) })) as Record<string, string>
   }
-  it("is absent when the host sets none for the call, and is the host's value when it sets one", async () => {
-    for (const n of [...NAMES, "AGENTPROTO_OTHER"]) vi.stubEnv(n, "invented-in-the-hosts-environment")
-    expect(await run(undefined)).toEqual({ AGENTPROTO_APP_CALL_TOKEN: "absent", AGENTPROTO_CALLER_SESSION_ID: "absent", AGENTPROTO_APP_APPROVAL_ID: "absent", AGENTPROTO_OTHER: "inherited" })
-    const set = await run({ AGENTPROTO_CALLER_SESSION_ID: "from-host-for-this-call" })
-    expect(set).toMatchObject({ AGENTPROTO_CALLER_SESSION_ID: "host", AGENTPROTO_APP_CALL_TOKEN: "absent", AGENTPROTO_APP_APPROVAL_ID: "absent" })
+  const all = (v: string): Record<string, string> => Object.fromEntries(NAMES.map(n => [n, v]))
+
+  it("inheritance: absent when the host sets none for the call, the host's value when it sets one; other names still pass", async () => {
+    for (const n of [...NAMES, "AGENTPROTO_OTHER"]) vi.stubEnv(n, VALUES.env)
+    expect(await run({})).toEqual({ ...all("absent"), AGENTPROTO_OTHER: "env" })
+    expect(await run({ hostEnv: { AGENTPROTO_CALLER_SESSION_ID: VALUES.host } })).toMatchObject({ AGENTPROTO_CALLER_SESSION_ID: "host", AGENTPROTO_APP_CALL_TOKEN: "absent", AGENTPROTO_CALLER_APP_ID: "absent" })
+  })
+
+  it("secrets: a secret named like one never fills it, with or without a value from the host", async () => {
+    const secrets = Object.fromEntries(NAMES.map(n => [n, VALUES.secret]))
+    expect(await run({ secrets })).toMatchObject(all("absent"))
+    expect(await run({ secrets, hostEnv: all(VALUES.host) })).toMatchObject(all("host"))
+  })
+
+  it("sandbox.env.set: a reserved name in it is ignored, and never overrides the host's value; another name is still set", async () => {
+    const set = { ...Object.fromEntries(NAMES.map(n => [n, VALUES.set])), AGENTPROTO_OTHER: VALUES.set }
+    expect(await run({ set })).toEqual({ ...all("absent"), AGENTPROTO_OTHER: "set" })
+    expect(await run({ set, hostEnv: all(VALUES.host) })).toMatchObject(all("host"))
   })
 })

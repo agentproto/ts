@@ -433,8 +433,9 @@ function buildEnv(
   for (const key of envConfig?.pass ?? []) {
     if (secrets[key] !== undefined && !isReservedHostEnv(key)) out[key] = secrets[key]!
   }
-  // Apply forced env from sandbox.env.set.
+  // Apply forced env from sandbox.env.set, except a reserved name: the host's value for the call (or none) stands.
   for (const [k, v] of Object.entries(envConfig?.set ?? {})) {
+    if (isReservedHostEnv(k)) continue
     out[k] = v
   }
   return out
