@@ -13,6 +13,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import type { Grant } from "@agentproto/policy"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
@@ -75,29 +76,42 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-/** Never execute without the declared policy and a human decision when required. */
-export async function authorizeAppTool(
+type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[] }
+
+/**
+ * Never execute without the declared policy and a human decision when required.
+ *
+ * Called from a step of a workflow run with no caller of its own, the call is judged for the sessions behind the run: their
+ * explicit refusals first (all of them), then once for each session still there and once for the sessions that are gone
+ * (an unidentified caller). The judging itself (`judgeAppTool`) never fans out, so a call with no caller cannot loop.
+ */
+export async function authorizeAppTool(tool: ToolHandle, appId: string, args: Record<string, unknown>, opts: AuthorizeOptions): Promise<void> {
+  const launchers = opts.callerSessionId === undefined && opts.origin === undefined ? currentRunLaunchers() : undefined
+  if (launchers === undefined || launchers.length === 0) return judgeAppTool(tool, appId, args, opts)
+  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  // The names an explicit refusal may use: the tool's real exposed name when the caller knows the installed app (then only it counts).
+  const names = opts.reachable ?? reachableNames(undefined, tool.id, appId)
+  for (const l of launchers) {
+    const refusal = names.map(n => toolDenyRefusal((l.denyGrants ?? []) as readonly Grant[], n, l.sessionId)).find(r => r !== undefined)
+    if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
+  }
+  const units: Array<string | undefined> = launchers.filter(l => l.gone !== true).map(l => l.sessionId)
+  if (launchers.some(l => l.gone === true)) units.push(undefined)
+  // The last judgement is the call itself and keeps the callbacks it was given; the others are asked the same questions.
+  for (const [i, unit] of units.entries()) {
+    const last = i === units.length - 1
+    const base = last ? opts : { ...opts, onApproved: undefined, onGateCall: undefined, linkSession: undefined, onHeld: undefined }
+    await judgeAppTool(tool, appId, args, unit === undefined ? base : { ...base, callerSessionId: unit })
+  }
+}
+
+async function judgeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[] },
+  opts: AuthorizeOptions,
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
-  // Called from a step of a workflow run, with no caller of its own: judged for each session behind the run first.
-  const launchers = opts.callerSessionId === undefined && opts.origin === undefined ? currentRunLaunchers() : undefined
-  if (launchers !== undefined && launchers.length > 0) {
-    // The names a refusal may use: the tool's real exposed name when the caller knows the installed app (then only that name counts).
-    const names = opts.reachable ?? [appToolModeTarget(appId, tool.id), tool.id]
-    for (const l of launchers) {
-      const refusal = names.map(n => toolDenyRefusal((l.denyGrants ?? []) as readonly Grant[], n, l.sessionId)).find(r => r !== undefined)
-      if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
-    }
-    // The call is made for the latest of them, with the callbacks it was given; the others are asked the same questions.
-    for (const l of launchers.slice(0, -1)) {
-      await authorizeAppTool(tool, appId, args, { ...opts, callerSessionId: l.sessionId, onApproved: undefined, onGateCall: undefined, linkSession: undefined, onHeld: undefined })
-    }
-    return authorizeAppTool(tool, appId, args, { ...opts, callerSessionId: launchers[launchers.length - 1]!.sessionId })
-  }
   // A TOOL.md may declare the action it performs; register it (idempotent) so
   // the action gate classifies the call and a user setting can target the id.
   declareAppToolActions(appId, [tool])

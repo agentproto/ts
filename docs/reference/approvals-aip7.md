@@ -508,8 +508,8 @@ it is never read from the workflow's inputs or from an environment.
   (the new run keeps the whole list), calls an imported tool, calls an app tool, or starts an agent session (it gets their explicit
   refusals). While a step runs, the request proof of whoever started the run is cut off, so a step never counts as the operator or as
   a proved session after that request is over. An app tool reached inside a step is matched on its real exposed name when it has one
-  (then only that name counts), otherwise on its target and id. The refusals of each session are brought up to date once, when the
-  step starts, so every reader sees the same list. An imported tool is called with no session identity, as before; the sessions are
+  (then only that name counts); a tool with none is matched on the general door (`app_tool_call`), its target and its id, the same list
+  everywhere. The refusals of each session are brought up to date each time a gate asks (the copy taken at launch plus what the session is refused now), so a refusal added while the step waits is seen by the call that follows. An imported tool is called with no session identity, as before; the sessions are
   only judged for it.
 - A session that is gone by the time the step runs keeps the refusals it carried; the written rules see an unidentified caller (the
   rule that asks the owner applies), never the operator.

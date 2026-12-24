@@ -16,6 +16,7 @@ import { createDaemonToolRegistry } from "../tools/workflow-tool-registry.js"
 import { launcherRefusal } from "../tools/launcher-gate.js"
 
 const DENY = (tool: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${tool}` }] })
+const AGENT_MANIFEST = "---\nname: Resume\nid: resume-agent\ndescription: A tool step, then an agent step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: s\n    kind: tool\n    tool: daemon_health\n  - id: review\n    kind: agent\n    agent: { ref: \"@app/reviewer\" }\n    prompt: review it\n---\n"
 const MANIFEST = "---\nname: Resume\nid: resume-probe\ndescription: One tool step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: s\n    kind: tool\n    tool: daemon_health\n---\n"
 const adapter = (async () => ({ startSession: async () => ({ sessionId: "a", send: async function* () {}, cancel: async () => {}, close: async () => {} }), commandPreview: "mock" })) as unknown as AgentAdapterResolver
 
@@ -43,7 +44,7 @@ describe("a run resumed at boot", () => {
           (tool, args) => launcherRefusal({ tool, args, launchers, sessions }),
           launchers,
         )
-        return { ...compileWorkflow(handle, reg), resumeOnRestart: true }
+        return { ...compileWorkflow(handle, { ...reg, agentRefs: { "@app/reviewer": { adapter: "claude-code", tools: ["file_read"] } } }), resumeOnRestart: true }
       },
       ...extra,
     })
@@ -78,6 +79,32 @@ describe("a run resumed at boot", () => {
     expect(end?.error).toContain("daemon_health")
     expect(ran).toBe(false)
     expect(end?.launchers?.map(l => l.sessionId)).toEqual(["sess_s"])
+    await b.flush()
+    await b.dispose()
+  })
+  it("an agent step of a resumed run is refused what a session behind the run has been refused since", async () => {
+    const path = join(dir, "WORKFLOW.md")
+    writeFileSync(path, AGENT_MANIFEST, "utf8")
+    let reached = false
+    const a = runnerOver(registryOf({ sess_s: {} }), async () => { reached = true; await new Promise(() => {}) }, [])
+    const original = await a.startFromFile({ path, input: {}, callerSessionId: "sess_s" })
+    for (let i = 0; i < 200 && !reached; i++) await new Promise(r => setTimeout(r, 5))
+    await a.flush()
+    await a.dispose()
+
+    // after the restart the session is refused agent_start; the copy taken at launch had no such refusal
+    const b = runnerOver(registryOf({ sess_s: { toolDenyGrants: [DENY("agent_start")] } }), async () => ({}), [], { resumeInterruptedDelayMs: 0 })
+    let resumed: WorkflowRun | undefined
+    for (let i = 0; i < 300 && resumed === undefined; i++) {
+      resumed = b.list().find(r => r.retryOf === original.runId)
+      if (!resumed) await new Promise(r => setTimeout(r, 10))
+    }
+    expect(resumed).toBeDefined()
+    let end = b.status(resumed!.runId)
+    for (let i = 0; i < 300 && end && end.status === "running"; i++) { await new Promise(r => setTimeout(r, 10)); end = b.status(resumed!.runId) }
+    expect(end?.status).toBe("failed")
+    expect(end?.error).toMatch(/agent_start/)
+    expect(end?.error).toMatch(/sess_s/)
     await b.flush()
     await b.dispose()
   })

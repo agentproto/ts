@@ -21,7 +21,7 @@
  */
 
 import type { RunLauncher } from "@agentproto/run"
-import { withRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { withRunLaunchers, type ContextLauncher } from "../orchestration/run-launchers-context.js"
 import { normalizeToolId, type DriverHandle, type ExecuteFn } from "@agentproto/driver"
 import type { ToolHandle } from "@agentproto/tool"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -108,8 +108,8 @@ export function createDaemonToolRegistry(
   refuse?: (tool: string, args: Record<string, unknown>) => Promise<string | undefined>,
   /** The sessions behind the run: they follow the call into what the tool itself does (see run-launchers-context). */
   launchers?: readonly RunLauncher[],
-  /** Brings the refusals of each session up to date; taken once per step, so every reader of the context sees the same list. */
-  refresh?: (launchers: readonly RunLauncher[]) => RunLauncher[],
+  /** Brings the refusals of each session up to date; read each time a gate asks, so a refusal added while the step waits is seen. */
+  refresh?: (launchers: readonly RunLauncher[]) => ContextLauncher[],
 ): CompileWorkflowOptions {
   const toolIds = new Set<string>()
   collectToolIds(handle.steps, toolIds)
@@ -126,7 +126,7 @@ export function createDaemonToolRegistry(
       const args = (input ?? {}) as Record<string, unknown>
       const refusal = await refuse?.(id, args)
       if (refusal !== undefined) throw new Error(refusal)
-      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? refresh(launchers) : launchers, () => dispatchTool(id, args)))
+      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => dispatchTool(id, args)))
     }
   }
 

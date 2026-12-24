@@ -437,13 +437,49 @@ describe("what a step's tool does next is judged for the same sessions", () => {
     }
   })
 
+  it("each session behind the run is asked once, the sessions that are gone once together, and a call with no caller never loops", async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const seen: Array<string | undefined> = []
+    const callGate = { check: async (c: { sessionId?: string }) => { seen.push(c.sessionId); return { kind: "pass", ruleIds: [] } } }
+    const asked = async (launchers: Array<{ sessionId: string; gone?: boolean }>) => {
+      seen.length = 0
+      await withRunLaunchers(launchers.map(l => ({ proved: false, ...l })), () => authorizeAppTool(tool, "@test/crm", {}, { callGate: callGate as never }))
+      return [...seen]
+    }
+    expect(await asked([{ sessionId: "sess_a" }])).toEqual(["sess_a"])
+    expect(await asked([{ sessionId: "sess_a" }, { sessionId: "sess_b" }])).toEqual(["sess_a", "sess_b"])
+    expect(await asked([{ sessionId: "sess_g", gone: true }, { sessionId: "sess_h", gone: true }])).toEqual([undefined])
+    expect(await asked([{ sessionId: "sess_a" }, { sessionId: "sess_g", gone: true }])).toEqual(["sess_a", undefined])
+  })
+
+  it("an app tool without an exposed name is refused by the general door, its target or its id; with one, only that name counts", async () => {
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    const names = reachableNames(undefined, "crm.list", "@test/crm")
+    expect(names).toEqual(["app_tool_call", appToolModeTarget("@test/crm", "crm.list"), "crm.list"])
+    for (const n of names) {
+      await expect(withRunLaunchers([{ sessionId: "sess_g", proved: false, gone: true, denyGrants: [n.startsWith("app:") ? { principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: n }] } : DENY(n)] }], () => authorizeAppTool(tool, "@test/crm", {}, { reachable: names }))).rejects.toThrow(/refuse/i)
+    }
+    const exposed = reachableNames({ exposes: { prefix: "inv", tools: [{ id: "crm.list" }] } }, "crm.list", "@test/crm")
+    expect(exposed).toHaveLength(1)
+    expect(exposed).not.toContain("app_tool_call")
+  })
+
   it("a deny the session carried at launch still refuses what a step reaches, once the session is gone", async () => {
     const { authorizeAppTool } = await import("../apps/tool-approval.js")
     const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
     const { loadAppBundledTools } = await import("@agentproto/app")
     const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
     const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
-    const gone = (name: string) => [{ sessionId: "sess_gone", proved: false, denyGrants: [DENY(name)] }]
+    const gone = (name: string) => [{ sessionId: "sess_gone", proved: false, gone: true, denyGrants: [DENY(name)] }]
     // the exposed name is the real one (a prefix that is not the id's): only that name counts
     await expect(withRunLaunchers(gone("inv_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).rejects.toThrow(/refuse/i)
     await expect(withRunLaunchers(gone("crm_list"), () => authorizeAppTool(tool, "@test/crm", {}, { reachable: ["inv_list"] }))).resolves.toBeUndefined()

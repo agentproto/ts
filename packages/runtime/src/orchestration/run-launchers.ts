@@ -35,7 +35,7 @@ export function callerFields(
 ): { callerSessionId?: string; launchers?: RunLauncher[] } {
   const list = [...(prior ?? (priorCaller !== undefined ? [launcherOf(registry, priorCaller)] : []))]
   // A run opened from inside a step of another run acts for every session behind that run too.
-  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push(l)
+  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}) })
   if (newCaller !== undefined && !list.some(l => l.sessionId === newCaller)) list.push(launcherOf(registry, newCaller))
   const caller = newCaller ?? priorCaller
   return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}) }

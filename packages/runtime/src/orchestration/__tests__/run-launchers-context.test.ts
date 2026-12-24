@@ -22,6 +22,20 @@ describe("the sessions behind a run follow a step's call", () => {
     expect(currentRunLaunchers()).toBeUndefined()
   })
 
+  it("a function is read each time, so a refusal added while the step waits is seen by the call after it", () => {
+    let grants: object[] = []
+    withRunLaunchers(() => [{ sessionId: "sess_x", proved: false, denyGrants: grants }], () => {
+      expect(inheritedDenyGrants(currentRunLaunchers())).toEqual([])
+      grants = [deny("crm/send")]
+      expect(inheritedDenyGrants(currentRunLaunchers())).toEqual([deny("crm/send")])
+    })
+  })
+
+  it("a run opened inside a step records the sessions, not the step's own bookkeeping", () => {
+    const opened = withRunLaunchers([{ ...gone, gone: true }], () => callerFields(registry as never, undefined, undefined, undefined))
+    expect(opened.launchers).toEqual([{ sessionId: "sess_gone", proved: false, denyGrants: [deny("crm/send")] }])
+  })
+
   it("cut off the request proof of whoever started the run: a step never passes for the operator", () => {
     runWithProof({ current: () => ({ kind: "operator" }) }, () => {
       expect(currentCallerProof()?.kind).toBe("operator")

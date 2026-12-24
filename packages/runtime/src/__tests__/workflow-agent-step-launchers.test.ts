@@ -7,20 +7,23 @@ import { describe, expect, it, vi } from "vitest"
 import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { RunLauncher } from "@agentproto/run"
+import { toolDenyGrants } from "@agentproto/operator"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const deny = (tool: string) => ({ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${tool}` }] })
+const grantOf = (tool: string) => toolDenyGrants([{ kind: "mcp", server: "agentproto", deny: [tool] }])
 const OWN = deny("file_write")
 
 function fakeSession(): AgentSessionLike {
   return { sessionId: "acp_test", async *send(): AsyncIterable<AgentStreamEvent> { return }, async cancel() {}, async close() {} }
 }
 
-async function runStep(launchers: RunLauncher[] | undefined) {
+async function runStep(launchers: RunLauncher[] | undefined, setup?: (registry: ReturnType<typeof createSessionsRegistry>) => RunLauncher[]) {
   const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
+  launchers = setup?.(registry) ?? launchers
   const resolveAgentAdapter: AgentAdapterResolver = vi.fn(async () => ({ startSession: vi.fn(async () => fakeSession()), commandPreview: "fake" }))
   const host = new SessionsRegistryAgentHost(registry, createSessionEventBus(), resolveAgentAdapter, {
     daemonMcpUrl: "http://127.0.0.1:1/mcp",
@@ -48,6 +51,20 @@ describe("an agent step of a run a session started", () => {
     ])
     expect(spawned?.toolDenyGrants).toEqual([OWN, deny("branch_gc")])
     expect(spawned?.toolRestrictions).toEqual({ allowTools: ["file_read"] })
+  })
+  it("what a session behind the run is refused now counts, not only what it carried at launch", async () => {
+    const { spawned } = await runStep(undefined, registry => {
+      const live = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock", toolDenyGrants: grantOf("branch_gc") }).id
+      return [{ sessionId: live, proved: false, denyGrants: [OWN] }]
+    })
+    expect(spawned?.toolDenyGrants).toEqual([OWN, deny("branch_gc")])
+  })
+  it("and a refusal of agent_start added since the launch stops the step", async () => {
+    const { error } = await runStep(undefined, registry => {
+      const live = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: fakeSession(), adapterSlug: "mock", toolDenyGrants: grantOf("agent_start") }).id
+      return [{ sessionId: live, proved: false }]
+    })
+    expect(error).toMatch(/agent_start/)
   })
   it("a run no session started changes nothing", async () => {
     const { spawned } = await runStep(undefined)

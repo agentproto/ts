@@ -1,5 +1,5 @@
 import { dirname, resolve } from "node:path"
-import { exposedToolName, loadAppBundledTools } from "@agentproto/app"
+import { loadAppBundledTools } from "@agentproto/app"
 import { normalizeToolId } from "@agentproto/driver"
 import type { RunLauncher } from "@agentproto/run"
 import type { ToolHandle } from "@agentproto/tool"
@@ -10,6 +10,8 @@ import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_CALLER_SESSION_ENV } from "../sessions/contract.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { surfaceNote } from "../tools/launcher-gate.js"
+import { outsideRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { reachableNames } from "./reachable-names.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { refusalsOf } from "../sessions/launcher-grants.js"
 import type { Grant } from "@agentproto/policy"
@@ -32,16 +34,6 @@ export interface WorkflowToolDeps {
   sessions?: Pick<SessionsRegistry, "get">
   /** Told of a step that is outside a launcher's surface lists (it still runs). */
   note?: (line: string) => void
-}
-
-/** The MCP names an app tool is also reachable under (`<prefix>_<name>` of its `exposes.tools`), plus the door that calls any app tool. */
-export function reachableNames(installed: { exposes?: { prefix?: string; tools?: readonly { id: string }[] } } | undefined, toolId: string): string[] {
-  const prefix = installed?.exposes?.prefix
-  const named = prefix === undefined ? [] : (installed?.exposes?.tools ?? []).flatMap(entry => {
-    try { return normalizeToolId(entry.id) === toolId ? [exposedToolName(prefix, entry as never)] : [] } catch { return [] }
-  })
-  // A tool with an exposed name is reached by that name; a session refused the general door only is not refused it.
-  return named.length > 0 ? named : ["app_tool_call"]
 }
 
 /**
@@ -93,12 +85,13 @@ export async function resolveAppToolsForWorkflow(
     execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
       const tool = toolsById[normalizeToolId(id)]
       if (!tool) return [id, execute]
-      return [id, async (args: Parameters<typeof execute>[0]) => {
+      // Outside the context of the step that may have opened this run: this step is judged here, for the sessions of its own run.
+      return [id, (args: Parameters<typeof execute>[0]) => outsideRunLaunchers(async () => {
         // Taken before the first await: a session that retires while the approval is awaited is not handed a token afterwards.
         const mark = revocationMark()
         const input = (args.input ?? {}) as Record<string, unknown>
         // Never more rights than the sessions behind the run: what any of them is explicitly refused stays refused here.
-        const names = reachableNames(installed, tool.id)
+        const names = reachableNames(installed, tool.id, appId)
         for (const l of launchers) {
           const grants = approvalDeps.sessions !== undefined ? refusalsOf(l, approvalDeps.sessions) : ((l.denyGrants ?? []) as Grant[])
           const refused = names.map(n => toolDenyRefusal(grants, n, l.sessionId)).find(r => r !== undefined)
@@ -117,9 +110,13 @@ export async function resolveAppToolsForWorkflow(
         let lifted: true | undefined
         let gateCall: GateCall | undefined
         let held: string | undefined
-        for (const l of launchers.length > 0 ? launchers : [undefined]) {
-          const sid = sessionOf(l)
-          const last = l === callFor
+        // Judged once for each session still there and once for the sessions that are gone (an unidentified caller); the latest launcher, who makes the call, last.
+        const liveIds = [...new Set(launchers.map(sessionOf).filter((x): x is string => x !== undefined))]
+        const anyGone = launchers.length === 0 || launchers.some(l => sessionOf(l) === undefined)
+        const callSid = sessionOf(callFor)
+        const units: Array<string | undefined> = callSid !== undefined ? [...liveIds.filter(x => x !== callSid), ...(anyGone ? [undefined] : []), callSid] : [...liveIds, ...(anyGone ? [undefined] : [])]
+        for (const [i, sid] of units.entries()) {
+          const last = i === units.length - 1
           await authorizeAppTool(tool, appId, input, {
             approvals: approvalDeps.approvals,
             policy: approvalDeps.toolApprovalPolicy,
@@ -160,7 +157,7 @@ export async function resolveAppToolsForWorkflow(
           if (!started && held !== undefined && linkSession !== undefined) approvalDeps.approvals?.releaseReserved?.(held, linkSession)
           throw err
         }
-      }]
+      })]
     })),
   }))
   return { tools: toolsById, candidates: gatedDrivers }

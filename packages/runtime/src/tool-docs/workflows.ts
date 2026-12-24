@@ -15,10 +15,9 @@ export const workflowsToolDoc = defineToolFamilyDoc({
     "Resume a run that is parked on a human approval, a suspend step or an agent's question, or retry a failed run from the step that failed.",
   ],
   workflow: [
-    "Call `workflow_start` (inline `stages`) or `workflow_run_file` (a WORKFLOW.md `path`): it returns a `runId` at once.",
+    "Call `workflow_start` (inline `stages`) or `workflow_run_file` (a WORKFLOW.md `path`): it returns a `runId` at once. Its tool steps are judged for the session that started it (and any that retries it): what such a session is explicitly refused fails the step, naming the tool (docs/reference/approvals-aip7.md).",
     "The session that called `workflow_start` or `workflow_run_file` gets one notice when the run succeeds or fails, and it starts a turn if the session is idle (it queues behind a busy turn). An external session (a Desktop conversation the daemon cannot prompt) is not woken: the notice waits in its inbox, unless the host enabled the Claude socket or Codex Desktop wake. Approval and input pauses only land in its inbox. A cancelled run, and a run cut short by a daemon restart, send no outcome notice: read those with `workflow_status`. After `workflow_retry`, the session that called the retry is told about the new run; a retry with no calling session (HTTP, operator, automatic resume after a restart) tells the original caller.",
     "Do not loop on `workflow_status` to wait for the end: the caller is told about the outcome. Use `workflow_status` with that `runId` to look at progress or a parked run; read `awaitingApproval` or `awaitingSuspend` when the run is parked, or page `run_events` with `sinceSeq`.",
-    "A tool step of the run is judged for the session(s) that started it, and for any that retried it: what such a session is explicitly refused (its tool deny list, a written rule) fails the step, naming the tool. A run no session started is judged as before (docs/reference/approvals-aip7.md).",
     "Answer a parked run with `workflow_escalation_resolve`; on `failed` or `cancelled`, call `workflow_retry` to start a new run that replays the steps already done.",
     "When it is `done`, read artifacts with `workflow_artifact_get` and copy one out with `workflow_publish`.",
   ],

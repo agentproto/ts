@@ -214,7 +214,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...l, denyGrants: refusalsOf(l, deps.sessions) })))
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...l, denyGrants: refusalsOf(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,

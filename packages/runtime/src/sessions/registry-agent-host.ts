@@ -29,7 +29,7 @@ import { SandboxSpecSchema } from "@agentproto/sandbox"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { RunLauncher } from "@agentproto/run"
-import { inheritedDenyGrants, launcherRefusedTool, mergeDenyGrants } from "./launcher-grants.js"
+import { inheritedDenyGrants, launcherRefusedTool, mergeDenyGrants, refusalsOf } from "./launcher-grants.js"
 import { resolveAccessProfileAuth, shouldInjectDaemonSelfMount, spawnAgentSession, type SandboxSpecInput } from "../spawn/session-spawn.js"
 import { exportAgentSession } from "../transcripts/transcript-export.js"
 import type { PlacementInput } from "../placement-ladder.js"
@@ -326,9 +326,11 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     const spawnKey = opts.stepKey ?? opts.stepId
     if (spawnKey !== undefined) this.opts?.onSpawnStarted?.(spawnKey)
     // A step starts a session as the sessions behind the run would: refused what they are explicitly refused, and its session carries their refusals.
-    const refusedStart = launcherRefusedTool(this.opts?.run?.launchers, "agent_start")
+    // What each is refused is the copy it carried at launch together with what it is refused now.
+    const launchersNow = this.opts?.run?.launchers?.map(l => ({ ...l, denyGrants: refusalsOf(l, this.registry) }))
+    const refusedStart = launcherRefusedTool(launchersNow, "agent_start")
     if (refusedStart !== undefined) throw new Error(`agent step refused: "agent_start" is refused to the session that started this run (${refusedStart.sessionId}): ${refusedStart.reason}`)
-    const inherited = inheritedDenyGrants(this.opts?.run?.launchers)
+    const inherited = inheritedDenyGrants(launchersNow)
 
     // Validated once for both branches: a malformed policy fails the step
     // loudly before any boot or process start. `null` is the explicit opt-out.
