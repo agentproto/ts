@@ -28,19 +28,20 @@ function urlClaims(u: URL): string[] {
   return out
 }
 
-/** The shapes `fetch` accepts for headers (written out: this package has no DOM types). */
-export type CallHeaders = Record<string, string> | ReadonlyArray<ReadonlyArray<string>> | { get(name: string): string | null }
-
-function headerClaims(headers: CallHeaders | undefined): string[] {
-  if (!headers) return []
+/** Claims in the headers of a call, whatever shape `fetch` was given (a `Headers`, pairs or a record). */
+function headerClaims(headers: unknown): string[] {
+  if (!headers || typeof headers !== "object") return []
   const out: string[] = []
-  if (!Array.isArray(headers) && typeof (headers as { get?: unknown }).get === "function") {
-    const v = (headers as { get(name: string): string | null }).get(CALLER_HEADER)
-    if (v !== null) out.push(v)
+  const get = (headers as { get?: unknown }).get
+  if (!Array.isArray(headers) && typeof get === "function") {
+    const v = (get as (name: string) => unknown).call(headers, CALLER_HEADER)
+    if (typeof v === "string") out.push(v)
   } else if (Array.isArray(headers)) {
-    for (const e of headers) if (e[0]?.toLowerCase() === CALLER_HEADER && e[1] !== undefined) out.push(e[1])
+    for (const e of headers as unknown[]) {
+      if (Array.isArray(e) && typeof e[0] === "string" && e[0].toLowerCase() === CALLER_HEADER) out.push(String(e[1]))
+    }
   } else {
-    for (const [k, v] of Object.entries(headers as Record<string, string>)) if (k.toLowerCase() === CALLER_HEADER) out.push(String(v))
+    for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === CALLER_HEADER) out.push(String(v))
   }
   return out
 }
@@ -63,7 +64,7 @@ function readFileOnce(path: string): string | undefined {
 export function sessionTokenHeaders(opts: {
   url: string
   /** Headers of the call: a caller-session claim in them must name the same session. */
-  headers?: CallHeaders | undefined
+  headers?: unknown
   env?: Readonly<Record<string, string | undefined>>
 }): Record<string, string> {
   const env = opts.env ?? process.env

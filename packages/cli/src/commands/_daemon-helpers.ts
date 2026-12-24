@@ -574,7 +574,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
  * session (which sends its session token instead, when it has one), or when
  * the file cannot be read.
  */
-export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array, headers?: RequestInit["headers"]): Record<string, string> {
+export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array, headers?: unknown): Record<string, string> {
   // Inside a session that has a token file the call carries the session token (never the operator proof: that
   // client returns nothing from inside a session); anywhere else only the proof can apply.
   return { ...operatorCredentialHeaders({ url, method, body }), ...sessionTokenHeaders({ url, headers }) }
