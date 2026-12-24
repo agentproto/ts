@@ -12,6 +12,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import { mintSessionToken, clearSessionCredentials } from "../sessions/credentials.js"
+import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -39,9 +41,9 @@ describe("the counter of a gateway", () => {
     gateways.push(g)
     return g
   }
-  async function counts(g: GatewayHandle, query = ""): Promise<Record<string, any>> {
+  async function counts(g: GatewayHandle, query = "", headers: Record<string, string> = {}): Promise<Record<string, any>> {
     const client = new Client({ name: "page-calls-gateway-test", version: "0.0.1" })
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${g.url}/mcp${query}`)))
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${g.url}/mcp${query}`), { requestInit: { headers } }))
     try {
       const result = await client.callTool({ name: "daemon_health", arguments: { appPageCalls: true } })
       const text = (result.content as Array<{ type: string; text?: string }>).find(c => c.type === "text")?.text
@@ -71,5 +73,20 @@ describe("the counter of a gateway", () => {
     const afterB = sum((await counts(b)).appPageCalls)
     expect(afterB).toBe(sum(before))
     expect(afterA).toBeGreaterThanOrEqual(afterB + 2)
+  })
+
+  it("an app call (the token header) with no proved session is refused the counts, whatever session it declares; with a proved session it is served", async () => {
+    const g = await boot()
+    await call(g)
+    const app = { "x-agentproto-app-call": "an-app-token" }
+    expect((await counts(g, "", app)).appPageCalls).toMatchObject({ refused: expect.any(String) })
+    expect((await counts(g, "?callerSessionId=sess-declared", app)).appPageCalls).toMatchObject({ refused: expect.any(String) })
+    // No app token: the operator's call, served (this is a reserve on numbers, not an access control).
+    expect((await counts(g)).appPageCalls.totals).toBeDefined()
+    // A proved session (a session token) keeps being served while it carries the app token.
+    const token = mintSessionToken("sess-proved")
+    try {
+      expect((await counts(g, "?callerSessionId=sess-proved", { ...app, [SESSION_TOKEN_HEADER]: token })).appPageCalls.totals).toBeDefined()
+    } finally { clearSessionCredentials() }
   })
 })

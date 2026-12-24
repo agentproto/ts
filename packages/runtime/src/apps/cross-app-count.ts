@@ -7,8 +7,7 @@
  * read from a `Referer` that is not a known app is `unknown` and is never written. No tool, argument, address or session is read or kept.
  *
  * The counts live in memory and are written to one file, in batches and rarely, never on the path of a response; a write or read that fails changes
- * nothing for the call (the counts wait for the next write). A request is noted once it is answered, and not when it was refused for want of proof
- * (a 401, or a 403 that is not a rule's refusal). With no file (a gateway that does not persist), the counts stay in memory and nothing is written. The `Referer` can be hidden by a page, so this finds what would break; it does not defend.
+ * nothing for the call (the counts wait for the next write). A request is noted once it is answered. Only the refusal between apps (`cross_app_refused`) is counted among the refusals: a 401, or a 403 for want of an operator's or a device's proof, is not, on purpose. With no file (a gateway that does not persist), the counts stay in memory and nothing is written. The `Referer` can be hidden by a page, so this finds what would break; it does not defend.
  */
 
 import type { IncomingMessage } from "node:http"
@@ -43,6 +42,8 @@ export interface PageCallReport {
   dropped: number
   /** Set when the file found was unreadable as a counts file: it was put aside at this path and counting began again. */
   setAside?: string
+  /** Set by a read that found the file unreadable as a counts file, before any write put it aside: the numbers are only those not yet written. */
+  corruptFile?: true
   /** Totals by case, so an empty list can be told from a counter that never ran. */
   totals: Record<PageCallKind, number>
 }
@@ -289,7 +290,7 @@ export function createPageCallCounter(deps: PageCallCounterDeps): PageCallCounte
       const disk = await readDisk()
       // A file that cannot be read now is not read as no history: the reader is told so.
       if (disk.state === "error") throw new Error("the counts file cannot be read")
-      return merged(disk.state === "ok" ? disk.report : undefined)
+      return { ...merged(disk.state === "ok" ? disk.report : undefined), ...(disk.state === "corrupt" ? { corruptFile: true as const } : {}) }
     },
   }
 }
@@ -306,13 +307,13 @@ export function pageCallCounterFor(registry: PageCallRegistry, file: string | un
   })
 }
 
-/** Responses refused by a rule (not for want of proof): they are counted, since they are what a rule would stop. */
+/** Responses refused between apps (`cross_app_refused`): the only refusals that are counted, since they are what `ui.crossApp` is about. A refusal for want of an operator's or a device's proof is not, on purpose. */
 const refusedByRule = new WeakSet<ServerResponse>()
 export const markRefusedByRule = (res: ServerResponse): void => { refusedByRule.add(res) }
 
 /**
  * The single call the server makes on `/apps/...` requests: it notes the request once it is answered, unless it was refused for want of proof
- * (a 401, or a 403 that no rule gave), and always answers `true`.
+ * (a 401, or a 403 that is not a refusal between apps), and always answers `true`.
  */
 export function countPageCall(req: IncomingMessage, res: ServerResponse, path: string, counter: PageCallCounter | undefined): true {
   try {

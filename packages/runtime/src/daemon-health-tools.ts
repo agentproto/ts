@@ -25,7 +25,7 @@ import { z } from "zod"
 export interface RegisterDaemonHealthToolsOptions {
   /** The counts of pages that call an app (`apps/cross-app-count.ts`), read only when asked for. */
   appPageCalls?: () => Promise<PageCallReport>
-  /** The caller carries the app call token and no session token: it is not served the counts. */
+  /** The caller carries the app call token and no session token: it is not served the counts. A reserve on numbers, not an access control: a call without the token is the operator's. */
   appPageCallsRefused?: boolean
   workspace: string
   registered: readonly string[]

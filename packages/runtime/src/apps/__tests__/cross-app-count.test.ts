@@ -11,6 +11,7 @@ vi.mock("node:fs/promises", async importActual => {
   return { ...actual, writeFile: (...a: Parameters<typeof actual.writeFile>) => { hooks.onWrite?.(); return actual.writeFile(...a) } }
 })
 
+import { signPublicBase } from "../../public-origins.js"
 import { createPageCallCounter, pageCallsRefused, type PageCallCounter } from "../cross-app-count.js"
 
 const KNOWN = new Set(["@acme/front", "@acme/ledger", "@agentproto/store", "@acme/ui", "@acme"])
@@ -271,5 +272,34 @@ describe("review of #3888", () => {
     const kept = readdirSync(join(dir, "state")).filter(n => n.includes(".corrupt.")).sort()
     expect(kept).toHaveLength(5)
     expect(kept.map(n => readFileSync(join(dir, "state", n), "utf8")).sort()).toEqual(["{ bad 2", "{ bad 3", "{ bad 4", "{ bad 5", "{ bad 6"])
+  })
+
+  it("a page opened through a paired device's `/d/<fingerprint>` route, with the signed public base the relay sends, is the page of its app; an unsigned header changes nothing", async () => {
+    const c = counter()
+    const relay = (headers: Record<string, string>, referer: string) => ({ method: "POST", url: "/", headers: { host: "127.0.0.1:18790", referer, origin: "https://pages.example.com", ...headers } }) as never
+    const signed = { "x-agentproto-public-base": signPublicBase("https://pages.example.com/d/abc123") }
+    const page = `https://pages.example.com/d/abc123/apps/${enc("@acme/front")}/ui/`
+    c.note(relay(signed, page), door("@acme/front"))
+    c.note(relay(signed, page), door("@acme/ledger"))
+    // The same header with no valid signature is not read: the page is not known to be this daemon's.
+    c.note(relay({ "x-agentproto-public-base": "https://pages.example.com/d/abc123" }, page), door("@acme/ledger"))
+    const r = await c.read()
+    expect(r.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "same", from: "@acme/front", to: "@acme/front", count: 1 }),
+      expect.objectContaining({ kind: "other", from: "@acme/front", to: "@acme/ledger", count: 1 }),
+      expect.objectContaining({ kind: "unknown", to: "@acme/ledger", count: 1 }),
+    ]))
+  })
+  it("a read of a corrupt file, before any write, says so in the report and does not move the file", async () => {
+    mkdirSync(join(dir, "state"), { recursive: true })
+    writeFileSync(file, "{ not json")
+    const c = counter()
+    c.note(req({ referer: page("@acme/front") }), door("@acme/front"))
+    const r = await c.read()
+    expect(r).toMatchObject({ totals: { same: 1 }, corruptFile: true })
+    expect(readFileSync(file, "utf8")).toBe("{ not json")
+    expect(readdirSync(join(dir, "state")).filter(n => n.includes(".corrupt."))).toEqual([])
+    await c.flush()
+    expect((await c.read()).corruptFile).toBeUndefined()
   })
 })
