@@ -106,6 +106,18 @@ describe("secrets declared by an app reach its service", () => {
     }
   })
 
+  it("never takes a reserved host name, and does not hide a failing store", async () => {
+    await writeApp(["AGENTPROTO_PUBLIC_URL", "AGENTPROTO_APP_ID", "SVC_KEY_A"])
+    await store.write(appSecretRef(APP_ID, "AGENTPROTO_PUBLIC_URL"), { value: STORED, kind: "pat" })
+    await store.write(appSecretRef(APP_ID, "AGENTPROTO_APP_ID"), { value: STORED, kind: "pat" })
+    await store.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+    const out = await serviceSecretEnvironment({ source: source(), appId: APP_ID, appDir, serviceName: "api" })
+    expect(out.env).toEqual({ SVC_KEY_A: STORED })
+
+    const failing = { ...source(), audit: async () => { throw new Error("audit sink down") } }
+    await expect(serviceSecretEnvironment({ source: failing, appId: APP_ID, appDir, serviceName: "api" })).rejects.toThrow("audit sink down")
+  })
+
   it("never takes from a secret a name the host sets itself", async () => {
     await writeApp(["SVC_HOST_KEY", "SVC_KEY_A"])
     await store.write(appSecretRef(APP_ID, "SVC_HOST_KEY"), { value: STORED, kind: "pat" })
