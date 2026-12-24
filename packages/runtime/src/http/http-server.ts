@@ -215,7 +215,7 @@ import {
   type ActivityListFilter,
 } from "../orchestration/activity-projection.js"
 
-import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"
+import { APP_CALL_PROOF_PATH, handleApprovals } from "../approvals/http.js"; import { inboxAuthOf } from "../approvals/inbox/route.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -5095,7 +5095,7 @@ export async function startHttpServer(
             ...(approvalLink
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
-            linkActorIds: opts.approvalsHumanTelegramIds ?? [],
+            linkActorIds: opts.approvalsHumanTelegramIds ?? [], ...inboxAuthOf(opts.sessions),
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }
