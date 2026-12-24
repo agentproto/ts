@@ -857,14 +857,23 @@ describe("the reads a required panel declares are the only thing served on its h
   })
   it("the same proofs on the read itself do not show the content an isolated app's request keeps back", async () => {
     await withApprovals(withPanel([RULES]), async (rig, ids) => {
-      for (const headers of [proofHeaders(rig, INBOX), { authorization: "Bearer test-bearer" }, { ...proofHeaders(rig, INBOX), authorization: "Bearer test-bearer" }]) {
+      // On this host the `Host` is not a loopback name, so a proof signed for the loopback address cannot be checked: it reads as an
+      // invalid proof, never as an operator's. No route refuses an invalid proof, so the read is served, exactly as to an anonymous reader.
+      // The daemon's token only opens the loopback gate it already was open on. Each answers 200, and the content stays back.
+      const cases: Array<[string, Record<string, string>]> = [
+        ["operator proof", proofHeaders(rig, INBOX)],
+        ["daemon token", { authorization: "Bearer test-bearer" }],
+        ["both", { ...proofHeaders(rig, INBOX), authorization: "Bearer test-bearer" }],
+      ]
+      for (const [name, headers] of cases) {
         const a = await onPanel(rig, INBOX, { headers })
-        if (a.status === 200) {
-          const mine = (JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>).find(i => i.id === ids.mine)
-          expect(mine?.approval.withheld, JSON.stringify(Object.keys(headers))).toBe("app_isolated")
-          expect(mine?.approval.title).toBeUndefined()
-        }
-        expect(a.body).not.toMatch(new RegExp(`${ids.mine}[^}]*SECRET`))
+        expect(a.status, `${name}: ${a.body}`).toBe(200)
+        const items = JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>
+        const mine = items.find(i => i.id === ids.mine)
+        expect(mine?.approval.withheld, name).toBe("app_isolated")
+        expect(mine?.approval.title, name).toBeUndefined()
+        expect(items.find(i => i.id === ids.other)?.approval.title, name).toBe("SECRET-TITLE")
+        expect(a.body, name).not.toMatch(new RegExp(`${ids.mine}[^}]*SECRET`))
       }
     })
   })
