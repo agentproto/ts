@@ -134,13 +134,13 @@ export function resolveAppCaller(input: {
   return { ok: true, caller: { appId: declaredApp, proved: false } }
 }
 
-/** The two variables the target app's tools get. Always set by the daemon, empty when no app called, so a value of the daemon's own environment never stands for a caller. */
+/** The two variables the target app's tools get when an app called: absent otherwise (they are reserved, so a value of the daemon's own environment never stands for a caller). */
 export const APP_CALLER_APP_ENV = "AGENTPROTO_CALLER_APP_ID"
 export const APP_CALLER_APP_PROVED_ENV = "AGENTPROTO_CALLER_APP_PROVED"
 
 export function callerAppEnv(callerApp: { appId: string; proved: boolean } | undefined): Record<string, string> {
   return callerApp === undefined
-    ? { [APP_CALLER_APP_ENV]: "", [APP_CALLER_APP_PROVED_ENV]: "" }
+    ? {}
     : { [APP_CALLER_APP_ENV]: callerApp.appId, [APP_CALLER_APP_PROVED_ENV]: callerApp.proved ? "1" : "0" }
 }
 

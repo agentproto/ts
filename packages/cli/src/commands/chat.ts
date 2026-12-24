@@ -29,6 +29,7 @@ import {
   httpPostJson,
   type DaemonEndpoint,
   describeDaemonError,
+  DAEMON_ENTRY_PATH,
 } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto chat — interactive REPL on a daemon agent session
@@ -161,7 +162,7 @@ export async function runChat(args: readonly string[]): Promise<number> {
       process.stderr.write(
         `agentproto chat: ${msg}\n` +
           "  The daemon requires a bearer token — set AGENTPROTO_DAEMON_TOKEN " +
-          "or run from a workspace whose .agentproto/runtime.json carries it.\n",
+          `or start the daemon on this machine so its entry (${DAEMON_ENTRY_PATH}) is found.\n`,
       )
     } else {
       process.stderr.write(`agentproto chat: ${describeDaemonError(msg)}\n`)

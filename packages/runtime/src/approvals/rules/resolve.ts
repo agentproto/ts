@@ -110,6 +110,8 @@ interface Mode {
   /** Unsealed copy: only explicit named rules, never responders. */
   explicit: boolean
   ignoreGlob: boolean
+  /** The field conditions of `[field]` patterns are taken as met: the input is unknown. */
+  ignoreField?: boolean
 }
 
 interface Candidate {
@@ -132,7 +134,7 @@ function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyC
 /** A matching rule, with the verdict `allow` of an only-declared category never counted. */
 function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
   if (mode.explicit && rule.pattern.toolKind === "any") return false
-  if (!patternMatches(rule.pattern, ps, mode.ignoreGlob)) return false
+  if (!patternMatches(rule.pattern, ps, mode.ignoreGlob, mode.ignoreField === true)) return false
   if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
   // A part that could not be read with certainty is never recognised by an `allow`: a more precise one would hide the `deny` that may concern it.
   if (ps.uncertain !== undefined && rule.decision === "allow") return false
@@ -291,27 +293,38 @@ function answerForSubject(
 ): Answer | undefined {
   const sealed = p.rules.sealed
   const unsealed = p.rules.unsealed
-  const run = (ignoreGlob: boolean): Answer | undefined => {
+  const run = (ignoreGlob: boolean, ignoreField = false): Answer | undefined => {
     let base: Answer | undefined
     if (sealed.state === "unreadable") {
       base = { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     } else if (sealed.state === "ok") {
-      base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob }, p.deps)
+      base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob, ignoreField }, p.deps)
     } else if (unsealed.state === "unreadable") {
       // No seal and a block nobody can read: the spec says ask the owner.
       return { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     }
     const loose = untilReadable(unsealed)
-    const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob }, p.deps) : undefined
+    const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob, ignoreField }, p.deps) : undefined
     if (over !== undefined && over.verdict !== "allow" && (base === undefined || supersedes(over, base))) return over
     return base
   }
   const answer = run(false)
-  if (!doubt) return answer
+  // A call whose input cannot be read: a rule on a field of it may apply. It is read as doubtful, the field taken as met, and a `deny` found that
+  // way is only a question (the call is not refused for an address nobody knows); like the guard below it never makes the result looser.
+  const unknownInput = (kept: Answer | undefined): Answer | undefined => {
+    if (p.call.inputUnknown !== true) return kept
+    const found = run(false, true)
+    if (found === undefined) return kept
+    const read: Answer = found.verdict !== "deny" ? found : (({ exception: _e, timeoutMs: _t, ...rest }) => ({ ...rest, verdict: "ask" as const, responders: OWNER, delegable: false }))(found)
+    // The implied `ask` of "no rule names the call" gives way to a written rule that may apply.
+    if (kept?.implied === true && found.implied !== true && read.verdict !== "allow") return read
+    return stricterUnderDoubt(kept, read)
+  }
+  if (!doubt) return unknownInput(answer)
   // A text pattern never makes the result looser than it would be without it. The guard only replaces a
   // looser answer by a stricter one; it never drops a strict one, and it also runs when the glob answer
   // was discarded (an unsealed `allow`), since a stricter rule can win once the globs are ignored.
-  return stricterUnderDoubt(answer, run(true))
+  return unknownInput(stricterUnderDoubt(answer, run(true)))
 }
 
 /** The strictest answer of several, ties merged as AIP-7 §Several subjects asks. */

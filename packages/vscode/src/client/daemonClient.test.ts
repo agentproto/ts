@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { createServer, type Server } from "node:http"
 import { type AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -11,6 +12,7 @@ import {
   NoTranscriptError,
   TasksUnavailableError,
   WorkspacesRouteMissingError,
+  isLocalAddress,
   normalizeCompactAdapter,
 } from "./daemonClient.js"
 import { probeLoopbackBind, TEST_OVERRIDE as BIND_TEST_OVERRIDE } from "./loopbackBindCapability.js"
@@ -1741,6 +1743,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient — bearer refresh across a daem
   let workspace: string
   let daemon: Awaited<ReturnType<typeof gatedMock>>
   let state: GatedState
+  let prevAgentprotoHome: string | undefined
 
   beforeEach(async () => {
     const { mkdir } = await import("node:fs/promises")
@@ -1752,9 +1755,14 @@ describe.skipIf(!canBindLoopback)("DaemonClient — bearer refresh across a daem
     await mkdir(join(workspace, ".agentproto"), { recursive: true })
     state = { expectedToken: "boot-2-token", workspace }
     daemon = await gatedMock(state)
+    // A machine that exports AGENTPROTO_HOME must not make these tests read its real home: cleared here, put back below.
+    prevAgentprotoHome = process.env["AGENTPROTO_HOME"]
+    delete process.env["AGENTPROTO_HOME"]
   })
 
   afterEach(async () => {
+    if (prevAgentprotoHome === undefined) delete process.env["AGENTPROTO_HOME"]
+    else process.env["AGENTPROTO_HOME"] = prevAgentprotoHome
     // Guard: if beforeEach failed (e.g. the mock daemon could not bind),
     // daemon is undefined — don't turn one root failure into a cascade.
     if (daemon) await new Promise<void>(resolve => daemon.server.close(() => resolve()))
@@ -1843,6 +1851,77 @@ describe.skipIf(!canBindLoopback)("DaemonClient — bearer refresh across a daem
     })
 
     expect(await client().resolveToken()).toBe("boot-2-token")
+  })
+
+  it("a workspace runtime.json without a token gives none; the registry entry of the port still wins", async () => {
+    await writeJson(await workspaceMetaPath(), { pid: process.pid, port: daemon.port })
+    expect(await client().resolveToken()).toBeUndefined()
+    await writeJson(await registryPath(), { token: "boot-2-token", pid: process.pid, port: daemon.port })
+    expect(await client().resolveToken()).toBe("boot-2-token")
+  })
+
+  it("an entry that names another port is not this daemon's, even under this port's file name", async () => {
+    await writeJson(await registryPath(), { token: "boot-2-token", pid: process.pid, port: daemon.port + 1 })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("two daemons: the entry of another port is never read for this one", async () => {
+    const { join } = await import("node:path")
+    await writeJson(join(home, ".agentproto", "daemons", `${daemon.port + 1}.json`), { token: "other-daemon", pid: process.pid, port: daemon.port + 1 })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("follows AGENTPROTO_HOME, and the default home is then not read", async () => {
+    const { mkdir, mkdtemp: mk, rm } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const own = await mk(join(tmpdir(), "agentproto-vscode-own-"))
+    await mkdir(join(own, "daemons"), { recursive: true })
+    await writeJson(join(own, "daemons", `${daemon.port}.json`), { token: "boot-2-token", pid: process.pid, port: daemon.port })
+    await writeJson(await registryPath(), { token: "default-home-token", pid: process.pid, port: daemon.port })
+    const before = process.env["AGENTPROTO_HOME"]
+    process.env["AGENTPROTO_HOME"] = own
+    try {
+      expect(await client().resolveToken()).toBe("boot-2-token")
+    } finally {
+      if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+      else process.env["AGENTPROTO_HOME"] = before
+      await rm(own, { recursive: true, force: true })
+    }
+  })
+
+  const machine = { addresses: ["192.168.1.20"], hostname: "Studio.local" }
+  const at = (url: string, fetchImpl: typeof fetch = fetch): DaemonClient => new DaemonClient({ daemonUrl: url, tokenPath: "", pollIntervalMs: 5000 }, fetchImpl, home, machine)
+
+  it("a remote address on the port of a local daemon: /health is never asked and the workspace file is never read", async () => {
+    await writeJson(await workspaceMetaPath(), { token: "local-token", pid: process.pid, port: daemon.port })
+    let asked = 0
+    const fetchImpl = (async () => { asked++; return new Response(JSON.stringify({ workspace }), { status: 200 }) }) as typeof fetch
+    expect(await at(`http://203.0.113.9:${daemon.port}`, fetchImpl).resolveToken()).toBeUndefined()
+    expect(asked).toBe(0)
+  })
+
+  it("the workspace fallback needs a live pid", async () => {
+    await writeJson(await workspaceMetaPath(), { token: "stale", pid: 2 ** 22 + 12345, port: daemon.port })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("a daemon bound to every interface: the machine's addresses and name are accepted, and only those; a loopback bind refuses the network address", async () => {
+    const down = (async () => new Response("{}", { status: 500 })) as typeof fetch
+    await writeJson(await registryPath(), { token: "wide", pid: process.pid, port: daemon.port, bind: "0.0.0.0" })
+    expect(await at(`http://192.168.1.20:${daemon.port}`, down).resolveToken()).toBe("wide")
+    expect(await at(`http://studio.local:${daemon.port}`, down).resolveToken()).toBe("wide")
+    expect(await at(`http://192.168.1.99:${daemon.port}`, down).resolveToken()).toBeUndefined()
+    await writeJson(await registryPath(), { token: "narrow", pid: process.pid, port: daemon.port, bind: "127.0.0.1" })
+    expect(await at(`http://192.168.1.20:${daemon.port}`, down).resolveToken()).toBeUndefined()
+  })
+
+  it("a wildcard-bound daemon is found at the URL built from its bind; a daemon bound to one address is never found at loopback", async () => {
+    const down = (async () => new Response("{}", { status: 500 })) as typeof fetch
+    await writeJson(await registryPath(), { token: "wide", pid: process.pid, port: daemon.port, bind: "0.0.0.0" })
+    expect(await at(`http://0.0.0.0:${daemon.port}`, down).resolveToken()).toBe("wide")
+    await writeJson(await registryPath(), { token: "one-address", pid: process.pid, port: daemon.port, bind: "192.168.1.20" })
+    expect(await at(`http://127.0.0.1:${daemon.port}`, down).resolveToken()).toBeUndefined()
   })
 
   it("keeps config.tokenPath ahead of both the registry and the workspace file", async () => {
@@ -2252,4 +2331,20 @@ describe.skipIf(!canBindLoopback)("DaemonClient list readers over the daemon's M
     const rows = await client().listAuthProfiles()
     expect(rows.map(p => p.id)).toEqual(profiles.map(p => p.id))
   })
+})
+
+// The table every copy of the rule must answer the same way (scripts/lib/local-address-cases.json).
+const LOCAL_TABLE = JSON.parse(readFileSync(join(process.cwd(), "..", "..", "scripts", "lib", "local-address-cases.json"), "utf8")) as {
+  machine: { addresses: string[]; hostname: string }
+  hosts: string[]
+  binds: Record<string, string>
+}
+
+describe("isLocalAddress: the table shared by the four clients (VS Code)", () => {
+  for (const [bind, row] of Object.entries(LOCAL_TABLE.binds)) {
+    it(`bind ${bind}`, () => {
+      const got = LOCAL_TABLE.hosts.map(host => (isLocalAddress(host, bind === "absent" ? undefined : bind, LOCAL_TABLE.machine) ? "Y" : "N")).join("")
+      expect(got).toBe(row)
+    })
+  }
 })

@@ -35,6 +35,7 @@ import {
   httpGetJson,
   httpPostJson,
   describeDaemonError,
+  DAEMON_ENTRY_PATH,
 } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto approvals routing — read and write where the daemon delivers an approval
@@ -121,7 +122,7 @@ const writeHint = (msg: string): number => {
   if (m) {
     return fail(
       "the daemon refused the write (401): its bearer token is missing or stale on this endpoint. " +
-        "Re-discover the daemon (runtime.json) or set AGENTPROTO_DAEMON_TOKEN.",
+        `Re-discover the daemon (its entry: ${DAEMON_ENTRY_PATH}) or set AGENTPROTO_DAEMON_TOKEN.`,
     )
   }
   return fail(msg)

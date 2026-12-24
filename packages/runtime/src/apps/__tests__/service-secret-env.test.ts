@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryStore } from "@agentproto/auth"
 import { APP_DATA_BINDINGS_ENV, serviceStartEnvironment } from "../data-bindings.js"
 import {
@@ -107,12 +107,23 @@ describe("secrets declared by an app reach its service", () => {
   })
 
   it("never takes a reserved host name, and does not hide a failing store", async () => {
-    await writeApp(["AGENTPROTO_PUBLIC_URL", "AGENTPROTO_APP_ID", "SVC_KEY_A"])
-    await store.write(appSecretRef(APP_ID, "AGENTPROTO_PUBLIC_URL"), { value: STORED, kind: "pat" })
-    await store.write(appSecretRef(APP_ID, "AGENTPROTO_APP_ID"), { value: STORED, kind: "pat" })
-    await store.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+    const callScoped = ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID", "AGENTPROTO_CALLER_APP_ID", "AGENTPROTO_CALLER_APP_PROVED"]
+    await writeApp(["AGENTPROTO_PUBLIC_URL", "AGENTPROTO_APP_ID", ...callScoped, "SVC_KEY_A"])
+    for (const name of ["AGENTPROTO_PUBLIC_URL", "AGENTPROTO_APP_ID", "SVC_KEY_A"]) await store.write(appSecretRef(APP_ID, name), { value: STORED, kind: "pat" })
+    // a value in the store, then (with the store empty) a value in the daemon's environment
+    for (const name of callScoped) await store.write(appSecretRef(APP_ID, name), { value: STORED, kind: "pat" })
     const out = await serviceSecretEnvironment({ source: source(), appId: APP_ID, appDir, serviceName: "api" })
     expect(out.env).toEqual({ SVC_KEY_A: STORED })
+
+    const emptied = new MemoryStore()
+    await emptied.write(appSecretRef(APP_ID, "SVC_KEY_A"), { value: STORED, kind: "pat" })
+    for (const name of callScoped) vi.stubEnv(name, "invented-in-the-daemons-environment")
+    try {
+      const fromEnv = await serviceSecretEnvironment({ source: createStoreAppSecretSource({ store: emptied, auditPath, envFallback: () => true }), appId: APP_ID, appDir, serviceName: "api" })
+      expect(fromEnv.env).toEqual({ SVC_KEY_A: STORED })
+    } finally {
+      vi.unstubAllEnvs()
+    }
 
     const failing = { ...source(), audit: async () => { throw new Error("audit sink down") } }
     await expect(serviceSecretEnvironment({ source: failing, appId: APP_ID, appDir, serviceName: "api" })).rejects.toThrow("audit sink down")

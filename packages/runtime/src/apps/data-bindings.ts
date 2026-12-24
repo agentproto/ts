@@ -7,7 +7,7 @@ import type { AppDataBind } from "@agentproto/app"
 import { configuredAppBinds } from "./data-plan.js"
 import { appDataDir } from "./data.js"
 import type { InstalledApp } from "./registry.js"
-import { defaultAppSecretSource, resolveAppToolSecrets, serviceSecretEnvironment, type AppSecretSource } from "./secret-resolution.js"
+import { AppSecretReservedError, defaultAppSecretSource, resolveAppToolSecrets, serviceSecretEnvironment, type AppSecretSource } from "./secret-resolution.js"
 
 export type AppBindPlacement =
   | { readonly kind: "files" | "sqlite"; readonly path: string }
@@ -197,7 +197,11 @@ export async function serviceBindingEnvironment(
       toolId: `service:${serviceName}`,
       declared: [bind.secret],
       requested: [bind.secret],
-    }).catch(() => undefined))?.[bind.secret]
+    }).catch((err: unknown) => {
+      // A reserved name is said, naming it and never a value; any other failure reads as no credential, as before.
+      if (err instanceof AppSecretReservedError) throw err
+      return undefined
+    }))?.[bind.secret]
     if (!dsn) throw new Error(`BIND_MISSING: bind '${name}' has no stored credential.`)
     if (!/^postgres(?:ql)?:\/\//.test(dsn)) {
       throw new Error(`BIND_INCOMPATIBLE: bind '${name}' requires a Postgres DSN.`)

@@ -8,10 +8,15 @@
  * (would pull the whole daemon runtime into an agent process). So this is a
  * deliberately smaller reimplementation of that discovery order:
  *
- *   1. `AGENTPROTO_DAEMON_URL` env (+ optional `AGENTPROTO_DAEMON_TOKEN`)
+ *   1. `AGENTPROTO_DAEMON_URL` env (+ optional `AGENTPROTO_DAEMON_TOKEN`; without
+ *      one, the token of the registry entry for that port, for a local address)
  *   2. `<cwd>/.agentproto/runtime.json`
  *   3. `~/.agentproto/runtime.json`
- *   4. central registry `~/.agentproto/daemons/*.json`, newest-mtime-first
+ *   4. central registry `<home>/daemons/*.json` (`$AGENTPROTO_HOME`, else
+ *      `~/.agentproto`), newest-mtime-first
+ *
+ * A runtime.json that carries no token never makes an endpoint without one when
+ * the registry holds an entry for that port: the entry's token is used.
  *
  * Unlike the CLI helper, this skips the `workspaces.json` walk (needs
  * `@agentproto/runtime`'s config loader) and the declared-port preference
@@ -25,7 +30,7 @@
  */
 
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname, networkInterfaces } from "node:os"
 import { join, resolve as resolvePath } from "node:path"
 
 export interface DaemonEndpoint {
@@ -92,6 +97,63 @@ async function endpointFromRuntimeJson(
   }
 }
 
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+export function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
+const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` (read as 127.0.0.1 when the entry records none) can be reached there:
+ * - a loopback bind is reached by a loopback host only;
+ * - a bind to every interface (`0.0.0.0`, `::`) is reached by a loopback host, by the wildcard host itself (the URL of a discovered daemon is built
+ *   from its bind), by an address of this machine and by its name (with or without `.local`);
+ * - any other bind is reached by that address only, never by loopback.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (host === "") return false
+  const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
+  if (WILDCARD_BINDS.has(b)) {
+    if (LOOPBACK_HOSTS.has(host) || (host !== "" && WILDCARD_BINDS.has(host))) return true
+    if (machine.addresses.some(a => bareHost(a) === host)) return true
+    const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+    return host === name || host === `${name}.local`
+  }
+  if (LOOPBACK_HOSTS.has(b)) return LOOPBACK_HOSTS.has(host)
+  return host === b
+}
+
+/**
+ * The token of the registry entry for `url`'s port, or undefined: the entry must name that port (when it records one), describe a live pid, and the
+ * address must be local (loopback, or the bind the entry records). A token is never handed to another daemon's address.
+ */
+async function registryTokenFor(url: string, registryDir: string, isPidAlive: (pid: number) => boolean, machine: MachineAddresses): Promise<string | undefined> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!parsed.port) return undefined
+  const meta = await readJsonFile(join(registryDir, `${parsed.port}.json`))
+  if (!meta) return undefined
+  if (typeof meta.port === "number" && String(meta.port) !== parsed.port) return undefined
+  if (!isLocalAddress(parsed.hostname, meta.bind, machine)) return undefined
+  if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return undefined
+  return typeof meta.token === "string" && meta.token ? meta.token : undefined
+}
+
 export interface DiscoverDaemonOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
@@ -105,6 +167,8 @@ export interface DiscoverDaemonOptions {
   /** Override the liveness check for a runtime.json / registry entry's
    *  `pid` — test hook. Defaults to a real `process.kill(pid, 0)` probe. */
   isPidAlive?: (pid: number) => boolean
+  /** The addresses and name of this machine — test hook. */
+  machine?: MachineAddresses
 }
 
 /**
@@ -118,19 +182,31 @@ export async function discoverDaemonEndpoint(
   const cwd = opts.cwd ?? process.cwd()
   const homeDir = opts.homeDir ?? homedir()
   const isPidAlive = opts.isPidAlive ?? defaultIsPidAlive
+  const machine = opts.machine ?? realMachine()
+
+  const ownHome = env["AGENTPROTO_HOME"]
+  const registryDir = opts.registryDir ?? (ownHome !== undefined && ownHome.trim() !== "" ? resolvePath(ownHome, "daemons") : resolvePath(homeDir, ".agentproto", "daemons"))
+  // A runtime.json without a token takes the one of the registry entry for its port, when there is one.
+  const withToken = async (ep: DaemonEndpoint | undefined): Promise<DaemonEndpoint | undefined> => {
+    if (!ep || ep.token) return ep
+    const token = await registryTokenFor(ep.url, registryDir, isPidAlive, machine)
+    return token ? { ...ep, token } : ep
+  }
 
   if (env.AGENTPROTO_DAEMON_URL) {
     const url = env.AGENTPROTO_DAEMON_URL.replace(/\/+$/, "")
-    return { url, ...(env.AGENTPROTO_DAEMON_TOKEN ? { token: env.AGENTPROTO_DAEMON_TOKEN } : {}) }
+    const token = env.AGENTPROTO_DAEMON_TOKEN || (await registryTokenFor(url, registryDir, isPidAlive, machine))
+    return { url, ...(token ? { token } : {}) }
   }
 
-  const cwdRuntime = await endpointFromRuntimeJson(resolvePath(cwd, ".agentproto", "runtime.json"), isPidAlive)
+  const cwdRuntime = await withToken(await endpointFromRuntimeJson(resolvePath(cwd, ".agentproto", "runtime.json"), isPidAlive))
   if (cwdRuntime) return cwdRuntime
 
-  const homeRuntime = await endpointFromRuntimeJson(resolvePath(homeDir, ".agentproto", "runtime.json"), isPidAlive)
+  // With `$AGENTPROTO_HOME` set the home is that directory: the default home's file is never read.
+  const homeRuntimePath = ownHome !== undefined && ownHome.trim() !== "" ? resolvePath(ownHome, "runtime.json") : resolvePath(homeDir, ".agentproto", "runtime.json")
+  const homeRuntime = await withToken(await endpointFromRuntimeJson(homeRuntimePath, isPidAlive))
   if (homeRuntime) return homeRuntime
 
-  const registryDir = opts.registryDir ?? resolvePath(homeDir, ".agentproto", "daemons")
   let names: string[]
   try {
     names = await fs.readdir(registryDir)

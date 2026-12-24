@@ -19,7 +19,7 @@ import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
 import { gateHarnessPrompt, promptName } from "../approvals/call-gate/harness.js"
 import { installCallGate, installedCallGate } from "../approvals/call-gate/installed.js"
-import { rulesLookFor } from "../approvals/native-lines/calc.js"
+import { releaseFor, rulesLookFor } from "../approvals/native-lines/calc.js"
 import { daemonRulesReader } from "../approvals/call-gate/daemon.js"
 import { installDaemonMounts } from "../approvals/call-gate/daemon-served.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
@@ -64,7 +64,7 @@ interface Replay { answered: Promise<{ optionId?: string; cancelled?: boolean }>
  * A scripted OpenCode: on `session/prompt` it announces the call, then asks the permission, and, like OpenCode, ends the turn `cancelled`
  * when the answer is a refusal. A second prompt (the reminder) is answered `end_turn` at once. Driven by the real arm over a pair of pipes.
  */
-async function replay(name: string, over: { announce?: "same" | "absent" | "other"; servers?: string[]; requestName?: string; look?: boolean; mode?: string; command?: string } = {}): Promise<Replay> {
+async function replay(name: string, over: { announce?: "same" | "absent" | "other"; servers?: string[]; requestName?: string; look?: boolean; release?: boolean; mode?: string; command?: string } = {}): Promise<Replay> {
   const frame = FRAMES[name]!
   const announcement = JSON.parse(JSON.stringify(frame.announcement)) as { sessionId: string; update: Record<string, unknown> }
   announcement.sessionId = "sess-1"
@@ -116,7 +116,11 @@ async function replay(name: string, over: { announce?: "same" | "absent" | "othe
     child, cwd: tmp, clientInfo: { name: "opencode" },
     ...(over.look
       ? { rulesLook: (req: Parameters<ReturnType<typeof rulesLookFor>>[0]) => rulesLookFor(installedCallGate()!, sessionIdForLook, "opencode", { ...daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} }), loadRules: async () => ({ input: rules, sealMissing: false }) })(req), ...(over.mode ? { requestedMode: over.mode } : {}) }
-      : { permissionHold: true }),
+      : {
+          permissionHold: true,
+          // `release`: a held session whose question only our own line raised is released, unless a rule of hooks.json speaks about the call.
+          ...(over.release ? { holdRelease: (req: Parameters<ReturnType<typeof rulesLookFor>>[0]) => releaseFor(installedCallGate()!, sessionIdForLook, "opencode", { ...daemonRulesReader({ registry, findApprovalForCall: () => undefined, stateDir: join(tmp, "state"), configPath: join(tmp, "none.json"), log: () => {} }), loadRules: async () => ({ input: rules, sealMissing: false }) }, () => ["shell", "write"], () => tmp)(req) } : {}),
+        }),
   })
   await arm.connect({ cwd: tmp, env: {}, abortSignal: new AbortController().signal, mcpServers: (over.servers ?? []).map(name => ({ name, transport: "stdio", ref: "x" })) } as never)
   const session: AgentSessionLike = {
@@ -366,12 +370,15 @@ describe("a session that holds only what a rule speaks about, on the real frames
     }
   })
 
-  it("an `execute` is held, parked for a person with no card, when the rule names an address it cannot read", async () => {
-    rules = rulesOf({ "harness:opencode/webfetch[url=http://x.test/]": "ask" })
+  it.each(["ask", "deny"] as const)("an `execute` under a `%s` on an address it cannot read opens an ordinary question with its card, and is never refused for it", async verdict => {
+    rules = rulesOf({ "harness:opencode/webfetch[url=http://x.test/]": verdict })
     const f = await replay("execute", { look: true })
-    await until(() => pendingOf(f.sessionId).length === 1, "the prompt parked")
+    await until(() => cards().filter(c => c.status === "pending").length === 1, "the request")
+    expect(cards()[0]!.title).toContain("the address is not known")
     expect(await stays(f)).toBe(true)
-    expect(cards()).toHaveLength(0)
+    // a yes lets this call through, once: the plain allow-once option, and nothing beyond it
+    await engine.decideByChannel(cards()[0]!.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
+    await expect(f.answered).resolves.toEqual({ optionId: "once" })
   })
 
   it("an `execute` is held when the rules cannot be read (in doubt, nothing goes alone)", async () => {
@@ -385,6 +392,34 @@ describe("a session that holds only what a rule speaks about, on the real frames
     rules = rulesOf({ "harness:opencode/shell(git push *)": "ask" })
     const w = await replay("write", { look: true, mode: "plan" })
     await expect(w.answered).resolves.toMatchObject({ optionId: expect.stringMatching(/^reject/) })
+  })
+})
+
+describe("a held session that releases its own question still obeys hooks.json (the real session path)", () => {
+  const writeHooks = (rulesList: unknown[]): void => {
+    mkdirSync(join(tmp, ".agentproto"), { recursive: true })
+    writeFileSync(join(tmp, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: rulesList }))
+  }
+  it("with no hooks.json rule the question is released and answered", async () => {
+    const r = await replay("shell", { release: true })
+    await expect(r.answered).resolves.not.toEqual({ optionId: "reject" })
+    expect(pendingOf(r.sessionId)).toEqual([])
+  })
+  it("a `deny` on the command refuses it, as it did before the release existed", async () => {
+    writeHooks([{ id: "no-shell", plane: "semantic", match: { tool: "shell" }, action: "deny" }])
+    await expect((await replay("shell", { release: true })).answered).resolves.toEqual({ optionId: "reject" })
+  })
+  it("a path-glob rule on `write`, which the release cannot read for this call, keeps the question for a person", async () => {
+    writeHooks([{ id: "no-env", plane: "semantic", match: { tool: "write", pathGlob: "**/.env" }, action: "deny" }])
+    const r = await replay("write", { release: true })
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
+  })
+  it("a `hold` keeps the question for a person", async () => {
+    writeHooks([{ id: "hold-shell", plane: "semantic", match: { tool: "shell" }, action: "hold" }])
+    const r = await replay("shell", { release: true })
+    await until(() => pendingOf(r.sessionId).length === 1, "the prompt parked")
+    expect(await stays(r)).toBe(true)
   })
 })
 

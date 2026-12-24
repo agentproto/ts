@@ -191,6 +191,8 @@ const ASK_KEYS = new Set(["*", "shell", "write", "edit", "webfetch", "read", "gl
  */
 const FAMILIES: ReadonlyArray<readonly string[]> = [["shell", "bash"], ["write", "edit", "apply_patch"]]
 const familyOf = (key: string): readonly string[] => FAMILIES.find(f => f.includes(key)) ?? [key]
+/** The tools OpenCode answers as one permission (`shell`/`bash`, `write`/`edit`/`apply_patch`): the same table the written lines are read with. */
+export const opencodePermissionFamily = familyOf
 
 /** What `withOpencodeAskLines` did, for the session's fiche: which lines went in, which a `deny` of the operator kept out, and what it could not do. */
 export interface OpencodeAskReport {
@@ -200,6 +202,14 @@ export interface OpencodeAskReport {
   agentLines: Record<string, string[]>
   /** Keys whose line is not written because a layer of the config denies them, though the layers read together do not (a nearer layer allows them): the tool is NOT refused, and our question is not asked. */
   coveredDeny: string[]
+  /**
+   * Written keys whose question is born only from our line: before it, no layer (files, inline, any agent block) held an `ask` or a pattern for the
+   * key's family or for `*`, so the harness would not have asked. Never `read` (OpenCode asks for a `.env` by default), never `*`, and none at all
+   * when `*` was written. A key not listed here may have been asked before our line: its questions stay held.
+   */
+  releasable: string[]
+  /** Why `releasable` is empty although lines were written, when it is for a reason beyond the config: a markdown agent file is present, and its own questions are not read. */
+  releaseHeldBy?: "markdown-agents"
   /** Keys the operator's own `deny` keeps: the line is not written, the `deny` stays. */
   keptDeny: string[]
   /** Keys that are not verified names: not written. */
@@ -395,7 +405,7 @@ export function withOpencodeAskLines(
   files: readonly OpencodeConfigRead[],
   builtin: OpencodeBuiltinAgents,
 ): { env: string | undefined; report: OpencodeAskReport } {
-  const report: OpencodeAskReport = { written: [], agentLines: {}, coveredDeny: [], keptDeny: [], unknownKeys: [], agents: [], restoredDeny: {}, agentsNotWritten: [] }
+  const report: OpencodeAskReport = { written: [], releasable: [], agentLines: {}, coveredDeny: [], keptDeny: [], unknownKeys: [], agents: [], restoredDeny: {}, agentsNotWritten: [] }
   if (keys.length === 0) return { env: prior, report }
   const known = keys.filter(k => ASK_KEYS.has(k))
   report.unknownKeys = keys.filter(k => !ASK_KEYS.has(k))
@@ -410,8 +420,9 @@ export function withOpencodeAskLines(
   // that two of them both speak about), no line is written and the limit says so.
   const globalKeys = (f: OpencodeConfigRead): string[] => {
     if (!("value" in f) || f.global !== true) return []
-    const out: string[] = isObject(f.value.permission) ? Object.keys(f.value.permission) : []
-    if (isObject(f.value.agent)) for (const def of Object.values(f.value.agent)) if (isObject(def) && isObject(def.permission)) out.push(...Object.keys(def.permission))
+    // `asBlock`: a simple value (`"permission": "deny"`) is the block `{ "*": "deny" }`, in the config level and in an agent's block alike.
+    const out: string[] = f.value.permission !== undefined ? Object.keys(asBlock(f.value.permission)) : []
+    if (isObject(f.value.agent)) for (const def of Object.values(f.value.agent)) if (isObject(def) && def.permission !== undefined) out.push(...Object.keys(asBlock(def.permission)))
     return out
   }
   const globalFiles = files.filter(f => globalKeys(f).length > 0)
@@ -499,6 +510,22 @@ export function withOpencodeAskLines(
   if (overridden.length > 0) return { env: prior, report: { ...report, agents: [], agentLines: {}, restoredDeny: {}, agentsNotWritten: [], limit: { kind: "builtin-agent-overridden", agents: overridden, files: overridden.flatMap(n => markdownFiles.get(n) ?? []) } } }
   if (Object.keys(ours).length === 0 && report.agents.length === 0) return keptAll()
   report.written = Object.keys(ours).filter(k => ours[k] === "ask")
+  // What each written key was before our line, read as OpenCode reads it (`effective`, one layer alone and all of them together, the config level and each
+  // agent's own block over it): only an absent value or a plain `allow` lets the question be released; an `ask`, a pattern or any doubt keeps it held.
+  // A built-in agent's own refusals come before every layer and ask nothing: over them a value counts as quiet when no `ask` is left in it (a `deny` with the
+  // plan folder's `allow` exception is quiet: the question on that folder is born of our line, as is any `allow` of the agent that we now ask).
+  const plain = (v: unknown): boolean => v === undefined || v === "allow"
+  const noAsk = (v: unknown): boolean => v !== "ask" && !(isObject(v) && Object.values(v).includes("ask"))
+  const quiet = (blocks: readonly Block[], key: string, base: readonly Block[] = []): boolean =>
+    blocks.every(l => plain(effective([l], key))) && (base.length === 0 ? plain(effective(blocks, key)) : noAsk(effective([...base, ...blocks], key)))
+  const scopes: Array<{ blocks: Block[]; base: Block[] }> = [{ blocks: permLayers, base: [] }]
+  for (const name of new Set([...agentLayers.keys(), ...Object.keys(table)])) {
+    if (disabled.get(name) === true) continue
+    scopes.push({ blocks: [...permLayers, ...(agentLayers.get(name) ?? [])], base: table[name] !== undefined ? [OPENCODE_DEFAULTS, table[name]!] : [] })
+  }
+  // A markdown agent may carry a question of its own (`permission: shell: ask`), and its header is not read: with one present, nothing is released.
+  if (markdownAgents.size > 0) report.releaseHeldBy = "markdown-agents"
+  report.releasable = report.written.includes("*") || markdownAgents.size > 0 ? [] : report.written.filter(k => k !== "read" && scopes.every(sc => quiet(sc.blocks, k, sc.base)))
   report.keptDeny = [...kept].sort()
   report.coveredDeny = [...coveredKeys].sort()
   return { env: JSON.stringify(next), report }

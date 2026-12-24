@@ -37,14 +37,25 @@ export function parseToolResult(result) {
   return JSON.parse(text)
 }
 
+function defaultIsPidAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err?.code === 'EPERM'
+  }
+}
+
 /**
  * Read the bearer token for a local daemon on `port` from
  * `~/.agentproto/daemons/<port>.json` (the file the daemon itself writes on
  * boot). Throws a clear, actionable error when it's missing — the #1 way a
  * caller ends up here is simply not having `agentproto serve` running.
  */
-export function readDaemonToken({ port, home = homedir() } = {}) {
-  const metaPath = join(home, '.agentproto', 'daemons', `${port}.json`)
+export function readDaemonToken({ port, home = homedir(), env = process.env, isPidAlive = defaultIsPidAlive } = {}) {
+  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
+  const root = env.AGENTPROTO_HOME && env.AGENTPROTO_HOME.trim() !== '' ? env.AGENTPROTO_HOME : join(home, '.agentproto')
+  const metaPath = join(root, 'daemons', `${port}.json`)
   let raw
   try {
     raw = readFileSync(metaPath, 'utf8')
@@ -57,6 +68,8 @@ export function readDaemonToken({ port, home = homedir() } = {}) {
   } catch (err) {
     throw new Error(`malformed daemon metadata at ${metaPath}: ${err.message}`)
   }
+  if (meta.port !== undefined && Number(meta.port) !== Number(port)) throw new Error(`${metaPath} describes the daemon on port ${meta.port}, not ${port}`)
+  if (typeof meta.pid === 'number' && !isPidAlive(meta.pid)) throw new Error(`${metaPath} is left over by a daemon that is gone (pid ${meta.pid}) — is \`agentproto serve\` running?`)
   if (!meta.token) throw new Error(`${metaPath} has no bearer token`)
   return meta.token
 }

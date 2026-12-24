@@ -286,3 +286,4 @@ export type {
   SessionMode,
 } from "./types.js"
 export { GUARDED_SESSION_ENV } from "./codex-shell-path.js"
+export { opencodePermissionFamily } from "./opencode-permission.js"

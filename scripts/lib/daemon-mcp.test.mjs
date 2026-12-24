@@ -53,6 +53,35 @@ test('readDaemonToken reads the token for a port from ~/.agentproto/daemons/<por
   }
 })
 
+test('readDaemonToken follows AGENTPROTO_HOME, and refuses an entry that names another port', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agentflow-daemon-'))
+  const own = join(home, 'own')
+  try {
+    mkdirSync(join(own, 'daemons'), { recursive: true })
+    mkdirSync(join(home, '.agentproto', 'daemons'), { recursive: true })
+    writeFileSync(join(own, 'daemons', '18790.json'), JSON.stringify({ token: 'tok-own', port: 18790 }))
+    writeFileSync(join(home, '.agentproto', 'daemons', '18790.json'), JSON.stringify({ token: 'tok-default', port: 18790 }))
+    assert.equal(readDaemonToken({ port: 18790, home, env: { AGENTPROTO_HOME: own } }), 'tok-own')
+    writeFileSync(join(own, 'daemons', '18791.json'), JSON.stringify({ token: 'tok-misfiled', port: 18799 }))
+    assert.throws(() => readDaemonToken({ port: 18791, home, env: { AGENTPROTO_HOME: own } }), /not 18791/)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('readDaemonToken refuses an entry left over by a daemon whose pid is gone', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agentflow-daemon-'))
+  try {
+    const dir = join(home, '.agentproto', 'daemons')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '18790.json'), JSON.stringify({ token: 'old', port: 18790, pid: 99 }))
+    assert.throws(() => readDaemonToken({ port: 18790, home, env: {}, isPidAlive: () => false }), /gone/)
+    assert.equal(readDaemonToken({ port: 18790, home, env: {}, isPidAlive: pid => pid === 99 }), 'old')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('readDaemonToken throws a clear error when the metadata file is missing', () => {
   const home = mkdtempSync(join(tmpdir(), 'agentflow-daemon-'))
   try {

@@ -4,6 +4,9 @@
  * the look sends exactly those questions to the daemon, which decides with the same rules it reads at the call.
  */
 
+import { opencodePermissionFamily } from "@agentproto/harness"
+import { hookCallOf } from "../call-gate/hook-input.js"
+import { hookRuleMayApply, loadHooksForRelease } from "../../config/hooks-config.js"
 import { promptName } from "../call-gate/harness.js"
 import { harnessTarget } from "../../permissions/target-id.js"
 import { extractCommandArgs } from "../../tools/tool-call-record.js"
@@ -85,6 +88,44 @@ export function rulesLookFor(gate: CallGate, sessionId: string, harness: string 
       ...(input !== undefined ? { input } : {}),
     })
     return seen.kind !== "path"
+  }
+}
+
+/**
+ * The release, for a session an operator holds entirely (`permissionHold`): a request is freed only when no rule speaks about it (the look above says
+ * false) AND its tool is one of the keys whose question our own line raised and nothing else would have (`releasable`, read on the adapter's report
+ * when the request comes, not before). A name not proved is judged as the look judges it; no name, an `execute`, a report not there yet, or a look that
+ * fails: held. The handler then answers as it would without the hold, and the request leaves no card.
+ */
+export function releaseFor(
+  gate: CallGate,
+  sessionId: string,
+  harness: string,
+  reader: NativeLinesReader,
+  releasable: () => readonly string[] | undefined,
+  sessionCwd: () => string | undefined,
+): (req: RulesLookRequest) => Promise<boolean> {
+  const look = rulesLookFor(gate, sessionId, harness, reader)
+  return async req => {
+    const keys = releasable()
+    if (keys === undefined || keys.length === 0) return false
+    const named = promptName({ resolvedToolName: req.toolName, declaredToolName: req.declaredToolName })
+    if (named.toolName === undefined || named.toolName === "" || named.viaExecute === true) return false
+    // The family OpenCode answers as one permission: the table the written lines are read with (`apply_patch` belongs to `write`/`edit`).
+    const family = opencodePermissionFamily(named.toolName)
+    if (!keys.some(k => family.includes(k))) return false
+    // A rule of the session's hooks.json that may apply to the call (one only a sure mismatch leaves out), whatever its action, keeps the question: the held path applies it (a `deny`, a `gate`,
+    // a `hold`, an `approve`, a `log`...). The file is read now, in the session's own folder, with the same call the agent-prompt seam reads. A folder not
+    // known, or a file that is there and cannot be read, holds.
+    const cwd = sessionCwd()
+    if (cwd === undefined || cwd === "") return false
+    const hooks = loadHooksForRelease(cwd)
+    if (hooks.state === "unreadable") return false
+    if (hooks.state === "rules") {
+      const call = hookCallOf({ resolvedToolName: req.toolName, declaredToolName: req.declaredToolName, rawInput: req.rawInput })
+      if (hookRuleMayApply(hooks.rules, call.input, call.declared, opencodePermissionFamily)) return false
+    }
+    return !(await look(req))
   }
 }
 

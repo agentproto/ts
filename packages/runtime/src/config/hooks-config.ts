@@ -343,6 +343,29 @@ export function loadHooksConfig(workspace: string): HookRule[] {
   }
 }
 
+/**
+ * `hooks.json` read for a decision that must NOT go around it (the release of a held question): `absent` only when reading it fails with ENOENT, `unreadable` when
+ * the file cannot be read (any other error)  or is refused at load (the caller holds: it cannot tell what a rule would have said). Read at the call, never
+ * cached. `loadHooksConfig` itself is unchanged: it still reads an unreadable file as no rules.
+ */
+export type HooksForRelease = { state: "absent" } | { state: "unreadable" } | { state: "rules"; rules: HookRule[] }
+
+export function loadHooksForRelease(workspace: string): HooksForRelease {
+  const path = resolve(workspace, HOOKS_CONFIG_REL)
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch (err) {
+    // Only a file that is not there is `absent`: a folder, a denied read, a path through a file... cannot be told, so it holds.
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? { state: "absent" } : { state: "unreadable" }
+  }
+  try {
+    return { state: "rules", rules: parseHooksConfig(text) }
+  } catch {
+    return { state: "unreadable" }
+  }
+}
+
 export interface HookDecideInput {
   tool: string
   command?: string
@@ -443,6 +466,58 @@ export function decideRuleNamed(
     if (strict(alt) > strict(best)) best = alt
   }
   return best
+}
+
+/**
+ * Whether some explicit rule MAY apply to the call, for a decision that must not go around `hooks.json` (the release of a held question). Stricter than
+ * `matchesRule`, which answers "does not match" also when it cannot know: here a rule is left out only when it is surely beside the point, and every
+ * other case (an argument that is not there, an invalid expression, an empty `match`) keeps it. A rule is surely beside the point when:
+ *  1. it names a tool other than `*`, and that name, case apart, is no name of the call (the names it is judged and declared under, and their `family`);
+ *  2. its `command` is a valid expression, the command is read, and it does not match;
+ *  3. its `argv` or `pathGlob` could be read against real arguments, and does not match.
+ * Only `plane:"semantic"` rules are consulted, as everywhere at this seam. `matchesRule`, `decideRule` and the session path are unchanged.
+ */
+export function hookRuleMayApply(
+  rules: readonly HookRule[],
+  input: HookDecideInput,
+  declaredTools: string | readonly (string | undefined)[] | undefined,
+  family: (name: string) => readonly string[],
+): boolean {
+  const names = new Set<string>()
+  for (const n of [input.tool, ...(typeof declaredTools === "string" ? [declaredTools] : declaredTools ?? [])]) {
+    if (n === undefined || n === "") continue
+    for (const f of [n, ...family(n)]) names.add(f.toLowerCase())
+  }
+  return rules.some(rule => rule.plane === "semantic" && !surelyBesideThePoint(rule.match, input, names))
+}
+
+function validRegex(source: string): RegExp | undefined {
+  try {
+    return new RegExp(source)
+  } catch {
+    return undefined
+  }
+}
+
+function surelyBesideThePoint(match: HookRuleMatch, input: HookDecideInput, names: ReadonlySet<string>): boolean {
+  if (match.tool && match.tool !== "*" && !names.has(match.tool.toLowerCase())) return true
+  if (match.command !== undefined && input.command !== undefined) {
+    const re = validRegex(match.command)
+    if (re !== undefined && !re.test(input.command)) return true
+  }
+  const args = input.args
+  if (args !== undefined) {
+    if (match.argv && match.argv.length > 0) {
+      for (let i = 0; i < match.argv.length; i++) {
+        const re = validRegex(match.argv[i] ?? "")
+        if (re === undefined) continue
+        const value = args[i]
+        if (value === undefined || !re.test(value)) return true
+      }
+    }
+    if (match.pathGlob !== undefined && !args.some(a => globToRegExp(match.pathGlob!).test(a))) return true
+  }
+  return false
 }
 
 /** Thin wrapper over `decideRule()` for callers that only need the decision

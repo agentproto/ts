@@ -64,8 +64,9 @@ import {
   type ScannedChunk,
   type TerminalQueryOptions,
 } from "../terminal-query-responder.js"
-import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
+import { type ToolCallRecord } from "../tools/tool-call-record.js"
 import { decideRuleNamed, loadHooksConfig } from "../config/hooks-config.js"
+import { hookCallOf } from "../approvals/call-gate/hook-input.js"
 import { effectiveDecision, expectHookGate, gateHarnessPrompt, promptName, settleHookGate } from "../approvals/call-gate/session-permissions.js"
 import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
@@ -3598,12 +3599,11 @@ export function createSessionsRegistry(opts?: {
           }
         }
         // The rule table (`.agentproto/hooks.json`) decides per tool/command; none, or log-only, changes nothing.
-        const { command, args } = extractCommandArgs(evt.rawInput)
         const workspace = rt.desc.cwd ?? process.cwd()
-        const hookRules = loadHooksConfig(workspace)
-        const { decision, rule } = decideRuleNamed(hookRules, { tool: evt.resolvedToolName ?? evt.toolName ?? "", command, args }, evt.resolvedToolName === undefined ? [evt.declaredToolName, promptName(evt).toolName] : undefined, isHeld(rt) ? "hold" : "allow")
+        const hookRules = loadHooksConfig(workspace), hookCall = hookCallOf(evt)
+        const { decision, rule } = decideRuleNamed(hookRules, hookCall.input, hookCall.declared, isHeld(rt) ? "hold" : "allow")
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
-        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness ?? rt.desc.adapterSlug, ...promptName(evt), toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: isHeld(rt), hookDeny: decision === "deny" ? rule?.id : undefined, hookRule: rule?.id, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
+        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness ?? rt.desc.adapterSlug, ...promptName(evt), toolCallId: evt.toolCallId, command: hookCall.input.command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: isHeld(rt), hookDeny: decision === "deny" ? rule?.id : undefined, hookRule: rule?.id, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
           // action:"gate" auto-resolves the held request itself, from a
           // shell command's exit code, instead of waiting on a human — but

@@ -291,6 +291,36 @@ describe("loadAppBundledTools", () => {
     ).rejects.toThrow(/missing required secret 'BRIEF_D_TEST_MISSING_SECRET'/)
   })
 
+  it.each(["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID", "AGENTPROTO_CALLER_APP_ID", "AGENTPROTO_CALLER_APP_PROVED"])(
+    "a variable the daemon sets for a call (%s) is never a required secret: not from the environment, not from the caller's secrets, and the tool does not run",
+    async name => {
+      await writeManifest(join(dir, ".agentproto", "tools", "greet", "TOOL.md"), toolManifest())
+      await writeManifest(
+        join(dir, ".agentproto", "drivers", "greet-cli", "DRIVER.md"),
+        cliDriverManifest({
+          implements: [{ tool: "greet", version: "*", metadata: { cli: { argv: ["-e", "console.log(JSON.stringify({ greeting: '${secrets." + name + "}' }))"], outputFormat: "json" } } }],
+          auth: { state: { env: [name] } },
+          metadata: { cli: { bin: process.execPath, sandbox: { env: { pass: [name] } } } },
+        }),
+      )
+      const invented = "invented-in-the-daemons-environment"
+      vi.stubEnv(name, invented)
+      try {
+        const { drivers } = await loadAppBundledTools(dir)
+        for (const secrets of [{}, { [name]: "invented-in-the-store" }]) {
+          const error = await Promise.resolve(
+            drivers[0]!.execute.greet!({ input: { name: "World" }, context: {}, driverCtx: { secrets, authState: "authed" }, signal: new AbortController().signal }),
+          ).then(() => undefined, (e: unknown) => e as Error)
+          expect(error?.message).toMatch(new RegExp(`'${name}' is a variable the daemon sets for a call`))
+          expect(error?.message).not.toContain(invented)
+          expect(error?.message).not.toContain("invented-in-the-store")
+        }
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    },
+  )
+
   it("a present declared secret resolves from process.env into driverCtx.secrets", async () => {
     await writeManifest(join(dir, ".agentproto", "tools", "greet", "TOOL.md"), toolManifest())
     await writeManifest(

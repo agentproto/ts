@@ -127,6 +127,42 @@ describe("a deny is kept for the whole family of the permission (OpenCode answer
   })
 })
 
+describe("which written lines raise a question the harness would not have asked (releasable)", () => {
+  const rel = (prior: string | undefined, keys: string[], files: Parameters<typeof withOpencodeAskLines>[2] = []) => withOpencodeAskLines(prior, keys, files).report.releasable
+
+  it("no prior value, or a plain allow: releasable; read is never", () => {
+    expect(rel(undefined, ["shell", "webfetch", "read"])).toEqual(["shell", "webfetch"])
+    expect(rel('{"permission":{"shell":"allow"}}', ["shell"])).toEqual(["shell"])
+  })
+
+  it("a prior ask or pattern on the key's family, or on a star, is not releasable", () => {
+    expect(rel('{"permission":{"bash":"ask"}}', ["shell"])).toEqual([])
+    expect(rel('{"permission":{"shell":{"git *":"ask"}}}', ["shell"])).toEqual([])
+    expect(rel('{"permission":{"*":"ask"}}', ["webfetch"])).toEqual([])
+    expect(rel(undefined, ["write"], [{ file: "f", value: { permission: { edit: "ask" } } }])).toEqual([])
+  })
+
+  it("a prior ask in an agent's own block is not releasable, a quiet agent is", () => {
+    expect(rel('{"agent":{"build":{"permission":{"shell":"ask"}}}}', ["shell"])).toEqual([])
+    expect(rel('{"agent":{"build":{"permission":{"shell":"allow"}}}}', ["shell"])).toEqual(["shell"])
+  })
+
+  it("a prior value that is not plainly allow is not releasable, and a written star releases nothing", () => {
+    expect(rel('{"permission":{"webfetch":"maybe"}}', ["webfetch"])).toEqual([])
+    expect(rel(undefined, ["*", "shell"])).toEqual([])
+  })
+
+  it("a prior ask by a glob key, by `*` in a layer, or covered by a layer that does not apply it, keeps the question held", () => {
+    expect(rel('{"permission":{"sh*":"ask"}}', ["shell"])).toEqual([])
+    expect(rel(undefined, ["shell"], [{ file: "f", value: { permission: { "*": "ask" } } }, { file: "g", value: { permission: { shell: "allow" } } }])).toEqual([])
+    expect(rel('{"permission":{"shell":{"ls *":"allow"}}}', ["shell"])).toEqual([])
+  })
+
+  it("a key kept by a deny is not written, so not releasable", () => {
+    expect(rel('{"permission":{"shell":"deny"}}', ["shell", "glob"])).toEqual(["glob"])
+  })
+})
+
 describe("reading the config files as strict JSON", () => {
   it("reads a JSON file, skips a missing or empty one, and marks a commented one unreadable", () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-cfg-"))
@@ -343,6 +379,12 @@ describe("two global files whose order is not known", () => {
   it("an agent block of each file counts", () => {
     const agent = (p: unknown) => ({ build: { permission: p } })
     expect(limited(["shell"], [g("a", {}, agent({ bash: "deny" })), g("b", {}, agent({ shell: "allow" }))])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+  })
+
+  it("a simple value (`\"permission\": \"deny\"`) is a `*` entry, at the config level and in an agent block", () => {
+    const simple = (file: string, permission: unknown, agent?: unknown) => ({ file, value: { permission, ...(agent ? { agent } : {}) }, global: true as const })
+    expect(limited(["shell"], [simple("a", "deny"), simple("b", { shell: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
+    expect(limited(["shell"], [simple("a", undefined, { build: { permission: "deny" } }), simple("b", { shell: "allow" })])).toEqual({ kind: "config-order-unknown", files: ["a", "b"] })
   })
 
   it("a glob key counts as speaking about the tool", () => {
