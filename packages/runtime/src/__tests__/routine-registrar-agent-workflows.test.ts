@@ -97,13 +97,13 @@ describe("workflows declared on an agent card", () => {
   it("takes a file entry, an object entry and a path from the workspace root", async () => {
     const f = setup({
       workflows: ["./one/WORKFLOW.md", { file: "./two" }, "shared/three"],
-      routines: [{ inline: routine("a", "one") }, { inline: routine("b", "two") }, { inline: routine("c", "three") }],
+      routines: [{ inline: routine("aa", "one") }, { inline: routine("bb", "two") }, { inline: routine("cc", "three") }],
     })
     const one = wfFile(join(f.cardDir, "one/WORKFLOW.md"), "one")
     const two = wfFile(join(f.cardDir, "two/WORKFLOW.md"), "two")
     const three = wfFile(join(f.workspace, "shared/three/WORKFLOW.md"), "three")
     expect((await f.registrar.reconcile()).errors).toEqual([])
-    for (const [id, path] of [["a", one], ["b", two], ["c", three]] as const) {
+    for (const [id, path] of [["aa", one], ["bb", two], ["cc", three]] as const) {
       await f.registrar.setAppRoutineEnabled(`agent:coach/${id}`, true)
       expect(f.cron.list().find(j => j.label === `routine:agent:coach/${id}`)!.action).toMatchObject({ inputs: { path } })
     }
