@@ -4,6 +4,7 @@
  * the look sends exactly those questions to the daemon, which decides with the same rules it reads at the call.
  */
 
+import { promptName } from "../call-gate/harness.js"
 import { harnessTarget } from "../../permissions/target-id.js"
 import { extractCommandArgs } from "../../tools/tool-call-record.js"
 import { payloadSha256 } from "../canonical.js"
@@ -14,11 +15,13 @@ import type { NativeLinesReader } from "./installed.js"
 import type { LaunchIdentity } from "./launch-identity.js"
 
 export const NATIVE_HARNESS = "claude-code"
+/** The harnesses whose permission lines the daemon writes: each adapter spells them its own way (`harness-translate/`). */
+export const NATIVE_HARNESSES: readonly string[] = [NATIVE_HARNESS, "opencode"]
 
 /** What the harness package carries in `_meta.claudeCode.options.settings`. */
 export interface NativeLinesSettings { permissions: { ask: string[] } }
 
-export interface RulesLookRequest { toolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }
+export interface RulesLookRequest { toolName?: string | undefined; declaredToolName?: string | undefined; toolCallId?: string | undefined; rawInput?: unknown }
 
 export interface NativeLines {
   /** Absent when no written rule touches this agent: nothing is sent, the session starts exactly as before. */
@@ -35,11 +38,11 @@ export interface NativeLines {
 const UNREADABLE: RulesInput = { sealed: { state: "unreadable", reason: "the rules could not be read at launch" }, unsealed: { state: "absent" } }
 
 /** The lines for the session `sessionId`, from the rules and the chain of identities read now. */
-export async function nativeLinesFor(reader: NativeLinesReader, sessionId: string, launch?: LaunchIdentity): Promise<NativeLines> {
+export async function nativeLinesFor(reader: NativeLinesReader, sessionId: string, launch?: LaunchIdentity, harness: string = NATIVE_HARNESS): Promise<NativeLines> {
   const loaded = await reader.loadRules()
   const { agent, launchers } = reader.chainOf(sessionId, launch)
   const translation = translateRules({
-    harness: NATIVE_HARNESS, agent, launchers,
+    harness, agent, launchers,
     rules: loaded === "unreadable" ? UNREADABLE : loaded.input,
     ...(loaded !== "unreadable" && loaded.sealMissing ? { sealMissing: true } : {}),
   })
@@ -58,20 +61,32 @@ export async function nativeLinesFor(reader: NativeLinesReader, sessionId: strin
  * The look: true when a written rule speaks about the call (it is then held and judged by the rules at that moment), false when nothing
  * does (the request keeps the answer it always had). It never carries a verdict. An error is the caller's to treat: the request is held.
  */
-export function rulesLookFor(gate: CallGate, sessionId: string): (req: RulesLookRequest) => Promise<boolean> {
+export function rulesLookFor(gate: CallGate, sessionId: string, harness: string = NATIVE_HARNESS, reader?: NativeLinesReader): (req: RulesLookRequest) => Promise<boolean> {
   return async req => {
-    // No name established (or an empty one): the question may well be one of our lines, and a title never gives a right.
-    // It is held, and the held path (`promptName`, `nameProved`) is the only judge: it can ask or refuse, never allow.
-    if (req.toolName === undefined || req.toolName === "") return true
-    const tool = req.toolName
+    // The name the held path judges under (`promptName`): the proved one, else the one the request declares. A name not proved is read here only to
+    // say whether a rule speaks; the held path stays the only judge, and it can ask or refuse, never allow.
+    const named = promptName({ resolvedToolName: req.toolName, declaredToolName: req.declaredToolName })
+    const tool = named.toolName ?? ""
+    // No name at all (or an empty one): the question may well be one of our lines, and a title never gives a right. It is held.
+    if (named.toolName === undefined || named.toolName === "") return true
+    // An `execute` fetch: its address is inside the program, so no rule can be read against it. It is held only when a rule, read now, speaks about `webfetch`
+    // (by its name, a prefix that reaches it, or every tool), whatever its address; in doubt (rules unreadable, no reader), held.
+    if (named.viaExecute === true) {
+      if (reader === undefined) return true
+      const now = await nativeLinesFor(reader, sessionId, undefined, harness)
+      return now.problem !== undefined || now.translation.entries.some(e => (e.speaks ?? ["*"]).some(sp => speaksAbout(sp, tool)))
+    }
     const { command } = extractCommandArgs(req.rawInput)
     const input = req.rawInput !== null && typeof req.rawInput === "object" && !Array.isArray(req.rawInput) ? (req.rawInput as Record<string, unknown>) : undefined
     const seen = await gate.check({
-      site: "harness", target: harnessTarget(NATIVE_HARNESS, tool), sessionId, pathWithoutRule: true, peek: true,
-      payload: { harness: NATIVE_HARNESS, tool, ...(command !== undefined ? { command } : {}), inputSha256: payloadSha256(req.rawInput ?? null) },
+      site: "harness", target: harnessTarget(harness, tool), sessionId, pathWithoutRule: true, peek: true,
+      payload: { harness, tool, ...(command !== undefined ? { command } : {}), inputSha256: payloadSha256(req.rawInput ?? null) },
       ...(command !== undefined ? { matchString: command, shell: true as const } : {}),
       ...(input !== undefined ? { input } : {}),
     })
     return seen.kind !== "path"
   }
 }
+
+/** A tool pattern a rule speaks with (`*`, a name, a `prefix*`) reaches this tool. */
+const speaksAbout = (pattern: string, tool: string): boolean => pattern === "*" || pattern === tool || (pattern.endsWith("*") && tool.startsWith(pattern.slice(0, -1)))

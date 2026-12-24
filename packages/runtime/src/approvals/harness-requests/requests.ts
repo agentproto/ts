@@ -37,6 +37,8 @@ export interface HarnessRequestInput {
   permissionId: string
   harness: string
   toolName: string
+  /** An OpenCode `execute` judged as `webfetch`: the title says it, and that the address is not known (it is inside the program). */
+  viaExecute?: boolean
   /** The call as the gate saw it: pinned in the request, so an approval binds this content. */
   payload: unknown
   input?: Record<string, unknown>
@@ -148,7 +150,7 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
   const inputOf = (i: HarnessRequestInput): HumanApprovalRequest => {
     const target = harnessTarget(i.harness, i.toolName)
     return {
-      kind: `tool:${target}`, target, title: `Approve ${i.toolName}`,
+      kind: `tool:${target}`, target, title: i.viaExecute ? `Approve ${i.toolName} (a fetch inside execute: the address is not known)` : `Approve ${i.toolName}`,
       facts: { attested: true, source: { type: "harness", id: i.harness, verified: true }, control: "harness", ...i.open.facts },
       intake: i.open.intake,
       card: { tool: { name: i.toolName }, args: i.input ?? {} },
@@ -197,7 +199,7 @@ export function createHarnessRequests(deps: { engine: HarnessRequestsEngine; log
         const refusal = refusalOption(i.options)
         const sent = await i.transmit({ decision: "deny", ...(refusal ? { optionId: refusal.optionId } : {}) })
         if (!sent.ok) i.say(`[permission] the refusal for ${i.toolName} was not delivered (${sent.error})`)
-        else installedRefusalReminder()?.note({ sessionId: i.sessionId, harness: i.harness, toolCallId: i.permissionId, tool: i.toolName, reason: "the request was declined", cause: "declined-by-person" })
+        else if (i.viaExecute !== true) installedRefusalReminder()?.note({ sessionId: i.sessionId, harness: i.harness, toolCallId: i.permissionId, tool: i.toolName, reason: "the request was declined", cause: "declined-by-person" })
         return
       }
       const allow = onlyAllowOnce(i.options)

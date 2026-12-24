@@ -223,6 +223,8 @@ async function consultedOnce(handler: AcpPermissionHandler, params: AcpPermissio
 /** What a rules look is told about a permission request: the tool's own name (never a title) when it could be resolved. */
 export interface RulesLookRequest {
   toolName: string | undefined
+  /** The name the request itself declares (OpenCode), apart from the proved one: declared, not proved. A look may read rules with it, never grant anything for it. */
+  declaredToolName?: string | undefined
   toolCallId: string | undefined
   rawInput: unknown
   options: ReadonlyArray<{ optionId: string; kind?: string }>
@@ -363,6 +365,7 @@ export function createAcpProtocolArm(
                 try {
                   speaks = await options.rulesLook!({
                     toolName: resolvePermissionToolName(p, announced),
+                    ...(announced.dialect ? { declaredToolName: announced.dialect.fromRequest(p.toolCall) } : {}),
                     toolCallId: p.toolCall?.toolCallId,
                     rawInput: p.toolCall?.rawInput,
                     options: (p.options ?? []).filter((o): o is { optionId: string; kind?: string } => typeof o?.optionId === "string"),

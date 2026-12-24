@@ -4,6 +4,9 @@
 
 import { describe, expect, it } from "vitest"
 import {
+  INBOUND_PROVIDERS,
+  NOT_A_PERSON_INBOUND_PROVIDERS,
+  PERSON_INBOUND_PROVIDERS,
   normalizeInbound,
   verifyInboundSignature,
   type InboundProvider,
@@ -259,5 +262,13 @@ describe("verifyInboundSignature", () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.reason).toBe("native uses the sessions bearer gate")
+  })
+})
+
+describe("who writes through each provider", () => {
+  it("every inbound provider is classified exactly once: a person writes through it, or not (a provider added without a decision fails here)", () => {
+    const classified = [...PERSON_INBOUND_PROVIDERS, ...NOT_A_PERSON_INBOUND_PROVIDERS]
+    expect(new Set(classified).size).toBe(classified.length)
+    expect([...classified].sort()).toEqual([...INBOUND_PROVIDERS].sort())
   })
 })

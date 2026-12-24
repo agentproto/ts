@@ -283,6 +283,8 @@ export type AgentCliSetupStep =
     }
 
 export interface AgentCliSession {
+  /** What the daemon's ask lines became in this OpenCode session's inline config (written, kept out by a `deny`, or not written and why). Absent when none were sent. */
+  readonly nativeLinesReport?: import("./opencode-permission.js").OpencodeAskReport
   mode?: AgentCliSessionMode
   idle_timeout_ms?: number
   /**

@@ -21,6 +21,15 @@ export type InboundProvider =
    *  provider verifies with this dialect's `X-Hub-Signature-256` check. */
   | "sentinel"
 
+/**
+ * Who writes through each provider, decided once, here, next to the list: the chat providers carry a person's message; the others carry what another system
+ * sends (a push, a generic webhook, a native envelope, a repository hook). Every provider is in exactly one of the two lists (a test fails when one is added
+ * without being classified). A channel added by configuration alone (a webhook endpoint with its own `source`) is none of these names: its messages are
+ * routed with no prompt source, which the refusal reminder already reads as a person.
+ */
+export const PERSON_INBOUND_PROVIDERS: readonly InboundProvider[] = ["telegram", "whatsapp", "slack"]
+export const NOT_A_PERSON_INBOUND_PROVIDERS: readonly InboundProvider[] = ["agentpush", "generic", "native", "sentinel"]
+
 export const INBOUND_PROVIDERS: readonly InboundProvider[] = [
   "agentpush",
   "telegram",

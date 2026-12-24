@@ -88,6 +88,8 @@ options, requestedAt, plus the AIP-45 typed fields `request`
 `resolvedToolName` is the tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), present only when the
 harness established it. The TOOL column shows the title, so to find the name to use in an `--allow-tool`
 pattern, read `resolvedToolName` in `ls --json`.
+`declaredToolName` (OpenCode) is the name the request itself declares: declared, not proved. It is shown, and rules that hold or
+refuse may read it, but an approval never matches it: `--allow-tool` and every approval read `resolvedToolName` only.
 The tool's raw input (e.g. the Bash command string) is included as `rawInput`
 and rendered as a truncated preview in the text table. `--session <id>` filters to one session.
 

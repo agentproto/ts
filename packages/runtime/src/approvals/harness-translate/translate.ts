@@ -12,9 +12,10 @@
 import { agentLayerKey, layerChain } from "../rules/index.js"
 import type { Layer, ParsedPattern, ParsedRules, Rule } from "../rules/types.js"
 import { ASK_EVERY_TOOL, renderClaudeAsk } from "./claude-code.js"
+import { OPENCODE_ASK_EVERY_TOOL, renderOpencodeAsk } from "./opencode.js"
 import type { NativeLine, Translation, TranslateInput, Untranslatable, UntranslatableReason } from "./types.js"
 
-const VERIFIED = new Set(["claude-code"])
+const VERIFIED = new Set(["claude-code", "opencode"])
 
 type Kind =
   | { k: "ignore" } | { k: "daemon" } | { k: "unknown" } | { k: "star" } | { k: "every" } | { k: "category" }
@@ -35,7 +36,11 @@ export function translateRules(input: TranslateInput): Translation {
   }
   const finish = (): Translation => {
     const merged = new Map<string, NativeLine>()
-    for (const e of entries) if (!merged.has(e.text)) merged.set(e.text, e)
+    for (const e of entries) {
+      const kept = merged.get(e.text)
+      if (kept === undefined) merged.set(e.text, { ...e, speaks: [...(e.speaks ?? [])] })
+      else for (const sp of e.speaks ?? []) if (!(kept.speaks ?? []).includes(sp)) (kept.speaks ??= []).push(sp)
+    }
     return {
       entries: [...merged.values()].sort((a, b) => a.tool.localeCompare(b.tool) || (a.spec ?? "").localeCompare(b.spec ?? "") || a.ruleId.localeCompare(b.ruleId)),
       untranslatable: untranslatable.sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.reason.localeCompare(b.reason)),
@@ -44,18 +49,21 @@ export function translateRules(input: TranslateInput): Translation {
   }
 
   const verified = VERIFIED.has(input.harness)
+  const every = input.harness === "opencode" ? OPENCODE_ASK_EVERY_TOOL : ASK_EVERY_TOOL
+  const render = (kind: "exact" | "prefix", name: string, glob?: string, globStar = false) =>
+    input.harness === "opencode" ? renderOpencodeAsk(kind, name, glob) : renderClaudeAsk(kind, name, glob, globStar)
   type Src = { key: string; id: string; pattern: string; from: "ask" | "deny" }
   /** Ask about every tool: the daemon then sees each call, and answers the way it does today for any call no rule names. */
-  const askEveryTool = (s: Src, reason: UntranslatableReason): void => {
+  const askEveryTool = (s: Src, reason: UntranslatableReason, speaks = "*"): void => {
     if (!verified) return note(s.key, s.id, s.pattern, "harness_form_unverified", true, { onlyIfAsked: true })
-    entries.push({ ...ASK_EVERY_TOOL, verdict: "ask", ruleId: s.id, from: s.from })
-    note(s.key, s.id, s.pattern, reason, true, { coveredBy: ASK_EVERY_TOOL.text })
+    entries.push({ ...every, verdict: "ask", ruleId: s.id, from: s.from, speaks: [speaks] })
+    note(s.key, s.id, s.pattern, reason, true, { coveredBy: every.text })
   }
   /** Ask about the named tool (wider than a rule on a field, a command or a case it cannot express); a name that cannot be spelled asks every tool. */
   const askTool = (s: Src, reason: UntranslatableReason, kind: "exact" | "prefix", name: string): void => {
-    const line = verified ? renderClaudeAsk(kind, name) : undefined
-    if (line === undefined) return askEveryTool(s, reason)
-    entries.push({ ...line, verdict: "ask", ruleId: s.id, from: s.from })
+    const line = verified ? render(kind, name) : undefined
+    if (line === undefined) return askEveryTool(s, reason, kind === "prefix" ? `${name}*` : name)
+    entries.push({ ...line, verdict: "ask", ruleId: s.id, from: s.from, speaks: [kind === "prefix" ? `${name}*` : name] })
     note(s.key, s.id, s.pattern, reason, true, { coveredBy: line.text })
   }
 
@@ -142,10 +150,10 @@ export function translateRules(input: TranslateInput): Translation {
           if (coarse) askTool(s, reason, kind.kind, kind.name)
           else if (p.field !== undefined) askTool(s, "field_pattern", kind.kind, kind.name)
           else {
-            const line = renderClaudeAsk(kind.kind, kind.name, p.glob, p.globStar === true)
+            const line = render(kind.kind, kind.name, p.glob, p.globStar === true)
             if (line === undefined) askTool(s, "glob_not_expressible", kind.kind, kind.name)
             else {
-              entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision })
+              entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision, speaks: [kind.kind === "prefix" ? `${kind.name}*` : kind.name] })
               if (viaLauncher) note(s.key, s.id, text, "launcher_not_identified", false, { coveredBy: line.text })
             }
           }

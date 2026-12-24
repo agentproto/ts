@@ -1,5 +1,5 @@
 export { installNativeLines, installedNativeLines, type NativeLinesReader } from "./installed.js"
-export { nativeLinesFor, rulesLookFor, NATIVE_HARNESS, type NativeLines, type NativeLinesSettings, type RulesLookRequest } from "./calc.js"
+export { nativeLinesFor, rulesLookFor, NATIVE_HARNESS, NATIVE_HARNESSES, type NativeLines, type NativeLinesSettings, type RulesLookRequest } from "./calc.js"
 export { withNativeLines, withNativeLinesOptions } from "./wrap.js"
 export { nativeLinesView, type NativeLinesView } from "./view.js"
 export { appliedLinesOf, resetAppliedLines } from "./applied.js"

@@ -422,6 +422,29 @@ export function decideRule(
   return { decision: fallback }
 }
 
+/**
+ * `decideRule()` for a prompt that also carries names the request DECLARES (OpenCode's `toolCall.name`, and the name it is judged under: an `execute` fetch is judged as `webfetch`), which are not proved. The rules are read as
+ * today, on `input.tool` (the proved name, else the title): every decision stays exactly what it was. The declared name is read in addition, and only
+ * to hold or refuse: a rule that says `hold` or `deny` for it wins when it is stricter than what the first reading said (`deny` over `hold` over
+ * anything else). A rule that approves (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
+ */
+export function decideRuleNamed(
+  rules: readonly HookRule[],
+  input: HookDecideInput,
+  declaredTools: string | readonly (string | undefined)[] | undefined,
+  fallback: "allow" | "hold",
+): { decision: HookDecision; rule?: HookRule } {
+  let best = decideRule(rules, input, fallback)
+  const strict = (d: { decision: HookDecision; rule?: HookRule }): number => (d.rule === undefined ? 0 : d.decision === "deny" ? 2 : d.decision === "hold" ? 1 : 0)
+  const names = typeof declaredTools === "string" ? [declaredTools] : declaredTools ?? []
+  for (const name of new Set(names)) {
+    if (name === undefined || name === "" || name === input.tool) continue
+    const alt = decideRule(rules, { ...input, tool: name }, fallback)
+    if (strict(alt) > strict(best)) best = alt
+  }
+  return best
+}
+
 /** Thin wrapper over `decideRule()` for callers that only need the decision
  *  string, not the matched rule (e.g. tests, and any future non-gate
  *  caller). See `decideRule()` for the full contract. */
