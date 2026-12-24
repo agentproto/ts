@@ -5395,7 +5395,7 @@ export async function createGateway(
       },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
-      ...(callerSessionId ? { callerSessionId } : {}), denyTools,
+      ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}),
       daemonWorkspace: workspace,
       appReadGrants,
       daemonMcpUrl,

@@ -13,6 +13,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
+import type { Grant } from "@agentproto/policy"
 import { reachableNames } from "./reachable-names.js"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval, type HumanApprovalRequest } from "../approvals/human-approval.js"
@@ -76,7 +77,7 @@ function declaredDefaultOf(approval: string): DeclaredDefault {
   return approval === "auto" || approval === "on-mutate" || approval.startsWith("policy:") ? (approval as DeclaredDefault) : "always"
 }
 
-type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string }
+type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate; reachable?: readonly string[]; unidentified?: string; callerDenyGrants?: readonly Grant[] }
 
 /**
  * Never execute without the declared policy and a human decision when required.
@@ -113,6 +114,11 @@ async function judgeAppTool(
   opts: AuthorizeOptions,
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  // A tool the session is refused by any name it answers to is refused here, through every door, before any rule is read or any question asked.
+  if (opts.callerSessionId !== undefined && opts.callerDenyGrants !== undefined && opts.callerDenyGrants.length > 0) {
+    const refusal = (opts.reachable ?? reachableNames(undefined, tool.id, appId)).map(n => toolDenyRefusal(opts.callerDenyGrants, n, opts.callerSessionId)).find(r => r !== undefined)
+    if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
+  }
   // A TOOL.md may declare the action it performs; register it (idempotent) so
   // the action gate classifies the call and a user setting can target the id.
   declareAppToolActions(appId, [tool])

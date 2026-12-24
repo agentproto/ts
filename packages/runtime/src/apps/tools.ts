@@ -68,7 +68,7 @@ import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
-import type { AppReadGrantResolver } from "./read-grants.js"
+import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "../git/identity.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
@@ -926,7 +926,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1110,7 +1110,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -1552,7 +1552,7 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
-  denyTools?: ReadonlySet<string> // the mount's denied names, the session's record included
+  denyTools?: ReadonlySet<string>; callerDenyGrants?: readonly Grant[] // the mount's denied names, the session's record included; the session's own explicit refusals
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4118,7 +4118,7 @@ export function registerAppTools(
         approvalTimeoutMs: opts.approvalTimeoutMs,
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
-        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId, ...(opts.callerDenyGrants ? { denyGrants: opts.callerDenyGrants } : {}) } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
       }),

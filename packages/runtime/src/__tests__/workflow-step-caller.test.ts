@@ -564,3 +564,45 @@ describe("the call token of a step when a launcher goes away", () => {
     expect(v.ok && v.grant.sessionProved).toBe(false)
   })
 })
+
+describe("a tool refused by its exposed name is refused through every door", () => {
+  const withUi = async () => {
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const md = join(dir, ".agentproto", "APP.md")
+    await writeFile(join(dir, "index.html"), "<html></html>", "utf8")
+    await writeFile(md, (await readFile(md, "utf8")).replace(/^---\n/, "---\nui:\n  path: index.html\n  tools: [crm.list]\n"), "utf8")
+    expect((await install(dir)).isError).toBe(false)
+  }
+  const viaGateway = (who: string) => call(who, "app_tool_call", { appId: "@test/crm", tool: "crm.list", args: { q: "x" } })
+
+  it("the exposed name refused: refused by name and through app_tool_call, before anything is asked", async () => {
+    await withUi()
+    const refused = spawnCaller({ toolDenyGrants: [DENY("crm_list")] })
+    const byName = await call(refused, "crm_list", { q: "x" })
+    expect(byName.isError).toBe(true)
+    const through = await viaGateway(refused)
+    expect(through.isError, through.text).toBe(true)
+    expect(through.text).toMatch(/refuse|denied|deny/i)
+  })
+  it("app_tool_call alone refused: the exposed tool stays callable by its name", async () => {
+    await withUi()
+    const who = spawnCaller({ toolDenyGrants: [DENY("app_tool_call")] })
+    expect((await viaGateway(who)).isError).toBe(true)
+    expect((await call(who, "crm_list", { q: "x" })).isError).toBe(false)
+  })
+  it("no refusal: both doors answer as they did", async () => {
+    await withUi()
+    const who = spawnCaller()
+    expect((await call(who, "crm_list", { q: "x" })).isError).toBe(false)
+    expect((await viaGateway(who)).isError).toBe(false)
+  })
+  it("a call with no session behind it is unchanged, and a session with no refusal pays nothing more", async () => {
+    const { authorizeAppTool } = await import("../apps/tool-approval.js")
+    const { loadAppBundledTools } = await import("@agentproto/app")
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm" })
+    const tool = (await loadAppBundledTools(dir)).tools.find(t => t.id === "crm.list")!
+    await expect(authorizeAppTool(tool, "@test/crm", {}, { callerDenyGrants: [DENY("crm_list")] as never })).resolves.toBeUndefined()
+    await expect(authorizeAppTool(tool, "@test/crm", {}, { callerSessionId: "sess_x", callerDenyGrants: [] })).resolves.toBeUndefined()
+    await expect(authorizeAppTool(tool, "@test/crm", {}, { callerSessionId: "sess_x", callerDenyGrants: [DENY("crm_list")] as never, reachable: ["crm_list"] })).rejects.toThrow(/refuse|deny/i)
+  })
+})
