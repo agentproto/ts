@@ -754,6 +754,11 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // ANY adapter, scoped to exactly that list — the declaration is the
   // capability ask, same as a workflow agent step (`agentStepMcpServers`).
   const allowTools = ctx.input.allowTools?.length ? ctx.input.allowTools : undefined
+  // An EMPTY list is the agent saying it takes no daemon tool (AGENT.md
+  // `{ kind: mcp, server: agentproto, allow: [] }`): no self-mount at all. A
+  // mount cannot carry it as `?allowTools=` (an empty list reads as no
+  // filter), so leaving the gateway out is how it holds.
+  const noDaemonTools = ctx.input.allowTools !== undefined && ctx.input.allowTools.length === 0
   const allowToolsNotApplied = ctx.mcpServers || cloudResolved || ctx.input.sandbox !== undefined || !daemonMcpUrl
   // A continuation replays the list its carried mount already holds, and the record keeps it: nothing to warn about.
   const allowToolsCarried = allowTools !== undefined && ctx.input.carriedAllowTools?.join(",") === allowTools.join(",")
@@ -780,6 +785,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
     !ctx.mcpServers &&
     !cloudResolved &&
     daemonMcpUrl &&
+    !noDaemonTools &&
     (allowTools ? ctx.input.sandbox === undefined : shouldInjectDaemonSelfMount(ctx.input.adapter, ctx.input.sandbox))
   ) {
     ctx.mcpServers = [

@@ -23,7 +23,9 @@
  *    `{ kind: mcp, server, allow?, deny? }` item (AIP-42 §Tools) becomes that
  *    server's `allowTools`/`denyTools` (`servers`); a bare string is a legacy
  *    daemon built-in, so it joins the `agentproto` server. Deny wins over
- *    allow and over any other item admitting the same tool.
+ *    allow and over any other item admitting the same tool. An `agentproto`
+ *    item that admits nothing (`allow: []`, or an allow list emptied by
+ *    deny) projects an EMPTY `tools`: the spawn mounts no daemon gateway.
  *  - `skills` (string ids) → the spawn's `skills`. A harness that can take
  *    none (no session-skill delivery, no `skills` option) is warned about.
  *  - `model` → the spawn model (a caller-pinned model wins).
@@ -87,7 +89,11 @@ export interface AgentSpawnProjection {
   skills?: string[]
   /** Gateway allowlist (`?allowTools=`): the daemon built-ins (`agentproto`
    *  server) the agent is offered, denied names already removed. Absent when
-   *  the manifest names none, or admits every built-in. */
+   *  the manifest names none, or admits every built-in. EMPTY when the
+   *  manifest admits none (`{ kind: mcp, server: agentproto, allow: [] }`, or
+   *  an allow list its deny names empty): the spawn then mounts no daemon
+   *  gateway at all. A bare `tools: []` (or no `tools:` key) is not that: it
+   *  names no server, so this stays absent and the default mount applies. */
   tools?: string[]
   /** Per-server tool filters from the manifest's tool items, keyed by server
    *  name (`agentproto` = the daemon's own built-ins). `allowTools` absent =
@@ -251,9 +257,10 @@ export function projectAgentToSpawn(
   // Tools always scope the daemon gateway — whatever else the harness does
   // with the manifest, the declared list is the agent's capability ask.
   const tools = projectToolServers(agent.handle.tools)
-  const gatewayAllow = tools.servers[BUILTIN_SERVER]?.allowTools ?? []
+  // `[]` is kept: an `agentproto` item that admits no tool means "no daemon tools", not "every one".
+  const gatewayAllow = tools.servers[BUILTIN_SERVER]?.allowTools
   const toolsField = {
-    ...(gatewayAllow.length > 0 ? { tools: gatewayAllow } : {}),
+    ...(gatewayAllow !== undefined ? { tools: gatewayAllow } : {}),
     ...(Object.keys(tools.servers).length > 0 ? { servers: tools.servers } : {}),
   }
   const unappliedFilters = unappliedServerFilters(id, tools.servers, opts?.importFiltersApplied === true)
@@ -287,12 +294,6 @@ export function projectAgentToSpawn(
     warnings.push(
       `agent "${id}": declared tools scope the daemon gateway only — this harness's own ` +
         "native tools stay available (no native tool allowlist).",
-    )
-  }
-  if (tools.servers[BUILTIN_SERVER]?.allowTools?.length === 0) {
-    warnings.push(
-      `agent "${id}": the manifest admits no daemon tool, but the gateway scope cannot express an ` +
-        "empty allowlist — not applied.",
     )
   }
   if (tools.unprojected > 0) {

@@ -544,7 +544,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
    *  declared `tools` (`app_run`, see `agent-projection.ts`), the same
    *  scoping a workflow agent step gets (`agentStepMcpServers`). Ignored
    *  (with a warning) when the caller supplied its own `mcpServers` or for
-   *  a sandbox spawn. Not on the `agent_start` MCP schema. */
+   *  a sandbox spawn. EMPTY means the agent takes no daemon tool: no
+   *  self-mount at all. Not on the `agent_start` MCP schema. */
   allowTools?: string[]
   /** Per-server tool filters of an agent manifest for its non-daemon MCP
    *  servers (`ProjectedTools.servers`), keyed by import alias or id. Each named

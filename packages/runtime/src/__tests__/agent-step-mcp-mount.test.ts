@@ -29,6 +29,8 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { SessionsRegistryAgentHost, agentStepMcpServers, withAllowlistToolSearchOff } from "../sessions/registry-agent-host.js"
+import { projectAgentToSpawn } from "../agent-projection.js"
+import { defineAgent } from "@agentproto/agent"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -211,6 +213,40 @@ describe("workflow agent step — daemon gateway mount scoped to AGENT.md tools"
   })
 })
 
+describe("workflow agent step: an agent whose agentproto server admits no tool", () => {
+  /** The agent ref `resolveAgentRefsForWorkflow` builds for a claude-code agent declaring `tools` (or none). */
+  function refFor(tools: unknown[] | undefined): AgentRefResolution {
+    const handle = defineAgent({
+      schema: "agent/v1",
+      id: "quiet",
+      description: "Takes no daemon tool.",
+      model: "anthropic/claude-sonnet",
+      ...(tools !== undefined ? { tools: tools as never } : {}),
+    })
+    const projected = projectAgentToSpawn({ path: "/x/AGENT.md", handle, body: "You only think." }, {})
+    return { adapter: "claude-code", ...(projected.tools !== undefined ? { tools: projected.tools } : {}) }
+  }
+  const url = "http://127.0.0.1:1/mcp"
+
+  it.each<[string, unknown[]]>([
+    ["allow: []", [{ kind: "mcp", server: "agentproto", allow: [] }]],
+    ["an allow list its deny empties", [{ kind: "mcp", server: "agentproto", allow: ["file_read"], deny: ["file_read"] }]],
+  ])("its step session gets no daemon gateway mount (%s)", async (_label, tools) => {
+    const mcpServers = await spawnStep(refFor(tools), url)
+    expect(mcpServers?.find(m => m.name === "agentproto")).toBeUndefined()
+  })
+
+  it.each<[string, unknown[] | undefined]>([
+    ["no tools key", undefined],
+    ["a bare tools: []", []],
+  ])("%s keeps the full default daemon gateway", async (_label, tools) => {
+    const mcpServers = await spawnStep(refFor(tools), url)
+    const mount = mcpServers?.find(m => m.name === "agentproto")
+    expect(mount).toBeDefined()
+    expect(new URL(mount!.ref as string).searchParams.get("allowTools")).toBeNull()
+  })
+})
+
 describe("agentStepMcpServers", () => {
   const url = "http://127.0.0.1:1/mcp"
 
@@ -233,6 +269,10 @@ describe("agentStepMcpServers", () => {
     expect(codex).toBeDefined()
     expect(codex[0]!.name).toBe("agentproto")
     expect(new URL(codex[0]!.ref as string).searchParams.get("callerSessionId")).toBe("sess_3")
+  })
+
+  it("mounts nothing for an empty declared list (the agent admits no daemon tool)", () => {
+    expect(agentStepMcpServers({ adapter: "claude-code", daemonMcpUrl: url, sessionId: "s", agentTools: [] })).toBeUndefined()
   })
 
   it("mounts nothing without a daemon URL", () => {

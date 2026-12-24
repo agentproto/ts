@@ -118,6 +118,10 @@ export function withReviewWorktreeZones(boundary: AppBoundary, cwd: string): App
  *    match nothing; the harness keeps its own tools for those. Deferred
  *    loading is forced off: `tool_search` isn't on the list, so a deferred
  *    tool would be unreachable.
+ *  - An EMPTY list (the agent admits no daemon tool, AGENT.md
+ *    `{ kind: mcp, server: agentproto, allow: [] }`): mount nothing, as
+ *    `agent_start` does for the same agent. `?allowTools=` cannot carry an
+ *    empty list (it would read as no filter).
  *  - No list declared: the same default `agent_start` applies
  *    (`shouldInjectDaemonSelfMount` -- every on-host adapter gets the
  *    full gateway; sandbox non-hermes adapters get none).
@@ -134,6 +138,7 @@ export function agentStepMcpServers(input: {
 }): AcpMcpServer[] | undefined {
   const { adapter, daemonMcpUrl, sessionId, agentTools } = input
   if (!daemonMcpUrl) return undefined
+  if (agentTools !== undefined && agentTools.length === 0) return undefined
   const params = new URLSearchParams()
   if (agentTools !== undefined && agentTools.length > 0) {
     params.set("allowTools", agentTools.join(","))

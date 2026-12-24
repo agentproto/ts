@@ -1666,6 +1666,52 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     }
   })
 
+  /** The `agentproto` mount `app_run` hands the harness for an agent declaring `tools` (or none). */
+  async function daemonMountFor(tools: unknown[] | undefined): Promise<{ name: string; ref: string } | undefined> {
+    await defineApp({
+      id: "@test/toolless-app",
+      name: "Toolless",
+      agents: [
+        {
+          agent: defineAgent({
+            schema: "agent/v1",
+            id: "quiet",
+            description: "Takes no daemon tool.",
+            model: "opencode-go/kimi-k2",
+            metadata: { adapter: "claude-code" },
+            ...(tools !== undefined ? { tools: tools as never } : {}),
+          }),
+          body: "You only think.",
+        },
+      ],
+    }).emit(dir)
+    const startSession = fakeStartSession()
+    const resolveAgentAdapter: AgentAdapterResolver = withInstallCheck(async slug =>
+      slug === "claude-code" ? { startSession, commandPreview: "mock-claude-code" } : null)
+    const { client } = await setup({ resolveAgentAdapter, startSession, daemonMcpUrl: DAEMON_MCP })
+    await client.callTool({ name: "app_install", arguments: { dir } })
+    const ran = parseToolJson(await client.callTool({ name: "app_run", arguments: { appId: "@test/toolless-app" } }))
+    expect(ran.errors).toBeUndefined()
+    const mounts = (startSession.mock.calls[0]![0] as { mcpServers?: { name: string; ref: string }[] }).mcpServers ?? []
+    return mounts.find(m => m.name === "agentproto")
+  }
+
+  it.each<[string, unknown[]]>([
+    ["allow: []", [{ kind: "mcp", server: "agentproto", allow: [] }]],
+    ["an allow list its deny empties", [{ kind: "mcp", server: "agentproto", allow: ["file_read"], deny: ["file_read"] }]],
+  ])("app_run mounts no daemon gateway for an agent whose agentproto server admits no tool (%s)", async (_label, tools) => {
+    expect(await daemonMountFor(tools)).toBeUndefined()
+  })
+
+  it.each<[string, unknown[] | undefined]>([
+    ["no tools key", undefined],
+    ["a bare tools: []", []],
+  ])("app_run keeps the full default daemon gateway for %s", async (_label, tools) => {
+    const mount = await daemonMountFor(tools)
+    expect(mount?.ref).toContain("/mcp/caller/")
+    expect(mount?.ref).not.toContain("allowTools=")
+  })
+
   it("an opencode-like harness gets skills, the gateway tool scope and the boundaries (prefix + warning)", async () => {
     await emitScoutApp("opencode")
     const prompts: unknown[] = []

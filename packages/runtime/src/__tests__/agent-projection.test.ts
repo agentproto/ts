@@ -187,6 +187,20 @@ describe("projectAgentToSpawn", () => {
       expect(p.servers?.github).toEqual({ denyTools: ["delete_repo"] })
     })
 
+    it.each<[string, Parameters<typeof project>[0]]>([
+      ["allow: []", [{ kind: "mcp", server: "agentproto", allow: [] }]],
+      ["an allow list its deny empties", [{ kind: "mcp", server: "agentproto", allow: ["file_read"], deny: ["file_read"] }]],
+    ])("an agentproto item admitting no tool projects an EMPTY gateway allowlist, applied (%s)", (_label, tools) => {
+      for (const p of [project(tools), projectAgentToSpawn(input(scout({ tools })), {})]) {
+        expect(p.tools).toEqual([])
+        expect(joined(p.warnings)).not.toMatch(/empty allowlist|admits no daemon tool/)
+      }
+    })
+
+    it("a bare tools: [] projects no gateway allowlist (the default mount applies)", () => {
+      expect(project([]).tools).toBeUndefined()
+    })
+
     it("deny wins over a bare string admitting the same built-in", () => {
       const p = project(["file_write", "file_read", { kind: "mcp", server: "agentproto", allow: [], deny: ["file_write"] }])
       expect(p.servers?.agentproto).toEqual({ allowTools: ["file_read"], denyTools: ["file_write"] })
