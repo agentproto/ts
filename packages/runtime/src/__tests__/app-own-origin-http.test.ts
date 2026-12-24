@@ -842,7 +842,8 @@ describe("the reads a required panel declares are the only thing served on its h
         if (method === "HEAD") expect(a.status, method).toBe(403)
         else expect(refusedAt(a), method).toBe(true)
       }
-      for (const headers of [{ "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "none" }, { origin: "http://evil.example" }, { origin: rig.own(OTHER) }, { origin: `http://127.0.0.1:${rig.port}` }, { origin: "null" }]) {
+      const refusedHeaders: Array<Record<string, string>> = [{ "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "none" }, { origin: "http://evil.example" }, { origin: rig.own(OTHER) }, { origin: `http://127.0.0.1:${rig.port}` }, { origin: "null" }]
+      for (const headers of refusedHeaders) {
         expect(refusedAt(await rig.call(INBOX, { host: rig.label(PANEL), headers })), JSON.stringify(headers)).toBe(true)
         expect(refusedAt(await onPanel(rig, INBOX, { headers })), JSON.stringify(headers)).toBe(true)
       }
