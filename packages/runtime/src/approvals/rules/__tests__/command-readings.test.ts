@@ -874,6 +874,40 @@ describe("a line that could not be read with certainty: the rule asks when the l
     })
   })
 
+  describe("a name written with quotes or backslashes, in a part kept as written", () => {
+    const quoteOnce = (t: string): string => "'" + t.replace(/'/g, "'\\''") + "'"
+    const nest = (inner: string, levels: number): string => {
+      let line = inner
+      for (let k = 0; k < levels; k += 1) line = `bash -c ${quoteOnce(line)}`
+      return line
+    }
+    const filler = "a ".repeat(READING_LIMITS.hard / 2 + 10)
+    const crowd = `${Array.from({ length: 700 }, (_, k) => `sudo c${k} x`).join("; ")}; `
+    const writings = ["zz''cible", "zz\\cible", "zz\\\ncible", 'zz""cible', "z\\z'c'ible"]
+    describe.each(writings)("%j", name => {
+      it("after 1 MiB", () => {
+        asks(star, `${filler}; ${name} x`)
+        asks(exact, `${filler}; ${name}`)
+      })
+      it("after too many readings", () => {
+        asks(star, `${crowd}${name} x`)
+        asks(exact, `${crowd}${name}`)
+      })
+      it("past the depth", () => {
+        asks(star, nest(`${name} x`, 7))
+        asks(exact, nest(name, 7))
+      })
+    })
+  })
+
+  describe("the reasons that were left without a test", () => {
+    const uncertainVia = (line: string): string[] => commandReadings(line, splitCompound(line).parts).filter(r => r.uncertain !== undefined).map(r => r.via)
+    it("too many launchers", () => {
+      expect(uncertainVia(`${"env ".repeat(READING_LIMITS.launchers + 1)}zzcible x`).some(v => v.endsWith("too many launchers"))).toBe(true)
+    })
+    // `unreadable` is the net under the whole reading (an exception inside it): no line was found that makes it throw, so it has no test.
+  })
+
   describe("an option no table of the program knows, before its subcommand", () => {
     const rules = sealed({ [`${SH}(git -C /x push *)`]: DENY }, "allow")
     it("a rule on the full written line asks", () => {

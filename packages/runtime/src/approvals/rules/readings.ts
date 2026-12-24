@@ -1074,7 +1074,8 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     lenientWhy = why
     // Flat: the words are only looked at from each position on, nothing inside them is opened again.
     const depth = READING_LIMITS.depth + 1
-    for (const piece of text.slice(0, READING_LIMITS.hard).split(/[;&|\n()`]|\$\(/)) {
+    // A backslash before a newline joins the lines, as the shell does: a name written across it is one word.
+    for (const piece of text.slice(0, READING_LIMITS.hard).replace(/\\\r?\n/g, "").split(/[;&|\n()`]|\$\(/)) {
       const words = piece.trim().split(/\s+/).map(w => w.replace(/['"\\]/g, "")).filter(w => w !== "")
       if (words.length > 0) { lineText = piece; peel(words, true, via, depth) }
     }
@@ -1102,8 +1103,10 @@ export function commandReadings(command: string, parts: readonly string[]): Comm
     if (uncertainParts >= READING_LIMITS.readings) { overflow = true; return }
     uncertainParts += 1
     const joined = words.join(" ")
+    // What a rule searches in: the words, and the line as written with its continuations (backslash, newline) and then its quotes and backslashes removed, as a shell would join the name.
+    const plain = raw.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "")
     // A name written as `$'...'` is not decoded when a bound stopped the careful reading: it cannot be ruled out, whatever the words say. Said once, here.
-    out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: joined, nameHidden: ANSI_C_OPENING.test(raw) } })
+    out.push({ text: joined, doubtful: true, via: [...via, why].join(" > "), uncertain: { raw, words: `${joined}\n${plain}`, nameHidden: ANSI_C_OPENING.test(raw) } })
   }
   function peel(given: string[], doubtful: boolean, via: string[], depth: number): void {
     // The line this part was met in: reading it can read other lines (`-c`), which replace `lineText`.
