@@ -1,5 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { cronJobHealth } from "../../automation/cron-scheduler.js"
+import { appDoorRefusal } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
 
 /**
@@ -130,7 +131,17 @@ export async function handleCron(
     return true
   }
 
+  // A change to a job is judged on the app the job was made for, after the body is read (the proof is bound to it).
+  const refusedFor = (tool: "cron_update" | "cron_delete"): boolean => {
+    const r = appDoorRefusal(tool, { jobId })
+    if (r === undefined) return false
+    json(403, { error: r.code, message: r.message })
+    return true
+  }
+
   if (req.method === "DELETE") {
+    await readJsonBody(req)
+    if (refusedFor("cron_delete")) return true
     try {
       scheduler.delete(jobId)
       json(200, { ok: true, jobId })
@@ -143,6 +154,7 @@ export async function handleCron(
 
   if (req.method === "PATCH") {
     const body = await readJsonBody(req)
+    if (refusedFor("cron_update")) return true
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       json(400, { error: "invalid_body" })
       return true

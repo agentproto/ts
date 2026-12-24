@@ -1,4 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
+import { appDoorRefusal } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
 
 /**
@@ -63,6 +64,11 @@ export async function handleRoutineDefs(
     const body = (await readJsonBody(req)) as { enabled?: unknown } | null
     if (typeof body?.enabled !== "boolean") {
       json(400, { error: "invalid_enabled", message: "body must be { enabled: boolean }" })
+      return true
+    }
+    const refused = appDoorRefusal("routine_set_enabled", { ref })
+    if (refused) {
+      json(403, { error: refused.code, message: refused.message })
       return true
     }
     try {

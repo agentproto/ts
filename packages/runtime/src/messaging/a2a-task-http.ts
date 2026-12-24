@@ -29,6 +29,7 @@
  * origin guard) is applied by the dispatch block in http-server.ts.
  */
 
+import { isolatedAppRefusal } from "../apps/isolated/reach.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
@@ -213,6 +214,13 @@ export async function handleA2aTaskRequest(
   const installed = deps.appRegistry.getApp(appId)
   if (!installed) {
     send(res, 404, { jsonrpc: "2.0", id, error: { code: JSON_RPC_ERROR.unsupportedOperation, message: `no installed app "${appId}"` } })
+    return true
+  }
+
+  // An app served on its own origin takes no task from elsewhere (its card stays readable: `a2a-card-http.ts`).
+  const door = isolatedAppRefusal(installed.appId)
+  if (door) {
+    send(res, 403, { jsonrpc: "2.0", id, error: { code: JSON_RPC_ERROR.unsupportedOperation, message: door.message, data: { error: door.code } } })
     return true
   }
 

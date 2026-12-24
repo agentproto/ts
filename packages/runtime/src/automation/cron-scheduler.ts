@@ -533,6 +533,7 @@ export function createCronScheduler(opts: {
    * clearly at fire time rather than silently no-op'ing.
    */
   dispatchTool?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
+  runForJob?: <T>(job: CronJob, fn: () => Promise<T>) => Promise<T> // a routine job acts for its app: `workflows/subsystem.ts`
   /** Wording-only helpers for the create-time adapter check — see `assertCronAdapterResolvable`. */
   getAuthProfile?: CronAdapterCheckDeps["getAuthProfile"]
   listAgentAdapters?: AgentAdapterLister
@@ -989,7 +990,7 @@ export function createCronScheduler(opts: {
         )
       }
       assertCronActionAllowed(action)
-      const result = await dispatchTool(action.tool, action.inputs ?? {})
+      const result = await (opts.runForJob ? opts.runForJob(job, () => dispatchTool(action.tool, action.inputs ?? {})) : dispatchTool(action.tool, action.inputs ?? {}))
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)

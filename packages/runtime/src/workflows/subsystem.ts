@@ -4,6 +4,8 @@
  * runtime freeze). Behaviour is unchanged.
  */
 
+import { withHiddenOutput } from "../automation/cron-redact.js"
+import { routineJobGuards } from "./routine-job-app.js"
 import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
@@ -111,8 +113,12 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     sessionEvents: deps.sessionEvents,
     eventRing: deps.eventRing,
   })
-  const cronScheduler = createCronScheduler({
-    sessionEvents: deps.sessionEvents,
+  // A routine an app declares fires with no request: see `routine-job-app.ts` for whom its job acts for.
+  let registrarRef: RoutineRegistrar | undefined
+  const guards = routineJobGuards(() => registrarRef, id => innerScheduler.get(id))
+  const innerScheduler = createCronScheduler({
+    runForJob: guards.runForJob,
+    sessionEvents: guards.announceOn(deps.sessionEvents),
     registry: deps.sessions,
     daemonMcpUrl: deps.daemonMcpUrl,
     ...(deps.resolveAgentAdapter ? { resolveAgentAdapter: deps.resolveAgentAdapter } : {}),
@@ -125,6 +131,8 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     observeTurn: observeCronTurn,
     observeTimeoutMs: DEFAULT_OBSERVE_TIMEOUT_MS,
   })
+  // What a run of such a job returned is the app's data: a caller that may not reach the app does not read it back.
+  const cronScheduler = withHiddenOutput(innerScheduler, guards.hidden)
   deps.waitingOnSources.listScheduledPrompts = () => cronScheduleSources(cronScheduler.list())
 
   // AIP-41 routine registrar — reads `.routines/*/ROUTINE.md`, validates, and
@@ -140,6 +148,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     onReconciled: deps.onReconciled,
     onMissing: deps.onMissing,
   })
+  registrarRef = routineRegistrar
   return { cronScheduler, routineRegistrar, stopRoutineReconcile }
 }
 

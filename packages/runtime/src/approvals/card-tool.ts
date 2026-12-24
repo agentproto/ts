@@ -23,6 +23,7 @@ import type { DriverHandle } from "@agentproto/driver"
 import { toMcpTool } from "@agentproto/mcp-server"
 import { reachContentFromPreview } from "@agentproto/reach"
 
+import { APPROVAL_WITHHELD, isWithheldFor, mayReadByReach } from "./isolated-view.js"
 import { CardTicketError, type ApprovalRecord } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { UI_CARD_CHANNEL } from "./registry.js"
@@ -142,6 +143,8 @@ const cardListItemSchema = z.object({
   expiresAt: z.string().optional(),
   /** One-time decide ticket; present only while the approval is pending. */
   ticket: z.string().optional(),
+  /** Set when the request names an app served on its own origin and this reader may not reach it: the content is left out and no ticket is minted. */
+  withheld: z.string().optional(),
 })
 const cardListOutputSchema = z.object({
   approvals: z.array(cardListItemSchema),
@@ -182,6 +185,10 @@ function cardListDriver(): DriverHandle {
             : [engine.get(approvalId)].filter((r): r is ApprovalRecord => r !== undefined)
         const approvals: CardListOutput["approvals"] = []
         for (const record of records) {
+          if (isWithheldFor(record, mayReadByReach)) {
+            approvals.push({ id: record.id, title: "", kind: record.kind, content: { summary: "" }, requestedBy: "", status: record.status, ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}), withheld: APPROVAL_WITHHELD })
+            continue
+          }
           let ticket: string | undefined
           if (record.status === "pending") {
             try {

@@ -26,6 +26,7 @@ import {
 } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { approvalOriginSchema } from "./origin.js"
+import { isWithheldFor, mayReadByReach } from "./isolated-view.js"
 
 const pendingInputSchema = z.object({})
 type PendingInput = z.infer<typeof pendingInputSchema>
@@ -75,7 +76,7 @@ function pendingDriver(): DriverHandle {
     execute: {
       [PENDING_TOOL_ID]: async ({ context }) => {
         const { engine } = context as PendingContext
-        const pending = engine.list({ status: "pending" }).map(record => ({
+        const pending = engine.list({ status: "pending" }).map(record => isWithheldFor(record, mayReadByReach) ? { id: record.id, title: "", kind: record.kind, requestedBy: "", ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}) } : ({
           id: record.id,
           title: record.title,
           kind: record.kind,

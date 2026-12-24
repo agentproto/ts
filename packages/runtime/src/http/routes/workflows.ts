@@ -1,5 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { WorkflowRunner, WorkflowStage } from "../../orchestration/workflow-runner.js"
+import { appDoorRefusal, hideIsolatedRuns } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
 
 /**
@@ -28,9 +29,16 @@ export async function handleWorkflows(
     res.writeHead(status, { "content-type": "application/json" })
     res.end(JSON.stringify(body))
   }
+  // A run of an app served on its own origin is judged like the tool of the same name, before anything is read or changed.
+  const refused = (tool: string, args: Record<string, unknown>): boolean => {
+    const r = appDoorRefusal(tool, args)
+    if (r === undefined) return false
+    json(403, { error: r.code, message: r.message })
+    return true
+  }
 
   if (path === "/workflows" && req.method === "GET") {
-    json(200, { runs: workflowRunner.list() })
+    json(200, { runs: hideIsolatedRuns(workflowRunner.list()) })
     return true
   }
 
@@ -46,6 +54,7 @@ export async function handleWorkflows(
       json(400, { error: "missing_workflowId" })
       return true
     }
+    if (refused("workflow_start", { workflowId })) return true
     if (!Array.isArray(b.stages) || b.stages.length === 0) {
       json(400, {
         error: "missing_stages",
@@ -75,6 +84,9 @@ export async function handleWorkflows(
   const cancelMatch = path.match(/^\/workflows\/([^/]+)\/cancel$/)
   if (cancelMatch && req.method === "POST") {
     const runId = decodeURIComponent(cancelMatch[1] ?? "")
+    // The caller's proof is bound to the body: read it (whatever it holds) before the proof is asked for.
+    await readJsonBody(req)
+    if (refused("workflow_cancel", { runId })) return true
     if (!workflowRunner.status(runId)) {
       json(404, { error: "run_not_found", runId })
       return true
@@ -89,11 +101,12 @@ export async function handleWorkflows(
   const resolveMatch = path.match(/^\/workflows\/([^/]+)\/escalation\/resolve$/)
   if (resolveMatch && req.method === "POST") {
     const runId = decodeURIComponent(resolveMatch[1] ?? "")
+    const body = await readJsonBody(req)
+    if (refused("workflow_escalation_resolve", { runId })) return true
     if (!workflowRunner.status(runId)) {
       json(404, { error: "run_not_found", runId })
       return true
     }
-    const body = await readJsonBody(req)
     const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {}
     const stageIndex = typeof b.stageIndex === "number" ? b.stageIndex : undefined
     const stepIndex = typeof b.stepIndex === "number" ? b.stepIndex : undefined
@@ -115,6 +128,7 @@ export async function handleWorkflows(
   const idMatch = path.match(/^\/workflows\/([^/]+)$/)
   if (idMatch && req.method === "GET") {
     const runId = decodeURIComponent(idMatch[1] ?? "")
+    if (refused("workflow_status", { runId })) return true
     const run = workflowRunner.status(runId)
     if (!run) {
       json(404, { error: "run_not_found", runId })

@@ -36,6 +36,7 @@
  * method other than GET/HEAD/OPTIONS that the route table does not know.
  */
 
+import { appDoorRefusal } from "../apps/isolated/reach.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { actsAsOperatorToday, type CallerProof, type CallerProofKind } from "./caller.js"
@@ -229,6 +230,9 @@ export function withReservedActCounting(server: McpServer): McpServer {
           const handler = rest[last]
           if (typeof handler === "function") {
             rest[last] = async (...args: unknown[]): Promise<unknown> => {
+              // An app served on its own origin is reached from its own origin only: before anything is counted, created or detached.
+              const door = appDoorRefusal(name, args[0])
+              if (door) return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] }
               const act = actOfCall(name, args)
               if (act) {
                 const proof = currentCallerProof()

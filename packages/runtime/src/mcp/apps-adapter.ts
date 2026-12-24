@@ -23,6 +23,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 import { registerUiResource } from "@agentproto/mcp-server"
 import { stableAppEmbedToken } from "../embed-tokens.js"
+import { isolatedPanelRefusal } from "../apps/isolated/reach.js"
 
 /**
  * Placeholder the panel HTML carries inside its bridge script
@@ -81,7 +82,7 @@ export function registerMcpApps(
     registerUiResource(server, {
       name: app.id,
       uri: resourceUri,
-      html: () => renderPanelHtml(app),
+      html: () => { const door = isolatedPanelRefusal(app.id); if (door) throw new Error(`${door.code}: ${door.message}`); return renderPanelHtml(app) },
       description: app.description,
       csp: app.csp,
       ...(app.openai?.resource !== undefined

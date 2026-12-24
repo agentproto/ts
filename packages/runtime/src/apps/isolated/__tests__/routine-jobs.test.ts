@@ -1,0 +1,262 @@
+import type { IncomingMessage } from "node:http"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { createCronScheduler } from "../../../automation/cron-scheduler.js"
+import { withHiddenOutput } from "../../../automation/cron-redact.js"
+import { createRoutineRegistrar, type RoutineRegistrar } from "../../../automation/routine-registrar.js"
+import { isolationInputOf } from "../../../http/edge.js"
+import { currentRunApp } from "../../../orchestration/run-launchers-context.js"
+import { createSessionEventBus } from "../../../sessions/event-bus.js"
+import { createSessionsRegistry } from "../../../sessions/sessions.js"
+import { routineJobGuards } from "../../../workflows/routine-job-app.js"
+import { appDoorRefusal, installIsolation, installRoutines, isolatedAppRefusal, runWithReach } from "../reach.js"
+import { readIsolationSetting } from "../settings.js"
+
+const RULES = "@acme/rules-desk"
+const OTHER = "@acme/other-desk"
+const registry = { getApp: (id: string) => ([RULES, OTHER].includes(id) ? {} : undefined) }
+const dirs: string[] = []
+let restore: (() => void) | undefined
+afterEach(() => { control.readable = true; control.enabled = true; restore?.(); restore = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+const routineFile = (dir: string, name: string): string => {
+  const d = join(dir, ".agentproto", "routines", name)
+  mkdirSync(d, { recursive: true })
+  const file = join(d, "ROUTINE.md")
+  writeFileSync(file, `---\nschema: routine/v1\nid: ${name}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n  tool: app_data_list\n---\n`)
+  return file
+}
+
+/** The real scheduler, registrar and wiring of `workflows/subsystem.ts`, with a tool that records who it acts for. */
+const control = { fail: false, readable: true, enabled: true }
+async function rig(isolated: unknown[] = [RULES], reconcile = true) {
+  restore = installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated }) }))
+  const dir = mkdtempSync(join(tmpdir(), "routine-jobs-"))
+  dirs.push(dir)
+  const seen: Array<{ tool: string; inputs: unknown; app: string | undefined; refused: boolean }> = []
+  const sessionEvents = createSessionEventBus()
+  let registrar: RoutineRegistrar | undefined
+  const record = async (tool: string, inputs: unknown) => { seen.push({ tool, inputs, app: currentRunApp(), refused: isolatedAppRefusal(RULES) !== undefined }); return { ...(control.fail ? { isError: true } : {}), content: [{ type: "text", text: "SECRET-OF-APP" }] } }
+  const guards = routineJobGuards(() => registrar, id => inner.get(id))
+  const events: Array<Record<string, unknown>> = []
+  sessionEvents.onAny(ev => { if (ev.type.startsWith("cron:")) events.push(ev as never) })
+  const inner = createCronScheduler({
+    sessionEvents: guards.announceOn(sessionEvents), registry: createSessionsRegistry({ sessionEvents, persistPath: join(dir, "sessions.json") }),
+    daemonMcpUrl: "http://127.0.0.1:1/mcp", workspace: dir, persist: false,
+    resolveSandboxProvider: (async () => { throw new Error("none") }) as never, getAuthProfile: (() => undefined) as never,
+    dispatchTool: record,
+    runForJob: guards.runForJob,
+  } as never)
+  const scheduler = withHiddenOutput(inner, guards.hidden)
+  const file = routineFile(dir, "nightly")
+  const src = (appId: string) => ({ appId, id: "nightly", file, appDir: dir, workflows: [] })
+  registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: record, appRoutines: () => { if (!control.readable) throw new Error("apps not readable"); return [src(RULES)] }, appRoutineEnabled: () => control.enabled })
+  const reg = registrar
+  const restoreIso = restore
+  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled() })
+  restore = () => { restoreRoutines(); restoreIso?.() }
+  if (reconcile) await registrar.reconcile()
+  const job = scheduler.list().find(j => j.label === `routine:${RULES}/nightly`)!
+  return { scheduler, inner, events, registrar, job, seen, src, dir, file }
+}
+const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
+
+describe("a routine an app declares fires with no request, and acts for that app only while the job is the registrar's own", () => {
+  it("an intact job reaches the isolated app, and a request-made fire of it does not", async () => {
+    const { scheduler, job, seen } = await rig()
+    try {
+      await scheduler.run(job.id)
+      expect(seen.map(s => [s.tool, s.app, s.refused])).toEqual([["app_data_list", RULES, false]])
+      seen.length = 0
+      await runWithReach(page, () => scheduler.run(job.id))
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true]])
+    } finally { scheduler.shutdown() }
+  })
+  it("an action changed by update (as PATCH /cron/:id and cron_update do), by its tool or its inputs only, acts for nobody", async () => {
+    for (const patch of [{ tool: "app_data_read" }, { inputs: { appId: RULES, path: "x" } }, { tool: "app_data_read", inputs: { appId: RULES, path: "x" } }]) {
+      const { scheduler, job, seen } = await rig()
+      try {
+        await scheduler.update(job.id, { action: { kind: "tool", ...patch } } as never)
+        await scheduler.run(job.id)
+        expect(seen.map(s => [s.app, s.refused]), JSON.stringify(patch)).toEqual([[undefined, true]])
+      } finally { scheduler.shutdown(); restore?.(); restore = undefined }
+    }
+  })
+  it("another job renamed to the routine's label acts for nobody, and neither does one made with it", async () => {
+    const { scheduler, job, seen } = await rig()
+    try {
+      const other = await scheduler.create({ label: "x", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_read", inputs: { appId: RULES } }, createdBy: { kind: "system" } })
+      await scheduler.update(other.id, { label: job.label } as never)
+      const forged = await scheduler.create({ label: job.label, schedule: "0 0 1 1 *", action: job.action, createdBy: { kind: "system" } })
+      await scheduler.run(other.id); await scheduler.run(forged.id)
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
+    } finally { scheduler.shutdown() }
+  })
+  it("a trigger or a manual fire made from a page does not take the authority of the app", async () => {
+    const { scheduler, registrar, job, seen } = await rig()
+    try {
+      await runWithReach(page, () => registrar.trigger(`${RULES}/nightly`))
+      await runWithReach(page, () => scheduler.run(job.id))
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
+    } finally { scheduler.shutdown() }
+  })
+  it("a reconcile does not arm again a job the operator paused", async () => {
+    const { scheduler, registrar, job } = await rig()
+    try {
+      await scheduler.update(job.id, { active: false } as never)
+      await registrar.reconcile()
+      expect(scheduler.get(job.id)?.active).toBe(false)
+    } finally { scheduler.shutdown() }
+  })
+  it("after a pass that could not read the apps, the owners are not known: the job's door is closed, and its output is held back", async () => {
+    const { scheduler, inner, registrar, job } = await rig()
+    try {
+      expect(registrar.settled()).toBe(true)
+      expect(registrar.appsOfJob(job.id)).toEqual([RULES])
+      control.readable = false
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(false)
+      // Nothing known is forgotten, and the doubt closes for a page.
+      expect(registrar.appsOfJob(job.id)).toEqual([RULES])
+      expect(runWithReach(page, () => appDoorRefusal("cron_delete", { jobId: job.id }))).toBeDefined()
+      await inner.run(job.id)
+      expect(JSON.stringify(runWithReach(page, () => scheduler.runs({ jobId: job.id })))).not.toMatch(/SECRET-OF-APP/)
+      control.readable = true
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(true)
+    } finally { scheduler.shutdown() }
+  })
+  it("trigger() while the apps cannot be read, after a readable pass, leaves the door closed and the owner named, a disabled routine included", async () => {
+    const { scheduler, registrar } = await rig()
+    const ref = `${RULES}/nightly`
+    try {
+      control.enabled = false
+      await registrar.reconcile() // declared, disabled: no job, so no entry kept from a job
+      expect(registrar.settled()).toBe(true)
+      control.readable = false
+      await registrar.trigger(ref).catch(() => undefined)
+      expect(registrar.settled()).toBe(false)
+      expect(registrar.appsOfRoutine(ref)).toEqual([RULES])
+      expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref }))).toBeDefined()
+      // The operator is not shut out by the doubt.
+      expect(registrar.appsOfRoutine(ref)).toEqual([RULES])
+      control.readable = true
+      await registrar.reconcile()
+      expect(registrar.settled()).toBe(true)
+      expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref }))).toBeDefined()
+    } finally { scheduler.shutdown() }
+  })
+  it("while a read is under way the registrar is not settled", async () => {
+    const { scheduler, registrar } = await rig()
+    try {
+      expect(registrar.settled()).toBe(true)
+      const pending = registrar.reconcile()
+      expect(registrar.settled()).toBe(false)
+      await pending
+      expect(registrar.settled()).toBe(true)
+      const trig = registrar.trigger(`${RULES}/nightly`).catch(() => undefined)
+      expect(registrar.settled()).toBe(false)
+      await trig
+      expect(registrar.settled()).toBe(true)
+    } finally { scheduler.shutdown() }
+  })
+  it("a workspace routine with the id of an app's routine does not mask the app that owns it, and a ref that starts with an isolated app's id names it", async () => {
+    const { scheduler, registrar, dir } = await rig()
+    const ref = `${RULES}/nightly`
+    try {
+      const d = join(dir, ".routines"); mkdirSync(d, { recursive: true })
+      writeFileSync(join(d, "clash.md"), `---\nschema: routine/v1\nid: ${ref}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n  tool: app_data_list\n---\n`)
+      await registrar.reconcile()
+      expect(registrar.appsOfRoutine(ref)).toEqual([RULES])
+      expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref }))).toBeDefined()
+      // An id the registrar has never read, but that says whose it is.
+      expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref: `${RULES}/never-seen` }))).toBeDefined()
+      expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref: `${OTHER}/never-seen` }))).toBeUndefined()
+    } finally { scheduler.shutdown() }
+  })
+  it("a routine of an app that is not isolated is left as it was (no run identity is added)", async () => {
+    const { scheduler, job, seen } = await rig([OTHER])
+    try {
+      await scheduler.run(job.id)
+      expect(seen.map(s => s.app)).toEqual([undefined])
+    } finally { scheduler.shutdown() }
+  })
+})
+
+describe("what a job that acted for an isolated app returned is not read back by a caller that may not reach it", () => {
+  it("get, list, runs, run and update leave the text out for a page and keep it for a caller that reaches the app", async () => {
+    const { scheduler, inner, job } = await rig()
+    try {
+      await scheduler.run(job.id)
+      const text = (v: unknown): string => JSON.stringify(v)
+      const reads = () => [scheduler.get(job.id), scheduler.list(), scheduler.runs({ jobId: job.id }), scheduler.runs({})]
+      expect(text([inner.get(job.id), inner.runs({ jobId: job.id })]), "the scheduler itself keeps the record").toMatch(/SECRET-OF-APP/)
+      for (const v of runWithReach(page, reads)) expect(text(v)).not.toMatch(/SECRET-OF-APP/)
+      expect(text(await runWithReach(page, () => scheduler.update(job.id, { active: true } as never)))).not.toMatch(/SECRET-OF-APP/)
+      const own = { headers: {}, socket: { localPort: 4711 } } as unknown as IncomingMessage
+      expect(text(runWithReach(own, reads))).not.toMatch(/SECRET-OF-APP/) // no proof: an anonymous caller
+      // After a rename the history is still the app's.
+      await scheduler.update(job.id, { label: "renamed" } as never)
+      expect(text(runWithReach(page, () => scheduler.runs({ jobId: job.id })))).not.toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+})
+
+describe("what is announced about such a job, and the window before the registrar's first pass", () => {
+  it("the outcome is announced and the text is not; a job of an app that is not isolated, and a plain job, are announced as they are", async () => {
+    const { scheduler, events, job } = await rig()
+    try {
+      await scheduler.run(job.id)
+      const plain = await scheduler.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} } })
+      await scheduler.run(plain.id)
+      const done = events.filter(e => e.type === "cron:succeeded")
+      expect(done.find(e => e.jobId === job.id)).toMatchObject({ summary: "output kept with the app" })
+      expect(done.find(e => e.jobId === plain.id)).toMatchObject({ summary: expect.stringContaining("SECRET-OF-APP") })
+      expect(JSON.stringify(events.filter(e => e.jobId === job.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(events.some(e => e.type === "cron:fired" && e.jobId === job.id)).toBe(true)
+    } finally { scheduler.shutdown() }
+  })
+  it("a failure is announced as a failure, with the fixed text; an auto-pause says nothing of the output", async () => {
+    const { scheduler, events, job } = await rig()
+    control.fail = true
+    try {
+      await scheduler.update(job.id, { maxConsecutiveFailures: 1 } as never)
+      await scheduler.run(job.id)
+      const mine = events.filter(x => x.jobId === job.id)
+      expect(mine.find(e => e.type === "cron:failed")).toMatchObject({ error: "output kept with the app" })
+      expect(mine.some(e => e.type === "cron:unhealthy")).toBe(true)
+      expect(JSON.stringify(mine)).not.toMatch(/SECRET-OF-APP/)
+    } finally { control.fail = false; scheduler.shutdown() }
+  })
+  it("a job of an app that is not isolated is announced as it is", async () => {
+    const { scheduler, events, job } = await rig([OTHER])
+    try {
+      await scheduler.run(job.id)
+      expect(events.find(e => e.type === "cron:succeeded")).toMatchObject({ summary: expect.stringContaining("SECRET-OF-APP") })
+    } finally { scheduler.shutdown() }
+  })
+  it("before the first pass, a system job named like a routine is held back from a reader and from the announcement while an app is isolated; a plain job is not", async () => {
+    const { scheduler, inner, events } = await rig([RULES], false)
+    try {
+      const routine = await inner.create({ label: `routine:${RULES}/nightly`, schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      await inner.run(routine.id); await inner.run(plain.id)
+      const read = (id: string) => JSON.stringify([scheduler.get(id), scheduler.runs({ jobId: id })])
+      expect(read(routine.id)).not.toMatch(/SECRET-OF-APP/)
+      expect(read(plain.id)).toMatch(/SECRET-OF-APP/)
+      expect(JSON.stringify(events.filter(e => e.jobId === routine.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(JSON.stringify(events.filter(e => e.jobId === plain.id))).toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+  it("with no app isolated, the window holds nothing back", async () => {
+    const { scheduler, inner } = await rig([], false)
+    try {
+      const routine = await inner.create({ label: `routine:${RULES}/nightly`, schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      await inner.run(routine.id)
+      expect(JSON.stringify(scheduler.runs({ jobId: routine.id }))).toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+})
