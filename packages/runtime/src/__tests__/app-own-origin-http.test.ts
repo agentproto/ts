@@ -816,6 +816,11 @@ describe("the reads a required panel declares are the only thing served on its h
       await withServer(isolation, rig => fn(rig, ids))
     } finally { approvals!.dispose(); approvals = undefined }
   }
+  const proofHeaders = (rig: Rig, path: string): Record<string, string> => {
+    const signed = operatorCredentialHeaders({ url: `http://127.0.0.1:${rig.port}${path}`, method: "GET", env: {} })
+    expect(Object.keys(signed).length, `a proof was signed for ${path}`).toBeGreaterThan(0)
+    return signed
+  }
   const refusedAt = (a: Answer) => a.status === 403 && /forbidden_isolated_route|forbidden_origin/.test(a.body)
 
   it("a browser's own GET (Sec-Fetch-Site: same-origin, no Origin) is served; its own Origin is too", async () => {
@@ -833,15 +838,33 @@ describe("the reads a required panel declares are the only thing served on its h
       for (const p of paths) expect(refusedAt(await onPanel(rig, p)), p).toBe(true)
       for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
         const a = await onPanel(rig, INBOX, { method, ...(["POST", "PUT", "PATCH"].includes(method) ? { body: "{}" } : {}) })
-        expect(refusedAt(a), method).toBe(true)
+        // A HEAD answer has no body: its status is all there is to read.
+        if (method === "HEAD") expect(a.status, method).toBe(403)
+        else expect(refusedAt(a), method).toBe(true)
       }
       for (const headers of [{ "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "none" }, { origin: "http://evil.example" }, { origin: rig.own(OTHER) }, { origin: `http://127.0.0.1:${rig.port}` }, { origin: "null" }]) {
         expect(refusedAt(await rig.call(INBOX, { host: rig.label(PANEL), headers })), JSON.stringify(headers)).toBe(true)
         expect(refusedAt(await onPanel(rig, INBOX, { headers })), JSON.stringify(headers)).toBe(true)
       }
-      // No proof presented on this host opens another route: not the daemon's token, not an operator's credentials, not an app's call token.
-      const bearer = { authorization: "Bearer test-bearer", [APP_CALL_TOKEN_HEADER]: "x", ...operatorCredentialHeaders({ url: `http://${rig.label(PANEL)}/approvals/rules`, method: "GET", env: {} }) }
-      for (const p of ["/approvals/rules", "/approvals", "/sessions", `/approvals/${ids.other}`]) expect(refusedAt(await onPanel(rig, p, { headers: bearer })), p).toBe(true)
+      // No proof presented on this host opens another route: not the daemon's token, not an app's call token, not an operator's signed proof.
+      // The proof is signed for the loopback address the daemon answers on (the only host it signs for), one signature per path tried, then sent to the panel's host.
+      for (const p of ["/approvals/rules", "/approvals", "/sessions", `/approvals/${ids.other}`]) {
+        expect(refusedAt(await onPanel(rig, p, { headers: { authorization: "Bearer test-bearer", [APP_CALL_TOKEN_HEADER]: "x" } })), `token ${p}`).toBe(true)
+        expect(refusedAt(await onPanel(rig, p, { headers: proofHeaders(rig, p) })), `operator proof ${p}`).toBe(true)
+      }
+    })
+  })
+  it("the same proofs on the read itself do not show the content an isolated app's request keeps back", async () => {
+    await withApprovals(withPanel([RULES]), async (rig, ids) => {
+      for (const headers of [proofHeaders(rig, INBOX), { authorization: "Bearer test-bearer" }, { ...proofHeaders(rig, INBOX), authorization: "Bearer test-bearer" }]) {
+        const a = await onPanel(rig, INBOX, { headers })
+        if (a.status === 200) {
+          const mine = (JSON.parse(a.body).items as Array<{ id: string; approval: Record<string, unknown> }>).find(i => i.id === ids.mine)
+          expect(mine?.approval.withheld, JSON.stringify(Object.keys(headers))).toBe("app_isolated")
+          expect(mine?.approval.title).toBeUndefined()
+        }
+        expect(a.body).not.toMatch(new RegExp(`${ids.mine}[^}]*SECRET`))
+      }
     })
   })
   it("the list is for the app of the host: another isolated app's host, a required panel without a declaration, and an unlisted host read nothing", async () => {
