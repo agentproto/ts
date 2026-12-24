@@ -295,9 +295,9 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const crossIsolated = crossTarget !== null && crossTarget !== "" && isolatedIds.has(iso.canonical(crossTarget))
   const own = hostApp(req, iso)
   if (own) {
+    if (!own.direct) return refuseOffHost(req, res, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly", prefixes.length === 1 && iso.canonical(prefixes[0]!.id) === iso.canonical(own.id) ? prefixes[0]!.rest : undefined)
     const ownId = iso.canonical(own.id)
     const hit = prefixes.find(p => iso.canonical(p.id) === ownId)
-    if (!own.direct) return refuseOffHost(req, res, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly", prefixes.length === 1 ? hit?.rest : undefined)
     const route = hit ? permitted(hit.rest) : undefined
     // Another prefix of the path that is an app of the daemon would be read by the server as that app: not served here.
     const ambiguous = prefixes.some(p => iso.canonical(p.id) !== ownId && iso.known(iso.canonical(p.id)))
