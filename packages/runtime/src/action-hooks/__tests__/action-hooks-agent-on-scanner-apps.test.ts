@@ -92,9 +92,10 @@ describe("createAgentOnScanner with apps", () => {
   it("logs a missing app card once and skips it", async () => {
     const ws = tmp()
     const lines: string[] = []
+    const gone = join(tmp(), "gone", "AGENT.md")
     const scanner = createAgentOnScanner({
       workspace: ws,
-      apps: () => [app("first", [{ id: "gone", path: join(tmp(), "gone", "AGENT.md") }])],
+      apps: () => [app("first", [{ id: "gone", path: gone }])],
       log: line => lines.push(line),
     })
     expect(await scanner.rescan()).toEqual({ bindings: [], errors: [] })
