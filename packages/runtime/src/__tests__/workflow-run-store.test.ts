@@ -530,6 +530,35 @@ describe("stale approvals", () => {
     return { runner, runId: started.runId, approvalId: parked.awaitingApproval!.approvalId }
   }
 
+  it("a step parked before the text was masked is shown masked from the first read after a restart, and its text without a credential is untouched", async () => {
+    const { runId } = await parkApproval()
+    const file = runFilePath(runStoreDir(persistPath), runId)!
+    const token = "sk-live-0123456789abcdef"
+    const before = readFileSync(file, "utf8")
+    const after = before.replaceAll('"prompt":"Approve?"', `"prompt":"Ship it with ${token} now"`)
+    expect(after).not.toBe(before)
+    writeFileSync(file, after)
+    const reloaded = makeRunner(approvalWorkflow).status(runId)!
+    expect(reloaded.awaitingApproval?.prompt).toBe("Ship it with [redacted] now")
+    expect(JSON.stringify(reloaded)).not.toContain(token)
+    const second = await parkApproval()
+    expect(makeRunner(approvalWorkflow).status(second.runId)!.awaitingApproval?.prompt).toBe("Approve?")
+  })
+
+  it("a parked record from an older version with no text for the step is read as it is, and the other runs are still read", async () => {
+    const first = await parkApproval()
+    const second = await parkApproval()
+    const file = runFilePath(runStoreDir(persistPath), first.runId)!
+    const before = readFileSync(file, "utf8")
+    const after = before.replaceAll('"prompt":"Approve?",', "")
+    expect(after).not.toBe(before)
+    writeFileSync(file, after)
+    const runner = makeRunner(approvalWorkflow)
+    expect(runner.status(first.runId)?.awaitingApproval?.approvalId).toBe(first.approvalId)
+    expect(runner.status(first.runId)?.awaitingApproval?.prompt).toBeUndefined()
+    expect(runner.status(second.runId)?.awaitingApproval?.prompt).toBe("Approve?")
+  })
+
   it("a restart keeps a fresh approval as an envelope; deciding it resolves the full run from its file", async () => {
     const { runId, approvalId } = await parkApproval()
     const runner2 = makeRunner(approvalWorkflow)

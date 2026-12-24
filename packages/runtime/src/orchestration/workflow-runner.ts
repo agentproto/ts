@@ -104,7 +104,7 @@ import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
-import { createApproveHook, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
+import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
 import type { WorkflowRequests } from "../approvals/workflow-requests/requests.js"
 
 export type {
@@ -1049,7 +1049,7 @@ function loadStore(args: {
     // Only the slim envelope stays resident; the full record is re-read from
     // its per-run file when the decision lands.
     if (isActiveStatus(run.status)) {
-      runs.set(run.runId, { run, cancelled: false, abort: new AbortController(), stages: [], envelope: true })
+      runs.set(run.runId, { run: maskedAwaiting(run), cancelled: false, abort: new AbortController(), stages: [], envelope: true })
     } else {
       loaded.push(run)
     }
@@ -2399,7 +2399,7 @@ export function createWorkflowRunner(opts: {
     state.envelope = false
     hydrated.delete(state.run.runId)
     const file = runFilePath(storeDir, state.run.runId)
-    const full = file !== undefined ? readRunFull(file) : undefined
+    const full = maskedAwaiting(file !== undefined ? readRunFull(file) : undefined)
     if (full) state.run = full
   }
 
@@ -2451,7 +2451,7 @@ export function createWorkflowRunner(opts: {
       return cached
     }
     const file = runFilePath(storeDir, runId)
-    const full = file !== undefined ? readRunFull(file) : undefined
+    const full = maskedAwaiting(file !== undefined ? readRunFull(file) : undefined)
     if (!full) return slim
     hydrated.set(runId, full)
     while (hydrated.size > HYDRATED_CACHE_MAX) hydrated.delete(hydrated.keys().next().value as string)
@@ -2609,7 +2609,7 @@ export function createWorkflowRunner(opts: {
   // with `errorCode: "approval-expired"`.
   const reRegisterReloadedApprovals = (): void => {
     for (const state of runs.values()) {
-      const aa = state.run.awaitingApproval
+      const aa = maskedAwaiting(state.run).awaitingApproval
       if (state.run.status !== "awaiting-approval" || !aa) continue
       const settle = (decision: ApprovalDecision, expired: boolean): void => {
         // Only the FIRST decision wins — the pending entry is cleared before
