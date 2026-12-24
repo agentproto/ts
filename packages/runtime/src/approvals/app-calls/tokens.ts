@@ -46,6 +46,8 @@ export interface AppCallGrant {
   gateCall?: GateCall
   /** The approval the daemon consumed to let this call start (an exception, a yes). A `deny` that a person lifted for this call does not block its requests. */
   approvalId?: string
+  /** `approvalId` is an exception that lifted a `deny`, not an ordinary yes: only then does a `deny` that appears during the call leave its requests open. */
+  approvalException?: true
   /** What the app's manifest declared about its approval requests when the call started. Absent: the manifest has no `approvals` block. */
   declared?: AppManifestCategories
   expiresAt: number
@@ -80,6 +82,7 @@ export function mintCallToken(input: {
   sessionProved: boolean
   gateCall?: GateCall
   approvalId?: string
+  approvalException?: true
   declared?: AppManifestCategories
   /** The tool's own timeout; the token never outlives {@link APP_CALL_TOKEN_MAX_MS}. */
   timeoutMs?: number
@@ -95,6 +98,7 @@ export function mintCallToken(input: {
     ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
     ...(input.gateCall !== undefined ? { gateCall: input.gateCall } : {}),
     ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
+    ...(input.approvalException ? { approvalException: true as const } : {}),
     ...(input.declared !== undefined ? { declared: input.declared } : {}),
   })
   return { token, end: () => void live.delete(hash) }

@@ -63,8 +63,8 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   const proved = grant.sessionProved && grant.sessionId !== undefined
   const wake = body.wake
   const wakeAsked = wake !== undefined && wake !== false
-  if (proved && wakeAsked) {
-    // Only the session of the call may be woken: `true`, or its own id.
+  if (wakeAsked) {
+    // Only the session of the call may be named: `true`, or its own id, proved or only declared.
     const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && wake.sessionId === grant.sessionId)
     if (!own) return refuse(403, "app_call_mismatch", "wake may name only the session of this call")
   }
@@ -82,7 +82,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
 
   // The rules read now. A `deny` of the call itself stops the request, unless a person lifted it for this very call.
   const own = gate !== undefined && grant.gateCall !== undefined ? await gate.check({ ...grant.gateCall, peek: true }) : undefined
-  if (own?.kind === "refuse" && grant.approvalId === undefined) {
+  if (own?.kind === "refuse" && !(grant.approvalId !== undefined && grant.approvalException === true)) {
     return refuse(403, own.refusal.code, own.refusal.message, { ...(own.refusal.rule !== undefined ? { rule: own.refusal.rule } : {}) })
   }
   // What the request is about answers to THAT target's rules, never to the launching tool's: another tool's
@@ -107,6 +107,9 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
     ...(looked?.kind === "ask" ? looked.open.facts : {}),
   }
   const ruleIds = looked?.kind === "ask" ? looked.open.intake.policyRuleIds : looked?.kind === "pass" ? looked.ruleIds : undefined
+  // The token is read again with no await before the place is taken: it may have ended or expired during the rule checks.
+  const alive = verifyCallToken(raw)
+  if (!alive.ok) return refuse(403, alive.code, alive.message)
   // The place is taken before the request is opened and given back when it fails or finds an open one.
   if (!reserveRequestSlot(raw)) return refuse(429, "app_call_request_limit", `a call may open ${APP_CALL_MAX_REQUESTS} requests at most`)
   try {
@@ -179,8 +182,15 @@ export async function consumeWithCallToken(raw: string | undefined, id: string, 
   const found = engine.get(id)
   if (found === undefined) return refuse(404, "approval_not_found", `no approval ${id}`)
   if (found.appId !== checked.grant.appId) return refuse(403, "app_call_mismatch", "this request belongs to another app")
+  // The request must be the one this token's session opened, exactly: a proved token consumes its own session's requests
+  // (another session of the same operator does not, whatever the engine's operator fallback says), a declared one the operator's.
+  // No await sits between this check and the consumption.
+  const mine = requesterOf(checked.grant)
+  const owner = found.requestedBy
+  const theirs = "sessionId" in mine ? "sessionId" in owner && owner.sessionId === mine.sessionId : !("sessionId" in owner)
+  if (!theirs) return refuse(403, "not_requester", "this request was opened by another session")
   try {
-    return { status: 200, body: { ...engine.consume(id, requesterOf(checked.grant), payload) } }
+    return { status: 200, body: { ...engine.consume(id, mine, payload) } }
   } catch (err) {
     return failed(err, "consume_failed")
   }

@@ -35,11 +35,12 @@ export async function runBundledAppTool(
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
   let approvalId: string | undefined
+  let lifted: true | undefined
   let gateCall: GateCall | undefined
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
-    onApproved: id => { approvalId = id },
+    onApproved: (id, exception) => { approvalId = id; lifted = exception },
     onGateCall: c => { gateCall = c },
   })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
@@ -47,7 +48,7 @@ export async function runBundledAppTool(
   // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
   const declared = appManifestOf(approvalContext?.installed)
   const call = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV) && !(callerSessionId !== undefined && revokedSince(callerSessionId, mark))
-    ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(declared ? { declared } : {}) })
+    ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(declared ? { declared } : {}) })
     : undefined
   try {
     const hostEnv: Record<string, string> = {

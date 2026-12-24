@@ -213,12 +213,25 @@ describe("what the token keeps of the launch", () => {
     await pending
   })
 
+  it("an exception that lifted a deny is recorded as one on the token", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const approvals = { request: () => ({ id: "x", status: "pending" }), wait: async () => undefined, consume: () => undefined } as unknown as AppToolApprovals
+    installCallGate({ check: async () => ({ kind: "approved", id: "apr_ex", exception: true, operationId: "op_x", reports: [] }) } as never)
+    const lifted = runBundledAppTool(dir, "send", {}, undefined, undefined, "sess_a", { appId: APP, approvals })
+    const first = verifyCallToken(await seenToken())
+    if (!first.ok) throw new Error("the token should be live")
+    expect(first.grant).toMatchObject({ approvalId: "apr_ex", approvalException: true })
+    release()
+    await lifted
+  })
+
   it("no approval and no block: neither is recorded", async () => {
     await buildApp({ pass: [APP_CALL_TOKEN_ENV] })
     const pending = run()
-    const grant = (verifyCallToken(await seenToken()) as { grant: Record<string, unknown> }).grant
-    expect(grant.approvalId).toBeUndefined()
-    expect(grant.declared).toBeUndefined()
+    const checked = verifyCallToken(await seenToken())
+    if (!checked.ok) throw new Error("the token should be live")
+    expect(checked.grant.approvalId).toBeUndefined()
+    expect(checked.grant.declared).toBeUndefined()
     release()
     await pending
   })

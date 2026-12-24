@@ -73,7 +73,7 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; onGateCall?: (call: GateCall) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -114,7 +114,7 @@ export async function authorizeAppTool(
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
     if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
     opts.approvals.consume(gated.id, requester, payload)
-    opts.onApproved?.(gated.id)
+    opts.onApproved?.(gated.id, gated.exception)
     return
   }
   // The action gate's ask verdict forces a human decision in every mode but bypass, the tool's own default included.

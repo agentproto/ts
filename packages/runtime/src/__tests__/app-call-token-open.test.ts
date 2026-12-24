@@ -148,17 +148,18 @@ describe("the rule read when the request opens", () => {
   const allow = () => sealed({ defaults: { rules: { [TARGET]: "allow" } } })
   const ask = () => sealed({ defaults: { rules: { [TARGET]: { decision: "ask", approver: ["owner"] } } } })
   const deny = () => sealed({ defaults: { rules: { [TARGET]: "deny" } } })
-  const table: Array<[string, () => RulesInput, boolean, number, string]> = [
+  const table: Array<[string, () => RulesInput, boolean | "ordinary", number, string]> = [
     ["no rule", () => none, false, 201, ""],
     ["allow", allow, false, 201, ""],
     ["ask", ask, false, 201, ""],
     ["deny", deny, false, 403, "rule_denied"],
     ["deny lifted by a person for this call (exception)", deny, true, 201, ""],
+    ["deny that appeared after an ordinary yes launched the call", deny, "ordinary", 403, "rule_denied"],
   ]
   it.each(table)("%s", async (_name, setRules, lifted, status, error) => {
     rules = setRules()
     await withServer(async (base, engine) => {
-      const r = await open(base, mint({ ...(lifted ? { approvalId: "apr_exception" } : {}) }).token)
+      const r = await open(base, mint({ ...(lifted === true ? { approvalId: "apr_exception", approvalException: true } : lifted === "ordinary" ? { approvalId: "apr_yes" } : {}) }).token)
       expect(r.status).toBe(status)
       if (error) expect(r.json.error).toBe(error)
       expect(engine.list().length).toBe(status === 201 ? 1 : 0)
@@ -201,6 +202,17 @@ describe("the session", () => {
       expect(r.json).toMatchObject({ requestedBy: { operator: true }, attestation: { app: "verified", session: { proved: false } }, wakeIgnored: { reason: "unproven_session" } })
       expect(JSON.stringify(r.json.attestation)).not.toContain("sess_a")
       expect(r.json.wake).toBeUndefined()
+    })
+  })
+
+  it("a declared session is held to the same shape: another id is refused, its own id or true is ignored", async () => {
+    await withServer(async (base, engine) => {
+      const { token } = mint({ sessionProved: false })
+      expect(await open(base, token, body({ wake: { sessionId: "sess_other" } }))).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
+      expect(await open(base, token, body({ wake: { agent: "someone" } }))).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
+      expect((await open(base, token, body({ wake: true }))).json).toMatchObject({ wakeIgnored: { reason: "unproven_session" } })
+      expect((await open(base, token, body({ wake: { sessionId: "sess_a" } }))).json).toMatchObject({ wakeIgnored: { reason: "unproven_session" } })
+      expect(engine.list().length).toBe(2)
     })
   })
 
@@ -344,6 +356,29 @@ describe("consuming a yes with the call token", () => {
     })
   })
 
+  it("two sessions of the same operator: the second cannot consume the first one's request, the first still can", async () => {
+    const operatorOfSession = (id: string) => (id === "sess_a" || id === "sess_b" ? "operator:writer" : undefined)
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      const id = opened.json.id as string
+      await decide(engine, id)
+      expect(await consume(base, id, { n: 1 }, mint({ sessionId: "sess_b" }).token)).toMatchObject({ status: 403, json: { error: "not_requester" } })
+      expect(await consume(base, id, { n: 1 }, mint({ sessionId: "sess_b", sessionProved: false }).token)).toMatchObject({ status: 403 })
+      expect(engine.get(id)).toMatchObject({ status: "approved" })
+      expect(engine.get(id)?.consumedBy).toBeUndefined()
+      expect(await consume(base, id, { n: 1 }, mint().token)).toMatchObject({ status: 200, json: { consumedBy: { sessionId: "sess_a" } } })
+    }, { operatorOfSession } as never)
+  })
+
+  it("a declared session's token does not consume a proved session's request", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      await decide(engine, opened.json.id as string)
+      expect(await consume(base, opened.json.id as string, { n: 1 }, mint({ sessionProved: false }).token)).toMatchObject({ status: 403 })
+      expect(engine.get(opened.json.id as string)?.status).toBe("approved")
+    })
+  })
+
   it("an operator's request (session only declared) is consumed with an unproved token, as before", async () => {
     await withServer(async (base, engine) => {
       const opened = await open(base, mint({ sessionProved: false }).token, body({ payload: { n: 1 } }))
@@ -355,7 +390,7 @@ describe("consuming a yes with the call token", () => {
   it("an unknown request is a 404, and a request of no app is another app's", async () => {
     await withServer(async (base, engine) => {
       expect(await consume(base, "apr_nope", {}, mint().token)).toMatchObject({ status: 404 })
-      const free = engine.request({ kind: "free", title: "Free", payload: { n: 1 } }, { operator: true })
+      const free = engine.request({ kind: "free", title: "Free", preview: {}, payload: { n: 1 } }, { operator: true })
       await decide(engine, free.id)
       expect(await consume(base, free.id, { n: 1 }, mint().token)).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
     })
@@ -444,7 +479,7 @@ describe("a request aimed at another tool of the app answers to THAT tool's rule
   it("a deny on B refuses the request even when an exception lifted A's own deny", async () => {
     rules = ruleBlock("deny", "deny")
     await withServer(async (base, engine) => {
-      const r = await open(base, mintA({ approvalId: "apr_exception" }).token, body({ target: B }))
+      const r = await open(base, mintA({ approvalId: "apr_exception", approvalException: true }).token, body({ target: B }))
       expect(r).toMatchObject({ status: 403, json: { error: "rule_denied" } })
       expect(engine.list().length).toBe(0)
     }, asker)
@@ -453,7 +488,7 @@ describe("a request aimed at another tool of the app answers to THAT tool's rule
   it("A's deny, lifted by an exception, does not stop a request about B that B's rule allows to be asked", async () => {
     rules = ruleBlock("deny", askOwner)
     await withServer(async (base) => {
-      expect((await open(base, mintA({ approvalId: "apr_exception" }).token, body({ target: B }))).status).toBe(201)
+      expect((await open(base, mintA({ approvalId: "apr_exception", approvalException: true }).token, body({ target: B }))).status).toBe(201)
       // Without the exception A's deny still stops everything the call asks, as before.
       expect((await open(base, mintA().token, body({ target: B }))).status).toBe(403)
     }, asker)
@@ -478,5 +513,18 @@ describe("a request aimed at another tool of the app answers to THAT tool's rule
       expect(r.json.policyRuleIds).toBeUndefined()
       expect(engine.get(r.json.id as string)?.pendingResponder).not.toBe("operator://editor")
     }, asker)
+  })
+})
+
+describe("a token that ends while the rules are read", () => {
+  it("opens nothing and answers with the real code, not a limit", async () => {
+    const m = mint()
+    const slow = { check: async () => { m.end(); return { kind: "path" as const, operationId: "op_x", reports: [] } } } as never
+    await withServer(async (_base, engine) => {
+      const { openWithCallToken } = await import("../approvals/app-calls/open.js")
+      const r = await openWithCallToken(m.token, body(), engine, slow)
+      expect(r).toMatchObject({ status: 403, body: { error: "app_call_unknown" } })
+      expect(engine.list().length).toBe(0)
+    })
   })
 })
