@@ -391,10 +391,15 @@ a card).
   each harness is not enforced yet. An exception is bound to the exact input of the call by its digest, never
   stored in clear: the same tool with other content is refused again. An error while
   checking never approves: the prompt stays held and the error is written in the
-  session. A tool the daemon serves itself (`mcp__agentproto__*`) is looked at here like any
-  other, under the target `harness:<harness>/mcp__agentproto__<tool>`: a rule that names it allows, asks (reserved for the
-  rule's responders) or refuses it, with a refusal id for an exception. The daemon's own site then decides for its own
-  target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
+  session. A tool the daemon serves itself is recognised by two things that must agree: the server the
+  daemon mounted for this session (the entry its launch, resume or restart wrote, on the daemon's own gateway and naming
+  this session) and the way the harness spells that tool's name (verified for `claude-code`: `mcp__<server>__<tool>`).
+  A server name a caller chose is no proof, and a harness whose form is not verified is never recognised. When a rule
+  written for the daemon's own target (`agentproto/<tool>`) allows, asks about or refuses such a tool, the harness's
+  question is answered yes for that call and the call meets the daemon's rule at its own door, in the same session. Any
+  doubt keeps both questions: no rules block, no rule naming the tool, a rule of hooks.json on the prompt, a tool that
+  answers approvals, an unverified harness. A rule written for `harness:<harness>/mcp__agentproto__<tool>`, by name or by prefix, keeps its own
+  effect and is applied first; a harness question that only the `"*"` fallback (or no rule) asks is answered when the daemon's rule is sealed and written, so the owner is asked once, not twice. A refusal, even by `"*"`, stays a refusal; unsealed or unreadable rules keep the harness's question. The answer is the plain "allow once" option sent by its id: without one the prompt stays held. Its exceptions and the daemon target's are distinct: an exception for one consumes nothing for the other. Calls on the root
   `/mcp` with no session are not gated yet.
 - **The request of a held prompt.** A held prompt a rule says `ask` about opens one request on the approvals engine
   (target `harness:<harness>/<tool>`, control `harness`, the call's content frozen by its digest, secrets masked in the

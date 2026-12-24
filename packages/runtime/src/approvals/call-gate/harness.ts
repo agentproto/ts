@@ -4,10 +4,10 @@
  * looks, so a rule cannot apply and the daemon says so instead of pretending. On a held prompt a rule `allow` approves it,
  * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the prompt held and opens the request that goes
  * with it (`harness-requests/`), and remembers who the rule named, so a delegate cannot answer for the owner. The translation into each harness is not enforced yet.
- * A tool the daemon serves itself (`mcp__agentproto__*`) is treated like any other here: a rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it, and the daemon's own site then decides for its own target. An error never approves: the prompt stays held.
+ * A rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it. A tool the daemon serves for the session (`daemon-served.ts`) whose own rule is written is asked once, by the daemon, at the call. An error never approves: the prompt stays held.
  */
 
-import { harnessTarget } from "../../permissions/target-id.js"
+import { harnessTarget, nativeTarget } from "../../permissions/target-id.js"
 import { payloadSha256 } from "../canonical.js"
 import { buildRefusal } from "./refusal.js"
 import { forgetRuledPermission, markRuledPermission } from "./ruled-permissions.js"
@@ -15,6 +15,9 @@ import type { CallGate } from "./gate.js"
 import type { GateDecision } from "./types.js"
 import { awaitHookGate } from "./hook-gate.js"
 import { installedHarnessRequests } from "../harness-requests/installed.js"
+import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
+import { isAnswerTool } from "./exempt.js"
+import { onlyAllowOnce } from "./option-effect.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -31,6 +34,8 @@ export interface HarnessPrompt {
   held: boolean
   /** The `deny` rule of hooks.json that matched this prompt, if one did. */
   hookDeny: string | undefined
+  /** The id of the hooks.json rule that matched this prompt, if one did (a `hold`, a `gate`, a `deny`): a rule someone wrote keeps its question. */
+  hookRule?: string | undefined
   /** A `gate` action of hooks.json runs a command for this prompt: nothing is granted before its outcome is known, and a failure refuses. */
   hookGate?: boolean
 }
@@ -42,9 +47,6 @@ export interface HarnessIo {
   answer: (decision: "approve" | "deny", feedback?: string, optionId?: string) => void | Promise<unknown>
   say: (line: string) => void
 }
-
-/** `mcp__agentproto__<tool>`: the daemon's own tool as the harness names it. The name is structured, never a title. */
-export const isDaemonServedTool = (name: string): boolean => name.startsWith("mcp__agentproto__")
 
 /** The lines already written for a session and a rule: once is enough. */
 const told = new Set<string>()
@@ -102,6 +104,12 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       io.say(`[permission] ${why}; the request stays held`)
     }
     const apply = async (d: GateDecision, sameException?: { id: string | undefined }): Promise<void> => {
+      // A tool the daemon serves, with its own rule written, is asked once by the daemon: the harness's question is answered here when
+      // it is only the fallback of `"*"` (or no rule) that asks about the harness target. A rule that names that target keeps its effect.
+      if ((d.kind === "path" || (d.kind === "ask" && d.fromDefaults === true)) && io.parked() && p.hookRule === undefined && await answerForDaemon()) {
+        forgetRuledPermission(p.toolCallId!)
+        return
+      }
       if (d.kind === "ask" && io.parked()) {
         // An `ask` that names nobody is for the owner alone.
         markRuledPermission(p.toolCallId!, d.open.facts.responders !== undefined
@@ -124,16 +132,44 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       if (d.kind === "approved") {
         if (!io.parked()) return
         if (sameException !== undefined && sameException.id !== d.id) return holdUnknown("the exception that applies is not the one the first reading found")
+        // The yes must be the plain "allow once": without that option nothing is used up, the exception stays for a prompt that offers it.
+        if (onlyAllowOnce(p.options ?? []) === undefined) return holdUnknown("the harness offers no plain \"allow once\" option, so the exception was not used")
         // The exception is used once, here, and the prompt it was for is answered right after.
         try {
           gate.consume(d.id, p.sessionId, payload)
         } catch (err) {
           return holdUnknown(`the approval could not be used (${err instanceof Error ? err.message : String(err)})`)
         }
-        if (io.parked()) await io.answer("approve")
+        await approveOnce()
         return
       }
-      if (d.kind === "pass" && io.parked()) await io.answer("approve")
+      if (d.kind === "pass" && io.parked() && !(await approveOnce())) {
+        if (io.parked()) io.say("[permission] a rule allows this call, but the harness offers no plain \"allow once\" option; the request stays held")
+      }
+    }
+    // Yes for this call and nothing more: the plain "allow once" option, sent by its id. Without one, nothing is answered and the harness keeps asking.
+    const approveOnce = async (): Promise<boolean> => {
+      const once = onlyAllowOnce(p.options ?? [])
+      if (once === undefined || !io.parked()) return false
+      await io.answer("approve", undefined, once.optionId)
+      return true
+    }
+    // A tool the daemon serves for this session and controls by a written rule is asked once, by the daemon, when it is called: the harness's own
+    // question is answered yes for this call, and the call then goes through the daemon's door like any other. Anything less certain keeps both questions.
+    const answerForDaemon = async (): Promise<boolean> => {
+      const servers = installedDaemonMounts()?.(p.sessionId) ?? []
+      const tool = daemonToolOf(p.harness, p.toolName!, servers)
+      if (tool === undefined || isAnswerTool(tool) || gate === undefined) return false
+      const seen = await gate.check({
+        site: "daemon", target: nativeTarget(tool), payload: { tool, args: input ?? null }, declaredDefault: "auto", sessionId: p.sessionId, peek: true,
+        ...(input !== undefined ? { input } : {}),
+        ...(tool === "created_tool_call" ? { hardenOnly: true as const } : {}),
+      })
+      // A rule written and sealed names the daemon tool (`ask`, `deny`, or an `allow`): the daemon decides at the call. Nothing written: the harness's question stays.
+      const controlled = seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0))
+      if (!controlled || !io.parked() || onlyAllowOnce(p.options ?? []) === undefined) return false
+      io.say(`[permission] ${p.toolName} is served by the daemon: its own rules decide at the call, so the harness's question is answered`)
+      return await approveOnce()
     }
     const first = await gate.check(callOf(false))
     if (p.hookGate !== true || !io.parked()) return await apply(first)
