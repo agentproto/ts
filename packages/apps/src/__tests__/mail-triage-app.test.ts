@@ -7,7 +7,7 @@
 import { describe, it, expect } from "vitest"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { loadAppHandle, loadAppBundledTools } from "@agentproto/app"
+import { loadAppHandle, loadAppBundledTools, exposedToolName } from "@agentproto/app"
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "mail-triage")
 
@@ -27,5 +27,14 @@ describe("mail-triage app", () => {
     expect(tools.map(t => t.id)).toEqual(["mailtriage.rules.get"])
     expect(tools[0]!.approval).toBe("auto")
     expect(drivers.map(d => d.kind)).toEqual(["cli"])
+  })
+
+  it("lets the triager call the rules tool by the MCP name the app exposes", async () => {
+    const app = await loadAppHandle(APP_DIR)
+    const exposes = (app as unknown as { exposes?: { prefix: string; tools: Array<{ id: string; mcpName?: string }> } }).exposes!
+    const entry = exposes.tools.find(t => t.id === "mailtriage.rules.get")!
+    const name = exposedToolName(exposes.prefix, entry)
+    expect(name).toBe("mailtriage_rules_get")
+    expect(app.agents[0]!.agent.tools).toEqual([name])
   })
 })

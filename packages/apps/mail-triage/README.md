@@ -6,6 +6,13 @@ This folder is an app in folder form: install it with `app_install {dir}`.
 It ships no mailbox address, no sender, no connection name. The mailbox
 comes from the installation's settings.
 
+## Migration
+
+This folder form keeps the app id `@agentproto/mail-triage` and the agent id
+`@agentproto/triager` on purpose: installing it replaces the earlier
+`defineApp` form in place. That earlier form and its `./mail-triage` export
+will be removed in a later change.
+
 ## Principles
 
 - **Rules are data.** Families of mail, a guard, an order and a cap live in
@@ -28,6 +35,8 @@ comes from the installation's settings.
 ## Recommended agreement levels
 
 These are recommendations for the operator, not rules the app enforces.
+Only `mailtriage.rules.get` is bundled so far. The other `mailtriage.*` tools
+below are planned, not shipped yet.
 
 - `mailtriage.rules.get` (read): no agreement needed.
 - `mailtriage.rules.set` (write): proposed `auto`; it is the operator's own

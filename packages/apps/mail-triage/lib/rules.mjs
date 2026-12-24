@@ -54,14 +54,15 @@ export function composeRules(rules, settings = {}) {
   const byId = new Map()
   for (const f of families) {
     if (!isRecord(f) || !isText(f.id)) fail("every family needs an id")
-    if (byId.has(f.id)) fail(`duplicate family id '${f.id}'`)
-    byId.set(f.id, f)
+    const id = f.id.trim()
+    if (byId.has(id)) fail(`duplicate family id '${id}'`)
+    byId.set(id, f)
   }
 
   const order = textList(rules.order, "order")
   for (const id of order) if (!byId.has(id)) fail(`order names an unknown family '${id}'`)
   if (new Set(order).size !== order.length) fail("order lists a family twice")
-  const ranked = [...order, ...families.map((f) => f.id).filter((id) => !order.includes(id))]
+  const ranked = [...order, ...families.map((f) => f.id.trim()).filter((id) => !order.includes(id))]
 
   return {
     guard,

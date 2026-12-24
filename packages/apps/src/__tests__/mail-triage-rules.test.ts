@@ -78,6 +78,14 @@ describe("composeRules", () => {
     expect(() => composeRules(dup, {})).toThrow(/duplicate/)
     expect(() => composeRules(rules(), { caps: { default: 0 } })).toThrow(/cap/)
   })
+
+  it("trims family ids, so order and duplicate checks see the same id", () => {
+    const r = rules()
+    ;(r.families[0] as { id: string }).id = " a "
+    expect(compose(r).families.map(f => f.id)).toEqual(["b", "a", "c"])
+    r.families.push({ id: "a", query: "x", enabled: true } as never)
+    expect(() => composeRules(r, {})).toThrow(/duplicate/)
+  })
 })
 
 describe("starting rules", () => {
