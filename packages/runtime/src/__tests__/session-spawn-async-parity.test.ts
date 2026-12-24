@@ -22,18 +22,27 @@ import type { WorktreeIsolationMode } from "../git/isolation.js"
 
 let root: string
 let previousHome: string | undefined
+/** Every registry a test made: each keeps best-effort transcript writes in flight under `$HOME/.agentproto/sessions`. */
+let registries: SessionsRegistry[] = []
 
 beforeEach(async () => {
   previousHome = process.env.HOME
   root = await mkdtemp(join(tmpdir(), "agp-async-parity-"))
   process.env.HOME = root
+  registries = []
   await mkdir(join(root, "repo"), { recursive: true })
 })
 
 afterEach(async () => {
+  // Let the registries finish what they write under the home before it is removed: a write that lands after the
+  // removal started re-creates a directory the removal just emptied (ENOTEMPTY).
+  for (const registry of registries) {
+    registry.shutdown()
+    await registry.settlePendingWrites()
+  }
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
-  await rm(root, { recursive: true, force: true })
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function fakeAgentSession(id = "acp_test"): AgentSessionLike {
@@ -55,6 +64,7 @@ interface Harness {
 
 function harness(caps: Record<string, unknown> = {}, mode: WorktreeIsolationMode = "on-request"): Harness {
   const registry = createSessionsRegistry({ persist: false })
+  registries.push(registry)
   const starts: Array<Record<string, unknown>> = []
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
     startSession: (async (opts: Record<string, unknown>) => {
