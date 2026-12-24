@@ -246,7 +246,6 @@ import { parsePostureInput } from "../canonical-posture.js"
 import { mcpServerMountsOverrideSchema } from "../spawn/agent-start-schema.js"
 import { ADAPTER_FIELD_DEPRECATION, adapterDeprecation } from "../harness-alias.js"
 import {
-  deleteUserPreset,
   deriveRecentSpawnConfigs,
   getUserPreset,
   listUserPresets,
@@ -4743,20 +4742,7 @@ export async function startHttpServer(
             rejectUnauthorizedSession(req, res, gate)
             return
           }
-          const id = decodeURIComponent(userPresetMatch[1] ?? "")
-          try {
-            const deleted = await deleteUserPreset(id)
-            res.writeHead(deleted ? 200 : 404, { "content-type": "application/json" })
-            res.end(JSON.stringify({ deleted }))
-          } catch (err) {
-            res.writeHead(500, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: "delete_failed",
-                message: err instanceof Error ? err.message : String(err),
-              }),
-            )
-          }
+          await handleUserPresetDelete(res, decodeURIComponent(userPresetMatch[1] ?? ""))
           return
         }
 
@@ -9022,6 +9008,7 @@ import { handleRemoteControl } from "./routes/remote-control.js"
 import { handleReactionsHealth } from "./routes/reactions-health.js"
 import { dispatchAutomationRoutes } from "./routes/dispatch-automation.js"
 import { handlePolicies } from "./routes/policies.js"
+import { handleUserPresetDelete } from "./routes/user-presets.js"
 import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
