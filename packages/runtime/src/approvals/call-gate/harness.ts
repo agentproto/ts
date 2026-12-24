@@ -24,6 +24,13 @@ export interface HarnessPrompt {
   harness: string | undefined
   toolName: string | undefined
   toolCallId: string | undefined
+  /**
+   * `toolName` is the tool's own name, resolved from the harness (never a displayed title). `false`: only the title is
+   * known (another harness, an announcement missing or ambiguous). A name that is named can still make a rule `ask` or
+   * refuse, as before; it never gives a right: no `allow` is applied, no approval is used up, no daemon tool is answered
+   * for. Required: a caller that forgets it does not compile, so a title is never given a right by omission.
+   */
+  nameProved: boolean
   /** The shell command line, when the tool runs one. */
   command: string | undefined
   /** The exact input of the call. Only its digest is kept: it binds an exception to this content, whatever the tool. */
@@ -38,6 +45,15 @@ export interface HarnessPrompt {
   hookRule?: string | undefined
   /** A `gate` action of hooks.json runs a command for this prompt: nothing is granted before its outcome is known, and a failure refuses. */
   hookGate?: boolean
+}
+
+/**
+ * The name a held prompt is judged under: the tool's own name when the harness gave it (`resolvedToolName`, proved), else
+ * only the title (`toolName`, not proved: it can make a rule `ask` or refuse, never give a right).
+ */
+export function promptName(evt: { toolName?: string | undefined; resolvedToolName?: string | undefined }): { toolName: string | undefined; nameProved: boolean } {
+  const proved = evt.resolvedToolName !== undefined && evt.resolvedToolName !== ""
+  return { toolName: proved ? evt.resolvedToolName : evt.toolName, nameProved: proved }
 }
 
 export interface HarnessIo {
@@ -129,6 +145,11 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         forgetRuledPermission(p.toolCallId!)
       }
       if (d.kind === "refuse") return await refuse(d.refusal.message)
+      if ((d.kind === "approved" || d.kind === "pass") && !p.nameProved) {
+        // Named by a title only: a right is not given for it. The request keeps the path it had.
+        if (io.parked()) io.say(`[permission] a rule gives a right for ${p.toolName}, but the tool's own name could not be established (only its title): the request stays held`)
+        return
+      }
       if (d.kind === "approved") {
         if (!io.parked()) return
         if (sameException !== undefined && sameException.id !== d.id) return holdUnknown("the exception that applies is not the one the first reading found")
@@ -157,6 +178,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
     // A tool the daemon serves for this session and controls by a written rule is asked once, by the daemon, when it is called: the harness's own
     // question is answered yes for this call, and the call then goes through the daemon's door like any other. Anything less certain keeps both questions.
     const answerForDaemon = async (): Promise<boolean> => {
+      if (!p.nameProved) return false
       const servers = installedDaemonMounts()?.(p.sessionId) ?? []
       const tool = daemonToolOf(p.harness, p.toolName!, servers)
       if (tool === undefined || isAnswerTool(tool) || gate === undefined) return false

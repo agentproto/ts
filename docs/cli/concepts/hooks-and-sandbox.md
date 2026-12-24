@@ -110,6 +110,10 @@ a path glob:
 }
 ```
 
+`match.tool` is compared with the tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), the one the harness announces for the call, not with the
+title a permission prompt displays (`Write new.txt`, the command itself, `srv: ok`). A rule written for a displayed title no longer matches; write it for
+the tool name. When a harness gives no tool name for a prompt, the displayed title is what is compared.
+
 Shipped actions on `main` today: `log | allow | hold | deny | approve` (`"log"` never
 changes the decision — it only tags a match for `tool_calls_list`). A
 `"gate"` action — run a shell command at the seam and auto-resolve the held

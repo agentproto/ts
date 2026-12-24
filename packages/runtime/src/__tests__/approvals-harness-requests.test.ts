@@ -535,7 +535,7 @@ describe("a yes of the harness answers its own prompt and no other call", () => 
   it("an exception granted on a harness target stays usable once, and a voluntary request is found as before", async () => {
     rules = sealed({ defaults: { rules: { "harness:claude/Write": { decision: "deny", exception: ["owner"] } } } })
     const io = () => { const state = { answers: [] as Array<[string, string | undefined]> }; return { state, io: { parked: () => true, park: () => {}, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]) }, say: () => {} } } }
-    const prompt = (id: string) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: id, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }], command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined })
+    const prompt = (id: string) => ({ sessionId: "sess_a", harness: "claude", nameProved: true, toolName: "Write", toolCallId: id, options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }], command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined })
     const first = io()
     await gateHarnessPrompt(gate, prompt("e1"), first.io)
     const refusalId = /"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!

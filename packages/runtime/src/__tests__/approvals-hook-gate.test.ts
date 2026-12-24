@@ -76,7 +76,7 @@ function start(id: string, parentId?: string) {
     sessionId: id,
     pid: 4242,
     async *send() {
-      yield { kind: "agent-prompt", toolCallId: id, toolName: "Bash", text: 'Allow "Bash"?', options: OPTIONS, rawInput: { command: "git push origin main" } }
+      yield { kind: "agent-prompt", toolCallId: id, toolName: "Bash", resolvedToolName: "Bash", text: 'Allow "Bash"?', options: OPTIONS, rawInput: { command: "git push origin main" } }
       await new Promise<void>(r => { release = r })
       yield { kind: "turn-end", reason: "completed" }
     },

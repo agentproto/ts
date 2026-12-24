@@ -45,7 +45,7 @@ const heldAgent = (tool: string): AgentSessionLike => {
   return {
     sessionId: `acp-${Math.random().toString(36).slice(2)}`,
     async *send() {
-      yield { kind: "agent-prompt", toolCallId: `tc-${tool}`, toolName: tool, text: `Allow "${tool}"?`, options: ONCE, rawInput: { key: "k" } }
+      yield { kind: "agent-prompt", toolCallId: `tc-${tool}`, toolName: tool, resolvedToolName: tool, text: `Allow "${tool}"?`, options: ONCE, rawInput: { key: "k" } }
       await new Promise<void>(r => { release = r })
       yield { kind: "turn-end", reason: "completed" }
     },

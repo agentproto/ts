@@ -287,6 +287,13 @@ export type StreamEvent =
       /** Tool title/kind the agent is asking permission for, when present. */
       toolName?: string
       /**
+       * The tool's own name (`Write`, `Bash`, `mcp__<server>__<tool>`), when the host could resolve it from the
+       * request or from the `tool_call` announcement of the same call. `toolName` above is the title shown to a
+       * person (`Write new.txt`, the command itself, `srv: ok`): a title is not an identity. Absent: the name is
+       * unresolved and only the title is known.
+       */
+      resolvedToolName?: string
+      /**
        * The tool call's raw input (ACP `ToolCallUpdate.rawInput`) — e.g. a
        * Bash tool's command string — carried through unmodified so a host can
        * see WHAT the agent is asking permission to run. Harness-shaped and

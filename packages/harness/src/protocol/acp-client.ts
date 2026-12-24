@@ -288,6 +288,9 @@ export function createAcpProtocolArm(
       const permissionHandler =
         options.onPermissionRequest ??
         defaultPermissionHandlerForMode(options.requestedMode)
+      // A held request carries the tool's own name next to its title: from the request's `_meta` or the `tool_call`
+      // announcement of the same call on this connection, never from the title (`permission-tool-name.ts`).
+      const announced = options.permissionHold ? createToolCallAnnouncements() : undefined
       client = await createAcpClient({
         output,
         input,
@@ -300,6 +303,7 @@ export function createAcpProtocolArm(
         // Permission-hold mode: surface + park requests for the daemon inbox
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
+        ...(announced ? { permissionToolName: (params: unknown) => resolvePermissionToolName(params as AcpPermissionRequestParams, announced) } : {}),
         // Opt-in mid-turn steering via a concurrent prompt (see
         // AcpProtocolOptions); off unless the manifest declares it.
         ...(options.concurrentPromptSteering ? { concurrentPromptSteering: true } : {}),
@@ -313,8 +317,8 @@ export function createAcpProtocolArm(
         // `AcpPermissionRequestParams` — so no cast is needed on either side.
         handlers: {
           requestPermission: async (params: AcpPermissionRequestParams) => permissionHandler(params),
-          ...(permissionHandler.observeUpdate
-            ? { sessionUpdate: async (params: unknown) => permissionHandler.observeUpdate?.(params) }
+          ...(permissionHandler.observeUpdate || announced
+            ? { sessionUpdate: async (params: unknown) => { announced?.observeUpdate(params); permissionHandler.observeUpdate?.(params) } }
             : {}),
         },
       })
