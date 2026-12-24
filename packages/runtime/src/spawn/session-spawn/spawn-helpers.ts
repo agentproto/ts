@@ -1,5 +1,6 @@
 /** Module-level helpers shared by `spawnAgentSessionOnce` and its steps (moved out of `session-spawn.ts`, behaviour unchanged). */
 import { type SessionsRegistry, type SessionDescriptor } from "../../sessions/contract.js"
+import { announceNativeLines } from "../../approvals/native-lines/notes.js"
 import { sessionTranscriptDir } from "../../transcripts/transcript-writer.js"
 import type { OrchestratorScope } from "../../orchestration/orchestrator-gateway.js"
 import { type AgentsMdResolution } from "../../agents-md.js"
@@ -476,4 +477,13 @@ export function spawnAdmissionOutcome(admission: SpawnAdmission): "allow" | "reu
       throw new Error("unreachable spawn admission outcome")
     }
   }
+}
+
+/**
+ * Says a launch's harness warnings on the new session's events (each group once, in order), then what its native lines have to say, which
+ * is also added to `returned`, the warnings the launch hands back to its caller.
+ */
+export function emitLaunchWarnings(registry: SessionsRegistry, sessionId: string, label: string | undefined, groups: ReadonlyArray<readonly string[] | undefined>, returned: string[]): void {
+  for (const group of groups) if (group?.length) registry.emitHarnessWarning(sessionId, group, label)
+  announceNativeLines(registry, sessionId, label, returned)
 }

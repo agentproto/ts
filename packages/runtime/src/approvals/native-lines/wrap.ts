@@ -12,6 +12,7 @@ import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import { installedNativeLines } from "./installed.js"
 import { NATIVE_HARNESS, nativeLinesFor, rulesLookFor } from "./calc.js"
+import { appliedFrom, appliedWithoutLines, recordAppliedLines } from "./applied.js"
 
 type StartOptions = Parameters<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>["startSession"]>[0]
 
@@ -45,11 +46,17 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
         } catch (err) {
           // Not read: the session starts as it did before, and says why.
           log(`[native-lines] ${sessionId}: the rules could not be turned into lines (${err instanceof Error ? err.message : String(err)}); the session starts without them`)
-          return adapter.startSession(opts)
+          const started = await adapter.startSession(opts)
+          recordAppliedLines(sessionId, appliedWithoutLines(opts.permissionHold === true))
+          return started
         }
         if (lines.note !== undefined) log(`[native-lines] ${sessionId}: ${lines.note}; this session asks the daemon about every tool call`)
-        // Nothing to send and nothing the rules keep for the daemon: the session starts as it did before.
-        if (lines.settings === undefined && !lines.retained) return adapter.startSession(opts)
+        // Nothing to send and nothing the rules keep for the daemon: the session starts as it did before, and is recorded as such.
+        if (lines.settings === undefined && !lines.retained) {
+          const started = await adapter.startSession(opts)
+          recordAppliedLines(sessionId, appliedFrom(lines, opts.permissionHold === true ? "operator" : "none"))
+          return started
+        }
         // An operator's `permissionHold` keeps priority: everything is held already, only the lines are added.
         const held = opts.permissionHold === true
         // A rule that cannot be spelled as a line is kept for the daemon: no line, and it is said.
@@ -61,6 +68,8 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
           ...(lines.settings !== undefined ? { nativeSettings: lines.settings } : {}),
           ...(held ? {} : { rulesLook: rulesLookFor(gate, sessionId) }),
         })
+        // Recorded once the harness has started: a start that failed leaves the previous record as it was.
+        recordAppliedLines(sessionId, appliedFrom(lines, held ? "operator" : "rules"))
         return held ? session : Object.assign(session, { heldByRules: true })
       },
     }

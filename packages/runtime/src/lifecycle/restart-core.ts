@@ -56,7 +56,7 @@ import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-con
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/boundary.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
-import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
+import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
@@ -135,6 +135,7 @@ import { getProviderKey } from "../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { checkModelPolicy } from "../model-policy.js"
 import { modelApplyMismatch, modelApplyWarning } from "../model-apply-mismatch.js"
+import { carryRestartedFields } from "./restart-carry.js"
 import { getModelListSource } from "../model-list-store.js"
 import {
   checkModelAdapterEligibility,
@@ -1844,12 +1845,8 @@ async function restartAgentSessionOnce(
     // The registry now serves this caller's context itself.
     unstageSpawningCaller()
     if (modelMismatch) registry.emitHarnessWarning(desc.id, [modelApplyWarning(modelMismatch)], prev.label)
-    registry.inheritDisplayName(desc.id, prev)
-    if (prev.operatorLabel) registry.setOperatorLabel(desc.id, prev.operatorLabel)
-    if (prev.labelAddressing) registry.setLabelAddressing(desc.id, prev.labelAddressing)
-    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest, prev.operatorProved)
-    if (prev.toolDenyGrants) registry.setToolDenyGrants(desc.id, prev.toolDenyGrants)
-    if (prev.exposedToolOptIn) registry.setExposedToolOptIn(desc.id, prev.exposedToolOptIn)
+    announceNativeLines(registry, desc.id, prev.label)
+    carryRestartedFields(registry, prev, desc.id)
     // A restart mints a NEW id, so the list pin must ride across explicitly —
     // same as `keepAlive` above. `pinned` is what exempts a keepAlive row
     // from the boot-resume idle cutoff (`eager-resume.ts` `staleKeepAlive`);
@@ -2710,12 +2707,7 @@ async function restartAgentSessionOnce(
     })
     const carriedPlacement = box.placement ?? prev.placement
     if (carriedPlacement) registry.recordPlacement(desc.id, carriedPlacement)
-    registry.inheritDisplayName(desc.id, prev)
-    if (prev.operatorLabel) registry.setOperatorLabel(desc.id, prev.operatorLabel)
-    if (prev.labelAddressing) registry.setLabelAddressing(desc.id, prev.labelAddressing)
-    if (prev.operator) registry.setOperator(desc.id, prev.operator, prev.operatorDigest, prev.operatorProved)
-    if (prev.toolDenyGrants) registry.setToolDenyGrants(desc.id, prev.toolDenyGrants)
-    if (prev.exposedToolOptIn) registry.setExposedToolOptIn(desc.id, prev.exposedToolOptIn)
+    carryRestartedFields(registry, prev, desc.id)
     // A restart mints a NEW id, so the list pin must ride across explicitly —
     // same as `keepAlive` above. `pinned` is what exempts a keepAlive row
     // from the boot-resume idle cutoff (`eager-resume.ts` `staleKeepAlive`);

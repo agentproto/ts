@@ -187,7 +187,7 @@ import { exportAgentSession } from "../transcripts/transcript-export.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { projectSessionUsage } from "../accounts/usage.js"
 import { rollupSessionSubtree } from "../accounts/usage-subtree.js"
-import { buildSessionCapabilities } from "../sessions/capabilities.js"
+import { sessionCapabilitiesBody } from "../sessions/capabilities-lines.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
 import { readConversation, resolveRestartTarget } from "../conversations/conversation-read.js"
 import { listSessionHistory } from "../sessions/cold-list.js"
@@ -8049,7 +8049,7 @@ code { color: #9ad; }
     // `availableModes` from the live agent session — see `stampLiveModes`.
     const fresh = registry.get(desc.id) ?? desc
     const pendingPermissions = registry.listPendingPermissions({ sessionId: fresh.id }).length
-    const body = buildSessionCapabilities(fresh, pendingPermissions, mcpObservations?.get(fresh.id))
+    const body = await sessionCapabilitiesBody(fresh, pendingPermissions, mcpObservations?.get(fresh.id))
     await sendJsonWithEtag(req, res, body)
     return true
   }
