@@ -492,6 +492,8 @@ export function createRoutineRegistrar(opts: {
       }
 
       const desiredIds = new Set<string>()
+      // Jobs kept because their target no longer resolves: not re-registered, but still live and still owned.
+      const heldIds = new Set<string>()
       let consentChanged = false
 
       for (const entry of parsed) {
@@ -567,6 +569,7 @@ export function createRoutineRegistrar(opts: {
         try {
           call = routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
         } catch (err) {
+          if (existingByRoutineId.has(id)) heldIds.add(id)
           skipped.push({ id, reason: err instanceof Error ? err.message : String(err) })
           continue
         }
@@ -653,7 +656,11 @@ export function createRoutineRegistrar(opts: {
         const owner = declared.get(id)
         if (owner !== undefined) nextOwners.set(id, owner)
       }
-      knownRegistered = new Set([...registered, ...keptJobs.keys()])
+      for (const id of heldIds) {
+        const owner = declared.get(id)
+        if (owner !== undefined) nextOwners.set(id, owner)
+      }
+      knownRegistered = new Set([...registered, ...heldIds, ...keptJobs.keys()])
       knownOwners = nextOwners
       knownCardOwners = cardOwners
       if (consentChanged) saveAgentRoutineConsent(opts.agentConsentPath, consents)
@@ -696,11 +703,14 @@ export function createRoutineRegistrar(opts: {
         // Looked up by the full name, never split: the routine id may contain `/`.
         const { parsed } = await parseAll()
         const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
-        if (!found) throw new Error(`routine '${ref}' not found: no agent card declares it`)
-        if (enabled) {
+        // Withdrawing consent works even when the card is unreadable or gone (its cron is kept or its consent is
+        // kept for a comeback, so the person must be able to end both): only an unknown name is an error.
+        if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new Error(`routine '${ref}' not found: no agent card declares it`)
+        if (enabled && found) {
           consents.consent.set(ref, { fingerprint: agentRoutineFingerprint(found.frontmatter), at: new Date().toISOString() })
         } else {
           consents.consent.delete(ref)
+          if (!found) for (const job of cronScheduler.list()) if (job.label === `${JOB_LABEL_PREFIX}${ref}`) cronScheduler.delete(job.id)
         }
         consents.revoked.delete(ref)
         saveAgentRoutineConsent(opts.agentConsentPath, consents)

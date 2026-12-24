@@ -9,7 +9,7 @@ export const ROUTINE_LIST_DESCRIPTION =
   "person turns it on (`routine_set_enabled`); an agent routine whose schedule or target changed in its card " +
   "is off again and carries `consentRevoked`. See `workflow_list` / `activities_list` " +
   "for run history. COMPACT BY DEFAULT: each entry is a slim projection " +
-  "(id/description/version/schedule/enabled/owner/source/tags); pass `full: true` " +
+  "(id/description/version/schedule/enabled/owner/source/consentRevoked/tags); pass `full: true` " +
   "(or `compact: false`) for the complete frontmatter including " +
   "target/retry/on_failure/metadata."
 
@@ -41,8 +41,10 @@ export const ROUTINE_SET_ENABLED_DESCRIPTION =
   "schedule and target: if the card changes either, the routine goes back off (see " +
   "`consentRevoked` in `routine_list`) and must be switched on again; a changed description " +
   "does not matter, and a card that disappears and comes back unchanged is on again. The cron " +
-  "job carries the owning agent as its creator. Changing a schedule recreates the cron job " +
-  "(its run history resets and a pause is lost). Unknown fields are refused."
+  "job carries the owning agent as its creator. Switching off also works for a routine whose card " +
+  "is unreadable or gone (its cron job is removed, its consent cleared). Unknown fields are refused. " +
+  "For an app routine, changing a schedule recreates the cron job (history reset, pause lost); " +
+  "for an agent routine, a changed schedule or target revokes consent and removes the cron job."
 
 export const routineSetEnabledSchema = z
   .object({

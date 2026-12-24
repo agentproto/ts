@@ -193,6 +193,59 @@ describe("agent routine consent and cron", () => {
     expect(r.removed).toHaveLength(1)
   })
 
+  it("keeps the job and its owner when its target stops resolving, so an unreadable card later does not lose it", async () => {
+    const workspace = tmp()
+    const appDir = tmp()
+    const state = tmp()
+    const cardPath = write(join(appDir, "coach/AGENT.md"), { schema: "agent/v1", id: "coach", description: "coach", model: "m", routines: [{ inline: routine("daily", { target: { workflow: { ref: "wf" } } }) }] })
+    let workflows: { id: string; path: string }[] = [{ id: "wf", path: join(appDir, "wf.md") }]
+    const cron = fakeCron()
+    const statePath = join(state, "routine-jobs.json")
+    const make = () =>
+      createRoutineRegistrar({
+        workspace,
+        cronScheduler: cron,
+        dispatchTool: async () => ({}),
+        agentRoutines: createAgentRoutineReader({ workspace, apps: () => [{ appId: "notes", appDir, workflows, agents: [{ id: "coach", path: cardPath }] }] }),
+        statePath,
+        agentConsentPath: join(state, "routine-consent.json"),
+      })
+    const name = "agent:app/notes/coach/daily"
+    const first = make()
+    await first.reconcile()
+    await first.setAppRoutineEnabled(name, true)
+    workflows = []
+    await first.reconcile()
+    expect(JSON.parse(readFileSync(statePath, "utf8")).owners).toEqual({ [name]: "agent:app/notes/coach" })
+    writeFileSync(cardPath, "---\nid: [unclosed\n---\n")
+    const r = await make().reconcile()
+    expect(r.removed).toEqual([])
+    expect(cron.list()).toHaveLength(1)
+  })
+
+  it("switches a routine off when its card is unreadable or gone, and refuses a name nobody knows", async () => {
+    const f = setup()
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    writeFileSync(f.cardPath, "---\nid: [unclosed\n---\n")
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toHaveLength(1)
+    await f.registrar.setAppRoutineEnabled(NAME, false)
+    expect(f.cron.list()).toEqual([])
+    writeCard(f.workspace, "coach", [{ inline: routine("daily") }])
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    rmSync(join(f.workspace, ".agents/coach"), { recursive: true })
+    await f.registrar.reconcile()
+    await f.registrar.setAppRoutineEnabled(NAME, false)
+    writeCard(f.workspace, "coach", [{ inline: routine("daily") }])
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+    await expect(f.registrar.setAppRoutineEnabled("agent:coach/never-declared", false)).rejects.toThrow(/not found/)
+  })
+
   it("loads a state file written before card owners existed", async () => {
     const f = setup()
     await f.registrar.setAppRoutineEnabled(NAME, true)
