@@ -61,6 +61,7 @@ import {
   type DaemonEndpoint,
   describeDaemonError,
   DAEMON_ENTRY_PATH,
+  daemonEntryPathFor,
 } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
 import { waitForPolicy } from "./_policy-wait.js"
@@ -4008,7 +4009,7 @@ async function explain401(
     lines.push(
       `  daemon /health is reachable. AGENTPROTO_DAEMON_TOKEN is set in your env —`,
       `  it may be from a previous daemon boot. Clear it: \`unset AGENTPROTO_DAEMON_TOKEN\`,`,
-      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token <the daemon entry>)\`.`,
+      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token ${daemonEntryPathFor(endpoint.url)})\`.`,
     )
   } else if (endpoint.sourcePath) {
     lines.push(

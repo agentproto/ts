@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
+import { join } from "node:path"
 import { createServer, type Server } from "node:http"
 import { type AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -2334,7 +2334,7 @@ describe.skipIf(!canBindLoopback)("DaemonClient list readers over the daemon's M
 })
 
 // The table every copy of the rule must answer the same way (scripts/lib/local-address-cases.json).
-const LOCAL_TABLE = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../scripts/lib/local-address-cases.json", import.meta.url)), "utf8")) as {
+const LOCAL_TABLE = JSON.parse(readFileSync(join(process.cwd(), "..", "..", "scripts", "lib", "local-address-cases.json"), "utf8")) as {
   machine: { addresses: string[]; hostname: string }
   hosts: string[]
   binds: Record<string, string>

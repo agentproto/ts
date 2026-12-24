@@ -9,7 +9,7 @@ import {
 import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { fileURLToPath } from "node:url"
-import { discoverDaemon, isLocalAddress } from "../commands/_daemon-helpers.js"
+import { daemonEntryPathFor, discoverDaemon, isLocalAddress } from "../commands/_daemon-helpers.js"
 
 // discoverDaemon resolves everything under os.homedir(), which libuv
 // derives from $HOME on POSIX — so a temp HOME + cleared env fully
@@ -244,4 +244,16 @@ describe("isLocalAddress: the table shared by the four clients (CLI)", () => {
       expect(got).toBe(row)
     })
   }
+})
+
+describe("daemonEntryPathFor: the entry the 401 help tells to read, a path a shell can paste", () => {
+  it("under $AGENTPROTO_HOME when it is set, else ~/.agentproto, with the endpoint's port", () => {
+    expect(daemonEntryPathFor("http://127.0.0.1:18790", { AGENTPROTO_HOME: "/srv/ap" }, "/home/u")).toBe("/srv/ap/daemons/18790.json")
+    expect(daemonEntryPathFor("http://127.0.0.1:18790", {}, "/home/u")).toBe("/home/u/.agentproto/daemons/18790.json")
+    expect(daemonEntryPathFor("http://localhost:4242/", { AGENTPROTO_HOME: "" }, "/home/u")).toBe("/home/u/.agentproto/daemons/4242.json")
+  })
+  it("quoted when the path holds a space or a quote", () => {
+    expect(daemonEntryPathFor("http://127.0.0.1:18790", { AGENTPROTO_HOME: "/Users/a b/ap" }, "/h")).toBe("'/Users/a b/ap/daemons/18790.json'")
+    expect(daemonEntryPathFor("http://127.0.0.1:18790", {}, "/home/o'neil")).toBe("'/home/o'\\''neil/.agentproto/daemons/18790.json'")
+  })
 })

@@ -25,6 +25,23 @@ const DEFAULT_DAEMON_PORT = 18790
 /** Where a daemon's own entry lives, as the help messages say it. */
 export const DAEMON_ENTRY_PATH = "$AGENTPROTO_HOME/daemons/<port>.json, else ~/.agentproto/daemons/<port>.json"
 
+/**
+ * The daemon's own entry for an endpoint, as a path a shell can take: `$AGENTPROTO_HOME` when set, else `~/.agentproto`, then `daemons/<port>.json`,
+ * quoted when it holds a character a shell would split or expand. Never reads the file, never holds a token.
+ */
+export function daemonEntryPathFor(url: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  let port = ""
+  try {
+    const u = new URL(url)
+    port = u.port || (u.protocol === "https:" ? "443" : "80")
+  } catch {
+    port = String(DEFAULT_DAEMON_PORT)
+  }
+  const dir = env["AGENTPROTO_HOME"] ? env["AGENTPROTO_HOME"] : resolve(home, ".agentproto")
+  const path = resolve(dir, "daemons", `${port}.json`)
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`
+}
+
 export interface DaemonEndpoint {
   url: string
   token?: string
