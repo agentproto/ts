@@ -377,3 +377,69 @@ describe("defineCliDriver — a variable only the host sets for a call never com
     expect(await run({ set, hostEnv: all(VALUES.host) })).toMatchObject(all("host"))
   })
 })
+
+describe("defineCliDriver — metadata.cli.input", () => {
+  // Echoes what the child got: its argv after the script, and its whole stdin.
+  const ECHO_STDIN =
+    "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>process.stdout.write(JSON.stringify({argv:process.argv.slice(1),stdin:d})))"
+
+  function reportTool() {
+    return defineTool({
+      id: "report-tool",
+      description: "takes a report",
+      inputSchema: z.object({ run_id: z.string(), report: z.object({ body: z.string() }) }),
+      outputSchema: z.unknown(),
+    })
+  }
+
+  function reportDriver(cli: Record<string, unknown>) {
+    return defineCliDriver({
+      id: "report-cli",
+      name: "report",
+      description: "x",
+      kind: "cli",
+      bin: process.execPath,
+      output: { defaultFormat: "json", exitCodes: { 0: "ok" } },
+      implements: [{ tool: "./tools/report-tool/TOOL.md", version: "^1", metadata: { cli } }],
+    })
+  }
+
+  it("input: stdin writes the whole input as JSON on stdin, past the size one argument can carry", async () => {
+    // 256 KiB: twice the Linux cap on one argument (MAX_ARG_STRLEN, 128 KiB).
+    const input = { run_id: "r1", report: { body: "x".repeat(256 * 1024) } }
+    const out = (await runTool({
+      tool: reportTool(),
+      candidates: [reportDriver({ argv: ["-e", ECHO_STDIN, "${input.run_id}"], input: "stdin" })],
+      input,
+    })) as { argv: string[]; stdin: string }
+    expect(out.argv).toEqual(["r1"])
+    expect(JSON.parse(out.stdin)).toEqual(input)
+  })
+
+  it("input: stdin does not fail when the child exits without reading its stdin", async () => {
+    const out = await runTool({
+      tool: reportTool(),
+      candidates: [reportDriver({ argv: ["-e", "process.stdout.write('{\"ok\":true}')"], input: "stdin" })],
+      input: { run_id: "r1", report: { body: "x".repeat(1024 * 1024) } },
+    })
+    expect(out).toEqual({ ok: true })
+  })
+
+  it("argv mode (the default, or input: argv) passes the input only as arguments and gives the child an empty stdin", async () => {
+    const input = { run_id: "r1", report: { body: "small" } }
+    for (const cli of [
+      { argv: ["-e", ECHO_STDIN, "${input.run_id}", "${input.report | json()}"] },
+      { argv: ["-e", ECHO_STDIN, "${input.run_id}", "${input.report | json()}"], input: "argv" },
+    ]) {
+      const out = (await runTool({ tool: reportTool(), candidates: [reportDriver(cli)], input })) as {
+        argv: string[]
+        stdin: string
+      }
+      expect(out).toEqual({ argv: ["r1", JSON.stringify(input.report)], stdin: "" })
+    }
+  })
+
+  it("refuses an unknown input mode when the driver is defined", () => {
+    expect(() => reportDriver({ argv: ["-e", "0"], input: "file" })).toThrow(/metadata\.cli\.input/)
+  })
+})
