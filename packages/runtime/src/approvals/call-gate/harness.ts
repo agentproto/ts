@@ -10,8 +10,9 @@
 import { harnessTarget } from "../../permissions/target-id.js"
 import { payloadSha256 } from "../canonical.js"
 import { buildRefusal } from "./refusal.js"
-import { forgetRuledPermission, markRuledPermission } from "./ruled-permissions.js"
+import { forgetRuledPermission, markRuledPermission, ruledPermissionOf } from "./ruled-permissions.js"
 import type { CallGate } from "./gate.js"
+import type { GateDecision } from "./types.js"
 import { awaitHookGate } from "./hook-gate.js"
 
 export interface HarnessPrompt {
@@ -90,23 +91,38 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
     }
     // A tool the daemon serves is looked at like any other here: its rules name `harness:<harness>/mcp__agentproto__<tool>`, a target of its
     // own, and the daemon's site then decides for `daemon:`/native target. An exception granted for one consumes nothing for the other.
-    const g = await gate.check(callOf(false))
+    // One reading of the rules is applied the same way each time it is taken (a hooks.json `gate` makes it two): what a reading says about who may
+    // answer is marked, and every exit that says "stays held" leaves a mark, so the command of a `gate` can never approve what a rule holds.
     // Only a prompt still registered can be answered or reserved: one already answered is left alone, and nothing is consumed for it.
-    if (g.kind === "ask" && io.parked() && g.open.facts.responders !== undefined) {
-      markRuledPermission(p.toolCallId, { state: "ruled", responders: g.open.facts.responders, target, ...(g.open.facts.policyRuleId !== undefined ? { rule: g.open.facts.policyRuleId } : {}) })
-    } else {
-      forgetRuledPermission(p.toolCallId)
+    // While the command of a `gate` runs, a reading that grants leaves the mark at `checking`: a delegate told "retry" cannot approve the request
+    // before the command and the second reading have ended. The mark goes only when the answer is about to be given (`final`).
+    const mark = (d: GateDecision, final: boolean): void => {
+      if (d.kind === "ask" && io.parked() && d.open.facts.responders !== undefined) {
+        markRuledPermission(p.toolCallId!, { state: "ruled", responders: d.open.facts.responders, target, ...(d.open.facts.policyRuleId !== undefined ? { rule: d.open.facts.policyRuleId } : {}) })
+      } else if (!final && p.hookGate === true && (d.kind === "approved" || d.kind === "pass")) {
+        markRuledPermission(p.toolCallId!, { state: "checking" })
+      } else {
+        forgetRuledPermission(p.toolCallId!)
+      }
     }
+    const holdUnknown = (why: string): void => {
+      markRuledPermission(p.toolCallId!, { state: "unknown" })
+      io.say(`[permission] ${why}; the request stays held`)
+    }
+    let g = await gate.check(callOf(false))
+    mark(g, false)
     if (g.kind === "refuse") return await refuse(g.refusal.message)
     // A rule that grants does not outrun the command of a hooks.json `gate`: a command that fails refuses, whatever the rule says.
     if ((g.kind === "approved" || g.kind === "pass") && p.hookGate === true && io.parked()) {
       if (!(await awaitHookGate(p.toolCallId))) return await refuse("a hooks.json gate refused this call: its command failed")
       // The wait can be long: the prompt may have been answered, and the rules may have changed, in the meantime. Nothing is granted on a stale answer.
-      const again = io.parked() ? await gate.check(callOf(false)) : undefined
-      if (again === undefined || again.kind !== g.kind || (again.kind === "approved" && g.kind === "approved" && again.id !== g.id)) {
-        if (again !== undefined) io.say("[permission] the rules changed while a hooks.json gate ran: the request stays held")
-        return
-      }
+      if (!io.parked()) return
+      const first = g
+      g = await gate.check(callOf(false))
+      mark(g, true)
+      if (g.kind === "refuse") return await refuse(g.refusal.message)
+      if (g.kind === "ask" && ruledPermissionOf(p.toolCallId)?.state !== "ruled") return holdUnknown("the rules now ask for an answer nobody is named for")
+      if (g.kind === "approved" && !(first.kind === "approved" && first.id === g.id)) return holdUnknown("the exception that applies changed while a hooks.json gate ran")
     }
     if (g.kind === "approved") {
       if (!io.parked()) return
@@ -114,8 +130,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       try {
         gate.consume(g.id, p.sessionId, payload)
       } catch (err) {
-        io.say(`[permission] the approval could not be used (${err instanceof Error ? err.message : String(err)}); the request stays held`)
-        return
+        return holdUnknown(`the approval could not be used (${err instanceof Error ? err.message : String(err)})`)
       }
       if (io.parked()) await io.answer("approve")
       return

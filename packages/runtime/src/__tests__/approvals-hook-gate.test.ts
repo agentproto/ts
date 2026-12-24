@@ -2,13 +2,15 @@
  * hooks.json lives in the workspace, so an agent can write a `gate` whose command is `true`. A `gate` may refuse, never
  * lift a rule: a passing gate approves only a prompt no written rule has a say over. Real registry, real shell command.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
+import { delegateMayApprove, ruledPermissionOf } from "../approvals/call-gate/ruled-permissions.js"
+import { expectHookGate, awaitHookGate, settleHookGate } from "../approvals/call-gate/hook-gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import type { RulesInput } from "../approvals/rules/types.js"
@@ -20,17 +22,40 @@ const OPTIONS = [
 let tmp: string
 let workspace: string
 let rules: RulesInput | "unreadable" | undefined
+let loads = 0
+let approvalFound: { record: { id: string } ; class: "exception" | "ordinary" } | undefined
 
 const none: RulesInput = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
 const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block), unsealed: { state: "absent" } })
 
-function writeGate(exitCode: number, delayMs = 0): void {
+/** A command that ends when the test says so: it exits with `exitCode` once the file `release` exists. */
+function writeControlledGate(exitCode: number): { release: string; done: string } {
+  const release = join(tmp, "release")
+  const done = join(tmp, "done")
+  writeGate(exitCode, 0, `const f=require("fs");const t=setInterval(()=>{if(f.existsSync(${JSON.stringify(release)})){clearInterval(t);f.writeFileSync(${JSON.stringify(done)},"");process.exit(${exitCode})}},10)`)
+  return { release, done }
+}
+
+/** What `permissions_respond` asks of a delegate that is not the requester, for the mark this prompt carries now. */
+const delegateVerdict = async (id: string) => {
+  const info = ruledPermissionOf(id)
+  if (info === undefined) return { ok: true as const }
+  return delegateMayApprove(info, { operator: "operator:other", requesterOperator: "operator:writer", parentOperator: undefined, resolveDelegation: undefined, nowMs: Date.now() })
+}
+
+function writeGate(exitCode: number, delayMs = 0, script?: string): void {
   mkdirSync(join(workspace, ".agentproto"), { recursive: true })
-  writeFileSync(join(workspace, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: [{ id: "push-gate", plane: "semantic", match: { tool: "Bash", command: "^git push" }, action: "gate", gate: { command: "node", args: ["-e", delayMs > 0 ? `setTimeout(() => process.exit(${exitCode}), ${delayMs})` : `process.exit(${exitCode})`] } }] }))
+  writeFileSync(join(workspace, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: [{ id: "push-gate", plane: "semantic", match: { tool: "Bash", command: "^git push" }, action: "gate", gate: { command: "node", args: ["-e", script ?? (delayMs > 0 ? `setTimeout(() => process.exit(${exitCode}), ${delayMs})` : `process.exit(${exitCode})`)] } }] }))
   writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
 }
 
-async function run(id: string) {
+const until = async (what: string, ok: () => boolean): Promise<void> => {
+  for (let i = 0; i < 1500 && !ok(); i++) await new Promise(r => setTimeout(r, 20))
+  if (!ok()) throw new Error(`timed out waiting for ${what}`)
+}
+
+/** Starts the prompt and returns at once: `ended()` waits for what the session shows, never for a fixed delay. */
+function start(id: string) {
   const responded: Array<{ requestId: string; resolution: unknown }> = []
   let release: (() => void) | null = null
   const session: AgentSessionLike = {
@@ -48,11 +73,18 @@ async function run(id: string) {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "sessions") })
   const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held" })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
-  // Wait on what the session shows, not on a fixed sleep: an answer reached the driver, or the gate said it settled (a held prompt says so).
-  const settled = (): boolean => responded.length > 0 || registry.readOutputTail(desc.id, 80).some(l => /stays held|\[gate\] failed/.test(l))
-  for (let i = 0; i < 1500 && !settled(); i++) await new Promise(r => setTimeout(r, 20))
-  await new Promise(r => setTimeout(r, 50))
-  return { registry, responded }
+  const tail = (): string[] => registry.readOutputTail(desc.id, 80)
+  return {
+    registry, responded, tail,
+    /** An answer reached the driver, or the prompt said it stays held (a held prompt says so). */
+    ended: () => until("an answer or a held prompt", () => responded.length > 0 || tail().some(l => /stays held/.test(l))),
+  }
+}
+
+async function run(id: string) {
+  const s = start(id)
+  await s.ended()
+  return { registry: s.registry, responded: s.responded }
 }
 
 beforeEach(() => {
@@ -60,11 +92,13 @@ beforeEach(() => {
   workspace = join(tmp, "ws")
   mkdirSync(workspace, { recursive: true })
   rules = undefined
+  loads = 0
+  approvalFound = undefined
   installCallGate(createCallGate({
-    loadRules: async (): Promise<LoadedRules | "unreadable"> => (rules === "unreadable" ? "unreadable" : { input: rules ?? none, sealMissing: false }),
+    loadRules: async (): Promise<LoadedRules | "unreadable"> => (loads++, rules === "unreadable" ? "unreadable" : { input: rules ?? none, sealMissing: false }),
     chainOf: () => ({ agent: { operator: "operator:writer" }, launchers: [] }),
     attestedOperatorOf: () => "operator:writer",
-    findApprovalForCall: () => undefined,
+    findApprovalForCall: () => approvalFound,
   }))
 })
 afterEach(() => {
@@ -117,15 +151,16 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     registry.shutdown()
   })
 
-  it("a rule `deny` answers at once, without waiting for a slow command", async () => {
+  it("a rule `deny` answers at once: the refusal comes before the command ends, and the command is let finish before the folder goes", async () => {
     rules = sealed({ defaults: { "*": "deny" } })
-    writeGate(0, 4000)
-    const started = Date.now()
-    const { registry, responded } = await run("tc-slow")
-    expect(responded).toHaveLength(1)
-    expect(responded[0]).toMatchObject({ resolution: { optionId: "opt-reject" } })
-    expect(Date.now() - started).toBeLessThan(3500)
-    registry.shutdown()
+    const { release, done } = writeControlledGate(0)
+    const s = start("tc-slow")
+    await until("the refusal", () => s.responded.length > 0)
+    expect(s.responded[0]).toMatchObject({ resolution: { optionId: "opt-reject" } })
+    expect(existsSync(release)).toBe(false)
+    writeFileSync(release, "")
+    await until("the command to end", () => existsSync(done))
+    s.registry.shutdown()
   })
 
   it("no written rule: a passing gate approves, as before", async () => {
@@ -142,5 +177,71 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     const { registry, responded } = await run("tc-fail")
     expect(responded).toEqual([{ requestId: "tc-fail", resolution: { optionId: "opt-reject" } }])
     registry.shutdown()
+  })
+})
+
+describe("the rules are read again after the command, and the answer of that second reading is the one applied", () => {
+  it("while the command runs a delegate is told to retry; allow, then ask for the owner, command passes: no answer, a delegate that is not named is refused", async () => {
+    rules = sealed({ defaults: { "*": "allow" } })
+    const { release, done } = writeControlledGate(0)
+    const s = start("tc-allow-then-ask")
+    await until("the first reading of the rules", () => loads > 0)
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-allow-then-ask")?.state === "checking")
+    expect(await delegateVerdict("tc-allow-then-ask")).toMatchObject({ ok: false, code: "retry" })
+    rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
+    writeFileSync(release, "")
+    await s.ended()
+    await until("the command to end", () => existsSync(done))
+    expect(s.responded).toEqual([])
+    expect(s.registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-allow-then-ask"])
+    expect(ruledPermissionOf("tc-allow-then-ask")?.state).toBe("ruled")
+    expect(await delegateVerdict("tc-allow-then-ask")).toMatchObject({ ok: false, code: "not_a_responder" })
+    s.registry.shutdown()
+  })
+
+  it("allow, then deny during the command: refused, and nothing is left for anyone to approve", async () => {
+    rules = sealed({ defaults: { "*": "allow" } })
+    const { release, done } = writeControlledGate(0)
+    const s = start("tc-allow-then-deny")
+    await until("the first reading of the rules", () => loads > 0)
+    rules = sealed({ defaults: { "*": "deny" } })
+    writeFileSync(release, "")
+    await until("a refusal", () => s.responded.length > 0)
+    await until("the command to end", () => existsSync(done))
+    expect(s.responded[0]).toMatchObject({ requestId: "tc-allow-then-deny", resolution: { optionId: "opt-reject" } })
+    expect(s.responded).toHaveLength(1)
+    expect(s.registry.listPendingPermissions()).toEqual([])
+    s.registry.shutdown()
+  })
+
+  it("an exception that cannot be used, command passes: the prompt stays held, nothing is approved", async () => {
+    rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
+    approvalFound = { record: { id: "exc-1" }, class: "ordinary" }
+    writeGate(0)
+    const { registry, responded } = await run("tc-consume-fails")
+    expect(responded).toEqual([])
+    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-consume-fails"])
+    registry.shutdown()
+  })
+})
+
+describe("how long a command is waited for", () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it("the wait follows the `timeoutMs` of the gate, with a margin: a command longer than two minutes is still waited for", async () => {
+    vi.useFakeTimers()
+    expectHookGate("tc-long", 300_000)
+    let outcome: boolean | undefined
+    const waited = awaitHookGate("tc-long").then(v => { outcome = v })
+    await vi.advanceTimersByTimeAsync(200_000)
+    expect(outcome).toBeUndefined()
+    await settleHookGate(Promise.resolve(), "tc-long", true, { parked: () => false, answer: async () => undefined, say: () => {} })
+    await waited
+    expect(outcome).toBe(true)
+    // With no limit of its own, the default (60 s) plus the margin applies, and silence is a failure.
+    expectHookGate("tc-silent")
+    const silent = awaitHookGate("tc-silent")
+    await vi.advanceTimersByTimeAsync(100_000)
+    expect(await silent).toBe(false)
   })
 })

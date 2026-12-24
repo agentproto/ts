@@ -16,16 +16,18 @@ export interface HookGateIo {
   say: (line: string) => void
 }
 
-/** A command that never reports is a command that failed. */
-const WAIT_MS = 120_000
-const waiting = new Map<string, { promise: Promise<boolean>; settle: (passed: boolean) => void }>()
+/** The command's own limit when its `gate` sets none (`orchestration/supervisor.ts` runs it with `gate.timeoutMs ?? 60_000`), and the margin after it. */
+export const DEFAULT_GATE_TIMEOUT_MS = 60_000
+const MARGIN_MS = 30_000
+/** A command that never reports within its own limit and the margin is a command that failed. */
+const waiting = new Map<string, { promise: Promise<boolean>; settle: (passed: boolean) => void; waitMs: number }>()
 
-/** Announce a command that will settle this prompt. Returns `true`, so it can sit in the prompt's description. */
-export function expectHookGate(toolCallId: string | undefined): boolean {
+/** Announce a command that will settle this prompt, with the limit its `gate` gives it. Returns `true`, so it can sit in the prompt's description. */
+export function expectHookGate(toolCallId: string | undefined, timeoutMs?: number): boolean {
   if (toolCallId === undefined) return false
   let settle: (passed: boolean) => void = () => {}
   const promise = new Promise<boolean>(resolve => { settle = resolve })
-  waiting.set(toolCallId, { promise, settle })
+  waiting.set(toolCallId, { promise, settle, waitMs: (timeoutMs ?? DEFAULT_GATE_TIMEOUT_MS) + MARGIN_MS })
   return true
 }
 
@@ -34,7 +36,7 @@ export async function awaitHookGate(toolCallId: string): Promise<boolean> {
   const entry = waiting.get(toolCallId)
   if (entry === undefined) return false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), WAIT_MS); timer.unref?.() })
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), entry.waitMs); timer.unref?.() })
   try {
     return await Promise.race([entry.promise, late])
   } finally {
