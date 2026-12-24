@@ -65,7 +65,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   const wakeAsked = wake !== undefined && wake !== false
   if (wakeAsked) {
     // Only the session of the call may be named: `true`, or its own id, proved or only declared.
-    const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && wake.sessionId === grant.sessionId)
+    const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && typeof wake.sessionId === "string" && wake.sessionId === grant.sessionId)
     if (!own) return refuse(403, "app_call_mismatch", "wake may name only the session of this call")
   }
   const reach = parseReach(body.reach)
@@ -190,7 +190,7 @@ export async function consumeWithCallToken(raw: string | undefined, id: string, 
   const theirs = "sessionId" in mine ? "sessionId" in owner && owner.sessionId === mine.sessionId : !("sessionId" in owner)
   if (!theirs) return refuse(403, "not_requester", "this request was opened by another session")
   try {
-    return { status: 200, body: { ...engine.consume(id, mine, payload) } }
+    return { status: 200, body: { ...engine.consume(id, mine, payload, checked.grant.reservedApprovalId !== undefined ? { reservedApprovalId: checked.grant.reservedApprovalId } : undefined) } }
   } catch (err) {
     return failed(err, "consume_failed")
   }

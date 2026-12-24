@@ -22,6 +22,10 @@ export function createResumptionOps(deps: {
   recordResumption(id: string, next: ApprovalResumption): boolean
   /** What became of an approved answer for a harness: it reached the harness, or it did not and why. Written once, on an approved record not yet used. */
   recordApplied(id: string, applied: "transmitted" | "not_applied", reason?: string): boolean
+  /** Hold an approved, unused, unexpired, unreserved record for one session's call, if `accepts` agrees. Checked and written in one synchronous step; written to disk before it returns. */
+  reserveGranted(id: string, sessionId: string, accepts: (record: ApprovalRecord) => boolean): boolean
+  /** Give the hold back (the call never started). Only the session that took it, only while the record is unused. */
+  releaseReserved(id: string, sessionId: string): boolean
   /** The late wake targets of a pending record (see `ApprovalLateWakeTarget`): add, re-point, remove. */
   addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
   moveLateWake(id: string, jobId: string, sessionId: string): boolean
@@ -29,6 +33,22 @@ export function createResumptionOps(deps: {
 } {
   const { approvals, liveGet, persist } = deps
   return {
+    reserveGranted(id, sessionId, accepts) {
+      const existing = liveGet(id)
+      if (!existing || existing.status !== "approved" || existing.consumedAt !== undefined || existing.reservedFor !== undefined || !accepts(existing)) return false
+      const record: ApprovalRecord = { ...existing, reservedFor: { sessionId, at: new Date().toISOString() } }
+      approvals.set(id, record)
+      try { persist(record) } catch { approvals.set(id, existing); return false }
+      return true
+    },
+    releaseReserved(id, sessionId) {
+      const existing = approvals.get(id)
+      if (!existing || existing.reservedFor?.sessionId !== sessionId || existing.consumedAt !== undefined) return false
+      const { reservedFor: _held, ...record } = existing
+      approvals.set(id, record)
+      try { persist(record) } catch { approvals.set(id, existing); return false }
+      return true
+    },
     armWake(id, sessionId) {
       const existing = liveGet(id)
       if (!existing || existing.status !== "pending" || existing.wake !== undefined) return false

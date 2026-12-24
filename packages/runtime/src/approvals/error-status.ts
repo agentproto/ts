@@ -18,6 +18,7 @@ export function errorStatus(code: ApprovalError["code"]): number {
     case "owner_unknown":
     case "not_owner":
     case "full_view_required":
+    case "approval_reserved":
     case "target_mismatch":
     case "subject_not_covered":
       return 403

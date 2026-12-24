@@ -348,6 +348,8 @@ export interface ApprovalsEngine {
    *  Returns whether anything changed. Written to disk before it returns. */
   recordResumption(id: string, next: ApprovalResumption): boolean
   recordApplied(id: string, applied: "transmitted" | "not_applied", reason?: string): boolean // once, on an approved harness answer; `not_applied` is never consumed
+  reserveGranted(id: string, sessionId: string, accepts: (record: ApprovalRecord) => boolean): boolean // an approved unused record held for one session's call (disk first)
+  releaseReserved(id: string, sessionId: string): boolean // the call never started: the hold is given back
   /** Where this engine keeps its records (and the delivery files next to them). */
   readonly homeDir: string
   /** Whether a decision on `channel` by `actorId` is the declared owner's (the same proof a personal request uses). */
@@ -851,7 +853,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     })
   }
 
-  const { armWake, disarmWake, recordResumption, recordApplied, addLateWake, moveLateWake, removeLateWake } = createResumptionOps({ approvals, liveGet, persist: record => writeApprovalRecord(homeDir, record) })
+  const { armWake, disarmWake, recordResumption, recordApplied, reserveGranted, releaseReserved, addLateWake, moveLateWake, removeLateWake } = createResumptionOps({ approvals, liveGet, persist: record => writeApprovalRecord(homeDir, record) })
 
   /** The synchronous half of a decide: validate + mutate + persist, with
    *  NO await in this function — see the module doc. Returns the mutated
@@ -1437,7 +1439,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     addLateWake,
     armWake,
     disarmWake,
-    recordResumption, recordApplied,
+    recordResumption, recordApplied, reserveGranted, releaseReserved,
     homeDir,
     isOwnerDecision,
     moveLateWake,

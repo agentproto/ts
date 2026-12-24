@@ -216,6 +216,17 @@ describe("the session", () => {
     })
   })
 
+  it("a token with no session, or an object without a text sessionId, never matches wake", async () => {
+    await withServer(async (base, engine) => {
+      const { token } = mintCallToken({ appId: APP, toolId: "send", sessionProved: false })
+      expect(await open(base, token, body({ wake: {} }))).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
+      expect(await open(base, token, body({ wake: { sessionId: 7 } }))).toMatchObject({ status: 403 })
+      const proved = mint({ sessionProved: true }).token
+      expect(await open(base, proved, body({ wake: {} }))).toMatchObject({ status: 403 })
+      expect(engine.list().length).toBe(0)
+    })
+  })
+
   it("wake may name only the session of the call", async () => {
     await withServer(async (base, engine) => {
       const { token } = mint({ sessionProved: true })
@@ -525,6 +536,22 @@ describe("a token that ends while the rules are read", () => {
       const r = await openWithCallToken(m.token, body(), engine, slow)
       expect(r).toMatchObject({ status: 403, body: { error: "app_call_unknown" } })
       expect(engine.list().length).toBe(0)
+    })
+  })
+})
+
+describe("the plain consume route and a held approval", () => {
+  it("POST /approvals/:id/consume without the token is refused; the right token passes once", async () => {
+    await withServer(async (base, engine) => {
+      const opened = await open(base, mint().token, body({ payload: { n: 1 } }))
+      const id = opened.json.id as string
+      await decide(engine, id)
+      expect(engine.reserveGranted(id, "sess_a", () => true)).toBe(true)
+      expect(await consume(base, id, { n: 1 })).toMatchObject({ status: 403 })
+      expect(await consume(base, id, { n: 1 }, mint().token)).toMatchObject({ status: 403, json: { error: "approval_reserved" } })
+      expect(engine.get(id)?.status).toBe("approved")
+      expect(await consume(base, id, { n: 1 }, mint({ reservedApprovalId: id }).token)).toMatchObject({ status: 200 })
+      expect(await consume(base, id, { n: 1 }, mint({ reservedApprovalId: id }).token)).toMatchObject({ status: 409 })
     })
   })
 })

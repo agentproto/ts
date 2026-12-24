@@ -18,6 +18,7 @@ import { payloadSha256 } from "../approvals/canonical.js"
 import { appTarget } from "../permissions/target-id.js"
 import { maskedPreview } from "../approvals/masked-preview.js"
 import { recordingGate } from "../approvals/app-calls/launch.js"
+import { declaresApprovalInput, holdGranted, type GrantedLink } from "../approvals/app-calls/granted.js"
 import { CallGateRefusal, factsOf, installedCallGate, intakeOf, logPass, type CallGate, type GateCall } from "../approvals/call-gate/index.js"
 import type { DeclaredDefault } from "../approvals/rules/types.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolExecutionMode, type ToolModeResolver } from "../tool-mode/index.js"
@@ -40,6 +41,9 @@ export interface AppToolApprovals {
   request(input: HumanApprovalRequest & { appId: string }, requester: ApprovalRequester): GateRecord
   wait(id: string, timeoutMs: number): Promise<GateRecord | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
+  /** Optional: hold an approval the app already obtained for the call that names it (one card under `ask`). */
+  reserveGranted?: GrantedLink["reserveGranted"]
+  releaseReserved?: GrantedLink["releaseReserved"]
 }
 
 
@@ -73,7 +77,7 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string, exception?: true) => void; onGateCall?: (call: GateCall) => void; linkSession?: string; onHeld?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void; callGate?: CallGate },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -169,6 +173,11 @@ export async function authorizeAppTool(
     }
   }
   if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
+  if (gated?.kind === "ask" && opts.linkSession !== undefined && declaresApprovalInput(tool)) {
+    // The app already holds a yes for this tool and the call names it: hold it for this call, no second card.
+    const held = holdGranted(opts.approvals, { named: args.approvalId, appId, target, sessionId: opts.linkSession, today: { policyRuleIds: gated.open.intake.policyRuleIds, responders: gated.open.facts.responders } })
+    if (held !== undefined) return void opts.onHeld?.(held)
+  }
   // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
   const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("invalid approval timeout; tool was not executed")

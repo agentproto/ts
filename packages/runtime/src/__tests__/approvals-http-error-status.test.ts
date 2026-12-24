@@ -8,6 +8,7 @@ const STATUS: Record<ApprovalErrorCode, number> = {
   approval_not_found: 404,
   refusal_unknown: 404,
   approval_not_approved: 409,
+  approval_reserved: 403,
   approval_already_consumed: 409,
   payload_mismatch: 400,
   approval_expired: 409,
