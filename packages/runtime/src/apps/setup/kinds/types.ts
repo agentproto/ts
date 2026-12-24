@@ -2,6 +2,7 @@ import type { AppSetupStep } from "@agentproto/app"
 import type { SetupDeps, SetupErrorCode, SetupInput, SetupNeeds } from "../types.js"
 
 export interface KindCtx<S extends AppSetupStep = AppSetupStep> {
+  appId: string
   step: S
   input: SetupInput
   deps: SetupDeps

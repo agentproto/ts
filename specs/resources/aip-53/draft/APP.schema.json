@@ -1350,6 +1350,17 @@
               "minLength": 1
             },
             "default": {},
+            "guide": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "description": "Ordered short instructions for the person filling the field, shown as a numbered list by a host that serves the field itself. Plain text only: a host renders each item as text, never as markup or a link.",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280
+              }
+            },
             "options": {
               "type": "array",
               "items": {

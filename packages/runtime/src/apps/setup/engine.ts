@@ -149,7 +149,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     }
 
     // 2. unsupported kind or option: named error, the other steps carry on
-    const unsupported = unsupportedReason(step)
+    const unsupported = unsupportedReason(step, deps)
     if (unsupported) {
       finish("failed")
       report.error = { code: "setup_unsupported_step", message: unsupported }
@@ -220,7 +220,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     // 5. live probe: converge when the ledger was lost
     if (!force && !isCheck && !stale && kind.probe) {
       // A probe that throws is no proof of anything: fall through to the step's own action.
-      const found = await kind.probe({ step, input, deps, answers, answerKey: key, current: answers[key] }).catch(() => null)
+      const found = await kind.probe({ appId, step, input, deps, answers, answerKey: key, current: answers[key] }).catch(() => null)
       if (found) {
         if (found.answer !== undefined) answers[key] = found.answer
         finish("done")
@@ -233,7 +233,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     // 6. the kind's own action
     let result: KindResult
     try {
-      result = await kind.run({ step, input, deps, answers, answerKey: key, current: answers[key] })
+      result = await kind.run({ appId, step, input, deps, answers, answerKey: key, current: answers[key] })
     } catch (err) {
       result = { status: "failed", code: "setup_failed", message: err instanceof Error ? err.message : String(err) }
     }
@@ -304,6 +304,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
 }
 
 function persistedToOf(step: AppSetupStep): { persistedTo?: string } {
-  const answer = (step as { persist?: { answer?: string } }).persist?.answer
-  return answer !== undefined ? { persistedTo: `answers.${answer}` } : {}
+  const persist = (step as { persist?: { answer?: string; secret_slug?: string } }).persist
+  if (persist?.secret_slug !== undefined) return { persistedTo: `secret:${persist.secret_slug}` }
+  return persist?.answer !== undefined ? { persistedTo: `answers.${persist.answer}` } : {}
 }

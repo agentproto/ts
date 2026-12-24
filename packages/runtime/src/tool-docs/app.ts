@@ -120,7 +120,7 @@ export const appToolDoc = defineToolFamilyDoc({
     app_setup_status: {
       effect: "read",
       examples: [
-        { label: "Where does setup stand", args: { appId: APP_ID }, outcome: "Per step `status` (`done`, `skipped`, `declined`, `not-applicable`, `pending`, `failed`), what a pending step `needs`, and `state: ready | required`." },
+        { label: "Where does setup stand", args: { appId: APP_ID }, outcome: "Per step `status` (`done`, `skipped`, `declined`, `not-applicable`, `pending`, `failed`), what a pending step `needs`, and `state: ready | required`. A secret step comes back `pending` with `needs: {type: \"protected\", url}`." },
       ],
       returns: "`{appId, state, steps[], pending[], errors[], answers}`. `answers` holds only non-secret values. A `check` step is evaluated live and is never recorded as done; a command check is not run here.",
       pitfalls: [
@@ -135,11 +135,12 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Answer a choice", args: { appId: APP_ID, answers: { "cloud-computer": "none" } }, outcome: "Records the answer, then continues with the later steps." },
         { label: "Re-run one step", args: { appId: APP_ID, only: ["cloud-computer"], force: true }, outcome: "Re-asks that step; steps whose `when` depends on it are marked pending." },
       ],
-      returns: "Same shape as `app_setup_status`, after the pass. `errors[].code` is `setup_failed` (a step errored or a required `check` failed; the pass stops there), `setup_unsupported_step` (a `prompt` with a secret, `pairing`, `oauth`, `cmd` or vendor `x-*` step; the other steps still run) or `setup_consent_required` (a command needs `allowSetupCmd`).",
+      returns: "Same shape as `app_setup_status`, after the pass. `errors[].code` is `setup_failed` (a step errored or a required `check` failed; the pass stops there), `setup_unsupported_step` (a `pairing`, `oauth`, `cmd` or vendor `x-*` step, or a secret `prompt` whose `persist.secret_slug` this host cannot store; the other steps still run) or `setup_consent_required` (a command needs `allowSetupCmd`).",
       pitfalls: [
         "A step that is already `done` under the same definition is not replayed; `force` ignores the ledger, `skip_if` and the probes, never `when`.",
         "`yes` applies defaults only; it never grants `allowSetupCmd`, and an `external` step stays pending until `answers[<id>]` is `true`.",
         "An unknown step id in `only`, `decline` or `answers`, or an unknown field, is refused.",
+        "A secret `prompt` (`type: secret`) is never answered through this tool: it comes back `pending` with `needs: {type: \"protected\", url}`, the path of a page the daemon serves (`GET /apps/<appId>/setup/steps/<stepId>`). The person types the value there; it goes straight to `persist.secret_slug` and never through a tool call, an answer, the ledger or a log. Passing it in `answers` is refused. Afterwards the step is `done` with `persistedTo: secret:<slug>` and no value. This host stores only a Telegram bot token slot (`[<owner>/]telegram-bot-token`, alias = the slug with `/` replaced by `-`); `telegram_bot_token_status` with that alias answers `configured: true`.",
         "`agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<value>] [--decline <id>] [--allow-setup-cmd]` runs the same engine.",
       ],
     },

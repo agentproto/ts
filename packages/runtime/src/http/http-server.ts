@@ -304,9 +304,8 @@ import {
   type CostBudget,
 } from "@agentproto/auth"
 import { pageSessionRows } from "./session-list-page.js"
-import { rowChangedSince } from "./session-delta.js"
+import { rowChangedSince } from "./session-delta.js"; import { handleSetupFieldRoute } from "./routes/setup-field/route.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
-
 import {
   buildSpawnSessionHttpArgs,
   httpHarnessOf,
@@ -5307,6 +5306,7 @@ export async function startHttpServer(
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
           if (handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning)) return
+          if (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) })) return
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)

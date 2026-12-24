@@ -4568,6 +4568,9 @@ importers:
       '@agentproto/app-client':
         specifier: workspace:*
         version: link:../app-client
+      '@agentproto/app-shell':
+        specifier: workspace:*
+        version: link:../app-shell
       '@agentproto/apps':
         specifier: workspace:*
         version: link:../apps
