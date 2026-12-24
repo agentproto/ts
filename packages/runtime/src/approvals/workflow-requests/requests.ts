@@ -18,6 +18,8 @@ import type { GateOpen } from "../call-gate/types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import type { CallGate } from "../call-gate/gate.js"
 import { rulingOf, type StepRuling } from "./ruling.js"
+import { declaredCard, withDaemonFirst } from "./declared-card.js"
+import type { ApprovalCardInput } from "@agentproto/workflow-runtime"
 import type { ApprovalRecord, ApprovalRequester } from "../types.js"
 
 /** What the requests need of the approvals engine. */
@@ -38,6 +40,8 @@ export interface WorkflowRequestInput {
   prompt: string
   approvers: readonly string[]
   artifacts?: readonly string[]
+  /** The card the workflow's author declared for this step, values resolved. It adds to the prompt, never replaces it. */
+  card?: ApprovalCardInput
   requester: ApprovalRequester
   /** What a rule said about this step (`ask`): its facts (responders, rule) and intake go into the request. */
   open?: GateOpen
@@ -63,6 +67,8 @@ export const WORKFLOW_REQUEST_KIND = "workflow-step"
 
 interface Link {
   requestId: string
+  /** The request as it was opened, payload included: the answer is consumed against exactly this, never against a recomputed one. */
+  request: HumanApprovalRequest
   input: WorkflowRequestInput
   state: "open" | "deciding" | "done"
 }
@@ -76,6 +82,9 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
 
   const inputOf = (i: WorkflowRequestInput): HumanApprovalRequest => {
     const target = workflowTarget(i.workflowId, i.stepId)
+    // A declared card that cannot be built is not offered: the request opens with the card it always had.
+    let author: ReturnType<typeof declaredCard>
+    try { author = declaredCard(i.card) } catch (err) { author = undefined; log(`[workflow-request] the declared card of step ${i.stepId} could not be built (${err instanceof Error ? err.message : String(err)})`) }
     const declared = i.approvers.length > 0 ? i.approvers.join(", ") : "none declared"
     // A written `ask` rule names responders the engine and the tool door enforce; the step's own `approvers` stay declared only.
     const responders = i.open?.facts.responders
@@ -83,6 +92,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
       ? responders.map(r => ("who" in r ? r.who : `all of ${r.all.join(" + ")}`)).join(" → ")
       : undefined
     const rule = i.open?.facts.policyRuleId
+    const daemonArgs: Record<string, string> = { prompt: i.prompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared }
     return {
       kind: WORKFLOW_REQUEST_KIND, target, title: `Approve step ${i.stepId} of ${i.workflowId}`,
       facts: { attested: true, source: { type: "workflow", id: i.workflowId, verified: true }, control: "workflow", ...i.open?.facts },
@@ -91,11 +101,13 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
         tool: {
           name: `Step ${i.stepId}`,
           description: "The run waits for this answer. If the daemon restarts first, this request is closed and the run will not resume.",
+          ...(author !== undefined ? { metadata: withDaemonFirst(author.tool.metadata, Object.keys(daemonArgs)) } : {}),
         },
-        args: { prompt: i.prompt, ...(enforced !== undefined ? { [`responders enforced${rule !== undefined ? ` (rule ${rule})` : ""}`]: enforced } : {}), "declared approvers (not enforced)": declared, ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
+        args: { ...daemonArgs, ...(author !== undefined ? author.args : {}), ...(i.artifacts && i.artifacts.length > 0 ? { artifacts: [...i.artifacts] } : {}) },
       },
       preview: { target, runId: i.runId, prompt: maskedPreview(i.prompt), approvers: [...i.approvers], ...(enforced !== undefined ? { responders: enforced } : {}), note: `${enforced !== undefined ? "The responders of the rule are enforced; the declared approvers are not" : "Declared approvers are not enforced"}; the run will not resume after a daemon restart.` },
-      payload: payloadOf(i),
+      // Without a declared card the payload is what it was; with one, the fingerprint of the whole card is pinned with it.
+      payload: author !== undefined ? { ...payloadOf(i), cardDigest: author.digest } : payloadOf(i),
     }
   }
 
@@ -116,7 +128,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     const i = link.input
     // The request lasts as long as the engine lets any request last; the step has its own clock (`timeoutMs`).
     const tap: HumanApprovalEngine = { request: () => record, wait: (id, ms) => engine.wait(id, ms), consume: (id, who, payload) => engine.consume(id, who, payload), get: id => engine.get(id) }
-    const outcome = await requestHumanApproval(tap, inputOf(i), i.requester, { deadline: Number.POSITIVE_INFINITY })
+    const outcome = await requestHumanApproval(tap, link.request, i.requester, { deadline: Number.POSITIVE_INFINITY })
     if (link.state !== "open") return
     if (outcome.outcome !== "decided" || (outcome.status !== "approved" && outcome.status !== "denied")) return void forget(link)
     link.state = "deciding"
@@ -138,7 +150,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     if (!taken && outcome.status === "approved") engine.recordApplied(outcome.id, "not_applied", "answered_elsewhere")
     if (taken && outcome.status === "approved") {
       engine.recordApplied(outcome.id, "transmitted")
-      try { engine.consume(outcome.id, i.requester, payloadOf(i)) } catch (err) {
+      try { engine.consume(outcome.id, i.requester, link.request.payload) } catch (err) {
         log(`[workflow-request] ${outcome.id} was taken by the run but could not be marked used (${err instanceof Error ? err.message : String(err)})`)
       }
     }
@@ -149,13 +161,15 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     open(i) {
       if (byApproval.has(i.approvalId)) return byApproval.get(i.approvalId)!.requestId
       let record: ApprovalRecord
+      let request: HumanApprovalRequest
       try {
-        record = engine.request({ ...inputOf(i), wake: false }, i.requester) as ApprovalRecord
+        request = inputOf(i)
+        record = engine.request({ ...request, wake: false }, i.requester) as ApprovalRecord
       } catch (err) {
         log(`[workflow-request] no request could be opened for step ${i.stepId} (${err instanceof Error ? err.message : String(err)}); the step stays parked`)
         return undefined
       }
-      const link: Link = { requestId: record.id, input: i, state: "open" }
+      const link: Link = { requestId: record.id, request, input: i, state: "open" }
       byApproval.set(i.approvalId, link)
       void watch(link, record).catch(err => {
         forget(link)

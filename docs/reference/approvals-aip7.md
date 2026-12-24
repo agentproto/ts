@@ -412,8 +412,8 @@ is read as an agent the daemon cannot name). The answer is applied like this:
   `deny` written for a single agent would otherwise reject the steps of every scheduled
   workflow. For such a run only a `deny` that names the exact step or `workflow:<id>/*`
   rejects; any other `deny` leaves the step parked and the request opens for the owner alone.
-  An `ask` is read the same way for such a run: the daemon resolves it as an agent it cannot name, so the request
-  opens for the owner alone and the responders the rule names are not applied.
+- `ask` for a run with no launching session is read the same way: the daemon resolves it as an agent it
+  cannot name, so the request opens for the owner alone and the responders the rule names are not applied.
 - `ask` opens the request with the responders and the rule it names, and both doors enforce
   them. On the request, the engine's own checks apply. Through `workflow_escalation_resolve`,
   a delegate (an orchestrator inside its scope) must be one of the named responders, with the
@@ -435,6 +435,56 @@ and keeps its responders for the tool door. A rule that cannot be read is never 
 rule". `workflow_escalation_resolve` records the answer of the operator as the `who` they pass
 (default `human`), except the words the daemon writes itself (`rule`, `timeout`, `cancelled`,
 `delegated:…`), which become `human`.
+
+### A card declared for a workflow step
+
+A workflow can describe what a person is about to approve, without any change to the public spec: its
+`metadata` carries `agentproto.approvalCards.<step>`, in the shape of a tool's `agentproto.approvalCard`
+(`fields`, `title`, `effect`) plus `args`, the values to show, written like a step's `prompt`
+(`$input.x`, `$steps.<id>.<field>`, `{{input.x}}`).
+
+```yaml
+metadata:
+  agentproto:
+    approvalCards:
+      signoff:
+        title: "Publish the release notes"
+        effect: "The notes go to every subscriber."
+        args:
+          release: "$input.release"
+          reviewed_by: "$steps.review.who"
+        fields:
+          reviewed_by: { label: "Reviewed by" }
+```
+
+- The card adds to what the daemon shows and replaces nothing: the step's `prompt`, the target, the workflow, the
+  run, the rule and the responders it enforces, and the declared `approvers` (labelled "not enforced") stay.
+- **Every line the declaration adds is marked as coming from the workflow.** The daemon puts the prefix
+  `From the workflow: ` on each label, including the title and the effect (`From the workflow: title`), whatever
+  the author wrote and in whatever language or letters, so no label can pass for a line of the daemon's. There is no list
+  of forbidden titles. `subject` has no place of its own in a workflow card: it is shown first among the author's lines,
+  under the same mark, never under the daemon's `On`.
+- When the card is full, the author's lines give way first: the step's `prompt`, the responders it enforces and the declared
+  approvers are listed before them, with the same titles as without a declaration, and the card's "Cut" line counts the
+  author's lines it has no room for.
+- A value is text. It is printed as it is, never interpreted (`{value}`, `$&` and `{{x}}` in it stay as written), a
+  line break is quoted, and a name that looks like a secret is hidden. A text shaped like a token (`Bearer ...`,
+  `sk-...`, a JWT, `token=...`, a private key block) is hidden wherever it sits in a value, a label, the title or the
+  effect, in the card and in the preview. (The step's own `prompt` is shown as written: this is stricter than it.)
+- Nothing is cut or left out in silence. A value longer than the card holds is cut and says its true length
+  (`... (250001 chars)`), also inside a field's `template` (the template is bounded, the value gets the room left and the filled text is cut once; a template that is itself too long says `(template cut, N characters)`); a title or effect that is cut says `(cut, N characters)`; a reference that does not resolve (in a `$` reference, a `{{x}}` tag or a `{{#x}}` section; an inverted `{{^x}}` section is how an author handles an absent value on purpose) is
+  shown as "value not available"; values the runtime does not hand over (it keeps the first twenty) are counted on a
+  "Values not shown" line, and the card's own "Cut" line counts the lines it has no room for.
+- Only the workflow's own declaration counts, by own key: a sub-workflow's steps use the child's declaration, and
+  `__proto__`, `constructor` and `prototype` are never a step or a value name.
+- A declaration that is invalid, or names a step that is not an approval step, never stops a run: the bad part is
+  ignored (one line in the daemon log for an unknown step) and the request opens as it would without it.
+- The request pins one fingerprint of the whole card (`cardDigest` in its payload): the declaration and every value as
+  resolved, whole, before masking and cutting. It is a keyed hash with a secret that lives only in the daemon process, so
+  a guessed secret cannot be tested against it, and it holds no per-value part. It is an opaque value that ties the request to its card: nothing verifies it, and it cannot be checked
+  again after a daemon restart. Raw values are kept nowhere. A workflow
+  with no declaration opens the same request, payload and payload hash as before.
+
 
 An approval made by delegation is ledgered `by: "delegated"`, and the reason a delegate gives
 is the note.

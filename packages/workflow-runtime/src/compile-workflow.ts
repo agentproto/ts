@@ -36,7 +36,7 @@ import type { Step, WorkflowHandle } from "@agentproto/workflow"
 import { assertKnownStepRefs } from "@agentproto/workflow"
 import type { DriverHandle } from "@agentproto/driver"
 import type { ToolHandle } from "@agentproto/tool"
-import type { AgentHarness, AgentRefResolution, AgentStep, AgentStepRetry, ArtifactStep, Bindings, GateStep, OutputSchemaLike, RunStep, RuntimeWorkflow, Selector, TransformStep } from "./types.js"
+import type { AgentHarness, AgentRefResolution, AgentStep, AgentStepRetry, ApprovalCardArg, ApprovalCardInput, ArtifactStep, Bindings, GateStep, OutputSchemaLike, RunStep, RuntimeWorkflow, Selector, TransformStep } from "./types.js"
 import { buildAgentStep, type AgentStepFields } from "./build-agent-step.js"
 import { resolveRefString } from "./ref-string.js"
 import { isCompilableJsonSchema, validateAgainstJsonSchema } from "./validate-input.js"
@@ -66,6 +66,9 @@ export interface CompileWorkflowOptions {
    *  AIP-53 data plan). Omitted ⇒ tool steps compile without a `hostEnv`,
    *  exactly as before. */
   hostEnv?: Record<string, string>
+  /** Where a non-fatal remark about the workflow goes (one line each), e.g. a declared approval card that names no approval step.
+   *  Omitted: nothing is said. A remark never fails the compile. */
+  onWarn?: (line: string) => void
 }
 
 export class WorkflowCompileError extends Error {
@@ -472,6 +475,73 @@ function usesSessionRef(steps: readonly SourceStep[]): boolean {
 interface Ctx {
   opts: CompileWorkflowOptions
   knownStepIds: ReadonlySet<string>
+  /** `metadata.agentproto.approvalCards` of THIS workflow (a child has its own), read by own key only. */
+  cards?: Readonly<Record<string, unknown>>
+}
+
+// ── declared approval cards (metadata.agentproto.approvalCards.<step>) ─────
+
+/** Names that are never a step or an argument name here: they would reach the prototype of a plain object. */
+const FORBIDDEN_CARD_NAMES: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
+const CARD_MAX_ARGS = 20
+
+const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
+const ownValue = (o: unknown, key: string): unknown => (isPlain(o) && Object.hasOwn(o, key) ? o[key] : undefined)
+
+/** The workflow's declared cards, or undefined. Own keys only: an inherited `agentproto` is not a declaration. */
+function cardsOf(handle: WorkflowHandle): Readonly<Record<string, unknown>> | undefined {
+  const cards = ownValue(ownValue((handle as { metadata?: unknown }).metadata, "agentproto"), "approvalCards")
+  return isPlain(cards) ? cards : undefined
+}
+
+function approvalStepIds(steps: readonly SourceStep[], ids: Set<string> = new Set()): Set<string> {
+  for (const s of steps) {
+    if (s?.kind === "approval" && typeof s.id === "string") ids.add(s.id)
+    if ("steps" in s && Array.isArray(s.steps)) approvalStepIds(s.steps, ids)
+    if ("branches" in s && Array.isArray(s.branches)) {
+      for (const br of s.branches) if ("steps" in br && Array.isArray(br.steps)) approvalStepIds(br.steps, ids)
+    }
+  }
+  return ids
+}
+
+/**
+ * One value of a declared card, rendered like a step's `prompt` (`$…` refs, `{{…}}` tags). Unlike the prompt, a reference that
+ * does not resolve is reported as unavailable instead of being left in the text, and nothing here ever throws.
+ */
+function renderCardArg(raw: unknown, b: Bindings): ApprovalCardArg {
+  const gone: ApprovalCardArg = { available: false }
+  if (typeof raw === "number" || typeof raw === "boolean") return { available: true, value: String(raw) }
+  if (typeof raw !== "string") return gone
+  try {
+    if (raw.startsWith("$$")) return { available: true, value: raw.slice(1) }
+    if (raw.startsWith("$")) {
+      const pref = resolveRefPrefixed(raw, b)
+      if (pref !== undefined && pref.resolved === undefined) return gone
+    }
+    for (const m of raw.matchAll(TAG_RE)) if (resolveTagName(m[1]!, b) === undefined) return gone
+    // A conditional section on a reference that is not there would silently drop its text; an inverted one ({{^x}}) is the author handling absence on purpose.
+    for (const m of raw.matchAll(new RegExp(`\\{\\{#(${TAG_NAME})\\}\\}`, "g"))) if (resolveTagName(m[1]!, b) === undefined) return gone
+    return { available: true, value: renderPrompt(raw, b) }
+  } catch {
+    return gone
+  }
+}
+
+/** The card selector of an approval step, or undefined when its workflow declares none for it. */
+function cardSelector(ctx: Ctx, stepId: string): Selector<ApprovalCardInput> | undefined {
+  if (FORBIDDEN_CARD_NAMES.has(stepId)) return undefined
+  const declaration = ownValue(ctx.cards, stepId)
+  if (!isPlain(declaration)) return undefined
+  const declared = ownValue(declaration, "args")
+  const all = isPlain(declared) ? Object.keys(declared).filter(n => !FORBIDDEN_CARD_NAMES.has(n)) : []
+  const names = all.slice(0, CARD_MAX_ARGS)
+  const omitted = all.length - names.length
+  return b => {
+    const args: Record<string, ApprovalCardArg> = Object.create(null)
+    for (const n of names) args[n] = renderCardArg((declared as Record<string, unknown>)[n], b)
+    return { declaration, args, ...(omitted > 0 ? { omitted } : {}) }
+  }
 }
 
 export function compileWorkflow(
@@ -484,7 +554,16 @@ export function compileWorkflow(
       `start='${handle.start}' is not the first step — structured-subset runs in order`,
     )
   }
-  const ctx: Ctx = { opts, knownStepIds: collectStepIds(steps) }
+  const cards = cardsOf(handle)
+  const ctx: Ctx = { opts, knownStepIds: collectStepIds(steps), ...(cards !== undefined ? { cards } : {}) }
+  if (cards !== undefined && opts.onWarn !== undefined) {
+    // One line, once: a declaration that names a step that is not an approval step of this workflow is ignored.
+    const approvals = approvalStepIds([...steps, ...(((handle as { finally?: readonly SourceStep[] }).finally) ?? [])])
+    const stray = Object.keys(cards).filter(k => FORBIDDEN_CARD_NAMES.has(k) || !approvals.has(k))
+    if (stray.length > 0) {
+      try { opts.onWarn(`workflow ${handle.id}: approvalCards names ${stray.slice(0, 5).map(k => `'${k.slice(0, 64)}'`).join(", ")}${stray.length > 5 ? ` and ${stray.length - 5} more` : ""}, which ${stray.length === 1 ? "is not an approval step" : "are not approval steps"} of this workflow: ignored`) } catch { /* a warning never fails the compile */ }
+    }
+  }
   // `result` is the optional output value-expression (AIP-15): map it through
   // the same ref grammar as a step's inputs. Absent ⇒ no output selector, so
   // runWorkflow falls back to the final step's result.
@@ -495,7 +574,7 @@ export function compileWorkflow(
   // `RuntimeWorkflow.finally`). They may read any main step's output.
   const finallySteps = (handle as { finally?: readonly SourceStep[] }).finally
   const finallyCtx: Ctx = finallySteps?.length
-    ? { opts, knownStepIds: new Set([...ctx.knownStepIds, ...collectStepIds(finallySteps)]) }
+    ? { opts, knownStepIds: new Set([...ctx.knownStepIds, ...collectStepIds(finallySteps)]), ...(cards !== undefined ? { cards } : {}) }
     : ctx
   // AIP-58 §4 — `outputsFiles` (AIP-16, amended with `required`) survives
   // unchanged onto the compiled RuntimeWorkflow; `checkOutputsFiles`
@@ -1062,10 +1141,12 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
       )
       const artifacts = step.artifacts
       const timeoutMs = step.timeout_ms
+      const card = cardSelector(ctx, id)
       return {
         kind: "approval",
         id,
         approvers,
+        ...(card !== undefined ? { card } : {}),
         ...(artifacts !== undefined ? { artifacts } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         prompt: (b) => renderPrompt(prompt, b),

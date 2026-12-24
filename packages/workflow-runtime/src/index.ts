@@ -97,6 +97,8 @@ export type {
   RuntimeWorkflow,
   RunWorkflowArgs,
   ApprovalRequest,
+  ApprovalCardArg,
+  ApprovalCardInput,
   ApprovalDecision,
   ResumeRequest,
   InputRequiredRequest,

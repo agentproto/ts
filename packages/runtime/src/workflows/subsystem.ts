@@ -232,6 +232,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
       const toolHostEnv = resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath)
       return compileWorkflow(handle, {
         ...merged,
+        onWarn: line => console.warn(`[workflow] ${line}`),
         ...(toolHostEnv !== undefined ? { hostEnv: toolHostEnv } : {}),
         agentRefs: await resolveAgentRefsForWorkflow(
           appRegistry,

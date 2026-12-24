@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import type { RuntimeWorkflow } from "@agentproto/workflow-runtime"
+import type { ApprovalCardInput, RuntimeWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
@@ -154,10 +154,11 @@ async function until(check: () => boolean, what: string): Promise<void> {
   if (!check()) throw new Error(`never: ${what}`)
 }
 
-function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean; checkThrows?: boolean } = {}) {
+function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean; checkThrows?: boolean; wfId?: string; card?: ApprovalCardInput } = {}) {
+  const wfId = opts.wfId ?? "rules-wf"
   tmpDir = mkdtempSync(join(inRootTmpBase, ".workflow-approval-rules-"))
   const path = join(tmpDir, "WORKFLOW.md")
-  writeFileSync(path, "---\nname: Rules\nid: rules-wf\ndescription: One approval.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: signoff\n    kind: approval\n    prompt: Approve?\n    approvers:\n      - role: maintainer\n    timeout_ms: 600000\n---\n", "utf8")
+  writeFileSync(path, `---\nname: Rules\nid: ${wfId}\ndescription: One approval.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: signoff\n    kind: approval\n    prompt: Approve?\n    approvers:\n      - role: maintainer\n    timeout_ms: 600000\n---\n`, "utf8")
   const bus = createSessionEventBus()
   const engine = createApprovalsEngine({
     homeDir: join(tmpDir, "approvals"),
@@ -179,10 +180,10 @@ function boot(rules: RulesInput | "unreadable", opts: { noEngine?: boolean; chec
   const readGate = opts.checkThrows ? { ...gate, check: async () => { throw new Error("the gate failed") } } as unknown as typeof gate : gate
   const requests = opts.noEngine ? createLazyWorkflowRequests(() => { throw new ReferenceError("engine not composed") }, undefined, () => readGate) : createWorkflowRequests({ engine, gate: () => readGate })
   const appRegistry = createAppRegistry()
-  appRegistry.upsertApp({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data"), agents: [], workflows: [{ id: "rules-wf", path }], unvalidatedAgentTools: [] })
+  appRegistry.upsertApp({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data"), agents: [], workflows: [{ id: wfId, path }], unvalidatedAgentTools: [] })
   const runner = createWorkflowRunner({
     registry: makeMockRegistry(), sessionEvents: bus, resolveAgentAdapter: makeMockAdapter(), appRegistry, approvalRequests: requests,
-    compileWorkflow: (handle): RuntimeWorkflow => ({ id: handle.id, steps: [approvalStep("approved-path", "rejected-path")] }),
+    compileWorkflow: (handle): RuntimeWorkflow => ({ id: handle.id, steps: [{ ...approvalStep("approved-path", "rejected-path"), ...(opts.card ? { card: () => opts.card! } : {}) }] }),
   })
   const ledger = async () => (await readAppStateEvents({ appId: APP_ID, dir: tmpDir, dataDir: join(tmpDir, "data") })).events.filter(e => e.kind === "approval")
   const cardOf = () => engine.list().find(r => r.kind === "workflow-step")
@@ -388,6 +389,36 @@ describe("what the card says about who answers", () => {
     expect(text).not.toMatch(/responders enforced/)
     expect(text).toMatch(/declared approvers \(not enforced\)/)
     expect(text).toMatch(/Declared approvers are not enforced/)
+  })
+})
+
+describe("a full declared card never pushes out the lines about who answers", () => {
+  const long = "w".repeat(54)
+  const card = (n: number): ApprovalCardInput => ({
+    declaration: {},
+    args: Object.fromEntries(Array.from({ length: n }, (_, i) => [`v${i}`, { available: true as const, value: "y".repeat(450) }])),
+  })
+  it("with an ask rule and twenty long declared values, the responders line is whole, under the same title as without a card", async () => {
+    const wfId = `rules-${long}`
+    const target = `workflow:${wfId}/signoff`
+    const rules = () => sealed({ defaults: { rules: { [target]: { decision: "ask", approver: ["operator://editor"] } } } })
+    const titles = async (withCard: boolean) => {
+      const b = boot(rules(), { wfId, ...(withCard ? { card: card(20) } : {}) })
+      await startedBy(b)
+      await until(() => b.cardOf() !== undefined, "the request")
+      const secs = ((b.cardOf() as unknown as { preview: { sections: Array<{ title: string; text: string }> } }).preview.sections)
+      return secs
+    }
+    const plain = await titles(false)
+    const full = await titles(true)
+    const own = (secs: Array<{ title: string; text: string }>) => secs.find(s => s.title.includes("responders enforced"))
+    expect(own(plain)).toBeDefined()
+    expect(own(full)?.title).toBe(own(plain)?.title)
+    expect(own(full)?.title).toContain("responders enforced (rule ")
+    expect(own(full)?.text).toBe(own(plain)?.text)
+    expect(full.find(s => s.title === "Prompt")?.text).toBe("Approve the release?")
+    expect(full.find(s => s.title.startsWith("Argument \"declared approvers"))).toBeDefined()
+    expect(full.find(s => s.title === "Cut")?.text).toMatch(/From the workflow/)
   })
 })
 

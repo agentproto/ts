@@ -246,6 +246,9 @@ export interface ApprovalStep {
   kind: "approval"
   id: string
   prompt: Selector<string>
+  /** The card the workflow's author declared for this step (`metadata.agentproto.approvalCards.<step>`), with its `args`
+   *  rendered like `prompt`. Absent: the step has no declared card. It adds to the prompt, never replaces it. */
+  card?: Selector<ApprovalCardInput>
   approvers?: readonly string[]
   /** Artifacts attached to the approval request (e.g. paths to review). */
   artifacts?: readonly string[]
@@ -808,6 +811,20 @@ export interface ApprovalDecision {
   note?: string
 }
 
+/** One declared card value, rendered like the step's `prompt`. A reference that does not resolve is not guessed: `available: false`. */
+export type ApprovalCardArg = { available: true; value: string } | { available: false }
+
+/**
+ * What the author of a workflow declared for the card of an approval step. `declaration` is the author's own block, as written
+ * (the host reads it tolerantly); `args` are the values it names, resolved against the run so far.
+ */
+export interface ApprovalCardInput {
+  declaration: Readonly<Record<string, unknown>>
+  args: Readonly<Record<string, ApprovalCardArg>>
+  /** How many values the declaration names beyond the ones in `args` (the runtime keeps a bounded number): the host says so. */
+  omitted?: number
+}
+
 export interface ApprovalRequest {
   /** The workflow that CONTAINS the step: a subworkflow's step names the child, never the parent. */
   workflowId: string
@@ -815,6 +832,8 @@ export interface ApprovalRequest {
   prompt: string
   approvers: readonly string[]
   artifacts?: readonly string[]
+  /** The step's declared card, when its workflow declares one. */
+  card?: ApprovalCardInput
   /** The step's `timeoutMs` when set — the host may enforce it itself; the
    *  runtime's default when the host doesn't is to wait forever. */
   timeoutMs?: number
