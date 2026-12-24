@@ -9,10 +9,8 @@
  * whole agent, never a partial binding set.
  */
 
-import { readdir } from "node:fs/promises"
-import { join } from "node:path"
 import { loadAgent } from "@agentproto/agent"
-import { stripOwner } from "@agentproto/app"
+import { walkAgentCards } from "../routines/agent-card-walk.js"
 import { isClerkTurnEndEntry } from "./clerk-on-entry.js"
 import {
   hostEventRegistrations,
@@ -86,92 +84,60 @@ export function createAgentOnScanner(opts: {
 
     async rescan(): Promise<AgentOnScanResult> {
       try {
-        const agentsDir = join(opts.workspace, ".agents")
         const apps = opts.apps?.() ?? []
         const hostEvents = hostEventRegistrations(apps)
-        let names: string[] = []
-        try {
-          const entries = await readdir(agentsDir, { withFileTypes: true })
-          names = entries
-            .filter(entry => entry.isDirectory())
-            .map(entry => entry.name)
-            .sort()
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+        const walk = await walkAgentCards({
+          workspace: opts.workspace,
+          apps,
+          loadAgent: load,
+        })
+
+        for (const card of walk.unreadable) {
+          const key = `${card.path}\u0000${card.error}`
+          if (!loggedLoadFailures.has(key)) {
+            loggedLoadFailures.add(key)
+            log(`${LOG_PREFIX} skipped ${card.path}: ${card.error}`)
+          }
         }
 
         const bindings: ResolvedEventBinding[] = []
-        const errors: AgentOnScanError[] = []
-        const seen = new Set<string>()
+        // A duplicate key (two workspace folders, or one app listing an id twice) keeps its first card; the others are refused.
+        const errors: AgentOnScanError[] = walk.conflicts.map(conflict => ({
+          agentId: conflict.key,
+          error: conflict.error,
+        }))
+        const appById = new Map(apps.map(app => [app.appId, app]))
 
-        for (const name of names) {
-          const path = join(agentsDir, name, "AGENT.md")
-          let handle
-          try {
-            handle = (await load(path, { workspace: opts.workspace })).handle
-          } catch (err) {
-            const message = messageOf(err)
-            const key = `${path}\u0000${message}`
-            if (!loggedLoadFailures.has(key)) {
-              loggedLoadFailures.add(key)
-              log(`${LOG_PREFIX} skipped ${path}: ${message}`)
-            }
-            continue
-          }
-
-          const agentId = stripOwner(handle.id)
-          if (seen.has(agentId)) {
-            errors.push({ agentId, error: "duplicate agent id" })
-            continue
-          }
-          seen.add(agentId)
-
-          if (!hasEntries(handle.on)) continue
-
-          try {
-            // The clerk's turn-end entry is read at spawn (it enables the clerk
-            // hook); it is not a reaction binding, so it must not reach the
-            // wiring and be refused there as an unsupported event.
-            bindings.push(
-              ...resolveAgentOnBindings(agentId, handle.on, { hostEvents }).filter(
-                binding =>
-                  !(
-                    "action" in binding.target &&
-                    isClerkTurnEndEntry(binding.event.event, binding.target.action)
-                  ),
-              ),
-            )
-          } catch (err) {
-            errors.push({ agentId, error: messageOf(err) })
-          }
-        }
-
-        // Agents bundled in installed apps: binding source `app/<appId>/<agentId>/<index>`.
+        // Workspace agents: binding source `<agentId>/on/<event>/<index>`.
+        // Agents bundled in installed apps: `app/<appId>/<agentId>/<index>`.
         // AIP-71 does not let an app's agent bind to another app's events: only the host list and its own app's declared names are registered for it.
-        for (const app of apps) {
-          for (const ref of app.agents) {
-            let handle
-            try {
-              handle = (await load(ref.path, { workspace: opts.workspace })).handle
-            } catch (err) {
-              const message = messageOf(err)
-              const key = `${ref.path}\u0000${message}`
-              if (!loggedLoadFailures.has(key)) {
-                loggedLoadFailures.add(key)
-                log(`${LOG_PREFIX} skipped ${ref.path}: ${message}`)
-              }
-              continue
-            }
-            if (!hasEntries(handle.on)) continue
-            const agentId = stripOwner(handle.id)
-            try {
-              bindings.push(...resolveAgentOnBindings(agentId, handle.on, {
-                  hostEvents: hostEventRegistrations([app]),
-                  appId: app.appId,
-                }))
-            } catch (err) {
-              errors.push({ agentId: `app/${app.appId}/${agentId}`, error: messageOf(err) })
-            }
+        for (const card of walk.readable) {
+          const { agentId, handle, origin } = card
+          if (!hasEntries(handle.on)) continue
+          const app = origin.kind === "app" ? appById.get(origin.appId) : undefined
+          try {
+            const resolved =
+              origin.kind === "app" && app
+                ? resolveAgentOnBindings(agentId, handle.on, {
+                    hostEvents: hostEventRegistrations([app]),
+                    appId: app.appId,
+                  })
+                : // The clerk's turn-end entry is read at spawn (it enables the clerk
+                  // hook); it is not a reaction binding, so it must not reach the
+                  // wiring and be refused there as an unsupported event.
+                  resolveAgentOnBindings(agentId, handle.on, { hostEvents }).filter(
+                    binding =>
+                      !(
+                        "action" in binding.target &&
+                        isClerkTurnEndEntry(binding.event.event, binding.target.action)
+                      ),
+                  )
+            bindings.push(...resolved)
+          } catch (err) {
+            errors.push({
+              agentId: origin.kind === "app" ? `app/${origin.appId}/${agentId}` : agentId,
+              error: messageOf(err),
+            })
           }
         }
 
