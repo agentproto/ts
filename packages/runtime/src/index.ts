@@ -4020,8 +4020,7 @@ export async function createGateway(
     getAppRegistry: () => appRegistry,
     getApprovalsEngine: () => approvalsEngine,
     ...(opts.appToolApprovalTimeoutMs !== undefined ? { appToolApprovalTimeoutMs: opts.appToolApprovalTimeoutMs } : {}),
-    resolveModelRoleId,
-    listRegisteredToolIds,
+    resolveModelRoleId, listRegisteredToolIds,
   }); const restoreRunApps = installRunApps(runId => workflowRunner?.status(runId, { resolveOutputs: false })?.appId)
 
   // The review host's verdict-recovery config, read per recovery so a config
