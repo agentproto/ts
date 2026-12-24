@@ -115,7 +115,7 @@ function boot(): void {
   applyKit(initialKit(window.location.search, KIT_KEY), KIT_KEY)
   paint()
   connect()
-    .then(refresh)
+    .then(() => refresh())
     .catch(() => {
       state = { kind: "bridge-error" }
       paint()
