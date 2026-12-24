@@ -38,7 +38,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { dataDictionaryPath, dataDirEnvWarning, exposedToolName, loadAppHandle, loadAppBundledTools, parseDataDictionary, parseExposedTools, peekAppUi, scanDataDirEnvUsage, type AppExposedTool, type AppUiBuildConfig, type OpenAIAppUiExtension } from "@agentproto/app"
 import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.js"
 import { ensureAppUiBuilt } from "./ui-build.js"
-import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"
+import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { daemonToolRefusalFor } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { parseModelRoleRef } from "../model-roles.js"
 import { loadAgent } from "@agentproto/agent"
@@ -931,7 +931,7 @@ async function dispatchAllowlistedAppTool(
       if (bundled.found) return textResult(bundled.output)
     }
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
-    const result = await deps.dispatchTool(input.tool, dispatchArgs)
+    const sessionRefusal = await daemonToolRefusalFor(deps.caller, input.tool, dispatchArgs); if (sessionRefusal !== undefined) return errorResult(sessionRefusal); const result = await deps.dispatchTool(input.tool, dispatchArgs) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap
