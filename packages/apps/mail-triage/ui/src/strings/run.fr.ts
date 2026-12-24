@@ -8,7 +8,7 @@ export const runFr: Record<keyof typeof runEn, string> = {
   "run.mail.from": "Expéditeur",
   "run.mail.subject": "Objet",
   "run.errors.title": "Erreurs",
-  "run.session.open": "Voir la session",
+  "run.session.label": "Session",
   "run.undone.on": "Annulé le {date}",
   "run.notFound.title": "Ce passage n'existe pas",
   "run.notFound.body": "Il a peut-être été retiré. Retournez à l'historique.",
@@ -21,5 +21,5 @@ export const runFr: Record<keyof typeof runEn, string> = {
   "run.undo.confirm.no": "Annuler",
   "run.undo.working": "Remise des mails en cours",
   "run.undo.error.title": "Le passage n'a pas pu être annulé",
-  "run.undo.error.body": "Certains mails sont peut-être déjà revenus. Rien n'a été enregistré ; réessayez.",
+  "run.undo.error.body": "Certains mails ont pu être remis. Rien n'a été enregistré. Un nouvel essai refait le plan sur les mêmes identifiants.",
 }

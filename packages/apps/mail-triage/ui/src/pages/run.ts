@@ -12,7 +12,7 @@ export type RunState =
   | {
       kind: "ready"
       run: RunDetail
-      /** Undefined while unknown or when no execution matches. */
+      /** Id of the session that ran the pass; undefined while unknown or when none matches. */
       session?: string
       /** What the current mailbox allows; undefined when no mailbox is ready. */
       rights?: Rights
@@ -74,7 +74,7 @@ export function renderRun(state: RunState): string {
   if (state.kind === "missing") return `${back()}${note("calm", "run.notFound.title", "run.notFound.body")}`
   const { run, session } = state
   const link = session
-    ? `<a class="btn" href="${escapeHtml(session)}" data-action="open-session">${escapeHtml(t("run.session.open"))}</a>`
+    ? `<span data-slot="session">${escapeHtml(t("run.session.label"))}: <code>${escapeHtml(session)}</code></span>`
     : `<span data-slot="session">${notMeasured()}</span>`
   const errors = run.errors.length === 0 ? "" : `<h4>${escapeHtml(t("run.errors.title"))}</h4><ul data-slot="errors">${run.errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>`
   const title = t("run.title").replace("{date}", `${formatDate(run.started_at)} ${formatTime(run.started_at)}`)

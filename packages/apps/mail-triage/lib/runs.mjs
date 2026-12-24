@@ -356,12 +356,12 @@ export function periodStarts(now) {
 
 const COUNTER_KEYS = ["filed", "marked_read", "trashed", "drafts_created", "replies_sent"]
 
-/** Totals per period, from the passes started in it. Not measured adds nothing; all unmeasured stays null. */
+/** Totals per period, from the passes started in it (an undone pass put its mails back, so its counts are 0). Not measured adds nothing; all unmeasured stays null. */
 export function totals(entries, now) {
   return Object.fromEntries(
     Object.entries(periodStarts(now)).map(([name, from]) => {
       const inPeriod = entries.filter((e) => Date.parse(e.started_at) >= from && Date.parse(e.started_at) <= now)
-      return [name, Object.fromEntries(COUNTER_KEYS.map((key) => [key, sumOrNull(inPeriod.map((e) => e.counters?.[key]))]))]
+      return [name, Object.fromEntries(COUNTER_KEYS.map((key) => [key, sumOrNull(inPeriod.map((e) => (e.status === "undone" && isCount(e.counters?.[key]) ? 0 : e.counters?.[key])))]))]
     }),
   )
 }

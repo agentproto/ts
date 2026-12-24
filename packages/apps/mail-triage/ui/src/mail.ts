@@ -328,6 +328,7 @@ export interface RunRow {
   status: RunStatus
   reached_mailbox: boolean | null
   truncated: boolean | null
+  undone_at: string | null
   /** Null when the index line predates the per family counts. */
   by_family: FamilyLine[] | null
 }
@@ -378,6 +379,7 @@ export function parseRunList(raw: unknown): RunList {
         status,
         reached_mailbox: typeof e.reached_mailbox === "boolean" ? e.reached_mailbox : null,
         truncated: typeof e.truncated === "boolean" ? e.truncated : null,
+        undone_at: nonEmpty(e.undone_at),
         by_family: Array.isArray(e.by_family) ? e.by_family.flatMap(parseFamilyLine) : null,
       },
     ]
@@ -455,9 +457,10 @@ export async function loadRun(id: string): Promise<RunDetail | null> {
 const SESSION_WINDOW_MS = 10 * 60_000
 
 /**
- * The host page of the execution that produced a pass: the pass's own
- * `run_ref`, else the execution started closest to the pass's start time
- * (within ten minutes). Undefined when nothing matches or a call fails.
+ * The id of the session that ran a pass: from the pass's own `run_ref`, else
+ * the execution started closest to the pass's start time (within ten
+ * minutes). Undefined when nothing matches or a call fails. The host bridge
+ * offers no way to open a session, so the screen only shows the id.
  */
 export async function findSession(run: Pick<RunDetail, "started_at" | "run_ref">): Promise<string | undefined> {
   try {
@@ -477,9 +480,7 @@ export async function findSession(run: Pick<RunDetail, "started_at" | "run_ref">
       }
     }
     if (!runId) return undefined
-    const status = rec(await callApp("workflow_status", { runId }))
-    const sessionId = nonEmpty(status.sessionId)
-    return sessionId && SAFE_RUN_ID.test(sessionId) ? safeHostUrl(`/sessions/${sessionId}`) : undefined
+    return nonEmpty(rec(await callApp("workflow_status", { runId })).sessionId) ?? undefined
   } catch {
     return undefined
   }

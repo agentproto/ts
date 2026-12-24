@@ -76,6 +76,16 @@ describe("mailtriage.run.undo.record", () => {
     expect(listed.runs[0]).toMatchObject({ id, status: "undone", by_family: [{ id: "promotions", filed: 1, remaining: 0, held_by_guard: 0, truncated: false }] })
   })
 
+  it("leaves an undone pass out of the totals", () => {
+    const kept = recordedRun()
+    const undone = recordedRun()
+    node(SCRIPT, [undone, JSON.stringify([{ id: "promotions", restored: 1 }])])
+    const listed = JSON.parse(node(LIST, []).out)
+    expect(listed.runs.map((r: { id: string }) => r.id).sort()).toEqual([kept, undone].sort())
+    expect(listed.totals.month.filed).toBe(1)
+    expect(listed.totals.day.filed).toBe(1)
+  })
+
   it("flags a history whose last report is over a day old", () => {
     const opened = JSON.parse(node(OPEN, []).out) as { id: string }
     const old = file(opened.id)

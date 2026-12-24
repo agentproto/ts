@@ -74,7 +74,8 @@ function truncatedBadge(run: RunRow): string {
 
 function runRow(run: RunRow): string {
   const status = `<span class="tag ${run.status === "succeeded" ? "pass" : run.status === "failed" ? "fail" : ""}" data-status="${run.status}">${escapeHtml(t(`history.status.${run.status}` as StringKey))}</span>`
-  return `<li class="as-row" data-run="${escapeHtml(run.id)}" data-status="${run.status}"><b>${escapeHtml(formatDate(run.started_at))}</b> ${escapeHtml(formatTime(run.started_at))} ${status} ${familyCells(run)} ${truncatedBadge(run)} <a href="#/run/${encodeURIComponent(run.id)}" data-action="open-run">${escapeHtml(t("history.row.open"))}</a></li>`
+  const undone = run.status === "undone" && run.undone_at ? ` <small data-slot="undone-on">${escapeHtml(t("run.undone.on").replace("{date}", formatDate(run.undone_at)))}</small>` : ""
+  return `<li class="as-row" data-run="${escapeHtml(run.id)}" data-status="${run.status}"><b>${escapeHtml(formatDate(run.started_at))}</b> ${escapeHtml(formatTime(run.started_at))} ${status}${undone} ${familyCells(run)} ${truncatedBadge(run)} <a href="#/run/${encodeURIComponent(run.id)}" data-action="open-run">${escapeHtml(t("history.row.open"))}</a></li>`
 }
 
 export function renderHistory(state: HistoryState): string {

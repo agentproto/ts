@@ -176,6 +176,15 @@ describe("history page", () => {
     expect(doc.querySelector("[data-badge=truncated]")!.textContent).toBe("Truncated · 40 left")
   })
 
+  it("marks an undone pass with its date", async () => {
+    const runs = [row("run-u", { status: "undone", undone_at: "2026-12-23T09:00:00.000Z" })]
+    const { doc } = mount(handlers({ runs: list({ runs }) }), "#/history")
+    await settle()
+    const r = doc.querySelector("[data-run=run-u]")!
+    expect(r.querySelector("[data-status=undone]")!.textContent).toBe("Undone")
+    expect(r.querySelector("[data-slot=undone-on]")!.textContent).toContain("2026-12-23")
+  })
+
   it("shows a failed pass as failed, and an unreached mailbox as unreached, never as zero", async () => {
     const runs = [row("run-f", { status: "failed", reached_mailbox: false, by_family: [], finished_at: null })]
     const { doc } = mount(handlers({ runs: list({ runs }) }), "#/history")
@@ -236,16 +245,16 @@ describe("pass detail and undo", () => {
     expect(all(doc, "[data-family=old] [data-mail]").length).toBe(1)
   })
 
-  it("links to the session of the execution started at the pass's time, and to nothing otherwise", async () => {
+  it("shows the id of the session started at the pass's time, as text with no link, and Not measured otherwise", async () => {
     const workflows = [{ runId: "wf-far", startedAt: "2026-12-22T08:00:00.000Z" }, { runId: "wf-1", startedAt: "2026-12-23T08:00:20.000Z" }]
     const linked = mount(handlers({ workflows }), "#/run/run-a")
     await settle()
-    expect(linked.doc.querySelector("[data-action=open-session]")!.getAttribute("href")).toBe("/sessions/sess-1")
+    expect(linked.doc.querySelector("[data-slot=session]")!.textContent).toBe("Session: sess-1")
+    expect(linked.doc.querySelector("[data-slot=session] a")).toBeNull()
     expect(linked.calls.find(c => c.tool === "workflow_status")!.args).toEqual({ runId: "wf-1" })
 
     const none = mount(handlers({ workflows: [{ runId: "wf-far", startedAt: "2026-12-22T08:00:00.000Z" }] }), "#/run/run-a")
     await settle()
-    expect(none.doc.querySelector("[data-action=open-session]")).toBeNull()
     expect(none.doc.querySelector("[data-slot=session]")!.textContent).toBe("Not measured")
   })
 

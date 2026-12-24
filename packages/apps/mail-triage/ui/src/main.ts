@@ -249,7 +249,7 @@ function bind(): void {
       paint()
     }
     if (el.dataset.action === "undo-confirm" && runState.kind === "ready" && runState.step === "confirm") void undo()
-    if (el.dataset.action === "open-connections" || el.dataset.action === "open-mailbox" || el.dataset.action === "open-session") {
+    if (el.dataset.action === "open-connections" || el.dataset.action === "open-mailbox") {
       event.preventDefault()
       const href = el.getAttribute("href")
       if (href) openLink(href)

@@ -6,7 +6,7 @@ export const runEn = {
   "run.mail.from": "From",
   "run.mail.subject": "Subject",
   "run.errors.title": "Errors",
-  "run.session.open": "See the session",
+  "run.session.label": "Session",
   "run.undone.on": "Undone on {date}",
   "run.notFound.title": "This pass does not exist",
   "run.notFound.body": "It may have been removed. Go back to the history.",
@@ -19,5 +19,5 @@ export const runEn = {
   "run.undo.confirm.no": "Cancel",
   "run.undo.working": "Putting the mails back",
   "run.undo.error.title": "The pass could not be undone",
-  "run.undo.error.body": "Some mails may already be back. Nothing was recorded; try again.",
+  "run.undo.error.body": "Some mails may already have been put back. Nothing was recorded. A new try plans again on the same mail identifiers.",
 } as const
