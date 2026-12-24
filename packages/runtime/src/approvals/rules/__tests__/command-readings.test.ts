@@ -471,3 +471,52 @@ describe("what the tables cannot be made to fail on", () => {
     }
   })
 })
+
+describe("what follows a construct is read whatever separates them", () => {
+  // Every construct that ends with a word or a mark, followed by every way a command can follow it, glued or spaced: the command after it is found.
+  const closers = ["[[ a ]]", "[[ (a) ]]", "[[ (a && b)]]", '[[ a == "]]" ]]', "[[ a =~ ^(rm|b)$ ]]", "[[ a =~ (b|c) ]]", "(( 1 ))", "(a)", "{ a; }", "f() { a; }", "a=(1 2)", "a+=(1)", "local a=(1)", "declare -a a=(1 2)", "x=$(a)", "echo 'a'", 'echo "a"', "case a in a) b;; esac", "if a; then b; fi", "while a; do b; done", "until a; do b; done", "for i in 1; do b; done", "true"]
+  const separators = [";", " ;", "; ", " ; ", "&&", " && ", "||", " || ", "|", " | ", "&", " & ", "\n"]
+  const cases = closers.flatMap(c => separators.map(s => `${c}${s}sudo rm x`))
+  it.each(cases)("%j", command => {
+    const r = run(denyRm, command)
+    expect(r.verdict, command).toBe("deny")
+  })
+  it.each([
+    "if [[ a ]]; then sudo rm x; fi",
+    "while [[ a ]]; do sudo rm x; done",
+    "until [[ a ]]; do sudo rm x; done",
+    "([[ a ]]); sudo rm x",
+    "[[ a ]]&&sudo rm x",
+    "[[ a ]]||sudo rm x",
+    "[[ a ]]|sudo rm x",
+    "[[ a =~ (b|c) ]] ; sudo rm x",
+    "a=($(sudo rm x))",
+    "a=(1 2); sudo rm x",
+    "a=(\n1\n$(sudo rm x)\n)",
+    "declare -a a=(`sudo rm x`)",
+    "[[ a ]]; [[ b ]]; sudo rm x",
+  ])("%j", command => {
+    expect(run(denyRm, command).verdict, command).toBe("deny")
+  })
+  it.each([
+    "a=(rm x)",
+    "a+=(rm x)",
+    "local a=(rm x)",
+    "declare -a a=(rm x)",
+    "a=(\nrm\nx\n)",
+    "a=(sudo rm x)",
+    "declare -A a=([rm]=1)",
+    "a[rm]=1",
+    "[[ a =~ ^(rm|b)$ ]]",
+    "if [[ rm == foo ]]; then echo yes; fi",
+  ])("an array or a test only holds values: %j", command => {
+    const r = run(denyRmAllow, command)
+    expect(r.verdict, command).toBe("allow")
+    expect(r.reading, command).toBeUndefined()
+  })
+  it("a test or a pattern left open is read as doubtful, never skipped", () => {
+    const r = run(denyRmOnly, "[[ a == b ; sudo rm x")
+    expect(r.verdict).not.toBe("allow")
+    for (const c of ["[[ a ", "case a in a) sudo rm x"]) expect(commandReadings(c, splitCompound(c).parts).some(x => x.doubtful), c).toBe(true)
+  })
+})

@@ -41,6 +41,8 @@ interface Scan {
 
 /** Words that only introduce a command: the command is the next word. */
 const PREFIX_WORDS: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{", "coproc"])
+/** Words that declare variables: what follows is names and values. */
+const DECLARERS: ReadonlySet<string> = new Set(["declare", "local", "typeset", "readonly", "export"])
 /** Words that only close a construct, with nothing to run. */
 const CLOSING_WORDS: ReadonlySet<string> = new Set(["fi", "done", "esac", "}"])
 /** What a substitution leaves in a word: its value is not known, and it expands. */
@@ -77,6 +79,11 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
   const pending: { cmd: ScanCommand; delim: string; quoted: boolean; strip: boolean }[] = []
   let parens = 0
   let inTest = false
+  /** In `[[ … ]]`: the next word is the pattern of `=~`, which runs to a blank outside its parentheses. */
+  let regexNext = false
+  /** In `[[ … ]]`: the word being read is such a pattern, and how deep in its parentheses it is. */
+  let regexWord = false
+  let regexDepth = 0
   let cases = 0
   let inPattern = false
   /** Whether the word that comes is the name of a `coproc`. */
@@ -106,7 +113,9 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     }
     // The words of `[[ … ]]` are operands, never a command; the substitutions in them were read where they stood.
     if (inTest) {
-      if (w === "]]" && !wasQuoted) inTest = false
+      if (w === "]]" && !wasQuoted && !regexWord) inTest = false
+      regexWord = false
+      regexNext = !wasQuoted && w === "=~"
       return
     }
     if (cmd.words.length === 0 && !wasQuoted) {
@@ -135,6 +144,12 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       return
     }
     cmd.words.push(w)
+  }
+  /** Whether the word being read is the `esac` that closes a `case`: what comes right after it is then read as after any command. */
+  const endsCase = (): boolean => {
+    if (!inPattern || !inWord || quoted || cur !== "esac") return false
+    endWord()
+    return true
   }
   const endCommand = (): void => {
     endWord()
@@ -258,6 +273,23 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       else k += 1
     }
   }
+  /** From just after the `(` of an array assignment: the substitutions in it are collected, and the index after its `)` is returned. */
+  const arrayEnd = (str: string, from: number, d: number): number => {
+    let k = from
+    while (k < str.length) {
+      const ch = str[k]!
+      if (ch === ")") return k + 1
+      if (ch === "\\") k += 2
+      else if (ch === "'") { const close = str.indexOf("'", k + 1); if (close < 0) break; k = close + 1 }
+      else if (ch === '"') k = skipDouble(str, k + 1, d)
+      else if (ch === "$" && str[k + 1] === "(") k = readSub(str, k, d)
+      else if (ch === "$" && str[k + 1] === "{") k = readBraced(str, k, d)
+      else if (ch === "`") k = backtick(str, k, d)
+      else k += 1
+    }
+    uncertain = true
+    return str.length
+  }
   const substitution = (open: number): number => {
     const end = readSub(text, open, depth + 1)
     cur += SUBSTITUTED
@@ -277,7 +309,12 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       i = heredocs(i + 1)
       continue
     }
-    if (c === " " || c === "\t" || c === "\r") { endWord(); i += 1; continue }
+    if (c === " " || c === "\t" || c === "\r") {
+      if (regexWord && regexDepth > 0) { cur += c; i += 1; continue }
+      endWord()
+      i += 1
+      continue
+    }
     if (c === "\\") {
       const n = text[i + 1]
       if (n === undefined) { uncertain = true; i += 1; continue }
@@ -348,7 +385,20 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       while (i < text.length && text[i] !== "\n") i += 1
       continue
     }
-    if (inTest) { cur += c; inWord = true; i += 1; continue }
+    if (inTest) {
+      // The pattern of `=~` is one word: its parentheses and bars are its own.
+      if (regexNext && !regexWord) { regexWord = true; regexNext = false; regexDepth = 0 }
+      if (regexWord) {
+        const inside = regexDepth > 0
+        if (c === "(") regexDepth += 1
+        else if (c === ")" && inside) regexDepth -= 1
+        if (inside || (c !== ";" && c !== "&" && c !== "|" && c !== "(" && c !== ")" && c !== "<" && c !== ">")) { cur += c; inWord = true; i += 1; continue }
+      }
+      // Elsewhere in `[[ … ]]` the operators and the grouping end a word, so `]]` right behind one is the end of the test.
+      if (c === "(" || c === ")" || c === "&" || c === "|" || c === "<" || c === ">") { endWord(); i += 1; continue }
+      if (c !== ";") { cur += c; inWord = true; i += 1; continue }
+      inTest = false
+    }
     if (c === ";") {
       endCommand()
       i += 1
@@ -369,7 +419,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       continue
     }
     if (c === "|") {
-      if (inPattern) { i += 1; continue }
+      if (inPattern && !endsCase()) { i += 1; continue }
       endCommand()
       i += text[i + 1] === "|" || text[i + 1] === "&" ? 2 : 1
       continue
@@ -398,6 +448,12 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
         const end = arithmeticEnd(text, i + 2)
         if (end >= 0) { expansions(text.slice(i + 2, end), depth + 1); if (forLoop) cmd = { words: [], bodies: [] }; i = end + 2; continue }
       }
+      // `name=( … )`, `declare -a name=( … )`: the elements of an array are values, not commands; the substitutions in them are read.
+      const last = cmd.words[cmd.words.length - 1]
+      if (last !== undefined && text[i - 1] === "=" && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$/.test(last) && cmd.words.slice(0, -1).every((w) => DECLARERS.has(w) || w.startsWith("-") || w.includes("="))) {
+        i = arrayEnd(text, i + 1, depth + 1)
+        continue
+      }
       // `name() {`: a function being defined runs nothing.
       const defined = cmd.words.length === 1 && /^\s*\)/.exec(text.slice(i + 1, i + 40))
       if (defined) { cmd = { words: [], bodies: [] }; i += 1 + defined[0].length; continue }
@@ -407,7 +463,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
       continue
     }
     if (c === ")") {
-      if (inPattern) { endWord(); inPattern = false; i += 1; continue }
+      if (inPattern && !endsCase()) { endWord(); inPattern = false; i += 1; continue }
       if (closer === ")" && parens === 0) { endCommand(); return { commands, uncertain, end: i + 1 } }
       endCommand()
       if (parens > 0) parens -= 1
@@ -419,7 +475,7 @@ function scanShell(text: string, start: number, closer: ")" | undefined, depth: 
     i += 1
   }
   endCommand()
-  if (closer !== undefined) uncertain = true
+  if (closer !== undefined || inTest || inPattern || cases > 0) uncertain = true
   return { commands, uncertain, end: text.length }
 }
 
