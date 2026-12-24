@@ -90,6 +90,7 @@ const compactPermissionItem = (p: Record<string, unknown>) => ({
   ...(p.sessionLabel !== undefined ? { sessionLabel: p.sessionLabel } : {}),
   ...(p.sessionTitle !== undefined ? { sessionTitle: p.sessionTitle } : {}),
   ...(p.toolName !== undefined ? { toolName: p.toolName } : {}),
+  ...(p.resolvedToolName !== undefined ? { resolvedToolName: p.resolvedToolName } : {}),
   ...(p.rawInput !== undefined ? { rawInput: p.rawInput } : {}),
   // AIP-45 request kind (absent = tool-permission) and, for a question, the
   // question itself: it is the payload an answerer needs to call `permissions_respond`.

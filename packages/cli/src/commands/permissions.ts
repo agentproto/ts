@@ -117,6 +117,7 @@ interface PermissionEntry {
   sessionId: string
   toolCallId: string
   toolName?: string
+  resolvedToolName?: string
   text: string
   options: Array<{ optionId: string; name?: string; kind?: string }>
   requestedAt: string

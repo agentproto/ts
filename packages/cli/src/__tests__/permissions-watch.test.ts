@@ -30,22 +30,27 @@ interface InboxEntry {
   sessionId: string
   toolCallId: string
   toolName?: string
+  resolvedToolName?: string
   text: string
   options: Array<{ optionId: string; name?: string; kind?: string }>
   requestedAt: string
   sessionLabel?: string
 }
 
-const inboxEntry = (over: Partial<InboxEntry> = {}): InboxEntry => ({
-  id: "perm_1",
-  sessionId: "s-abc",
-  toolCallId: "tc_1",
-  toolName: "ExitPlanMode",
-  text: "Allow ExitPlanMode?",
-  options: [{ optionId: "allow_once", kind: "allow_once" }],
-  requestedAt: new Date().toISOString(),
-  ...over,
-})
+// A harness that names its tools: the title and the tool's own name are the same unless a test says otherwise.
+const inboxEntry = (over: Partial<InboxEntry> = {}): InboxEntry => {
+  const toolName = "toolName" in over ? over.toolName : "ExitPlanMode"
+  return {
+    id: "perm_1",
+    sessionId: "s-abc",
+    toolCallId: "tc_1",
+    ...(toolName !== undefined ? { toolName, resolvedToolName: toolName } : {}),
+    text: "Allow ExitPlanMode?",
+    options: [{ optionId: "allow_once", kind: "allow_once" }],
+    requestedAt: new Date().toISOString(),
+    ...over,
+  }
+}
 
 describe("agentproto permissions watch", () => {
   let stderrChunks: string[]
