@@ -1141,6 +1141,8 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
   if (isBuiltRuntimeStep(source)) return source
   const step = source
   const id = step.id
+  if ((step as { optional?: unknown }).optional !== undefined && step.kind !== "tool")
+    throw new WorkflowCompileError(`${step.kind} step '${id}' has 'optional', which only a tool step takes`)
   switch (step.kind) {
     case "tool": {
       const ref = typeof step.tool === "string" ? step.tool : step.tool.entry

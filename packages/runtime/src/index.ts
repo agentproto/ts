@@ -3777,7 +3777,7 @@ export async function createGateway(
   }
   const listRegisteredToolIds = async (): Promise<string[]> => {
     if (!listToolIdsBox.fn) {
-      throw new Error("app_install: tool registry not ready yet (daemon still booting)")
+      throw new Error("tool registry not ready yet (daemon still booting)")
     }
     return listToolIdsBox.fn()
   }

@@ -57,7 +57,12 @@ export async function runLocalStep(
   switch (step.kind) {
     case "tool":
       // Same rule as the plain runtime: only an absent tool is tolerated on an `optional` step.
-      if (step.optional && !(await step.optional.isRegistered())) return { unavailable: true, tool: step.tool.id }
+      // This walker has no step time limit; a cancel during the question still fails the step.
+      if (step.optional) {
+        const registered = await step.optional.isRegistered()
+        if (ctx.signal?.aborted) throw new Error(`step '${step.id}': run cancelled`)
+        if (!registered) return { unavailable: true, tool: step.tool.id }
+      }
       return runTool({
         tool: step.tool,
         candidates: step.candidates,

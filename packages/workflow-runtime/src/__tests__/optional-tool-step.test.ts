@@ -176,6 +176,55 @@ describe("optional tool step", () => {
     expect(seen).toEqual([registered ? { hit: "a" } : "nothing found", "finished"])
   })
 
+  it("the registration question is bound by the step's time limit", async () => {
+    const { driver } = setup(() => ({ hit: "x" }))
+    const wf = defineWorkflow({
+      name: "Optional", id: "optional-timeout", description: "A question that never answers.", version: "0.1.0", inputs: {}, outputs: {},
+      steps: [{ id: "opt", kind: "tool", tool: "demo.lookup", inputs: { q: "$input.q" }, optional: true, timeout_ms: 1 }],
+    } as never)
+    await expect(runWorkflow({ workflow: compile(wf, driver, () => new Promise<boolean>(() => {})), input: { q: "a" } })).rejects.toThrow(/timed out/)
+  })
+
+  it("a cancel while the question is open fails the step, never an `unavailable` success", async () => {
+    const { driver, lookups } = setup(() => ({ hit: "x" }))
+    const controller = new AbortController()
+    const answer = async (): Promise<boolean> => { controller.abort(); return false }
+    const completed: unknown[] = []
+    await expect(
+      runWorkflow({ workflow: compile(workflow(), driver, answer), input: { q: "a" }, signal: controller.signal, onStepComplete: (_id: string, out: unknown) => { completed.push(out) } }),
+    ).rejects.toThrow(/cancel/i)
+    expect(completed).toEqual([])
+    expect(lookups()).toBe(0)
+  })
+
+  it("the step is announced once, before the question, even when the question fails or the cache answers", async () => {
+    const { driver } = setup(q => ({ hit: q }))
+    const started: Array<[string, unknown]> = []
+    const onStepStart = (id: string, info?: unknown): void => { started.push([id, info]) }
+    const failing = async (): Promise<boolean> => { expect(started).toEqual([["opt", undefined]]); throw new Error("not ready") }
+    await expect(runWorkflow({ workflow: compile(workflow(), driver, failing), input: { q: "a" }, onStepStart })).rejects.toThrow(/not ready/)
+    expect(started).toEqual([["opt", undefined]])
+
+    started.length = 0
+    const wf = defineWorkflow({
+      name: "Optional", id: "optional-cached-start", description: "Cacheable optional.", version: "0.1.0", inputs: {}, outputs: {},
+      steps: [{ id: "opt", kind: "tool", tool: "demo.lookup", inputs: { q: "$input.q" }, optional: true, cacheable: true }],
+    } as never)
+    const compiled = compile(wf, driver, async () => true)
+    const store = new Map<string, { output: unknown; resolvedInputHash: string }>()
+    const cache: StepCache = { get: async k => store.get(k), set: async (k, e) => { store.set(k, e) } }
+    await runWorkflow({ workflow: compiled, input: { q: "a" }, cache, cacheKey: "k", onStepStart })
+    await runWorkflow({ workflow: compiled, input: { q: "a" }, cache, cacheKey: "k", onStepStart })
+    expect(started).toEqual([["opt", undefined], ["opt", { cached: true }]])
+  })
+
+  it("refuses `optional` on a step that is not a tool step when compiling, nested ones included", () => {
+    const { driver } = setup(() => ({ hit: "x" }))
+    const transformLike = { id: "t", kind: "map", over: "$input.qs", optional: true, steps: [{ id: "x", kind: "tool", tool: "demo.echo", inputs: { v: 1 } }] }
+    const wf = { name: "Bad", id: "bad-compile", description: "Invalid.", version: "0.1.0", inputs: {}, outputs: {}, steps: [transformLike] }
+    expect(() => compileWorkflow(wf as never, { tools, candidates: [driver as never] })).toThrow(/optional/)
+  })
+
   it("rejects a non-boolean `optional` and `optional` on another step kind", () => {
     const base = { name: "Bad", id: "bad-optional", description: "Invalid.", version: "0.1.0", inputs: {}, outputs: {} }
     expect(() => defineWorkflow({ ...base, steps: [{ id: "a", kind: "tool", tool: "demo.lookup", optional: "yes" }] } as never)).toThrow(/optional/)

@@ -25,4 +25,10 @@ describe("workflow-mastra optional tool step", () => {
   it("fails the step when the registry lookup fails", async () => {
     await expect(runLocalStep(step(async () => { throw new Error("not ready") }), bindings as never, {}, {} as never)).rejects.toThrow(/not ready/)
   })
+  it("a cancel during the question fails the step instead of reporting unavailable", async () => {
+    const controller = new AbortController()
+    await expect(
+      runLocalStep(step(async () => { controller.abort(); return false }), bindings as never, {}, { signal: controller.signal } as never),
+    ).rejects.toThrow(/cancel/)
+  })
 })
