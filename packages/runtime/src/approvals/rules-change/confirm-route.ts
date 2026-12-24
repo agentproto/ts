@@ -39,8 +39,15 @@ export async function handleRulesRequest(req: IncomingMessage, res: ServerRespon
   if (req.method !== (decide ? "POST" : "GET")) return refuse(res, 405, "method_not_allowed", decide ? "an answer is given with POST" : "a request is read with GET")
   if (req.headers[APP_CALL_TOKEN_HEADER] !== undefined) return refuse(res, 403, "forbidden_app_caller", "an app call is not the operator")
   if (req.headers.origin !== undefined) return refuse(res, 403, "forbidden_origin", "a rules change is answered by the operator's command, not by a page")
+  // The operator's proof is bound to the body of the request, so it can be judged only once the whole body was read: until then `currentCallerProof()` says
+  // `invalid` for a proof that is in fact good. A caller whose proof is neither the operator's nor an operator proof still to be checked is refused at once,
+  // with no byte of its body read (asking early is harmless: nothing is remembered while the body is incomplete).
+  const early = currentCallerProof()
+  if (early?.kind !== "operator" && !(early?.kind === "invalid" && early.of === "operator-proof")) return refuse(res, 403, "operator_proof_required", "a rules change is read and answered with the operator's proof")
+  // An answer's body is a few bytes at most. It is read, then the proof is judged, and nothing of the body is looked at (a body too large or unreadable included) before it is the operator's.
+  const raw = decide ? await readBoundedJson(req, 4_096).then(b => ({ body: b as unknown }), () => ({ body: undefined as unknown })) : undefined
   if (currentCallerProof()?.kind !== "operator") return refuse(res, 403, "operator_proof_required", "a rules change is read and answered with the operator's proof")
-  // After the proof, never before: what a stranger sends is not read at all. An id that cannot be read names nothing.
+  // The id is read after the proof; one that cannot be read names nothing. The request is fetched last, so that the hash is compared with it as it is now.
   let id: string
   try { id = decodeURIComponent(m[1] ?? "") } catch { return refuse(res, 404, "not_found", "no such rules change") }
   const record = engine.get(id)
@@ -52,7 +59,7 @@ export async function handleRulesRequest(req: IncomingMessage, res: ServerRespon
       ...(record.rulesOutcome !== undefined ? { outcome: record.rulesOutcome } : {}),
     })
   }
-  const body = await readBoundedJson(req, 4_096).catch(() => undefined)
+  const body = raw?.body
   const given = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined
   const decision = given?.decision
   if (decision !== "approve" && decision !== "deny") return refuse(res, 400, "invalid_decision", 'body.decision must be "approve" or "deny"')

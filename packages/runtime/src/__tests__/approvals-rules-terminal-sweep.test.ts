@@ -38,8 +38,8 @@ describe("who can decide by the terminal", () => {
     expect(http.indexOf("channel === OPERATOR_TERMINAL_CHANNEL")).toBeLessThan(http.indexOf("const surface = (auth.adapterSurfaces"))
   })
 
-  it("the channel name is written in three places only (the glue, the mark, the panel service): no configuration, rule or route table names it", () => {
-    expect(filesWith("operator_terminal")).toEqual(["approvals/rules-change/engine-glue.ts", "approvals/rules-draft/panel.ts", "approvals/rules-change/terminal-mark.ts"].sort())
+  it("the channel name is written out in one declaration and one comment (the glue, the mark); everything else uses the constant, and no configuration, rule or route table names it", () => {
+    expect(filesWith("operator_terminal")).toEqual(["approvals/rules-change/engine-glue.ts", "approvals/rules-change/terminal-mark.ts"].sort())
   })
 
   it("engine.ts stays under its ceiling", () => {

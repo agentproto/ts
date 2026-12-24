@@ -11,6 +11,7 @@ import { newOperationId } from "../request-intake/operation-id.js"
 import { ApprovalError, type ApprovalRecord } from "../types.js"
 import { RULES_APPLY_MARKER, configPathOf, copyHashOf, readConfigCopy, sealedHash, type RulesChangePayload } from "../rules-change/apply.js"
 import { RULES_CHANGE_KIND } from "../rules-change/kind.js"
+import { OPERATOR_TERMINAL_CHANNEL } from "../rules-change/engine-glue.js"
 import { mintRulesChangeMark } from "../rules-change/mark.js"
 import { openingOf, rulesChangeRequest } from "../rules-change/request.js"
 import { hashRulesBlock, readRulesSeal } from "../rules/seal.js"
@@ -56,7 +57,7 @@ const refuse = (code: PanelRefusalCode, message: string): PanelRefusal => ({ ok:
 export const requestViewOf = (r: ApprovalRecord): RequestView => ({
   id: r.id, status: r.status,
   ...(r.expiresAt !== undefined ? { expiresAt: r.expiresAt } : {}),
-  phone: r.channels.some(c => c !== "operator_terminal"),
+  phone: r.channels.some(c => c !== OPERATOR_TERMINAL_CHANNEL),
   ...(r.rulesOutcome !== undefined ? { outcome: r.rulesOutcome } : {}),
   ...(r.decision !== undefined ? { decided: { decision: r.decision.decision, channel: r.decision.channel, decidedAt: r.decision.decidedAt } } : {}),
 })

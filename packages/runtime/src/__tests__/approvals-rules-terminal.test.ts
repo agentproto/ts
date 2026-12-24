@@ -71,6 +71,10 @@ const human = () => createHumanProof({ channel: WEB_CLICK_CHANNEL, actor: "owner
 const terminal = (over: Record<string, unknown> = {}) => ({ ...EVIDENCE, terminal: mintTerminalMark(), ...over })
 
 interface Sent { status: number; body: any }
+/**
+ * The route is called here with a proof GIVEN to it (`runWithProof`), to test what it decides. That does not show the route works with a real credential: the
+ * daemon judges the operator's proof only after the body was read, and that is in `approvals-rules-terminal-proof.test.ts`, through a real HTTP server.
+ */
 async function route(method: string, path: string, proof: CallerProof | undefined, over: { headers?: Record<string, string>; body?: unknown } = {}): Promise<Sent> {
   const raw = over.body === undefined ? [] : [Buffer.from(JSON.stringify(over.body))]
   const req = Object.assign(Readable.from(raw), { method, url: path, headers: { ...(over.headers ?? {}) }, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage
