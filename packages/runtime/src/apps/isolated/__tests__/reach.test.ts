@@ -176,7 +176,7 @@ describe("the event log of a run follows the run", () => {
 })
 
 describe("the routines and jobs of an app are judged on the app they were made for", () => {
-  const lookup = (settled: boolean) => ({ appOfRoutine: (ref: string) => (ref === `${RULES}/nightly` ? RULES : undefined), appOfJob: (id: string) => (id === "job-1" ? RULES : undefined), settled: () => settled })
+  const lookup = (settled: boolean) => ({ appsOfRoutine: (ref: string) => (ref === `${RULES}/nightly` ? [RULES] : []), appsOfJob: (id: string) => (id === "job-1" ? [RULES] : []), routineOfJob: () => undefined, settled: () => settled })
   it("routine_set_enabled, cron_update and cron_delete: a page is refused for the app's routine and job, an operator with no Origin is not, other jobs are unchanged", () => {
     isolate()
     const undo = installRoutines(lookup(true))

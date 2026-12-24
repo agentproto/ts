@@ -235,12 +235,14 @@ export interface RoutineRegistrar {
   list(): RoutineListEntry[]
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
-  /** False until the first pass has finished: until then `appOfJob` may not know a job the disk still holds. */
+  /** True only when no read is under way and the last full read could read the apps: otherwise the owners below may be incomplete. */
   settled(): boolean
-  /** The app that declares this routine (`<appId>/<id>`): what the last pass read, else the owner the registrar kept from before. */
-  appOfRoutine(ref: string): string | undefined
-  /** The app whose routine this job was made for, by job id (it outlives a rename or an edit of the job): what its history may show is the app's. */
-  appOfJob(jobId: string): string | undefined
+  /** Every app that may own this routine (`<appId>/<id>`): the union of what any read declared, any owner kept from before, and nothing less. */
+  appsOfRoutine(ref: string): string[]
+  /** Every app whose routine this job may have been made for, by job id (it outlives a rename or an edit of the job). */
+  appsOfJob(jobId: string): string[]
+  /** The routine id a job's label names (`routine:<id>`), whoever made the job. */
+  routineOfJob(jobId: string): string | undefined
   /**
    * The installed app a job may act for: only the very job this registrar made for an app's routine (its id, not its label), and only while
    * its action is, field for field, what the routine's definition builds now. Anything else (an edited action, a renamed job) has no identity.
@@ -307,7 +309,12 @@ export function createRoutineRegistrar(opts: {
   const jobOfRoutine = new Map<string, string>()
   const appOfJobId = new Map<string, string>()
   let reading = false
+  /** Reads under way (`reconcile`, `trigger`), and whether the last full pass could read the apps: `settled()` is true only for none and true. */
+  let inFlight = 0
   let passed = false
+  /** routine id → every owner any read declared for it, never emptied by a later or partial read. */
+  const seenOwners = new Map<string, Set<string>>()
+  const see = (id: string, owner: string): void => { const o = seenOwners.get(id) ?? new Set<string>(); o.add(owner); seenOwners.set(id, o) }
   let lastEventBindings: ResolvedEventBinding[] = []
   // Ids that had a job at the previous pass, and who owns each — durable when a statePath is set.
   const loaded = opts.statePath ? loadReconcilerState(opts.statePath) : { registered: new Set<string>(), owners: new Map<string, string>() }
@@ -341,7 +348,7 @@ export function createRoutineRegistrar(opts: {
       errors.push({ file: routinesDir, error: `routines folder not readable: ${err instanceof Error ? err.message : String(err)}` })
     }
     for (const { id, file } of scanned) {
-      declared.set(id, WORKSPACE_OWNER)
+      declared.set(id, WORKSPACE_OWNER); see(id, WORKSPACE_OWNER)
       let source: string
       try {
         source = readFileSync(file, "utf8")
@@ -353,7 +360,7 @@ export function createRoutineRegistrar(opts: {
       try {
         const manifest = parseRoutineManifest(source)
         // The cron label uses the file's own id, which may differ from the folder name (and contain `/`).
-        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER)
+        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); see(manifest.frontmatter.id, WORKSPACE_OWNER)
         parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER })
       } catch (err) {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
@@ -369,7 +376,7 @@ export function createRoutineRegistrar(opts: {
     for (const app of apps) {
       const hostId = `${app.appId}/${app.id}`
       const owner = appOwner(app.appId)
-      declared.set(hostId, owner)
+      declared.set(hostId, owner); see(hostId, owner)
       let source: string
       try {
         source = readFileSync(app.file, "utf8")
@@ -406,7 +413,7 @@ export function createRoutineRegistrar(opts: {
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
         appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
-          declared.set(entry.name, entry.owner)
+          declared.set(entry.name, entry.owner); see(entry.name, entry.owner)
           parsed.push({ file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry })
         }
       } catch (err) {
@@ -426,6 +433,9 @@ export function createRoutineRegistrar(opts: {
 
   return {
     reconcile: createReconcileGate(async reconcileOpts => {
+      inFlight++
+      passed = false
+      try {
       const { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable } = await parseAll()
       lastParsed = parsed
 
@@ -624,6 +634,7 @@ export function createRoutineRegistrar(opts: {
       // Known owners need a pass that could read the apps: after one that could not, the lookups stay closed.
       passed = !(appsUnreadable || appAgentsUnreadable)
       return result
+      } finally { inFlight-- }
     }),
 
     async setAppRoutineEnabled(ref, enabled) {
@@ -635,7 +646,12 @@ export function createRoutineRegistrar(opts: {
     },
 
     async trigger(routineId) {
-      const { parsed, errors } = await parseAll()
+      inFlight++
+      let read: Awaited<ReturnType<typeof parseAll>>
+      try { read = await parseAll() } catch (err) { passed = false; throw err } finally { inFlight-- }
+      // A read can only close what is known, never open it: a readable one leaves `passed` to the next full pass.
+      if (read.appsUnreadable || read.appAgentsUnreadable) passed = false
+      const { parsed, errors } = read
       lastParsed = parsed
       const found = parsed.find(p => p.frontmatter.id === routineId)
       if (!found) {
@@ -672,21 +688,28 @@ export function createRoutineRegistrar(opts: {
     },
 
     settled() {
-      return passed
+      return passed && inFlight === 0
     },
 
-    appOfRoutine(ref) {
-      return appOfOwner(lastParsed.find(p => p.frontmatter.id === ref)?.owner ?? knownOwners.get(ref))
+    appsOfRoutine(ref) {
+      const owners = [...(seenOwners.get(ref) ?? []), ...lastParsed.filter(p => p.frontmatter.id === ref).map(p => p.owner), ...(knownOwners.has(ref) ? [knownOwners.get(ref)] : [])]
+      return [...new Set(owners.map(appOfOwner).filter((a): a is string => a !== undefined))]
     },
 
-    appOfJob(jobId) {
-      const made = appOfJobId.get(jobId)
-      if (made !== undefined || reading) return made
+    routineOfJob(jobId) {
+      if (reading) return undefined
       // The scheduler handed to the registrar may itself ask whose a job is (to hide its output): the label is read once, not again from there.
       reading = true
-      let label: string | undefined
-      try { label = cronScheduler.get(jobId)?.label } finally { reading = false }
-      return label?.startsWith(JOB_LABEL_PREFIX) ? appOfOwner(lastParsed.find(p => p.frontmatter.id === label.slice(JOB_LABEL_PREFIX.length))?.owner ?? knownOwners.get(label.slice(JOB_LABEL_PREFIX.length))) : undefined
+      try {
+        const label = cronScheduler.get(jobId)?.label
+        return label?.startsWith(JOB_LABEL_PREFIX) ? label.slice(JOB_LABEL_PREFIX.length) : undefined
+      } finally { reading = false }
+    },
+
+    appsOfJob(jobId) {
+      const made = appOfJobId.get(jobId)
+      const ref = this.routineOfJob(jobId)
+      return [...new Set([...(made !== undefined ? [made] : []), ...(ref !== undefined ? this.appsOfRoutine(ref) : [])])]
     },
 
     actingApp(job) {

@@ -86,7 +86,7 @@ async function withServer<T>(isolation: IsolationInput | undefined, fn: (rig: Ri
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
   const uninstallIso = installIsolation(isolation ? isolatedInput(appRegistry, isolation) : undefined)
   installRunApps(fakeRunner ? (runId: string) => (fakeRunner!.status as (r: string) => { appId?: string } | undefined)(runId)?.appId : undefined)
-  const uninstallRoutines = installRoutines(fakeRegistrar ? { appOfRoutine: ref => (ref.startsWith(`${RULES}/`) ? RULES : undefined), appOfJob: id => (id === "job-rules" ? RULES : undefined), settled: () => true } : undefined)
+  const uninstallRoutines = installRoutines(fakeRegistrar ? { appsOfRoutine: ref => (ref.startsWith(`${RULES}/`) ? [RULES] : []), appsOfJob: id => (id === "job-rules" ? [RULES] : []), routineOfJob: () => undefined, settled: () => true } : undefined)
   const uninstall = () => { uninstallIso(); installRunApps(undefined); uninstallRoutines() }
   try {
     return await fn({
@@ -775,7 +775,7 @@ describe("the routine and cron routes follow the app a routine or a job was made
     fakeRegistrar = {
       list: () => [], reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }), trigger: async () => ({ ok: true, summary: "x" }),
       setAppRoutineEnabled: async (ref: string) => { effects.push(`enable ${ref}`); return { registered: [], skipped: [], removed: [], errors: [] } },
-      eventBindings: () => [], settled: () => true, appOfRoutine: () => undefined, appOfJob: () => undefined, actingApp: () => undefined,
+      eventBindings: () => [], settled: () => true, appsOfRoutine: () => [], appsOfJob: () => [], routineOfJob: () => undefined, actingApp: () => undefined,
     }
     try { await withServer(isolated, fn) } finally { fakeCron = undefined; fakeRegistrar = undefined }
   }

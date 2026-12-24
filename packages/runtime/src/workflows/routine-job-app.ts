@@ -4,7 +4,7 @@
  * definition builds now (`RoutineRegistrar.actingApp`), has that identity: a job edited through `cron_update` or `PATCH /cron/:id`, or
  * renamed, has none. A fire a request asks for (`cron_run`) is the request's, and an app that is not isolated is left as it always was.
  */
-import { anyIsolated, inRequest, isIsolatedApp } from "../apps/isolated/reach.js"
+import { anyIsolated, inRequest, isIsolatedApp, jobApps } from "../apps/isolated/reach.js"
 import type { CronJob } from "../automation/cron-scheduler.js"
 import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
@@ -23,7 +23,8 @@ export function runRoutineJob<T>(job: CronJob, fn: () => Promise<T>, deps: Routi
 }
 
 export interface OutputDeps {
-  appOfJob: (jobId: string) => string | undefined
+  /** Every app the job's output may belong to (`jobApps`). */
+  appsOfJob: (jobId: string) => string[]
   /** `RoutineRegistrar.settled`. */
   settled: () => boolean
 }
@@ -33,9 +34,9 @@ export interface OutputDeps {
  * app is not known yet (the history is read back from disk before the registrar's first pass), `undefined` for any other job.
  * `job` is undefined for a run whose job is gone.
  */
-export function outputOwner(jobId: string, job: CronJob | undefined, deps: OutputDeps): { app: string } | "unknown" | undefined {
-  const app = deps.appOfJob(jobId)
-  if (app !== undefined) return isIsolatedApp(app) ? { app } : undefined
+export function outputOwner(jobId: string, job: CronJob | undefined, deps: OutputDeps): { apps: string[] } | "unknown" | undefined {
+  const apps = deps.appsOfJob(jobId).filter(isIsolatedApp)
+  if (apps.length > 0) return { apps }
   if (deps.settled() || !anyIsolated()) return undefined
   return job === undefined || (job.createdBy?.kind === "system" && job.label?.startsWith("routine:")) ? "unknown" : undefined
 }
@@ -51,11 +52,11 @@ export function announcedEvent(ev: SessionEvent, owner: (jobId: string) => Retur
 
 /** What the scheduler and its readers need from the registrar, as one set: whom a job acts for, what is announced, what is read back. */
 export function routineJobGuards(registrar: () => RoutineRegistrar | undefined, jobOf: (jobId: string) => CronJob | undefined) {
-  const ownerOf = (jobId: string) => outputOwner(jobId, jobOf(jobId), { appOfJob: id => registrar()?.appOfJob(id), settled: () => registrar()?.settled() === true })
+  const ownerOf = (jobId: string) => outputOwner(jobId, jobOf(jobId), { appsOfJob: id => { const r = registrar(); return r ? jobApps(r, id) : [] }, settled: () => registrar()?.settled() === true })
   return {
     runForJob: <T>(job: CronJob, fn: () => Promise<T>): Promise<T> => runRoutineJob(job, fn, { actingApp: j => registrar()?.actingApp(j) }),
     announceOn: (bus: SessionEventBus): SessionEventBus => ({ ...bus, emit: ev => bus.emit(announcedEvent(ev, ownerOf)) }),
     /** For a caller of the scheduler's readers: true when the job's returned text is not for this caller. */
-    hidden: (jobId: string): boolean => { const o = ownerOf(jobId); return o === "unknown" || (o !== undefined && isolatedAppRefusal(o.app) !== undefined) },
+    hidden: (jobId: string): boolean => { const o = ownerOf(jobId); return o === "unknown" || (o !== undefined && o.apps.some(a => isolatedAppRefusal(a) !== undefined)) },
   }
 }
