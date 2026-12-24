@@ -141,6 +141,13 @@ unchanged. With it:
   (`rule_denied`), unless a person lifted it for this very call: an approval
   the daemon consumed to start the call keeps the request open, because asking
   a person gives no right by itself.
+- A request answers to the rules of **its own target**, never to the tool that
+  launched the call. With a `target` (this app's tool B, opened by a call of
+  tool A), the daemon reads B's rules for the same session: its responders and
+  rule ids go on the request, a `deny` on B refuses it (`rule_denied`) even
+  when an approval lifted A's own `deny`, and with no rule on B the request
+  takes the owner's ordinary circuit. Without a `target`, nothing is taken from
+  A's rules.
 - A call opens at most 5 requests that are really created; a repeat of an open
   request takes no place, and a place is given back when opening fails. Beyond
   that, `429 app_call_request_limit`.

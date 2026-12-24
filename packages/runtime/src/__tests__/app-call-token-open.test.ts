@@ -46,14 +46,16 @@ function freePort(): Promise<number> {
   })
 }
 
+const operatorsOfSessions: Record<string, string> = { sess_a: "operator:writer", sess_ed: "operator:editor" }
+
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "app-call-open-"))
   rules = none
   clearCallTokens()
   installCallGate(createCallGate({
     loadRules: async () => ({ input: rules, sealMissing: false }),
-    chainOf: () => ({ agent: {}, launchers: [] }),
-    attestedOperatorOf: () => undefined,
+    chainOf: id => ({ agent: id !== undefined && operatorsOfSessions[id] ? { operator: operatorsOfSessions[id]! } : {}, launchers: [] }),
+    attestedOperatorOf: id => (id !== undefined ? operatorsOfSessions[id] : undefined),
     findApprovalForCall: () => undefined,
   }))
 })
@@ -63,9 +65,9 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-async function withServer(fn: (base: string, engine: ApprovalsEngine) => Promise<void>): Promise<void> {
+async function withServer(fn: (base: string, engine: ApprovalsEngine) => Promise<void>, engineOpts: Partial<Parameters<typeof createApprovalsEngine>[0]> = {}): Promise<void> {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(home, "sessions") })
-  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined) })
+  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined), ...engineOpts })
   const port = await freePort()
   const http = await startHttpServer({
     port,
@@ -166,7 +168,7 @@ describe("the rule read when the request opens", () => {
   it("an ask rule's answerers and rule are written on the request", async () => {
     rules = ask()
     await withServer(async (base) => {
-      const r = await open(base, mint().token)
+      const r = await open(base, mint().token, body({ target: TARGET }))
       expect(r.json.policyRuleId).toBeTruthy()
     })
   })
@@ -404,5 +406,77 @@ describe("a content a person already refused", () => {
       await decide(engine, first.json.id as string, "deny")
       expect((await open(base, mint({ sessionProved: false }).token, same)).status).toBe(201)
     })
+  })
+})
+
+describe("a request aimed at another tool of the app answers to THAT tool's rules", () => {
+  const A = "app:@example/notes/send_request"
+  const B = "app:@example/notes/send"
+  const SESSIONS: Record<string, string> = { sess_a: "operator:writer", sess_ed: "operator:editor" }
+  const asker = { operatorOfSession: (id: string) => SESSIONS[id], owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c: unknown, actor: string | undefined) => actor === "owner" }, resolveDelegation: (operator: string) => (operator === "operator:editor" ? { id: "g_editor" } : undefined), delegationHolders: async () => [{ operator: "operator:editor" }] }
+  const ruleBlock = (a: unknown, b?: unknown) => sealed({ defaults: { rules: { [A]: a, ...(b !== undefined ? { [B]: b } : {}) } } })
+  const askEditor = { decision: "ask", approver: ["operator://editor"] }
+  const askOwner = { decision: "ask", approver: ["owner"] }
+  const mintA = (over: Partial<Parameters<typeof mintCallToken>[0]> = {}) =>
+    mintCallToken({ appId: APP, toolId: "send_request", sessionId: "sess_a", sessionProved: true, gateCall: { site: "app", target: A, payload: { n: 1 }, sessionId: "sess_a", declaredDefault: "always", mutates: true }, ...over })
+
+  it("a delegate accepted for A cannot answer a request about B that the rules keep for the owner", async () => {
+    rules = ruleBlock(askEditor, askOwner)
+    await withServer(async (base, engine) => {
+      const r = await open(base, mintA().token, body({ target: B }))
+      expect(r.status).toBe(201)
+      expect(engine.get(r.json.id as string)).toMatchObject({ pendingResponder: "owner" })
+      await expect(engine.decideByDelegate(r.json.id as string, { operator: "operator:editor", sessionId: "sess_ed" }, "approve")).rejects.toThrow()
+      expect(engine.get(r.json.id as string)?.status).toBe("pending")
+      // The ids on the record are B's own, so a later call of B can recognise it.
+      expect((r.json.policyRuleIds as string[] | undefined)?.every(id => id.includes(B))).toBe(true)
+    }, asker)
+  })
+
+  it("the request about A itself still answers to A's rule (the delegate may answer)", async () => {
+    rules = ruleBlock(askEditor, askOwner)
+    await withServer(async (base, engine) => {
+      const r = await open(base, mintA().token, body({ target: A }))
+      expect(engine.get(r.json.id as string)).toMatchObject({ pendingResponder: "operator://editor" })
+    }, asker)
+  })
+
+  it("a deny on B refuses the request even when an exception lifted A's own deny", async () => {
+    rules = ruleBlock("deny", "deny")
+    await withServer(async (base, engine) => {
+      const r = await open(base, mintA({ approvalId: "apr_exception" }).token, body({ target: B }))
+      expect(r).toMatchObject({ status: 403, json: { error: "rule_denied" } })
+      expect(engine.list().length).toBe(0)
+    }, asker)
+  })
+
+  it("A's deny, lifted by an exception, does not stop a request about B that B's rule allows to be asked", async () => {
+    rules = ruleBlock("deny", askOwner)
+    await withServer(async (base) => {
+      expect((await open(base, mintA({ approvalId: "apr_exception" }).token, body({ target: B }))).status).toBe(201)
+      // Without the exception A's deny still stops everything the call asks, as before.
+      expect((await open(base, mintA().token, body({ target: B }))).status).toBe(403)
+    }, asker)
+  })
+
+  it("no rule on B: nothing is taken from A, the owner's ordinary circuit", async () => {
+    rules = ruleBlock(askEditor)
+    await withServer(async (base, engine) => {
+      const r = await open(base, mintA().token, body({ target: B }))
+      expect(r.status).toBe(201)
+      expect(r.json.policyRuleIds).toBeUndefined()
+      expect(engine.get(r.json.id as string)?.pendingResponder).not.toBe("operator://editor")
+      await expect(engine.decideByDelegate(r.json.id as string, { operator: "operator:editor", sessionId: "sess_ed" }, "approve")).rejects.toThrow()
+    }, asker)
+  })
+
+  it("a request with no target takes no responder and no rule id from A", async () => {
+    rules = ruleBlock(askEditor)
+    await withServer(async (base, engine) => {
+      const r = await open(base, mintA().token, body())
+      expect(r.status).toBe(201)
+      expect(r.json.policyRuleIds).toBeUndefined()
+      expect(engine.get(r.json.id as string)?.pendingResponder).not.toBe("operator://editor")
+    }, asker)
   })
 })

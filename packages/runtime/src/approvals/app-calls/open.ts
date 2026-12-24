@@ -16,6 +16,7 @@ import { isLoopbackDirect } from "../../operator-proof/loopback.js"
 import type { ApprovalsEngine } from "../engine.js"
 import type { ApprovalHostFacts } from "../classification.js"
 import type { CallGate } from "../call-gate/gate.js"
+import type { GateDecision } from "../call-gate/types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import { newOperationId } from "../request-intake/operation-id.js"
 import { daemonOnlyFieldSupplied } from "../request-intake/caller-fields.js"
@@ -79,10 +80,23 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
     return refuse(403, "app_call_undeclared", "the app's manifest declares neither this target nor this kind in approvals")
   }
 
-  // The rules read now. A `deny` stops the request, unless a person lifted it for this very call.
-  const looked = gate !== undefined && grant.gateCall !== undefined ? await gate.check({ ...grant.gateCall, peek: true }) : undefined
-  if (looked?.kind === "refuse" && grant.approvalId === undefined) {
-    return refuse(403, looked.refusal.code, looked.refusal.message, { ...(looked.refusal.rule !== undefined ? { rule: looked.refusal.rule } : {}) })
+  // The rules read now. A `deny` of the call itself stops the request, unless a person lifted it for this very call.
+  const own = gate !== undefined && grant.gateCall !== undefined ? await gate.check({ ...grant.gateCall, peek: true }) : undefined
+  if (own?.kind === "refuse" && grant.approvalId === undefined) {
+    return refuse(403, own.refusal.code, own.refusal.message, { ...(own.refusal.rule !== undefined ? { rule: own.refusal.rule } : {}) })
+  }
+  // What the request is about answers to THAT target's rules, never to the launching tool's: another tool's
+  // `deny` is never lifted by the approval that launched this call, and its responders are its own.
+  const aimed = target.target !== undefined && target.target !== grant.gateCall?.target
+  let looked: GateDecision | undefined
+  if (target.target === undefined) looked = undefined
+  else if (!aimed) looked = own
+  else if (gate !== undefined) {
+    const sessionId = grant.gateCall?.sessionId ?? grant.sessionId
+    looked = await gate.check({ site: "app", target: target.target, payload: body.payload, ...(sessionId !== undefined ? { sessionId } : {}), peek: true, pathWithoutRule: true })
+    if (looked.kind === "refuse") {
+      return refuse(403, looked.refusal.code, looked.refusal.message, { ...(looked.refusal.rule !== undefined ? { rule: looked.refusal.rule } : {}) })
+    }
   }
 
   const operationId = newOperationId()
