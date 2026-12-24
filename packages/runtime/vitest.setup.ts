@@ -15,6 +15,13 @@ import { initDataRoot } from "./src/apps/data-markers.js"
 // state — the exact failure mode this global override closes off. Individual
 // suites that need a specific fixture layout still set up their own temp
 // `$HOME` (this just supplies the default so no suite has to opt in).
+// `$AGENTPROTO_HOME` wins over `$HOME` in agentprotoHome(): left set by the
+// shell that launched the run, it would send every store of this package back
+// to the real directory despite the temp `$HOME` below. Dropped once, when the
+// setup file loads (before each test file); a suite that needs it sets it
+// itself, and its own value is left alone.
+delete process.env.AGENTPROTO_HOME
+
 let prevHome: string | undefined
 let prevCommandGuard: string | undefined
 let home: string
