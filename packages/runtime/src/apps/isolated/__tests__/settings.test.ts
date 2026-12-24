@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { announceIsolation, labelOfApp, labelTable, readIsolationSetting } from "../settings.js"
-import { agentprotoConfigSchema, validateConfig } from "../../../config/config-schema.js"
+import { agentprotoConfigSchema, findConfigKey, validateConfig, validateConfigKeyType, validateConfigKeyValue } from "../../../config/config-schema.js"
 import { OWN_ORIGIN_PANEL_APPS } from "../../builtin-apps.js"
 
 describe("host labels", () => {
@@ -54,5 +54,18 @@ describe("`apps.isolated` in the configuration file", () => {
       expect((parsed.apps as { isolated?: unknown }).isolated).toEqual(bad)
       expect(readIsolationSetting(parsed.apps).state).toBe("invalid")
     }
+  })
+})
+
+describe("`apps.isolated` in the key registry", () => {
+  it("is classified like apps.dataRoot: a restart, hand-edited, never written by config_set; its schema refuses nothing", () => {
+    const key = findConfigKey("apps.isolated")
+    const model = findConfigKey("apps.dataRoot")
+    expect(key).toBeDefined()
+    expect(key).toMatchObject({ writable: false, apply: "restart", section: model?.section })
+    expect(key?.help).toMatch(/hand-edit/)
+    expect(key?.help).toMatch(/config_set never writes/)
+    for (const bad of ["nope", 3, null, ["@ok/app", 4]]) expect(validateConfigKeyType("apps.isolated", bad).ok, JSON.stringify(bad)).toBe(true)
+    expect(validateConfigKeyValue("apps.isolated", ["@acme/a"]).ok).toBe(false)
   })
 })

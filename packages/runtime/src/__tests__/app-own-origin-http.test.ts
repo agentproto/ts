@@ -422,6 +422,7 @@ describe("review 3890: a WebSocket to the host of an app has its own refusal", (
       const a = await rig.upgrade(rig.label(RULES), "/sessions/x/pty")
       expect(a).toMatch(/403/)
       expect(await rig.upgradeBody(rig.label(RULES), "/sessions/x/pty")).toMatch(/forbidden_isolated_route/)
+      expect(await rig.upgradeBody("abc123.sandbox.localhost:" + rig.port, "/sessions/x/pty")).toMatch(/forbidden_sandbox_origin/)
     })
   })
 })
