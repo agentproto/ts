@@ -108,3 +108,26 @@ describe("inboxUnavailable", () => {
     expect([404, 403, 500, 0].map(inboxUnavailable)).toEqual(["too-old", "forbidden", "error", "error"])
   })
 })
+
+describe("a request of another isolated app, listed with its content withheld", () => {
+  const body = {
+    items: [{
+      source: "approval", id: "apr_w1", reason: "app-request", state: "pending", openedAt: "2026-12-24T10:00:00.000Z",
+      answer: { method: "POST", path: "/approvals/apr_w1/decision" },
+      approval: { id: "apr_w1", status: "pending", kind: "k", appId: "@acme/desk", requestedAt: "2026-12-24T10:00:00.000Z", withheld: "app_isolated", view: { state: "pending", reason: "app-request" } },
+    }],
+    history: "approvals-only", limit: 50,
+  }
+  it("keeps the marker and the app, so a page can say the content is in the app, and does not flag it unreadable", () => {
+    const page = readInbox(body)
+    const item = page.items[0]!
+    expect(item.approval).toMatchObject({ id: "apr_w1", withheld: "app_isolated", appId: "@acme/desk", title: "" })
+    expect(item.unreadableContent).toBeUndefined()
+    expect(approvalsOfInbox(page).map(a => a.withheld)).toEqual(["app_isolated"])
+  })
+  it("reads the same through the entry without React", async () => {
+    const read = await import("../read-entry.js")
+    expect(read.readInbox(body).items[0]!.approval?.withheld).toBe("app_isolated")
+    expect(Object.keys(read)).not.toContain("ApprovalCard")
+  })
+})

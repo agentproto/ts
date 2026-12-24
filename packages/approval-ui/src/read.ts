@@ -56,6 +56,8 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   const forSession = requester?.kind === "session" ? undefined : str(raw.originSessionId)
   const requestedAt = str(raw.requestedAt)
   const expiresAt = str(raw.expiresAt)
+  const appId = str(raw.appId)
+  const withheld = str(raw.withheld)
   return {
     id,
     title: str(raw.title) ?? "",
@@ -71,6 +73,8 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
     ...(raw.preview !== undefined ? { preview: raw.preview } : {}),
     ...(requestedAt !== undefined ? { requestedAt } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(appId !== undefined && appId !== "" ? { appId } : {}),
+    ...(withheld !== undefined && withheld !== "" ? { withheld } : {}),
   }
 }
 

@@ -29,6 +29,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./read": {
+      "types": "./dist/read-entry.d.ts",
+      "import": "./dist/read.mjs",
+      "default": "./dist/read.mjs"
+    },
     "./styles.css": "./src/styles.css",
     "./package.json": "./package.json"
   },
