@@ -39,13 +39,22 @@ export interface ApprovalItem {
   requester?: ApprovalRequester
   /** The session the request was asked for, as the sender named it (not an identity). */
   forSession?: string
-  /** The preview as the daemon wrote it (`summary`, `sections`, `links`). Read by {@link readPreview}. */
+  /** The preview as the daemon wrote it (`summary`, `sections`, `links`). Read by {@link describePreview}. */
   preview?: unknown
   requestedAt?: string
   expiresAt?: string
 }
 
 export type ApprovalDecision = "approve" | "deny"
+
+/** Longest reason a refusal carries: the same bound as the other reasons the daemon records. */
+export const DENY_REASON_MAX = 500
+
+/** Third argument of `onDecide`. Present only for a refusal that came with a reason. */
+export interface DecideOptions {
+  /** Why the person refused: one clean line, never empty, at most {@link DENY_REASON_MAX} characters. */
+  reason?: string
+}
 
 /**
  * How one decision attempt ended. The app maps its own transport to this once;

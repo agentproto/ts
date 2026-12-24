@@ -9,6 +9,7 @@
  *  - one decision at a time: a second click while one is in flight, or after
  *    one was sent, sends nothing;
  *  - a refusal is one generic message, never the reason;
+ *  - the optional deny reason is plain text: never HTML, never logged, never sent with an approve;
  *  - "decided elsewhere" asks the app to refresh, it never retries;
  *  - a failure that can be retried unlocks the buttons and says so;
  *  - the package never re-reads a one-time ticket: it holds none.
@@ -21,7 +22,7 @@ import { PreviewDetails } from "./preview-view.js"
 import { label, type Labels, type LabelKey } from "./labels.js"
 import { Facts, OriginBadge, SafeText, TypeBadge, When } from "./parts.js"
 import { cleanText } from "./text.js"
-import type { ApprovalDecision, ApprovalExtraAction, ApprovalItem, DecideResult } from "./types.js"
+import { DENY_REASON_MAX, type ApprovalDecision, type ApprovalExtraAction, type ApprovalItem, type DecideOptions, type DecideResult } from "./types.js"
 
 export interface ApprovalRequestProps {
   approval: ApprovalItem
@@ -30,7 +31,12 @@ export interface ApprovalRequestProps {
   /** Locale of the dates (`fr`, `en-GB`...). Defaults to the browser's. */
   locale?: string
   /** Send one decision. Without it there is no button. Never called twice for one click run. */
-  onDecide?: (approval: ApprovalItem, decision: ApprovalDecision) => Promise<DecideResult>
+  onDecide?: (approval: ApprovalItem, decision: ApprovalDecision, options?: DecideOptions) => Promise<DecideResult>
+  /**
+   * Offer an optional "reason" field next to the buttons. Its text goes to `onDecide` as
+   * `{ reason }`, only for a deny and only when it is not empty. Off by default.
+   */
+  denyReason?: boolean
   /** Asked after "decided elsewhere", so the app reads the request again. */
   onRefresh?: () => void | Promise<void>
   /** Card: the "View" button. Without it there is no such button. */
@@ -56,6 +62,11 @@ const FAILURE: Record<"forbidden" | "not-found" | "elsewhere" | "retry", { messa
   retry: { message: "decision.retry", locked: false },
 }
 
+/** One clean line of at most {@link DENY_REASON_MAX} characters, without an ellipsis; empty when nothing readable is left. */
+function cleanReason(raw: string): string {
+  return Array.from(cleanText(raw, Number.MAX_SAFE_INTEGER)).slice(0, DENY_REASON_MAX).join("").trim()
+}
+
 function Heading({ level, id, children }: { level: 1 | 2 | 3 | 4; id: string; children: ReactNode }) {
   const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4"
   return (
@@ -71,6 +82,7 @@ export function ApprovalRequest({
   labels,
   locale,
   onDecide,
+  denyReason,
   onRefresh,
   onOpen,
   onClose,
@@ -85,6 +97,7 @@ export function ApprovalRequest({
   const lock = useRef(false)
   const alive = useRef(true)
   const decidedFor = useRef(approval.id)
+  const [reason, setReason] = useState("")
   // Bumped when the component is reused for another request: an answer still in flight
   // for the earlier one is then ignored, whatever it says.
   const generation = useRef(0)
@@ -102,6 +115,7 @@ export function ApprovalRequest({
     generation.current += 1
     lock.current = false
     if (phase.kind !== "idle") setPhase({ kind: "idle" })
+    if (reason !== "") setReason("")
   }
 
   const run = useCallback(
@@ -144,7 +158,9 @@ export function ApprovalRequest({
 
   const decide = (decision: ApprovalDecision) => {
     if (!onDecide) return
-    void run(() => onDecide(approval, decision))
+    // The reason goes with a deny only, and only when something readable is left of it.
+    const text = decision === "deny" && denyReason ? cleanReason(reason) : ""
+    void run(() => (text === "" ? onDecide(approval, decision) : onDecide(approval, decision, { reason: text })))
   }
 
   // A card with a page to go to shows a bounded preview; without one it shows everything it can.
@@ -159,6 +175,8 @@ export function ApprovalRequest({
   const hasControls = pending && (onDecide !== undefined || (extraActions?.length ?? 0) > 0)
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    // Escape in the reason field must not close the page and lose what was typed.
+    if (e.target instanceof HTMLElement && e.target.dataset.slot === "deny-reason") return
     if (full && onClose && e.key === "Escape" && !e.defaultPrevented) {
       e.preventDefault()
       onClose()
@@ -229,6 +247,28 @@ export function ApprovalRequest({
         <p className="apui-note" data-slot="approve-on-page">
           {label(labels, "preview.approveOnPage")}
         </p>
+      ) : null}
+
+      {hasControls && onDecide && denyReason ? (
+        <div className="apui-reason" data-slot="deny-reason-field">
+          <label htmlFor={`${uid}-reason`}>{label(labels, "decision.reasonLabel")}</label>
+          <input
+            id={`${uid}-reason`}
+            type="text"
+            data-slot="deny-reason"
+            className="apui-input"
+            value={reason}
+            maxLength={DENY_REASON_MAX}
+            disabled={busy}
+            autoComplete="off"
+            enterKeyHint="done"
+            aria-describedby={`${uid}-reason-hint`}
+            onChange={e => setReason(e.target.value)}
+          />
+          <p id={`${uid}-reason-hint`} className="apui-muted">
+            {label(labels, "decision.reasonHint")}
+          </p>
+        </div>
       ) : null}
 
       <div className="apui-actions" role="group" aria-label={label(labels, "decision.group")} hidden={!hasControls && !onOpen && !(full && onClose)}>
