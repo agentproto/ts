@@ -78,13 +78,15 @@ async function writeManifest(dir: string, kind: "tools" | "drivers", id: string,
 }
 
 /** An installable app exposing `<prefix>_list` (read) and `<prefix>_leads_upsert` (write), each backed by a node driver. */
-async function buildApp(opts: { id: string; prefix: string; read?: string; write?: string }): Promise<string> {
+async function buildApp(opts: { id: string; prefix: string; read?: string; write?: string; door?: boolean }): Promise<string> {
   const dir = await mkdtemp(join(home, "app-"))
   const listId = opts.read ?? `${opts.prefix}.list`
   const upsertId = opts.write ?? `${opts.prefix}.leads.upsert`
   await defineApp({
     id: opts.id,
     name: opts.id,
+    // `app_tool_call` reaches only the tools of a UI's allowlist, so the app that the door test calls through it declares one.
+    ...(opts.door ? { ui: { html: "<p>ledger</p>", tools: [listId] } } : {}),
     agents: [
       {
         agent: defineAgent({
@@ -227,7 +229,7 @@ describe("a tool name written with dots in an allow or deny list", { timeout: 12
   let warn: ReturnType<typeof vi.spyOn>
   beforeEach(async () => {
     warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    await install(await buildApp({ id: "@t/ledger", prefix: "ledger" }))
+    await install(await buildApp({ id: "@t/ledger", prefix: "ledger", door: true }))
     await install(await buildApp({ id: "@t/shop", prefix: "shop", read: "shop.items.list", write: "shop.items.write" }))
   }, 120_000)
   afterEach(() => warn?.mockRestore())
@@ -301,7 +303,9 @@ describe("a tool name written with dots in an allow or deny list", { timeout: 12
     expect((await callAs(free, "ledger_list", { q: "x" })).isError).toBe(false)
     expect((await routeAs(free, "@t/ledger", "ledger.list")).isError).toBe(false)
     const door = (id: string) => callAs(id, "app_tool_call", { appId: "@t/ledger", tool: "ledger.list", args: { q: "x" } })
+    // The undenied call through the door must succeed, or a refusal below would prove nothing.
     const freeDoor = await door(free)
+    expect(freeDoor.isError, freeDoor.text).toBe(false)
     for (const [surface, run] of [
       ["mount", (id: string) => callAs(id, "ledger_list", { q: "x" })],
       ["route", (id: string) => routeAs(id, "@t/ledger", "ledger.list")],
@@ -309,8 +313,8 @@ describe("a tool name written with dots in an allow or deny list", { timeout: 12
     ] as const) {
       const a = await run(dotted)
       const b = await run(exact)
-      if (surface === "door" && !freeDoor.isError) expect(a.isError, surface).toBe(true)
-      else if (surface !== "door") expect(a.isError, surface).toBe(true)
+      expect(a.isError, `${surface}: dotted`).toBe(true)
+      expect(b.isError, `${surface}: exact`).toBe(true)
       expect({ surface, refused: a.isError }).toEqual({ surface, refused: b.isError })
       expect({ surface, text: a.text.replace(/\d+/g, "N").replace(/ledger\.list|ledger_list/g, "T") }).toEqual({ surface, text: b.text.replace(/\d+/g, "N").replace(/ledger\.list|ledger_list/g, "T") })
     }
