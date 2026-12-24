@@ -42,6 +42,11 @@ export const appToolDoc = defineToolFamilyDoc({
       command: "agentproto app pack /path/to/app --out code-team.agentapp",
       note: "Builds a `.agentapp` bundle that `app_install {file}` accepts. Also `app unpack`, `app init`, `app validate`, `app build`, `app dev` and `app serve`; no MCP tool.",
     },
+    {
+      verb: "app",
+      command: "agentproto app setup @example/code-team --yes --answer cloud-computer=none",
+      note: "Runs the app's `setup[]` steps (`app_setup_run`); `--dry-run` is `app_setup_status`'s evaluation. Exit 0 once the app is ready.",
+    },
   ],
   seeAlso: ["ap-apps", "app-data", "app-ui", "ap-import-mcp", "approvals"],
   tools: {
@@ -106,10 +111,36 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
-      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `setup: {state, pending}` appears for an app that declares `setup[]` steps (`ready` or `required`, with the ids of the unsatisfied required steps; `checks` counts the check steps not evaluated here, see `app_setup_status`); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
       pitfalls: [
         "Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`.",
         "An app whose `ui.hidden` is true is still listed here (with its tools, routines and data); it is only left out of the panel launcher.",
+      ],
+    },
+    app_setup_status: {
+      effect: "read",
+      examples: [
+        { label: "Where does setup stand", args: { appId: APP_ID }, outcome: "Per step `status` (`done`, `skipped`, `declined`, `not-applicable`, `pending`, `failed`), what a pending step `needs`, and `state: ready | required`." },
+      ],
+      returns: "`{appId, state, steps[], pending[], errors[], answers}`. `answers` holds only non-secret values. A `check` step is evaluated live and is never recorded as done; a command check is not run here.",
+      pitfalls: [
+        "Nothing is recorded: it is the same evaluation as `app_setup_run {dryRun: true}` without answers.",
+        "An app that declares no `setup[]` answers `state: ready` with no steps.",
+      ],
+    },
+    app_setup_run: {
+      effect: "write",
+      examples: [
+        { label: "Finish setup headless", args: { appId: APP_ID, yes: true }, outcome: "Applies every default, then stops at the steps that need a human; they come back `pending` with their `needs`." },
+        { label: "Answer a choice", args: { appId: APP_ID, answers: { "cloud-computer": "none" } }, outcome: "Records the answer, then continues with the later steps." },
+        { label: "Re-run one step", args: { appId: APP_ID, only: ["cloud-computer"], force: true }, outcome: "Re-asks that step; steps whose `when` depends on it are marked pending." },
+      ],
+      returns: "Same shape as `app_setup_status`, after the pass. `errors[].code` is `setup_failed` (a step errored or a required `check` failed; the pass stops there), `setup_unsupported_step` (a `prompt` with a secret, `pairing`, `oauth`, `cmd` or vendor `x-*` step; the other steps still run) or `setup_consent_required` (a command needs `allowSetupCmd`).",
+      pitfalls: [
+        "A step that is already `done` under the same definition is not replayed; `force` ignores the ledger, `skip_if` and the probes, never `when`.",
+        "`yes` applies defaults only; it never grants `allowSetupCmd`, and an `external` step stays pending until `answers[<id>]` is `true`.",
+        "An unknown step id in `only`, `decline` or `answers`, or an unknown field, is refused.",
+        "`agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<value>] [--decline <id>] [--allow-setup-cmd]` runs the same engine.",
       ],
     },
     app_apply: {
@@ -394,7 +425,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       effect: "external",
       examples: [
         { label: "Link to one session", args: { appId: APP_ID, sessionId: "sess_example", telegramUserId: "123456789" }, outcome: "Returns `{linkToken, exp, appId, sessionId, telegramUserId}`; openable for 1 hour by default." },
-        { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15." },
+        { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15. An `approvalId` claim is only accepted for the approval page app." },
       ],
       returns:
         "`linkToken` to embed in the link the bot sends, and `exp`. When a device is paired and a public base is known, also `linkKind: \"device\"` and the permanent `url` (`/d/<route>/apps/<appId>/ui/<path>`); otherwise `linkKind: \"token\"` and a `fallbackReason`.",

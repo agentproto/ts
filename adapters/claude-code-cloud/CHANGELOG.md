@@ -1,5 +1,33 @@
 # @agentproto/adapter-claude-code-cloud
 
+## 0.3.24
+
+### Patch Changes
+
+- c3568c0: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [01d9736]
+- Updated dependencies [c3568c0]
+- Updated dependencies [237326c]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/adapter-claude-sdk@0.7.54
+  - @agentproto/harness@4.6.0
+
 ## 0.3.23
 
 ### Patch Changes

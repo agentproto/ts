@@ -1,5 +1,0 @@
----
-"@agentproto/runtime": minor
----
-
-Add `GET /sessions/:id/prs`, returning the live GitHub state of every pull request a session opened: number, url, title, draft flag, state (`open` / `merged` / `closed`), base and head branch names, mergeable state, review decision, CI checks (name, status, conclusion, `total` and `truncated`, read cap 100) and changed files (path, additions, deletions, capped at 100 with `total` and `truncated`). The daemon reads GitHub through its labelled `gh` runner with one GraphQL call per PR, at most 4 calls in parallel and at most 20 PRs enriched per page (`truncated` / `totalOpened` on the page when more were opened), caches the page per session for 30 s (sharing one in-flight fetch and keyed by the session's current PR list), and answers `partial: true` with a `reason` when GitHub is unreachable. Owner/repo names from recorded PR URLs are validated before reaching `gh`. The route uses the same session gate as `GET /sessions/:id/browsers` (daemon bearer or a link token whose `sessionId` claim is `:id`).

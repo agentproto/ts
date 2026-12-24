@@ -16,6 +16,7 @@ import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { DriverHandle, ExecuteFn } from "@agentproto/driver"
 import {
   createDaemonToolRegistry,
+  toolIdsByNeed,
   mergeAppAndDaemonToolRegistry,
   type AppToolRegistry,
   type DispatchTool,
@@ -225,5 +226,21 @@ describe("mergeAppAndDaemonToolRegistry (BRIEF-D)", () => {
     const compiled = compileWorkflow(handle, merged)
     await runWorkflow({ workflow: compiled, input: {} })
     expect(calls).toEqual(["daemon.only"])
+  })
+})
+
+describe("toolIdsByNeed", () => {
+  it("separates optional-only tools from tools a required step also cites, nested steps included", () => {
+    const wf = defineWorkflow({
+      name: "Needs", id: "needs", description: "Mixed needs.", version: "0.1.0", inputs: {}, outputs: {},
+      steps: [
+        { id: "a", kind: "tool", tool: "only_optional", optional: true },
+        { id: "b", kind: "tool", tool: "both", optional: true },
+        { id: "c", kind: "map", over: "$input.xs", steps: [{ id: "d", kind: "tool", tool: "both" }, { id: "e", kind: "tool", tool: "plain" }] },
+      ],
+    } as never)
+    const { required, optionalOnly } = toolIdsByNeed(wf)
+    expect([...required].sort()).toEqual(["both", "plain"])
+    expect([...optionalOnly]).toEqual(["only_optional"])
   })
 })

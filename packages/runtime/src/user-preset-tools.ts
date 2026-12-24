@@ -70,7 +70,7 @@ export function registerUserPresetTools(server: McpServer, deps: UserPresetTools
       "`~/.agentproto/presets.json`. Each preset is a reusable, named " +
       "subset of the spawn/session config axes (harness, model, route, " +
       "access, posture, effort, contextProfile, cwd, skills, bundles, " +
-      "browser) plus `lastUsedAt` (ISO 8601), stamped the last time a spawn " +
+      "browser), an optional `note` (free text: the rule the favorite encodes) with its `notedAt` (ISO 8601), plus `lastUsedAt` (ISO 8601), stamped the last time a spawn " +
       "resolved a `presetId` to it. Pass `includeRecent: true` to ALSO " +
       "return up to 5 distinct recent spawn configurations (harness, model, " +
       "profileRef, cwd) derived from this host's own recent session " +
@@ -152,7 +152,10 @@ export function registerUserPresetTools(server: McpServer, deps: UserPresetTools
       "`/sessions/agent`, `/sessions/chat`) resolves and applies at " +
       "lower precedence than the caller's own explicit fields. Editing an " +
       "existing preset without naming `lastUsedAt` preserves its current " +
-      "stamp rather than clearing it.",
+      "stamp rather than clearing it. Saving replaces the whole preset: " +
+      "re-saving without `note` (or `notedAt`) removes it; only `lastUsedAt` " +
+      "is carried over. `note` is free text (the rule this favorite " +
+      "encodes) and `notedAt` is an ISO 8601 date or datetime (when it was set).",
     userPresetSchema.shape,
     async input => {
       try {

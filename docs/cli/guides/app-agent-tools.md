@@ -109,6 +109,7 @@ own `tools:`.
   most. `telegramUserId`, `botAlias`, `sessionTtlMs`, `exp`, `kind`, `appId`
   (and the audit stamps `authIp`, `authUaHash`) are reserved and refused, and
   `sessionId` must come through its own argument, not through `claims`.
+  The `approvalId` claim is only accepted for the approval page app.
 
 At least one of `sessionId` or a non-empty `claims` is required. A link with
 no `sessionId` claim reads no session over HTTP; it only calls the tools the
@@ -151,7 +152,7 @@ What a link-SESSION token can reach, and nothing more:
   for such an id either. A token may carry both `sessionId` and
   `browserSessionId`; each keeps its own rule.
 - **One daemon approval**, for a token with an `approvalId` claim (pass it
-  through `claims`): `GET /approvals/<approvalId>` reads that approval (the
+  through `claims`; the token's app must be the approval page app): `GET /approvals/<approvalId>` reads that approval (the
   same record the route returns to the operator, no card ticket) and
   `POST /approvals/<approvalId>/decision/telegram` with
   `{"decision":"approve"|"deny"}` decides it through the `telegram` channel.

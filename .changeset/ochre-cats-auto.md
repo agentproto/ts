@@ -1,5 +1,0 @@
----
-"@agentproto/runtime": minor
----
-
-Restarting, migrating or continuing a session fresh no longer cancels its open tool jobs and drops their pending reports: they move to the successor session, which gets the one report per job. This runs on the registry's `continued` retirement event, before any kill, so a restart that leaves the old row alive (sandbox) is covered too. What moves is the jobs already detached and the reports waiting or in flight (a delivery in flight is retried on the successor); a call that had not detached yet ends with its request, as before. A session can also read, with `tool_job_get`, the jobs of the session it continues. Wait adapters read the caller from the job at the moment of use and may declare an optional `retarget(job, fromSessionId)`; `approval_wait` re-points its persisted wake target with it. This affects any host where a call detached, including an unconfigured one: the wait tools of the built-in table (`session_monitor`, `inbox_wait`, `approval_wait`) detach without any `tools.detach` setting. A host with no detached call has no open jobs and sees no change.

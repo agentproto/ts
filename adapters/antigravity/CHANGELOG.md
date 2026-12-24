@@ -1,5 +1,30 @@
 # @agentproto/adapter-antigravity
 
+## 1.0.13
+
+### Patch Changes
+
+- 237326c: Let an agent CLI declare read+write state directories (`confinedWritePaths`) granted on a sandbox-confined spawn, and declare the Antigravity state directory there so its language server can start under the Seatbelt profile.
+- Updated dependencies [237326c]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/harness@4.6.0
+
 ## 1.0.12
 
 ### Patch Changes

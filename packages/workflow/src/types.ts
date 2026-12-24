@@ -167,6 +167,13 @@ export interface StepTool {
   /** Cache this step's output under the run's cacheKey; only its resolved
    *  `inputs` are hashed (not `context`/secrets). Default false. */
   cacheable?: boolean
+  /** Hand-tuned ahead of the generated JSON Schema (not yet in
+   *  `resources/aip-15/draft/WORKFLOW.schema.json`).
+   *  When true, a tool that is not registered when the step starts does not
+   *  fail the step: it succeeds with `{ "unavailable": true, "tool": "<id>" }`
+   *  and the workflow continues. Only the tool's absence is tolerated.
+   *  Default false. */
+  optional?: boolean
 }
 export interface StepBranch {
   kind: "branch"

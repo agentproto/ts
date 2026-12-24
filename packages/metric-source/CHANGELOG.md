@@ -1,5 +1,12 @@
 # @agentproto/metric-source
 
+## 0.2.7
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.2.6
 
 ### Patch Changes

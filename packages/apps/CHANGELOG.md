@@ -1,5 +1,57 @@
 # @agentproto/apps
 
+## 0.31.0
+
+### Minor Changes
+
+- 560d9fe: The approvals panel has a "Rules" tab. It reads the rules and previews what the rules would say for an agent and a tool, with the grant the operator's command gives: the page takes the one-time code from its address, erases it from the address bar at once, exchanges it on its first read for a token valid 15 minutes, and keeps that token in the page's memory only (nothing in a storage, a cookie or an address; a reload needs the command again). Reads are made one after the other. The tab shows one row per rule (layer, target, verdict, responders, exception, timeout, and whether it was read from an older setting or is not understood), the provenance of the seal once at the top, the rules written by hand in the configuration with the effect they really have, and says why whenever a list is empty or a row could not be read. The preview always lists what it takes for granted and what it cannot judge. Without a grant the tab stays visible and says how to open it; the other tabs work as before. Everything the page receives is escaped before it is shown.
+- 48ada03: A read-only approvals panel. It lists what waits for a person (requests, held harness prompts, questions) and the requests already decided, and says for each one why it is there, since when, and where to answer. It decides nothing and holds no link that does. It is served on an origin of its own and reads the daemon's inbox there, the one read that origin may make; no tool is added. It is opened at `/apps/@agentproto/approvals/ui` on the daemon's address (the page redirects to its own origin); it is not in the app catalog, and a link to it comes later.
+
+  `GET /approvals/inbox` takes `decided=true`: every decided request (any status but `pending`), newest opened first, with the same cursor. Only `true` is admitted, and it cannot be combined with `status` or `state`. The id `@agentproto/approvals` belongs to the panel: an installed app cannot take it.
+
+  The registry no longer loads a record stored under the id of a built-in panel that is served on its own origin (an app installed before the panel existed): the panel is served under that id, the daemon logs one line naming the id, and the record and the app's files are left where they are.
+
+- d22d127: Remove the Code Team and Content Team apps from `@agentproto/apps`. The `codeTeam` and `contentTeam` exports, the `@agentproto/apps/code-team` and `@agentproto/apps/content-team` subpaths and their agents and workflows are gone, and `agentproto-apps-sync` no longer emits them or lists them in the catalog. The package is still 0.x, where a minor carries breaking changes.
+
+  Migration: stop importing them. If you still want either team, copy its agents and workflows from the last published version into your own app and declare it with `@agentproto/app`.
+
+  `agentproto-apps-sync` only writes; it removes nothing. A machine that already ran it keeps the `code-team` and `content-team` folders and any installed copy until they are removed by hand (uninstall the apps and delete `<base-dir>/code-team` and `<base-dir>/content-team`). A fresh sync rewrites the catalog, so the two entries disappear from it; only the folders and the installation remain. The mastra-agent adapter test drops its Code Team case, and the `ap-apps` skill examples use a placeholder app id.
+
+- bcb98fb: Adds a folder-form `mail-triage` app to the package (`app_install {dir}`), version 0.3.0. Its triage rules are data in the app data directory, seeded from neutral starting rules (three families, a short guard, a never-file list, an order and a cap, with no address or sender). `lib/rules.mjs` composes every query (family query, guard, cap, order, switched-off families, added senders) and the bundled `mailtriage.rules.get` tool serves it through a `cli` driver that receives `AGENTPROTO_APP_DATA_DIR`. The package `files` now include `mail-triage`. The existing `./mail-triage` export is unchanged.
+
+  The folder form keeps the app id `@agentproto/mail-triage` and the agent id `@agentproto/triager` on purpose: installing it replaces the earlier `defineApp` form in place. That form and its `./mail-triage` export will be removed in a later change.
+
+- ae62eb8: The folder-form `mail-triage` app now keeps a report of each triage pass. `lib/runs.mjs` owns the pass schema (`runs/<id>.json`, `runs/index.json`, `waiting.json`), the day, week and month totals (filed, marked read, trashed, drafts created, replies sent; a value that was not measured is `null`, never 0) and the health of the triage. A pass left started past `settings.stale_after_min` reads as failed without rewriting its file, and a later report replaces that failure. Three bundled tools, each with its `cli` driver and a proposed agreement level in its `TOOL.md`, are declared in `APP.md`: `mailtriage.run.open`, `mailtriage.run.record` (minimal shape check only) and `mailtriage.run.list` (paginated, with period, family and failure filters).
+- 2d3b3f1: Mail Triage now ships a screen: the shell of the folder app, with its four pages (To answer, History, Rules, More), a bottom bar on phones and the mailbox in use at the top.
+
+  The shell shows the states a page can be in: loading rows, no mailbox connected, a mailbox that can be read but not sorted (its actions stay greyed), a mailbox that does not answer (with a retry), and "Not measured" when the bridge fails. Rights read in plain words (read, sort, write a draft, send). Labels are English, with a French table chosen from the browser language. `APP.md` declares the `ui.path` and the `ui.tools` for the whole screen, and `build:ui:mail-triage` builds the page into the gitignored `.agentproto/ui/index.html`.
+
+- b5782a3: `maintain` can now settle the work stopped sessions leave behind, not only report it. With `applyMerged` and the new `resolveLeftovers` (CLI: `--apply-merged --resolve-leftovers`), a worktree idle for 48 h with uncommitted changes or a detached HEAD is committed on a branch, locally, so the next run can review it; a tip the reviewer called `salvage` is pushed, opened as a draft PR (`maxDraftPrs`, default 5 per run) and its worktree removed, branch kept.
+
+  Nothing is pushed or committed when it may hold a secret, unpushed work never goes to a public repository, and a PR somebody closed is not reopened. The report gains a "Leftovers" section with what was settled, what waits, and one short "Needs your answer" list. `worktree_gc` exposes the same pass as `leftovers` and `maxNewPrs`; `@agentproto/worktree` exports `resolveLeftovers`. Off by default.
+
+- 608dd86: `maintain_run` nests its reviewer sessions under the repo-maintenance app's new permanent `repo-maintenance` agent, started when it is not live, or under the `supervisorSessionId` input.
+
+### Patch Changes
+
+- f120a34: `@agentproto/app-client/poll` adds `poll(fn, { intervalMs, pauseWhenHidden, signal, backoff, immediate })`, which runs `fn` on a repeating, non-overlapping schedule and returns `stop()`. While the document is hidden it stops polling the daemon, and it runs `fn` again as soon as the page is visible. The work-board and review panels now use it, so a hidden panel no longer polls.
+- 318b02f: The rules are read by the operator only, and the approvals panel can now be handed that read for a short time. `POST /approvals/rules/grant` gives a one-time code (valid 60 seconds) against the operator's own proof, and to nothing else: not a session, an app call, a paired device, a link, a claimed or anonymous call, and not a request that carries an `Origin`. On the panel's own host, `GET /approvals/rules` and `GET /approvals/rules/preview` now pass the edge as reads the panel declares; they answer 403 unless the request carries a grant. The first read of the rules presents the code (`x-approvals-code`) and gets back a token (`x-approvals-grant`) valid 15 minutes; the code is then spent, and two presentations at once cannot both succeed. The token opens those two reads on that host and nothing else, is never part of an address, and changes nothing when presented anywhere else. Both are kept hashed in the daemon's memory only, compared in constant time, capped, never logged, and lost at a restart. Answers made with a grant carry `cache-control: no-store`. The operator's proof on the usual host reads the rules as before.
+
+  The approvals panel's note that more entries exist than were read now has its own documented constant; its behavior is unchanged.
+
+- cf3a2a8: `maintain --resolve-leftovers` no longer waits a flat 48 h before it settles a worktree. The wait now follows how the last agent session in it ended: 1 h when it was marked completed, 6 h when it was stopped and its parent is closed or it had none, 24 h when it may resume (parent still open, turn cut short, daemon restart, idle reap, crash, usage cap), and 48 h when no agent session is known. It counts from the last change or the session's end, whichever is later. A repo's `gc.minIdleHours` still wins when set. A worktree left alone says which wait applies and why. `@agentproto/worktree` exports `leftoverIdleRule` and `LEFTOVER_IDLE_HOURS` in place of `DEFAULT_LEFTOVER_IDLE_HOURS`.
+- d49e43b: Map variable OpenRouter pricing to an explicit `variablePricing` flag: expose cache/reasoning metadata when supplied, treat 0/0 placeholders on variable-priced routes as unpriced (not free) in pricing, diffing, snapshots, usage and billing fallback paths, and label them as "variable pricing" in CLI and UI renderers.
+- Updated dependencies [f120a34]
+- Updated dependencies [718f0ee]
+- Updated dependencies [120985d]
+- Updated dependencies [e9afe63]
+- Updated dependencies [1cdc7e5]
+- Updated dependencies [8146de5]
+- Updated dependencies [b3dc64e]
+- Updated dependencies [cc43294]
+  - @agentproto/app-client@0.8.0
+  - @agentproto/app@2.12.0
+
 ## 0.30.2
 
 ### Patch Changes

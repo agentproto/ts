@@ -64,6 +64,7 @@ import { sendJsonWithEtag } from "../http/json-etag.js"
 
 import {
   appLinkApprovalRefusal,
+  currentApprovalPageApp,
   logAppLinkApprovalAccess,
   type AppLinkApprovalRequest,
 } from "../apps/link-gate.js"
@@ -337,7 +338,7 @@ async function handleApprovalLink(
     logAppLinkApprovalAccess({ request: link, allowed: false, reason, ...(ip ? { ip } : {}) })
     json(res, 403, { error: "approval_link_forbidden" })
   }
-  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [])
+  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [], await currentApprovalPageApp())
   if (refusal) return deny(refusal)
   const actorId = link.actorId
 

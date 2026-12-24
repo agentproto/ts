@@ -11,9 +11,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { resolveInstalledAppId } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 
 import type { AppRegistry } from "../apps/registry.js"
+import { currentApprovalPageApp } from "../apps/link-gate.js"
 import { mintAppLinkToken, validateGenericLinkClaims } from "../apps/link-token.js"
 import { resolveAppShareLink, type AppShareDefaults, type AppShareLink } from "./app-links.js"
 
@@ -45,7 +46,7 @@ export function registerAppLinkMintTool(server: McpServer, opts: RegisterAppLink
       "the exact telegramUserId claimed here — only a matching account exchanges it for a short-lived " +
       "session token that can actually call tools (scoped by the app's `ui.toolScope`) or read that one " +
       "session. The link is about a session (`sessionId`), about anything else the app scopes on " +
-      "(`claims`, e.g. `{ approvalId }`), or both: at least one of the two is required. One product rule " +
+      "(`claims`, e.g. `{ approvalId }`), or both: at least one of the two is required. An `approvalId` claim is only accepted for the approval page app. One product rule " +
       "for share links: a paired device's permanent `/d/<route>/apps/<app>/ui/…` route wins (returned as " +
       "`url`); the token is only the fallback. Never put \"app_link_mint\" in an app's `ui.tools` — it is " +
       "refused there and unreachable from any UI's own tool-call surface regardless.",
@@ -88,6 +89,9 @@ export function registerAppLinkMintTool(server: McpServer, opts: RegisterAppLink
       }
       const claimsError = validateGenericLinkClaims(extraClaims)
       if (claimsError) return errorResult(`app_link_mint: ${claimsError}`)
+      if (extraClaims.approvalId !== undefined && !isSameApp(appId, await currentApprovalPageApp())) {
+        return errorResult("app_link_mint: an approval link token is only valid for the approval page app.")
+      }
       // A renamed app installed under its other id still mints; the token
       // carries the id the caller named.
       const installedId = resolveInstalledAppId(opts.appRegistry, appId)

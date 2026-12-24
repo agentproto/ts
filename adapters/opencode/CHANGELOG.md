@@ -1,5 +1,40 @@
 # @agentproto/adapter-opencode
 
+## 1.13.0
+
+### Minor Changes
+
+- 4a0f857: Report whether output token counts include reasoning for Claude Code, OpenCode, and Codex. Session usage exposes the corresponding text token count when the split is known.
+
+### Patch Changes
+
+- 01d9736: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- c3568c0: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [237326c]
+- Updated dependencies [47e0dfa]
+- Updated dependencies [63da4cd]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [d49e43b]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/harness@4.6.0
+  - @agentproto/model-catalog@0.22.0
+  - @agentproto/auth@2.2.2
+
 ## 1.12.9
 
 ### Patch Changes

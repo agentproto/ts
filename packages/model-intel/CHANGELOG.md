@@ -1,5 +1,11 @@
 # @agentproto/model-intel
 
+## 0.4.7
+
+### Patch Changes
+
+- d49e43b: Map variable OpenRouter pricing to an explicit `variablePricing` flag: expose cache/reasoning metadata when supplied, treat 0/0 placeholders on variable-priced routes as unpriced (not free) in pricing, diffing, snapshots, usage and billing fallback paths, and label them as "variable pricing" in CLI and UI renderers.
+
 ## 0.4.6
 
 ### Patch Changes

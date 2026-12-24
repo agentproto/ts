@@ -1,5 +1,12 @@
 # @agentproto/tool-cli
 
+## 0.2.22
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.2.21
 
 ### Patch Changes

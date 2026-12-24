@@ -5,7 +5,7 @@ import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
 import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, promptTurn, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, interruptRetryable, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, promptTurn, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -386,4 +386,11 @@ test("box handshake uses the installed adapter entry point and preserves externa
   ])
   const cli = { bin: "npx", bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@1.2.3"] }
   assert.deepEqual(boxHandshakeHandle(cli, "claude-code", "/checkout"), cli)
+})
+
+test("C21: only a possible lost race is retried, a quota hit never is", () => {
+  assert.equal(interruptRetryable("completed", ""), true)
+  assert.equal(interruptRetryable("error", "OpenCode service failure"), true)
+  assert.equal(interruptRetryable("error", "Free usage limit reached. Connect a provider"), false)
+  assert.equal(interruptRetryable("timeout", ""), false)
 })

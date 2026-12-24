@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/runtime",
-  "version": "6.20.0",
+  "version": "7.0.0",
   "description": "@agentproto/runtime — long-running gateway that turns an agentproto workspace into a live runtime. Composes @agentproto/mcp-server (CRUD verbs) with HTTP transport, HEARTBEAT.md autonomy loop, and append-only conversation persistence. Drop a workspace dir, point your MCP client at it, and the agent ticks on its own.",
   "keywords": [
     "agentproto",
@@ -199,6 +199,11 @@
       "types": "./dist/app-install-offline.d.ts",
       "import": "./dist/app-install-offline.mjs",
       "default": "./dist/app-install-offline.mjs"
+    },
+    "./app-setup-input": {
+      "types": "./dist/app-setup-input.d.ts",
+      "import": "./dist/app-setup-input.mjs",
+      "default": "./dist/app-setup-input.mjs"
     },
     "./app-data-plan": {
       "types": "./dist/app-data-plan.d.ts",

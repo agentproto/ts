@@ -1,5 +1,29 @@
 # @agentproto/app-kit
 
+## 2.12.0
+
+### Minor Changes
+
+- 718f0ee: An app can reserve tools to its own page with `ui.pageTools`. The page runs them through its bridge; no agent session can call them, whatever else the session is granted.
+
+  Each entry is a tool the app bundles (a `TOOL.md` of its own), kept apart from `ui.tools`, and in no other list: `defineApp` refuses an `imported:` id, `app_tool_call`, `app_link_mint`, an approval tool, an id that is not one of the app's own tools, or an id also in `ui.tools`, `ui.renders`, `ui.toolScope` or `exposes.tools`. The field is written to APP.md, read back, kept at install and resync; `app_install` refuses a name that is one of the daemon's own tools. A daemon that does not know it sees the tool in no list and refuses every caller.
+
+  The daemon refuses by default. Only the page's own `POST /apps/:appId/tool-call`, for a request that names no session, opens such a tool. The `app_tool_call` verb, a request that names a session, a page opened with an operator grant, a link token, a paired device, another app's page, the exposed-tool gateway and workflow steps all refuse it, with a message saying the tool is reserved to the app's own page. `app_list` leaves the field out. The reference page `docs/reference/page-only-tools.md` states the limit: a local program that posts to the page route without naming a session is not stopped by this field.
+
+- 120985d: An app's screen can call chosen tools of another installed app. The app declares them in `ui.crossApp` (`[{ app, tools }]`, distinct from `requires.apps`), and the screen calls `callAppTool(appId, tool, args)` on `window.McpApp` (or `callAppTool` on an `@agentproto/app-client` connection). The daemon decides on every call: the calling app must declare the tool, the target must expose it in `exposes.tools`, a `write` tool must also be in the target's own `ui.tools`, an `approve` tool is refused, and a link-session or device token is always refused. The call then meets every gate a direct `POST /apps/<target>/tool-call` meets, evaluated for the target, so it never reaches more than a local page already can. The calling app is the route's app: declared by the page, not proven. The declaration gives the app's agent nothing, and each call, accepted or refused, is journaled without its arguments. In an MCP host panel and in `app serve`, `callAppTool` rejects instead of sending an unchecked call. Without a declaration nothing changes. The field is validated by `defineApp`, kept at install and resync, and documented in `docs/reference/screen-reads-another-app.md`.
+- e9afe63: An app can set `ui.hidden: true` in its APP.md to stay out of the panel launcher without being uninstalled. A hidden app keeps its tools, routines and data and remains in the installed-apps list; absent, nothing changes. The field is validated by `defineApp`, written by `emit`, read by `loadAppHandle`, kept at install and resync, and skipped by the installed-panel list. A reference page also documents which screens can reach another app's exposed tools, and how.
+- 1cdc7e5: An app can declare, in an optional `approvals:` block of APP.md, the category of its own approval requests (by kind or by target) and which of them are a control; the daemon checks the block at install and the approvals engine reads it. An approval raised by an app tool or an imported tool now carries a readable card (title, type, why, labelled arguments, effect, requester, control) written into the preview convention, shaped by the tool's `agentproto.approvalCard` metadata, so every card and page shows the same text and no raw JSON. One masked-preview function replaces the two copies.
+- 8146de5: `requires.apps` entries accept `optional: true`. An absent optional provider no longer blocks anything: install and `app_apply` pass, `app_unapply` of the provider is not refused, and the entry is not listed in `unmetRequires`. A present optional provider grants its `tools` and `workflows` like a required one, including when it is installed after the consumer. A present optional provider outside its `version` range, or not exposing a listed tool, grants nothing and is listed in `unmetRequires` with `optional: true` (`version-mismatch` or `tool-not-exposed`); install is never refused for it.
+
+### Patch Changes
+
+- b3dc64e: The variables the host sets for one call of an app tool (the call token, the calling session, the approval receipt, and the calling app with its proof) are reserved: a tool, a workflow tool step or an app service gets them only from the host, for that call. A value held by the daemon's own environment, by the secret store, by a secret declared under `requires.secrets` or `auth.state.env`, or by `sandbox.env.set` never reaches them; a reserved name declared as a required secret of a tool is an error that names it and shows no value. `@agentproto/driver` exports the list as `RESERVED_HOST_ENV`. When no app called, `AGENTPROTO_CALLER_APP_ID` and `AGENTPROTO_CALLER_APP_PROVED` are now absent for the provider's tools, and no longer empty.
+- cc43294: `ui.build.sources` globs now follow `..` segments, so an app can rebuild its UI when a sibling workspace package changes. Such patterns used to match nothing.
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+  - @agentproto/driver-cli@0.3.11
+  - @agentproto/driver-http@0.3.7
+
 ## 2.11.0
 
 ### Minor Changes

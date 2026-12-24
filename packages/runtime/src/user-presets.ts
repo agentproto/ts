@@ -99,6 +99,11 @@ export interface UserPreset extends Partial<SessionConfig> {
    *  across an edit unless the write explicitly overrides it. Absent for a
    *  preset that has never been used to spawn. */
   lastUsedAt?: string
+  /** Free text: the rule this preset encodes. Saving replaces the whole
+   *  preset, so a save that omits `note` removes it. */
+  note?: string
+  /** ISO 8601 date or datetime: when `note` was set. */
+  notedAt?: string
 }
 
 const presetConfigSchema = z.object({
@@ -144,6 +149,8 @@ export const userPresetSchema = z.object({
   options: z.record(z.string(), z.unknown()).optional(),
   config: presetConfigSchema.optional(),
   lastUsedAt: z.string().min(1).optional(),
+  note: z.string().optional().describe("Free text: the rule this favorite encodes."),
+  notedAt: z.string().min(1).optional().describe("ISO 8601 date or datetime: when `note` was set."),
 }) satisfies z.ZodType<UserPreset>
 
 const userPresetsFileSchema = z.object({
@@ -160,7 +167,7 @@ export type UserPresetsFile = {
  *  generic parse message. */
 export class UserPresetValidationError extends Error {
   constructor(
-    readonly code: "unknown_extends" | "extends_cycle" | "duplicate_default_for",
+    readonly code: "unknown_extends" | "extends_cycle" | "duplicate_default_for" | "invalid_noted_at",
     message: string,
   ) {
     super(message)
@@ -349,6 +356,17 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
   return (await loadUserPresets()).presets.find(preset => preset.id === id)
 }
 
+/** Write-path only: the stored schema stays lenient so a hand-edited value
+ *  never makes the whole presets file unreadable. */
+function isIsoDateOrDatetime(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T[\w:.+-]+)?$/.exec(value)
+  if (!m || Number.isNaN(Date.parse(value))) return false
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const cal = new Date(Date.UTC(y, mo - 1, d))
+  // Date.parse rolls 2026-02-30 over to March; require the parts to round-trip.
+  return cal.getUTCFullYear() === y && cal.getUTCMonth() === mo - 1 && cal.getUTCDate() === d
+}
+
 /** Add or replace a preset by id. Throws `UserPresetsFileError` (and writes
  * nothing) when the presets file exists but cannot be read or parsed. The parser makes this the single validation
  * boundary for CLI, MCP and editor callers. An edit that doesn't name its own
@@ -356,6 +374,9 @@ export async function getUserPreset(id: string): Promise<UserPreset | undefined>
  * rename/retune of a favorite must not erase its recency. */
 export async function saveUserPreset(preset: UserPreset): Promise<void> {
   const validated = normalizeUserPreset(userPresetSchema.parse(preset))
+  if (validated.notedAt !== undefined && !isIsoDateOrDatetime(validated.notedAt)) {
+    throw new UserPresetValidationError("invalid_noted_at", "notedAt must be an ISO 8601 date or datetime")
+  }
   await withPresetsLock(async () => {
     const file = await readUserPresetsStrict()
     const index = file.presets.findIndex(existing => existing.id === validated.id)

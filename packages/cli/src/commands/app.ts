@@ -54,6 +54,7 @@ import {
 import { runAppBuild } from "../app-build.js"
 import { runAppDev } from "../app-dev.js"
 import { runAppInit, runAppValidate } from "./app-init.js"
+import { runAppSetupCommand } from "./app-setup.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
@@ -70,6 +71,8 @@ Usage:
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
   agentproto app resync <appId>
   agentproto app catalog [--refresh] [--json]
+  agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
+                       [--allow-setup-cmd]
   agentproto app uninstall <appId> [--json]
   agentproto app update [<appId>] [--dry-run] [--json]
   agentproto app store [--print]
@@ -195,6 +198,11 @@ catalog:
   update available, origin — plus any catalog-source warnings. --refresh
   bypasses the daemon's 5-minute remote-source cache.
 
+setup:
+  Run an installed app's setup steps (AIP-53 setup[]) through the running daemon
+  (\`app_setup_run\`). Answers are flags, nothing is prompted; run \`agentproto app setup
+  --help\` for the options. Exit 0 when the app is ready, 1 when setup is still required.
+
 uninstall:
   Remove an installed app's record from the running daemon (\`app_uninstall\`).
 
@@ -266,6 +274,9 @@ export async function runApp(args: readonly string[]): Promise<number> {
   }
   if (subVerb === "uninstall") {
     return runAppUninstall(args.filter((a) => a !== subVerb))
+  }
+  if (subVerb === "setup") {
+    return runAppSetupCommand(args.filter((a) => a !== subVerb), callDaemonAppToolRaw)
   }
   if (subVerb === "update") {
     return runAppUpdate(args.filter((a) => a !== subVerb))
