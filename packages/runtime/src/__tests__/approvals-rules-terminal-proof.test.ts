@@ -23,7 +23,7 @@ import { withRequestProof } from "../operator-proof/request.js"
 import { HTTP_RESERVED_ROUTES, httpReservedActOf } from "../operator-proof/http-routes.js"
 import { resetReservedActCounts } from "../operator-proof/reserved-acts.js"
 
-const SESSIONS: Record<string, { operator?: string }> = { sess_w: { operator: "operator:writer" } }
+const SESSIONS: Record<string, { operator?: string }> = { sess_w: { operator: "operator:writer" }, sess_x: { operator: "operator:other" } }
 const DENY = { defaults: { rules: { "app:crm/merge": "deny" } } }
 
 let home: string
@@ -65,14 +65,17 @@ afterEach(async () => {
 
 const port = (): number => (server.address() as AddressInfo).port
 
-async function propose(): Promise<string> {
+/** One request is open per identity: a second one is opened by another session, with another operator. */
+async function propose(session = "sess_w"): Promise<string> {
   const mcp = new McpServer({ name: "t", version: "1" })
-  registerRulesProposeTool(mcp, { engine, callerSessionId: "sess_w", operatorOf: id => SESSIONS[id]?.operator, stateDir: () => home, configPath })
+  registerRulesProposeTool(mcp, { engine, callerSessionId: session, operatorOf: id => SESSIONS[id]?.operator, stateDir: () => home, configPath })
   const client = new Client({ name: "c", version: "1" })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await Promise.all([mcp.connect(a), client.connect(b)])
   const out = await client.callTool({ name: "approval_rules_propose", arguments: { rules: DENY } })
-  return (JSON.parse((out.content as Array<{ text: string }>)[0]!.text) as { id: string }).id
+  const id = (JSON.parse((out.content as Array<{ text: string }>)[0]!.text) as { id?: unknown }).id
+  if (typeof id !== "string") throw new Error("the proposal opened no request")
+  return id
 }
 
 /** A call as the command makes it: signed over the exact method, address and body. `signedBody` signs another body than the one sent. */
@@ -115,7 +118,7 @@ describe("the confirmation route, with the operator's credential signed over the
   })
   it("answers nothing when the credential was signed for another request", async () => {
     const id = await propose()
-    const other = await propose()
+    const other = await propose("sess_x")
     const r = await call("POST", `/approvals/rules/request/${id}/decision`, { decision: "deny" }, { signedPath: `/approvals/rules/request/${other}/decision` })
     expect(r.status).toBe(403)
     expect(engine.get(id)?.status).toBe("pending")
