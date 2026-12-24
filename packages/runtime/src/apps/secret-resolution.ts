@@ -28,6 +28,8 @@ import { dirname, join } from "node:path"
 import matter from "gray-matter"
 import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
+import { APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV } from "../sessions/contract.js"
+import { APP_SERVICE_PUBLIC_URL_ENV } from "./service-expose.js"
 
 /** Env var that controls every `process.env` read for app tool secrets. On
  *  unless set to `0`. Trust assumption: see the header of this file. */
@@ -35,6 +37,17 @@ export const APP_SECRETS_ENV_FALLBACK_ENV = "AGENTPROTO_APP_SECRETS_ENV_FALLBACK
 
 /** Keychain service under which app secrets live; the account is `<appId>/<slug>`. */
 export const APP_SECRET_STORE_PATH = "agentproto.app-secret"
+
+/** A declared secret with no value in the store or (while the fallback is on) the environment. */
+export class AppSecretMissingError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "AppSecretMissingError"
+  }
+}
+
+/** Names the host stamps or guards itself on a service child: a secret never takes them. */
+const SERVICE_RESERVED_ENV: ReadonlySet<string> = new Set([SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, APP_SERVICE_PUBLIC_URL_ENV])
 
 export interface AppSecretAuditLine {
   readonly ts: string
@@ -117,6 +130,51 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
   if (typeof requires !== "object" || requires === null || Array.isArray(requires)) return []
   const secrets = (requires as { secrets?: unknown }).secrets
   return Array.isArray(secrets) ? secrets.filter((s): s is string => typeof s === "string") : []
+}
+
+/**
+ * Environment for an app service process: the value of every name the app
+ * declares under `requires.secrets`, resolved exactly like a declared name for
+ * an embedded driver (`resolveAppToolSecrets`): the audited store first, then
+ * the daemon environment while the fallback is on, each with its audit line
+ * (a truncated hash, never the value) and the once-per-name warning for an
+ * environment read. A declared name with no value anywhere is skipped after
+ * its `app-secret.missing` line: the service starts without it and decides
+ * whether it can run. `containsCredentials` is true when at least one value
+ * was found, so the caller keeps the child's output out of host logs.
+ *
+ * Unlike a driver, a service child always inherits the daemon environment
+ * (that is how every service gets its `PATH`), so turning the fallback off
+ * stops this resolution from reading, auditing and passing an environment
+ * value, but it does not remove an inherited variable from the child.
+ */
+export async function serviceSecretEnvironment(input: {
+  source?: AppSecretSource | undefined
+  appId: string
+  appDir: string
+  serviceName: string
+  /** Names the host sets itself for this service (plus the reserved ones): a secret never replaces them. */
+  hostEnv?: Readonly<Record<string, string>> | undefined
+}): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
+  const declared = [...new Set(await readDeclaredAppSecrets(input.appDir))].filter(slug => input.hostEnv?.[slug] === undefined && !SERVICE_RESERVED_ENV.has(slug))
+  const source = input.source ?? defaultAppSecretSource()
+  const env: Record<string, string> = {}
+  for (const slug of declared) {
+    const found = await resolveAppToolSecrets({
+      source,
+      appId: input.appId,
+      toolId: `service:${input.serviceName}`,
+      declared: [slug],
+      requested: [slug],
+    }).catch((err: unknown) => {
+      // Only "no value anywhere" (already audited) is skipped; a failing store or audit surfaces.
+      if (err instanceof AppSecretMissingError) return undefined
+      throw err
+    })
+    const value = found?.[slug]
+    if (value) env[slug] = value
+  }
+  return { env, containsCredentials: Object.keys(env).length > 0 }
 }
 
 /** Names the drivers implementing `toolId` ask for through `auth.state.env`. */
@@ -236,7 +294,7 @@ export async function resolveAppToolSecrets(input: {
         slug,
         tool: input.toolId,
       })
-      throw new Error(
+      throw new AppSecretMissingError(
         `app '${input.appId}': required secret '${slug}' has no stored value ` +
           `(store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}', ` +
           `or define it in the daemon environment while ${APP_SECRETS_ENV_FALLBACK_ENV} is not 0).`,

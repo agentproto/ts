@@ -7,7 +7,7 @@ import type { AppDataBind } from "@agentproto/app"
 import { configuredAppBinds } from "./data-plan.js"
 import { appDataDir } from "./data.js"
 import type { InstalledApp } from "./registry.js"
-import { defaultAppSecretSource, resolveAppToolSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { defaultAppSecretSource, resolveAppToolSecrets, serviceSecretEnvironment, type AppSecretSource } from "./secret-resolution.js"
 
 export type AppBindPlacement =
   | { readonly kind: "files" | "sqlite"; readonly path: string }
@@ -153,6 +153,28 @@ export function withToolBindings<A extends { driverCtx: { hostEnv?: Record<strin
   if (bindings === undefined) return args
   const hostEnv = { ...args.driverCtx.hostEnv, [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) }
   return { ...args, driverCtx: { ...args.driverCtx, appDataBindings: bindings, hostEnv } }
+}
+
+/**
+ * Everything the host adds to a service's environment at start: its data
+ * bindings and the stored values of the secrets its app declares under
+ * `requires.secrets`. A name the host sets itself (`hostEnv`) is never taken
+ * from a secret, and a binding wins over a secret of the same name.
+ */
+export async function serviceStartEnvironment(
+  bindings: AppBindContext,
+  appId: string,
+  serviceName: string,
+  appDir: string,
+  hostEnv?: Readonly<Record<string, string>>,
+  source: AppSecretSource = defaultAppSecretSource(),
+): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
+  const bound = await serviceBindingEnvironment(bindings, appId, serviceName, source)
+  const secrets = await serviceSecretEnvironment({ source, appId, appDir, serviceName, hostEnv })
+  return {
+    env: { ...secrets.env, ...bound.env },
+    containsCredentials: bound.containsCredentials || secrets.containsCredentials,
+  }
 }
 
 /** Resolves bindings for a service process; Postgres DSNs come from the audited app secret store. */

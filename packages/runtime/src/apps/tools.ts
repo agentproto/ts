@@ -118,7 +118,7 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
-import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceBindingEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
+import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
 import { appDataDir } from "./data.js"
 import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
@@ -2519,7 +2519,7 @@ export function buildAppServiceEnsurer(
         startedAt: new Date().toISOString(),
       })
     }
-    const prepareBindingEnv = () => serviceBindingEnvironment(input.bindings, input.appId, input.service.name)
+    const prepareBindingEnv = () => serviceStartEnvironment(input.bindings, input.appId, input.service.name, input.dir, input.env)
     // `activation: on-demand`: the host takes the declared port and starts
     // the process on the first request (see app-service-on-demand.ts). Nothing
     // is spawned here.
@@ -2533,7 +2533,7 @@ export function buildAppServiceEnsurer(
         ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
         ...(input.env !== undefined ? { env: input.env } : {}),
         ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
-        ...(Object.keys(input.bindings).length ? { prepareBindingEnv } : {}),
+        prepareBindingEnv,
         logFile: appServiceLogPath(input.stateDir, input.service.name),
         onProcessChange: info => {
           if (info !== undefined) lastSessionId = info.sessionId
