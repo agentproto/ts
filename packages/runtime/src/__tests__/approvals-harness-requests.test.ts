@@ -126,7 +126,7 @@ describe("a held prompt under an `ask`", () => {
     expect(engine.get(fiche.id)?.status).toBe("denied")
     expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrow(/not approved/)
     expect(registry.listPendingPermissions()).toHaveLength(0)
-    expect(audit().some(l => l["action"] === "approval.denied")).toBe(true)
+    await until(() => audit().some(l => l["action"] === "approval.denied"), "the audit line of the refusal")
   })
 
   it("the prompt is answered first (permission:<id>): the request closes, nothing is consumed", async () => {
@@ -137,7 +137,8 @@ describe("a held prompt under an `ask`", () => {
     await until(() => engine.get(fiche.id)?.status === "cancelled", "the request closed")
     expect(engine.get(fiche.id)).toMatchObject({ status: "cancelled", cancelReason: "answered_elsewhere" })
     expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrow(/not approved/)
-    expect(audit().some(l => l["action"] === "approval.cancelled" && l["payload"]?.reason === "answered_elsewhere")).toBe(true)
+    // The status is written first and the audit line after it, by design: wait for the line itself.
+    await until(() => audit().some(l => l["action"] === "approval.cancelled" && l["payload"]?.reason === "answered_elsewhere"), "the audit line of the withdrawal")
   })
 
   it("a delegated answer withdraws the request with its own reason and audit line", async () => {
@@ -147,7 +148,7 @@ describe("a held prompt under an `ask`", () => {
     await registry.respondPermission(held.pending.id, { decision: "approve" })
     await engine.recordDelegatedAnswer({ delegateSessionId: "sess_boss", subject: { kind: "harness-permission", id: held.pending.id }, outcome: "approve", approvalIds: requests.linkedApprovalIds({ kind: "harness-permission", id: held.pending.id }) })
     expect(engine.get(fiche.id)).toMatchObject({ status: "cancelled", cancelReason: "delegated", delegatedAnswer: true })
-    expect(audit().some(l => l["action"] === "approval.cancelled" && l["payload"]?.reason === "delegated")).toBe(true)
+    await until(() => audit().some(l => l["action"] === "approval.cancelled" && l["payload"]?.reason === "delegated"), "the audit line of the delegated withdrawal")
   })
 
   it("two answers at once: the harness is answered exactly once, and the approval that lost is never usable", async () => {
