@@ -755,7 +755,9 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // capability ask, same as a workflow agent step (`agentStepMcpServers`).
   const allowTools = ctx.input.allowTools?.length ? ctx.input.allowTools : undefined
   const allowToolsNotApplied = ctx.mcpServers || cloudResolved || ctx.input.sandbox !== undefined || !daemonMcpUrl
-  if (allowTools && allowToolsNotApplied) {
+  // A continuation replays the list its carried mount already holds, and the record keeps it: nothing to warn about.
+  const allowToolsCarried = allowTools !== undefined && ctx.input.carriedAllowTools?.join(",") === allowTools.join(",")
+  if (allowTools && allowToolsNotApplied && !allowToolsCarried) {
     spawnWarnings.push(
       `agent_start: tools allowlist (${allowTools.join(", ")}) not applied — ` +
         (cloudResolved

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { APP_OPERATOR_HEADER, appOperatorEnabled, resolveAppOperator } from "../../apps/app-operator.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
+import type { ToolLists } from "../../tools/tool-subset.js"
 import { effectiveToolLists } from "../../tools/session-restrictions/restrictions.js"
 import type { SessionToolRestrictions } from "../../tools/session-restrictions/types.js"
 
@@ -56,9 +57,8 @@ export function resolveAppUiCaller(
     anonymousOperator: requiresOperator && !scoped && !operator
       ? req.headers[APP_OPERATOR_HEADER] === undefined ? "read" as const : "refuse" as const
       : undefined,
-    // What the session itself was restricted to at spawn narrows the request's lists, as on `/mcp`.
-    toolLists: recorded.reduce(effectiveToolLists, lists),
-    /** The recorded restrictions alone, for the tools the URL lists never gated. */
-    sessionToolLists: recorded.length > 0 ? recorded.reduce(effectiveToolLists, {}) : undefined,
+    // What the session itself was restricted to at spawn narrows the request's lists.
+    // Denials hold on every tool of the route, the allowlist on `exposes.tools`; the profile is not applied here.
+    toolLists: recorded.reduce<ToolLists>((acc, r) => effectiveToolLists(acc, r, { profile: false }), lists),
   }
 }

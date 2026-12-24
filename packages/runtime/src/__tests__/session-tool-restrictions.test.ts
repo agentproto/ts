@@ -15,10 +15,11 @@ import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { IncomingMessage } from "node:http"
 
-import { Readable } from "node:stream"
-import type { ServerResponse } from "node:http"
-import { handleAppUiToolCall } from "../http/routes/apps.js"
-import type { AppRegistry } from "../apps/registry.js"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { cdContractLine } from "../agents-md.js"
 import { startHttpServer } from "../http/http-server.js"
 import { resolveAppUiCaller } from "../http/routes/app-operator.js"
 import { createRuntimeEvents } from "../events.js"
@@ -269,35 +270,11 @@ describe("the app tool-call route refuses what /mcp refuses for that session", (
     expect(gatewayToolRefusal("crm_list", toolLists)).toBeUndefined()
   })
 
-  it("the route refuses a ui.tools call the session may not make, before any dispatch", async () => {
-    const call = async (sessionToolLists: ReturnType<typeof effectiveToolLists> | undefined) => {
-      let out = ""
-      const res = {
-        destroyed: false,
-        writableEnded: false,
-        writeHead() {},
-        end(chunk: string) {
-          out = chunk
-        },
-        once() {},
-        removeListener() {},
-      } as unknown as ServerResponse
-      const req = Object.assign(Readable.from([JSON.stringify({ tool: "agent_start" })]), { headers: {} }) as unknown as IncomingMessage
-      await handleAppUiToolCall(req, res, "crm", { getApp: () => undefined } as unknown as AppRegistry, {}, undefined, undefined, undefined, sessionToolLists)
-      return out
-    }
-    const refused = await call(effectiveToolLists({}, executor))
-    expect((JSON.parse(refused) as { isError: boolean }).isError).toBe(true)
-    expect(refused).toContain("agent_start")
-    expect(refused).toContain("not available on this mount")
-    expect(await call(undefined)).not.toContain("not available on this mount")
-  })
-
   it("a session proved by its token alone is restricted on the route too, a scoped caller never is", () => {
     const rows = { sess_exec: executor }
     const proved = resolve("/apps/crm/tool-call", rows, undefined, false, "sess_exec")
-    expect(gatewayToolRefusal("agent_start", proved.sessionToolLists!)).toBeDefined()
-    expect(resolve("/apps/crm/tool-call", rows, undefined, true, "sess_exec").sessionToolLists).toBeUndefined()
+    expect(gatewayToolRefusal("agent_start", proved.toolLists)).toBeDefined()
+    expect(gatewayToolRefusal("agent_start", resolve("/apps/crm/tool-call", rows, undefined, true, "sess_exec").toolLists)).toBeUndefined()
   })
 
   it("callers that name no session (own UI, public link, paired device) get exactly the URL lists", () => {
@@ -349,5 +326,46 @@ describe("a workflow agent step records its declared tools on its session", () =
       expect(await list(`?callerSessionId=${recorded.id}`)).toEqual(["branch_gc", "command_execute", "file_read"])
     })
     registry.shutdown()
+  })
+})
+
+describe("the allowlist warning on a spawn that mounts none itself", () => {
+  const spawnWith = async (carriedAllowTools: string[] | undefined) => {
+    const dir = mkdtempSync(join(tmpdir(), "agp-allow-warning-"))
+    try {
+      const registry = createSessionsRegistry({ persist: false })
+      const deps: SpawnAgentSessionDeps = {
+        registry,
+        resolveAgentAdapter: async () => ({ startSession: (async () => fakeAgentSession()) as never, commandPreview: "mock-adapter" }),
+        resolveAgentsMd: async () => ({ mode: "absent", contractLine: cdContractLine }),
+        resolveWorkspaceRules: async () => ({}),
+        loadDefaultsConfig: async () => ({}),
+        daemonMcpUrl: "http://127.0.0.1:18790/mcp",
+      }
+      const res = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: dir,
+        allowTools: ["file_read"],
+        mcpServers: [{ name: "agentproto", transport: "http", ref: "http://127.0.0.1:18790/mcp?allowTools=file_read" }],
+        ...(carriedAllowTools ? { carriedAllowTools } : {}),
+      })
+      if (!res.ok) throw new Error(res.message)
+      return { warnings: res.warnings ?? [], recorded: registry.get(res.descriptor.id)?.toolRestrictions }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("is not emitted when the carried allowlist is the same list, and the record keeps it", async () => {
+    const out = await spawnWith(["file_read"])
+    expect(out.warnings.filter(w => w.includes("tools allowlist"))).toEqual([])
+    expect(out.recorded?.allowTools).toEqual(["file_read"])
+  })
+
+  it("is still emitted for a caller-supplied mount with no carried list, or a different one", async () => {
+    for (const carried of [undefined, ["other"]]) {
+      const out = await spawnWith(carried)
+      expect(out.warnings.some(w => w.includes("tools allowlist (file_read) not applied")), String(carried)).toBe(true)
+    }
   })
 })

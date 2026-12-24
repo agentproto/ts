@@ -603,9 +603,7 @@ export interface AppToolCallDeps {
    *  `exposes.tools` ids that are not in `ui.tools` (what `agentproto mcp-app`
    *  forwards), under the kill-switch's access limit. Absent = `ui.tools` only. */
   exposedToolsMode?: ExposedToolsMode
-  /** The request's `?denyTools=` / `?allowTools=`, same wire contract as
-   *  `/mcp`: an exposed tool they filter out is refused, like the gateway's
-   *  wrapped server never registers it. */
+  /** The request's `?denyTools=` / `?allowTools=` composed with the session's record: they filter out `exposes.tools` as on `/mcp`; a denied name also refuses any `ui.tools` id. */
   toolLists?: ToolLists
   /** The daemon's pending-permission inbox lookup (the same source
    *  `permissions_list` reads, `SessionsRegistry.listPendingPermissions`),
@@ -876,7 +874,8 @@ async function dispatchAllowlistedAppTool(
   appDataDir?: string,
   installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
-  const refused = appToolCallRefusal(input.tool)
+  const denied = gatewayToolRefusal(input.tool, { denyTools: deps.toolLists?.denyTools })
+  const refused = appToolCallRefusal(input.tool) ?? (denied && `app_tool_call: tool "${input.tool}" of app "${input.appId}" ${denied}`)
   if (refused) return errorResult(refused)
 
   let args: Record<string, unknown>
@@ -1616,6 +1615,7 @@ export interface RegisterAppToolsOptions {
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
    *  operator, and no such variable. */
   callerSessionId?: string
+  denyTools?: ReadonlySet<string> // the mount's denied names, the session's record included
   /** Absolute path to the app catalog JSON file read by `app_catalog`.
    *  Defaults to `~/.agentproto/app-catalog.json`. Missing file → empty
    *  catalog (never an error). */
@@ -4181,7 +4181,7 @@ export function registerAppTools(
         approvalTimeoutMs: opts.approvalTimeoutMs,
         ...(dispatchTool ? { dispatchTool } : {}),
         ...(callImportedTool ? { callImportedTool } : {}),
-        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}),
+        ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}), ...(opts.denyTools ? { toolLists: { denyTools: opts.denyTools } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
       }),

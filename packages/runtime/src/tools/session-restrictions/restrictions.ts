@@ -38,7 +38,12 @@ function intersectAllow(a: ReadonlySet<string>, b: ReadonlySet<string>): Set<str
  * (`recorded`). No record returns `url` untouched. An allowlist that nothing
  * survives comes back EMPTY, which means "admit nothing" (see `toolListsAdmit`).
  */
-export function effectiveToolLists(url: ToolLists, recorded: SessionToolRestrictions | undefined): ToolLists {
+export function effectiveToolLists(
+  url: ToolLists,
+  recorded: SessionToolRestrictions | undefined,
+  /** `profile: false` leaves the recorded profile out: it shortens a harness's tool list, it is not a permission. */
+  only?: { profile?: boolean },
+): ToolLists {
   if (!recorded) return url
   const deny = new Set([...(url.denyTools ?? []), ...(recorded.denyTools ?? [])])
   let allow = url.allowTools
@@ -46,6 +51,6 @@ export function effectiveToolLists(url: ToolLists, recorded: SessionToolRestrict
     if (set) allow = allow ? intersectAllow(allow, set) : set
   }
   narrow(recorded.allowTools?.length ? new Set(recorded.allowTools) : undefined)
-  narrow(resolveToolProfileAllowSet(parseToolProfileList(recorded.profile)))
+  if (only?.profile !== false) narrow(resolveToolProfileAllowSet(parseToolProfileList(recorded.profile)))
   return { denyTools: deny.size > 0 ? deny : undefined, allowTools: allow }
 }
