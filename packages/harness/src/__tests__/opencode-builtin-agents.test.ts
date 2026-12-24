@@ -164,7 +164,8 @@ describe("a built-in agent's refusal that held without our line holds with it", 
   })
 })
 
-describe("crossing built-in agents, keys, operator layers and our lines, against an independent reader", () => {
+// Each case is a synchronous walk that can take several seconds on a loaded CI machine (the first one fills the shared memos): the default 5 s is too short.
+describe("crossing built-in agents, keys, operator layers and our lines, against an independent reader", { timeout: 60_000 }, () => {
   // The cases are synchronous: yield to the event loop after each one, or vitest's worker messaging times out ("Timeout calling onTaskUpdate") when they run back to back.
   afterEach(() => new Promise<void>(r => setImmediate(r)))
 

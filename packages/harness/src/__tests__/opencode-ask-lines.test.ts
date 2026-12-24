@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { readOpencodeConfigs, withOpencodeAskLines as withLines, type OpencodeConfigRead } from "../opencode-permission.js"
 import { userConfigFiles } from "../small-model.js"
 
@@ -415,6 +415,9 @@ describe("one matching function for the global files and for a key: aliases, glo
 })
 
 describe("crossing aliases and the two orders of two global files", () => {
+  // The cases are synchronous and heavy: yield to the event loop after each one, or vitest's worker messaging times out ("Timeout calling onTaskUpdate").
+  afterEach(() => new Promise<void>(r => setImmediate(r)))
+
   const canon = (tool: string): string[] => (tool === "shell" || tool === "bash" ? ["shell", "bash"] : ["write", "edit", "apply_patch"].includes(tool) ? ["write", "edit", "apply_patch"] : [tool])
   const matches = (key: string, tool: string): boolean => {
     if (key === "*" || canon(tool).includes(key)) return true
