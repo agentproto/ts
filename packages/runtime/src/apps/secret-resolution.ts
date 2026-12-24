@@ -119,6 +119,46 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
   return Array.isArray(secrets) ? secrets.filter((s): s is string => typeof s === "string") : []
 }
 
+/**
+ * Environment for an app service process: the stored value of every name the
+ * app declares under `requires.secrets`, read from the same audited source the
+ * embedded drivers use. A declared name with no stored value is skipped (the
+ * service keeps what the daemon environment already gives it, and decides
+ * whether it can run without), after one `app-secret.missing` audit line.
+ * `containsCredentials` is true when at least one value was added, so the
+ * caller keeps the child's output out of host logs. A value is never logged:
+ * the audit line carries a truncated hash only.
+ */
+export async function serviceSecretEnvironment(input: {
+  source?: AppSecretSource | undefined
+  appId: string
+  appDir: string
+  serviceName: string
+}): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
+  const declared = await readDeclaredAppSecrets(input.appDir)
+  const source = input.source ?? defaultAppSecretSource()
+  const env: Record<string, string> = {}
+  for (const slug of new Set(declared)) {
+    const value = await source.read(input.appId, slug)
+    const tool = `service:${input.serviceName}`
+    if (!value) {
+      await source.audit({ ts: new Date().toISOString(), event: "app-secret.missing", app: input.appId, slug, tool })
+      continue
+    }
+    await source.audit({
+      ts: new Date().toISOString(),
+      event: "app-secret.resolve",
+      app: input.appId,
+      slug,
+      tool,
+      source: "store",
+      fingerprint: fingerprintSecret(value),
+    })
+    env[slug] = value
+  }
+  return { env, containsCredentials: Object.keys(env).length > 0 }
+}
+
 /** Names the drivers implementing `toolId` ask for through `auth.state.env`. */
 export function driverRequestedSecrets(
   drivers: readonly { implements: readonly { tool: string }[]; auth?: { state?: { env?: readonly string[] } } }[],
