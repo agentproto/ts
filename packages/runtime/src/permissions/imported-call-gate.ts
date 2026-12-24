@@ -67,7 +67,6 @@ import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
 import { loadConfig } from "../config/config.js"
-import type { Grant } from "@agentproto/policy"
 import type { ProxyCallGuard } from "../mcp/proxy.js"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import type { SessionsRegistry } from "../sessions/types.js"
@@ -247,7 +246,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
       site: "imported", target, payload: { alias, toolName, args },
       // The host built this site: an imported call is a tool, whatever the server calls it.
       category: "tool", categoryVerified: true,
-      ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+      ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : unidentified !== undefined ? { unidentified } : {}),
       ...(hookDeny !== undefined ? { hookDeny: { rule: hookDeny.id } } : {}),
     })
     if (gated?.kind === "refuse") return { allow: false, reason: gated.refusal.message }

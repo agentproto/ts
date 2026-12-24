@@ -489,6 +489,16 @@ describe("what a step's tool does next is judged for the same sessions", () => {
     expect(await run([])).toEqual(["owner"])
     expect(await run([{ sessionId: "sess_live", proved: false }])).toEqual(["sess_live"])
     expect(await run([{ sessionId: "sess_gone", proved: false, gone: true }])).toEqual(["unidentified"])
+    // the gate is told whose approvals to look for: the gone session's, and none for a call with no session behind it
+    const seen: Array<{ sessionId?: string; unidentified?: string }> = []
+    installCallGate({ check: async (c: { sessionId?: string; unidentified?: string }) => { seen.push({ sessionId: c.sessionId, unidentified: c.unidentified }); return { kind: "pass", ruleIds: [] } } } as never)
+    try {
+      await withRunLaunchers([{ sessionId: "sess_gone", proved: false, gone: true }], () => authorizeAppTool(tool, "@test/crm", {}, {}))
+      await authorizeAppTool(tool, "@test/crm", {}, {})
+    } finally {
+      installCallGate(undefined)
+    }
+    expect(seen).toEqual([{ sessionId: undefined, unidentified: "sess_gone" }, { sessionId: undefined, unidentified: undefined }])
   })
 
   it("a deny the session carried at launch still refuses what a step reaches, once the session is gone", async () => {

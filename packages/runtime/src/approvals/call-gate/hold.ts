@@ -16,7 +16,7 @@ export async function holdForApproval(
   opts: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ allow: true } | { allow: false; reason: string }> {
   const label = call.target
-  const requester: ApprovalRequester = call.sessionId ? { sessionId: call.sessionId } : { operator: true }
+  const requester: ApprovalRequester = call.sessionId ? { sessionId: call.sessionId } : call.unidentified ? { sessionId: call.unidentified } : { operator: true }
   const ttl = opts.timeoutMs ?? DEFAULT_TTL_MS
   const deadline = Date.now() + ttl + 1_000
   try {

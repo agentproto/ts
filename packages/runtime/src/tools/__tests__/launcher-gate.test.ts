@@ -30,6 +30,8 @@ describe("a launcher that is gone", () => {
     installCallGate(recording(seen))
     await launcherRefusal({ tool: "config_get", args: {}, launchers: [{ sessionId: "sess_gone", proved: true }, { sessionId: "sess_here", proved: false }], sessions: present })
     expect(seen.map(c => c.sessionId)).toEqual([undefined, "sess_here"])
+    // its approvals are looked for in its own name, never the operator's
+    expect(seen.map(c => c.unidentified)).toEqual(["sess_gone", undefined])
   })
   it("a run with no launchers is not judged here", async () => {
     const seen: GateCall[] = []

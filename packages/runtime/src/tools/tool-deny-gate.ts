@@ -141,14 +141,14 @@ export function gateDaemonCall(input: {
     declaredDefault: "auto",
     // A created tool is always asked: the agent wrote it, the name does not tell what it does. A rule may only refuse it.
     ...(name === "created_tool_call" ? { hardenOnly: true as const } : {}),
-    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(sessionId !== undefined ? { sessionId } : input.grantsSessionId !== undefined ? { unidentified: input.grantsSessionId } : {}),
     ...(args !== undefined ? { input: args } : {}),
   }
   return gate.check(call).then(async (g): Promise<GateAnswer> => {
     if (g.kind === "refuse") return refusalResult(g.refusal)
     if (g.kind === "approved") {
       try {
-        gate.consume(g.id, sessionId, call.payload)
+        gate.consume(g.id, sessionId ?? call.unidentified, call.payload)
       } catch (err) {
         return toolDeniedResult({ tool: `agentproto/${name}`, rule: "approvals.rules", reason: `the approval could not be used (${err instanceof Error ? err.message : String(err)})` })
       }

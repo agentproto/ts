@@ -9,7 +9,6 @@
  */
 
 import type { RunLauncher } from "@agentproto/run"
-import type { Grant } from "@agentproto/policy"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
 import { refusalsOf } from "../sessions/launcher-grants.js"

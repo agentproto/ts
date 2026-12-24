@@ -10,7 +10,6 @@
  * policy itself overrides the policy's answer.
  */
 import type { ToolHandle } from "@agentproto/tool"
-import type { Grant } from "@agentproto/policy"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { snapshotGrantsOf } from "../sessions/launcher-grants.js"
@@ -135,7 +134,7 @@ async function judgeAppTool(
   const gated = await recordingGate(opts.callGate ?? installedCallGate(), opts.onGateCall)?.check({
     site: "app", target, payload,
     // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
-    ...(agentSession !== undefined ? { sessionId: agentSession } : {}),
+    ...(agentSession !== undefined ? { sessionId: agentSession } : opts.unidentified !== undefined ? { unidentified: opts.unidentified } : {}),
     declaredDefault: declaredDefaultOf(tool.approval),
     mutates: tool.mutates.length > 0,
     ...(declaredToolAction(tool.metadata) !== undefined ? { action: declaredToolAction(tool.metadata)! } : {}),
