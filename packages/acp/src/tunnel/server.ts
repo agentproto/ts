@@ -83,6 +83,26 @@ export interface TunnelHttpLogEntry {
   early: boolean
 }
 
+/**
+ * Headers computed for ONE forwarded `http_request`, at the moment it is sent:
+ * `url` is the full upstream URL, `body` the complete request body (a chunked
+ * upload is assembled first). A `null` value removes that header from the
+ * forwarded request. Fixed headers cannot carry anything bound to the request
+ * (a signature over method, target and body), so this form exists for those.
+ */
+export type HttpInjectHeaders = (req: {
+  method: string
+  url: string
+  body: Uint8Array | undefined
+}) => Readonly<Record<string, string | null>>
+
+/**
+ * Headers the far end of a tunnel can never set on the daemon's side: a proof
+ * header is computed by the daemon's own side of the hop (or not at all), so a
+ * value arriving in a frame is dropped before forwarding, HTTP and WebSocket.
+ */
+export const TUNNEL_NEVER_FORWARDED_HEADERS: readonly string[] = ["x-agentproto-operator-credential"]
+
 export interface TunnelServerOptions {
   sink: FrameSink
   /**
@@ -112,7 +132,7 @@ export interface TunnelServerOptions {
    * the trusted `serve --connect` host, which needs no injection. The pairing
    * layer never learns or transports the user's daemon bearer beyond this hop.
    */
-  httpInjectHeaders?: Readonly<Record<string, string>>
+  httpInjectHeaders?: Readonly<Record<string, string>> | HttpInjectHeaders
   /**
    * Default ceiling for an `http_request` forward (connect + buffered body, or
    * connect + headers for a stream) when the frame carries no `timeoutMs`.
@@ -820,7 +840,7 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     ])
     const headers: Record<string, string> = {}
     for (const [k, v] of Object.entries(req.headers ?? {})) {
-      if (HOP_BY_HOP.has(k.toLowerCase())) continue
+      if (HOP_BY_HOP.has(k.toLowerCase()) || TUNNEL_NEVER_FORWARDED_HEADERS.includes(k.toLowerCase())) continue
       headers[k] = v
     }
     // Pick the HTTP base: a named upstream (resolved by the daemon to an
@@ -1039,17 +1059,26 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
     // Daemon-injected headers (e.g. an internal bearer so a peer-authenticated
     // pairing passes the gateway's mutating-route token gate — DESIGN §5). These
     // win over any forwarded header of the same (case-insensitive) name.
-    if (opts.httpInjectHeaders) {
-      for (const [k, v] of Object.entries(opts.httpInjectHeaders)) {
+    for (const existing of Object.keys(headers)) {
+      if (TUNNEL_NEVER_FORWARDED_HEADERS.includes(existing.toLowerCase())) delete headers[existing]
+    }
+    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
+    const bodyBytes =
+      chunkedBody !== undefined ? chunkedBody : req.body === undefined ? undefined : decodeData(req.body)
+    const injected =
+      typeof opts.httpInjectHeaders === "function"
+        ? opts.httpInjectHeaders({ method: req.method, url, body: bodyBytes })
+        : opts.httpInjectHeaders
+    if (injected) {
+      for (const [k, v] of Object.entries(injected)) {
         const lower = k.toLowerCase()
         for (const existing of Object.keys(headers)) {
           if (existing.toLowerCase() === lower) delete headers[existing]
         }
-        headers[k] = v
+        if (v !== null) headers[k] = v
       }
     }
 
-    const url = `${opts.httpUpstream.replace(/\/$/, "")}${req.path}`
     const controller = new AbortController()
     const inflight: HttpInflight = { abort: controller, cancelled: false }
     httpInflight.set(req.reqId, inflight)
@@ -1078,12 +1107,7 @@ export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
       const upstreamRes = await fetch(url, {
         method: req.method,
         headers,
-        body:
-          chunkedBody !== undefined
-            ? chunkedBody
-            : req.body === undefined
-              ? undefined
-              : decodeData(req.body),
+        body: bodyBytes,
         signal: controller.signal,
         // node fetch follows redirects by default — fine for MCP, the
         // upstream gateway doesn't redirect anyway.

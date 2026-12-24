@@ -135,7 +135,7 @@ import { dropDesktopCommandGuardEnv } from "@agentproto/runtime/command-guard-en
 import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import { loadOrCreateIdentity } from "@agentproto/secrets/identity"
-import { buildDaemonTunnelServerOptions, pairingPublicBase } from "../util/tunnel-serve.js"
+import { buildDaemonTunnelServerOptions, pairedOriginOf, pairingPublicBase } from "../util/tunnel-serve.js"
 
 import { join as joinPath } from "node:path"
 import {
@@ -862,6 +862,13 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // anything the far end's hello claims, only what THIS pairing was
         // actually granted (see PairingChannelContext.scope's doc comment).
         ...(ctx.scope ? { pairingScope: ctx.scope, pairingFingerprint: ctx.fingerprint } : {}),
+        // An ordinary pairing (the operator's own device) carries a paired-device proof (signed on the daemon side), per
+        // request; a `host` pairing never does. A pairing still awaiting confirmation is
+        // configured the same way: the registry's gate answers 403 to every request and drops
+        // every other frame before the tunnel server sees them, until the operator confirms.
+        ...(ctx.scope === undefined && pairedOriginOf(ctx.fingerprint) !== undefined
+          ? { pairedProofOrigin: pairedOriginOf(ctx.fingerprint)! }
+          : {}),
         // Where the pair page serves this daemon (`<fp>.<domain>/d/<fp>`), so
         // app pages and links stop pointing at 127.0.0.1.
         ...(publicBase ? { publicBase } : {}),

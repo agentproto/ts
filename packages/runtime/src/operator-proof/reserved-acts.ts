@@ -177,11 +177,13 @@ interface ActCounts {
   undeliveredClaims: number
   byProof: Partial<Record<CallerProofKind, number>>
   claimClasses: Partial<Record<ClaimClass, number>>
+  /** Calls through a paired device's channel, by origin (`paired:<short code>`). */
+  pairedOrigins: Record<string, number>
   /** Where the calls came from: a tool name or `METHOD /route`. */
   via: Record<string, number>
 }
 
-const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, via: {} })
+const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, pairedOrigins: {}, via: {} })
 const counts = new Map<ReservedAct, ActCounts>()
 const registered = new Set<string>()
 
@@ -192,6 +194,7 @@ export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefi
   c.calls++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
   c.via[via] = (c.via[via] ?? 0) + 1
+  if (proof.kind === "paired") c.pairedOrigins[proof.origin] = (c.pairedOrigins[proof.origin] ?? 0) + 1
   const verdict = callVerdict(proof)
   if (verdict.claimClass) {
     c.claimClasses[verdict.claimClass] = (c.claimClasses[verdict.claimClass] ?? 0) + 1
@@ -260,7 +263,7 @@ export function reservedActsReport(): {
   const reservedActs: Record<string, ActCounts> = {}
   for (const act of RESERVED_ACT_IDS) {
     const c = counts.get(act)
-    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, via: { ...c.via } } : fresh()
+    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, pairedOrigins: { ...c.pairedOrigins }, via: { ...c.via } } : fresh()
   }
   return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt, anonymousOperatorRefusals: refusalCounts() }
 }
