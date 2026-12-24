@@ -6,7 +6,8 @@
  *     `AGENTPROTO_APP_DATA_DIR` on its agent-step sessions' env (the same
  *     path the `app_data_*` plane resolves against);
  *   - `resolveWorkflowToolHostEnv` turns the owning app of a workflow into
- *     the `hostEnv` its `kind:"tool"` steps dispatch with.
+ *     the `hostEnv` its `kind:"tool"` steps dispatch with, and its
+ *     `kind:"gate"` steps spawn with.
  *
  * The service and `app_run` halves of the same exposure have their own
  * tests: app-services-launcher.test.ts (a real service process reading the
@@ -19,7 +20,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
-import { compileWorkflow } from "@agentproto/workflow-runtime"
+import { compileWorkflow, type GateStep } from "@agentproto/workflow-runtime"
+import { defineWorkflow } from "@agentproto/workflow"
 import { resolveWorkflowToolHostEnv } from "../apps/tools.js"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
@@ -270,5 +272,37 @@ describe("resolveWorkflowToolHostEnv (AIP-53 data plan, lot A5)", () => {
     // A WORKFLOW.md outside every installed app dir (the temp root, which
     // no app claims) resolves to no owner either.
     expect(resolveWorkflowToolHostEnv(appRegistry, "unknown-wf", join(tmpdir(), "app-data-env-elsewhere", "WORKFLOW.md"))).toBeUndefined()
+  })
+
+  it("compiles a gate step with the owning app's data dir, and without one for a workflow no app owns", () => {
+    tmpDir = mkdtempSync(join(inRootTmpBase, ".app-data-env-gate-"))
+    const appRegistry = createAppRegistry()
+    const dataDir = join(tmpDir, "app-data")
+    appRegistry.upsertApp({
+      appId: APP_ID,
+      dir: tmpDir,
+      dataDir,
+      agents: [],
+      workflows: [{ id: WORKFLOW_ID, path: join(tmpDir, "WORKFLOW.md") }],
+      unvalidatedAgentTools: [],
+    })
+    const gateWorkflow = (id: string) =>
+      defineWorkflow({
+        name: "Gate",
+        id,
+        description: "A single gate step.",
+        version: "0.1.0",
+        inputs: {},
+        outputs: {},
+        steps: [{ id: "g", kind: "gate", command: "node" }],
+      })
+    const compileFor = (id: string) =>
+      compileWorkflow(gateWorkflow(id), {
+        tools: {},
+        candidates: [],
+        hostEnv: { ...resolveWorkflowToolHostEnv(appRegistry, id) },
+      })
+    expect((compileFor(WORKFLOW_ID).steps[0] as GateStep).hostEnv).toEqual({ [APP_DATA_DIR_ENV]: dataDir })
+    expect(compileFor("unknown-wf").steps[0]).not.toHaveProperty("hostEnv")
   })
 })

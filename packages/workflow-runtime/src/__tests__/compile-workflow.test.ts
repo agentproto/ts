@@ -1916,6 +1916,24 @@ describe("compileWorkflow — declarative gate step (AIP-15 P3)", () => {
     expect(step.timeoutMs).toBe(5000)
   })
 
+  it("stamps the compile-time hostEnv on a gate step, and nothing when it is absent or empty", () => {
+    const wf = defineWorkflow({
+      name: "Gate",
+      id: "gate-host-env",
+      description: "A gate step compiled with and without a host env.",
+      version: "0.1.0",
+      inputs: {},
+      outputs: {},
+      steps: [{ id: "g", kind: "gate", command: "node" }],
+    })
+    const withEnv = compileWorkflow(wf, { tools, candidates, hostEnv: { AGENTPROTO_APP_DATA_DIR: "/data/app" } })
+    expect((withEnv.steps[0] as GateStep).hostEnv).toEqual({ AGENTPROTO_APP_DATA_DIR: "/data/app" })
+    const without = compileWorkflow(wf, { tools, candidates })
+    expect(without.steps[0]).not.toHaveProperty("hostEnv")
+    const empty = compileWorkflow(wf, { tools, candidates, hostEnv: {} })
+    expect(empty.steps[0]).not.toHaveProperty("hostEnv")
+  })
+
   it("rejects an invalid timeout_ms on a gate step at compile time", () => {
     const handle = {
       id: "bad-gate-timeout",

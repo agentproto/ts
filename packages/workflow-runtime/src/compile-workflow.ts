@@ -1097,7 +1097,7 @@ function compileAgentRetry(raw: unknown, id: string): AgentStepRetry | undefined
  * empty one at LOAD time — an ENTRY-based handle that hand-builds a gate
  * step in TS bypasses that manifest-only check.
  */
-function compileGateStep(step: StepOf<"gate">, id: string): GateStep {
+function compileGateStep(step: StepOf<"gate">, id: string, hostEnv?: Record<string, string>): GateStep {
   const command = step.command
   if (typeof command !== "string" || command.trim().length === 0) {
     throw new WorkflowCompileError(`gate step '${id}' needs a non-empty 'command'`)
@@ -1116,6 +1116,8 @@ function compileGateStep(step: StepOf<"gate">, id: string): GateStep {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(reportPath !== undefined ? { reportPath } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    // Same host environment a tool step gets; empty ⇒ nothing stamped.
+    ...(hostEnv && Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
     ...(retry !== undefined
       ? {
           retry: {
@@ -1287,7 +1289,7 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
     }
 
     case "gate":
-      return compileGateStep(step, id)
+      return compileGateStep(step, id, opts.hostEnv)
 
     case "artifact": {
       // Entry-based handles may pass an already-built ArtifactStep straight

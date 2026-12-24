@@ -1139,12 +1139,14 @@ function defaultRunGateCommand(spec: {
   args: readonly string[]
   cwd: string
   timeoutMs?: number
+  env?: Record<string, string>
   signal?: AbortSignal
 }): Promise<GateCommandResult> {
   const timeoutMs = spec.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS
   return new Promise((resolve) => {
     const child = spawn(spec.command, [...spec.args], {
       cwd: spec.cwd,
+      ...(spec.env ? { env: { ...process.env, ...spec.env } } : {}),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     })
@@ -1318,6 +1320,7 @@ async function execGateStep(step: GateStep, ctx: RunCtx, b: Bindings): Promise<u
       args,
       cwd,
       timeoutMs: step.timeoutMs,
+      ...(step.hostEnv ? { env: step.hostEnv } : {}),
       signal: ctx.signal,
     })
     // The signal killed the subprocess mid-command (see

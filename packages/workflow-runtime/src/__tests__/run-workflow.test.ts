@@ -1225,6 +1225,39 @@ describe("runWorkflow — kind: gate (AIP-15 P3)", () => {
     }
   }, 20000) // real `node` spawn — see the timeout note above.
 
+  it("run-level: a gate step's hostEnv reaches its subprocess merged over the inherited env; without one it is absent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-env-run-"))
+    const script =
+      "const e=process.env;require('fs').writeFileSync(process.argv[1],JSON.stringify({d:e.AGENTPROTO_APP_DATA_DIR??null,p:e.PATH!==undefined}))"
+    try {
+      const wf = (id: string, hostEnv?: Record<string, string>): RuntimeWorkflow => ({
+        id,
+        steps: [
+          {
+            kind: "gate",
+            id: "g",
+            command: "node",
+            args: ["-e", script, "$input.out"],
+            ...(hostEnv ? { hostEnv } : {}),
+          },
+        ],
+      })
+      const withOut = join(dir, "with.json")
+      const r1 = await runWorkflow({
+        workflow: wf("gate-env-app", { AGENTPROTO_APP_DATA_DIR: "/data/some-app" }),
+        input: { out: withOut },
+      })
+      expect(r1.output).toMatchObject({ ok: true, exitCode: 0 })
+      expect(JSON.parse(readFileSync(withOut, "utf8"))).toEqual({ d: "/data/some-app", p: true })
+
+      const withoutOut = join(dir, "without.json")
+      await runWorkflow({ workflow: wf("gate-env-none"), input: { out: withoutOut } })
+      expect(JSON.parse(readFileSync(withoutOut, "utf8"))).toEqual({ d: null, p: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20000) // real `node` spawns.
+
   it("cancelling the run mid-command kills the gate's subprocess instead of letting it run to completion", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gate-cancel-kill-"))
     try {
