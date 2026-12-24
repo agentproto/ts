@@ -18,6 +18,7 @@ import { operatorCredentialHeaders, ORIGIN_SHAPE, PROXY_FORWARDING_HEADERS } fro
 import {
   DEFAULT_WS_DIAL_TIMEOUT_MS,
   DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
+  type HttpInjectHeaders,
   type TunnelHttpLogEntry,
   type TunnelServerOptions,
 } from "@agentproto/acp/tunnel"
@@ -183,7 +184,7 @@ export function buildDaemonTunnelServerOptions(
     // gateway, where /mcp, /sessions, /events, /permissions live.
     httpUpstream: gateway.url,
     ...(pairedProofOrigin !== undefined
-      ? { httpInjectHeaders: (r: { method: string; url: string; body: Uint8Array | undefined }) => ({ ...injectHeaders, ...signedRequestHeaders(pairedProofOrigin, r.method, r.url, r.body) }) }
+      ? { httpInjectHeaders: ((r) => ({ ...injectHeaders, ...signedRequestHeaders(pairedProofOrigin, r.method, r.url, r.body) })) satisfies HttpInjectHeaders }
       : Object.keys(injectHeaders).length > 0
         ? { httpInjectHeaders: injectHeaders }
         : {}),
