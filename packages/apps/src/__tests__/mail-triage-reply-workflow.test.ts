@@ -24,7 +24,7 @@ describe("mail-triage reply writer", () => {
     expect(wf.steps).toHaveLength(1)
     const step = wf.steps[0] as unknown as Record<string, any>
     expect(step.kind).toBe("agent")
-    expect(step.agent).toMatchObject({ ref: "@agentproto/reply-writer" })
+    expect(step.agent).toEqual({ ref: "@agentproto/reply-writer" })
     for (const k of ["harness", "model", "adapter", "account", "options", "sandbox"]) {
       expect(step[k]).toBeUndefined()
     }
