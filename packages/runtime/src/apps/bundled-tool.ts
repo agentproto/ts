@@ -1,5 +1,6 @@
 import { loadAppBundledTools } from "@agentproto/app"
 import { runTool } from "@agentproto/driver"
+import { ToolError, validateInput } from "@agentproto/tool"
 import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import { appManifestOf } from "./approval-manifest.js"
 import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
@@ -69,6 +70,9 @@ export async function runBundledAppTool(
         ...(call ? { [APP_CALL_TOKEN_ENV]: call.token } : {}),
       }
       if (approvalContext?.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+      // An input the tool's own schema refuses never reaches a driver: the hold is given back, the same error is raised.
+      const inputCheck = validateInput(bundledTool, args)
+      if (!inputCheck.ok) throw new ToolError(inputCheck.error)
       started = true
       const output = await runTool({
         tool: bundledTool,

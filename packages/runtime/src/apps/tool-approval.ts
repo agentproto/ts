@@ -43,6 +43,7 @@ export interface AppToolApprovals {
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
   /** Optional: hold an approval the app already obtained for the call that names it (one card under `ask`). */
   reserveGranted?: GrantedLink["reserveGranted"]
+  releaseReserved?: GrantedLink["releaseReserved"]
 }
 
 

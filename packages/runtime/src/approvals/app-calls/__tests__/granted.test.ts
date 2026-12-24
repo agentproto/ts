@@ -34,7 +34,7 @@ let rules: RulesInput
 const operators: Record<string, string> = { sess_a: "operator:writer", sess_b: "operator:writer" }
 
 function boot(): { engine: ApprovalsEngine; gate: ReturnType<typeof createCallGate> } {
-  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined) } as never)
+  const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: id => (id === APP ? DECLARED : undefined) })
   engines.push(engine)
   const gate = createCallGate({
     loadRules: async () => ({ input: rules, sealMissing: false }),

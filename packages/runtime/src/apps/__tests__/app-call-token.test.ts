@@ -42,7 +42,7 @@ async function writeManifest(kind: "tools" | "drivers", id: string, file: "TOOL.
 }
 
 /** A tool whose driver (a node process) records the token it was given, waits for a `go` file, then answers. */
-async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string; approval?: string; declareApprovalId?: boolean }): Promise<void> {
+async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string; approval?: string; declareApprovalId?: boolean; required?: string[] }): Promise<void> {
   const script = [
     'var fs = require("fs");',
     `var d = ${JSON.stringify(dir)};`,
@@ -57,7 +57,7 @@ async function buildApp(opts: { pass: string[]; exit?: number; toolRef?: string;
   ].join(" ")
   await writeManifest("tools", "send", "TOOL.md", {
     schema: "agentproto/tool/v1", id: "send", name: "Send", description: "Sends a note.", version: "1.0.0", approval: opts.approval ?? "auto",
-    inputs: { type: "object", properties: opts.declareApprovalId === false ? {} : { approvalId: { type: "string" } } },
+    inputs: { type: "object", ...(opts.required ? { required: opts.required } : {}), properties: opts.declareApprovalId === false ? {} : { approvalId: { type: "string" }, to: { type: "string" } } },
     outputs: { type: "object", required: ["has"], properties: { echo: { type: ["string", "null"] }, has: { type: "boolean" } } },
   })
   await writeManifest("drivers", "send-cli", "DRIVER.md", {
@@ -306,7 +306,7 @@ describe("one card under an ask rule, through a real driver", () => {
   const A = appToolModeTarget(APP, "send_request")
   let engine: ApprovalsEngine
   beforeEach(() => {
-    engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: () => ({ categories: { "send-draft": "outbound" as const }, controls: ["send-draft"] }) } as never)
+    engine = createApprovalsEngine({ homeDir: dir, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL], appManifest: () => ({ categories: { "send-draft": "outbound" as const }, controls: ["send-draft"] }) })
     rules = { sealed: parseRulesBlock({ defaults: { rules: { [B]: { decision: "ask", approver: ["owner"] } } } }), unsealed: { state: "absent" } }
     installCallGate(createCallGate({
       loadRules: async () => ({ input: rules, sealMissing: false }),
@@ -373,6 +373,15 @@ describe("one card under an ask rule, through a real driver", () => {
     const ctl = new AbortController()
     const approvals = { ...engine, reserveGranted: (...a: Parameters<ApprovalsEngine["reserveGranted"]>) => { const ok = engine.reserveGranted(...a); ctl.abort(); return ok } }
     await expect(proved(() => callWith({ approvalId: id }, approvals, { signal: ctl.signal }))).rejects.toThrow()
+    expect(engine.get(id)?.reservedFor).toBeUndefined()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it("an input the tool's schema refuses never starts a driver: the approval is given back and the error is the tool's", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always", required: ["to"] })
+    const id = await granted()
+    await expect(proved(() => callWith({ approvalId: id }))).rejects.toMatchObject({ code: "input_invalid" })
+    expect(engine.get(id)).toMatchObject({ status: "approved" })
     expect(engine.get(id)?.reservedFor).toBeUndefined()
     expect(cards()).toHaveLength(0)
   })

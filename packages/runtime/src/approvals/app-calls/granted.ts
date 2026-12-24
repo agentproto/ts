@@ -22,6 +22,8 @@ export interface RuleAnswer {
 
 export interface GrantedLink {
   reserveGranted(id: string, sessionId: string, accepts: (record: ApprovalRecord) => boolean): boolean
+  /** Give the hold back (the tool was never launched). */
+  releaseReserved(id: string, sessionId: string): boolean
 }
 
 const NAME = "approvalId"
