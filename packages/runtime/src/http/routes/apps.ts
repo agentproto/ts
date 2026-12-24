@@ -93,7 +93,10 @@ export async function handleAppUiToolCall(
   const onClose = () => { if (!res.writableEnded) abort.abort() }
   res.once("close", onClose)
   if (res.destroyed) abort.abort()
+  // A paired device never reaches `exposes.tools`: the mode is removed here, not only left unset, because a host can
+  // supply one through `appToolCallDeps`.
   const callDeps = { ...deps, signal: abort.signal }
+  if (deviceCall) delete callDeps.exposedToolsMode
   let result
   try {
     result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
