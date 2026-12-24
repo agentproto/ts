@@ -97,14 +97,14 @@ describe("thread page", () => {
 
   it("reads the thread from the chosen mailbox and links to the thread's own address", async () => {
     const boxes = [mailbox("box-one", { webUrl: "https://mail.example.com/u/0" }), mailbox("box-two", { webUrl: "https://mail.example.com/u/1" })]
-    const { doc, calls, opened } = mount(handlers(boxes, { webUrl: "https://mail.example.com/u/1/#thread/t-1" }, { mailbox: "box-two" }), "/thread/t-1")
+    const { doc, calls, opened, click } = mount(handlers(boxes, { webUrl: "https://mail.example.com/u/1/#thread/t-1" }, { mailbox: "box-two" }), "/thread/t-1")
     await settle()
     const read = calls.find(c => c.tool === "mcp_imported_call" && (c.args as { toolName?: string }).toolName === "mailbox_get_thread")!
     expect(read.args).toMatchObject({ alias: "conn-a", args: { mailbox: "box-two", thread_id: "t-1" } })
     expect(doc.querySelector("[data-slot=thread]")?.textContent).toContain("Noon works?")
     const link = doc.querySelector("[data-action=open-mailbox]")!
     expect(link.getAttribute("href")).toBe("https://mail.example.com/u/1/#thread/t-1")
-    link.dispatchEvent(new (doc.defaultView as unknown as { MouseEvent: new (t: string, i: object) => never }).MouseEvent("click", { bubbles: true }))
+    click("[data-action=open-mailbox]")
     expect(opened).toEqual(["https://mail.example.com/u/1/#thread/t-1"])
   })
 

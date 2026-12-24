@@ -67,7 +67,12 @@ export function mount(handlers: Record<string, Handler>, hash: string) {
     if (!el) throw new Error(`no element ${selector}`)
     el.value = value
   }
-  return { doc, calls, opened, submit, type }
+  const click = (selector: string) => {
+    const el = doc.querySelector(selector)
+    if (!el) throw new Error(`no element ${selector}`)
+    el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+  }
+  return { doc, calls, opened, submit, type, click }
 }
 
 export const settle = () => new Promise(resolve => setTimeout(resolve, 80))
