@@ -218,6 +218,7 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
+import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
 import { attestedOperatorOf } from "./sessions/attested-identity.js"
@@ -4842,9 +4843,7 @@ export async function createGateway(
     // A caller whose driver is still starting has no descriptor yet, but its
     // spawn staged the same fields (spawning-caller-context.ts): its adapter
     // lists these tools once, during that start.
-    const callerContext = callerSessionId
-      ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId))
-      : undefined
+    const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
     const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer), callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
@@ -5394,7 +5393,7 @@ export async function createGateway(
       },
       dispatchTool,
       callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
-      ...(callerSessionId ? { callerSessionId } : {}),
+      ...(callerSessionId ? { callerSessionId } : {}), denyTools,
       daemonWorkspace: workspace,
       appReadGrants,
       daemonMcpUrl,
@@ -6141,7 +6140,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory,
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions),
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),

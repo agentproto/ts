@@ -49,6 +49,7 @@ import {
 } from "../apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
+import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
@@ -644,6 +645,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
       ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
     })
+    const toolRestrictions = sessionRestrictionsFor({ delegationDenied: false, allowTools: opts.agentTools })
     const desc = this.registry.spawnAgent({
       id: stepSessionId,
       workspaceSlug,
@@ -674,6 +676,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
           }
         : {}),
       ...(mcpServers ? { mcpServers } : {}),
+      // The step's declared tools follow the session, not only its mount URL.
+      ...(toolRestrictions ? { toolRestrictions } : {}),
       ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
       ...(turnRetryInput !== undefined
         ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }

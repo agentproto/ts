@@ -7852,7 +7852,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.operator ? { operator: input.operator } : {}),
         ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
         ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
-        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}),
+        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
       }
@@ -8102,7 +8102,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.operator ? { operator: input.operator } : {}),
         ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
         ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
-        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}),
+        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
       }

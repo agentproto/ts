@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { APP_OPERATOR_HEADER, appOperatorEnabled, resolveAppOperator } from "../../apps/app-operator.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
+import type { ToolLists } from "../../tools/tool-subset.js"
+import { effectiveToolLists } from "../../tools/session-restrictions/restrictions.js"
+import type { SessionToolRestrictions } from "../../tools/session-restrictions/types.js"
 
 function verifiedOperator(req: IncomingMessage, appId: string, local: boolean, sessionRunning: (id: string) => boolean) {
   if (!local || !isSameOriginRequest(req)) return undefined
@@ -36,18 +39,26 @@ export function resolveAppUiCaller(
   scoped: boolean,
   legacyCaller: (req: IncomingMessage) => string | undefined,
   parseToolList: (url: string, key: "allowTools" | "denyTools") => ReadonlySet<string> | undefined,
+  restrictionsOf?: (sessionId: string) => SessionToolRestrictions | undefined,
+  /** The session a verified token proved, as `/mcp` also reads it. */
+  credentialSessionId?: string,
 ) {
   const requiresOperator = appOperatorEnabled(appId)
   const operator = requiresOperator && !scoped ? verifiedOperator(req, appId, local, sessionRunning) : undefined
   const callerId = scoped ? undefined : requiresOperator ? operator?.sessionId : legacyCaller(req)
+  const sessionIds = scoped ? [] : [...new Set([callerId, credentialSessionId].filter((id): id is string => id !== undefined))]
+  const recorded = sessionIds.map(id => restrictionsOf?.(id)).filter((r): r is SessionToolRestrictions => r !== undefined)
+  const lists = {
+    allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
+    denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),
+  }
   return {
     callerId,
     anonymousOperator: requiresOperator && !scoped && !operator
       ? req.headers[APP_OPERATOR_HEADER] === undefined ? "read" as const : "refuse" as const
       : undefined,
-    toolLists: {
-      allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
-      denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),
-    },
+    // What the session itself was restricted to at spawn narrows the request's lists.
+    // Denials hold on every tool of the route, the allowlist on `exposes.tools`; the profile is not applied here.
+    toolLists: recorded.reduce<ToolLists>((acc, r) => effectiveToolLists(acc, r, { profile: false }), lists),
   }
 }

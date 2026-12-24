@@ -406,16 +406,16 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
    *  Resolved by `resolveAgentRef` (agent-ref.ts) into `agentId`/`agentPath`/
    *  `role`, which keep working as aliases. */
   agent?: string
-  /** A manifest identity already frozen on a prior session (continue-fresh):
-   *  its `meta` identity keys (`carryAgentIdentityMeta`), AGENT.md opt-in and
-   *  deny grants, recorded and staged as-is instead of re-reading the
-   *  manifest. Ignored when `agentId`/`agentPath` resolves a manifest. Daemon-
-   *  internal: never filled from a request body. */
+  /** A manifest identity already frozen on a prior session (continue-fresh): its `meta` identity
+   *  keys, AGENT.md opt-in and deny grants, recorded and staged as-is instead of re-reading the
+   *  manifest. Ignored when `agentId`/`agentPath` resolves a manifest. Daemon-internal. */
   carriedAgentIdentity?: {
     meta: Readonly<Record<string, string>>
     exposedToolOptIn?: readonly string[]
     toolDenyGrants?: readonly Grant[]
   }
+  /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
+  carriedAllowTools?: readonly string[]
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
    *  `ws://operators/<slug>`. Validated for form here (the daemon has no
    *  operator resolver) and recorded on the descriptor in its compact form.
@@ -1368,7 +1368,7 @@ async function spawnAgentSessionOnce(
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         ...ctx.resumeLineageFields,
         onCancel: () => provisionAbort.abort(),
         workspaceSlug: resolvedSlug,
@@ -1744,7 +1744,7 @@ async function spawnAgentSessionOnce(
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         workspaceSlug: resolvedSlug,
         cwd: ctx.cwd,
         adapterSlug: ctx.input.adapter,
@@ -1969,7 +1969,7 @@ async function spawnAgentSessionOnce(
       ctx.unstageSpawningCaller = stageSpawningCaller(mintedSessionId, {
         meta: spawnDescriptorMeta(),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       })
       const localStart = await startLocalAgentSession(
         await localStartOptions(ctx.cwd, () => {
@@ -2054,7 +2054,7 @@ async function spawnAgentSessionOnce(
       ...(recordedOperator ? { operator: recordedOperator } : {}),
       ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-      ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+      ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
       ...(ctx.input.replaces ? { replaces: ctx.input.replaces } : {}),
       workspaceSlug: resolvedSlug,

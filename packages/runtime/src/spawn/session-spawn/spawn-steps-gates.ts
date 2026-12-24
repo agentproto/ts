@@ -1,4 +1,5 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
+import { sessionRestrictionsFor } from "../../tools/session-restrictions/record.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, mountImports, importFiltersSkipReason, importMountsForToolFilters } from "../session-spawn/mcp-mounts.js"
 import { harnessDeprecationPrefix } from "../session-spawn/sandbox.js"
 import { existsSync } from "node:fs"
@@ -753,7 +754,10 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
   // ANY adapter, scoped to exactly that list — the declaration is the
   // capability ask, same as a workflow agent step (`agentStepMcpServers`).
   const allowTools = ctx.input.allowTools?.length ? ctx.input.allowTools : undefined
-  if (allowTools && (ctx.mcpServers || cloudResolved || ctx.input.sandbox !== undefined || !daemonMcpUrl)) {
+  const allowToolsNotApplied = ctx.mcpServers || cloudResolved || ctx.input.sandbox !== undefined || !daemonMcpUrl
+  // A continuation replays the list its carried mount already holds, and the record keeps it: nothing to warn about.
+  const allowToolsCarried = allowTools !== undefined && ctx.input.carriedAllowTools?.join(",") === allowTools.join(",")
+  if (allowTools && allowToolsNotApplied && !allowToolsCarried) {
     spawnWarnings.push(
       `agent_start: tools allowlist (${allowTools.join(", ")}) not applied — ` +
         (cloudResolved
@@ -765,6 +769,13 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
               : "the daemon has no /mcp URL configured."),
     )
   }
+  // The same decisions as the mount's URL, recorded on the session so they
+  // hold on any request that names it, whichever mount (or none) it came through.
+  ctx.toolRestrictions = sessionRestrictionsFor({
+    delegationDenied,
+    allowTools: (allowToolsNotApplied ? undefined : allowTools) ?? ctx.input.carriedAllowTools,
+    profile: toolProfile,
+  })
   if (
     !ctx.mcpServers &&
     !cloudResolved &&

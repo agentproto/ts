@@ -5,6 +5,7 @@
  * `../sessions.ts` re-exports everything here.
  */
 
+import type { SessionToolRestrictions } from "../tools/session-restrictions/types.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -922,6 +923,8 @@ export interface SpawnAgentInput {
   toolDenyGrants?: readonly Grant[]
   /** The AGENT manifest's opt-in names, recorded onto {@link SessionDescriptor.exposedToolOptIn}. */
   exposedToolOptIn?: readonly string[]
+  /** The tool restrictions the spawn decided, recorded onto {@link SessionDescriptor.toolRestrictions}. */
+  toolRestrictions?: SessionToolRestrictions
   /** Resolved context-continuity policy — recorded verbatim onto
    *  {@link SessionDescriptor.contextContinuity}. */
   contextContinuity?: ResolvedContextContinuityPolicy

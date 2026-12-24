@@ -600,6 +600,9 @@ async function continueAgentSessionFreshOnce(
           },
         }
       : {}),
+    // The declared allowlist is not recomputed by the spawn (an agent's `tools`), so it is copied; the
+    // carried mounts already hold it in their URL. The role's denials and the profile are decided again.
+    ...(prev.toolRestrictions?.allowTools ? { carriedAllowTools: [...prev.toolRestrictions.allowTools] } : {}),
     ...opts.spawn,
   }
 

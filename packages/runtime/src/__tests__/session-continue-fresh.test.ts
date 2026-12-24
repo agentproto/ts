@@ -475,6 +475,30 @@ describe("continueAgentSessionFresh", () => {
     expect(fakeRegistry.setExposedToolOptIn).not.toHaveBeenCalled()
   })
 
+  it("hands the declared allowlist to the spawn but not the role's denials, which the spawn recomputes from the role", async () => {
+    vi.mocked(spawnAgentSession).mockResolvedValue({
+      ok: true,
+      descriptor: { id: "sess_new" } as SessionDescriptor,
+    })
+    const prev = {
+      ...makePrev(),
+      toolRestrictions: { denyTools: ["agent_start", "agent_prompt"], allowTools: ["file_read"], profile: "antigravity" },
+    } as unknown as SessionDescriptor
+    await continueAgentSessionFresh({ registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter }, prev, {
+      baseDir: "/tmp/checkpoints",
+    })
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect((input as unknown as Record<string, unknown>).carriedAllowTools).toEqual(["file_read"])
+    expect(input.allowTools).toBeUndefined()
+    expect((input as unknown as Record<string, unknown>).toolRestrictions).toBeUndefined()
+
+    vi.mocked(spawnAgentSession).mockClear()
+    await continueAgentSessionFresh({ registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter }, makePrev(), {
+      baseDir: "/tmp/checkpoints",
+    })
+    expect((vi.mocked(spawnAgentSession).mock.calls[0]![1] as unknown as Record<string, unknown>).carriedAllowTools).toBeUndefined()
+  })
+
   it("stamps no toolDenyGrants on the fresh session when the source row has none", async () => {
     vi.mocked(spawnAgentSession).mockResolvedValue({
       ok: true,

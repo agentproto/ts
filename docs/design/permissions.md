@@ -339,6 +339,7 @@ Each step is independently mergeable from `main` (no stacking), and each keeps b
 
 **Step 7: actions instead of tool names for delegation.**
 - Role capability sets (3.3) replace the `?denyTools=` mechanism as the gate, keyed on the session principal from step 6. Keep the URL param as defence in depth.
+- Done for tool names: the tool restrictions a spawn decides (denied delegation tools, a declared `tools` allowlist, a surface profile) are recorded on the session descriptor (`toolRestrictions`), staged for the gateway while the driver starts, and copied across restart. Whatever the URL says, a denied name holds on `/mcp`, on every tool of `POST /apps/:appId/tool-call` (`ui.tools` included) and on `app_tool_call`; the declared allowlist holds on `/mcp` and on `exposes.tools`; the profile holds on `/mcp` only, as it shortens a harness's tool list and is not a permission. The URL's lists compose with them (denied names the union, allowed names the intersection), so a URL only narrows. An older session with no record, an anonymous local caller and an external client behave as before. Still open: actions instead of tool names, and the other ways to delegate (cron `agent` action, `workflow_start`, `app_run`).
 - Cron `agent` actions, `workflow_start` and `app_run` require `session.spawn` *of the creating principal*, recorded on the job. A cron job fires as its creator's principal, clamped by the creator's capabilities (see Open question 3 for what happens after the creator retires).
 
 **Step 8: command allowlist unification and per-session scope.**

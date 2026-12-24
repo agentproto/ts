@@ -1,4 +1,5 @@
 /** Mutable state shared by the `spawnAgentSessionOnce` steps. */
+import type { SessionToolRestrictions } from "../../tools/session-restrictions/types.js"
 import { BuildOrchestratorMcp } from "../session-spawn/profile-auth.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { type SessionsRegistry, type SessionDescriptor } from "../../sessions/contract.js"
@@ -82,6 +83,8 @@ export interface SpawnContext {
   cloudWorkspaceRemote: WorkspaceRemote | undefined
   daemonMcpUrl: string | undefined
   delegationDenied: boolean
+  /** The tool restrictions this spawn decided, recorded on the descriptor and staged for the gateway. */
+  toolRestrictions: SessionToolRestrictions | undefined
   buildOrchestratorMcp: BuildOrchestratorMcp | undefined
   bundleIds: string[]
   configDefaults: SpawnDefaultsConfig | undefined
