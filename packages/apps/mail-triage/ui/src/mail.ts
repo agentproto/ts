@@ -88,7 +88,7 @@ export async function loadMailboxes(preferred?: string): Promise<MailboxState> {
   if (!settings.connection) return { kind: "no-mailbox", ...link }
   let mailboxes: Mailbox[]
   try {
-    mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
+    mailboxes = parseMailboxes(await callMail(connection, "mailbox_list"))
   } catch {
     return { kind: "unreachable" }
   }
@@ -140,7 +140,7 @@ export async function loadSettingsModel(): Promise<SettingsModel> {
   if (!settings.connection) return { ...base, mailboxes: { kind: "no-connection" } }
   let mailboxes: Mailbox[]
   try {
-    mailboxes = parseMailboxes(await callMail(settings.connection, "mailbox_list"))
+    mailboxes = parseMailboxes(await callMail(connection, "mailbox_list"))
   } catch {
     return { ...base, mailboxes: { kind: "unreachable" } }
   }
@@ -413,6 +413,12 @@ export interface RunFamily extends FamilyLine {
   filed_mails: FiledMail[]
 }
 
+export interface UndoTarget {
+  connection: string | null
+  mailbox: string | null
+  families: Array<{ id: string; action: string; label_name: string | null }>
+}
+
 export interface RunDetail {
   id: string
   started_at: string
@@ -420,8 +426,23 @@ export interface RunDetail {
   status: RunStatus
   run_ref: string | null
   undone_at: string | null
+  /** Where the pass acted, as recorded with its report; null for a pass recorded before this existed. */
+  undo_target: UndoTarget | null
   families: RunFamily[]
   errors: string[]
+}
+
+function parseUndoTarget(raw: unknown): UndoTarget | null {
+  const t = rec(raw)
+  if (!Array.isArray(t.families)) return null
+  return {
+    connection: nonEmpty(t.connection),
+    mailbox: nonEmpty(t.mailbox),
+    families: t.families.flatMap(f => {
+      const x = rec(f)
+      return typeof x.id === "string" && typeof x.action === "string" ? [{ id: x.id, action: x.action, label_name: nonEmpty(x.label_name) }] : []
+    }),
+  }
 }
 
 const SAFE_RUN_ID = /^[A-Za-z0-9_-]+$/
@@ -440,6 +461,7 @@ export async function loadRun(id: string): Promise<RunDetail | null> {
     status: STATUSES.includes(c.status as RunStatus) ? (c.status as RunStatus) : "failed",
     run_ref: nonEmpty(c.run_ref),
     undone_at: nonEmpty(c.undone_at),
+    undo_target: parseUndoTarget(c.undo_target),
     families: (Array.isArray(c.families) ? c.families : []).flatMap((item): RunFamily[] => {
       const f = rec(item)
       const [line] = parseFamilyLine(f)
@@ -503,43 +525,35 @@ function reverseAction(action: string, label: string | null): Record<string, unk
   return undefined
 }
 
-async function familyLabels(): Promise<Map<string, string | null>> {
-  const rules = rec(await callApp("mailtriage.rules.get", {}))
-  const labels = new Map<string, string | null>()
-  for (const f of Array.isArray(rules.families) ? rules.families : []) {
-    const x = rec(f)
-    if (typeof x.id === "string") labels.set(x.id, nonEmpty(x.label_name))
-  }
-  return labels
-}
-
 /**
- * Puts back exactly the mails a pass filed, then notes it in the app data.
+ * Puts back exactly the mails a pass filed, on the connection, mailbox and labels recorded with it, then notes it in the app data.
  * Every plan is built first (nothing changes in the mailbox) and must cover
  * exactly the pass's mail identifiers; only then are the plans applied.
  * Resolves to the number of mails put back.
  */
 export async function undoRun(run: RunDetail, mailbox: Mailbox): Promise<number> {
-  const settings = await readSettings()
-  if (!settings.connection) throw new BridgeError("no connection chosen")
-  const labels = await familyLabels()
+  const target = run.undo_target
+  if (!target?.connection) throw new BridgeError("this pass has no recorded target")
+  const connection = target.connection
+  // The mailbox the pass named; a pass that named none used the screen's mailbox.
+  const mailboxId = target.mailbox ?? mailbox.id
   const steps: UndoStep[] = []
   for (const f of run.families) {
     if (f.filed_mails.length === 0) continue
-    const action = reverseAction(f.action, labels.get(f.id) ?? null)
+    const action = reverseAction(f.action, target.families.find(x => x.id === f.id)?.label_name ?? null)
     if (!action) throw new BridgeError(`family "${f.id}" cannot be put back`)
     steps.push({ family: f.id, ids: f.filed_mails.map(m => m.id), action })
   }
   if (steps.length === 0) throw new BridgeError("nothing to undo")
   const plans: Array<{ step: UndoStep; planId: string }> = []
   for (const step of steps) {
-    const plan = rec(await callMail(settings.connection, "mailbox_triage_plan", { mailbox: mailbox.id, criteria: { messageIds: step.ids }, action: step.action }))
+    const plan = rec(await callMail(connection, "mailbox_triage_plan", { mailbox: mailboxId, criteria: { messageIds: step.ids }, action: step.action }))
     if (typeof plan.plan_id !== "string" || plan.count !== step.ids.length) throw new BridgeError(`the plan for "${step.family}" does not match the pass`)
     plans.push({ step, planId: plan.plan_id })
   }
   const restored: Array<{ id: string; restored: number | null }> = []
   for (const { step, planId } of plans) {
-    const done = rec(await callMail(settings.connection, "mailbox_triage_apply", { plan_id: planId, confirm: true }))
+    const done = rec(await callMail(connection, "mailbox_triage_apply", { plan_id: planId, confirm: true }))
     restored.push({ id: step.family, restored: count(done.modified_count) })
   }
   await callApp("mailtriage.run.undo.record", { run_id: run.id, families: restored })

@@ -65,6 +65,14 @@ describe("mailtriage.run.undo.record", () => {
     expect(node(SCRIPT, [failed, JSON.stringify([{ id: "promotions", restored: 1 }])]).out).toMatch(/no successful report/)
   })
 
+  it("snapshots the connection, mailbox and family labels when the report is recorded", () => {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ connection: "conn-a", mailbox: "box-1" }))
+    writeFileSync(join(dir, "rules.json"), JSON.stringify({ families: [{ id: "promotions", label_name: "Triage/Promotions" }] }))
+    const id = recordedRun()
+    writeFileSync(join(dir, "rules.json"), JSON.stringify({ families: [{ id: "promotions", label_name: "Renamed" }] }))
+    expect(file(id).undo_target).toEqual({ connection: "conn-a", mailbox: "box-1", families: [{ id: "promotions", action: "label", label_name: "Triage/Promotions" }] })
+  })
+
   it("refuses an id that is not a pass id", () => {
     expect(node(SCRIPT, ["../settings", "[{\"id\":\"a\"}]"]).ok).toBe(false)
   })

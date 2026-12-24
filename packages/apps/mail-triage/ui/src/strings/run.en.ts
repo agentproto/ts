@@ -13,6 +13,7 @@ export const runEn = {
   "run.notFound.body": "It may have been removed. Go back to the history.",
   "run.undo.button": "Undo this pass",
   "run.undo.noRight": "Undo is unavailable: this mailbox cannot be sorted.",
+  "run.undo.noTarget": "This pass was recorded without its target, so it cannot be undone from here.",
   "run.undo.nothing": "Nothing to undo: no filed mail is listed for this pass.",
   "run.undo.confirm.title": "Put these mails back?",
   "run.undo.confirm.body": "{n} mails go back to the inbox and lose their triage label.",

@@ -15,6 +15,7 @@ export const runFr: Record<keyof typeof runEn, string> = {
   "run.notFound.body": "Il a peut-être été retiré. Retournez à l'historique.",
   "run.undo.button": "Annuler ce passage",
   "run.undo.noRight": "Annulation indisponible : cette boîte ne peut pas être triée.",
+  "run.undo.noTarget": "Ce passage a été enregistré sans sa cible : il ne peut pas être annulé d'ici.",
   "run.undo.nothing": "Rien à annuler : aucun mail rangé n'est listé pour ce passage.",
   "run.undo.confirm.title": "Remettre ces mails ?",
   "run.undo.confirm.body": "{n} mails retournent dans la boîte de réception et perdent leur étiquette de tri.",

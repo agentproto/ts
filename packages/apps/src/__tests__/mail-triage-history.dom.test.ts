@@ -100,13 +100,14 @@ const RUN_FILE = {
   finished_at: "2026-12-23T08:05:00.000Z",
   status: "succeeded",
   run_ref: null,
+  undo_target: { connection: "conn-a", mailbox: "box-one", families: [{ id: "promotions", action: "label", label_name: "Triage/Promotions" }, { id: "old", action: "trash", label_name: null }] },
   families: [
     { id: "promotions", action: "label", filed: 2, remaining: 0, held_by_guard: 0, truncated: false, filed_mails: [{ id: "m1", from: "news@example.com", subject: "Weekly digest" }, { id: "m2", from: "deals@example.com", subject: "Big sale" }] },
     { id: "old", action: "trash", filed: 1, remaining: 0, held_by_guard: 0, truncated: false, filed_mails: [{ id: "m3", from: "ads@example.com", subject: "Last chance" }] },
   ],
   errors: [],
 }
-const RULES = { families: [{ id: "promotions", label_name: "Triage/Promotions" }, { id: "old", label_name: null }] }
+const RULES = { families: [{ id: "promotions", label_name: "Triage/Renamed" }] }
 
 interface Opts {
   runs?: unknown
@@ -329,6 +330,27 @@ describe("pass detail and undo", () => {
     expect(applies(calls)).toHaveLength(0)
     expect(calls.some(c => c.tool === "mailtriage.run.undo.record")).toBe(false)
     expect(doc.querySelector('[data-state="run.undo.error.title"]')).not.toBeNull()
+  })
+
+  it("refuses to undo a pass recorded without its target, and never falls back on today's rules", async () => {
+    const old = { ...RUN_FILE, undo_target: undefined }
+    const { doc, calls } = mount(handlers({ runFile: old }), "#/run/run-a")
+    await settle()
+    expect(doc.querySelector("[data-action=undo]")).toBeNull()
+    expect(doc.querySelector("[data-slot=undo-reason]")!.textContent).toContain("without its target")
+    expect(plansOf(calls)).toHaveLength(0)
+    expect(calls.some(c => c.tool === "mailtriage.rules.get")).toBe(false)
+  })
+
+  it("plans on the recorded connection and mailbox, whatever the screen points at now", async () => {
+    const runFile = { ...RUN_FILE, undo_target: { ...RUN_FILE.undo_target, mailbox: "box-two" } }
+    const { calls, click } = mount(handlers({ runFile }), "#/run/run-a")
+    await settle()
+    click("[data-action=undo]")
+    click("[data-action=undo-confirm]")
+    await settle()
+    expect(plansOf(calls).every(c => (c.args.args as { mailbox: string }).mailbox === "box-two")).toBe(true)
+    expect(plansOf(calls).every(c => c.args.alias === "conn-a")).toBe(true)
   })
 
   it("offers no undo on a pass already undone", async () => {

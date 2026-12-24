@@ -172,6 +172,23 @@ export async function openRun(dir, { source = "pass", run_ref = null, now = Date
 
 /* ---------------------------------------------------------------- record */
 
+/**
+ * Snapshot, taken when the report arrives, of where a pass acted: the chosen
+ * connection and mailbox and, per family, the action and the label it used.
+ * An undo is built from it, never from the settings and rules of the day.
+ */
+async function resolveUndoTarget(dir, families) {
+  const settings = await readJson(join(dir, "settings.json"))
+  const rules = await readJson(join(dir, "rules.json"))
+  const labelOf = new Map((isRecord(rules) && Array.isArray(rules.families) ? rules.families : []).filter(isRecord).map((f) => [f.id, isText(f.label_name) ? f.label_name : null]))
+  const text = (v) => (isText(v) ? v : null)
+  return {
+    connection: text(isRecord(settings) ? settings.connection : null),
+    mailbox: text(isRecord(settings) ? settings.mailbox : null),
+    families: families.map((f) => ({ id: f.id, action: f.action, label_name: labelOf.get(f.id) ?? null })),
+  }
+}
+
 const FAMILY_COUNTS = ["candidates", "filed", "remaining", "held_by_guard"]
 
 function checkFamily(f, i) {
@@ -267,9 +284,11 @@ export async function recordRun(dir, id, report, { now = Date.now() } = {}) {
   const run = await readRun(dir, id)
   if (!run) fail(`no pass '${id}'`)
   if (run.status === "succeeded" || run.status === "undone") fail(`pass '${id}' already has a report`)
+  const undo_target = await resolveUndoTarget(dir, normalized.families)
   const done = {
     ...run,
     ...normalized,
+    undo_target,
     run_ref: normalized.run_ref ?? run.run_ref ?? null,
     finished_at: normalized.finished_at ?? new Date(now).toISOString(),
   }

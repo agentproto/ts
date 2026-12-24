@@ -56,6 +56,7 @@ function undoArea(state: Extract<RunState, { kind: "ready" }>): string {
   if (run.status !== "succeeded") return ""
   const total = run.families.reduce((n, f) => n + f.filed_mails.length, 0)
   if (total === 0) return `<p class="muted" data-slot="undo-reason">${escapeHtml(t("run.undo.nothing"))}</p>`
+  if (!run.undo_target?.connection) return `<p class="muted" data-slot="undo-reason">${escapeHtml(t("run.undo.noTarget"))}</p>`
   const failed = state.failed ? note("warn", "run.undo.error.title", "run.undo.error.body") : ""
   if (step === "working") return `<p class="muted" role="status" data-slot="undo-working">${escapeHtml(t("run.undo.working"))}</p>`
   if (step === "confirm") {
