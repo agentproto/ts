@@ -233,7 +233,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
       // (AGENTPROTO_APP_DATA_DIR) - the same path the app_data_* plane
       // resolves against. A workflow no installed app owns compiles
       // without one, exactly as before.
-      // The app that called this run (`app_call`) is told to its app tools by two variables the daemon always sets, empty when none called.
+      // The app that called this run (`app_call`) is told to its app tools by two variables the daemon sets when an app called, and leaves absent when none did.
       const toolHostEnv = { ...resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath), ...callerAppEnv(callerApp) }
       return compileWorkflow(handle, {
         ...merged,

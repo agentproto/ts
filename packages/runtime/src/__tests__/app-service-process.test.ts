@@ -576,6 +576,33 @@ describe("startAppServiceProcess: AGENTPROTO_PUBLIC_URL (AIP-53 expose)", () => 
   })
 })
 
+describe("startAppServiceProcess: variables only the host sets for a call", () => {
+  const NAMES = ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID", "AGENTPROTO_APP_APPROVAL_ID"]
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("a service never inherits one from the daemon's environment, on any restart, and keeps the other variables", () => {
+    for (const n of NAMES) vi.stubEnv(n, "invented-in-the-daemons-environment")
+    vi.stubEnv("AGENTPROTO_OTHER_SETTING", "kept")
+    const { fx, start } = startFixture()
+    expect(start().ok).toBe(true)
+    fx.exit(0, 1)
+    fx.queue[0]!.fire()
+    expect(fx.spawnEnvs).toHaveLength(2)
+    for (const env of fx.spawnEnvs) {
+      for (const n of NAMES) expect(env, n).not.toHaveProperty(n)
+      expect(env.AGENTPROTO_OTHER_SETTING).toBe("kept")
+    }
+  })
+
+  it("a service is never a call: a reserved name in the environment handed to it never arrives, another name does", () => {
+    const given = Object.fromEntries([...NAMES, "AGENTPROTO_CALLER_APP_ID", "AGENTPROTO_CALLER_APP_PROVED"].map(n => [n, "invented-in-deps-env"]))
+    const { fx, start } = startFixture({ env: { ...given, SVC_SETTING: "kept" } })
+    expect(start().ok).toBe(true)
+    for (const n of Object.keys(given)) expect(fx.spawnEnvs[0], n).not.toHaveProperty(n)
+    expect(fx.spawnEnvs[0]!.SVC_SETTING).toBe("kept")
+  })
+})
+
 describe("startAppServiceProcess: singleAttempt (on-demand activation)", () => {
   const exits: Array<{ sessionId: string; deliberate: boolean }> = []
   // Own service name: the module-level supervisor registry is shared by the

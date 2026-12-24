@@ -12,6 +12,7 @@ export { defineDriver, normalizeToolId } from "./define-provider.js"
 export { implementTool } from "./implement-tool.js"
 export { resolveDriver } from "./resolver.js"
 export { runTool, applyMapping } from "./run-tool.js"
+export { RESERVED_HOST_ENV, isReservedHostEnv, withoutReservedHostEnv } from "./reserved-env.js"
 
 export type {
   ToolImplementation,

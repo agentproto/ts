@@ -19,6 +19,7 @@
 import { spawn } from "node:child_process"
 import {
   defineDriver,
+  isReservedHostEnv,
   type ExecuteFn,
   type ImplementsEntry,
   type DriverDefinition,
@@ -420,9 +421,9 @@ function buildEnv(
   hostEnv?: Record<string, string>
 ): Record<string, string> {
   const out: Record<string, string> = {}
-  // Pass through declared env vars from host.
+  // Pass through declared env vars from host, but never a variable only the host sets for a call: it comes from `hostEnv` or is absent.
   for (const key of envConfig?.pass ?? []) {
-    if (process.env[key] !== undefined) out[key] = process.env[key]!
+    if (process.env[key] !== undefined && !isReservedHostEnv(key)) out[key] = process.env[key]!
   }
   // Host-provided non-secret env wins over the daemon's, declared names only.
   for (const key of envConfig?.pass ?? []) {
@@ -430,10 +431,11 @@ function buildEnv(
   }
   // Inject resolved secrets that match passed env names.
   for (const key of envConfig?.pass ?? []) {
-    if (secrets[key] !== undefined) out[key] = secrets[key]!
+    if (secrets[key] !== undefined && !isReservedHostEnv(key)) out[key] = secrets[key]!
   }
-  // Apply forced env from sandbox.env.set.
+  // Apply forced env from sandbox.env.set, except a reserved name: the host's value for the call (or none) stands.
   for (const [k, v] of Object.entries(envConfig?.set ?? {})) {
+    if (isReservedHostEnv(k)) continue
     out[k] = v
   }
   return out

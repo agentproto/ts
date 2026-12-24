@@ -30,6 +30,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createWriteStream, mkdirSync, readFileSync, unlinkSync, type WriteStream } from "node:fs"
 import { dirname, join, resolve as nodeResolve } from "node:path"
 import type { AppService } from "@agentproto/app"
+import { withoutReservedHostEnv } from "@agentproto/driver"
 import { mintSessionId, APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { serviceOwnerLabel } from "./services.js"
 
@@ -364,10 +365,8 @@ export function startAppServiceProcess(
   let handleRef: AppServiceProcess | undefined
 
   const baseEnv = (): Record<string, string> => {
-    const env: Record<string, string> = {
-      ...(process.env as Record<string, string>),
-      ...(deps.env ?? {}),
-    }
+    // A service is never a call: no variable only the host sets for a call reaches it, from the daemon's environment or from `deps.env`.
+    const env = withoutReservedHostEnv({ ...(process.env as Record<string, string>), ...(deps.env ?? {}) }) as Record<string, string>
     // AIP-53 Exposure: the public origin is the host's per-service contract.
     // A service without a live tunnel runs WITHOUT it, even when the daemon's
     // own environment happens to carry one.

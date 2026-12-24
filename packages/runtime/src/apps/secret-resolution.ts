@@ -26,6 +26,7 @@ import { createHash } from "node:crypto"
 import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import matter from "gray-matter"
+import { isReservedHostEnv, RESERVED_HOST_ENV } from "@agentproto/driver"
 import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
 import { APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV } from "../sessions/contract.js"
@@ -46,8 +47,16 @@ export class AppSecretMissingError extends Error {
   }
 }
 
-/** Names the host stamps or guards itself on a service child: a secret never takes them. */
-const SERVICE_RESERVED_ENV: ReadonlySet<string> = new Set([SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, APP_SERVICE_PUBLIC_URL_ENV])
+/** Names the host stamps or guards itself on a service child, and the ones it sets only for a call: a secret never takes them. */
+const SERVICE_RESERVED_ENV: ReadonlySet<string> = new Set([SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, APP_SERVICE_PUBLIC_URL_ENV, ...RESERVED_HOST_ENV])
+
+/** A secret that carries the name of a variable the daemon sets for one call: it is never resolved. */
+export class AppSecretReservedError extends Error {
+  constructor(appId: string, slug: string) {
+    super(`app '${appId}': '${slug}' is a variable the daemon sets for a call and cannot be a secret (remove it from requires.secrets and auth.state.env).`)
+    this.name = "AppSecretReservedError"
+  }
+}
 
 export interface AppSecretAuditLine {
   readonly ts: string
@@ -143,10 +152,11 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
  * whether it can run. `containsCredentials` is true when at least one value
  * was found, so the caller keeps the child's output out of host logs.
  *
- * Unlike a driver, a service child always inherits the daemon environment
- * (that is how every service gets its `PATH`), so turning the fallback off
- * stops this resolution from reading, auditing and passing an environment
- * value, but it does not remove an inherited variable from the child.
+ * Unlike a driver, a service child inherits the daemon environment, except
+ * the names only the host sets for a call (that is how every service gets its
+ * `PATH`), so turning the fallback off stops this resolution from reading,
+ * auditing and passing an environment value, but it does not remove an
+ * inherited variable from the child.
  */
 export async function serviceSecretEnvironment(input: {
   source?: AppSecretSource | undefined
@@ -225,13 +235,20 @@ export async function executeWithSecrets<A extends { driverCtx: object }, R>(
   return execute(secrets === prior ? args : ({ ...args, driverCtx: { ...args.driverCtx, secrets } } as A)) as Awaited<R>
 }
 
-/** `supplied` with the stored (or audited env) values for the names the app
+/** `supplied` without the names only the host sets for a call (a template `${secrets.NAME}` never reads one); the same object when it holds none. */
+function withoutReservedNames(supplied: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
+  if (supplied === undefined || !Object.keys(supplied).some(isReservedHostEnv)) return supplied as Record<string, string> | undefined
+  return Object.fromEntries(Object.entries(supplied).filter(([name]) => !isReservedHostEnv(name)))
+}
+
+/** `supplied` (without the reserved names) with the stored (or audited env) values for the names the app
  *  declares and the driver asks for added underneath it. */
 export async function mergeDeclaredSecrets(
   input: Parameters<typeof resolveDeclaredSecretsForDriver>[0],
 ): Promise<Record<string, string> | undefined> {
-  const stored = await resolveDeclaredSecretsForDriver(input)
-  return Object.keys(stored).length > 0 ? { ...stored, ...(input.supplied ?? {}) } : input.supplied
+  const supplied = withoutReservedNames(input.supplied)
+  const stored = await resolveDeclaredSecretsForDriver({ ...input, supplied })
+  return Object.keys(stored).length > 0 ? { ...stored, ...(supplied ?? {}) } : supplied
 }
 
 /**
@@ -262,6 +279,11 @@ export async function resolveAppToolSecrets(input: {
     )
   }
   for (const slug of input.requested) {
+    // Never from the store, never from the daemon's environment: a declared one is an error that names it, an undeclared one is skipped.
+    if (isReservedHostEnv(slug)) {
+      if (declared.has(slug)) throw new AppSecretReservedError(input.appId, slug)
+      continue
+    }
     if (input.supplied?.[slug]) continue
     if (!declared.has(slug)) {
       const fromEnv = input.source.envFallback() ? process.env[slug] : undefined
