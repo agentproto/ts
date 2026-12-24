@@ -14,9 +14,9 @@
  *  - routes.txt: the HTTP routes, scanned from the request handler sources.
  *    There is no route table to ask: the router is a chain of
  *    `path === "/x" && req.method === "GET"` tests and regexes, so the scan
- *    reads those literals and the methods tested in the same condition ("*"
- *    when the method is tested elsewhere). Sorted, since source order there only
- *    reflects which file a route sits in.
+ *    reads those literals in the route modules, with the methods they test
+ *    (see `scanRoutes` for what is and is not captured). Sorted, since source
+ *    order there only reflects which file a route sits in.
  *
  * Host-specific paths and the gateway URL are replaced by placeholders so the
  * files are identical on every machine.
@@ -26,7 +26,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { homedir, tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -60,6 +60,11 @@ function normalizer(pairs: Array<[string, string]>): (text: string) => string {
  * the family `createGateway` called, then the helpers it went through. With
  * none (a tool registered inline), the first workspace source file on the
  * stack. Dependencies under node_modules are skipped.
+ *
+ * Coupled to the V8 stack format (`at [async] [Type.]name (file:line:col)`)
+ * and to vitest keeping function names through its transform: a Node or
+ * vitest upgrade that changes either shows up here as a snapshot diff with no
+ * registration change. CI runs it on Linux.
  */
 function registeringFamily(stack: string): string {
   const frames = stack
@@ -67,7 +72,8 @@ function registeringFamily(stack: string): string {
     .slice(1)
     .map(frame => {
       const at = /^\s*at (?:async )?(?:(\S+) \()?(?:file:\/\/)?([^()]+?):\d+:\d+\)?$/.exec(frame)
-      return { fn: at?.[1]?.split(".").at(-1), file: at?.[2] ?? "" }
+      // Windows paths use `\\`: compare and print with `/` only.
+      return { fn: at?.[1]?.split(".").at(-1), file: (at?.[2] ?? "").replaceAll("\\", "/") }
     })
     .filter(f => f.file !== "" && !f.file.includes("/node_modules/") && !f.file.includes("/__tests__/"))
   const chain = frames.filter(f => f.fn && /^register[A-Z]\w*Tools?$/.test(f.fn)).map(f => f.fn as string)
@@ -86,11 +92,36 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-const METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*===\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
+/**
+ * The modules that serve routes: everything under `http/`, the modules named
+ * for it elsewhere (`approvals/http.ts`, `messaging/a2a-card-http.ts`,
+ * `approvals/inbox/route.ts`…), and the route handlers that carry no such name.
+ * Other files that take an `IncomingMessage` (gates, guards, body readers)
+ * test paths without serving them, so their literals are not routes.
+ */
+const ROUTE_HANDLERS = ["browser/session-browsers.ts", "review/session-prs.ts", "sessions/live-relay.ts"]
+const isRouteModule = (rel: string): boolean =>
+  rel.startsWith("http/") || /(?:^|[-/])http(?:-[\w-]+)?\.ts$|(?:^|\/)route\.ts$/.test(rel) || ROUTE_HANDLERS.includes(rel)
+
+// `req.method === "GET"`, `(req.method ?? "GET") === "GET"`, the guard `if (req.method !== "POST") return`,
+// and a table entry `{ method: "POST", re: /…/ }`.
+const METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*(?:===|!==|:)\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
 const EXACT_RE = /\b\w*(?:path|Path|pathname)\s*===\s*"(\/[^"]*)"/g
-const PREFIX_RE = /\b\w*(?:path|Path|pathname)\.startsWith\("(\/[^"]*)"\)/g
+// `startsWith("/")` alone matches every path: a guard, not a route.
+const PREFIX_RE = /\b\w*(?:path|Path|pathname)\.startsWith\("(\/[^"]+)"\)/g
 // A regex literal anchored on a leading slash: `/^\/tasks\/([^/]+)$/`.
 const REGEX_RE = /\/\^\\\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])*\/[a-z]*/g
+
+const methodsIn = (text: string): string[] => [...new Set([...text.matchAll(METHOD_RE)].map(m => m[1] as string))].sort()
+const patternsIn = (line: string): string[] =>
+  /^\s*(\/\/|\*|\/\*)/.test(line)
+    ? []
+    : [
+        ...[...line.matchAll(EXACT_RE)].map(m => m[1] as string),
+        ...[...line.matchAll(PREFIX_RE)].map(m => `${m[1]}*`),
+        ...[...line.matchAll(REGEX_RE)].map(m => m[0]),
+      ]
+const braceDelta = (line: string): number => (line.match(/{/g)?.length ?? 0) - (line.match(/}/g)?.length ?? 0)
 
 /** The statement around line `i`, which may span lines: a route test is often a multi-line `if (…) {`. */
 function conditionAround(lines: string[], i: number): string {
@@ -102,30 +133,56 @@ function conditionAround(lines: string[], i: number): string {
   return lines.slice(start, end + 1).join("\n")
 }
 
-/** `METHOD pattern` for every route literal in the HTTP request handlers (files that take an `IncomingMessage`). */
+/**
+ * The methods a route tests after matching its path: `const m = path.match(/^\/tasks\/([^/]+)$/)`
+ * then `if (req.method === "GET") {…}` and `if (req.method === "PATCH") {…}`. Read until the
+ * next route pattern, or until the block the match opened (or sits in) closes.
+ */
+function methodsAfter(lines: string[], i: number): string[] {
+  const opened = braceDelta(lines[i] as string)
+  let depth = opened
+  const found: string[] = []
+  for (let j = i + 1; j < lines.length; j++) {
+    const line = lines[j] as string
+    if (patternsIn(line).length > 0) break
+    found.push(...methodsIn(line))
+    depth += braceDelta(line)
+    if (opened > 0 ? depth <= 0 : depth < 0) break
+  }
+  return [...new Set(found)].sort()
+}
+
+/**
+ * `METHOD pattern` for every route literal of the route modules: exact paths,
+ * `startsWith` prefixes (`/x*`) and `/^\/…/` regexes. The method is the one
+ * tested on the same line, else in the same multi-line condition, else in the
+ * code that follows the match. One line per path with every method found for
+ * it; `*` is a path no line gives a method (a dispatcher to another module, or
+ * a handler for any method). Not captured: paths built at
+ * run time (a constant or template), and which options gate a route.
+ */
 function scanRoutes(): string[] {
-  const routes = new Set<string>()
+  const routes = new Map<string, Set<string>>()
   for (const file of sourceFiles(SRC)) {
-    const text = readFileSync(file, "utf8")
-    if (!text.includes("IncomingMessage")) continue
-    const lines = text.split("\n")
+    if (!isRouteModule(relative(SRC, file).split(sep).join("/"))) continue
+    const lines = readFileSync(file, "utf8").split("\n")
     lines.forEach((line, i) => {
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return
-      const patterns = [
-        ...[...line.matchAll(EXACT_RE)].map(m => m[1] as string),
-        ...[...line.matchAll(PREFIX_RE)].map(m => `${m[1]}*`),
-        ...[...line.matchAll(REGEX_RE)].map(m => m[0]),
-      ]
+      const patterns = patternsIn(line)
       if (patterns.length === 0) return
       // The method tested on the same line wins: `(path === "/a" && GET) ||\n(path === "/b" && POST)`.
-      const methodsIn = (text: string) => [...new Set([...text.matchAll(METHOD_RE)].map(m => m[1] as string))].sort()
       const sameLine = methodsIn(line)
-      const methods = sameLine.length > 0 ? sameLine : methodsIn(conditionAround(lines, i))
-      const method = methods.length > 0 ? methods.join("|") : "*"
-      for (const pattern of patterns) routes.add(`${method} ${pattern}`)
+      const inCondition = sameLine.length > 0 ? sameLine : methodsIn(conditionAround(lines, i))
+      const methods = inCondition.length > 0 ? inCondition : methodsAfter(lines, i)
+      for (const pattern of patterns) {
+        const known = routes.get(pattern) ?? new Set<string>()
+        for (const method of methods) known.add(method)
+        routes.set(pattern, known)
+      }
     })
   }
-  return [...routes].sort()
+  return [...routes]
+    .map(([pattern, methods]) => `${methods.size > 0 ? [...methods].sort().join("|") : "*"} ${pattern}`)
+    .sort()
 }
 
 describe("gateway assembly characterization", () => {
