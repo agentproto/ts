@@ -11,6 +11,7 @@ import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { requestHttpBaseUrl } from "../http-app-ui.js"
 import { readJsonBody } from "../http-request-body.js"
+import { namesNoSession } from "../../apps/page-only/index.js"
 import { operatorProofMissing } from "../edge.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { crossAppCallRefusal, type CrossAppCall } from "./cross-app-call.js"
@@ -121,7 +122,12 @@ export async function handleAppUiToolCall(
   if (res.destroyed) abort.abort()
   // A paired device never reaches `exposes.tools`: the mode is removed here, not only left unset, because a host can
   // supply one through `appToolCallDeps`.
+  // Only the page's own route, with no session named or proved, may call a tool the app reserves to its page.
+  const pageCall = deps.caller === undefined && !deviceCall && !crossCall && linkClaims === undefined && anonymousOperator === undefined && namesNoSession(req)
   const callDeps = { ...deps, signal: abort.signal }
+  // Set here or absent: a value a host supplied in `deps` never opens a page-only tool.
+  if (pageCall) callDeps.pageCall = true
+  else delete callDeps.pageCall
   if (deviceCall) delete callDeps.exposedToolsMode
   let result
   try {

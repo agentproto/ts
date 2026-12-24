@@ -48,6 +48,7 @@ import { crossAppError } from "./cross-app.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
 import { dataDefinitionError } from "./data-definition.js"
 import { validateExposedToolsAgainstBundle } from "./exposed-tools.js"
+import { pageToolsError } from "./page-tools.js"
 
 export class AppDefinitionError extends Error {
   constructor(message: string) {
@@ -245,6 +246,15 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
         }
       }
     }
+  }
+  if (def.ui?.pageTools !== undefined) {
+    const elsewhere = new Map<string, string>()
+    for (const id of def.ui.tools ?? []) elsewhere.set(id, "ui.tools")
+    for (const id of def.ui.renders ?? []) elsewhere.set(id, "ui.renders")
+    for (const id of Object.keys(def.ui.toolScope ?? {})) elsewhere.set(id, "ui.toolScope")
+    for (const entry of fields.exposes.tools ?? []) elsewhere.set(entry.id, "exposes.tools")
+    const problem = pageToolsError(def.ui.pageTools, { bundledToolIds: tools.map(t => t.id), elsewhere })
+    if (problem !== undefined) throw new AppDefinitionError(problem)
   }
   const uiInstall =
     def.ui?.install === undefined

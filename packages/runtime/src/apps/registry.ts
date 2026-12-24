@@ -132,6 +132,8 @@ export interface InstalledApp {
     readonly title?: string
     readonly description?: string
     readonly tools?: readonly string[]
+    /** `ui.pageTools`: bundled tools only this app's page may call (see apps/page-only). */
+    readonly pageTools?: readonly string[]
     /** `ui.hidden`: the app is left out of the panel launcher (still
      *  installed, still listed by `app_list`). Absent = listed. */
     readonly hidden?: boolean

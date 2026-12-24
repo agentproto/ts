@@ -11,6 +11,7 @@ import { APP_CALLER_SESSION_ENV } from "../sessions/contract.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { surfaceNote } from "../tools/launcher-gate.js"
 import { outsideRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { pageOnlyIdsAt } from "./page-only/index.js"
 import { reachableNames } from "./reachable-names.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
@@ -72,11 +73,18 @@ export async function resolveAppToolsForWorkflow(
       ? findAppRootFromFile(dirname(resolve(workflowMdPath)))
       : appRegistry.listApps().find(a => a.workflows.some(w => w.id === workflowId))?.dir
   if (dir === undefined) return undefined
-  const { tools, drivers } = await loadAppBundledTools(dir)
+  const bundled = await loadAppBundledTools(dir)
+  const installed = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))
+  // A tool the app reserves to its page is not a step's to run: it is left out of the tools and out of every driver.
+  const reserved = await pageOnlyIdsAt(dir, installed)
+  const tools = bundled.tools.filter(t => !reserved.has(t.id))
+  const kept = (id: string): boolean => !reserved.has(normalizeToolId(id))
+  const drivers = bundled.drivers
+    .map(d => ({ ...d, implements: d.implements.filter(i => kept(i.tool)), execute: Object.fromEntries(Object.entries(d.execute).filter(([id]) => kept(id))) }))
+    .filter((d, i) => d.implements.length > 0 || bundled.drivers[i]!.implements.length === 0) // a driver left with nothing to implement is dropped
   if (tools.length === 0 && drivers.length === 0) return undefined
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
-  const installed = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))
   const appId = installed?.appId ?? `workflow:${workflowId}`
   const launchers = approvalDeps.launchers ?? []
   const gatedDrivers = drivers.map(driver => ({
