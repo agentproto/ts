@@ -115,6 +115,43 @@ describe("discoverDaemon", () => {
     expect(report.found?.token).toBe("pinned-tok")
   })
 
+  it("a ~/.agentproto/runtime.json with no token takes the token of the registry entry for its port, and no other", async () => {
+    await writeHomeRuntimeJson({ token: undefined as unknown as string })
+    await writeDaemonRegistryEntry(meta({ port: 18791, token: "other-daemon" }))
+    expect((await discoverDaemon()).found?.token).toBeUndefined()
+    await writeDaemonRegistryEntry(meta({ port: 18790, token: "own-daemon" }))
+    expect((await discoverDaemon()).found).toMatchObject({ url: "http://127.0.0.1:18790", token: "own-daemon" })
+  })
+
+  it("with AGENTPROTO_DAEMON_URL and no token, a local address takes the registry entry of its port; a remote address takes none", async () => {
+    await writeDaemonRegistryEntry(meta({ port: 18790, token: "own-daemon" }))
+    process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18790"
+    expect((await discoverDaemon()).found).toEqual({ url: "http://127.0.0.1:18790", token: "own-daemon" })
+    process.env.AGENTPROTO_DAEMON_URL = "http://203.0.113.9:18790"
+    expect((await discoverDaemon()).found).toEqual({ url: "http://203.0.113.9:18790" })
+    process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18795"
+    expect((await discoverDaemon()).found).toEqual({ url: "http://127.0.0.1:18795" })
+  })
+
+  it("an entry whose pid is dead hands back no token for its port", async () => {
+    await writeDaemonRegistryEntry(meta({ port: 18790, token: "stale", pid: 2 ** 22 + 12345 }))
+    process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18790"
+    expect((await discoverDaemon()).found).toEqual({ url: "http://127.0.0.1:18790" })
+  })
+
+  it("reads the registry under AGENTPROTO_HOME", async () => {
+    const own = join(home, "elsewhere")
+    const prev = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = own
+    try {
+      await writeDaemonRegistryEntry(meta({ port: 18790, token: "own-home" }))
+      expect((await discoverDaemon()).found).toMatchObject({ token: "own-home" })
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+    }
+  })
+
   it("ignores a stale ~/.agentproto/runtime.json (dead PID) and uses the registry", async () => {
     const deadPid = 2_147_483_646
     await writeConfig({ port: 18790 })

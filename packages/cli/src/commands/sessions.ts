@@ -3998,7 +3998,7 @@ async function explain401(
   if (!alive) {
     lines.push(
       `  the daemon at ${endpoint.url} is NOT reachable (no /health response).`,
-      `  the runtime.json may point at a stopped port — try \`agentproto serve\`.`,
+      `  the daemon entry (~/.agentproto/daemons/<port>.json or runtime.json) may point at a stopped port — try \`agentproto serve\`.`,
     )
     return lines.join("\n")
   }
@@ -4007,7 +4007,7 @@ async function explain401(
     lines.push(
       `  daemon /health is reachable. AGENTPROTO_DAEMON_TOKEN is set in your env —`,
       `  it may be from a previous daemon boot. Clear it: \`unset AGENTPROTO_DAEMON_TOKEN\`,`,
-      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token <runtime.json>)\`.`,
+      `  or set it to the live token: \`export AGENTPROTO_DAEMON_TOKEN=$(jq -r .token ~/.agentproto/daemons/<port>.json)\`.`,
     )
   } else if (endpoint.sourcePath) {
     lines.push(
@@ -4016,13 +4016,13 @@ async function explain401(
       `    ${endpoint.sourcePath}`,
       `  if you have multiple daemons or restarted the daemon since this file was written,`,
       `  that file's token is stale. Restart the live daemon (\`agentproto serve\`) which`,
-      `  rewrites its own runtime.json, then re-run.`,
+      `  rewrites its own entry, then re-run.`,
     )
   } else {
     lines.push(
       `  daemon /health is reachable — token mismatch is the cause.`,
-      `  no runtime.json was read for this call (the token came from the environment, or none was found).`,
-      `  the daemon's token lives in <workspace>/.agentproto/runtime.json (field "token").`,
+      `  no daemon file was read for this call (the token came from the environment, or none was found).`,
+      `  the daemon's token lives in <home>/daemons/<port>.json (field "token"; <home> is $AGENTPROTO_HOME, else ~/.agentproto).`,
       `  this CLI reads it on its own; to override, set AGENTPROTO_DAEMON_TOKEN to that value.`,
       `  a plain HTTP client must send it as: Authorization: Bearer <token>.`,
     )

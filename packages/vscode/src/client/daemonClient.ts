@@ -27,7 +27,7 @@
 
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import type { WorktreeField } from "@agentproto/runtime"
 
@@ -1912,7 +1912,7 @@ export class DaemonClient {
     const port = daemonPort(this.url)
     // The per-port registry is the only file attributable to the daemon we
     // are actually dialling, so it outranks the workspace file.
-    const fromRegistry = await readPortRegistryToken(port, this.homeDir)
+    const fromRegistry = await readPortRegistryToken(this.url, port, this.homeDir)
     if (fromRegistry) return fromRegistry
     return this.readWorkspaceToken(port)
   }
@@ -2069,15 +2069,33 @@ function isPidAlive(pid: number): boolean {
 }
 
 async function readPortRegistryToken(
+  daemonUrl: string,
   port: string | undefined,
   homeDir: string,
 ): Promise<string | undefined> {
   if (!port) return undefined
-  const meta = await readTokenMeta(join(homeDir, ".agentproto", "daemons", `${port}.json`))
+  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
+  const own = process.env["AGENTPROTO_HOME"]
+  const root = own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+  const meta = await readTokenMeta(join(root, "daemons", `${port}.json`))
+  // An entry that names another port, or describes a daemon at another address, is not this daemon's.
+  if (typeof meta?.port === "number" && String(meta.port) !== port) return undefined
+  if (!isLocalAddress(daemonUrl, meta)) return undefined
   // A registry entry outlives a daemon that died without cleaning up; a dead
   // pid means its token is stale. A meta with no pid stays trusted.
   if (typeof meta?.pid === "number" && !isPidAlive(meta.pid)) return undefined
   return metaToken(meta)
+}
+
+/** The URL is a loopback address, or the address the entry records as the daemon's bind. */
+function isLocalAddress(daemonUrl: string, meta: TokenFileMeta | undefined): boolean {
+  try {
+    const host = new URL(daemonUrl).hostname
+    const bind = meta && typeof (meta as { bind?: unknown }).bind === "string" ? (meta as { bind: string }).bind : "127.0.0.1"
+    return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(host) || host === bind
+  } catch {
+    return false
+  }
 }
 
 /**

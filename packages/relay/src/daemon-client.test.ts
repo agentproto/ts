@@ -109,11 +109,60 @@ describe("resolveDaemonToken", () => {
     await mkdir(join(workspace, ".agentproto"), { recursive: true })
     await writeFile(
       join(workspace, ".agentproto", "runtime.json"),
-      JSON.stringify({ token: "workspace-token" }),
+      JSON.stringify({ port: 18790, token: "workspace-token" }),
     )
     const fetchImpl = fakeFetch(() => ({ status: 200, body: { workspace } }))
     const token = await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })
     expect(token).toBe("workspace-token")
+  })
+
+  const entry = async (dir: string, port: number, meta: Record<string, unknown>) => {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, `${port}.json`), JSON.stringify({ port, pid: process.pid, ...meta }))
+  }
+
+  it("takes the token of the registry entry even when the workspace file carries none", async () => {
+    await entry(join(homeDir, ".agentproto", "daemons"), 18790, { token: "registry-token" })
+    const workspace = join(homeDir, "workspace")
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), JSON.stringify({ port: 18790 }))
+    const fetchImpl = fakeFetch(() => ({ status: 200, body: { workspace } }))
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })).toBe("registry-token")
+  })
+
+  it("a workspace file without a token gives none, and one that names another port gives none", async () => {
+    const workspace = join(homeDir, "workspace")
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    const fetchImpl = fakeFetch(() => ({ status: 200, body: { workspace } }))
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), JSON.stringify({ port: 18790 }))
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })).toBeUndefined()
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), JSON.stringify({ port: 19999, token: "other-daemon" }))
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })).toBeUndefined()
+  })
+
+  it("two daemons: each URL gets the token of its own port", async () => {
+    const dir = join(homeDir, ".agentproto", "daemons")
+    await entry(dir, 18790, { token: "first" })
+    await entry(dir, 18791, { token: "second" })
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir })).toBe("first")
+    expect(await resolveDaemonToken("http://localhost:18791", { homeDir })).toBe("second")
+  })
+
+  it("an entry that names another port, or a remote address, hands back nothing", async () => {
+    const dir = join(homeDir, ".agentproto", "daemons")
+    await entry(dir, 18790, { port: 19999, token: "misfiled" })
+    const fetchImpl = fakeFetch(() => ({ status: 500 }))
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })).toBeUndefined()
+    await entry(dir, 18792, { token: "local-only" })
+    expect(await resolveDaemonToken("http://203.0.113.9:18792", { homeDir, fetchImpl })).toBeUndefined()
+  })
+
+  it("follows AGENTPROTO_HOME, and the default home is then not read", async () => {
+    const own = join(homeDir, "elsewhere")
+    await entry(own + "/daemons", 18790, { token: "own-home" })
+    await entry(join(homeDir, ".agentproto", "daemons"), 18790, { token: "default-home" })
+    const env = { AGENTPROTO_HOME: own }
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, env })).toBe("own-home")
   })
 
   it("returns undefined when neither source has a token", async () => {

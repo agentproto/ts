@@ -33,6 +33,7 @@
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -143,6 +144,13 @@ if (cliSource === "workspace") {
 }
 
 const runtimeMetaPath = join(cwd, ".agentproto", "runtime.json")
+// The daemon's own entry (`<home>/daemons/<port>.json`, `$AGENTPROTO_HOME` else `~/.agentproto`) is read first: it holds the token, and the
+// workspace file is the fallback of an older daemon.
+const registryMetaPath = join(
+  process.env.AGENTPROTO_HOME && process.env.AGENTPROTO_HOME.trim() !== "" ? process.env.AGENTPROTO_HOME : join(homedir(), ".agentproto"),
+  "daemons",
+  `${port}.json`,
+)
 
 // `agentproto serve --workspace <dir>` exits fast (code 2) if the dir
 // doesn't already exist — ensure it does before spawning.
@@ -224,20 +232,25 @@ async function waitForDaemonHealthy(deadlineMs) {
     }
     try {
       const res = await fetch(healthUrl)
-      if (res.ok && existsSync(runtimeMetaPath)) return
+      if (res.ok && (existsSync(registryMetaPath) || existsSync(runtimeMetaPath))) return
     } catch {
       // not up yet — keep polling
     }
     await sleep(500)
   }
-  throw new Error("timed out waiting for daemon /health + .agentproto/runtime.json")
+  throw new Error("timed out waiting for daemon /health + its registry entry or .agentproto/runtime.json")
 }
 
 async function readRuntimeToken() {
-  const raw = await readFile(runtimeMetaPath, "utf8")
-  const meta = JSON.parse(raw)
-  if (!meta.token) throw new Error("runtime.json has no bearer token")
-  return meta.token
+  for (const path of [registryMetaPath, runtimeMetaPath]) {
+    try {
+      const meta = JSON.parse(await readFile(path, "utf8"))
+      if (typeof meta.token === "string" && meta.token && (meta.port === undefined || meta.port === port)) return meta.token
+    } catch {
+      // missing or still being written: try the next file
+    }
+  }
+  throw new Error(`no bearer token for the daemon on port ${port} (${registryMetaPath}, ${runtimeMetaPath})`)
 }
 
 function parseToolResult(result) {

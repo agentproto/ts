@@ -360,7 +360,7 @@ export async function runBranchGcApprove(args: readonly string[], deps: BranchGc
     return 1
   }
   if (!report.found.token) {
-    process.stderr.write(`${verb}: the daemon at ${report.found.url} has no bearer token on record (runtime.json); cannot prove operator.\n`)
+    process.stderr.write(`${verb}: the daemon at ${report.found.url} has no bearer token on record (its daemons/<port>.json entry); cannot prove operator.\n`)
     return 1
   }
   const headers: Record<string, string> = { authorization: `Bearer ${report.found.token}` }

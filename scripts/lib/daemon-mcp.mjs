@@ -43,8 +43,10 @@ export function parseToolResult(result) {
  * boot). Throws a clear, actionable error when it's missing — the #1 way a
  * caller ends up here is simply not having `agentproto serve` running.
  */
-export function readDaemonToken({ port, home = homedir() } = {}) {
-  const metaPath = join(home, '.agentproto', 'daemons', `${port}.json`)
+export function readDaemonToken({ port, home = homedir(), env = process.env } = {}) {
+  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
+  const root = env.AGENTPROTO_HOME && env.AGENTPROTO_HOME.trim() !== '' ? env.AGENTPROTO_HOME : join(home, '.agentproto')
+  const metaPath = join(root, 'daemons', `${port}.json`)
   let raw
   try {
     raw = readFileSync(metaPath, 'utf8')
@@ -57,6 +59,7 @@ export function readDaemonToken({ port, home = homedir() } = {}) {
   } catch (err) {
     throw new Error(`malformed daemon metadata at ${metaPath}: ${err.message}`)
   }
+  if (meta.port !== undefined && Number(meta.port) !== Number(port)) throw new Error(`${metaPath} describes the daemon on port ${meta.port}, not ${port}`)
   if (!meta.token) throw new Error(`${metaPath} has no bearer token`)
   return meta.token
 }

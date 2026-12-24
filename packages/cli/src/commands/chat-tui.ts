@@ -637,7 +637,7 @@ export async function runChatTui(args: readonly string[]): Promise<number> {
       process.stderr.write(
         `agentproto chat-tui: ${msg}\n` +
           "  The daemon requires a bearer token — set AGENTPROTO_DAEMON_TOKEN " +
-          "or run from a workspace whose .agentproto/runtime.json carries it.\n",
+          "or start the daemon on this machine so its entry in ~/.agentproto/daemons/ is found.\n",
       )
     } else {
       process.stderr.write(`agentproto chat-tui: ${describeDaemonError(msg)}\n`)

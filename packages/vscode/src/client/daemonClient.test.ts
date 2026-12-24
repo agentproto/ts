@@ -1845,6 +1845,43 @@ describe.skipIf(!canBindLoopback)("DaemonClient — bearer refresh across a daem
     expect(await client().resolveToken()).toBe("boot-2-token")
   })
 
+  it("a workspace runtime.json without a token gives none; the registry entry of the port still wins", async () => {
+    await writeJson(await workspaceMetaPath(), { pid: process.pid, port: daemon.port })
+    expect(await client().resolveToken()).toBeUndefined()
+    await writeJson(await registryPath(), { token: "boot-2-token", pid: process.pid, port: daemon.port })
+    expect(await client().resolveToken()).toBe("boot-2-token")
+  })
+
+  it("an entry that names another port is not this daemon's, even under this port's file name", async () => {
+    await writeJson(await registryPath(), { token: "boot-2-token", pid: process.pid, port: daemon.port + 1 })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("two daemons: the entry of another port is never read for this one", async () => {
+    const { join } = await import("node:path")
+    await writeJson(join(home, ".agentproto", "daemons", `${daemon.port + 1}.json`), { token: "other-daemon", pid: process.pid, port: daemon.port + 1 })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("follows AGENTPROTO_HOME, and the default home is then not read", async () => {
+    const { mkdir, mkdtemp: mk, rm } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const own = await mk(join(tmpdir(), "agentproto-vscode-own-"))
+    await mkdir(join(own, "daemons"), { recursive: true })
+    await writeJson(join(own, "daemons", `${daemon.port}.json`), { token: "boot-2-token", pid: process.pid, port: daemon.port })
+    await writeJson(await registryPath(), { token: "default-home-token", pid: process.pid, port: daemon.port })
+    const before = process.env["AGENTPROTO_HOME"]
+    process.env["AGENTPROTO_HOME"] = own
+    try {
+      expect(await client().resolveToken()).toBe("boot-2-token")
+    } finally {
+      if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+      else process.env["AGENTPROTO_HOME"] = before
+      await rm(own, { recursive: true, force: true })
+    }
+  })
+
   it("keeps config.tokenPath ahead of both the registry and the workspace file", async () => {
     const { join } = await import("node:path")
     const explicit = join(home, "explicit.json")

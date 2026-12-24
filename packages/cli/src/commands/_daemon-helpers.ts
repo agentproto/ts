@@ -46,6 +46,39 @@ export interface RuntimeJsonRead {
   stale?: { path: string; pid: number | null; mtime: Date | null }
 }
 
+/** Addresses a registry entry can describe without recording a bind of its own. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+
+/**
+ * The token of the central registry entry for the daemon at `url`: same port, a live pid, a local address (loopback, or the bind the entry
+ * records). `undefined` when no entry fits: a token is never handed to another daemon's address.
+ */
+async function registryTokenFor(url: string): Promise<string | undefined> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!parsed.port) return undefined
+  const registry = await readDaemonRegistry().catch(() => [])
+  for (const { meta } of registry) {
+    if (String(meta.port) !== parsed.port) continue
+    if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) continue
+    const bind = typeof meta.bind === "string" ? meta.bind : "127.0.0.1"
+    if (!LOOPBACK_HOSTS.has(parsed.hostname) && parsed.hostname !== bind) continue
+    if (typeof meta.token === "string" && meta.token) return meta.token
+  }
+  return undefined
+}
+
+/** An endpoint read from a runtime.json that carries no token takes the one of the registry entry for its port. */
+async function withRegistryToken(ep: DaemonEndpoint): Promise<DaemonEndpoint> {
+  if (ep.token) return ep
+  const token = await registryTokenFor(ep.url)
+  return token ? { ...ep, token } : ep
+}
+
 export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // Env overrides win on URL. The token is OPTIONAL via env: when
   // only the URL is set, we still try to find a matching runtime.json
@@ -54,6 +87,8 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   if (process.env.AGENTPROTO_DAEMON_URL) {
     const url = process.env.AGENTPROTO_DAEMON_URL.replace(/\/+$/, "")
     let token: string | undefined = process.env.AGENTPROTO_DAEMON_TOKEN
+    // No token in the environment: the registry entry of this port (a local address only), then the workspaces' own files.
+    if (!token) token = await registryTokenFor(url)
     if (!token) {
       // Walk every registered workspace looking for a runtime.json
       // whose url matches — that gives us the matching token without
@@ -84,7 +119,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   const registryStale: DaemonDiscoveryReport["stale"] = []
   const homeRead = await readRuntimeJsonWithStatus(homedir())
   if (homeRead.endpoint) {
-    return { found: homeRead.endpoint, stale: [] }
+    return { found: await withRegistryToken(homeRead.endpoint), stale: [] }
   }
   if (homeRead.stale) registryStale.push(homeRead.stale)
   // Central daemon registry (~/.agentproto/daemons/<port>.json). This is
@@ -137,7 +172,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   for (const w of candidates) {
     const result = await readRuntimeJsonWithStatus(w.path)
     if (result.endpoint) {
-      return { found: result.endpoint, stale }
+      return { found: await withRegistryToken(result.endpoint), stale }
     }
     if (result.stale) {
       stale.push(result.stale)

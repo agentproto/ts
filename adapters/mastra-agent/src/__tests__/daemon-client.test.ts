@@ -124,6 +124,54 @@ describe("discoverDaemonEndpoint", () => {
     })
   })
 
+  const entry = (dir: string, port: number, meta: Record<string, unknown>) =>
+    writeRuntimeJson(join(dir, `${port}.json`), { port, bind: "127.0.0.1", pid: 1, ...meta })
+
+  it("a runtime.json without a token takes the token of the registry entry for its port", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await writeRuntimeJson(join(cwd, ".agentproto", "runtime.json"), { port: 1111, bind: "127.0.0.1", pid: 1 })
+    await entry(registryDir, 1111, { token: "registry-token" })
+    await entry(registryDir, 2222, { token: "another-daemon" })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: {} })
+    expect(endpoint?.url).toBe("http://127.0.0.1:1111")
+    expect(endpoint?.token).toBe("registry-token")
+  })
+
+  it("a runtime.json without a token stays without one when no entry fits its port, or the entry's pid is dead", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await writeRuntimeJson(join(cwd, ".agentproto", "runtime.json"), { port: 1111, bind: "127.0.0.1", pid: 1 })
+    await entry(registryDir, 2222, { token: "another-daemon" })
+    expect((await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: {} }))?.token).toBeUndefined()
+    await entry(registryDir, 1111, { token: "stale", pid: 99 })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: pid => pid === 1, env: {} })
+    expect(endpoint?.token).toBeUndefined()
+  })
+
+  it("with AGENTPROTO_DAEMON_URL and no token, a local address takes the entry of its port; a remote address never does", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    await entry(registryDir, 1111, { token: "registry-token" })
+    const local = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_DAEMON_URL: "http://127.0.0.1:1111" } })
+    expect(local).toEqual({ url: "http://127.0.0.1:1111", token: "registry-token" })
+    const remote = await discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_DAEMON_URL: "http://203.0.113.9:1111" } })
+    expect(remote).toEqual({ url: "http://203.0.113.9:1111" })
+  })
+
+  it("follows AGENTPROTO_HOME for the registry", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const own = await makeTmpDir()
+    await entry(join(own, "daemons"), 1111, { token: "own-home" })
+    await entry(join(homeDir, ".agentproto", "daemons"), 3333, { token: "default-home" })
+    const endpoint = await discoverDaemonEndpoint({ cwd, homeDir, isPidAlive: alwaysAlive, env: { AGENTPROTO_HOME: own } })
+    expect(endpoint).toMatchObject({ url: "http://127.0.0.1:1111", token: "own-home" })
+  })
+
   it("returns undefined when nothing is discoverable", async () => {
     const cwd = await makeTmpDir()
     const homeDir = await makeTmpDir()

@@ -121,7 +121,7 @@ const writeHint = (msg: string): number => {
   if (m) {
     return fail(
       "the daemon refused the write (401): its bearer token is missing or stale on this endpoint. " +
-        "Re-discover the daemon (runtime.json) or set AGENTPROTO_DAEMON_TOKEN.",
+        "Re-discover the daemon (its entry in ~/.agentproto/daemons/) or set AGENTPROTO_DAEMON_TOKEN.",
     )
   }
   return fail(msg)

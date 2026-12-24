@@ -93,6 +93,8 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
     if (!exited) child.kill("SIGKILL")
   }
 
+  // The daemon's own entry first (it holds the token); the workspace file is the fallback of an older daemon.
+  const registryMeta = join(home, ".agentproto", "daemons", `${port}.json`)
   const runtimeMeta = join(workspace, ".agentproto", "runtime.json")
   let token = null
   let client
@@ -105,7 +107,7 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
       if (Date.now() > deadline) throw new Error(`daemon not healthy after 120s: ${output.slice(-5).join(" | ")}`)
       try {
         const res = await fetch(`http://127.0.0.1:${port}/health`)
-        if (res.ok) token = await readToken(runtimeMeta)
+        if (res.ok) token = (await readToken(registryMeta)) ?? (await readToken(runtimeMeta))
       } catch {
         // not up yet
       }
