@@ -54,6 +54,24 @@ describe("what a rule becomes", () => {
     expect(t.untranslatable.filter(u => !u.onlyIfAsked && u.coveredBy !== undefined).map(u => u.coveredBy).sort()).toEqual(["*", "Bash", "Write"])
   })
 
+  it("a `deny Read` also stops Edit and Write in Claude Code (tried on the pinned version): it is written only when the whole family is refused without exception", () => {
+    const all = Object.fromEntries(["Read", "Edit", "Write", "Grep", "Glob", "MultiEdit"].map(n => [`${H}${n}`, NO_EXC]))
+    expect(lines(run({ defaults: { rules: { [`${H}Read`]: NO_EXC } } }))).toEqual(["ask Read"])
+    expect(lines(run({ defaults: { rules: { [`${H}Read`]: "deny" } } }))).toEqual(["ask Read"])
+    expect(lines(run({ defaults: { rules: { [`${H}Read`]: NO_EXC, [`${H}Write`]: "ask" } } })).sort()).toEqual(["ask Read", "ask Write"])
+    expect(lines(run({ defaults: { rules: { [`${H}Read`]: NO_EXC, [`${H}Write`]: "allow" } } })).sort()).toEqual(["allow Write", "ask Read"])
+    expect(lines(run({ defaults: { rules: { [`${H}Read`]: NO_EXC, [`${H}Edit`]: NO_EXC, [`${H}Write`]: NO_EXC } } }))).not.toContain("deny Read")
+    expect(lines(run({ defaults: { rules: all } }))).toContain("deny Read")
+  })
+
+  it("a bare `deny` is written only when no exception is possible and no softer rule sits under it; the tool then disappears from the model's list", () => {
+    expect(lines(run({ defaults: { rules: { [`${H}Write`]: NO_EXC } } }))).toEqual(["deny Write"])
+    expect(lines(run({ defaults: { rules: { [`${H}Bash`]: NO_EXC } } }))).toEqual(["deny Bash"])
+    expect(lines(run({ defaults: { rules: { [`${H}mcp__srv__*`]: NO_EXC } } }))).toEqual(["deny mcp__srv__*"])
+    for (const name of ["Write", "Bash", "mcp__srv__*"]) expect(lines(run({ defaults: { rules: { [`${H}${name}`]: "deny" } } }))).toEqual([`ask ${name}`])
+    expect(lines(run({ defaults: { rules: { [`${H}Bash`]: NO_EXC, [`${H}Bash(git status)`]: "allow" } } }))).not.toContain("deny Bash")
+  })
+
   it("a deny above a softer, more precise rule is not written as a deny: Claude's deny would block the call the rules allow", () => {
     const t = run({ defaults: { rules: { [`${H}Bash`]: NO_EXC, [`${H}Bash(git status)`]: "allow" } } })
     expect(lines(t)).toEqual(["ask Bash"])
