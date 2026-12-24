@@ -132,16 +132,20 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       if (d.kind === "approved") {
         if (!io.parked()) return
         if (sameException !== undefined && sameException.id !== d.id) return holdUnknown("the exception that applies is not the one the first reading found")
+        // The yes must be the plain "allow once": without that option nothing is used up, the exception stays for a prompt that offers it.
+        if (onlyAllowOnce(p.options ?? []) === undefined) return holdUnknown("the harness offers no plain \"allow once\" option, so the exception was not used")
         // The exception is used once, here, and the prompt it was for is answered right after.
         try {
           gate.consume(d.id, p.sessionId, payload)
         } catch (err) {
           return holdUnknown(`the approval could not be used (${err instanceof Error ? err.message : String(err)})`)
         }
-        if (io.parked()) await io.answer("approve")
+        await approveOnce()
         return
       }
-      if (d.kind === "pass" && io.parked()) await approveOnce()
+      if (d.kind === "pass" && io.parked() && !(await approveOnce())) {
+        if (io.parked()) io.say("[permission] a rule allows this call, but the harness offers no plain \"allow once\" option; the request stays held")
+      }
     }
     // Yes for this call and nothing more: the plain "allow once" option, sent by its id. Without one, nothing is answered and the harness keeps asking.
     const approveOnce = async (): Promise<boolean> => {

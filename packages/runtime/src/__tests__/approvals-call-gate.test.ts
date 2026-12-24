@@ -305,7 +305,7 @@ describe("the harness prompt, the hard cases", () => {
     const state = { parked, answers: [] as Array<[string, string | undefined]>, said: [] as string[] }
     return { state, io: { parked: () => state.parked, park: () => { state.parked = true }, answer: (d: "approve" | "deny", f?: string) => { state.answers.push([d, f]) }, say: (l: string) => { state.said.push(l) } } }
   }
-  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: "tc1", command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
+  const prompt = (over: Record<string, unknown> = {}) => ({ sessionId: "sess_a", harness: "claude", toolName: "Write", toolCallId: "tc1", options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }], command: undefined, rawInput: { path: "a.txt", content: "A" } as unknown, held: true, hookDeny: undefined as string | undefined, ...over })
   const WRITE_DENY = { defaults: { rules: { "harness:claude/Write": { decision: "deny", exception: ["owner"] } } } }
 
   it("an exception for one content does not admit another: the exact input is bound by its digest", async () => {
@@ -325,6 +325,35 @@ describe("the harness prompt, the hard cases", () => {
     const same = io(true)
     await gateHarnessPrompt(gate, prompt(), same.io)
     expect(same.state.answers.map(a => a[0])).toEqual(["approve"])
+  })
+
+  it("an exception is used only for a prompt that offers the plain `allow once`: an `always` option alone leaves it usable", async () => {
+    rules = sealed(WRITE_DENY)
+    const gate = gateWith()
+    const first = io(true)
+    await gateHarnessPrompt(gate, prompt(), first.io)
+    const id = /"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!
+    const open = gate.exception(id, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    const always = io(true)
+    await gateHarnessPrompt(gate, prompt({ toolCallId: "tc_always", options: [{ optionId: "always", kind: "allow_always" }] }), always.io)
+    expect(always.state.answers).toEqual([])
+    expect(always.state.said.join("\n")).toContain("exception was not used")
+    expect(engine.get(record.id)?.status).not.toBe("consumed")
+    forgetRuledPermission("tc_always")
+    const once = io(true)
+    await gateHarnessPrompt(gate, prompt({ toolCallId: "tc_once" }), once.io)
+    expect(once.state.answers.map(a => a[0])).toEqual(["approve"])
+    expect(engine.get(record.id)?.status).toBe("consumed")
+  })
+
+  it("a rule `allow` with no plain `allow once` leaves the prompt held and says why", async () => {
+    rules = sealed({ defaults: { rules: { "harness:claude/Write": "allow" } } })
+    const held = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ options: [{ optionId: "always", kind: "allow_always" }] }), held.io)
+    expect(held.state.answers).toEqual([])
+    expect(held.state.said.join("\n")).toContain("no plain \"allow once\" option")
   })
 
   it("a session that does not hold its requests is told the rule could not apply: nothing is parked, nothing is called refused", async () => {
