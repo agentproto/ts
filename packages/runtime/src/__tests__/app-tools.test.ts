@@ -573,6 +573,23 @@ describe("app_* verbs", () => {
     expect(apps[0].ui.hidden).toBe(true)
   })
 
+  it("app_list carries ui.crossApp on full records", async () => {
+    const appRegistry = createAppRegistry()
+    await writeFile(join(dir, "ui.html"), "<html></html>")
+    const crossApp = [{ app: "@test/back-ledger", tools: ["ledger_read"] }]
+    appRegistry.upsertApp({
+      appId: "@test/front-desk",
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: join(dir, "ui.html"), tools: ["known_tool"], crossApp },
+    })
+    const { client } = await setup({ appRegistry })
+    const apps = parseToolJson(await client.callTool({ name: "app_list", arguments: { full: true } }))
+    expect(apps[0].ui.crossApp).toEqual(crossApp)
+  })
+
   it("app_list flags dirMissing:true once the install's dir is gone, and omits it while present", async () => {
     await buildFixtureApp(dir, { toolId: "known_tool" })
     const { client } = await setup()

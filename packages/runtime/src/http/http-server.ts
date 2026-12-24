@@ -5332,7 +5332,7 @@ export async function startHttpServer(
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)
-            const routeAppId = servedAppId(requestedAppId)
+            const { routeAppId, crossCall } = crossAppCallRoute(req, requestedAppId, servedAppId, opts.appLinkKeyPath)
             // AIP-53 link-token scoping: a valid Telegram-authorized
             // link-SESSION token for THIS appId (app-link-gate.ts) bypasses
             // the browser-origin + bearer gates below — it's the whole
@@ -5393,7 +5393,7 @@ export async function startHttpServer(
                   : {}),
                 toolLists,
               },
-              linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok",
+              linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall,
             )
             return
           }
@@ -9016,7 +9016,7 @@ import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
 import { handleDevices } from "./routes/devices.js"
-import { handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./routes/apps.js"
+import { crossAppCallRoute, handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./routes/apps.js"
 import {  } from "./routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./routes/shared.js"
 export type { SentinelHttpDeps } from "./routes/shared.js"

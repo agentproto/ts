@@ -39,6 +39,10 @@ export interface McpAppGlobal {
 
 export interface McpAppBridge {
   callTool(name: string, args?: Record<string, unknown>): Promise<unknown>
+  /** A tool of ANOTHER app, declared in this app's `ui.crossApp`. Only the
+   *  daemon's own `/apps/:appId/ui` page has it; any other host leaves it
+   *  absent or rejects. The daemon decides, never the page. */
+  callAppTool?(appId: string, name: string, args?: Record<string, unknown>): Promise<unknown>
   updateModelContext(ctx: Record<string, unknown>): Promise<unknown>
   openLink(url: string): Promise<unknown>
   onTeardown(cb: () => void): void
@@ -158,6 +162,13 @@ export interface McpConnection {
    *  Caller supplies the expected shape via the type parameter and a
    *  runtime narrowing is NOT performed (documented). */
   callTool<TResult>(name: string, args?: Record<string, unknown>): Promise<TResult>
+  /** Call `name` of ANOTHER app (`appId`), a tool this app declares in
+   *  `ui.crossApp`. Same unwrap as {@link callTool}. Rejects with
+   *  {@link McpToolError} when the host has no cross-app call or the daemon
+   *  refuses it (not declared, not exposed, a `write` tool the target does not
+   *  list in its own `ui.tools`, an `approve` tool); it never falls back to an
+   *  unchecked call. */
+  callAppTool<TResult>(appId: string, name: string, args?: Record<string, unknown>): Promise<TResult>
   updateModelContext(ctx: Record<string, unknown>): Promise<void>
   openLink(url: string): Promise<void>
   /** Post `text` as a user message (`ui/message`). Resolves with the mode
@@ -311,6 +322,11 @@ function createHostConnection(bridge: McpAppBridge, maxMessageLength: number): M
       const raw = await bridge.callTool(name, args ?? {})
       return unwrapEnvelope<TResult>(raw, name, "host")
     },
+    async callAppTool<TResult>(appId: string, name: string, args?: Record<string, unknown>): Promise<TResult> {
+      if (!bridge.callAppTool) throw new McpToolError(name, "host", "this host has no cross-app call")
+      const raw = await bridge.callAppTool(appId, name, args ?? {})
+      return unwrapEnvelope<TResult>(raw, name, "host")
+    },
     async updateModelContext(ctx: Record<string, unknown>): Promise<void> {
       await bridge.updateModelContext(ctx)
     },
@@ -386,6 +402,9 @@ function createFallbackConnection(
       return mode
     },
     callTool,
+    async callAppTool<TResult>(_appId: string, name: string): Promise<TResult> {
+      throw new McpToolError(name, mode, "cross-app calls need the daemon's own app page; none was used")
+    },
     async updateModelContext(): Promise<void> {
       // No host to persist model context with in bridge/standalone modes —
       // the graceful floor is a no-op, not an error.
