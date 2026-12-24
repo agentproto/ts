@@ -11,7 +11,7 @@
  */
 
 import { openInBrowserChecked } from "../lib/open-browser-checked.js"
-import { daemonFetch, discoverDaemon, describeDaemonError, printNoDaemonError, formatHttpError } from "./_daemon-helpers.js"
+import { daemonFetch, discoverDaemon, describeDaemonError, printNoDaemonError, formatHttpError, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
 
 const PANEL_APP_ID = "@agentproto/approvals"
 
@@ -33,7 +33,8 @@ export interface PanelDeps {
   env: NodeJS.ProcessEnv
   out(text: string): void
   err(text: string): void
-  discover(): Promise<{ url: string; token?: string } | null>
+  /** The whole discovery report: the live daemon, and the stale runtime files it walked past. */
+  discover(): Promise<DaemonDiscoveryReport>
   /** Asks the daemon for a code. Resolves to the HTTP status and the body text. */
   grant(url: string, token: string | undefined): Promise<{ status: number; body: string }>
   /** True when a browser was started on `address`. */
@@ -46,7 +47,7 @@ const realDeps = (): PanelDeps => ({
   env: process.env,
   out: t => void process.stdout.write(t),
   err: t => void process.stderr.write(t),
-  discover: async () => (await discoverDaemon()).found,
+  discover: () => discoverDaemon(),
   grant: async (url, token) => {
     // No body: the proof is signed for an empty one.
     const res = await daemonFetch(`${url}/approvals/rules/grant`, { method: "POST", headers: token ? { authorization: `Bearer ${token}` } : {} })
@@ -72,9 +73,10 @@ export async function runApprovalsPanel(args: readonly string[], over: Partial<P
   if ((deps.env.AGENTPROTO_SESSION_ID ?? "") !== "") {
     return fail(deps, "this command is for the operator and is refused inside an agent session. Run it from your own terminal.")
   }
-  const endpoint = await deps.discover()
+  const report = await deps.discover()
+  const endpoint = report.found
   if (!endpoint) {
-    printNoDaemonError({ found: null, stale: [] }, "agentproto approvals panel")
+    printNoDaemonError(report, "agentproto approvals panel", deps.err)
     return 2
   }
   let base: URL

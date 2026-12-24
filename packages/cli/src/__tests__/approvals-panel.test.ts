@@ -5,9 +5,12 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { runApprovalsPanel, type PanelDeps } from "../commands/approvals-panel.js"
+import type { DaemonDiscoveryReport } from "../commands/_daemon-helpers.js"
 
 const CODE = `arc_${"Q".repeat(43)}`
 const ok = { status: 200, body: JSON.stringify({ ok: true, code: CODE, expiresInSeconds: 60 }) }
+
+const found = (endpoint: { url: string; token?: string } | null): DaemonDiscoveryReport => ({ found: endpoint, stale: [] })
 
 function rig(over: Partial<PanelDeps> = {}) {
   const out: string[] = []
@@ -17,7 +20,7 @@ function rig(over: Partial<PanelDeps> = {}) {
     env: {},
     out: t => void out.push(t),
     err: t => void err.push(t),
-    discover: async () => { calls.discover++; return { url: "http://127.0.0.1:4711", token: "daemon-token" } },
+    discover: async () => { calls.discover++; return found({ url: "http://127.0.0.1:4711", token: "daemon-token" }) },
     grant: async (url, token) => { calls.grant.push([url, token]); return ok },
     open: async address => { calls.open.push(address); return true },
     ...over,
@@ -67,7 +70,7 @@ describe("agentproto approvals panel", () => {
 
   it("refuses a daemon that is not at a local address, and asks nothing of it", async () => {
     for (const url of ["http://192.0.2.7:4711", "https://daemon.example", "not a url"]) {
-      const r = rig({ discover: async () => ({ url }) })
+      const r = rig({ discover: async () => found({ url }) })
       expect(await runApprovalsPanel([], r.deps), url).toBe(2)
       expect(r.calls.grant).toEqual([])
     }
@@ -89,12 +92,28 @@ describe("agentproto approvals panel", () => {
     for (const r of [refused, old, busy, odd]) expect(r.calls.open).toEqual([])
   })
 
+  it("says which runtime files are stale when no daemon is alive, through its own output and not the process's", async () => {
+    const written: string[] = []
+    const spy = vi.spyOn(process.stderr, "write")
+    const stale = [{ path: "/home/x/daemons/4711.json", pid: 4242, mtime: new Date(Date.now() - 3_600_000) }]
+    const r = rig({ discover: async () => ({ found: null, stale }) })
+    expect(await runApprovalsPanel([], r.deps)).toBe(2)
+    written.push(...r.err)
+    const text = written.join("")
+    expect(text).toMatch(/no daemon found/)
+    expect(text).toContain("found 1 stale runtime.json file(s)")
+    expect(text).toContain("rm /home/x/daemons/4711.json")
+    expect(r.calls.grant).toEqual([])
+    expect(r.out).toEqual([])
+    // Nothing went around `deps.err`.
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
   it("fails clearly with no daemon, with a network error, and with an argument it does not know", async () => {
-    const none = rig({ discover: async () => null })
-    const spy = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never)
-    try {
-      expect(await runApprovalsPanel([], none.deps)).toBe(2)
-    } finally { spy.mockRestore() }
+    const none = rig({ discover: async () => found(null) })
+    expect(await runApprovalsPanel([], none.deps)).toBe(2)
+    expect(none.err.join("")).toMatch(/no daemon found/)
     expect(none.calls.grant).toEqual([])
     const down = rig({ grant: async () => { throw new Error("connect ECONNREFUSED") } })
     expect(await runApprovalsPanel([], down.deps)).toBe(2)
