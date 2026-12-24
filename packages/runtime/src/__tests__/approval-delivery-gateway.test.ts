@@ -78,6 +78,7 @@ describe("durable delivery in the real gateway", { timeout: 60_000 }, () => {
     expect(["delivered", "resumed"]).toContain((JSON.parse(readFileSync(file, "utf8")) as { state: string }).state)
 
     const seen = await callAs(asker, "approval_get", { id: record.id })
-    expect(["delivered", "resumed"]).toContain((seen.resumption as { state: string } | undefined)?.state)
+    // The asker reading its answer back is the acknowledgement: what the call returns is already `resumed`.
+    expect((seen.resumption as { state: string } | undefined)?.state).toBe("resumed")
   })
 })

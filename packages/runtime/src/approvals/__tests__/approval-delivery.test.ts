@@ -18,6 +18,7 @@ import { wireApprovalWake, type ApprovalWakeRegistry } from "../wake.js"
 import { createSessionEventBus, type SessionEventBus } from "../../sessions/event-bus.js"
 import { readDelivery, writeDelivery } from "../resumption/delivery-store.js"
 import { installedResumption } from "../resumption/installed.js"
+import { createApprovalWaitAdapter } from "../wait-adapter.js"
 import { stableMessageId } from "../resumption/delivery.js"
 import { ContinuityLostError } from "../resumption/continuity-error.js"
 import type { SessionDescriptor } from "../../sessions/types.js"
@@ -27,7 +28,7 @@ import type { ApprovalRecord } from "../types.js"
 const evidence = { ipAddress: "1.2.3.4", userAgent: "test" }
 const T0 = new Date("2026-12-24T10:00:00Z")
 
-type SendMode = "turn" | "inbox" | "queued" | "throw" | "refused" | "unaccepted"
+type SendMode = "turn" | "inbox" | "queued" | "throw" | "refused" | "unaccepted" | "slow"
 interface World {
   home: string
   bus: SessionEventBus
@@ -41,6 +42,11 @@ interface World {
 }
 
 let w: World
+/** Pause between two replayed deliveries, and the delay before the start-up replay, for the world `boot` builds. */
+let gapMs = 0
+let sweepDelay = 0
+/** What the `slow` send mode waits for: release it with `undefined` to accept, or an error to fail. */
+let slowGate: { resolve: (err?: Error) => void } | undefined
 let restartImpl: (id: string, world: World) => Promise<string>
 
 const row = (id: string, over: Partial<SessionDescriptor> = {}): Partial<SessionDescriptor> => ({
@@ -67,6 +73,13 @@ function boot(home: string, previous?: World): World {
       if (mode === "throw") throw new Error("transport down")
       if (mode === "refused") return { delivered: null, queued: false, refused: "inbox-full" }
       if (mode === "unaccepted") return { delivered: null, queued: false }
+      if (mode === "slow") {
+        const failure = await new Promise<Error | undefined>(resolve => { slowGate = { resolve } })
+        if (failure) throw failure
+        world.sent.push(msg)
+        world.sessions.get(msg.to)!.inbox = [...(world.sessions.get(msg.to)!.inbox ?? []), msg]
+        return { delivered: { via: "inbox" }, queued: false }
+      }
       const target = world.sessions.get(msg.to)
       world.sent.push(msg)
       if (mode === "inbox") {
@@ -89,7 +102,7 @@ function boot(home: string, previous?: World): World {
     getLateWake: id => engine.getLateWake(id),
     restartSession: id => restartImpl(id, world),
     log: line => world.logs.push(line),
-    resumption: { engine, holdMs: 2_000, sweepDelayMs: 0, sweepGapMs: 0, retry: { baseMs: 1_000, maxMs: 8_000, maxAttempts: 4 } },
+    resumption: { engine, holdMs: 2_000, sweepDelayMs: sweepDelay, sweepGapMs: gapMs, retry: { baseMs: 1_000, maxMs: 8_000, maxAttempts: 4 } },
   })
   return world
 }
@@ -106,6 +119,9 @@ const get = (id: string): ApprovalRecord => w.engine.get(id)!
 const tick = async (ms = 1): Promise<void> => { await vi.advanceTimersByTimeAsync(ms) }
 
 beforeEach(() => {
+  gapMs = 0
+  sweepDelay = 0
+  slowGate = undefined
   vi.useFakeTimers()
   vi.setSystemTime(T0)
   restartImpl = async id => {
@@ -682,5 +698,145 @@ describe("what a delivery that never came leaves behind is dropped", () => {
     installedResumption()?.deliver({ ...done, resumption: undefined })
     await tick()
     expect(w.sent.filter(m => m.to === "sess_a")).toHaveLength(1)
+  })
+})
+
+describe("what the tools hand back shows the state this very call recorded", () => {
+  const connectAs = async (callerSessionId: string): Promise<Client> => {
+    const server = new McpServer({ name: "t", version: "1" })
+    registerApprovalTools(server, { engine: w.engine, callerSessionId })
+    const client = new Client({ name: "c", version: "1" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+    return client
+  }
+  const content = async (client: Client, name: string, args: Record<string, unknown>): Promise<{ resumption?: { state: string } }> =>
+    JSON.parse(((await client.callTool({ name, arguments: args })).content as Array<{ text: string }>)[0]!.text)
+
+  it("approval_get by the origin shows `resumed` in its own answer, not the state before the call", async () => {
+    vi.useRealTimers()
+    w.mode.current = "inbox"
+    w.sessions.set("sess_a", row("sess_a"))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await new Promise(r => setTimeout(r, 20))
+    expect(get(rec.id).resumption?.state).toBe("delivered")
+    expect((await content(await connectAs("sess_other"), "approval_get", { id: rec.id })).resumption?.state).toBe("delivered")
+    expect((await content(await connectAs("sess_a"), "approval_get", { id: rec.id })).resumption?.state).toBe("resumed")
+  })
+
+  it("a blocking approval_wait that returns after the delivery shows `resumed`", async () => {
+    vi.useRealTimers()
+    w.mode.current = "inbox"
+    w.sessions.set("sess_a", row("sess_a"))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await new Promise(r => setTimeout(r, 20))
+    expect((await content(await connectAs("sess_a"), "approval_wait", { id: rec.id, timeoutMs: 1_000 })).resumption?.state).toBe("resumed")
+  })
+})
+
+describe("a continuation is the same conversation; a stranger is not", () => {
+  const continued = (): void => {
+    w.sessions.set("sess_a", row("sess_a", { status: "exited", endedReason: "daemon-restart", continuedTo: "sess_b" }))
+    w.sessions.set("sess_b", row("sess_b"))
+  }
+  const connectAs = async (callerSessionId: string): Promise<Client> => {
+    const server = new McpServer({ name: "t", version: "1" })
+    registerApprovalTools(server, { engine: w.engine, callerSessionId })
+    const client = new Client({ name: "c", version: "1" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+    return client
+  }
+
+  it("the continuation holds a blocking approval_wait: one answer, no message", async () => {
+    vi.useRealTimers()
+    continued()
+    const rec = ask("sess_a")
+    const client = await connectAs("sess_b")
+    const waiting = client.callTool({ name: "approval_wait", arguments: { id: rec.id, timeoutMs: 5_000 } })
+    await new Promise(r => setTimeout(r, 30))
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await waiting
+    await new Promise(r => setTimeout(r, 2_600))
+    expect(w.sent).toEqual([])
+    expect(get(rec.id).resumption?.state).toBe("resumed")
+  })
+
+  it("a stranger of the same agent holding a wait does not stand in for the conversation that asked", async () => {
+    vi.useRealTimers()
+    continued()
+    w.sessions.set("sess_x", row("sess_x"))
+    const rec = ask("sess_a")
+    const client = await connectAs("sess_x")
+    const waiting = client.callTool({ name: "approval_wait", arguments: { id: rec.id, timeoutMs: 5_000 } })
+    await new Promise(r => setTimeout(r, 30))
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await waiting
+    await new Promise(r => setTimeout(r, 100))
+    expect(w.sent.map(m => m.to)).toEqual(["sess_b"])
+  })
+
+  it("the continuation holds a detached wait: its report carries the delivered state, and no message follows", async () => {
+    continued()
+    const rec = ask("sess_a")
+    const settled: unknown[] = []
+    const adapter = createApprovalWaitAdapter(w.engine, r => r)
+    await adapter.subscribe({ id: rec.id }, { jobId: "job_1", callerSessionId: "sess_b", settle: (r: unknown) => settled.push(r), fail: () => {} } as never)
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await tick(5_000)
+    expect(w.sent).toEqual([])
+    expect(settled).toHaveLength(1)
+    expect((settled[0] as ApprovalRecord).resumption?.state).toBe("delivered")
+  })
+})
+
+describe("a delivery file never goes back", () => {
+  it("a blocking wait returns while a slow send is in flight: it stays resumed, and the send finishing changes nothing", async () => {
+    w.mode.current = "slow"
+    w.sessions.set("sess_a", row("sess_a"))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await tick(10)
+    installedResumption()?.waitReturned(rec.id, "sess_a")
+    expect(readDelivery(w.home, rec.id)?.state).toBe("resumed")
+    slowGate?.resolve(undefined)
+    await tick(10)
+    expect(readDelivery(w.home, rec.id)?.state).toBe("resumed")
+    expect(get(rec.id).resumption?.state).toBe("resumed")
+  })
+
+  it("the send then fails: nothing is sent again", async () => {
+    w.mode.current = "slow"
+    w.sessions.set("sess_a", row("sess_a"))
+    const rec = ask()
+    await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    await tick(10)
+    installedResumption()?.waitReturned(rec.id, "sess_a")
+    slowGate?.resolve(new Error("late failure"))
+    await tick(60_000)
+    expect(w.sent).toEqual([])
+    expect(readDelivery(w.home, rec.id)?.state).toBe("resumed")
+  })
+})
+
+describe("stopping the delivery", () => {
+  it("releases the pause of a running replay: sweep() ends", async () => {
+    gapMs = 60_000
+    sweepDelay = 3_600_000
+    for (const id of ["sess_1", "sess_2"]) w.sessions.set(id, row(id))
+    const recs = [ask("sess_1"), ask("sess_2")]
+    w.off()
+    for (const rec of recs) await w.engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    restartWorld()
+    const delivery = installedResumption()!
+    let ended = false
+    void delivery.sweep().then(() => { ended = true })
+    await tick(100)
+    expect(ended).toBe(false) // in the pause after the first delivery
+    w.off()
+    await tick(0)
+    expect(ended).toBe(true)
   })
 })

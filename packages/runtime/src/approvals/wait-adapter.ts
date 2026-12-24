@@ -36,15 +36,23 @@ const openJobs = new Map<string, OpenWaitJob>()
  * reached a terminal state. Returns the sessions whose job was settled: they
  * get the job report and no other prompt.
  */
-export function settleApprovalWaitJobs(record: ApprovalRecord): Set<string> {
+export function settleApprovalWaitJobs(record: ApprovalRecord, reread?: (id: string) => ApprovalRecord | undefined): Set<string> {
   const settled = new Set<string>()
   for (const open of [...openJobs.values()]) {
     if (open.approvalId !== record.id || open.settled) continue
     open.settled = true
-    open.job.settle(open.result(record))
+    // Re-read: what the delivery recorded just before the settlement (`resumption`) is part of the report.
+    open.job.settle(open.result(reread?.(record.id) ?? record))
     settled.add(open.job.callerSessionId)
   }
   return settled
+}
+
+/** The sessions with a detached `approval_wait` job still open on `approvalId`. */
+export function openApprovalWaitSessions(approvalId: string): Set<string> {
+  const sessions = new Set<string>()
+  for (const open of openJobs.values()) if (open.approvalId === approvalId && !open.settled) sessions.add(open.job.callerSessionId)
+  return sessions
 }
 
 /**

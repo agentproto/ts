@@ -72,6 +72,8 @@ export interface ResumptionDeliveryOptions {
   sweepGapMs?: number
   /** How long one send or restart may hold the single chain. Past it the chain moves on; the attempt keeps running and records its own result. */
   attemptTimeoutMs?: number
+  /** Whether two session ids are the same conversation (one continued into the other, proven). Default: the same id. */
+  sameConversation?: (a: string, b: string) => boolean
 }
 
 const DEFAULT_RETRY = { baseMs: 5_000, maxMs: 5 * 60_000, maxAttempts: 6 }
@@ -111,7 +113,9 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
   const holdMs = opts.holdMs ?? 2_000
   const sweepGapMs = opts.sweepGapMs ?? 500
   const attemptTimeoutMs = opts.attemptTimeoutMs ?? 120_000
+  const same = (a: string, b: string): boolean => a === b || opts.sameConversation?.(a, b) === true
   let disposed = false
+  const gaps = new Set<() => void>() // sweep pauses, released when the delivery is disposed
 
   // Everything that sends or restarts goes through one chain: two answers never restart two sessions at once.
   let chain: Promise<void> = Promise.resolve()
@@ -204,6 +208,14 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     save({ ...entry, state: "skipped", manualReason: reason })
   }
 
+  /** The entry as it is on disk now, only while it is still queued: an attempt re-reads it after every await,
+   *  so a resumption recorded meanwhile is never overwritten, and nothing is written after `dispose`. */
+  const queuedOnDisk = (approvalId: string): DeliveryEntry | undefined => {
+    const cur = readDelivery(homeDir, approvalId)
+    return cur?.state === "queued" ? cur : undefined
+  }
+  const stillQueued = (approvalId: string): DeliveryEntry | undefined => (disposed ? undefined : queuedOnDisk(approvalId))
+
   const alreadyParked = (desc: SessionDescriptor, entry: DeliveryEntry, text: string): boolean =>
     desc.inbox?.some(m => m.id === entry.messageId) === true || desc.promptQueue?.some(p => p.message === text) === true
 
@@ -234,11 +246,14 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
         if (err instanceof ContinuityLostError) return unreachable(`restart of ${found.session.id} lost the conversation: ${errText(err)}`)
         return failed(entry, `restart of ${found.session.id} failed: ${errText(err)}`, decided)
       }
+      if (!stillQueued(approvalId)) return
     }
     const desc = registry.get(to)
     const text = approvalNoticeText(record, true, { ...opts.notice, deliveryId: entry.deliveryId })
     if (desc && alreadyParked(desc, entry, text)) {
-      const next: DeliveryEntry = { ...entry, state: "delivered", deliveredTo: to, deliveredAt: nowIso(), via: "already-queued" }
+      const cur = stillQueued(approvalId)
+      if (!cur) return
+      const next: DeliveryEntry = { ...cur, state: "delivered", deliveredTo: to, deliveredAt: nowIso(), via: "already-queued" }
       if (save(next)) {
         awaiting.set(entry.messageId, approvalId)
         setResumption(next, { state: "delivered" })
@@ -261,13 +276,20 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     if (r.refused !== undefined) return failed(entry, `send to ${to} refused: ${String(r.refused)}`, decided)
     if (!r.delivered && r.queued !== true) return failed(entry, `send to ${to} was not accepted by the transport`, decided)
     const via = r.delivered?.via ?? "queue"
-    const delivered: DeliveryEntry = { ...entry, state: "delivered", deliveredTo: to, deliveredAt: nowIso(), via }
+    // The send went out; an answer read back meanwhile already moved the entry on: never move it back. This
+    // write is kept after `dispose` on purpose: a send that was accepted and not recorded is a duplicate at restart.
+    const cur = queuedOnDisk(approvalId)
+    if (!cur) return
+    const delivered: DeliveryEntry = { ...cur, state: "delivered", deliveredTo: to, deliveredAt: nowIso(), via }
     if (!save(delivered)) return // the message went out and the file did not say so: a replay re-sends the same message
     setResumption(delivered, { state: "delivered" })
     if (RESUMING_VIA.has(via) || turnSeen.has(entry.messageId)) markResumed(delivered, via)
   }
 
   const failed = (entry: DeliveryEntry, error: string, decided: boolean): void => {
+    const cur = stillQueued(entry.approvalId)
+    if (!cur) return // already resumed, resolved elsewhere, or the delivery was disposed: no retry, no write
+    entry = cur
     const next: DeliveryEntry = { ...entry, attempts: entry.attempts + 1, lastError: error }
     log(`[approval-delivery] ${entry.approvalId}: ${error} (attempt ${next.attempts})`)
     awaiting.delete(entry.messageId)
@@ -312,7 +334,7 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
       markResumed(entry, "approval_wait")
       return true
     }
-    if (blocking.get(record.id)?.has(entry.origin)) {
+    if ([...(blocking.get(record.id) ?? [])].some(s => same(s, entry.origin))) {
       // The origin is blocked in approval_wait and gets the answer from that call. If the call does not
       // return it (a dropped client), the message goes out after the grace.
       later(holdMs, () => enqueue(() => run(record.id)))
@@ -345,7 +367,7 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     if (sessionId === undefined) return false
     const entry = readDelivery(homeDir, approvalId)
     if (!entry || entry.state !== "delivered") return false
-    if (sessionId !== entry.origin && sessionId !== entry.deliveredTo) return false
+    if (!same(sessionId, entry.origin) && !(entry.deliveredTo !== undefined && same(sessionId, entry.deliveredTo))) return false
     markResumed(entry, "approval_get")
     return true
   }
@@ -354,7 +376,7 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     // A client that left before the answer reached it has not been told: the message goes out after the grace.
     if (how?.interrupted) return false
     const record = engine.get(approvalId)
-    if (!record?.resume || record.status === "pending" || record.resume.origin.sessionId !== sessionId) return false
+    if (!record?.resume || record.status === "pending" || !same(record.resume.origin.sessionId, sessionId)) return false
     const entry = readDelivery(homeDir, approvalId)
     if (!entry) {
       remember(earlyReturn, approvalId)
@@ -391,7 +413,13 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
       if (disposed) return
       enqueue(async () => {
         await run(id)
-        if (sweepGapMs > 0) await new Promise<void>(r => later(sweepGapMs, r))
+        if (sweepGapMs > 0 && !disposed) {
+          await new Promise<void>(r => {
+            const release = (): void => r()
+            gaps.add(release)
+            later(sweepGapMs, () => { gaps.delete(release); r() })
+          })
+        }
       })
     }
     await chain
@@ -406,6 +434,8 @@ export function createResumptionDelivery(opts: ResumptionDeliveryOptions): Resum
     waitReturned,
     dispose: () => {
       disposed = true
+      for (const release of gaps) release()
+      gaps.clear()
       offMessage()
       for (const t of timers) clearTimeout(t)
       timers.clear()

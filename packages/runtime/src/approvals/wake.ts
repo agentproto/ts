@@ -17,7 +17,7 @@ import { createSessionMessage, type SessionMessage } from "../messaging/session-
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalLateWakeTarget, ApprovalRecord } from "./types.js"
-import { settleApprovalWaitJobs } from "./wait-adapter.js"
+import { openApprovalWaitSessions, settleApprovalWaitJobs } from "./wait-adapter.js"
 import type { ContinuityRestartDeps } from "./resumption/continuity-restart.js"
 import { createResumptionDelivery, type DeliveryEngine, type ResumptionDelivery } from "./resumption/delivery.js"
 import { installResumption } from "./resumption/installed.js"
@@ -134,6 +134,7 @@ export function wireApprovalWake(opts: {
           : {}),
         notice: { ...(opts.isOwner ? { isOwner: opts.isOwner } : {}) },
         log,
+        sameConversation: (a, b) => sameConversation(a, b),
         ...(opts.resumption.holdMs !== undefined ? { holdMs: opts.resumption.holdMs } : {}),
         ...(opts.resumption.retry ? { retry: opts.resumption.retry } : {}),
         ...(opts.resumption.sweepGapMs !== undefined ? { sweepGapMs: opts.resumption.sweepGapMs } : {}),
@@ -161,13 +162,15 @@ export function wireApprovalWake(opts: {
   const onTerminal = (approvalId: string): void => {
     const record = getApproval(approvalId)
     if (!record || record.status === "pending") return
-    const reported = settleApprovalWaitJobs(record)
-    // The conversation that asked goes through the durable delivery when the record carries its contract.
+    // The conversation that asked goes through the durable delivery when the record carries its contract. It
+    // runs BEFORE the jobs are settled, so the report of a detached wait shows the state it just recorded.
     const origin = delivery && record.resume ? record.resume.origin.sessionId : undefined
     if (delivery && origin !== undefined) {
-      if (reported.has(origin)) delivery.settledByJob(record)
+      const openJobs = openApprovalWaitSessions(record.id)
+      if ([...openJobs].some(s => sameConversation(s, origin))) delivery.settledByJob(record)
       else delivery.deliver(record)
     }
+    const reported = settleApprovalWaitJobs(record, getApproval)
     const targets = new Map<string, { target: SessionDescriptor; late: boolean; revive: boolean }>()
     const add = (wake: NonNullable<ApprovalRecord["wake"]>, late: boolean): void => {
       const found = resolveWakeCandidate(registry, wake)

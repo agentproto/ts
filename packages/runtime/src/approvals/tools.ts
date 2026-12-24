@@ -331,8 +331,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       if (!record) return jsonContent({ error: "approval_not_found" })
       // The conversation that asked reading its answer back is how it acknowledges: only that conversation, and
       // only after this decision was delivered to it (a page, an operator or another session counts for nothing).
+      // Read again afterwards: the answer shows the state this very call just recorded.
       if (record.status !== "pending") installedResumption()?.acknowledge(record.id, callerSessionId)
-      return jsonContent(withPayload(engine, record))
+      return jsonContent(withPayload(engine, engine.get(input.id) ?? record))
     },
   )
 
@@ -364,7 +365,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       // Released at the detach threshold: a record that already left pending is a real
       // result and is returned; a still pending one has nothing to return.
       if (isWaitRelease(extra?.signal) && record?.status === "pending") throw extra.signal.reason
-      return waitResult(record)
+      return waitResult(record && record.status !== "pending" ? engine.get(input.id) ?? record : record)
     },
   )
 
