@@ -5,7 +5,7 @@
 import type { PendingPermission } from "../../sessions/types.js"
 import { approvalViewOf, type ApprovalView } from "../classification.js"
 import type { ApprovalListFilter } from "../filter.js"
-import { maskedPreview } from "../masked-preview.js"
+import { isSensitiveKey, maskedPreview, REDACTED } from "../masked-preview.js"
 import { maskSecrets } from "../mask-secrets.js"
 import type { ApprovalRecord } from "../types.js"
 import { decidedByOf, type DecidedBy } from "./decided-by.js"
@@ -51,16 +51,66 @@ export type InboxItem =
       permission: Record<string, unknown>
     })
 
-/** A copy of any value with every string passed through the secret masks (the card's own treatment of free text). */
+/** A held prompt's text is read to answer it: a wide bound, and a cut says so. */
+export const INBOX_TEXT_MAX = 4_000
+/** The most keys, choices or fields shown of one structure; the rest is counted, never listed. */
+export const INBOX_WIDTH_MAX = 50
+const NESTED = "[nested]"
+
+/** A text as a person reads it: secret-shaped spans hidden, then cut with its true length when it is very long. */
+const shownText = (value: string): string => {
+  const masked = maskSecrets(value)
+  return masked.length > INBOX_TEXT_MAX ? `${masked.slice(0, INBOX_TEXT_MAX)}... (${masked.length} chars)` : masked
+}
+
+/** A copy of any structure, bounded in depth and width: a value under a sensitive-looking key is hidden, a key and every text are masked. */
 function maskedDeep(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return maskSecrets(value)
+  if (typeof value === "string") return shownText(value)
   if (value === null || typeof value !== "object") return value
-  if (depth > 8) return "[nested]"
-  if (Array.isArray(value)) return value.map(v => maskedDeep(v, depth + 1))
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, maskedDeep(v, depth + 1)]))
+  if (depth > 8) return NESTED
+  if (Array.isArray(value)) return value.slice(0, INBOX_WIDTH_MAX).map(v => maskedDeep(v, depth + 1))
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .slice(0, INBOX_WIDTH_MAX)
+      .map(([k, v]) => [maskSecrets(k), isSensitiveKey(k) ? REDACTED : maskedDeep(v, depth + 1)]),
+  )
 }
 
 const maskedInput = (raw: unknown): unknown => maskedDeep(maskedPreview(raw))
+
+/** Only the parts of a question the protocol names are shown, each as a masked text; anything else a harness added is left out. */
+function questionView(q: NonNullable<PendingPermission["question"]>): Record<string, unknown> {
+  const text = (v: unknown): string | undefined => (typeof v === "string" ? shownText(v) : undefined)
+  const put = (k: string, v: unknown): Record<string, unknown> => (v === undefined ? {} : { [k]: v })
+  const list = <T>(v: unknown, one: (x: Record<string, unknown>) => T): T[] =>
+    Array.isArray(v) ? v.slice(0, INBOX_WIDTH_MAX).filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null).map(one) : []
+  const more = (v: unknown): Record<string, unknown> => (Array.isArray(v) && v.length > INBOX_WIDTH_MAX ? { more: v.length - INBOX_WIDTH_MAX } : {})
+  const raw = q as unknown as Record<string, unknown>
+  return {
+    ...put("prompt", text(raw.prompt)),
+    choices: list(raw.choices, c => ({ ...put("optionId", text(c.optionId)), ...put("label", text(c.label)), ...put("description", text(c.description)) })),
+    ...more(raw.choices),
+    allowFreeText: raw.allowFreeText === true,
+    ...put("freeTextOptionId", text(raw.freeTextOptionId)),
+    ...(Array.isArray(raw.fields)
+      ? {
+          fields: list(raw.fields, f => ({
+            ...put("id", text(f.id)),
+            ...put("input", text(f.input)),
+            ...put("header", text(f.header)),
+            ...put("prompt", text(f.prompt)),
+            ...(Array.isArray(f.choices)
+              ? { choices: list(f.choices, c => ({ ...put("value", text(c.value)), ...put("label", text(c.label)), ...put("description", text(c.description)), ...put("preview", text(c.preview)) })), ...more(f.choices) }
+              : {}),
+            ...(typeof f.allowFreeText === "boolean" ? { allowFreeText: f.allowFreeText } : {}),
+            ...(typeof f.required === "boolean" ? { required: f.required } : {}),
+            ...put("recommended", text(f.recommended)),
+          })),
+          ...more(raw.fields),
+        }
+      : {}),
+  }
+}
 
 function permissionItem(p: PendingPermission): InboxItem {
   const isQuestion = p.request === "question" || p.question !== undefined
@@ -74,11 +124,11 @@ function permissionItem(p: PendingPermission): InboxItem {
     answer: { method: "POST", path: `/permissions/${encodeURIComponent(p.id)}` },
     permission: {
       toolName: p.resolvedToolName ?? "unknown",
-      ...(p.toolName !== undefined ? { title: maskSecrets(p.toolName) } : {}),
-      text: maskSecrets(p.text),
-      options: p.options.map(o => ({ optionId: o.optionId, ...(o.name !== undefined ? { name: maskSecrets(o.name) } : {}), ...(o.kind !== undefined ? { kind: o.kind } : {}) })),
+      ...(p.toolName !== undefined ? { title: shownText(p.toolName) } : {}),
+      text: shownText(p.text),
+      options: p.options.map(o => ({ optionId: o.optionId, ...(o.name !== undefined ? { name: shownText(o.name) } : {}), ...(o.kind !== undefined ? { kind: o.kind } : {}) })),
       ...(p.rawInput !== undefined ? { input: maskedInput(p.rawInput) } : {}),
-      ...(p.question !== undefined ? { question: maskedDeep(p.question) } : {}),
+      ...(p.question !== undefined ? { question: questionView(p.question) } : {}),
     },
   }
 }
@@ -88,9 +138,10 @@ function wantsPending(f: ApprovalListFilter): boolean {
   return (f.status ?? "pending") === "pending" && (f.state ?? "pending") === "pending"
 }
 
-/** Only these filters mean something for a held prompt; any other one narrows to approvals. */
+/** The filters that mean something for a held prompt. Any other filter present narrows to approvals, so a filter added later never lists prompts by mistake. */
+const FILTERS_OF_A_HELD_PROMPT: ReadonlySet<string> = new Set(["status", "state", "sessionId"])
 function filtersOnlyWhatPromptsHave(f: ApprovalListFilter): boolean {
-  return f.sourceType === undefined && f.sourceId === undefined && f.sourceVerified === undefined && f.category === undefined && f.space === undefined && f.identity === undefined
+  return Object.entries(f).every(([key, value]) => value === undefined || FILTERS_OF_A_HELD_PROMPT.has(key))
 }
 
 const encodeCursor = (openedAt: string, id: string): string => Buffer.from(JSON.stringify([openedAt, id])).toString("base64url")

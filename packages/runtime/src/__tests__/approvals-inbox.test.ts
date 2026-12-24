@@ -167,15 +167,47 @@ describe("what a person reads is masked", () => {
   })
 })
 
-describe("a very deep question", () => {
+describe("a question and a deep input", () => {
   it("never carries a secret, however deep: past the limit an object or array reads [nested], and a text is masked at every level", async () => {
     let deep: unknown = { text: `deep ${TOKEN}`, list: [`also ${TOKEN}`] }
     for (let i = 0; i < 20; i++) deep = { next: deep, note: `level ${i} ${TOKEN}` }
-    held = [prompt("perm_q", { request: "question", question: { prompt: "Which?", fields: [], extra: deep } as never })]
+    held = [prompt("perm_1", { rawInput: deep })]
     const body = JSON.stringify((await get("/approvals/inbox")).json)
     expect(body).not.toContain(TOKEN)
     expect(body).toContain("[nested]")
     expect(body).toContain("level 19 [redacted]")
+  })
+
+  it("shows only the parts of a question the protocol names: an extra property is left out, whatever its name", async () => {
+    held = [prompt("perm_q", { request: "question", question: { prompt: "Which?", choices: [{ optionId: "a", label: "A", description: "first" }], allowFreeText: false, apiKey: "plain-value", authorization: "plain-value", extra: { next: `x ${TOKEN}` }, fields: [{ id: "f", input: "text", prompt: "Name?", secretNote: "plain-value" }] } as never })]
+    const q = ((await get("/approvals/inbox")).json.items as any[])[0].permission.question
+    expect(Object.keys(q).sort()).toEqual(["allowFreeText", "choices", "fields", "prompt"])
+    expect(q.choices).toEqual([{ optionId: "a", label: "A", description: "first" }])
+    expect(q.fields).toEqual([{ id: "f", input: "text", prompt: "Name?" }])
+    expect(JSON.stringify(q)).not.toContain("plain-value")
+  })
+
+  it("keeps a long question readable: a text of a few thousand characters is whole, a longer one is cut and says how long it was", async () => {
+    const long = (n: number) => "word ".repeat(n / 5)
+    held = [prompt("perm_q", { request: "question", question: { prompt: long(3000), choices: [{ optionId: "a", label: long(2000) }], allowFreeText: false } as never }), prompt("perm_r", { request: "question", question: { prompt: long(10_000), choices: [], allowFreeText: false } as never })]
+    const items = (await get("/approvals/inbox")).json.items as any[]
+    const whole = items.find(i => i.id === "perm_q").permission.question
+    expect(whole.prompt).toBe(long(3000))
+    expect(whole.choices[0].label).toBe(long(2000))
+    const cut = items.find(i => i.id === "perm_r").permission.question.prompt as string
+    expect(cut.length).toBeLessThan(4_100)
+    expect(cut.endsWith("... (10000 chars)")).toBe(true)
+  })
+
+  it("bounds the width of a question and of an input, and hides a secret in a name", async () => {
+    const choices = Array.from({ length: 80 }, (_, i) => ({ optionId: `o${i}`, label: `L${i}` }))
+    const input = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [i === 3 ? `key-${TOKEN}` : `k${i}`, "v"]))
+    held = [prompt("perm_q", { request: "question", question: { prompt: "?", choices, allowFreeText: false } as never, rawInput: input })]
+    const p = ((await get("/approvals/inbox")).json.items as any[])[0].permission
+    expect(p.question.choices).toHaveLength(50)
+    expect(p.question.more).toBe(30)
+    expect(Object.keys(p.input)).toHaveLength(50)
+    expect(JSON.stringify(p)).not.toContain(TOKEN)
   })
 })
 
@@ -232,6 +264,16 @@ describe("history, filters, paging", () => {
     held = [prompt("perm_1", { sessionId: "sess_1" }), prompt("perm_2", { sessionId: "sess_2" })]
     expect(((await get("/approvals/inbox?session=sess_2")).json.items as any[]).map(i => i.id)).toEqual(["perm_2"])
     expect(((await get("/approvals/inbox?category=money")).json.items as any[])).toEqual([])
+  })
+
+  it("lists held prompts only for the filters that mean something to them, so a filter added later never shows them", () => {
+    const sourcesOf = { permissions: () => [prompt("perm_1")], linkedApprovalIds: () => [] }
+    const ids = (filter: Record<string, unknown>) => buildInbox(sourcesOf, () => [], { filter: filter as never, limit: 10 }).items.map(i => i.id)
+    expect(ids({})).toEqual(["perm_1"])
+    expect(ids({ status: "pending", state: "pending", sessionId: "sess_1" })).toEqual(["perm_1"])
+    expect(ids({ somethingAddedLater: "x" })).toEqual([])
+    expect(ids({ sourceType: "app" })).toEqual([])
+    expect(ids({ somethingAddedLater: undefined })).toEqual(["perm_1"])
   })
 
   it("pages with a limit and a cursor, without repeating or skipping an item", async () => {
