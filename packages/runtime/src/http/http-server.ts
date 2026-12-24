@@ -294,7 +294,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeRefusesUpgrade } from "./edge.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -2328,26 +2328,8 @@ export async function startHttpServer(
         const path = url.split("?")[0] ?? "/"
         emitForwardedRequestDiagnostic(req, url, opts.events)
 
-        // MCP App sandbox origin (R1/R2): a request addressed to a sandbox
-        // host is served by the sandbox handler alone (document-only, no CORS)
-        // and never reaches a daemon route; a request to the daemon that
-        // CARRIES a sandbox origin (Origin/Referer) is refused, before CORS
-        // and before every allowlist, so no allowlist entry can re-admit it.
-        const sandboxKind = mcpSandbox.classifyHost(req.headers.host)
-        if (sandboxKind) {
-          mcpSandbox.handle(req, res, sandboxKind)
-          return
-        }
-        if (mcpSandbox.isSandboxRequest(req)) {
-          res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
-          res.end(
-            JSON.stringify({
-              error: "forbidden_sandbox_origin",
-              message: "MCP App sandbox origins are never trusted by the daemon.",
-            }),
-          )
-          return
-        }
+        // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`).
+        if (serveEdge(req, res, mcpSandbox)) return
 
         applyCors(req, res)
         // The events origin is not a browser surface: its OPTIONS is routed on (405, Allow: POST), not answered by CORS.
@@ -5486,7 +5468,7 @@ export async function startHttpServer(
   const wss = new WebSocketServer({ noServer: true })
   server.on("upgrade", (req, socket, head) => {
     // R1/R2 for WebSocket: a sandbox host or a sandbox Origin never upgrades.
-    if (mcpSandbox.classifyHost(req.headers.host) || mcpSandbox.isSandboxRequest(req)) {
+    if (edgeRefusesUpgrade(req, mcpSandbox)) {
       rejectUpgrade(socket, 403, "forbidden_sandbox_origin")
       return
     }
