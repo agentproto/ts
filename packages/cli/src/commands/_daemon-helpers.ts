@@ -5,7 +5,7 @@
  * Extracted here so edits propagate to all three surfaces automatically.
  */
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname, networkInterfaces } from "node:os"
 import { resolve } from "node:path"
 import http from "node:http"
 import https from "node:https"
@@ -46,14 +46,41 @@ export interface RuntimeJsonRead {
   stale?: { path: string; pid: number | null; mtime: Date | null }
 }
 
-/** Addresses a registry entry can describe without recording a bind of its own. */
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+export function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
+const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
+ * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (LOOPBACK_HOSTS.has(host)) return true
+  const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
+  if (!WILDCARD_BINDS.has(b)) return host === b
+  if (machine.addresses.some(a => bareHost(a) === host)) return true
+  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+  return host === name || host === `${name}.local`
+}
 
 /**
  * The token of the central registry entry for the daemon at `url`: same port, a live pid, a local address (loopback, or the bind the entry
  * records). `undefined` when no entry fits: a token is never handed to another daemon's address.
  */
-async function registryTokenFor(url: string): Promise<string | undefined> {
+async function registryTokenFor(url: string, machine: MachineAddresses = realMachine()): Promise<string | undefined> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -65,8 +92,7 @@ async function registryTokenFor(url: string): Promise<string | undefined> {
   for (const { meta } of registry) {
     if (String(meta.port) !== parsed.port) continue
     if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) continue
-    const bind = typeof meta.bind === "string" ? meta.bind : "127.0.0.1"
-    if (!LOOPBACK_HOSTS.has(parsed.hostname) && parsed.hostname !== bind) continue
+    if (!isLocalAddress(parsed.hostname, meta.bind, machine)) continue
     if (typeof meta.token === "string" && meta.token) return meta.token
   }
   return undefined

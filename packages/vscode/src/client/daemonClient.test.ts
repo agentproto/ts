@@ -1882,6 +1882,32 @@ describe.skipIf(!canBindLoopback)("DaemonClient — bearer refresh across a daem
     }
   })
 
+  const machine = { addresses: ["192.168.1.20"], hostname: "Studio.local" }
+  const at = (url: string, fetchImpl: typeof fetch = fetch): DaemonClient => new DaemonClient({ daemonUrl: url, tokenPath: "", pollIntervalMs: 5000 }, fetchImpl, home, machine)
+
+  it("a remote address on the port of a local daemon: /health is never asked and the workspace file is never read", async () => {
+    await writeJson(await workspaceMetaPath(), { token: "local-token", pid: process.pid, port: daemon.port })
+    let asked = 0
+    const fetchImpl = (async () => { asked++; return new Response(JSON.stringify({ workspace }), { status: 200 }) }) as typeof fetch
+    expect(await at(`http://203.0.113.9:${daemon.port}`, fetchImpl).resolveToken()).toBeUndefined()
+    expect(asked).toBe(0)
+  })
+
+  it("the workspace fallback needs a live pid", async () => {
+    await writeJson(await workspaceMetaPath(), { token: "stale", pid: 2 ** 22 + 12345, port: daemon.port })
+    expect(await client().resolveToken()).toBeUndefined()
+  })
+
+  it("a daemon bound to every interface: the machine's addresses and name are accepted, and only those; a loopback bind refuses the network address", async () => {
+    const down = (async () => new Response("{}", { status: 500 })) as typeof fetch
+    await writeJson(await registryPath(), { token: "wide", pid: process.pid, port: daemon.port, bind: "0.0.0.0" })
+    expect(await at(`http://192.168.1.20:${daemon.port}`, down).resolveToken()).toBe("wide")
+    expect(await at(`http://studio.local:${daemon.port}`, down).resolveToken()).toBe("wide")
+    expect(await at(`http://192.168.1.99:${daemon.port}`, down).resolveToken()).toBeUndefined()
+    await writeJson(await registryPath(), { token: "narrow", pid: process.pid, port: daemon.port, bind: "127.0.0.1" })
+    expect(await at(`http://192.168.1.20:${daemon.port}`, down).resolveToken()).toBeUndefined()
+  })
+
   it("keeps config.tokenPath ahead of both the registry and the workspace file", async () => {
     const { join } = await import("node:path")
     const explicit = join(home, "explicit.json")

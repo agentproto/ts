@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { checkSessionAlive, createPublicTunnel, resolveDaemonToken } from "./daemon-client.js"
+import { checkSessionAlive, createPublicTunnel, isLocalAddress, resolveDaemonToken } from "./daemon-client.js"
 
 function fakeFetch(
   handler: (url: string, init?: RequestInit) => { status: number; body?: unknown },
@@ -155,6 +155,50 @@ describe("resolveDaemonToken", () => {
     expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl })).toBeUndefined()
     await entry(dir, 18792, { token: "local-only" })
     expect(await resolveDaemonToken("http://203.0.113.9:18792", { homeDir, fetchImpl })).toBeUndefined()
+  })
+
+  const machine = { addresses: ["192.168.1.20", "fe80::1%en0"], hostname: "Studio.local" }
+
+  it("a remote address on the port of a local daemon: the workspace fallback is never asked, and gives nothing", async () => {
+    const workspace = join(homeDir, "workspace")
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), JSON.stringify({ port: 18790, token: "local-token", pid: process.pid }))
+    let asked = 0
+    const fetchImpl = fakeFetch(() => { asked++; return { status: 200, body: { workspace } } })
+    expect(await resolveDaemonToken("http://203.0.113.9:18790", { homeDir, fetchImpl, machine })).toBeUndefined()
+    expect(asked).toBe(0)
+  })
+
+  it("the workspace fallback also needs a live pid", async () => {
+    const workspace = join(homeDir, "workspace")
+    await mkdir(join(workspace, ".agentproto"), { recursive: true })
+    await writeFile(join(workspace, ".agentproto", "runtime.json"), JSON.stringify({ port: 18790, token: "stale", pid: 999999 }))
+    const fetchImpl = fakeFetch(() => ({ status: 200, body: { workspace } }))
+    expect(await resolveDaemonToken("http://127.0.0.1:18790", { homeDir, fetchImpl, machine })).toBeUndefined()
+  })
+
+  it("a daemon bound to every interface: the machine's addresses and name are accepted, and only those", async () => {
+    await entry(join(homeDir, ".agentproto", "daemons"), 18790, { bind: "0.0.0.0", token: "wide" })
+    const get = (url: string) => resolveDaemonToken(url, { homeDir, fetchImpl: fakeFetch(() => ({ status: 500 })), machine })
+    expect(await get("http://192.168.1.20:18790")).toBe("wide")
+    expect(await get("http://studio.local:18790")).toBe("wide")
+    expect(await get("http://Studio:18790")).toBe("wide")
+    expect(await get("http://127.0.0.1:18790")).toBe("wide")
+    expect(await get("http://192.168.1.99:18790")).toBeUndefined()
+    expect(await get("http://other.local:18790")).toBeUndefined()
+  })
+
+  it("a daemon bound to loopback is not reached by the machine's network address", async () => {
+    await entry(join(homeDir, ".agentproto", "daemons"), 18790, { bind: "127.0.0.1", token: "narrow" })
+    const fetchImpl = fakeFetch(() => ({ status: 500 }))
+    expect(await resolveDaemonToken("http://192.168.1.20:18790", { homeDir, fetchImpl, machine })).toBeUndefined()
+  })
+
+  it("isLocalAddress: a bind that is one address accepts that address", () => {
+    expect(isLocalAddress("192.168.1.20", "192.168.1.20", machine)).toBe(true)
+    expect(isLocalAddress("192.168.1.21", "192.168.1.20", machine)).toBe(false)
+    expect(isLocalAddress("[::1]", undefined, machine)).toBe(true)
+    expect(isLocalAddress("fe80::1", "::", machine)).toBe(true)
   })
 
   it("follows AGENTPROTO_HOME, and the default home is then not read", async () => {

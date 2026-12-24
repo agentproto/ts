@@ -6,7 +6,8 @@ import {
   writeDaemonRegistryEntry,
   type RuntimeMeta,
 } from "@agentproto/runtime"
-import { discoverDaemon } from "../commands/_daemon-helpers.js"
+import { hostname } from "node:os"
+import { discoverDaemon, isLocalAddress } from "../commands/_daemon-helpers.js"
 
 // discoverDaemon resolves everything under os.homedir(), which libuv
 // derives from $HOME on POSIX — so a temp HOME + cleared env fully
@@ -131,6 +132,26 @@ describe("discoverDaemon", () => {
     expect((await discoverDaemon()).found).toEqual({ url: "http://203.0.113.9:18790" })
     process.env.AGENTPROTO_DAEMON_URL = "http://127.0.0.1:18795"
     expect((await discoverDaemon()).found).toEqual({ url: "http://127.0.0.1:18795" })
+  })
+
+  it("a daemon bound to every interface is found by this machine's name, a loopback bind is not", async () => {
+    const byName = `http://${hostname()}:18790`
+    await writeDaemonRegistryEntry(meta({ port: 18790, bind: "0.0.0.0", token: "wide" }))
+    process.env.AGENTPROTO_DAEMON_URL = byName
+    expect((await discoverDaemon()).found?.token).toBe("wide")
+    process.env.AGENTPROTO_DAEMON_URL = "http://192.0.2.77:18790"
+    expect((await discoverDaemon()).found?.token).toBeUndefined()
+    await writeDaemonRegistryEntry(meta({ port: 18790, bind: "127.0.0.1", token: "narrow" }))
+    process.env.AGENTPROTO_DAEMON_URL = byName
+    expect((await discoverDaemon()).found?.token).toBeUndefined()
+  })
+
+  it("isLocalAddress: the machine's addresses and name (with or without .local) for a wildcard bind, never another", () => {
+    const machine = { addresses: ["192.168.1.20", "fe80::1%en0"], hostname: "Studio.local" }
+    for (const host of ["192.168.1.20", "studio", "studio.local", "[fe80::1]", "127.0.0.1", "localhost"]) expect(isLocalAddress(host, "0.0.0.0", machine), host).toBe(true)
+    for (const host of ["192.168.1.21", "other.local", "203.0.113.9"]) expect(isLocalAddress(host, "::", machine), host).toBe(false)
+    expect(isLocalAddress("192.168.1.20", "127.0.0.1", machine)).toBe(false)
+    expect(isLocalAddress("192.168.1.20", "192.168.1.20", machine)).toBe(true)
   })
 
   it("an entry whose pid is dead hands back no token for its port", async () => {

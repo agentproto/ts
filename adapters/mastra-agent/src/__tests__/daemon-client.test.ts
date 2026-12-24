@@ -162,6 +162,20 @@ describe("discoverDaemonEndpoint", () => {
     expect(remote).toEqual({ url: "http://203.0.113.9:1111" })
   })
 
+  it("a daemon bound to every interface: the machine's addresses and name are accepted, and only those; a loopback bind refuses the network address", async () => {
+    const cwd = await makeTmpDir()
+    const homeDir = await makeTmpDir()
+    const registryDir = join(await makeTmpDir(), "daemons")
+    const machine = { addresses: ["192.168.1.20"], hostname: "Studio.local" }
+    const at = (url: string) => discoverDaemonEndpoint({ cwd, homeDir, registryDir, isPidAlive: alwaysAlive, machine, env: { AGENTPROTO_DAEMON_URL: url } })
+    await entry(registryDir, 1111, { bind: "0.0.0.0", token: "wide" })
+    expect((await at("http://192.168.1.20:1111"))?.token).toBe("wide")
+    expect((await at("http://studio.local:1111"))?.token).toBe("wide")
+    expect((await at("http://192.168.1.99:1111"))?.token).toBeUndefined()
+    await entry(registryDir, 1111, { bind: "127.0.0.1", token: "narrow" })
+    expect((await at("http://192.168.1.20:1111"))?.token).toBeUndefined()
+  })
+
   it("follows AGENTPROTO_HOME for the registry", async () => {
     const cwd = await makeTmpDir()
     const homeDir = await makeTmpDir()

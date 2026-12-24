@@ -33,7 +33,6 @@
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -44,6 +43,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 // artifact-ledger helpers are on disk two levels up from `.github/actions/*/`.
 import { parseArtifactMarkers } from "../../../scripts/lib/artifact-ledger.mjs"
 import { detectAdapterCrash } from "./crash-signals.mjs"
+import { pickDaemonToken, registryDirFor } from "./daemon-token.mjs"
 import { errorLinesFromText } from "./credential-rotation.mjs"
 import { describeRunProgress } from "../../../scripts/lib/workflow-progress.mjs"
 import { buildReviewSummary } from "../../../scripts/lib/review-run-summary.mjs"
@@ -144,14 +144,6 @@ if (cliSource === "workspace") {
 }
 
 const runtimeMetaPath = join(cwd, ".agentproto", "runtime.json")
-// The daemon's own entry (`<home>/daemons/<port>.json`, `$AGENTPROTO_HOME` else `~/.agentproto`) is read first: it holds the token, and the
-// workspace file is the fallback of an older daemon.
-const registryMetaPath = join(
-  process.env.AGENTPROTO_HOME && process.env.AGENTPROTO_HOME.trim() !== "" ? process.env.AGENTPROTO_HOME : join(homedir(), ".agentproto"),
-  "daemons",
-  `${port}.json`,
-)
-
 // `agentproto serve --workspace <dir>` exits fast (code 2) if the dir
 // doesn't already exist — ensure it does before spawning.
 await mkdir(cwd, { recursive: true })
@@ -224,33 +216,29 @@ async function waitForDaemonExit(timeoutMs) {
   }
 }
 
-async function waitForDaemonHealthy(deadlineMs) {
+/**
+ * Waits for /health, then for a valid token: the daemon answers before it writes its files, so a file that exists may be a previous daemon's.
+ * Returns the token of the daemon on `port` (its own registry entry, else the workspace runtime.json of an older daemon).
+ */
+async function waitForDaemonToken(deadlineMs) {
   const healthUrl = `http://127.0.0.1:${port}/health`
+  const registryDir = registryDirFor(daemonEnv)
   while (Date.now() < deadlineMs) {
     if (daemonExited) {
       throw new Error("daemon process exited before becoming healthy")
     }
     try {
       const res = await fetch(healthUrl)
-      if (res.ok && (existsSync(registryMetaPath) || existsSync(runtimeMetaPath))) return
+      if (res.ok) {
+        const token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMetaPath })
+        if (token) return token
+      }
     } catch {
       // not up yet — keep polling
     }
     await sleep(500)
   }
-  throw new Error("timed out waiting for daemon /health + its registry entry or .agentproto/runtime.json")
-}
-
-async function readRuntimeToken() {
-  for (const path of [registryMetaPath, runtimeMetaPath]) {
-    try {
-      const meta = JSON.parse(await readFile(path, "utf8"))
-      if (typeof meta.token === "string" && meta.token && (meta.port === undefined || meta.port === port)) return meta.token
-    } catch {
-      // missing or still being written: try the next file
-    }
-  }
-  throw new Error(`no bearer token for the daemon on port ${port} (${registryMetaPath}, ${runtimeMetaPath})`)
+  throw new Error(`timed out waiting for the daemon on port ${port}: /health and a bearer token in ${join(registryDir, `${port}.json`)} or ${runtimeMetaPath}`)
 }
 
 function parseToolResult(result) {
@@ -359,8 +347,7 @@ function activitySignature(context) {
 }
 
 async function main() {
-  await waitForDaemonHealthy(Date.now() + 120_000)
-  const token = await readRuntimeToken()
+  const token = await waitForDaemonToken(Date.now() + 120_000)
   console.log("driver: daemon healthy, connecting MCP client")
 
   const transport = new StreamableHTTPClientTransport(

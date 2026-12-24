@@ -11,10 +11,11 @@
  */
 
 import { spawn } from "node:child_process"
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { pickDaemonToken, registryDirFor } from "../../.github/actions/agentproto-run/daemon-token.mjs"
 
 /** A free localhost TCP port. */
 export function freePort() {
@@ -46,18 +47,6 @@ export function parseToolResult(result) {
 }
 
 /**
- * The daemon's bearer token, or null while runtime.json is missing or still
- * being written: the file exists before its content is complete.
- */
-async function readToken(path) {
-  try {
-    return JSON.parse(await readFile(path, "utf8")).token ?? null
-  } catch {
-    return null
-  }
-}
-
-/**
  * Boot a daemon. `env` is the WHOLE daemon env (the caller builds it, so no
  * ambient credential leaks in by accident); `cli` is the path to cli.mjs.
  */
@@ -65,9 +54,10 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
   await mkdir(home, { recursive: true })
   await mkdir(workspace, { recursive: true })
   const port = await freePort()
+  const daemonEnv = { ...env, HOME: home, AGENTPROTO_HOME: join(home, ".agentproto") }
   const child = spawn(process.execPath, [cli, "serve", "--workspace", workspace, "--port", String(port)], {
     cwd: workspace,
-    env: { ...env, HOME: home, AGENTPROTO_HOME: join(home, ".agentproto") },
+    env: daemonEnv,
     stdio: ["ignore", "pipe", "pipe"],
   })
   let exited = null
@@ -93,8 +83,9 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
     if (!exited) child.kill("SIGKILL")
   }
 
-  // The daemon's own entry first (it holds the token); the workspace file is the fallback of an older daemon.
-  const registryMeta = join(home, ".agentproto", "daemons", `${port}.json`)
+  // The daemon answers /health before it writes its files: a token is taken only from an entry of a live pid that names this port
+  // (the daemon's own entry first, the workspace file as the fallback of an older daemon), and the loop below waits for one.
+  const registryDir = registryDirFor(daemonEnv)
   const runtimeMeta = join(workspace, ".agentproto", "runtime.json")
   let token = null
   let client
@@ -107,7 +98,7 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
       if (Date.now() > deadline) throw new Error(`daemon not healthy after 120s: ${output.slice(-5).join(" | ")}`)
       try {
         const res = await fetch(`http://127.0.0.1:${port}/health`)
-        if (res.ok) token = (await readToken(registryMeta)) ?? (await readToken(runtimeMeta))
+        if (res.ok) token = await pickDaemonToken({ port, registryDir, runtimeJsonPath: runtimeMeta })
       } catch {
         // not up yet
       }

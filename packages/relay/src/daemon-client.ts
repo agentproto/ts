@@ -7,7 +7,7 @@
  */
 
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
+import { homedir, hostname, networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 import WebSocket from "ws"
 
@@ -105,15 +105,16 @@ function isPidAlive(pid: number): boolean {
  */
 export async function resolveDaemonToken(
   daemonUrl: string,
-  opts: { fetchImpl?: typeof fetch; homeDir?: string; env?: NodeJS.ProcessEnv } = {},
+  opts: { fetchImpl?: typeof fetch; homeDir?: string; env?: NodeJS.ProcessEnv; machine?: MachineAddresses } = {},
 ): Promise<string | undefined> {
   const fetchImpl = opts.fetchImpl ?? fetch
   const homeDir = opts.homeDir ?? homedir()
   const env = opts.env ?? process.env
 
-  const fromRegistry = await readRegistryToken(daemonUrl, registryDir(homeDir, env))
+  const machine = opts.machine ?? realMachine()
+  const fromRegistry = await readRegistryToken(daemonUrl, registryDir(homeDir, env), machine)
   if (fromRegistry) return fromRegistry
-  return readWorkspaceToken(daemonUrl, fetchImpl)
+  return readWorkspaceToken(daemonUrl, fetchImpl, machine)
 }
 
 /** `$AGENTPROTO_HOME/daemons` when set, else `<home>/.agentproto/daemons`: the directory the daemon writes to. */
@@ -122,18 +123,45 @@ function registryDir(homeDir: string, env: NodeJS.ProcessEnv): string {
   return join(own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto"), "daemons")
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD = new Set(["0.0.0.0", "::", ""])
+const bare = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
+ * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ */
+export function isLocalAddress(host: string, bind: unknown, machine: MachineAddresses): boolean {
+  const h = bare(host)
+  if (LOOPBACK.has(h)) return true
+  const b = typeof bind === "string" ? bare(bind) : "127.0.0.1"
+  if (!WILDCARD.has(b)) return h === b
+  if (machine.addresses.some(a => bare(a) === h)) return true
+  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+  return h === name || h === `${name}.local`
+}
 
 /** The entry describes the daemon at this URL: same port, a local address, a live pid. */
-function describesDaemon(meta: RegistryMetaLike, url: URL): boolean {
+function describesDaemon(meta: RegistryMetaLike, url: URL, machine: MachineAddresses): boolean {
   if (typeof meta.port === "number" && String(meta.port) !== url.port) return false
-  const bind = typeof meta.bind === "string" ? meta.bind : "127.0.0.1"
-  if (!LOOPBACK.has(url.hostname) && url.hostname !== bind) return false
+  if (!isLocalAddress(url.hostname, meta.bind, machine)) return false
   if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return false
   return true
 }
 
-async function readRegistryToken(daemonUrl: string, dir: string): Promise<string | undefined> {
+async function readRegistryToken(daemonUrl: string, dir: string, machine: MachineAddresses): Promise<string | undefined> {
   let url: URL
   try {
     url = new URL(daemonUrl)
@@ -144,7 +172,7 @@ async function readRegistryToken(daemonUrl: string, dir: string): Promise<string
   try {
     const raw = await readFile(join(dir, `${url.port}.json`), "utf8")
     const meta = JSON.parse(raw) as RegistryMetaLike
-    if (!describesDaemon(meta, url)) return undefined
+    if (!describesDaemon(meta, url, machine)) return undefined
     return typeof meta.token === "string" && meta.token ? meta.token : undefined
   } catch {
     return undefined
@@ -154,9 +182,12 @@ async function readRegistryToken(daemonUrl: string, dir: string): Promise<string
 async function readWorkspaceToken(
   daemonUrl: string,
   fetchImpl: typeof fetch,
+  machine: MachineAddresses,
 ): Promise<string | undefined> {
   try {
     const url = new URL(daemonUrl)
+    // Before anything is asked of the server: it names the file to read, so it must be this machine's.
+    if (!isLocalAddress(url.hostname, "0.0.0.0", machine)) return undefined
     const res = await fetchImpl(`${daemonUrl}/health`, { signal: AbortSignal.timeout(5_000) })
     if (!res.ok) return undefined
     const health = (await res.json()) as { workspace?: unknown }
@@ -165,6 +196,7 @@ async function readWorkspaceToken(
     const meta = JSON.parse(raw) as RegistryMetaLike
     // This file is keyed by workspace, not port: another daemon on the same root may have written it. It must name this daemon's port.
     if (typeof meta.port !== "number" || String(meta.port) !== url.port) return undefined
+    if (!isLocalAddress(url.hostname, meta.bind, machine)) return undefined
     if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return undefined
     return typeof meta.token === "string" && meta.token ? meta.token : undefined
   } catch {

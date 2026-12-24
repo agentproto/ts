@@ -30,7 +30,7 @@
  */
 
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, hostname, networkInterfaces } from "node:os"
 import { join, resolve as resolvePath } from "node:path"
 
 export interface DaemonEndpoint {
@@ -97,13 +97,41 @@ async function endpointFromRuntimeJson(
   }
 }
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+/** The addresses and the name of this machine. Injected by tests. */
+export interface MachineAddresses {
+  addresses: readonly string[]
+  hostname: string
+}
+
+export function realMachine(): MachineAddresses {
+  const addresses: string[] = []
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) addresses.push(i.address)
+  return { addresses, hostname: hostname() }
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+const WILDCARD_BINDS = new Set(["0.0.0.0", "::", ""])
+const bareHost = (h: string): string => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "")
+
+/**
+ * The host is this machine's, as far as a daemon bound to `bind` can be reached there: loopback; the bind itself; and, for a daemon bound to
+ * every interface (`0.0.0.0`, `::`), the addresses of this machine's interfaces and its name (with or without `.local`). Never another address.
+ */
+export function isLocalAddress(rawHost: string, bind: unknown, machine: MachineAddresses): boolean {
+  const host = bareHost(rawHost)
+  if (LOOPBACK_HOSTS.has(host)) return true
+  const b = typeof bind === "string" ? bareHost(bind) : "127.0.0.1"
+  if (!WILDCARD_BINDS.has(b)) return host === b
+  if (machine.addresses.some(a => bareHost(a) === host)) return true
+  const name = machine.hostname.toLowerCase().replace(/\.local$/, "")
+  return host === name || host === `${name}.local`
+}
 
 /**
  * The token of the registry entry for `url`'s port, or undefined: the entry must name that port (when it records one), describe a live pid, and the
  * address must be local (loopback, or the bind the entry records). A token is never handed to another daemon's address.
  */
-async function registryTokenFor(url: string, registryDir: string, isPidAlive: (pid: number) => boolean): Promise<string | undefined> {
+async function registryTokenFor(url: string, registryDir: string, isPidAlive: (pid: number) => boolean, machine: MachineAddresses): Promise<string | undefined> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -114,8 +142,7 @@ async function registryTokenFor(url: string, registryDir: string, isPidAlive: (p
   const meta = await readJsonFile(join(registryDir, `${parsed.port}.json`))
   if (!meta) return undefined
   if (typeof meta.port === "number" && String(meta.port) !== parsed.port) return undefined
-  const bind = typeof meta.bind === "string" ? meta.bind : "127.0.0.1"
-  if (!LOOPBACK_HOSTS.has(parsed.hostname) && parsed.hostname !== bind) return undefined
+  if (!isLocalAddress(parsed.hostname, meta.bind, machine)) return undefined
   if (typeof meta.pid === "number" && !isPidAlive(meta.pid)) return undefined
   return typeof meta.token === "string" && meta.token ? meta.token : undefined
 }
@@ -133,6 +160,8 @@ export interface DiscoverDaemonOptions {
   /** Override the liveness check for a runtime.json / registry entry's
    *  `pid` — test hook. Defaults to a real `process.kill(pid, 0)` probe. */
   isPidAlive?: (pid: number) => boolean
+  /** The addresses and name of this machine — test hook. */
+  machine?: MachineAddresses
 }
 
 /**
@@ -146,19 +175,20 @@ export async function discoverDaemonEndpoint(
   const cwd = opts.cwd ?? process.cwd()
   const homeDir = opts.homeDir ?? homedir()
   const isPidAlive = opts.isPidAlive ?? defaultIsPidAlive
+  const machine = opts.machine ?? realMachine()
 
   const ownHome = env["AGENTPROTO_HOME"]
   const registryDir = opts.registryDir ?? (ownHome !== undefined && ownHome.trim() !== "" ? resolvePath(ownHome, "daemons") : resolvePath(homeDir, ".agentproto", "daemons"))
   // A runtime.json without a token takes the one of the registry entry for its port, when there is one.
   const withToken = async (ep: DaemonEndpoint | undefined): Promise<DaemonEndpoint | undefined> => {
     if (!ep || ep.token) return ep
-    const token = await registryTokenFor(ep.url, registryDir, isPidAlive)
+    const token = await registryTokenFor(ep.url, registryDir, isPidAlive, machine)
     return token ? { ...ep, token } : ep
   }
 
   if (env.AGENTPROTO_DAEMON_URL) {
     const url = env.AGENTPROTO_DAEMON_URL.replace(/\/+$/, "")
-    const token = env.AGENTPROTO_DAEMON_TOKEN || (await registryTokenFor(url, registryDir, isPidAlive))
+    const token = env.AGENTPROTO_DAEMON_TOKEN || (await registryTokenFor(url, registryDir, isPidAlive, machine))
     return { url, ...(token ? { token } : {}) }
   }
 
