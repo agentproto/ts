@@ -11,6 +11,7 @@ export default createTsupConfig({
     "runner-select": "src/runner-select.ts",
     "display-mode": "src/display-mode.ts",
     "page-all": "src/page-all.ts",
+    poll: "src/poll.ts",
   },
   format: ["esm"],
   splitting: false,

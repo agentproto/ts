@@ -1,4 +1,5 @@
 import "./style.css"
+import { poll } from "@agentproto/app-client/poll"
 import { renderList, renderDetail, liveSessionUrl } from "./render.js"
 import type { ReviewLedgerResult, ReviewRow, RunDetail } from "./types.js"
 
@@ -14,7 +15,6 @@ function getEl(id: string): HTMLElement {
 let rows: ReviewRow[] = []
 let selectedRunId: string | null = null
 let detail: RunDetail | null = null
-let pollTimer: ReturnType<typeof setTimeout> | null = null
 let loadInFlight = false
 
 /**
@@ -208,18 +208,12 @@ function boot(): void {
       .catch((e: Error) => setStatus(`Export failed: ${e.message}`))
   })
 
-  function doPoll(): void {
-    if (pollTimer) clearTimeout(pollTimer)
-    loadList().finally(() => {
-      const anyRunning = rows.some(r => r.status === "running")
-      pollTimer = setTimeout(doPoll, anyRunning ? POLL_RUNNING_MS : POLL_IDLE_MS)
-    })
-  }
-
   initBridge()
     .then(() => loadList())
     .then(() => {
-      pollTimer = setTimeout(doPoll, POLL_RUNNING_MS)
+      poll(loadList, {
+        intervalMs: () => (rows.some(r => r.status === "running") ? POLL_RUNNING_MS : POLL_IDLE_MS),
+      })
     })
     .catch((e: Error) => setStatus(`Bridge error: ${e.message}`))
 }

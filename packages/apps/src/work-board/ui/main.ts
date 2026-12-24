@@ -1,4 +1,5 @@
 import "./style.css"
+import { poll } from "@agentproto/app-client/poll"
 import { renderColumns, type CardAction } from "./render.js"
 import type { Task, TaskCreateResult, TaskWriteReply } from "./types.js"
 
@@ -31,7 +32,6 @@ function isCardAction(value: string): value is CardAction {
 
 let boardId: string | null = null
 let tasks: Task[] = []
-let pollActive = false
 
 /**
  * Everything below reads the `#app` markup, so it only runs once the
@@ -126,15 +126,6 @@ function boot(): void {
       })
   }
 
-  function doPoll(): void {
-    if (pollActive) return
-    pollActive = true
-    loadBoard().finally(() => {
-      pollActive = false
-      setTimeout(doPoll, 4000)
-    })
-  }
-
   columnsEl.addEventListener("click", evt => {
     if (!(evt.target instanceof Element)) return
     const btn = evt.target.closest("button[data-action]")
@@ -178,7 +169,7 @@ function boot(): void {
   initBridge()
     .then(() => loadBoard())
     .then(() => {
-      setTimeout(doPoll, 4000)
+      poll(loadBoard, { intervalMs: 4000 })
     })
     .catch((e: Error) => {
       setStatus(`Bridge error: ${e.message}`)
