@@ -28,11 +28,12 @@ export async function runBundledAppTool(
   callerSessionId?: string,
   approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
+  // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
+  // must not be handed a token afterwards.
+  const mark = revocationMark()
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
-  // A session that retires while the approval is awaited must not be handed a token afterwards.
-  const mark = revocationMark()
   let approvalId: string | undefined
   let gateCall: GateCall | undefined
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {

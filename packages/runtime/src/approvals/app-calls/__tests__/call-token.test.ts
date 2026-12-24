@@ -249,6 +249,24 @@ describe("nothing leaks", () => {
     expect(() => scrubCallTokenError(err)).not.toThrow()
   })
 
+  it("copies an array by descriptor: indices, extra keys, length, and never runs an accessor", () => {
+    const token = tok()
+    let ran = 0
+    const a: unknown[] = [`i ${token}`, 2]
+    ;(a as unknown as Record<string, unknown>).extra = `x ${token}`
+    Object.defineProperty(a, 2, { enumerable: true, configurable: true, get() { ran++; return token } })
+    a.length = 5
+    const clean = scrubCallTokens(a) as unknown[] & { extra?: string }
+    expect(ran).toBe(0)
+    expect(Array.isArray(clean)).toBe(true)
+    expect(clean.length).toBe(5)
+    expect(clean[0]).toBe("i [app-call-token]")
+    expect(clean[1]).toBe(2)
+    expect(clean.extra).toBe("x [app-call-token]")
+    expect(2 in clean).toBe(false)
+    expect(JSON.stringify(clean)).not.toContain(token)
+  })
+
   it("examines a non-enumerable property and a symbol-keyed one", () => {
     const token = tok()
     const sym = Symbol("s")

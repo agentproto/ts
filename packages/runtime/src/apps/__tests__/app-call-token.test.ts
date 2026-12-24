@@ -183,6 +183,15 @@ describe("a session that retires while the approval is awaited", () => {
     expect(await pending).toMatchObject({ found: true, output: { has: false } })
   })
 
+  it("retiring while the manifest loads, before the first await resolves, gets no token either", async () => {
+    await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
+    const pending = runWith(approvals(() => undefined))
+    revokeSessionTokens("sess_a")
+    expect(await seenToken()).toBe("none")
+    release()
+    expect(await pending).toMatchObject({ found: true, output: { has: false } })
+  })
+
   it("another session retiring changes nothing", async () => {
     await buildApp({ pass: [APP_CALL_TOKEN_ENV], approval: "always" })
     const pending = runWith(approvals(() => { revokeSessionTokens("sess_b") }))

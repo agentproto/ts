@@ -48,7 +48,8 @@ function copy(value: unknown, w: Walk): unknown {
   if (Array.isArray(value)) {
     const out: unknown[] = new Array(value.length)
     w.seen.set(value, out)
-    w.todo.push(() => { for (let i = 0; i < value.length; i++) out[i] = copy(value[i], w) })
+    // By descriptor like an object: indices and extra keys, an accessor never run, the length kept.
+    w.todo.push(() => copyProps(value, out, w, ["length"]))
     return out
   }
   if (value instanceof Map) {
