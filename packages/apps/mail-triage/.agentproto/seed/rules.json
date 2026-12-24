@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "order": ["promotions", "social", "updates"],
+  "guard": {
+    "terms": ["in:inbox", "-in:drafts", "-in:sent", "-is:starred"]
+  },
+  "never_file": ["is:important", "label:needs-reply"],
+  "families": [
+    {
+      "id": "promotions",
+      "name": "Promotions",
+      "query": "category:promotions",
+      "action": "label",
+      "enabled": true,
+      "label_name": "Triage/Promotions",
+      "added_senders": []
+    },
+    {
+      "id": "social",
+      "name": "Social",
+      "query": "category:social",
+      "action": "label",
+      "enabled": true,
+      "label_name": "Triage/Social",
+      "added_senders": []
+    },
+    {
+      "id": "updates",
+      "name": "Updates",
+      "query": "category:updates",
+      "action": "label",
+      "enabled": true,
+      "label_name": "Triage/Updates",
+      "added_senders": []
+    }
+  ]
+}
