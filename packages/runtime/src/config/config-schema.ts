@@ -2589,6 +2589,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     default: CHECKPOINT_BRANCH_PREFIX,
   },
   {
+    path: "defaults.sandbox.checkpoint.push",
+    schema: z.enum(["private-only", "always", "never"]),
+    apply: "hot",
+    writable: true,
+    section: "defaults",
+    label: "Sandbox checkpoint push policy",
+    help: 'Whether the checkpoint snapshot is pushed to the origin remote: "private-only" (default: only when the host API says the repository is not public; unknown visibility pushes nothing and keeps a bundle on the host), "always" (explicit opt-in, no check) or "never". Applies to the next sandbox spawn.',
+    default: "private-only",
+  },
+  {
     path: "defaults.sandbox.checkpoint.minIntervalMs",
     schema: z.number().int().min(0),
     apply: "hot",

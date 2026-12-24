@@ -15,6 +15,8 @@ import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 import { sessionIdsFromTrailers } from "../git/provenance.js"
 import {
   buildProvenanceStampCommand,
+  CHECKPOINT_PUSH_WITHHELD_MARKER,
+  PROVENANCE_STAMP_SKIPPED_MARKER,
   PROVENANCE_COMMIT_SUBJECT,
   DELIVERY_BUNDLE_FILE,
   DELIVERY_RECORD_FILE,
@@ -1241,5 +1243,141 @@ describe("checkpointRefPrefixForSession", () => {
     expect(checkpointRefPrefixForSession({ sandboxCheckpointOverride: false }, "global/")).toBe("global/")
     expect(checkpointRefPrefixForSession({})).toBe(CHECKPOINT_BRANCH_PREFIX)
     expect(checkpointRefPrefixForSession(undefined)).toBe(CHECKPOINT_BRANCH_PREFIX)
+  })
+})
+
+describe("checkpoint push visibility gate", () => {
+  let outDir: string
+  beforeEach(async () => {
+    outDir = await mkdtemp(join(tmpdir(), "agentproto-checkpoint-gate-"))
+  })
+  afterEach(async () => {
+    await rm(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  })
+
+  const HEAD = "a".repeat(40)
+  const SNAP = "c".repeat(40)
+  const TREE = "d".repeat(40)
+
+  function dirtyBox(checkpointStdout: string) {
+    const commands: SandboxExecOpts[] = []
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      commands.push(o)
+      if (o.command.includes("rev-list")) {
+        return result(0, `ahead=0\nuncommitted=2\nhead=${HEAD}\nsnapshot=${SNAP}\ntree=${TREE}\n`)
+      }
+      if (o.command.includes("refs/agentproto/checkpoint:")) return result(0, checkpointStdout)
+      if (o.command.includes("bundle create")) return result(0, "4\n")
+      return result(1, "", "unexpected command")
+    }
+    return { exec, commands }
+  }
+
+  it("defaults to private-only: the generated push asks the host API and withholds on anything but a 404", () => {
+    const gated = buildCheckpointPushCommand(target, undefined, "private-only")
+    expect(gated).toContain("api.github.com/repos/")
+    expect(gated).toContain(CHECKPOINT_PUSH_WITHHELD_MARKER)
+    expect(resolveSandboxCheckpointConfig(undefined, undefined).push).toBe("private-only")
+    expect(buildCheckpointPushCommand(target)).not.toContain("api.github.com")
+  })
+
+  it("keeps the snapshot as a host bundle, and records it skipped, when the push is withheld", async () => {
+    const box = dirtyBox(`${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is public\n`)
+    const record = await runSandboxDelivery({
+      exec: box.exec,
+      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      target,
+      outDir,
+      mode: "checkpoint",
+    })
+    expect(record.checkpoint).toMatchObject({ status: "skipped" })
+    expect(record.checkpoint?.detail).toContain("visibility is public")
+    expect(record.bundle.status).toBe("saved")
+    expect(isFullyDelivered(record)).toBe(true)
+  })
+
+  it("never pushes the snapshot when the policy is \"never\"", async () => {
+    const box = dirtyBox("")
+    const record = await runSandboxDelivery({
+      exec: box.exec,
+      readFile: async () => new Uint8Array([1, 2, 3, 4]),
+      target,
+      outDir,
+      mode: "checkpoint",
+      checkpointPush: "never",
+    })
+    expect(record.checkpoint?.status).toBe("skipped")
+    expect(box.commands.some(c => c.command.includes("refs/agentproto/checkpoint:"))).toBe(false)
+    expect(record.bundle.status).toBe("saved")
+  })
+
+  it("withholds when the origin is not a recognised host (real shell: unknown visibility)", () => {
+    const repo = join(outDir, "repo")
+    const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" })
+    spawnSync("mkdir", ["-p", repo])
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", join(outDir, "elsewhere.git"))
+    const tgt = { checkoutDir: repo, branch: "wt/x", baseSha: HEAD }
+    const run = spawnSync("sh", ["-c", buildCheckpointPushCommand(tgt, undefined, "private-only")], { encoding: "utf8" })
+    expect(run.status).toBe(0)
+    expect(run.stdout).toContain(CHECKPOINT_PUSH_WITHHELD_MARKER)
+    expect(run.stdout).toContain("visibility is unknown")
+  })
+})
+
+describe("provenance stamp adds no commit to a published branch", () => {
+  let dir: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "agentproto-stamp-published-"))
+  })
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  })
+
+  function git(cwd: string, ...args: string[]): string {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8" })
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+
+  it("leaves a branch the remote already has untouched, and stamps one it does not have", () => {
+    const origin = join(dir, "origin.git")
+    spawnSync("git", ["init", "-q", "--bare", "-b", "main", origin])
+    const repo = join(dir, "repo")
+    spawnSync("git", ["init", "-q", "-b", "main", repo])
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "remote", "add", "origin", origin)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    const baseSha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "wt/pr")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "work")
+    const tgt: SandboxDeliveryTarget = { checkoutDir: repo, branch: "wt/pr", baseSha }
+    const sh = (command: string) => spawnSync("sh", ["-c", command], { encoding: "utf8" })
+
+    // Not yet on the remote: stamped.
+    const first = sh(buildProvenanceStampCommand(tgt, "sess_a"))
+    expect(first.stdout).not.toContain(PROVENANCE_STAMP_SKIPPED_MARKER)
+    expect(git(repo, "rev-list", "--count", `${baseSha}..wt/pr`)).toBe("2")
+
+    // Published (a PR branch): nothing is added, whatever the session.
+    git(repo, "push", "-q", "origin", "wt/pr")
+    const second = sh(buildProvenanceStampCommand(tgt, "sess_b"))
+    expect(second.status).toBe(0)
+    expect(second.stdout).toContain(PROVENANCE_STAMP_SKIPPED_MARKER)
+    expect(git(repo, "rev-list", "--count", `${baseSha}..wt/pr`)).toBe("2")
+  })
+
+  it("records the stamp as skipped when the command reports it added nothing", async () => {
+    const exec = async (o: SandboxExecOpts): Promise<SandboxExecResult> => {
+      if (o.command.includes("rev-list")) return result(0, `ahead=1\nuncommitted=0\nhead=${"a".repeat(40)}\n`)
+      if (o.command.includes(PROVENANCE_COMMIT_SUBJECT)) return result(0, `${PROVENANCE_STAMP_SKIPPED_MARKER}\n`)
+      if (o.command.includes(" push ")) return result(0)
+      return result(1, "", "unexpected command")
+    }
+    const record = await runSandboxDelivery({ exec, target, outDir: dir, sessionId: "sess_a" })
+    expect(record.provenanceStamp?.status).toBe("skipped")
+    expect(record.push.status).toBe("pushed")
   })
 })
