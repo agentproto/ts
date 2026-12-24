@@ -4,7 +4,8 @@ id: mailtriage.rules.get
 name: Get triage rules
 description: >-
   Returns the triage rules as the exact queries to run, in order. Each query
-  is the family query plus the guard; each family carries its cap and
+  is the family query plus the guard (unless the family opts out, which
+  `guard_applied` says); each family carries its cap and
   whether it is switched off.
 version: 0.3.0
 approval: auto
@@ -25,7 +26,7 @@ outputs:
       type: array
       items:
         type: object
-        required: [id, name, enabled, rank, action, query, cap]
+        required: [id, name, enabled, rank, action, query, cap, guard_applied]
         properties:
           id: { type: string }
           name: { type: string }
@@ -33,6 +34,8 @@ outputs:
           rank: { type: integer }
           action: { type: string }
           label_name: { type: [string, "null"] }
+          label_id: { type: [string, "null"] }
+          guard_applied: { type: boolean }
           query: { type: [string, "null"] }
           cap: { type: integer }
 ---

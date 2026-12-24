@@ -40,7 +40,7 @@ function capFor(settings, id) {
  * @param {object} [settings] contents of settings.json
  * @returns {{ guard: string, never_file: string[], families: Array<{
  *   id: string, name: string, enabled: boolean, rank: number, action: string,
- *   label_name: string | null, query: string | null, cap: number }> }}
+ *   label_name: string | null, label_id: string | null, guard_applied: boolean, query: string | null, cap: number }> }}
  */
 export function composeRules(rules, settings = {}) {
   if (!isRecord(rules)) fail("rules must be an object")
@@ -70,12 +70,15 @@ export function composeRules(rules, settings = {}) {
     families: ranked.map((id, rank) => {
       const f = byId.get(id)
       const enabled = f.enabled !== false
+      if (f.guard !== undefined && typeof f.guard !== "boolean") fail(`guard of '${id}' must be true or false`)
+      if (f.label_id !== undefined && !isText(f.label_id)) fail(`label_id of '${id}' must be a non-empty string`)
+      const guarded = f.guard !== false
       let query = null
       if (enabled) {
         if (!isText(f.query)) fail(`family '${id}' has no query`)
         const senders = textList(f.added_senders, `added_senders of '${id}'`)
         const base = senders.length > 0 ? `(${f.query.trim()}) OR from:(${senders.join(" OR ")})` : f.query.trim()
-        query = `(${base}) ${guard}`
+        query = guarded ? `(${base}) ${guard}` : base
       }
       return {
         id,
@@ -84,6 +87,8 @@ export function composeRules(rules, settings = {}) {
         rank,
         action: isText(f.action) ? f.action : "label",
         label_name: isText(f.label_name) ? f.label_name : null,
+        label_id: isText(f.label_id) ? f.label_id.trim() : null,
+        guard_applied: guarded,
         query,
         cap: capFor(settings, id),
       }

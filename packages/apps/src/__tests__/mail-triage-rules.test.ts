@@ -14,7 +14,7 @@ import { composeRules } from "../../mail-triage/lib/rules.mjs"
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "mail-triage")
 const seed = (name: string) => readFileSync(join(APP_DIR, ".agentproto", "seed", name), "utf8")
 
-type Family = { id: string; enabled: boolean; rank: number; query: string | null; cap: number; action: string }
+type Family = { id: string; enabled: boolean; rank: number; query: string | null; cap: number; action: string; guard_applied: boolean; label_id: string | null }
 const compose = (rules: unknown, settings?: unknown) =>
   composeRules(rules, settings) as { guard: string; never_file: string[]; families: Family[] }
 
@@ -64,6 +64,37 @@ describe("composeRules", () => {
     )
   })
 
+  it("composes the base query alone for a family with guard:false", () => {
+    const r = rules()
+    ;(r.families[0] as Record<string, unknown>).guard = false
+    ;(r.families[0] as Record<string, unknown>).added_senders = ["bot@example.com"]
+    const out = compose(r)
+    const a = out.families.find(f => f.id === "a")!
+    expect(a.query).toBe("(category:promotions) OR from:(bot@example.com)")
+    expect(a.query).not.toContain("in:inbox")
+    expect(a.query).not.toContain("is:important")
+    expect(a.guard_applied).toBe(false)
+  })
+
+  it("applies the guard by default and says so", () => {
+    const out = compose(rules())
+    expect(out.families.every(f => f.guard_applied)).toBe(true)
+    expect(out.families.find(f => f.id === "b")!.query).toContain("in:inbox")
+  })
+
+  it("keeps label_id as given and refuses a bad guard or label_id", () => {
+    const r = rules()
+    ;(r.families[0] as Record<string, unknown>).label_id = "Label_123"
+    const out = compose(r)
+    expect(out.families.find(f => f.id === "a")!.label_id).toBe("Label_123")
+    expect(out.families.find(f => f.id === "b")!.label_id).toBeNull()
+    ;(r.families[0] as Record<string, unknown>).guard = "no"
+    expect(() => composeRules(r, {})).toThrow(/guard/)
+    ;(r.families[0] as Record<string, unknown>).guard = true
+    ;(r.families[0] as Record<string, unknown>).label_id = ""
+    expect(() => composeRules(r, {})).toThrow(/label_id/)
+  })
+
   it("refuses to compose without a guard", () => {
     const r = rules()
     r.guard.terms = []
@@ -94,6 +125,8 @@ describe("starting rules", () => {
     expect(out.families.map(f => f.id)).toEqual(["promotions", "social", "updates"])
     expect(out.families.every(f => f.enabled && f.query!.endsWith(out.guard) && f.cap === 100)).toBe(true)
     expect(out.families.every(f => f.action === "label")).toBe(true)
+    expect(out.families.every(f => f.guard_applied)).toBe(true)
+    expect(JSON.parse(seed("rules.json")).families.some((f: { guard?: boolean }) => f.guard === false)).toBe(false)
   })
 
   it("contain no address, no sender and no connection name", () => {

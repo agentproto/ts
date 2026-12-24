@@ -7,6 +7,8 @@ entries:
   - { path: settings.json, durability: durable }
   - { path: runs, durability: durable }
   - { path: waiting.json, durability: durable }
+  - { path: rules-log.json, durability: durable }
+  - { path: rules-pending.json, durability: durable }
 ---
 
 # Mail Triage data plane
@@ -17,13 +19,21 @@ entries:
 | `settings.json` | `{ caps{default,overrides{}}, stale_after_min, connection, mailbox, connections_url }` | the operator |
 | `runs/<id>.json` | one pass: `{ id, started_at, finished_at, status, source, reached_mailbox, run_ref, families[], waiting[], errors[], drafts_created, replies_sent }` | `mailtriage.run.open`, `mailtriage.run.record` |
 | `runs/index.json` | `{ version, runs[] }`, one summary line per pass, newest first | the same tools |
+| `rules-log.json` | `{ version, entries[{ date, kind, note }] }`, the log of changes to the rules | the operator's screen and agents |
+| `rules-pending.json` | `{ version, items[{ id, text, created_at, source }] }`, proposed changes waiting for an answer | agents (add), the operator (resolve) |
 | `waiting.json` | `{ updated_at, run_id, items[] }`, the waiting list of the latest recorded pass | `mailtriage.run.record` |
 
 ## `rules.json`
 
-- `families[]`: `{ id, name, query, action, enabled, label_name?, added_senders[] }`.
+- `families[]`: `{ id, name, query, action, enabled, label_name?, label_id?, guard?, added_senders[] }`.
   `query` is kept exactly as written; nothing reinterprets it.
   `added_senders` are addresses appended to the family query as extra matches.
+- `guard` (optional, default `true`): when `false`, the family query runs as
+  written, without the guard terms and the never-file exclusions (the cap
+  still applies). Meant for automatic senders only. `mailtriage.rules.get`
+  reports it per family as `guard_applied`.
+- `label_id` (optional): the id of an existing label in the mailbox, kept as
+  written and returned as is by `mailtriage.rules.get`.
 - `order`: family ids, first to last. A family missing from `order` runs after
   the listed ones, in file order.
 - `guard.terms`: query terms added to every family query.
@@ -63,3 +73,20 @@ entries:
 
 Replaced by each recorded pass that reached the mailbox and carried a
 waiting list; left alone otherwise.
+
+## `rules-log.json`
+
+`{ version, entries[] }`, where each entry is `{ date, kind, note }`: `date`
+is an ISO 8601 timestamp, `kind` a short word for the type of change (for
+example `edit`, `accepted`, `declined`), `note` one sentence saying what
+changed. The log only grows: entries are appended and never edited or
+removed.
+
+## `rules-pending.json`
+
+`{ version, items[] }`, where each item is `{ id, text, created_at, source }`:
+a proposed change to the rules, written in plain words, that nothing applies
+until the user answers. `id` is unique in the file, `created_at` an ISO 8601
+timestamp, `source` who proposed it (an agent or a screen). Accepting or
+declining an item removes it from this file; the outcome is recorded in
+`rules-log.json`.
