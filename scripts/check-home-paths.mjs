@@ -7,6 +7,9 @@
  * `$AGENTPROTO_HOME` when set, else `~/.agentproto`. A line that writes `homedir()` and `".agentproto"` side by side, without
  * `AGENTPROTO_HOME`, rebuilds that rule by hand and reads the default home from a daemon that was given its own.
  *
+ * Limit: it only sees `homedir()` and `".agentproto"` written on the same line. A path built across several lines, or from a
+ * home kept in a variable, is not seen.
+ *
  * Reads production sources of the packages below. Node built-ins only, so it runs on every PR with the other repo gates
  * (`scripts/checks.registry.mjs`), whichever packages the PR touched.
  *
@@ -49,29 +52,42 @@ function walk(dir, acc = []) {
   return acc
 }
 
-/** Every offending line under `<root>/packages/<pkg>/src`, as `packages-relative-path:line: text`. */
-export function offendersOf(root) {
+/**
+ * What the check read: every offending line under `<root>/packages/<pkg>/src` (as `packages-relative-path:line: text`), and the listed
+ * packages it read no source file of (absent, or without a `.ts` file): a check that reads nothing is not green.
+ */
+export function scan(root) {
   const packagesDir = join(root, 'packages')
-  const out = []
+  const offenders = []
+  const unread = []
   for (const pkg of PACKAGES) {
+    let read = 0
     for (const file of walk(join(packagesDir, pkg, 'src'))) {
       if (!file.endsWith('.ts') || SKIPPED_FILES.test(file)) continue
       const rel = relative(packagesDir, file)
       if (ON_PURPOSE.some((re) => re.test(rel))) continue
+      read++
       readFileSync(file, 'utf8')
         .split('\n')
         .forEach((line, i) => {
-          if (isOffending(line)) out.push(`packages/${rel}:${i + 1}: ${line.trim()}`)
+          if (isOffending(line)) offenders.push(`packages/${rel}:${i + 1}: ${line.trim()}`)
         })
     }
+    if (read === 0) unread.push(pkg)
   }
-  return out
+  return { offenders, unread }
 }
+
+export const offendersOf = (root) => scan(root).offenders
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const at = process.argv.indexOf('--root')
   const root = at > -1 ? process.argv[at + 1] : join(fileURLToPath(new URL('.', import.meta.url)), '..')
-  const offenders = offendersOf(root)
+  const { offenders, unread } = scan(root)
+  if (unread.length > 0) {
+    console.error(`check-home-paths failed: no source file was read for ${unread.join(', ')}. A listed package that is absent or empty makes this check read nothing: fix PACKAGES in scripts/check-home-paths.mjs.`)
+    process.exit(1)
+  }
   if (offenders.length > 0) {
     console.error('check-home-paths failed: a state path is derived from homedir() without AGENTPROTO_HOME.')
     console.error('Write agentprotoHome() (or agentprotoPath(...), from @agentproto/runtime/agentproto-home) instead of building the default home by hand:')

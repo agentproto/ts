@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isOffending, offendersOf } from './check-home-paths.mjs'
+import { PACKAGES, isOffending, offendersOf, scan } from './check-home-paths.mjs'
 
 function tree(files) {
   const root = mkdtempSync(join(tmpdir(), 'home-paths-'))
@@ -57,6 +57,22 @@ test('the same line in a test, a declaration, an exempt file or another package 
   }
 })
 
-test('the repository itself is clean', () => {
-  assert.deepEqual(offendersOf(join(dirname(fileURLToPath(import.meta.url)), '..')), [])
+test('the repository itself is clean, and every listed package was read', () => {
+  assert.deepEqual(scan(join(dirname(fileURLToPath(import.meta.url)), '..')), { offenders: [], unread: [] })
+})
+
+test('a listed package that is absent, or has no source file, is reported as unread, so the check is not green on nothing', () => {
+  const files = Object.fromEntries(PACKAGES.map((pkg) => [`packages/${pkg}/src/a.ts`, 'export const a = 1\n']))
+  const whole = tree(files)
+  const missing = tree(Object.fromEntries(Object.entries(files).filter(([path]) => !path.includes('/sentinel/'))))
+  const commentOnly = tree({ ...files, 'packages/sentinel/src/a.ts': '// only a comment\n', 'packages/sentinel/src/notes.md': 'x' })
+  const noTs = tree({ ...Object.fromEntries(Object.entries(files).filter(([path]) => !path.includes('/auth/'))), 'packages/auth/src/readme.md': 'x' })
+  try {
+    assert.deepEqual(scan(whole), { offenders: [], unread: [] })
+    assert.deepEqual(scan(missing).unread, ['sentinel'])
+    assert.deepEqual(scan(commentOnly).unread, [])
+    assert.deepEqual(scan(noTs).unread, ['auth'])
+  } finally {
+    for (const root of [whole, missing, commentOnly, noTs]) rmSync(root, { recursive: true, force: true })
+  }
 })
