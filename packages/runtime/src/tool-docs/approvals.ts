@@ -134,7 +134,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_not_approved` or `payload_mismatch`.",
+        "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_not_approved`, `approval_reserved` (the approval is held for one call of an app) or `payload_mismatch`.",
       pitfalls: [
         "It succeeds once per approval: a second call returns `approval_already_consumed`, so a retry of the action needs a new request.",
         "Only the requester may consume: the session that raised it, or the operator for an operator-raised request. Any session carrying the same attested operator as the requester may consume an approval the daemon wrote with an `operationId` (every `approval_request` and `POST /approvals` request now has one). `consumableByAgent: true` now only serves a session with no attested operator, by its operator-assigned label, for compatibility; the record then carries `consumedBy: { sessionId, viaAgent }`.",
