@@ -39,6 +39,26 @@ exposes:
       description: >-
         Lists passes with filters, plus the totals for the day, the week and
         the month and the health of the triage.
+ui:
+  path: .agentproto/ui/index.html
+  title: Mail Triage
+  tools:
+    - mailtriage.rules.get
+    - mailtriage.run.list
+    - mailtriage.run.undo.record
+    - mailtriage.settings.set
+    - mcp_imported_call
+    - mcp_imported_list
+    - app_data_read
+    - tool_modes_get
+    - permissions_explain
+    - routine_list
+    - routine_set_enabled
+    - routine_trigger
+    - workflow_list
+    - workflow_status
+    - app_run
+    - app_status
 data:
   dictionary: .agentproto/DATA.md
   seed: .agentproto/seed

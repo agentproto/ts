@@ -3,24 +3,27 @@
   "extends": ["//"],
   "tasks": {
     "generate:ui": {
-      "description": "Bundle the work-board / review-panel / store / approvals Vite apps into the gitignored src/**/panel.generated.ts modules",
+      "description": "Bundle the work-board / review-panel / store / approvals Vite apps into the gitignored src/**/panel.generated.ts modules, and the Mail Triage screen into its gitignored .agentproto/ui/index.html",
       "dependsOn": ["^build"],
       "inputs": [
         "scripts/build-work-board-ui.mjs",
         "scripts/build-review-panel-ui.mjs",
         "scripts/build-store-ui.mjs",
         "scripts/build-approvals-ui.mjs",
+        "scripts/build-mail-triage-ui.mjs",
         "src/panel-bridge.ts",
         "src/work-board/ui/**",
         "src/review-panel/ui/**",
         "src/store/ui/**",
-        "src/approvals/ui/**"
+        "src/approvals/ui/**",
+        "mail-triage/ui/**"
       ],
       "outputs": [
         "src/work-board/panel.generated.ts",
         "src/review-panel/panel.generated.ts",
         "src/store/panel.generated.ts",
-        "src/approvals/panel.generated.ts"
+        "src/approvals/panel.generated.ts",
+        "mail-triage/.agentproto/ui/index.html"
       ]
     },
     "build": {

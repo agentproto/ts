@@ -167,12 +167,12 @@
     "access": "public"
   },
   "scripts": {
-    "generate:ui": "pnpm run build:ui && pnpm run build:ui:reviews && pnpm run build:ui:store && pnpm run build:ui:approvals",
+    "generate:ui": "pnpm run build:ui && pnpm run build:ui:reviews && pnpm run build:ui:store && pnpm run build:ui:approvals && pnpm run build:ui:mail-triage",
     "predev": "pnpm run generate:ui",
     "dev": "tsup --watch",
     "prebuild": "node scripts/ensure-ui-generated.mjs",
     "build": "tsup && tsc -p tsconfig.build.json",
-    "clean": "rm -rf dist src/work-board/panel.generated.ts src/review-panel/panel.generated.ts src/store/panel.generated.ts src/approvals/panel.generated.ts",
+    "clean": "rm -rf dist src/work-board/panel.generated.ts src/review-panel/panel.generated.ts src/store/panel.generated.ts src/approvals/panel.generated.ts mail-triage/.agentproto/ui",
     "precheck-types": "node scripts/ensure-ui-generated.mjs",
     "check-types": "tsc --noEmit",
     "pretest": "node scripts/ensure-ui-generated.mjs",
@@ -183,6 +183,8 @@
     "build:ui:check": "tsc --noEmit -p src/work-board/ui/tsconfig.json && node scripts/build-work-board-ui.mjs --check",
     "build:ui:store": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs",
     "build:ui:store:check": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs --check",
+    "build:ui:mail-triage": "tsc --noEmit -p mail-triage/ui/tsconfig.json && node scripts/build-mail-triage-ui.mjs",
+    "build:ui:mail-triage:check": "tsc --noEmit -p mail-triage/ui/tsconfig.json && node scripts/build-mail-triage-ui.mjs --check",
     "build:ui:reviews": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs",
     "build:ui:reviews:check": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs --check",
     "build:ui:approvals": "tsc --noEmit -p src/approvals/ui/tsconfig.json && node scripts/build-approvals-ui.mjs",
@@ -199,6 +201,7 @@
     "@mastra/core": ">=1.0.0"
   },
   "devDependencies": {
+    "@agentproto/app-shell": "workspace:*",
     "@agentproto/approval-ui": "workspace:*",
     "@agentproto/bridge": "workspace:*",
     "@agentproto/tooling": "workspace:*",
