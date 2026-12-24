@@ -364,8 +364,8 @@ describe("tab-tools profile", () => {
     const c = { t: 0, now: () => c.t, sleep: async (ms: number) => void (c.t += ms) }
     const { transport, server } = await setup({}, { pace: { minMs: 0, maxMs: 0, clock: c } })
     const page = await transport.open("https://a.test/")
-    // The deadline runs on the fake clock, but each poll is bounded by what is left of it in REAL time: a deadline of one second makes a slow poll end as a
-    // timeout of the poll, not as `empty`. A deadline far beyond any poll leaves only the fake clock to end the wait.
+    // The deadline runs on the fake clock, and each poll is bounded by what is left of it in REAL time. A deadline far beyond any poll is never the bound of a poll,
+    // so only the fake clock ends the wait; a poll that is bounded by the deadline is covered by the tests of the poll's bound below.
     const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 20_000 }))
     expect(e.cause).toBe("empty")
     await transport.close(page)
@@ -874,6 +874,21 @@ describe("page actions", () => {
     server.inject.hang!.add("browser_evaluate")
     const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 60_000 }))
     expect(e.cause).toBe("network")
+    server.inject.hang!.clear()
+    await transport.closeAll()
+    expectClean(server, transport)
+  })
+
+  it("a timeout of the ownership check inside a poll stays `network`, whatever deadline is left", async () => {
+    // The page is not the selected one, so the poll first selects it; that call hangs and ends on the navigation timeout (80 ms), far inside the
+    // deadline (10 s). The evaluate bound (30 s) is longer than what is left, which is where a deadline would otherwise be assumed.
+    const { server, transport } = await setup({ profile: "chrome-devtools-index" }, { navigationTimeoutMs: 80, evaluateTimeoutMs: 30_000 })
+    const page = await transport.open("https://a.test/page")
+    server.select(0)
+    server.inject.hang!.add("select_page")
+    const e = await fail(transport.waitFor(page, { selector: "#never", timeoutMs: 10_000 }))
+    expect(e.cause).toBe("network")
+    expect(e.message).not.toContain("waiting for")
     server.inject.hang!.clear()
     await transport.closeAll()
     expectClean(server, transport)

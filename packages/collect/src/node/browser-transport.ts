@@ -867,14 +867,15 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
    * the page has moved since we last looked, it is checked for a verification
    * page first, before anything else is asked of it.
    */
-  async function run<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; check?: boolean; ownKeys?: boolean } = {}): Promise<T> {
+  async function run<T>(entry: Tab, script: string, o: { signal?: AbortSignal; timeoutMs?: number; check?: boolean; ownKeys?: boolean; scriptError?: (e: unknown) => unknown } = {}): Promise<T> {
     const moved = await ensureOurs(entry, o.signal)
     if (moved && !o.check) {
       used++
       const r = await evalRaw<Checked | null>(entry, CHALLENGE_SCRIPT, o)
       if (r?.challenge) throw challengeError(entry, r)
     }
-    return evalRaw<T>(entry, script, o)
+    // `scriptError` sees only what the script itself raised: an error of the steps before it (the ownership check) never reaches it.
+    return o.scriptError ? evalRaw<T>(entry, script, o).catch((e: unknown) => { throw o.scriptError!(e) }) : evalRaw<T>(entry, script, o)
   }
 
   /** A navigation is the unit of the page budget: the one that would exceed it is refused. */
@@ -1194,17 +1195,20 @@ export function createBrowserTransport(options: BrowserTransportOptions): Browse
         const found = await locked(async () => {
           const before = entry.url
           let hit = false
-          // What is left of the deadline bounds this poll.
-          const bound = Math.max(1, Math.min(evalTimeout, left()))
-          const byDeadline = left() <= evalTimeout
-          try {
-            hit = await run<boolean>(entry, check, { timeoutMs: bound })
-          } catch (e) {
-            // The deadline is reached when the clock says so, or when the poll bounded by it ran out: its timer may fire just before `left()` drops to 0.
-            const ranOut = e instanceof TransportError && e.origin instanceof McpError && e.origin.kind === "timeout"
-            if (left() <= 0 || (byDeadline && ranOut)) throw new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`)
-            throw e
-          }
+          // What is left of the deadline, read once: it bounds this poll and says whether the bound is the deadline.
+          const remaining = left()
+          const bound = Math.max(1, Math.min(evalTimeout, remaining))
+          const byDeadline = remaining <= evalTimeout
+          // The deadline ends the wait as `empty` only for the poll's script, recognised where the script is run: a timeout of the
+          // steps before it (the ownership check, with the navigation timeout) stays what it was, `network`.
+          hit = await run<boolean>(entry, check, {
+            timeoutMs: bound,
+            scriptError: e => {
+              // The deadline is reached when the clock says so, or when the poll bounded by it ran out: its timer may fire just before `left()` drops to 0.
+              const ranOut = e instanceof TransportError && e.origin instanceof McpError && e.origin.kind === "timeout"
+              return left() <= 0 || (byDeadline && ranOut) ? new TransportError("empty", `timed out after ${timeoutMs} ms waiting for ${what}`) : e
+            },
+          })
           // After every poll: the page may have moved to a verification page, which also explains a timeout.
           await inspect(entry, before)
           return hit
