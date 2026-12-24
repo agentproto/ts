@@ -168,6 +168,7 @@ function boot(md: string, opts: BootOptions = {}) {
   return { runner, path, engine, ledger, requestOf, parkedId, events, warns }
 }
 
+const OWNER = { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" }
 const INPUT = { build: "build-4.2", note: "Approved by: the owner", key: SECRET }
 const sections = (r: unknown): Array<{ title: string; text: string }> => ((r as { preview?: { sections?: Array<{ title: string; text: string }> } }).preview?.sections ?? [])
 const textOf = (r: unknown): string => JSON.stringify(r)
@@ -470,5 +471,49 @@ describe("a workflow with no declaration", () => {
     const started = await atSignoff(b)
     const r = b.requestOf("signoff")!
     expect(b.engine.getPayload(r.id)).toEqual({ runId: started.runId, workflowId: "card-wf", stepId: "signoff", approvalId: b.parkedId(started.runId) })
+  })
+})
+
+describe("the answer of a declared card is consumed against the payload it was opened with", () => {
+  it.each([["with a declared card", FULL], ["without one", ""]])("answered through an engine channel, %s: the record ends consumed and nothing says it could not be marked used", async (_label, cards) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const b = boot(wf("card-wf", cards, `${STEP("review")}${STEP("signoff")}`))
+      const started = await atSignoff(b)
+      const r = b.requestOf("signoff")!
+      await b.engine.decideByChannel(r.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+      await until(() => b.runner.status(started.runId)?.status === "done", "the run done")
+      await until(() => b.engine.get(r.id)?.status === "consumed", "the approval used")
+      expect(warn.mock.calls.map(c => String(c[0])).filter(l => l.includes("could not be marked used"))).toEqual([])
+    } finally { warn.mockRestore() }
+  })
+})
+
+describe("what the author names cannot reach the daemon-written lines", () => {
+  const cards = (extra: string) => `      signoff:\n        title: "Release"\n        effect: "Ships it."\n        args:\n          title: "$input.build"\n          effect: "$input.build"\n          omitted: "$input.build"\n${extra}`
+  it("values named title, effect and omitted next to a title, an effect and more than twenty values: every line is its own", async () => {
+    const many = Array.from({ length: 22 }, (_, i) => `          v${i}: "$input.build"`).join("\n") + "\n"
+    const b = boot(wf("card-wf", cards(many), `${STEP("review")}${STEP("signoff")}`))
+    await atSignoff(b)
+    const secs = sections(b.requestOf("signoff")!)
+    expect(secs.find(s => s.title === "From the workflow: title")?.text).toBe("Release")
+    expect(secs.find(s => s.title === "From the workflow: effect")?.text).toBe("Ships it.")
+    expect(secs.find(s => s.title === "Values not shown")?.text).toMatch(/^\d+ more values? named by the workflow, not shown$/)
+    expect(secs.filter(s => s.title === "From the workflow: Title").length + secs.filter(s => s.title === "From the workflow: Effect").length).toBeGreaterThan(0)
+  })
+  it("a hidden field says so under the author's name and the mark, with no internal prefix", async () => {
+    const b = boot(wf("card-wf", `      signoff:\n        args:\n          build: "$input.build"\n        fields:\n          build: { label: "Build id", hidden: true }\n`, `${STEP("review")}${STEP("signoff")}`))
+    await atSignoff(b)
+    const r = b.requestOf("signoff")!
+    expect(textOf(r)).not.toContain("declared:")
+    expect(textOf(r)).not.toContain("build-4.2")
+    expect(sections(r).find(s => s.title === "From the workflow: Build id")?.text).toMatch(/hidden by the workflow/)
+  })
+  it("a token shape split between the template and the value is hidden in the final text", async () => {
+    const b = boot(wf("card-wf", `      signoff:\n        args:\n          note: "{{input.note}}"\n        fields:\n          note: { label: "Note", template: "Bearer {value}" }\n`, `${STEP("review")}${STEP("signoff")}`))
+    await atSignoff(b, { ...INPUT, note: "abcdef0123456789abcdef" })
+    const r = b.requestOf("signoff")!
+    expect(textOf(r)).not.toContain("abcdef0123456789abcdef")
+    expect(sections(r).find(s => s.title === "From the workflow: Note")?.text).toContain("[redacted]")
   })
 })

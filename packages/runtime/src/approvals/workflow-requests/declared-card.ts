@@ -9,6 +9,10 @@
  * - interpret a value (a value is printed as text, in the card builder's own quoting);
  * - cut or leave out anything in silence (what is cut says so, and says how much);
  * - keep a raw value (only one keyed fingerprint of the whole card leaves this file).
+ *
+ * The fingerprint (`cardDigest`) is an opaque, process-local value: it ties the request to the card it was opened with and is never
+ * checked again by anything (there is no verification path), and it cannot be checked after a daemon restart, which closes the
+ * request anyway.
  */
 
 import { createHmac, randomBytes } from "node:crypto"
@@ -82,7 +86,8 @@ export function declaredCard(card: ApprovalCardInput | undefined): DeclaredCard 
   const names = Object.keys(card.args).filter(n => !FORBIDDEN.has(n))
   const fields: Record<string, ToolCardField> = Object.create(null)
   const args: Record<string, string> = Object.create(null)
-  const key = (n: string): string => `declared:${n}`
+  // The author's values live in their own namespace: no name an author picks can reach the daemon-written lines (title, effect, omitted).
+  const key = (n: string): string => `declared:arg:${n}`
   const label = (text: string): string => `${FROM_WORKFLOW}${maskSecrets(text)}`
   // What the runtime did not hand over is counted first, so no pressure on the card's room drops it. It is the daemon's own sentence
   // (no author text in it), and the author's labels all carry the mark, so none can imitate this one.
@@ -106,12 +111,18 @@ export function declaredCard(card: ApprovalCardInput | undefined): DeclaredCard 
   for (const n of ordered) {
     const written = decl?.fields !== undefined && Object.hasOwn(decl.fields, n) ? decl.fields[n]! : {}
     const a = card.args[n]!
-    const field: ToolCardField = { ...written, label: label(written.label ?? humanizeKey(n)) }
-    if (written.template !== undefined) field.template = maskSecrets(written.template)
-    if (written.one !== undefined) field.one = maskSecrets(written.one)
+    const field: ToolCardField = { label: label(written.label ?? humanizeKey(n)) }
     if (written.absent !== undefined) field.absent = maskSecrets(written.absent)
-    if (a.available) args[key(n)] = shown(a.value)
-    else field.absent = VALUE_NOT_AVAILABLE // never omitted in silence: the field is there and says it has no value
+    if (written.hidden === true) {
+      // Said under the author's own name and the mark; the value itself never reaches the card.
+      args[key(n)] = "hidden by the workflow's declaration"
+    } else if (!a.available) {
+      field.absent = VALUE_NOT_AVAILABLE // never omitted in silence: the field is there and says it has no value
+    } else {
+      // The template is filled here, and the final text is what gets masked: a token shape split between the template and the value is caught too.
+      const text = shown(a.value)
+      args[key(n)] = written.template !== undefined && text !== "" ? maskSecrets(written.template.replace(/\{(count|items|value)\}/g, (_m, k: string) => (k === "count" ? "1" : text))) : text
+    }
     fields[key(n)] = field
   }
   const omitted = omittedCount

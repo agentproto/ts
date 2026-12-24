@@ -472,7 +472,7 @@ metadata:
   `sk-...`, a JWT, `token=...`, a private key block) is hidden wherever it sits in a value, a label, the title or the
   effect, in the card and in the preview. (The step's own `prompt` is shown as written: this is stricter than it.)
 - Nothing is cut or left out in silence. A value longer than the card holds is cut and says its true length
-  (`... (250001 chars)`); a title or effect that is cut says `(cut, N characters)`; a reference that does not resolve is
+  (`... (250001 chars)`); a title or effect that is cut says `(cut, N characters)`; a reference that does not resolve (in a `$` reference, a `{{x}}` tag or a `{{#x}}` section; an inverted `{{^x}}` section is how an author handles an absent value on purpose) is
   shown as "value not available"; values the runtime does not hand over (it keeps the first twenty) are counted on a
   "Values not shown" line, and the card's own "Cut" line counts the lines it has no room for.
 - Only the workflow's own declaration counts, by own key: a sub-workflow's steps use the child's declaration, and
@@ -481,7 +481,8 @@ metadata:
   ignored (one line in the daemon log for an unknown step) and the request opens as it would without it.
 - The request pins one fingerprint of the whole card (`cardDigest` in its payload): the declaration and every value as
   resolved, whole, before masking and cutting. It is a keyed hash with a secret that lives only in the daemon process, so
-  a guessed secret cannot be tested against it, and it holds no per-value part. Raw values are kept nowhere. A workflow
+  a guessed secret cannot be tested against it, and it holds no per-value part. It is an opaque value that ties the request to its card: nothing verifies it, and it cannot be checked
+  again after a daemon restart. Raw values are kept nowhere. A workflow
   with no declaration opens the same request, payload and payload hash as before.
 
 

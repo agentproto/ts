@@ -67,6 +67,8 @@ export const WORKFLOW_REQUEST_KIND = "workflow-step"
 
 interface Link {
   requestId: string
+  /** The request as it was opened, payload included: the answer is consumed against exactly this, never against a recomputed one. */
+  request: HumanApprovalRequest
   input: WorkflowRequestInput
   state: "open" | "deciding" | "done"
 }
@@ -126,7 +128,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     const i = link.input
     // The request lasts as long as the engine lets any request last; the step has its own clock (`timeoutMs`).
     const tap: HumanApprovalEngine = { request: () => record, wait: (id, ms) => engine.wait(id, ms), consume: (id, who, payload) => engine.consume(id, who, payload), get: id => engine.get(id) }
-    const outcome = await requestHumanApproval(tap, inputOf(i), i.requester, { deadline: Number.POSITIVE_INFINITY })
+    const outcome = await requestHumanApproval(tap, link.request, i.requester, { deadline: Number.POSITIVE_INFINITY })
     if (link.state !== "open") return
     if (outcome.outcome !== "decided" || (outcome.status !== "approved" && outcome.status !== "denied")) return void forget(link)
     link.state = "deciding"
@@ -148,7 +150,7 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     if (!taken && outcome.status === "approved") engine.recordApplied(outcome.id, "not_applied", "answered_elsewhere")
     if (taken && outcome.status === "approved") {
       engine.recordApplied(outcome.id, "transmitted")
-      try { engine.consume(outcome.id, i.requester, payloadOf(i)) } catch (err) {
+      try { engine.consume(outcome.id, i.requester, link.request.payload) } catch (err) {
         log(`[workflow-request] ${outcome.id} was taken by the run but could not be marked used (${err instanceof Error ? err.message : String(err)})`)
       }
     }
@@ -159,13 +161,15 @@ export function createWorkflowRequests(deps: { engine: WorkflowRequestsEngine; l
     open(i) {
       if (byApproval.has(i.approvalId)) return byApproval.get(i.approvalId)!.requestId
       let record: ApprovalRecord
+      let request: HumanApprovalRequest
       try {
-        record = engine.request({ ...inputOf(i), wake: false }, i.requester) as ApprovalRecord
+        request = inputOf(i)
+        record = engine.request({ ...request, wake: false }, i.requester) as ApprovalRecord
       } catch (err) {
         log(`[workflow-request] no request could be opened for step ${i.stepId} (${err instanceof Error ? err.message : String(err)}); the step stays parked`)
         return undefined
       }
-      const link: Link = { requestId: record.id, input: i, state: "open" }
+      const link: Link = { requestId: record.id, request, input: i, state: "open" }
       byApproval.set(i.approvalId, link)
       void watch(link, record).catch(err => {
         forget(link)

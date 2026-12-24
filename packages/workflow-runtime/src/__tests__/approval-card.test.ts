@@ -100,3 +100,31 @@ describe("an approval step's declared card", () => {
     expect(seen[0]!.card?.args.who).toEqual({ available: true, value: "child" })
   })
 })
+
+describe("a declaration and the `finally` steps", () => {
+  it("a declaration for an approval step in `finally` is honoured and is not reported as ignored", async () => {
+    const warns: string[] = []
+    const handle = {
+      id: "wf-fin",
+      steps: [{ id: "main", kind: "approval", prompt: "Main?", approvers: [] }],
+      finally: [{ id: "cleanup", kind: "approval", prompt: "Clean up?", approvers: [] }],
+      metadata: { agentproto: { approvalCards: { cleanup: { args: { x: "$input.x" } } } } },
+    } as never
+    compileWorkflow(handle, opts(warns))
+    expect(warns).toEqual([])
+  })
+})
+
+describe("sections in a declared value", () => {
+  const render = async (value: string, input: unknown) => {
+    const card = await cardOf(handleOf("wf-sec", { signoff: { args: { v: value } } }), input)
+    return card?.args.v
+  }
+  it("a conditional section on a reference that is not there is reported unavailable", async () => {
+    expect(await render("{{#input.flag}}shown{{/input.flag}}", {})).toEqual({ available: false })
+    expect(await render("{{#input.flag}}shown{{/input.flag}}", { flag: true })).toEqual({ available: true, value: "shown" })
+  })
+  it("an inverted section on an absent reference is the author handling absence: it renders", async () => {
+    expect(await render("{{^input.flag}}no flag{{/input.flag}}", {})).toEqual({ available: true, value: "no flag" })
+  })
+})

@@ -520,6 +520,8 @@ function renderCardArg(raw: unknown, b: Bindings): ApprovalCardArg {
       if (pref !== undefined && pref.resolved === undefined) return gone
     }
     for (const m of raw.matchAll(TAG_RE)) if (resolveTagName(m[1]!, b) === undefined) return gone
+    // A conditional section on a reference that is not there would silently drop its text; an inverted one ({{^x}}) is the author handling absence on purpose.
+    for (const m of raw.matchAll(new RegExp(`\\{\\{#(${TAG_NAME})\\}\\}`, "g"))) if (resolveTagName(m[1]!, b) === undefined) return gone
     return { available: true, value: renderPrompt(raw, b) }
   } catch {
     return gone
@@ -556,7 +558,7 @@ export function compileWorkflow(
   const ctx: Ctx = { opts, knownStepIds: collectStepIds(steps), ...(cards !== undefined ? { cards } : {}) }
   if (cards !== undefined && opts.onWarn !== undefined) {
     // One line, once: a declaration that names a step that is not an approval step of this workflow is ignored.
-    const approvals = approvalStepIds(steps)
+    const approvals = approvalStepIds([...steps, ...(((handle as { finally?: readonly SourceStep[] }).finally) ?? [])])
     const stray = Object.keys(cards).filter(k => FORBIDDEN_CARD_NAMES.has(k) || !approvals.has(k))
     if (stray.length > 0) {
       try { opts.onWarn(`workflow ${handle.id}: approvalCards names ${stray.slice(0, 5).map(k => `'${k.slice(0, 64)}'`).join(", ")}${stray.length > 5 ? ` and ${stray.length - 5} more` : ""}, which ${stray.length === 1 ? "is not an approval step" : "are not approval steps"} of this workflow: ignored`) } catch { /* a warning never fails the compile */ }
