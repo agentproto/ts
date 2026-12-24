@@ -152,7 +152,7 @@ describe("answering", () => {
 })
 
 describe("what the daemon reads after the yes", () => {
-  const gateOf = () => createDaemonCallGate({ registry: { get: id => SESSIONS[id] } as never, findApprovalForCall: () => undefined, stateDir: home, configPath, log: () => {} })
+  const gateOf = () => createDaemonCallGate({ registry: { get: (id: string) => SESSIONS[id] } as never, findApprovalForCall: () => undefined, stateDir: home, configPath, log: () => {} })
   const call = { site: "daemon" as const, target: TARGET, sessionId: "sess_w", payload: {} }
 
   it("removing a deny takes effect at the next call", async () => {
