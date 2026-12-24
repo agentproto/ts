@@ -15,7 +15,10 @@ import { randomUUID } from "node:crypto"
 import type { ApprovalDecision, ApprovalRequest } from "@agentproto/workflow-runtime"
 import type { WorkflowRun } from "@agentproto/run"
 import type { ApprovalRequester } from "../../approvals/types.js"
+import type { StepRuling } from "../../approvals/workflow-requests/ruling.js"
 import type { WorkflowRequests } from "../../approvals/workflow-requests/requests.js"
+import { forgetRuledPermission, markRuledPermission } from "../../approvals/call-gate/ruled-permissions.js"
+import { workflowTarget } from "../../permissions/target-id.js"
 import { ledgerActorOf } from "../../approvals/delegated.js"
 import type { AppStateEventInput } from "../../apps/state.js"
 import type { SessionEventBus } from "../../sessions/event-bus.js"
@@ -73,6 +76,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         if (!pending.delete(approvalId)) return
         if (timer !== undefined) clearTimeout(timer)
         signal.removeEventListener("abort", onAbort)
+        forgetRuledPermission(approvalId)
         syncAwaiting(state)
         persist?.()
         // The request is a view: nothing it does may keep the answer from the run.
@@ -118,22 +122,56 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
       })
       if (req.timeoutMs !== undefined) timer = setTimeout(() => finish({ approved: false, who: "timeout" }, "timeout"), req.timeoutMs)
       signal.addEventListener("abort", onAbort, { once: true })
-      try { requests?.open({
-        runId: state.run.runId,
-        approvalId,
-        workflowId: req.workflowId,
-        stepId: req.stepId,
-        prompt: req.prompt,
-        approvers: req.approvers,
-        ...(req.artifacts !== undefined ? { artifacts: req.artifacts } : {}),
-        requester,
-        // The card was answered: the run takes it, once, as the same answer the tool door would give.
-        decide: decision => {
-          const entry = pending.get(approvalId)
-          if (!entry) return false
-          entry.resolve(decision)
-          return true
-        },
-      }) } catch { /* no request: the step stays parked for the tool door */ }
+      // What the rules say is read after the step is parked (the step is visible and answerable by its owner meanwhile). A delegate is
+      // told to retry until the reading ends, and an error never approves: the request is then for the owner alone.
+      const target = workflowTarget(req.workflowId, req.stepId)
+      const openRequest = (open?: Parameters<NonNullable<typeof requests>["open"]>[0]["open"]): void => {
+        try {
+          requests?.open({
+            runId: state.run.runId,
+            approvalId,
+            workflowId: req.workflowId,
+            stepId: req.stepId,
+            prompt: req.prompt,
+            approvers: req.approvers,
+            ...(req.artifacts !== undefined ? { artifacts: req.artifacts } : {}),
+            requester,
+            ...(open !== undefined ? { open } : {}),
+            // The request was answered: the run takes it, once, as the same answer the tool door would give.
+            decide: decision => {
+              const entry = pending.get(approvalId)
+              if (!entry) return false
+              entry.resolve(decision)
+              return true
+            },
+          })
+        } catch { /* no request: the step stays parked for the tool door */ }
+      }
+      if (requests === undefined) return
+      markRuledPermission(approvalId, { state: "checking" })
+      void Promise.resolve().then(() => requests.ruling({ workflowId: req.workflowId, stepId: req.stepId, runId: state.run.runId, ...("sessionId" in requester ? { sessionId: requester.sessionId } : {}) }))
+        .catch((): StepRuling => ({ kind: "unreadable" }))
+        .then(ruling => {
+          if (!pending.has(approvalId)) return forgetRuledPermission(approvalId)
+          switch (ruling.kind) {
+            case "allow":
+              return finish({ approved: true, who: "rule", note: `allowed by rule ${ruling.rule}` })
+            case "refuse":
+              return finish({ approved: false, who: "rule", note: ruling.message })
+            case "ask":
+              // An `ask` that names nobody is for the owner alone.
+              markRuledPermission(approvalId, ruling.open.facts.responders !== undefined
+                ? { state: "ruled", responders: ruling.open.facts.responders, target, ...(ruling.rule !== undefined ? { rule: ruling.rule } : {}) }
+                : { state: "unknown" })
+              return openRequest(ruling.open)
+            case "unreadable":
+              markRuledPermission(approvalId, { state: "unknown" })
+              return openRequest()
+            default:
+              forgetRuledPermission(approvalId)
+              return openRequest()
+          }
+        })
+        .catch(() => undefined)
     })
 }

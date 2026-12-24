@@ -286,6 +286,25 @@ export function registerWorkflowEscalationResolveTool(
             isError: true,
           }
         }
+        // A step a rule is looking at goes to the responders that rule named, like a held harness prompt: a delegate that is not one of
+        // them cannot approve it, and the session that launched the run never approves its own (a no stays allowed).
+        const parked = input.approvalId ?? workflowRunner.status(input.runId)?.awaitingApproval?.approvalId
+        const ruledStep = parked === undefined ? undefined : ruledPermissionOf(parked)
+        if (ruledStep !== undefined && authority.kind === "delegate" && input.approved) {
+          const launcher = workflowRunner.status(input.runId)?.callerSessionId
+          const refuse = (error: string, message: string) => ({ content: [{ type: "text" as const, text: JSON.stringify({ error, message, ...(ruledStep.state === "ruled" && ruledStep.rule ? { rule: ruledStep.rule } : {}) }) }], isError: true as const })
+          if (launcher !== undefined && launcher === authority.sessionId) return refuse("self_approval", "the session that launched this run cannot approve its own step")
+          const mine = authority.sessionId
+          const launcherRow = launcher === undefined ? undefined : ctx.registry.get(launcher)
+          const checked = await delegateMayApprove(ruledStep, {
+            operator: attestedOperatorOf(mine, ctx.registry.get(mine)),
+            requesterOperator: launcher === undefined ? undefined : namedOperatorOf(launcher, launcherRow),
+            parentOperator: launcherRow?.parentSessionId === undefined ? undefined : attestedOperatorOf(launcherRow.parentSessionId, ctx.registry.get(launcherRow.parentSessionId)),
+            resolveDelegation: delegatedAnswers.resolveDelegation,
+            nowMs: Date.now(),
+          })
+          if (!checked.ok) return refuse(checked.code, checked.message)
+        }
         const result = workflowRunner.resolveApproval(input.runId, {
           ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
           approved: input.approved,

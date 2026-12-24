@@ -391,10 +391,36 @@ reaches the run as the `note` (event and ledger).
 After a restart only the oldest of several parallel steps is still shown
 (`awaitingApproval` is a single durable record); the run cannot resume anyway.
 
-This step reads no rule yet and enforces no responder: the `approvers` the step
-declares are shown on the request, labelled "not enforced". The request is
-opened for the session that launched the run when there is one, and for the
-operator otherwise (a run started by a schedule or a CLI call).
+The request is opened for the session that launched the run when there is one, and for
+the operator otherwise (a run started by a schedule or a CLI call).
+
+### Rules for a workflow step
+
+The step is parked first; the rules are read right after (a delegate that answers in
+between is told to retry), against the target `workflow:<workflow>/<step>`, for the
+session that launched the run (a run started by a schedule or a CLI call has none, and
+is read as an agent the daemon cannot name). The answer is applied like this:
+
+- `allow` approves the step only when the rule **names a workflow target**: the exact step,
+  or `workflow:<id>/*`. A broad `allow` (the `"*"` fallback, a default, `workflow:*`, a whole
+  category) never approves a step: it is parked and asked as without rules. A rule that
+  approves opens no request; the ledger and the event say `who: "rule"` (`by: "system"`).
+- `deny` rejects the step, broad or not: its reject branch runs and the note says which rule
+  refused. No exception is offered for a step.
+- `ask` opens the request with the responders and the rule it names, and both doors enforce
+  them. On the request, the engine's own checks apply. Through `workflow_escalation_resolve`,
+  a delegate (an orchestrator inside its scope) must be one of the named responders, with the
+  checks a held harness prompt gets (an attested operator other than the launcher's, a delegation
+  over the target, `supervisor` meaning the direct parent's operator); a no is always allowed
+  and the operator's own call is never held to the responders.
+- The session that launched the run never approves its own step through the tool
+  (`self_approval`), and another session of the same operator is refused as its own identity.
+- No rule, or only the implied default: nothing changes (the request names the declared
+  `approvers`, labelled "not enforced"). Rules that cannot be read: the step is never
+  approved, the request is for the owner alone.
+
+An approval made by delegation is ledgered `by: "delegated"`, and the reason a delegate gives
+is the note.
 
 ## Deciding by delegation
 

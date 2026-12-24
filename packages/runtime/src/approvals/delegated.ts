@@ -79,7 +79,7 @@ export function answerWho(authority: AnswerAuthority, requested: string | undefi
 /** App-ledger `by` for a workflow approval decision: daemon verdicts are
  *  `system`, a delegated answer is `delegated`, anything else is `human`. */
 export function ledgerActorOf(who: string): "system" | "delegated" | "human" {
-  if (who === "timeout" || who === "cancelled") return "system"
+  if (who === "timeout" || who === "cancelled" || who === "rule") return "system"
   return who.startsWith(DELEGATED_WHO_PREFIX) ? "delegated" : "human"
 }
 
