@@ -65,7 +65,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   const wakeAsked = wake !== undefined && wake !== false
   if (wakeAsked) {
     // Only the session of the call may be named: `true`, or its own id, proved or only declared.
-    const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && wake.sessionId === grant.sessionId)
+    const own = wake === true || (isRecord(wake) && Object.keys(wake).every(k => k === "sessionId") && typeof wake.sessionId === "string" && wake.sessionId === grant.sessionId)
     if (!own) return refuse(403, "app_call_mismatch", "wake may name only the session of this call")
   }
   const reach = parseReach(body.reach)

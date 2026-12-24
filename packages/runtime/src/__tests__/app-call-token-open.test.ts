@@ -216,6 +216,17 @@ describe("the session", () => {
     })
   })
 
+  it("a token with no session, or an object without a text sessionId, never matches wake", async () => {
+    await withServer(async (base, engine) => {
+      const { token } = mintCallToken({ appId: APP, toolId: "send", sessionProved: false })
+      expect(await open(base, token, body({ wake: {} }))).toMatchObject({ status: 403, json: { error: "app_call_mismatch" } })
+      expect(await open(base, token, body({ wake: { sessionId: 7 } }))).toMatchObject({ status: 403 })
+      const proved = mint({ sessionProved: true }).token
+      expect(await open(base, proved, body({ wake: {} }))).toMatchObject({ status: 403 })
+      expect(engine.list().length).toBe(0)
+    })
+  })
+
   it("wake may name only the session of the call", async () => {
     await withServer(async (base, engine) => {
       const { token } = mint({ sessionProved: true })
