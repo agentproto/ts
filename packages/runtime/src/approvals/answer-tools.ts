@@ -14,7 +14,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionsRegistry } from "../sessions/types.js"
-import { attestedOperatorOf } from "../sessions/attested-identity.js"
+import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "../sessions/attested-identity.js"
 import { contradicts, optionEffect } from "./call-gate/option-effect.js"
 import { delegateMayApprove, forgetRuledPermission, ruledPermissionOf } from "./call-gate/ruled-permissions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
@@ -109,8 +109,9 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
         const requesterRow = registry.get(pending.sessionId)
         const checked = await delegateMayApprove(ruled, {
           operator: attestedOperatorOf(mine, registry.get(mine)),
-          requesterOperator: attestedOperatorOf(pending.sessionId, requesterRow),
-          parentOperator: requesterRow?.parentSessionId === undefined ? undefined : attestedOperatorOf(requesterRow.parentSessionId, registry.get(requesterRow.parentSessionId)),
+          // Proved to GIVE a right (`operator`, `parentOperator`), only named to take one away (`requesterOperator`).
+          requesterOperator: namedOperatorOf(pending.sessionId, requesterRow),
+          parentOperator: requesterRow?.parentSessionId === undefined ? undefined : recognisedOperatorOf(requesterRow.parentSessionId, registry.get(requesterRow.parentSessionId)),
           resolveDelegation: delegatedAnswers.resolveDelegation,
           nowMs: Date.now(),
         })

@@ -31,11 +31,11 @@ const OFFERED = [
   { optionId: "opt-reject", name: "Reject", kind: "reject_once" },
 ]
 
-async function answer(decision: "approve" | "deny" | undefined, extra: Record<string, unknown> = {}, options?: unknown[]): Promise<Record<string, unknown>> {
+async function answer(decision: "approve" | "deny" | undefined, extra: Record<string, unknown> = {}, options?: unknown[], childRow: { operator: string; operatorProved: boolean } = { operator: "operator:worker", operatorProved: true }): Promise<Record<string, unknown>> {
   const sessionEvents = createSessionEventBus()
   const eventRing = createEventRing()
   const parent = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", depth: 0, operator: "operator:lead", operatorProved: true })
-  const child = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", parentSessionId: parent.id, depth: 1, operator: "operator:worker", operatorProved: true })
+  const child = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: fake(), adapterSlug: "mock", parentSessionId: parent.id, depth: 1, ...childRow })
   vi.spyOn(registry, "listPendingPermissions").mockReturnValue([{ id: "tc1", sessionId: child.id, ...(options ? { options } : {}) }] as never)
   respond = vi.spyOn(registry, "respondPermission").mockResolvedValue({ ok: true, permission: { id: "tc1", sessionId: child.id }, decision: decision ?? "approve" } as never) as never
   const factory = createOrchestratorMcpServerFactory({ workspace: process.cwd(), registry, sessionEvents, eventRing, approvals: {} as never })
@@ -79,6 +79,19 @@ describe("through the scoped gateway", () => {
     markRuledPermission("tc1", { state: "ruled", responders: [{ who: "owner" }] as never, target: "harness:claude/mcp__agentproto__config_get", rule: "defaults:harness:claude/mcp__agentproto__config_get" })
     expect(await answer("approve")).toMatchObject({ error: "not_a_responder" })
     expect(respond).not.toHaveBeenCalled()
+  })
+})
+
+describe("a delegate never answers for a session that carries its own identity, proved or not", () => {
+  it("a session launched without proof under the delegate's operator cannot be approved by that delegate", async () => {
+    config.value = { approvals: { grants: [grant()] } }
+    expect(await answer("approve", {}, undefined, { operator: "operator:lead", operatorProved: false })).toMatchObject({ error: "not_a_responder" })
+    expect(respond).not.toHaveBeenCalled()
+  })
+
+  it("the same holds for a session whose operator is proved", async () => {
+    config.value = { approvals: { grants: [grant()] } }
+    expect(await answer("approve", {}, undefined, { operator: "operator:lead", operatorProved: true })).toMatchObject({ error: "not_a_responder" })
   })
 })
 

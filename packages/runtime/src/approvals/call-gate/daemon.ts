@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { CONFIG_FILE_PATH } from "../../config/config.js"
-import { attestedOperatorOf } from "../../sessions/attested-identity.js"
+import { recognisedOperatorOf } from "../../sessions/attested-identity.js"
 import { defaultApprovalsHomeDir } from "../store.js"
 import { agentChainOf, type IdentityRowWithParent } from "../rules/explain.js"
 import { readRulesSeal, RULES_SEAL_FILE } from "../rules/seal.js"
@@ -82,7 +82,7 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
       return value
     },
     chainOf: id => agentChainOf(id, key => opts.registry.get(key)),
-    attestedOperatorOf: id => attestedOperatorOf(id, opts.registry.get(id)),
+    attestedOperatorOf: id => recognisedOperatorOf(id, opts.registry.get(id)),
     findApprovalForCall: opts.findApprovalForCall,
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),
     ...(opts.consume ? { consume: opts.consume } : {}),

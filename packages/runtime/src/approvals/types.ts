@@ -147,7 +147,8 @@ export interface ApprovalRecord {
    *  read it through `recordIdentityOf` (`approvals/record-identity.ts`). */
   originOperator?: string
   /** The launch operator of `originSessionId` when a producer only NAMED that
-   *  session (`POST /approvals`). A hint, never an identity and never a right:
+   *  session (`POST /approvals`), or when the requesting session named its
+   *  operator at launch without proving it. A hint, never an identity and never a right:
    *  it only widens who may not answer the request. */
   declaredOperator?: string
   /** What the daemon knew about `originSessionId` when the request was

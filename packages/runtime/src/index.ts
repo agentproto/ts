@@ -221,7 +221,7 @@ import { spawningCallerContext } from "./spawn/caller-context.js"
 import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
-import { attestedOperatorOf } from "./sessions/attested-identity.js"
+import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "./sessions/attested-identity.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
@@ -4170,7 +4170,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })

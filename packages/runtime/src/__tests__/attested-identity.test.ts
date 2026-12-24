@@ -17,7 +17,8 @@ import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/
 import { ApprovalDelegateError } from "../approvals/types.js"
 import { isRequesterOperator, recordIdentityOf } from "../approvals/record-identity.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
-import { attestedIdentityOf, attestedOperatorOf } from "../sessions/attested-identity.js"
+import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "../approvals/request-intake/demandeur.js"
+import { attestedIdentityOf, attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "../sessions/attested-identity.js"
 import { resolveOperatorBinding } from "../sessions/operator.js"
 
 const BRAIN = "operator:brain"
@@ -103,7 +104,8 @@ describe("the same delegated call never gets more than the identified agent's ri
       homeDir: home,
       sessionEvents: createSessionEventBus(),
       channels: [WEB_CLICK_CHANNEL],
-      operatorOfSession: id => attestedOperatorOf(id, registry[id]),
+      operatorOfSession: id => recognisedOperatorOf(id, registry[id]),
+      namedOperatorOfSession: id => namedOperatorOf(id, registry[id]),
       resolveDelegation: (operator, target): DelegationGrant | undefined =>
         operator === BRAIN && target === TARGET ? { id: "grants[0]" } : undefined,
     })
@@ -120,6 +122,36 @@ describe("the same delegated call never gets more than the identified agent's ri
       { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
       { sessionId: "sess_req" },
     )
+
+  it("a delegate cannot approve the request of a session launched without proof under its own operator", async () => {
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const record = engine.request(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
+      { sessionId: "sess_noproof" },
+    )
+    await refused(record.id, callerFor("sess_brain"))
+  })
+
+  it("nor a row that predates the proof", async () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    const record = engine.request(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: Math.random() }, approver: "agent" },
+      { sessionId: "sess_old" },
+    )
+    await refused(record.id, callerFor("sess_brain"))
+  })
+
+  it("a request a session opened before the proof existed stays usable by that session and by its relaunch, never by a launch that said it was not proved", () => {
+    registry.sess_old = { kind: "agent", operator: BRAIN }
+    registry.sess_old_restart = { kind: "agent", operator: BRAIN }
+    registry.sess_noproof = { kind: "agent", operator: BRAIN, operatorProved: false }
+    const first = engine.request({ kind: "send", target: TARGET, title: "t", preview: {}, payload: { same: true }, approver: "agent" }, { sessionId: "sess_old" })
+    const asker = (id: string) => demandeurOfRequester({ sessionId: id }, sid => recognisedOperatorOf(sid, registry[sid]))
+    const opener = demandeurOfRecord(engine.get(first.id)!)
+    expect(isSameDemandeur(opener, asker("sess_old"))).toBe(true)
+    expect(isSameDemandeur(opener, asker("sess_old_restart"))).toBe(true)
+    expect(isSameDemandeur(opener, asker("sess_noproof"))).toBe(false)
+  })
 
   const refused = async (id: string, caller: ReturnType<typeof callerFor>) => {
     const err = await engine.decideByDelegate(id, caller, "approve").catch(e => e)

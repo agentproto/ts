@@ -67,6 +67,16 @@ export function attestedOperatorOf(id: string | undefined, row: IdentityRow | un
   return identity.identified && identity.proved ? identity.operator : undefined
 }
 
+/**
+ * The operator by which a request is RECOGNISED (is this the same requester as the one that opened it?): proved, or a row
+ * that predates the proof (the flag absent, so a daemon launch the old reading attested). A launch that said `false` is
+ * not recognised. It never gives a session a right to act: only {@link attestedOperatorOf} does that.
+ */
+export function recognisedOperatorOf(id: string | undefined, row: IdentityRow | undefined): string | undefined {
+  const identity = attestedIdentityOf(id, row)
+  return identity.identified && (identity.proved || row?.operatorProved === undefined) ? identity.operator : undefined
+}
+
 /** The operator ref a session was launched with, proved or not: for comparing names and for the rules that only hold a session back. */
 export function namedOperatorOf(id: string | undefined, row: IdentityRow | undefined): string | undefined {
   const identity = attestedIdentityOf(id, row)

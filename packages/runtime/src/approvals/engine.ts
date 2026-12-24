@@ -212,6 +212,9 @@ export interface ApprovalsEngineOptions {
   /** The attested launch operator of a session, from the host's own registry.
    *  Frozen on a request as `originOperator`. */
   operatorOfSession?: (sessionId: string) => string | undefined
+  /** The operator a session NAMED at launch, proved or not. It only ever takes a right away (it is kept as `declaredOperator`
+   *  for a session that was not proved), never gives one. Absent: the proved operator is the only one known. */
+  namedOperatorOfSession?: (sessionId: string) => string | undefined
   /** The category table an installed app's manifest declares for its own
    *  requests, or `undefined` when the app is unknown or declares none. */
   appManifest?: (appId: string) => AppManifestCategories | undefined
@@ -603,6 +606,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
   }
 
+  const namedOperatorOfSessionId = (sessionId: string | undefined): string | undefined => {
+    if (!sessionId || !opts.namedOperatorOfSession) return undefined
+    try {
+      const raw = opts.namedOperatorOfSession(sessionId)
+      return raw === undefined ? undefined : canonicalOperatorRef(raw)
+    } catch {
+      return undefined
+    }
+  }
+
   /** Every record as it is now: a pending one past its expiry reads `expired`, so no lookup returns a lapsed request. */
   const liveRecords = (): ApprovalRecord[] => Array.from(approvals.keys(), id => liveGet(id)!)
 
@@ -704,7 +717,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const operatorOf = attestedOperatorOfSession
     const sessionRequester = "sessionId" in requester
     const originOperator = sessionRequester ? operatorOf(originSessionId) : undefined
-    const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
+    // A session that named an operator without proving it carries it as a hint too: it never gives a right, but it still keeps that operator's delegates from answering for it.
+    const declaredOperator = sessionRequester ? (originOperator === undefined ? namedOperatorOfSessionId(originSessionId) : undefined) : operatorOf(originSessionId) ?? namedOperatorOfSessionId(originSessionId)
 
     const manifest = input.appId !== undefined ? opts.appManifest?.(input.appId) : undefined
     // Set by the internal site that took the target, kind and appId from its own knowledge. Never deduced from `facts`.
