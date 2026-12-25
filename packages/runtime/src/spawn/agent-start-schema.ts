@@ -285,7 +285,9 @@ export const agentStartInputShape = {
         profileRef: z.string().min(1).optional(),
         profileRefs: z.array(z.string().min(1)).min(1).optional(),
         delegateProfileRefs: z.array(z.string().min(1)).min(1).optional(),
-      }),
+        // Unknown keys reach the spawn core, which refuses or reports them:
+        // stripped here, `access: { profile }` would bill the default account.
+      }).passthrough(),
     )
   )
     .optional()

@@ -387,8 +387,10 @@ name only the shared profiles.
 
 `auth.profile` / `auth.profileRef` are deprecated aliases of
 `access.profileRef` (see [`auth`](#auth)); naming two different profiles at
-once is refused with `access_profile_conflict`. When this block names no
-profile and the spawn therefore bills through the harness default preset,
+once is refused with `access_profile_conflict`. An unknown key here is
+reported in `warnings`; a block with only unknown keys (`access: {profile}`)
+is refused with the same code, because no account was named. When this block
+names no profile and the spawn therefore bills through the harness default preset,
 the spawn result carries a warning saying which preset and profile applied.
 
 ## inference
@@ -449,6 +451,22 @@ warning to the spawn result; use `access.profileRef` instead. If
 refused with `access_profile_conflict` rather than silently billing one of
 them. Any other unknown `auth` key is ignored with a warning — the block
 carries credential settings only.
+
+What `auth` asks for is applied or refused, never replaced by another account:
+
+- `mode` plus the matching secret (`subscription` + `token`, or `api-key` +
+  `apiKey`), without `source`, outranks the profile of a default preset.
+- Any other `token`, `apiKey` or `source` is refused with
+  `access_profile_conflict` when a profile pays for the spawn, whether the
+  profile comes from `access.profileRef` or from a preset. `source` is a
+  credential source such as `claude-code-oauth`, not a profile id.
+- `mode` alone must match the profile that pays, or the spawn is refused with
+  the same code.
+- `provider`, `credentialEnv`, `extraEnv` and `isolateDataHome` have no effect
+  next to a profile and are reported in `warnings`.
+
+A child session does not inherit its parent's profile: name it in
+`access.profileRef`.
 
 ## mcpServers
 

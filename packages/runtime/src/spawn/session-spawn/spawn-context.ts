@@ -47,6 +47,8 @@ export interface SpawnContext {
   deps: SpawnAgentSessionDeps
   input: SpawnAgentSessionInput
   requestedAccess: { profileRef?: string; profileRefs?: string[]; delegateProfileRefs?: string[]; } | undefined
+  /** The REQUEST's `auth` block, before `inference` or a preset touches it. */
+  requestedAuth: SpawnAgentSessionInput["auth"]
   cwd: string
   role: ReturnType<typeof resolveRole>
   mcpServers: AcpMcpServer[] | undefined
