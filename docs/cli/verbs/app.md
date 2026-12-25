@@ -7,6 +7,9 @@ agentproto app list
 agentproto app data init-root <path>
 agentproto app tunnel <dir> [--session <id>] [--hostname <fqdn>] [--name <name>] [--public] [--json]
 agentproto app catalog [--refresh] [--json]
+agentproto app secret set  <appId> <NAME> [--from-file <path>] [--replace]
+agentproto app secret rm   <appId> <NAME>
+agentproto app secret list <appId> [--json]
 agentproto app uninstall <appId> [--json]
 agentproto app update [<appId>|--all] [--dry-run] [--json]
 agentproto app store [--print]
@@ -231,6 +234,33 @@ catalog source it came from, followed by any source warnings (unreachable
 source, stale cache). Builtin panels print `builtin` instead of an install
 state. `--refresh` bypasses the daemon's 5-minute cache of remote sources.
 Needs the daemon.
+
+### `secret set|rm|list <appId> [<NAME>]`
+
+Stores the keys an installed app needs, on macOS, Windows and Linux. Only the
+names the app declares under `requires.secrets` in its `APP.md` are accepted.
+No daemon needed.
+
+```bash
+agentproto app secret list @acme/example-app
+agentproto app secret set  @acme/example-app API_KEY
+agentproto app secret set  @acme/example-app KEY_FILE --from-file ./key.json
+agentproto app secret rm   @acme/example-app API_KEY
+```
+
+- `set` asks for the value with a hidden prompt, or reads it from a pipe or from
+  `--from-file`. The value is never a command-line argument and is never
+  printed. A file of several lines is kept as it is; after a single line, the
+  final line break is dropped. The limit is 16 KiB of UTF-8 text.
+- A value already stored is kept unless you pass `--replace`.
+- `list` shows `stored` or `not stored`, never the value. It looks at the key
+  store only, not at the daemon's environment.
+- An app tool uses the new value at its next call, an app service when it next
+  starts.
+
+Run it as the user the daemon runs as. Remove an app's secrets before you
+uninstall it: afterwards the command no longer knows which names it declared.
+Where values are kept: [App tool secrets](../concepts/credentials.md#app-tool-secrets-requiressecrets).
 
 ### `uninstall <appId> [--json]`
 

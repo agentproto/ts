@@ -18,6 +18,7 @@
 import { z } from "zod"
 import {
   deleteKeychainToken,
+  hasKeychainToken,
   readKeychainToken,
   writeKeychainToken,
 } from "../token-store.js"
@@ -76,6 +77,11 @@ export class KeychainStore implements CredentialStore {
     }
   }
 
+  async has(ref: StoreRef): Promise<boolean> {
+    if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
+    return hasKeychainToken(ref.path, ref.account ?? ref.path)
+  }
+
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {
     if (isLinkedCredentialRef(ref.path)) {
       throw new Error(`"${ref.path}" links to a key owned by another tool; it cannot be written here`)
@@ -87,7 +93,10 @@ export class KeychainStore implements CredentialStore {
       ...(cred.expiresAt !== undefined ? { e: cred.expiresAt } : {}),
       ...(cred.metadata !== undefined ? { m: cred.metadata } : {}),
     }
-    await writeKeychainToken(ref.path, account, JSON.stringify(envelope))
+    // ASCII only: `security -w` prints anything else as hex, and a Windows
+    // console re-encodes it, so the value would not come back as it went in.
+    const ascii = JSON.stringify(envelope).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    await writeKeychainToken(ref.path, account, ascii)
   }
 
   async delete(ref: StoreRef): Promise<void> {
