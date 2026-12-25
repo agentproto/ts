@@ -215,6 +215,28 @@ describe("app catalog", () => {
     expect(parsed.warnings).toEqual(["catalog source https://c: boom"])
   })
 
+  it("--json carries the { sources } block of the daemon, between the entries and the warnings", async () => {
+    const sources = [
+      {
+        catalogUrl: "https://shop.example.test/catalog.json",
+        entitlementCatalogUrl: "https://shop.example.test/catalog.json",
+        keys: [{ keyId: "k1", publicKey: "AAAA" }],
+        latestCoveredUrl: "https://shop.example.test/latest",
+      },
+    ]
+    h.responses.app_catalog = result([CATALOG_ENTRIES, { sources }, { warnings: ["catalog source https://c: boom"] }])
+    const { code, out } = await of((m) => m.runAppCatalog(["--json"]))
+    expect(code).toBe(0)
+    const parsed = JSON.parse(out) as Record<string, unknown>
+    expect(Object.keys(parsed)).toEqual(["entries", "sources", "warnings"])
+    expect(parsed.sources).toEqual(sources)
+  })
+
+  it("--json has no `sources` member when no source announced anything", async () => {
+    const { out } = await of((m) => m.runAppCatalog(["--json"]))
+    expect(Object.keys(JSON.parse(out) as Record<string, unknown>)).toEqual(["entries", "warnings"])
+  })
+
   it("surfaces a daemon error with the verb's name", async () => {
     h.responses.app_catalog = new Error("daemon down")
     const { code, err } = await of((m) => m.runAppCatalog([]))

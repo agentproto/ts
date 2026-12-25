@@ -291,7 +291,8 @@ App Store panel shows links instead of an Install button. A source that announce
 claim takes, `keys`, `latestCoveredUrl`, `stale`), once per source and never
 repeated on a row. Content blocks come in a fixed order: the rows, then
 `{ sources }` when present, then `{ warnings }` when present, always last. With no
-paid field in any source, the output is what it always was.
+paid field in any source, the output is what it always was. `agentproto app catalog --json` carries that block as a `sources`
+member, between `entries` and `warnings`, only when a source announced something.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
 this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`

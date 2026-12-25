@@ -71,6 +71,12 @@ export function isBuiltin(row: CatalogRow): boolean {
   return row.category === "builtin"
 }
 
+/** How many catalog rows can be installed here: not installed yet, not a builtin
+ *  panel, and not a showcase (`installable: false`, a listing with no package). */
+export function availableCount(rows: readonly CatalogRow[]): number {
+  return rows.filter(r => !r.installed && !isBuiltin(r) && r.installable !== false).length
+}
+
 /* ── view state (URL <-> state) ─────────────────────────────────────── */
 
 export const EMPTY_VIEW: ViewState = { app: "", q: "", cat: "" }

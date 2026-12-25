@@ -1,5 +1,6 @@
 import "./style.css"
 import {
+  availableCount,
   buildInstallPayload,
   isAgentappUrl,
   isBuiltin,
@@ -261,7 +262,7 @@ function refresh(): Promise<void> {
 }
 
 function summarize(snap: StoreSnapshot): string {
-  const available = snap.catalog.filter(r => !r.installed && !isBuiltin(r)).length
+  const available = availableCount(snap.catalog)
   const builtin = snap.catalog.filter(isBuiltin).length
   const warnings = snap.warnings?.length ?? 0
   return (

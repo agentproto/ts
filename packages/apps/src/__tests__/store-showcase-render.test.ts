@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { EMPTY_VIEW, installAction, renderCatalogAvailable, renderDetail, safeHttpsUrl } from "../store/ui/render.js"
+import { EMPTY_VIEW, availableCount, installAction, renderCatalogAvailable, renderDetail, safeHttpsUrl } from "../store/ui/render.js"
 import type { CatalogRow, StoreSnapshot } from "../store/ui/types.js"
 
 const showcase: CatalogRow = {
@@ -65,5 +65,15 @@ describe("a showcase in the App Store panel", () => {
 
   it("normalises an address it opens", () => {
     expect(safeHttpsUrl("https://SHOP.example.test")).toBe("https://shop.example.test/")
+  })
+})
+
+describe("the \"available\" count of the status line", () => {
+  it("counts what can be installed: not a showcase, not an installed app, not a builtin panel", () => {
+    const installed: CatalogRow = { ...free, appId: "@acme/had", installed: true }
+    const panel: CatalogRow = { ...free, appId: "@acme/panel", category: "builtin" }
+    expect(availableCount([free, showcase, installed, panel])).toBe(1)
+    expect(availableCount([showcase])).toBe(0)
+    expect(availableCount([free, { ...free, appId: "@acme/other" }])).toBe(2)
   })
 })

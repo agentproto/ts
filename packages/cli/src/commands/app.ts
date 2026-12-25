@@ -886,23 +886,30 @@ async function callDaemonAppToolRaw(
   return { code: 0, texts }
 }
 
-/** Parse `app_catalog`'s content blocks: a JSON array of entries, then an
- *  optional `{ warnings: [...] }` block. */
-function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; warnings: string[] } {
+/** Parse `app_catalog`'s content blocks: a JSON array of entries, then, each
+ *  only when present, `{ sources: [...] }` (what each source announces: keys,
+ *  `latestCoveredUrl`, ...) and `{ warnings: [...] }`. */
+function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; sources: Array<Record<string, unknown>>; warnings: string[] } {
   let entries: CatalogRow[] = []
+  const sources: Array<Record<string, unknown>> = []
   const warnings: string[] = []
   for (const text of texts) {
     try {
       const parsed = JSON.parse(text) as unknown
       if (Array.isArray(parsed)) entries = parsed as CatalogRow[]
-      else if (parsed && typeof parsed === "object" && Array.isArray((parsed as { warnings?: unknown }).warnings)) {
-        warnings.push(...((parsed as { warnings: unknown[] }).warnings.map(String)))
+      else if (parsed && typeof parsed === "object") {
+        const block = parsed as { sources?: unknown; warnings?: unknown }
+        if (Array.isArray(block.sources)) {
+          sources.push(...block.sources.filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null))
+        } else if (Array.isArray(block.warnings)) {
+          warnings.push(...block.warnings.map(String))
+        }
       }
     } catch {
       // not JSON — ignore
     }
   }
-  return { entries, warnings }
+  return { entries, sources, warnings }
 }
 
 /** `app install @scope/name` with no matching path: resolve the catalog
@@ -992,9 +999,10 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
     ...(values.refresh === true ? { refresh: true } : {}),
   })
   if (code !== 0) return code
-  const { entries, warnings } = parseCatalogBlocks(texts)
+  const { entries, sources, warnings } = parseCatalogBlocks(texts)
   if (values.json) {
-    process.stdout.write(JSON.stringify({ entries, warnings }, null, 2) + "\n")
+    // `sources` only when a source announced something: otherwise the output is what it always was.
+    process.stdout.write(JSON.stringify({ entries, ...(sources.length > 0 ? { sources } : {}), warnings }, null, 2) + "\n")
     return 0
   }
   for (const warning of warnings) {
