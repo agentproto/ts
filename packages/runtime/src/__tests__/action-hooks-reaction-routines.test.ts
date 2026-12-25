@@ -273,7 +273,7 @@ describe("event routines end to end", () => {
     }
   })
 
-  it("still returns an exited session from the real registry when completion fires", () => {
+  it("still returns an exited session from the real registry when completion fires", async () => {
     const bus = createSessionEventBus()
     const registry = createSessionsRegistry({
       persist: false,
