@@ -46,9 +46,9 @@ the complete process list.
 | `sess_xxx (label)` | Descends from that session's adapter process |
 | `daemon` | The agentproto daemon and its own children |
 | `provisioning` | Worktree provisioning (`pnpm install`, builds) not yet attached to a session |
-| `orphan` | Reparented to init (ppid 1), same user, not an OS service. A session that is gone left it behind (`orphan (sess_xxx)` when an adapter-config path names the session) |
+| `orphan` | Left behind by a session that is gone (`orphan (sess_xxx)`, from its adapter-config path, worktree or `AGENTPROTO_SESSION_ID`), or reparented to init (ppid 1) and either a build tool / dev server (vitest, tsc, vite, `pnpm install`, ...) or running in a deleted directory |
 | `system` | OS services and installed apps (`/System`, `/Library`, `/Applications`, `*.app`), or another system user |
-| `other` | Everything else: your shells, editors, other users |
+| `other` | Everything else: your shells, editors, services started by `launchd` or `systemd`, other users |
 
 ## Warnings
 
@@ -61,9 +61,10 @@ the complete process list.
 | `fs-scan` | `find` / `bfs` / `fd` / `du` / `tree` rooted at `/`, `~`, the home directory, `/Users`, `/home` or `/Volumes` |
 | `duplicate-port` | Two or more unrelated processes listening on the same TCP port (workers forked by one parent do not count) |
 
-The orphan rule is a heuristic: a service started under `launchd` by a user
-agent (for example a `brew services` daemon) also has ppid 1 and can trip it
-when it is busy. The report only names the process; nothing is killed.
+Having pid 1 as parent is not enough to be an orphan: every service or app that
+`launchd` starts (for example a `brew services` daemon) has it too, and is
+`other` or `system`. The build-tool rule is a heuristic: a dev server you run as
+a service still counts. The report only names the process; nothing is killed.
 
 ## Flags
 
@@ -175,7 +176,7 @@ swap CRIT limit (95%) is deliberately **not**: it is decoupled from the runtime'
 | `daemon mem`: memory held by the daemon process | `>= 3 GB` | never | `--warn-daemon-mem` (GB) |
 | `sessions`: live agent sessions | `>= 30` | `>= 60` | `--warn-sessions` `--crit-sessions` |
 | `busy`: live sessions mid-turn | `>= 8` | `>= 16` | `--warn-busy` `--crit-busy` |
-| `orphans`: processes reparented to init | `>= 10` | `>= 30` | `--warn-orphans` `--crit-orphans` |
+| `orphans`: processes whose [owner](#owners) is `orphan` | `>= 10` | `>= 30` | `--warn-orphans` `--crit-orphans` |
 | `busy orphans`: the `orphan` warnings of `host_load` (old and busy) | `>= 1` | `>= 5` | `--warn-busy-orphans` `--crit-busy-orphans` |
 | `disk`: free space where the sessions dir lives | `< 10 GB` | `< 2 GB` | `--warn-disk` `--crit-disk` (GB) |
 

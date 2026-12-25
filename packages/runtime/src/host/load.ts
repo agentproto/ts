@@ -15,7 +15,7 @@
  *   - listening TCP ports and (for a handful of suspects) the cwd, to spot
  *     deleted-cwd loops and duplicate dev servers
  *
- * and turns them into WARNINGS: swap pressure, reparented (ppid 1) leftovers
+ * and turns them into WARNINGS: swap pressure, orphaned leftovers
  * that are old and busy or serving, deleted-cwd processes, filesystem-wide
  * scans, several servers on one port, load far above the core count.
  *
@@ -36,6 +36,7 @@ import {
   attributeProcesses,
   createProcessTableSource,
   defaultEnvHintReader,
+  isBuildToolCommand,
   normalizeCommand,
   parseVmStatAvailable,
   strayEnvCandidates,
@@ -94,11 +95,13 @@ export type HostProcessOwner =
   | { kind: "session"; sessionId: string; label?: string; detached?: boolean }
   | { kind: "daemon" }
   | { kind: "provisioning" }
-  /** Reparented to init by a session that is gone (or never was one). */
+  /** Left behind: carries a dead session's marker, or was reparented to init and
+   *  is a build tool / dev server or runs in a deleted cwd. Hanging off init is
+   *  not enough: launchd and systemd start every user service that way. */
   | { kind: "orphan"; sessionHint?: string }
   /** OS services and installed apps. */
   | { kind: "system" }
-  /** Anything else: the operator's own shells, editors, other users. */
+  /** Anything else: the operator's own shells, editors, services, other users. */
   | { kind: "other" }
 
 export interface HostProcess {
@@ -821,9 +824,9 @@ export async function collectHostSample(
       detail: "summary",
       nowMs: now(),
     }).claimedPids
-    const strays = strayEnvCandidates(rows, claimed, uid)
-    const rss = new Map(rows.map(r => [r.pid, r.rssKib]))
-    const envPids = strays.sort((a, b) => (rss.get(b) ?? 0) - (rss.get(a) ?? 0)).slice(0, 30)
+    // All of them: the marker is what tells a leftover from an unrelated
+    // service, and a desktop runs hundreds of services under init.
+    const envPids = strayEnvCandidates(rows, claimed, uid)
     const [cwds, smaps, env] = await Promise.all([
       guarded("cwd", probes.cwds && (t => probes.cwds!(heavy, t))),
       guarded("smaps", probes.smaps && (t => probes.smaps!(heavy, t))),
@@ -965,7 +968,7 @@ export function buildHostLoadReport(sample: HostSample, opts: BuildHostLoadOptio
       owners.get(r.pid) ??
       (isSystemLike(r, uid, sample.platform)
         ? { kind: "system" }
-        : r.ppid <= 1 && r.pid > 1 && (uid === undefined || r.uid === uid)
+        : r.ppid <= 1 && r.pid > 1 && (uid === undefined || r.uid === uid) && (cwd?.deleted || isBuildToolCommand(r.args))
           ? { kind: "orphan" }
           : { kind: "other" })
     const rssBytes = r.rssKib * 1024

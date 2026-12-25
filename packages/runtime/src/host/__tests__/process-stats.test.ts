@@ -4,6 +4,7 @@ import {
   buildLabeledStatsReport,
   createProcessStatsService,
   createProvisionTracker,
+  isBuildToolCommand,
   normalizeCommand,
   parseEtime,
   parseMeminfoAvailable,
@@ -95,6 +96,30 @@ describe("parseProcStat", () => {
     expect(parseProcStat("79 (x) S 1", "", 0, ctx)).toBeNull()
     expect(parseProcStat("no parens", "", 0, ctx)).toBeNull()
   })
+})
+
+describe("isBuildToolCommand", () => {
+  it.each([
+    "/r/node_modules/.bin/vitest run",
+    "node --max-old-space-size=4096 /r/node_modules/typescript/bin/tsc --noEmit",
+    "node (vitest 3)",
+    "next-server (v15.1.0)",
+    "pnpm --filter x test",
+    "npm run build:css",
+    "npx vite --port 5173",
+  ])("accepts %s", args => expect(isBuildToolCommand(args)).toBe(true))
+
+  it.each([
+    "",
+    "node",
+    "node -e vitest",
+    "node /srv/bot/server.js --with vite",
+    "/opt/homebrew/bin/ollama serve",
+    "python3 /home/u/next/sync.py",
+    "tsx /srv/bot/index.ts",
+    "npm start",
+    "npx some-mcp-server",
+  ])("rejects %j", args => expect(isBuildToolCommand(args)).toBe(false))
 })
 
 describe("normalizeCommand", () => {

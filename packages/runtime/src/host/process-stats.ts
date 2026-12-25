@@ -281,6 +281,52 @@ function withSubcommand(tool: string, rest: readonly string[]): string {
   return `${tool} ${sub}`
 }
 
+/** Script a JS runner's command line executes. First positional after the
+ *  runner; flags that take a value (`-r x`, `--import x`) are skipped so the
+ *  value isn't mistaken for the script. An inline eval has no script at all. */
+function runnerScriptIndex(tokens: readonly string[]): number | undefined {
+  const valueFlags = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"])
+  let i = 1
+  while (i < tokens.length) {
+    const t = tokens[i]!
+    if (t === "-e" || t === "-p" || t === "--eval" || t === "--print") return undefined
+    if (valueFlags.has(t)) i += 2
+    else if (t.startsWith("-")) i += 1
+    else return i
+  }
+  return undefined
+}
+
+/** Compilers, bundlers, test runners and dev servers: they run under a shell or
+ *  an agent, so one reparented to init has lost its parent. General-purpose
+ *  runners (`node`, `tsx`, `nodemon`) are left out: a user service may use them. */
+const BUILD_TOOLS = new Set([
+  "vitest", "jest", "playwright", "tsc", "tsup", "esbuild", "vite", "turbo", "eslint", "prettier", "biome",
+  "rollup", "webpack", "next", "next-server", "storybook", "astro", "nuxt", "remix", "parcel", "http-server",
+  "live-server", "wrangler", "expo",
+])
+const PM_BUILD_SUBS = new Set(["install", "i", "ci", "add", "build", "test", "lint", "check-types", "typecheck", "dev"])
+
+/** Whether a command line IS a build tool or dev server (or a package manager
+ *  running one). Judged on the program, never on its other arguments. Pure. */
+export function isBuildToolCommand(args: string): boolean {
+  const tokens = args.trim().split(/\s+/).filter(Boolean)
+  const nameOf = (t: string): string => stripExt(basename(t)).toLowerCase()
+  let at = 0
+  if (RUNNERS.has(nameOf(tokens[0] ?? ""))) {
+    const script = runnerScriptIndex(tokens)
+    if (script === undefined) return false
+    at = script
+  }
+  // A worker that set its title shows as `node (vitest 3)`.
+  const program = (tokens[at] ?? "").replace(/^\(/, "")
+  const name = nameOf(program)
+  if (BUILD_TOOLS.has(name) || BUILD_TOOLS.has(packageOfScript(program)?.toLowerCase() ?? "")) return true
+  if (!PACKAGE_MANAGERS.has(name)) return false
+  const sub = withSubcommand(name, tokens.slice(at + 1)).split(" ").pop()!
+  return PM_BUILD_SUBS.has(sub.split(":")[0]!) || BUILD_TOOLS.has(sub)
+}
+
 /**
  * Collapse a raw command line to the short name an operator reads:
  * `node …/pnpm.cjs install` → `pnpm install`, a vitest fork worker →
@@ -298,27 +344,9 @@ export function normalizeCommand(args: string): string {
   const lower = argv0.toLowerCase()
 
   if (RUNNERS.has(lower)) {
-    // First positional after the runner is the script; flags that take a
-    // value (`-r x`, `--import x`) are skipped so the value isn't mistaken
-    // for the script. An inline eval has no script at all.
-    const valueFlags = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"])
-    let i = 1
-    while (i < tokens.length) {
-      const t = tokens[i]!
-      if (t === "-e" || t === "-p" || t === "--eval" || t === "--print") return lower
-      if (valueFlags.has(t)) {
-        i += 2
-        continue
-      }
-      if (t.startsWith("-")) {
-        i += 1
-        continue
-      }
-      break
-    }
-    const script = tokens[i]
-    if (!script) return lower
-    const tool = toolFromScript(script)
+    const i = runnerScriptIndex(tokens)
+    if (i === undefined) return lower
+    const tool = toolFromScript(tokens[i]!)
     if (!tool) return lower
     return withSubcommand(tool, tokens.slice(i + 1))
   }
@@ -736,7 +764,9 @@ export function parseVmStatAvailable(text: string): number | undefined {
 
 function execText(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 3000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+    // `ps -E` over hundreds of processes can pass the 1 MiB default, which
+    // would drop every env marker at once.
+    execFile(cmd, args, { timeout: 3000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
   })
 }
 
