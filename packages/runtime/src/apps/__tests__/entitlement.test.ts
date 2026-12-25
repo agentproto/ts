@@ -286,6 +286,30 @@ describe("the `req` guard", () => {
   it("says wrong-app before unsupported for another app's token", async () => {
     expect(await refusal(withClaims({ req: ["somethingNew"] }), "@acme/other")).toBe("wrong-app")
   })
+
+  it.each([
+    ["an empty list", { req: [] }],
+    ["a repeated name", { req: ["useUntil", "useUntil"] }],
+    ["a string instead of a list", { req: "useUntil" }],
+    ["useUntil not named in req", { useUntil: 1_830_297_599, req: ["device"] }],
+  ])("says malformed, not wrong-app, for another app's token with %s", async (_label, extra) => {
+    expect(await refusal(withClaims(extra), "@acme/other")).toBe("malformed")
+  })
+
+  it.each([
+    ["too long", { req: ["x".repeat(257)] }],
+    ["a newline", { req: ["use\nUntil"] }],
+    ["a NUL", { req: ["use\u0000Until"] }],
+    ["an escape", { req: ["\u001buseUntil"] }],
+    ["a DEL", { req: ["use\u007fUntil"] }],
+  ])("refuses a req name with %s as malformed, never unsupported", async (_label, extra) => {
+    expect(await refusal(withClaims(extra))).toBe("malformed")
+    expect(await refusal(withClaims(extra), "@acme/other")).toBe("malformed")
+  })
+
+  it("still reads a long but acceptable req name as unsupported", async () => {
+    expect(await refusal(withClaims({ req: ["x".repeat(256)] }))).toBe("unsupported")
+  })
 })
 
 describe("reading the settings of a licence", () => {
