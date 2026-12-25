@@ -8,6 +8,7 @@
 import { canonicalizePath } from "@agentproto/command-sandbox"
 import { isAbsolute, resolve } from "node:path"
 import { isPathWithin, resolveBoundaryPath, type AppBoundary } from "../boundary.js"
+import { legacyModePosture } from "../../config/session-config.js"
 import { appSessionOf, type AppSessionSource } from "./lookup.js"
 import { SESSION_TOOL_CHOICES } from "./session-tools.js"
 
@@ -21,6 +22,9 @@ const NEVER: Readonly<Record<string, string>> = {
   ...each(["app_install", "app_apply", "app_resync"], "installs or updates an app on this machine"),
   ...each(["app_unapply", "app_uninstall", "app_data_purge", "app_data_relocate"], "removes an installed app, or moves or deletes its data"),
   ...each(["harness_install", "adapter_install"], "installs a program on this machine"),
+  ...each(["create", "delete", "import", "update", "set_enabled", "set_models", "refresh_models"].map(verb => `auth_profile_${verb}`), "changes the user's accounts"),
+  agent_set_posture: "changes what a session may do without asking the user",
+  ...each(["user_preset_save", "user_preset_delete", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default"], "changes the settings the user's sessions start with"),
   mcp_import: "connects a server for every session",
   skill_import: "copies a folder of this machine for every session",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
@@ -78,9 +82,28 @@ const record = (v: unknown): Record<string, unknown> => {
   return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {}
 }
 
-/** An agent started by the session of an app may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
+/** Starting or restarting a session is no way to choose what it may do without asking: of `posture` and `mode`, only what restricts is taken, and the
+ *  harness option that skips the questions is not. `readsOnly`: the session restarted may be read-only now, which `plan` would loosen. */
+function postureRefusal(b: AppBoundary, input: Record<string, unknown>, readsOnly = false): string | undefined {
+  const mode = typeof input.mode === "string" ? legacyModePosture(input.mode) : undefined
+  const restricts = (posture: unknown): boolean => posture === "read-only" || (posture === "plan" && !readsOnly)
+  const field = input.posture !== undefined && !restricts(input.posture) ? "posture" : input.mode !== undefined && !restricts(mode) ? "mode"
+    : ![undefined, false, "false"].includes(record(input.options).dangerously_skip_permissions as undefined) ? "options.dangerously_skip_permissions" : undefined
+  return field === undefined ? undefined
+    : `\`${field}\` cannot be given this value by a session of app '${b.appId}': it changes what a session may do without asking the user (\`plan\` and \`read-only\`, which restrict it, are accepted)`
+}
+
+/** The same for the posture a start ends up with, whatever gave it: its fields or a preset. Asked by the spawn itself. */
+export function startedPostureRefusal(b: AppBoundary, input: { posture?: unknown; options?: unknown }): string | undefined {
+  const why = postureRefusal(b, { posture: input.posture, options: input.options })
+  return why === undefined ? undefined : `agent_start: ${why}`
+}
+
+/** An agent started by the session of an app may only be given a posture that restricts it, and may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
 export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
   for (const field of DAEMON_FIELDS) if (input[field] !== undefined) return `\`${field}\` cannot be given by a session of app '${b.appId}'`
+  const posture = postureRefusal(b, input)
+  if (posture !== undefined) return posture
   const resumeFrom = record(input.resumeFrom)
   if (input.resumeFrom !== undefined && (resumeFrom.sessionId === undefined || resumeFrom.label !== undefined || resumeFrom.taskId !== undefined)) {
     return `\`resumeFrom\` must name a session of app '${b.appId}' by its id`
@@ -90,9 +113,20 @@ export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>
   return foreign === undefined ? undefined : `\`${foreign[0]}\` must be a session of app '${b.appId}'`
 }
 
+/** The fields by which a session tool names its session. */
+const SESSION_NAMES = ["sessionId", "id", "idOrName", "slug"] as const
+
+/** Whether a session named here is read-only, or in a posture this cannot compare; one the daemon does not know by that id counts too. */
+function canOnlyReadNow(input: Record<string, unknown>, source: AppSessionSource | undefined): boolean {
+  return SESSION_NAMES.filter(f => input[f] !== undefined).some(f => {
+    const row = source?.sessions.get(text(input[f]) ?? "")
+    return row === undefined || row.posture === "read-only" || typeof row.posture === "object"
+  })
+}
+
 /** A session tool limited to the app's own sessions: each session it names must be one, by its id. */
 function ownSessionRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
-  const field = ["sessionId", "idOrName", "slug"].find(f => input[f] !== undefined && appSessionOf(text(input[f])?.trim())?.boundary.appId !== b.appId)
+  const field = SESSION_NAMES.find(f => input[f] !== undefined && appSessionOf(text(input[f])?.trim())?.boundary.appId !== b.appId)
   return field === undefined ? undefined : `\`${field}\` must be the id of a session of app '${b.appId}'`
 }
 
@@ -153,8 +187,13 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
   if (Object.hasOwn(NEVER, tool)) return `not available to a session of an app ('${boundary.appId}'): it ${NEVER[tool]}`
   if (DRIVER_TOOLS.has(tool)) return `not available to a session of an app ('${boundary.appId}'): it works on files outside the app`
   switch (tool) {
+    case "agent_set_model":
+    case "agent_set_effort":
+      return ownSessionRefusal(boundary, args)
     case "agent_start":
       return agentStartRefusal(boundary, args)
+    case "session_restart":
+      return postureRefusal(boundary, args, canOnlyReadNow(args, source))
     case "maintain_run":
       return isMaintenanceApp(boundary, source) ? undefined : `not available to a session of an app ('${boundary.appId}'): it works on repositories outside the app`
     case "workflow_run_file":

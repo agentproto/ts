@@ -29,6 +29,7 @@ import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-ide
 import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
+import { startedPostureRefusal } from "../../apps/session-refusals/refusal.js"
 import { appSessionOf, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
@@ -674,6 +675,9 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       break
     }
   }
+  // The posture is resolved by now (fields, presets). A continuation keeps the one its session had, which the user chose.
+  const postureWhy = appBoundary && ctx.input.replaces === undefined ? startedPostureRefusal(appBoundary, ctx.input) : undefined
+  if (postureWhy !== undefined) return { ok: false, code: "app_session_posture", message: postureWhy }
   appBoundary = appBoundary ?? ctx.input.appBoundary
   // Before the worktree, the box, the session dir and any billing side effect.
   // Both keys, like the removed-harness check above.

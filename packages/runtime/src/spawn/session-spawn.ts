@@ -858,7 +858,7 @@ export type SpawnAgentSessionResult =
         | "no_cwd"
         | "app_boundary_cwd_outside"
         | "app_boundary_worktree"
-        | "app_boundary_sandbox"
+        | "app_boundary_sandbox" | "app_session_posture"
         | "app_boundary_unenforceable" | "app_harness_unsupported"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"

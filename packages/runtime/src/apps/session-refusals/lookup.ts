@@ -11,7 +11,7 @@ import { spawningCallerContext } from "../../spawn/caller-context.js"
 import { APP_BOUNDARY_META_KEY, boundaryFromMeta, type AppBoundary } from "../boundary.js"
 
 interface SessionRows {
-  get(id: string): { readonly meta?: Readonly<Record<string, string>> | undefined } | undefined
+  get(id: string): { readonly meta?: Readonly<Record<string, string>> | undefined; readonly posture?: unknown } | undefined
 }
 
 /** What one gateway installs. */

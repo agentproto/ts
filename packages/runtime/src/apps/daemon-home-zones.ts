@@ -5,6 +5,10 @@
  * that: `~/.agentproto` itself, or a directory in it, moved to another disk. Everything there is hidden, and only the names of
  * {@link REOPENED} are read again. A file added later is therefore closed until it is named here. What a session needs of its own
  * (its adapter configuration, the zones of its app) is granted by name at launch, and wins over a hidden zone.
+ *
+ * Contract: the links followed are the directory itself and its direct entries. One placed deeper is not looked for, since this runs
+ * at every start and `sessions/` alone can hold a hundred thousand entries. The daemon makes none there: to move data to another
+ * disk, link a direct entry.
  */
 
 import { existsSync, readdirSync, realpathSync } from "node:fs"
@@ -34,14 +38,23 @@ const linksIn = (dir: string): string[] => {
   try { return readdirSync(dir, { withFileTypes: true }).filter(e => e.isSymbolicLink() && !PROGRAMS.has(e.name)).map(e => join(dir, e.name)) } catch { return [] }
 }
 
-/** Real paths to hide, and those to read again inside them. Both empty when the whole of the directory is in the user's home. */
+/** Real paths to hide, and those to read again inside them. Both empty when the directory and its direct entries are really in the user's home. */
 export function daemonHomeZones(): { hidden: string[]; reopened: string[] } {
   const userHome = canonicalizePath(homedir())
   const homes = [...new Set([agentprotoHome(), agentprotoHomeFor({}, homedir())].map(p => canonicalizePath(p)))].filter(p => existsSync(p))
   // In the user's home: already closed. Above it: closing that would close everything.
   const elsewhere = (p: string | undefined): p is string => p !== undefined && !within(p, userHome) && !within(userHome, p)
-  const hidden = new Set([...homes, ...homes.flatMap(linksIn).map(real)].filter(elsewhere))
-  // Only a name that is really there: a link inside it could lead to a closed file.
-  const reopened = homes.filter(elsewhere).flatMap(home => REOPENED.map(name => join(home, name)).filter(p => real(p) === p))
-  return { hidden: [...hidden], reopened }
+  const links = homes.flatMap(linksIn).map(link => ({ link, target: real(link) })).filter((l): l is { link: string; target: string } => elsewhere(l.target))
+  const hidden = [...new Set([...homes.filter(elsewhere), ...links.map(l => l.target)])]
+  const reopened = homes.flatMap(home => REOPENED.flatMap(name => {
+    const [entry = "", ...rest] = name.split("/")
+    // The entry itself may be a link to another disk, as long as nothing else of the daemon is there.
+    const moved = links.find(l => l.link === join(home, entry))?.target
+    const others = [...homes, ...links.filter(l => l.link !== join(home, entry)).map(l => l.target)]
+    if (moved !== undefined && others.some(o => within(o, moved) || within(moved, o))) return []
+    const p = join(moved ?? join(home, entry), ...rest)
+    // Only a name that is really there: a link inside it could lead to a closed file.
+    return hidden.some(h => within(p, h)) && real(p) === p ? [p] : []
+  }))
+  return { hidden, reopened }
 }

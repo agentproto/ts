@@ -216,4 +216,25 @@ describe("the daemon's own directory outside the user's home", () => {
     symlinkSync(join(disk, "sessions"), join(disk, "node", "lib", "node_modules"))
     expect(zones().readOnly).toEqual([appDir, ...["npm/bin", "shims", "command-guard/mode"].map(p => join(disk, p))])
   })
+
+  it("re-opens a listed entry that is itself a link to another disk, unless it leads to other data of the daemon", () => {
+    const own = join(home, ".agentproto"), shims = join(other, "shims"), guard = join(other, "guard")
+    for (const d of [own, shims, guard]) mkdirSync(d, { recursive: true })
+    for (const f of ["mode", "journal.jsonl"]) writeFileSync(join(guard, f), "")
+    symlinkSync(shims, join(own, "shims")); symlinkSync(guard, join(own, "command-guard"))
+    expect(zones().hidden.sort()).toEqual([guard, shims])
+    expect(zones().readOnly).toEqual([appDir, shims, join(guard, "mode")])
+    symlinkSync(shims, join(own, "sessions"))
+    expect(zones().readOnly).toEqual([appDir, join(guard, "mode")])
+    // The same when the whole directory is a link: an entry that leads to another one of it stays closed.
+    rmSync(own, { recursive: true })
+    symlinkSync(disk, own); mkdirSync(join(disk, "sessions")); symlinkSync(join(disk, "sessions"), join(disk, "shims"))
+    expect(zones().readOnly).toEqual([appDir])
+  })
+
+  it("follows the links of the first level only, as its contract says", () => {
+    mkdirSync(join(home, ".agentproto", "sessions"), { recursive: true })
+    symlinkSync(disk, join(home, ".agentproto", "sessions", "deeper"))
+    expect(zones().hidden).toEqual([])
+  })
 })
