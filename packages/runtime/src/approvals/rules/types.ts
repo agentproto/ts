@@ -139,7 +139,7 @@ export interface AgentIdentity {
   operator?: string
   /**
    * The launch named this operator without proving it. The rules written for it still hold the agent back (its own
-   * `ask` and `deny`), but its own `allow` is read as if it were not written: resolution goes on with the rules it
+   * `ask` and `deny`), but its own `allow` (and `notify`, unless stricter) is read as if it were not written: resolution goes on with the rules it
    * extends, the launcher's and the defaults.
    */
   unproved?: true

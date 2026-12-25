@@ -21,7 +21,7 @@
  *  block. (2) A `deny` of hooks.json refuses the call (the owner can still
  *  admit an exception through `approval_request`); it is no longer a card.
  *  (3) The call gate (`approvals/call-gate/`) applies the written
- *  `approvals.rules`: `allow` lets the call through, `ask` opens one request
+ *  `approvals.rules`: `allow` lets the call through, `notify` too after writing a notice, `ask` opens one request
  *  for the rule's responders, `deny` refuses with a stable code. (4) The
  *  remaining hooks rules and the `tools.modes` pin below.
  *

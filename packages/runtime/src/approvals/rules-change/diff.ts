@@ -77,8 +77,8 @@ const word = (e: Entry | undefined): string => (e === undefined ? "no rule" : e.
 
 /**
  * The words of a change, with one rule: only a `deny` that is added, or a verdict raised in the same place, TIGHTENS.
- * Whatever can loosen is in `loosens`: a new `allow`, a new `ask` (an agent's `ask` under a common `deny` loosens it),
- * a verdict lowered, a `deny` or `ask` removed. What depends on the rest of the block goes to `other`, and the line
+ * Whatever can loosen is in `loosens`: a new `allow` or `notify`, a new `ask` (an agent's `ask` under a common `deny` loosens it),
+ * a verdict lowered, a `deny`, `ask` or `notify` removed. What depends on the rest of the block goes to `other`, and the line
  * says so: a removed `allow`, a changed `extends`, `approver`, `exception` or `"*"` that keeps its verdict.
  */
 export function diffRules(before: unknown, after: unknown): RulesDiff {

@@ -201,7 +201,8 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     const loaded = await deps.loadRules()
     const verdicts = loaded !== "unreadable" && hasBlock(loaded.input) ? await verdictsOf(call) : new Map<string, Verdict | undefined>()
     const settled = resolveLoaded(loaded, () => deps.chainOf(call.sessionId), policyCallOf(call), { policyVerdict: ref => verdicts.get(ref) })
-    const reports = settled.reports
+    // A copy: the array belongs to rules the reader keeps between calls, and this call may add its own report.
+    const reports = [...settled.reports]
     let resolution: PolicyResolution | undefined = settled.resolution
     const tell = (r: RuleReport): void => {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }

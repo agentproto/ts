@@ -81,7 +81,7 @@ export function describePolicy(policy: PolicyResolution): { policy: PolicyResolu
     : policy.source === "sealed" ? "the sealed copy of the rules"
     : policy.source === "unreadable" ? "rules that cannot be read: the owner is asked"
     : "a refusal no rule changes"
-  // An agent whose operator was named without proof: its own `allow` did not count, and the explanation says which.
+  // An agent whose operator was named without proof: its own `allow` or `notify` did not count, and the explanation says which.
   const ignored = policy.ignoredOwnAllow === undefined
     ? ""
     : `; the \`allow\` (or \`notify\`) written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`

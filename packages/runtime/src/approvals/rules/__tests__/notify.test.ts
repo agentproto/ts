@@ -333,6 +333,16 @@ describe("at the gate", () => {
     expect(await gate({ writeNotice: undefined }).check(call())).toMatchObject({ kind: "ask" })
   })
 
+  it("a failed write reports on its own call only: the rules kept between calls are not changed", async () => {
+    const loaded = { input: { ...rules, reports: [] }, sealMissing: false }
+    let broken = true
+    const g = gate({ loadRules: async () => loaded, writeNotice: n => { if (broken) throw new Error("disk full"); store.record(n) } })
+    for (let i = 0; i < 3; i += 1) expect((await g.check(call())).reports).toHaveLength(1)
+    broken = false
+    expect(await g.check(call())).toMatchObject({ kind: "pass", verdict: "notify", reports: [] })
+    expect(loaded.input.reports).toEqual([])
+  })
+
   it("a refused content stays refused, with no notice", async () => {
     refused = true
     expect(await gate().check(call())).toMatchObject({ kind: "refuse", refusal: { code: "refused_content" } })

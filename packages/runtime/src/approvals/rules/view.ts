@@ -161,7 +161,7 @@ export type PreviewDecision =
   | { kind: "path" }
 
 export const ASSUMED = [
-  "the agent is read as launched with its operator PROVED: for a session whose operator was named without proof, its own `allow` would have no effect",
+  "the agent is read as launched with its operator PROVED: for a session whose operator was named without proof, its own `allow` would have no effect, and its own `notify` would count only where it makes the answer stricter",
   "the agent is read as launched by nobody, with no launcher's rule above it",
 ]
 export const NOT_FORESEEN = [

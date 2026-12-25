@@ -1,6 +1,6 @@
 /**
  * The other commands a command line runs, read out of how the line is written (quotes, substitutions, launchers in front, a command
- * given to a shell as a string). A rule of `deny` or `ask` is also matched against these texts; an `allow` never is: it recognises
+ * given to a shell as a string). A rule of `deny`, `ask` or `notify` is also matched against these texts; an `allow` never is: it recognises
  * nothing more than the text as written. `splitCompound` is not used here and is not changed: what an `allow` relies on stays as it was.
  *
  * Tables follow the BSD tools on macOS (`man env nice xargs caffeinate`) and the common GNU ones (`timeout`, `stdbuf`, `ionice`, `setsid`

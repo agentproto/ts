@@ -417,7 +417,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     const a = answerForSubject(p, s.subject, s.match, s.doubt, ids)
     if (a) answers.push(a)
   }
-  // The other readings of a command: only a written `deny` or `ask` counts, and a doubtful reading asks a person, it never refuses.
+  // The other readings of a command: only a written `deny`, `ask` or `notify` counts, and a doubtful reading asks a person, it never refuses.
   for (const r of readings) {
     const a = answerForSubject(p, r.uncertain !== undefined ? { ...r.subject, uncertain: r.uncertain } : r.subject, r.text, false, ids)
     if (a === undefined || a.verdict === "allow" || (a.reason !== "agent-rule" && a.reason !== "shared-rule")) continue
