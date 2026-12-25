@@ -1,6 +1,6 @@
 /** What changes in the start of an app's session: where its daemon mount points, and what of this machine stays open to it. */
 
-import { isOnThisMachine, localServiceSettings } from "@agentproto/command-sandbox"
+import { appProcessEnv, isOnThisMachine, localServiceSettings } from "@agentproto/command-sandbox"
 import { SESSION_TOKEN_FILE_ENV } from "../../sessions/token-file/shape.js"
 import { targetsDaemonGateway } from "../../spawn/session-spawn/mcp-mounts.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
@@ -58,10 +58,11 @@ export function planMounts(mounts: readonly Mount[] | undefined, daemonMcpUrl: s
 
 /**
  * The names of the settings that send the harness to a program of this machine (its model, a proxy): those given for this start, and
- * those of the daemon's environment it does not replace. Never a value. The harness looks again at the environment it really gives.
+ * those of the short list an app's process inherits and it does not replace. Never a value. The harness looks again at the environment
+ * it really gives: it alone refuses an inherited address of the session's provider, once the access is open, which is then closed again.
  */
 export function localServices(opts: StartOptions, inherited: NodeJS.ProcessEnv = process.env): string[] {
-  const found: string[] = localServiceSettings({ ...inherited, ...opts.env })
+  const found: string[] = localServiceSettings({ ...appProcessEnv(inherited), ...opts.env })
   const look = (value: unknown, name: string): void => {
     if (typeof value === "string") {
       const url = /^(https?|wss?|socks\w*):\/\//i.test(value) ? urlOf(value) : undefined
