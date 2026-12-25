@@ -36,9 +36,14 @@ export function byRequester<T>(r: ApprovalRequester, cases: RequesterCases<T>): 
   }
 }
 
-/** The actor an audit line names for this requester. */
-export const auditActorOf = (r: ApprovalRequester): { actorKind: "agent" | "operator"; actorId: string } =>
-  byRequester(r, {
+export interface AuditActor {
+  actorKind: "agent" | "operator"
+  actorId: string
+}
+
+/** The actor an audit line names for this requester. The type argument is explicit: inferred from the first case, `T` would narrow to one kind. */
+export const auditActorOf = (r: ApprovalRequester): AuditActor =>
+  byRequester<AuditActor>(r, {
     session: s => ({ actorKind: "agent", actorId: s.sessionId }),
     operator: () => ({ actorKind: "operator", actorId: "local" }),
     // Not the operator: the audit names the page's app and short key, under the agent kind the trail already knows.
