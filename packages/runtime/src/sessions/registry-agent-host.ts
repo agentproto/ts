@@ -53,6 +53,7 @@ import {
 } from "../apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
+import { stageSpawningCaller } from "../spawn/caller-context.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 
@@ -646,6 +647,21 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
     // No session token is minted for a workflow step: noted before the start, so it reads as one that was given none.
     noteNoSessionToken(stepSessionId)
+    const stepEnv = await withSessionCommandGuardEnv({
+      // The worktree's session env file, same layering as
+      // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
+      // environment, below the identity vars.
+      ...loadWorktreeSessionEnv(cwd),
+      [SESSION_ID_ENV]: stepSessionId,
+      [WORKSPACE_SLUG_ENV]: workspaceSlug,
+      // The owning app's resolved data dir (AIP-53 data plan): a step
+      // session of an app-owned run never falls back to a hard-coded
+      // `<appDir>/data`. Beside the identity vars, so the ambient
+      // environment can never shadow it.
+      ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
+    })
+    // The daemon knows whose session this is from its start, before the descriptor below exists.
+    const unstage = boundary ? stageSpawningCaller(stepSessionId, { meta: boundaryMeta(boundary) }) : undefined
     const agentSession = await resolved.startSession({
       cwd,
       launchIdentity: launchId,
@@ -653,19 +669,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
-      env: await withSessionCommandGuardEnv({
-        // The worktree's session env file, same layering as
-        // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
-        // environment, below the identity vars.
-        ...loadWorktreeSessionEnv(cwd),
-        [SESSION_ID_ENV]: stepSessionId,
-        [WORKSPACE_SLUG_ENV]: workspaceSlug,
-        // The owning app's resolved data dir (AIP-53 data plan): a step
-        // session of an app-owned run never falls back to a hard-coded
-        // `<appDir>/data`. Beside the identity vars, so the ambient
-        // environment can never shadow it.
-        ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
-      }),
+      env: stepEnv,
       ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
       ...(harness?.model !== undefined ? { model: harness.model } : {}),
       ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
@@ -673,6 +677,9 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(mcpServers ? { mcpServers } : {}),
       ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
       ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
+    }).catch((err: unknown) => {
+      unstage?.()
+      throw err
     })
     const desc = this.registry.spawnAgent({
       id: stepSessionId,
@@ -734,6 +741,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
         : {}),
       ...(effectiveRoute !== undefined ? { route: effectiveRoute } : {}),
     })
+    unstage?.()
     this.unreleased.add(desc.id)
     this.recordStepSession(opts, desc.id)
     await this.killIfCancelledDuringSpawn(desc.id)

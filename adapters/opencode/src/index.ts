@@ -184,6 +184,8 @@ export const opencode: AgentCliHandle = defineHarness({
   // grants it too), so the mount survives. Unlike `credentialDataHome` this
   // applies to EVERY confined spawn, credential or not.
   stateHome: { env: "XDG_STATE_HOME", defaultDir: ".local/state" },
+  // `opencode acp` starts `opencode serve --port 0` and talks to it over 127.0.0.1.
+  needsLocalServer: true,
   // opencode reads its GLOBAL config at startup even when
   // `OPENCODE_CONFIG_CONTENT` carries the per-session overrides. A confined
   // spawn (workflow agent step under an app boundary) denies `$HOME`, so

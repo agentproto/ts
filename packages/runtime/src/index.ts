@@ -15,7 +15,7 @@
  * server.
  */
 import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
-import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
+import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
@@ -2492,7 +2492,7 @@ export async function createGateway(
   givenOpts: CreateGatewayOptions,
 ): Promise<GatewayHandle> {
   // Every session this gateway starts goes through its adapter resolver: the native lines are applied there, once.
-  const opts = withNativeLinesOptions(givenOpts)
+  const appDoors = createAppDoors(); const opts = appDoors.options(withNativeLinesOptions(givenOpts))
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
@@ -2886,7 +2886,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3873,7 +3873,7 @@ export async function createGateway(
     persist, ...hostReleaseOf(opts),
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
-  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
+  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry, () => appDoors.isOn()); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -4846,7 +4846,7 @@ export async function createGateway(
       workspace,
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
-      wrap: s => withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined })),
+      wrap: s => withDoorTools(withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined }))),
     })
     // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
     const callerMeta = bareClaim ? undefined : callerContext?.meta
@@ -6121,7 +6121,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }),
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }), appDoors,
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),

@@ -160,6 +160,23 @@ describe("app boundary: claude-code isolated settings", () => {
     })
   })
 
+  it("does not start when this machine is closed and the daemon's own environment sends the agent to it", async () => {
+    const start = (localPorts?: number[], env?: Record<string, string>) =>
+      createAgentCliRuntime(defineHarness(claudeCodeLike())).start({ cwd: base, ...(env ? { env } : {}), ...(localPorts ? { fsZones: { readOnly: [], writable: [], localPorts } } : {}) })
+    vi.stubEnv("HTTPS_PROXY", "http://user:secret@127.0.0.1:3128")
+    try {
+      const refused = await start([]).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*HTTPS_PROXY/)
+      expect(refused).not.toContain("secret")
+      expect(spawnCalls).toEqual([])
+      // Judged on what the program receives: a launch that replaces the variable is not refused for it.
+      await expect(start([], { HTTPS_PROXY: "http://proxy.acme.test:3128", ANTHROPIC_BASE_URL: "http://localhost:4000" })).rejects.toThrow(/ and ANTHROPIC_BASE_URL \(/)
+      // With this machine open, nothing changes.
+      await start()
+      expect(spawnCalls[0]!.env.HTTPS_PROXY).toContain("127.0.0.1")
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it.runIf(backendAvailable)(
     "fsZones registers writable zones as additionalDirectories and confines the child argv",
     async () => {

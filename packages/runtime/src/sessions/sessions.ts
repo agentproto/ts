@@ -19,7 +19,7 @@
  *   - CLI `agentproto sessions` (TUI navigation + attach)
  *   - acme-web Active tab (session cards + terminal viewer)
  */
-import { agentprotoHome } from "../agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"; import { isClosedSession } from "../apps/door/closed-session.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -1557,10 +1557,10 @@ export function createSessionsRegistry(opts?: {
   const onPrCreatedBox: { fn?: (sessionId: string, pr: { url: string; number: number }) => void } = {}
   const baseTranscriptWriter = createTranscriptWriter({
     baseDir: transcriptBaseDir,
-    onPrCreated: (sessionId, pr) => onPrCreatedBox.fn?.(sessionId, pr),
+    onPrCreated: (sessionId, pr) => isClosedSession(sessionId) ? undefined : onPrCreatedBox.fn?.(sessionId, pr),
     onWorkflowDispatched: (sessionId, dispatch) => {
       const desc = sessions.get(sessionId)?.desc
-      if (desc) opts?.onWorkflowDispatched?.(sessionId, dispatch, desc)
+      if (desc && !isClosedSession(sessionId)) opts?.onWorkflowDispatched?.(sessionId, dispatch, desc)
     },
   })
   // Sibling writer for PTY (`terminal`) sessions — same per-id directory,

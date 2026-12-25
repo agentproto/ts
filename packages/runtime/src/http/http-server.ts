@@ -5529,7 +5529,7 @@ export async function startHttpServer(
     server.once("error", reject)
     server.listen(opts.port, bind, () => resolve())
   })
-  await mcpSandbox.listen(bind)
+  await mcpSandbox.listen(bind); opts.appDoors?.attach({ factory: opts.mcpServerFactory, serve: serveMcp })
 
   return {
     url: `http://${bind}:${opts.port}`,
@@ -5543,7 +5543,7 @@ export async function startHttpServer(
       // down its underlying TCP socket; live WS connections receive
       // a close frame from the kernel.
       wss.close()
-      await mcpSandbox.close()
+      await mcpSandbox.close(); await opts.appDoors?.detach()
       // Open `events/stream` responses end with their final frame (bounded wait), before sockets are severed.
       streamsClosing.abort()
       if (openStreams.size > 0) {

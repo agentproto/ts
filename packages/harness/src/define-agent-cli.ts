@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import type { Readable } from "node:stream"
+import { localServiceSettings } from "@agentproto/command-sandbox"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
 import {
@@ -1093,6 +1094,18 @@ export function createAgentCliRuntime(
             ),
           )
         }
+      }
+
+      // `fsZones.localPorts` closes this machine's own addresses. Judged on the
+      // env the child really gets, inherited variables included: a proxy or a
+      // model served here would only fail later, with no clear reason.
+      const local = opts?.fsZones?.localPorts ? localServiceSettings(env) : []
+      if (local.length > 0) {
+        await releaseStateHome()
+        throw new Error(
+          `agent-cli '${definition.id}': not started: this machine's own addresses are closed to this session, and ` +
+            `${local.join(", ")} (from the daemon's environment or the launch) sends it to one of them.`,
+        )
       }
 
       // The print arm spawns a fresh subprocess per turn — no

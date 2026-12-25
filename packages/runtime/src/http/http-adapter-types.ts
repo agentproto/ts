@@ -163,7 +163,7 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  `commandSandbox: "off"`) and, on claude-code, registers the writable
      *  zones as `additionalDirectories`. Only passed to adapters whose
      *  resolver entry sets `supportsFsZones`. */
-    fsZones?: { readOnly: string[]; writable: string[]; hidden?: string[]; unreadable?: string[] }
+    fsZones?: { readOnly: string[]; writable: string[]; hidden?: string[]; unreadable?: string[]; localPorts?: number[] }
     /** Don't load the host repo's CLAUDE.md/AGENTS.md above the session cwd
      *  (claude-code: `claudeMdExcludes`). Only passed to adapters whose
      *  resolver entry sets `supportsHostContextIsolation`. */
@@ -210,6 +210,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    *  an explicit `session:harness-warning` (or is refused when the app
    *  declares `boundaries.enforce: "required"`). */
   supportsFsZones?: boolean
+  /** True when `startSession` honours `fsZones.localPorts` (this machine's own
+   *  addresses closed to the adapter's process). Omitted/false: an app's
+   *  session does not start on this adapter while `apps.door` is on. */
+  closesLocalPorts?: boolean
   /** True when `startSession` honours `commandSandboxWrites` and
    *  `commandSandboxUnreadable` (the adapter's
    *  own spawn goes through the OS sandbox write scope). Omitted/false ⇒ a
