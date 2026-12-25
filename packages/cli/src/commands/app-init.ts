@@ -61,6 +61,21 @@ const VERIFY_TIMEOUT_MS = 10 * 60 * 1000
  */
 const DAEMON_TOOL_SET: ReadonlySet<string> = new Set(DAEMON_TOOL_NAMES)
 
+/**
+ * `imported:<alias>/<tool>` split, or undefined when malformed. Same rule as
+ * the install-time check (`apps/install/ui-tool-check.ts`, not exported from
+ * the runtime package, so mirrored here).
+ */
+function parseImportedUiTool(name: string): { alias: string; tool: string } | undefined {
+  const prefix = "imported:"
+  if (!name.startsWith(prefix)) return undefined
+  const rest = name.slice(prefix.length)
+  const slash = rest.indexOf("/")
+  return slash <= 0 || slash === rest.length - 1
+    ? undefined
+    : { alias: rest.slice(0, slash), tool: rest.slice(slash + 1) }
+}
+
 function isKnownUiTool(name: string): boolean {
   return name.startsWith("app_") || DAEMON_TOOL_SET.has(name)
 }
@@ -423,18 +438,31 @@ export async function collectAppFindings(appDir: string): Promise<{
       }
     }
 
-    // 3. ui.tools entries must be known daemon tools, app_* tools, or an
+    // 3. ui.tools entries must be known daemon tools, app_* tools,
+    //    `imported:<alias>/<tool>` (the import itself is checked at install), or an
     //    AIP-14 bundled tool the app itself ships (.agentproto/tools/<id>/TOOL.md).
     //    The runtime accepts the same surface (see dispatchAllowlistedAppTool G1).
     if (fm.uiTools !== undefined) {
       for (const tool of fm.uiTools) {
-        if (!isKnownUiTool(tool) && !bundledToolIds.has(tool)) {
+        if (tool.startsWith("imported:") && parseImportedUiTool(tool) === undefined) {
+          findings.push({
+            scope: "ui.tools",
+            level: "error",
+            message:
+              `malformed imported tool '${tool}': expected 'imported:<alias>/<tool>' ` +
+              `with a non-empty alias and tool name.`,
+          })
+        } else if (
+          !isKnownUiTool(tool) &&
+          !bundledToolIds.has(tool) &&
+          parseImportedUiTool(tool) === undefined
+        ) {
           findings.push({
             scope: "ui.tools",
             level: "error",
             message:
               `unknown tool '${tool}': ui.tools entries must be app_* tools, ` +
-              `a bundled app tool id (.agentproto/tools/<id>/TOOL.md), or a tool ` +
+              `imported:<alias>/<tool>, a bundled app tool id (.agentproto/tools/<id>/TOOL.md), or a tool ` +
               `the agentproto daemon registers (${DAEMON_TOOL_NAMES.length} known ` +
               `to this CLI version; a newer daemon tool needs a newer CLI).`,
           })

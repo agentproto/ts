@@ -435,6 +435,36 @@ describe("agentproto app validate", () => {
     expect(report.ok).toBe(true)
   })
 
+  it("accepts a well-formed imported:<alias>/<tool> in ui.tools", async () => {
+    const appDir = await scaffoldTrame("imported-ok")
+    await addUiTool(appDir, "imported:acme/lookup")
+    const { stdout } = await captureJson(() => runAppValidate([appDir, "--json"]))
+    expect(parseReport(stdout).findings.filter((f) => f.scope === "ui.tools")).toEqual([])
+  })
+
+  it.each(["imported:", "imported:x", "imported:/y", "imported:x/"])(
+    "rejects malformed %s in ui.tools",
+    async (bad) => {
+      const appDir = await scaffoldTrame("imported-bad")
+      await addUiTool(appDir, bad)
+      const { code, stdout } = await captureJson(() => runAppValidate([appDir, "--json"]))
+      expect(code).toBe(1)
+      const f = parseReport(stdout).findings.filter((x) => x.scope === "ui.tools")
+      expect(f).toHaveLength(1)
+      expect(f[0]!.message).toContain("imported:<alias>/<tool>")
+    },
+  )
+
+  async function addUiTool(appDir: string, tool: string): Promise<void> {
+    const appMdPath = join(appDir, ".agentproto", "APP.md")
+    const appMd = await readFile(appMdPath, "utf8")
+    await writeFile(
+      appMdPath,
+      appMd.replace("    - app_state_list\n", `    - app_state_list\n    - "${tool}"\n`),
+      "utf8",
+    )
+  }
+
   it("fails when ui.tools declares an unknown tool", async () => {
     const appDir = await scaffoldTrame("unknown-tool")
     const appMdPath = join(appDir, ".agentproto", "APP.md")
