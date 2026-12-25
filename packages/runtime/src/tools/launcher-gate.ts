@@ -13,6 +13,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
+import { resolveDottedRecord, type ExposingApp } from "./session-restrictions/dotted-names.js"
 
 /** Why the step must not run, or undefined when every launcher may call the tool. Waits when a rule asks a person. */
 export async function launcherRefusal(input: {
@@ -49,10 +50,11 @@ export async function launcherRefusal(input: {
  * A session may be limited on purpose to start a workflow whose steps use other tools, so a tool outside its surface lists
  * (`allowTools`, `denyTools`, a profile) does not refuse the step; the step is only reported. Returns the line to report, if any.
  */
-export function surfaceNote(input: { tool: string; /** The names the tool is reachable under; the step is reported only when none of them is admitted. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
+export function surfaceNote(input: { tool: string; /** The names the tool is reachable under; the step is reported only when none of them is admitted. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get">; /** The apps a name written with dots is resolved against, as the gateway resolves a session's lists. */ apps?: () => readonly ExposingApp[] }): string | undefined {
   for (const l of input.launchers ?? []) {
-    const r = input.sessions.get(l.sessionId)?.toolRestrictions
-    if (r === undefined) continue
+    const recorded = input.sessions.get(l.sessionId)?.toolRestrictions
+    if (recorded === undefined) continue
+    const r = input.apps === undefined ? recorded : resolveDottedRecord(recorded, input.apps)
     const lists = { ...(r.allowTools ? { allowTools: new Set(r.allowTools) } : {}), ...(r.denyTools ? { denyTools: new Set(r.denyTools) } : {}) }
     if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is outside the tool lists of the session that started this run (${l.sessionId}); the step runs, because only explicit refusals refuse a step`
   }

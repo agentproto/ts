@@ -2,7 +2,7 @@ import { spawningCallerContext } from "../../spawn/caller-context.js"
 import { effectiveToolLists } from "./restrictions.js"
 import { NO_TOOL, type ToolLists } from "../tool-subset.js"
 import { expandDottedGrants, resolveDottedNames, resolveDottedRecord, warnDottedOptIn, type DottedWarn, type ExposingApp } from "./dotted-names.js"
-import { setGrantExpander } from "../tool-deny-refusal.js"
+import { addGrantExpander } from "../tool-deny-refusal.js"
 import type { SessionToolRestrictions } from "./types.js"
 
 
@@ -40,8 +40,19 @@ export function withSessionRestrictions<R>(
   exposed?: { apps: () => readonly ExposingApp[]; warn?: DottedWarn },
 ): McpServerFactory<R> {
   const apps = exposed?.apps ?? (() => [])
-  if (exposed) setGrantExpander(grants => expandDottedGrants(grants, apps, exposed.warn))
-  const recordedFor = (id: string) => (sessions.get(id) ?? spawningCallerContext(id))?.toolRestrictions
+  const known = (id: string) => sessions.get(id) ?? spawningCallerContext(id)
+  const recordedFor = (id: string) => known(id)?.toolRestrictions
+  // Held weakly: the expander goes away with the sessions registry of this gateway, and is only asked about its own sessions.
+  if (exposed) {
+    const own = new WeakRef(sessions)
+    const remove = addGrantExpander({
+      owns: id => own.deref()?.get(id) !== undefined,
+      expand: grants => {
+        if (own.deref() === undefined) { remove(); return grants }
+        return expandDottedGrants(grants, apps, exposed.warn)
+      },
+    })
+  }
   return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken) => {
     const records = [...new Set([callerSessionId, credentialSessionId].filter((id): id is string => id !== undefined))]
       .map(recordedFor)
@@ -51,7 +62,8 @@ export function withSessionRestrictions<R>(
       allowTools: resolveDottedNames(allowTools, apps, "allow", exposed?.warn),
     }
     for (const record of records) lists = effectiveToolLists(lists, resolveDottedRecord(record, apps, exposed?.warn))
-    if (callerSessionId !== undefined) warnDottedOptIn(sessions.get(callerSessionId)?.exposedToolOptIn, apps, exposed?.warn)
+    // The opt-in is read where the lists are: the registry row, else what a session still starting staged, for the caller and the credential's session.
+    for (const id of new Set([callerSessionId, credentialSessionId])) if (id !== undefined) warnDottedOptIn(known(id)?.exposedToolOptIn, apps, exposed?.warn)
     // A recorded profile outranks the daemon-wide default profile, as a `?profile=` query does; the
     // allowlist above already keeps it from widening a URL that names another one.
     const recordedProfile = records.find(r => r.profile)?.profile

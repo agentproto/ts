@@ -15,14 +15,39 @@ export interface ToolDenyRefusal {
   reason: string
 }
 
-let expandGrants: ((grants: readonly Grant[]) => readonly Grant[]) | undefined
+/** What one gateway installs: the sessions it owns, and how it widens a grant that names a tool with dots. */
+interface GrantExpander {
+  /** Whether `sessionId` is one of the sessions of the gateway that installed this expander. */
+  readonly owns: (sessionId: string) => boolean
+  readonly expand: (grants: readonly Grant[]) => readonly Grant[]
+}
+
+const expanders = new Set<GrantExpander>()
 
 /**
- * Installed once by the gateway: widens the grants that name a tool with dots to the exposed tools it stands for, so every
- * place that judges a refusal reads the same one (see `session-restrictions/dotted-names.ts`). Absent: grants are read as written.
+ * Installed by a gateway: widens the grants that name a tool with dots to the exposed tools it stands for, so every place
+ * that judges a refusal reads the same one (see `session-restrictions/dotted-names.ts`). Each gateway adds its own, and a
+ * refusal for a session is widened by the expander of the gateway that owns the session, with that gateway's apps; a
+ * session no gateway owns (one that is gone, or none) is widened by the latest one. Returns the function that removes it.
+ * None installed: grants are read as written.
  */
-export function setGrantExpander(fn: ((grants: readonly Grant[]) => readonly Grant[]) | undefined): void {
-  expandGrants = fn
+export function addGrantExpander(expander: GrantExpander): () => void {
+  expanders.add(expander)
+  return () => void expanders.delete(expander)
+}
+
+/** For tests: forget every installed expander. */
+export function resetGrantExpanders(): void {
+  expanders.clear()
+}
+
+function expanderFor(sessionId: string | undefined): GrantExpander | undefined {
+  let latest: GrantExpander | undefined
+  for (const e of expanders) {
+    if (sessionId !== undefined && e.owns(sessionId)) return e
+    latest = e
+  }
+  return latest
 }
 
 /** The refusal for `tool` (a bare built-in name or `<server>/<name>`), or
@@ -39,7 +64,7 @@ export function toolDenyRefusal(
       : { kind: "operator", via: "anonymous-local" },
     "tool.invoke",
     { kind: "tool", name: tool },
-    { policy: { inputs: [{ default: "allow", grants: [...(expandGrants ? expandGrants(grants) : grants)] }] } },
+    { policy: { inputs: [{ default: "allow", grants: [...(expanderFor(callerSessionId)?.expand(grants) ?? grants)] }] } },
   )
   if (decision.allow) return undefined
   return {

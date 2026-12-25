@@ -105,7 +105,7 @@ export async function resolveAppToolsForWorkflow(
           if (refused) throw new Error(`tool "${tool.id}" is refused to the session that started this run (${l.sessionId}): ${refused.reason}`)
         }
         if (approvalDeps.sessions !== undefined) {
-          const note = surfaceNote({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions })
+          const note = surfaceNote({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions, apps: () => appRegistry.listApps() })
           if (note !== undefined) approvalDeps.note?.(note)
         }
         // The call is made for the latest of them (the one that is told of the run); the others are asked the same questions.
