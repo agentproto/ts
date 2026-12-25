@@ -70,6 +70,13 @@ export async function handleCron(
       json(400, { error: "invalid_body", message: "catchUp must be a boolean" })
       return true
     }
+    let retry: { attempts: number; delayMs: number } | undefined
+    try {
+      retry = normalizeCronRetry(b.retry)
+    } catch (err) {
+      json(400, { error: "invalid_body", message: err instanceof Error ? err.message : String(err) })
+      return true
+    }
     try {
       const job = await scheduler.create({
         label: typeof b.label === "string" ? b.label : undefined,
@@ -78,6 +85,7 @@ export async function handleCron(
         recurring: typeof b.recurring === "boolean" ? b.recurring : true,
         action: action as import("../../automation/cron-scheduler.js").CronAction,
         ...(typeof b.catchUp === "boolean" ? { catchUp: b.catchUp } : {}),
+        ...(retry ? { retry } : {}),
         ...(b.notify !== undefined
           ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),

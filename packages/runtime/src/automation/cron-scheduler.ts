@@ -126,6 +126,36 @@ export type { CronCreator }
 
 // ── Public types ─────────────────────────────────────────────────────
 
+/**
+ * In-run retry of a failed action. When a `tool` or `command` action throws
+ * or reports a failure, it is run again up to `attempts` more times, waiting
+ * `delayMs` before each one. The run is recorded once, with the last attempt's
+ * outcome, so a transient failure that a retry clears never counts toward
+ * `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions:
+ * re-running those could start a second session.
+ */
+export interface CronRetry {
+  attempts: number
+  delayMs: number
+}
+
+export function normalizeCronRetry(value: unknown): CronRetry | undefined {
+  if (value === undefined || value === null) return undefined
+  const v = value as Partial<CronRetry>
+  if (
+    typeof v !== "object" ||
+    !Number.isInteger(v.attempts) ||
+    (v.attempts as number) < 1 ||
+    (v.attempts as number) > 5 ||
+    typeof v.delayMs !== "number" ||
+    !Number.isFinite(v.delayMs) ||
+    v.delayMs < 0 ||
+    v.delayMs > 3_600_000
+  )
+    throw new Error("cron retry must be {attempts: integer 1-5, delayMs: 0-3600000}")
+  return { attempts: v.attempts as number, delayMs: v.delayMs }
+}
+
 export interface CronJob {
   id: string
   label?: string
@@ -168,6 +198,8 @@ export interface CronJob {
    * Defaults to {@link DEFAULT_MAX_CONSECUTIVE_FAILURES} (2).
    */
   maxConsecutiveFailures?: number
+  /** Re-run a failed `tool` or `command` action in the same run. See {@link CronRetry}. */
+  retry?: CronRetry
   /**
    * Per-job bound (ms) on how long to follow a spawned session's first turn
    * before recording `timeout`. Defaults to the scheduler's
@@ -225,6 +257,8 @@ export interface CronUpdate {
   /** Set/replace; `null` clears it (back to `always`). */
   notify?: CronNotify | null
   maxConsecutiveFailures?: number
+  /** Set/replace; `null` clears it. */
+  retry?: CronRetry | null
   runTimeoutMs?: number
   /** Force missed-fire catch-up on (`true`) or off (`false`) — see {@link CronJob.catchUp}. */
   catchUp?: boolean
@@ -273,6 +307,7 @@ export interface CronScheduler {
     /** Omitted means `always`. See {@link CronJob.notify}. */
     notify?: CronNotify
     maxConsecutiveFailures?: number
+    retry?: CronRetry
     runTimeoutMs?: number
     catchUp?: boolean
     /** Creating session id — see {@link CronJob.ownedBy}. Defaults the job's
@@ -672,6 +707,22 @@ export function createCronScheduler(opts: {
   // `prompt-session` target resolution + delivery (cron/prompt-session-target.ts).
   const promptSession = createPromptSessionTarget({ registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl })
   const { promptTargetSessionId } = promptSession
+
+  /** `executeAction`, re-run per `job.retry` for a `tool` / `command` action
+   *  that throws. The lease (`state.running`) is held across the waits, so no
+   *  tick can start a second run meanwhile. */
+  const executeWithRetry = async (job: CronJob) => {
+    const retry =
+      job.action.kind === "tool" || job.action.kind === "command" ? job.retry : undefined
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await executeAction(job)
+      } catch (err) {
+        if (!retry || attempt >= retry.attempts) throw err
+        await new Promise<void>(resolve => setTimeout(resolve, retry.delayMs))
+      }
+    }
+  }
 
   const executeAction = async (
     job: CronJob,
@@ -1146,7 +1197,7 @@ export function createCronScheduler(opts: {
     let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
     let error: string | undefined
     try {
-      result = await executeAction(job)
+      result = await executeWithRetry(job)
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
@@ -1278,9 +1329,10 @@ export function createCronScheduler(opts: {
   // ── Public interface ──────────────────────────────────────────────
 
   return {
-    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, maxConsecutiveFailures, runTimeoutMs, catchUp, ownedBy, expiresAt, createdBy }) {
+    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, maxConsecutiveFailures, retry: rawRetry, runTimeoutMs, catchUp, ownedBy, expiresAt, createdBy }) {
       assertCronActionAllowed(rawAction)
       const notify = normalizeCronNotify(rawNotify)
+      const retry = normalizeCronRetry(rawRetry)
       // Normalizes the `agent:<label>` spelling into the action's `agent`
       // field, refuses an action that names two (or zero) targets, and
       // requires every field the action's kind needs (the HTTP create route
@@ -1319,6 +1371,7 @@ export function createCronScheduler(opts: {
         finished: false,
         nextRunAt: next?.toISOString(),
         ...(maxConsecutiveFailures !== undefined ? { maxConsecutiveFailures } : {}),
+        ...(retry ? { retry } : {}),
         ...(runTimeoutMs !== undefined ? { runTimeoutMs } : {}),
         ...(catchUp !== undefined ? { catchUp } : {}),
         ...(ownedBy ? { ownedBy } : {}),
@@ -1403,6 +1456,7 @@ export function createCronScheduler(opts: {
       job.recurring = patch.recurring ?? job.recurring
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label
       if (patch.maxConsecutiveFailures !== undefined) job.maxConsecutiveFailures = patch.maxConsecutiveFailures
+      if (patch.retry !== undefined) job.retry = normalizeCronRetry(patch.retry)
       if (patch.runTimeoutMs !== undefined) job.runTimeoutMs = patch.runTimeoutMs
       if (patch.catchUp !== undefined) job.catchUp = patch.catchUp
       if (patch.expiresAt !== undefined)
