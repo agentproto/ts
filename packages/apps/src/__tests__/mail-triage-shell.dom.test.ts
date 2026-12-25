@@ -109,12 +109,14 @@ describe("navigation", () => {
     expect(doc.querySelector(".as-tabbar")).not.toBeNull()
   })
 
-  it("gives every page its title and a not-measured slot", async () => {
+  it("gives every page its title", async () => {
     for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"]] as const) {
       const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one")] }), "en-US", `#/${route}`)
       await settle()
       expect(doc.querySelector("h1")?.textContent).toBe(title)
-      if (route === "history") expect(doc.querySelector(`[data-slot="${route}"]`)?.textContent).toBe("Not measured")
+      // History is the real page now, not the shell's placeholder: with no
+      // run list from the app it says the history cannot be read.
+      if (route === "history") expect(text()).toContain("The history cannot be read")
       expect(text()).not.toContain("undefined")
     }
   })
