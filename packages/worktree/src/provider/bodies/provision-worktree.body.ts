@@ -6,6 +6,7 @@ import { ToolError } from "@agentproto/tool"
 import { provisionWorktreeTool } from "../../tools/provision-worktree.tool.js"
 import { runSetupCommand } from "../../setup-command.js"
 import { execGit } from "../../exec.js"
+import { addWorktree } from "../../add-worktree.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
@@ -48,7 +49,7 @@ export const provisionWorktreeBuiltin = implementTool(
     const branch = input.branch ?? `wt/${input.slug}`
     const cwd = input.dir ? resolve(input.dir) : resolve(input.repoRoot, "..", "_worktrees", input.slug)
 
-    await execGit(input.repoRoot, ["worktree", "add", "-b", branch, cwd, base])
+    await addWorktree(input.repoRoot, { branch, path: cwd, base }, currentProvisionContext()?.signal)
 
     // PLAN.md §1.5: the creation marker, written once, right after the
     // worktree exists. Lives in the worktree's own private gitdir, so it
