@@ -1,5 +1,6 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
+import { registerAppInstallTool } from "./install/app-install-tool.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -100,14 +101,11 @@ import {
   type ExposedToolCaller, type ExposedToolsMode, type UnmetRequirement,
 } from "../tools/exposed-tools-policy.js"
 import {
-  APP_INSTALL_EXCLUSIVE_ERROR,
   pickAppInstallSourceFields,
-  appInstallInputSchema,
   isAgentappUrl,
   remoteGitSha,
   stageAgentApp,
   stageGitApp,
-  swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
 import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
@@ -402,11 +400,11 @@ async function projectionCapsFor(
   }
 }
 
-function textResult(body: unknown): { content: { type: "text"; text: string }[] } {
+export function textResult(body: unknown): { content: { type: "text"; text: string }[] } {
   return { content: [{ type: "text", text: JSON.stringify(body) }] }
 }
 
-function errorResult(text: string, errorCode?: string): {
+export function errorResult(text: string, errorCode?: string): {
   content: { type: "text"; text: string }[]
   isError: true
 } {
@@ -2074,7 +2072,7 @@ function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unme
 }
 
 /** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-function installPayload(result: {
+export function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
@@ -2725,181 +2723,17 @@ export function registerAppTools(
     return { remoteEntries, warnings: remote.warnings }
   }
 
-  /** Swap a staged remote tree in at `<appsDir>/<slug>` and run the normal
-   *  `performInstall` on it; a failed install puts the previous tree back. */
-  const installStaged = async (
-    staged: StagedApp,
-    dataDir?: string,
-    allowBuild?: boolean,
-    catalogUrl?: string,
-  ): Promise<Awaited<ReturnType<typeof performInstall>>> => {
-    const target = join(appsDir, staged.slug)
-    const appDir = staged.subdir === "" ? target : join(target, staged.subdir)
-    const previousDataDir = appRegistry.listApps().find(a => a.dir === appDir)?.dataDir
-    let swap: Awaited<ReturnType<typeof swapInStaged>>
-    try {
-      swap = await swapInStaged({
-        tmpDir: staged.tmpDir,
-        target,
-        ...(previousDataDir !== undefined ? { previousDataDir } : {}),
-      })
-    } catch (err) {
-      await staged.discard()
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-    let result: Awaited<ReturnType<typeof performInstall>>
-    try {
-      result = await performInstall(appDir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-        ...(dataDir !== undefined ? { dataDir } : {}),
-        ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-        source: staged.source,
-        // Only a git source may build, and only with explicit consent.
-        allowUiBuild: staged.source.kind === "git" && allowBuild === true,
-        ...(catalogUrl !== undefined ? { catalogUrl } : {}),
-        ensureServices, ...(importedTools ? { importedTools } : {}),
-      })
-    } catch (err) {
-      await swap.rollback()
-      throw err
-    }
-    if (!result.ok) {
-      await swap.rollback()
-      return result
-    }
-    await swap.commit()
-    return result
-  }
-
-  const stageFromUrl = (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }): Promise<StagedApp> =>
-    isAgentappUrl(input.url)
-      ? stageAgentApp({ appsDir, url: input.url, ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}) })
-      : stageGitApp({
-          appsDir,
-          url: input.url,
-          ...(input.ref !== undefined ? { ref: input.ref } : {}),
-          ...(input.subdir !== undefined ? { subdir: input.subdir } : {}),
-          ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
-        })
-
-  server.tool(
-    "app_install",
-    "Install an @agentproto/app app. Exactly one source: `{dir}` — an emitted app " +
-      "directory on disk (`<dir>/.agentproto/APP.md`, see `defineApp().emit(dir)`); " +
-      "`{url, ref?, subdir?}` — a git repo (shallow-cloned into `<daemon state dir>/apps/<slug>`, " +
-      "the installed commit pinned in `source.sha`); `{url}` ending in `.agentapp` — a packed " +
-      "bundle fetched over https/file (digest-verified, pinned in `source.sha256`); `{file}` — a " +
-      "local `.agentapp` path. " +
-      "Integrity: pass the expected `sha` (git commit) or `sha256` (bundle digest, as in a catalog entry) " +
-      "and any mismatch is refused before anything is installed. A remote app's `ui.build` command is NOT " +
-      "run unless `allowBuild: true` (git only; a `.agentapp` never builds) — without it the UI bundle must " +
-      "already be in the source. " +
-      "Remote installs are kept current with `app_resync`. A `requires.apps[].tools` name the installed " +
-      "provider does not expose refuses the install; a provider that is missing or unmet does not, and is " +
-      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An `optional: true` entry never refuses. Validates every " +
-      "WORKFLOW.md `tool` step's id against the daemon's dispatchable tools (missing " +
-      "ids are reported ALL at once, instead of failing one at a time at " +
-      "STEP-DISPATCH time). Agent-" +
-      "declared tool refs (workspace tools like `read_file`) are the adapter's own " +
-      "business and are never validated here — see `unvalidatedAgentTools` on the " +
-      "result. Re-installing the same appId upserts (and keeps its existing " +
-      "`dataDir` unless a new one is passed); a failed remote re-install leaves the " +
-      "previous install untouched.",
-    {
-      dir: z.string().optional().describe("Absolute path to the app's directory (local install)."),
-      url: z
-        .string()
-        .optional()
-        .describe("Git URL (https://…, git@…, file://…) or a .agentapp URL (https://…/x.agentapp, file:///…/x.agentapp)."),
-      ref: z.string().optional().describe("Git branch or tag to install (with a git `url`). Default: the remote HEAD."),
-      subdir: z.string().optional().describe("Path of the app inside the git repo (with a git `url`). Default: the repo root."),
-      file: z.string().optional().describe("Absolute path to a local .agentapp bundle."),
-      sha: z.string().optional().describe("Expected git commit (full sha) for a git `url`. Install is refused on mismatch."),
-      sha256: z
-        .string()
-        .optional()
-        .describe("Expected `.agentapp` digest (manifest sha256, as in a catalog entry) for a bundle `url`/`file`. Refused on mismatch."),
-      allowBuild: z
-        .boolean()
-        .optional()
-        .describe("Git `url` only: allow running the app's APP.md `ui.build` shell command from the cloned repo. Default false."),
-      catalogUrl: z
-        .string()
-        .optional()
-        .describe(
-          "Remote installs only: URL of the catalog this install comes from (the entry's `catalogUrl` in " +
-            "`app_catalog`). Recorded as `source.catalogId` so `app_updates` / `app_resync` follow that catalog's entry.",
-        ),
-      repoint: z
-        .boolean()
-        .optional()
-        .describe(
-          "`dir` installs only: allow re-pointing an app that is already installed from a live dir at a `dir` " +
-            "inside a linked git worktree. Default false (refused: the worktree is removed with its branch).",
-        ),
-      dataDir: z
-        .string()
-        .optional()
-        .describe(
-          "Where the app's durable data (`app_data_*`) lives. Absolute or `~`-relative; a " +
-            "relative path is taken relative to `dir`. Wins over every other source. The default " +
-            "chain: the operator's `apps.dataDirs.<appId>` config key, else the previously " +
-            "installed dataDir, else `<data root>/<encoded appId>` — the data root being " +
-            "`apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else `<daemon state dir>/app-data`.",
-        ),
-    },
-    async rawInput => {
-      const present = Object.fromEntries(Object.entries(rawInput).filter(([, v]) => v !== undefined))
-      const parsed = appInstallInputSchema.safeParse(present)
-      if (!parsed.success) return errorResult(`app_install: ${APP_INSTALL_EXCLUSIVE_ERROR}`)
-      const input = parsed.data
-      if ("dir" in input) {
-        const result = await performInstall(input.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-          ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}),
-          ...(input.repoint === true ? { allowWorktreeRepoint: true } : {}),
-          ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-          ensureServices, ...(importedTools ? { importedTools } : {}),
-        })
-        if (!result.ok) return errorResult(`app_install: ${result.error}`)
-        const importBinding = await bindImportsAfterInstall(result.record)
-        opts.onAppsChanged?.()
-        return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-      }
-      if ("url" in input && isAgentappUrl(input.url)) {
-        if (input.ref !== undefined || input.subdir !== undefined || input.sha !== undefined) {
-          return errorResult("app_install: `ref`/`subdir`/`sha` only apply to git URLs, not a .agentapp (use `sha256`).")
-        }
-        if (input.allowBuild !== undefined) {
-          return errorResult("app_install: `allowBuild` only applies to git URLs — a .agentapp never runs ui.build.")
-        }
-      }
-      if ("url" in input && !isAgentappUrl(input.url) && input.sha256 !== undefined) {
-        return errorResult("app_install: `sha256` only applies to a .agentapp; pin a git URL with `sha`.")
-      }
-      let staged: StagedApp
-      try {
-        staged =
-          "file" in input
-            ? await stageAgentApp({
-                appsDir,
-                file: input.file,
-                ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}),
-              })
-            : await stageFromUrl(input)
-      } catch (err) {
-        return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}`)
-      }
-      const result = await installStaged(
-        staged,
-        input.dataDir,
-        "url" in input ? input.allowBuild : undefined,
-        input.catalogUrl,
-      )
-      if (!result.ok) return errorResult(`app_install: ${result.error}`)
-      const importBinding = await bindImportsAfterInstall(result.record)
-      opts.onAppsChanged?.()
-      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-    },
-  )
+  const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
+    appRegistry,
+    appsDir,
+    listRegisteredToolIds,
+    resolveAgentAdapter,
+    ensureServices,
+    importedTools,
+    bindImportsAfterInstall,
+    workspacesConfigPath: opts.workspacesConfigPath,
+    onAppsChanged: opts.onAppsChanged,
+  })
 
   server.tool(
     "app_resync",
