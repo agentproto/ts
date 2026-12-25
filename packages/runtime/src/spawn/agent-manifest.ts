@@ -20,6 +20,7 @@
  * caller left unspecified.
  */
 
+import { isHostChosenModel } from "../apps/host-chosen-model.js"
 import { isAbsolute, join, resolve as resolvePath } from "node:path"
 import { existsSync } from "node:fs"
 import { loadAgent } from "@agentproto/agent"
@@ -161,7 +162,7 @@ export async function loadAgentManifestDefaults(
   const caps = await projectionCapsFor(opts.resolveAgentAdapter, opts.adapter)
   const manifestHooks = manifestClerkHook(loaded.handle.metadata, loaded.handle.on)
   const memory = parseAgentMemoryBinding(loaded.handle.memory)
-  const model = typeof loaded.handle.model === "string" ? loaded.handle.model : undefined
+  const model = typeof loaded.handle.model === "string" && !isHostChosenModel(loaded.handle.model) ? loaded.handle.model : undefined
   const denyGrants = toolDenyGrants(loaded.handle.tools ?? [])
   const optIn = exposedToolOptIn(loaded.handle.tools ?? [])
   const delegatesTo = resolveManifestDelegatesTo(loaded.handle.delegates_to)

@@ -18,7 +18,7 @@ import { currentRunApp, currentRunLaunchers, withRunLaunchers, type ContextLaunc
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { RunLauncher } from "@agentproto/run"
 import { launcherRefusal } from "../tools/launcher-gate.js"
-import { grantsJudgedFor, launchersNow, refreshedLauncher } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow, mergedLauncher, refreshedLauncher } from "../sessions/launcher-grants.js"
 import { toolDenyRefusal } from "../tools/tool-deny-refusal.js"
 import { callerRefusalsNow } from "../tools/inherit-deny.js"
 import { daemonToolRefusalFor } from "./daemon-tool-door.js"
@@ -154,6 +154,17 @@ export function ownerAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listApps"
 }
 
 /**
+ * The installed app that declares this workflow file in its manifest (`workflows`), or undefined. Stricter than
+ * `ownerAppOfWorkflowFile`: a file a session wrote into an app's directory is owned by the app, but not declared by it.
+ */
+export function declaringAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listApps">, workflowPath: string): string | undefined {
+  const owner = ownerAppOfWorkflowFile(appRegistry, workflowPath)
+  if (owner === undefined) return undefined
+  const file = resolve(workflowPath)
+  return appRegistry.listApps().find(a => a.appId === owner)?.workflows.some(w => resolve(w.path) === file) === true ? owner : undefined
+}
+
+/**
  * What one `app_call` runs as: the calling app, and a function that runs the call with the session behind the token added to the
  * sessions behind the run (so the provider's tools are judged for it as if it called them, however deep the chain of apps goes).
  * The session's own explicit refusal of `app_call`, and the rules written for it, are judged first, as if it had called the tool.
@@ -196,7 +207,11 @@ export async function appCallVia(input: {
   // Every session behind the run the calling tool is a step of stays behind the run this call starts: the ones of the run's context, the ones the token kept, and the token's own session (if it has one).
   const behind: ContextLauncher[] = []
   const add = (l: RunLauncher): void => {
-    if (!behind.some(x => x.sessionId === l.sessionId)) behind.push({ ...refreshedLauncher(l, input.sessions), gone: input.sessions.get(l.sessionId) === undefined })
+    const i = behind.findIndex(x => x.sessionId === l.sessionId)
+    const fresh = refreshedLauncher(i === -1 ? l : mergedLauncher(behind[i]!, l), input.sessions)
+    const entry = { ...fresh, gone: input.sessions.get(l.sessionId) === undefined }
+    if (i === -1) behind.push(entry)
+    else behind[i] = entry
   }
   for (const l of context) add(l)
   for (const l of caller.launchers ?? []) add(l)

@@ -688,11 +688,11 @@ export function createAgentCliRuntime(
       // opts.env) so the append lands on the final PATH — see the helper's
       // doc for why even an absolute-path npx needs this.
       ensureExecDirOnPath(env)
-      // Pinned `npx -y pkg@x.y.z` already in the npx cache ⇒ exec the cached
-      // bin directly; npm's own pre-run tree scans made spawns wait minutes
+      // Pinned `npx -y pkg@x.y.z` already in the npx cache, or installed
+      // globally at that version ⇒ exec that bin directly; npm's own pre-run tree scans made spawns wait minutes
       // behind unrelated disk load (see `resolveNpxFastPath`'s doc).
       const npxFast = resolveNpxFastPath(resolvedBin, composed.binArgs, env)
-      if (npxFast) {
+      if (npxFast?.binDir) {
         // Runs AFTER ensureExecDirOnPath, so this only adds to its append —
         // matches what npx itself would have put first on the child's PATH.
         env.PATH = [npxFast.binDir, ...(env.PATH ?? "").split(delimiter).filter(Boolean)].join(delimiter)
