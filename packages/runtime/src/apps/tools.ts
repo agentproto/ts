@@ -1,6 +1,8 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
 import { registerAppInstallTool } from "./install/app-install-tool.js"
+import { errorResult, textResult } from "./install/tool-result.js"
+export { errorResult, textResult }
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -398,17 +400,6 @@ async function projectionCapsFor(
     ...(resolved.systemPromptMaxChars !== undefined ? { systemPromptMaxChars: resolved.systemPromptMaxChars } : {}),
     ...(resolved.declaredOptions !== undefined ? { declaredOptions: resolved.declaredOptions } : {}),
   }
-}
-
-export function textResult(body: unknown): { content: { type: "text"; text: string }[] } {
-  return { content: [{ type: "text", text: JSON.stringify(body) }] }
-}
-
-export function errorResult(text: string, errorCode?: string): {
-  content: { type: "text"; text: string }[]
-  isError: true
-} {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
 }
 
 function notEnabled(tool: string): ReturnType<typeof errorResult> {
@@ -2072,7 +2063,7 @@ function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unme
 }
 
 /** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-export function installPayload(result: {
+function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
@@ -2733,6 +2724,8 @@ export function registerAppTools(
     bindImportsAfterInstall,
     workspacesConfigPath: opts.workspacesConfigPath,
     onAppsChanged: opts.onAppsChanged,
+    performInstall,
+    installPayload,
   })
 
   server.tool(

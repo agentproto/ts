@@ -12,7 +12,8 @@ import {
   type StagedApp,
 } from "../remote-install.js"
 import type { AppRegistry, InstalledApp } from "../registry.js"
-import { errorResult, installPayload, performInstall, textResult, type PerformInstallOptions } from "../tools.js"
+import type { PerformInstallOptions, performInstall as PerformInstall, installPayload as InstallPayload } from "../tools.js"
+import { errorResult, textResult } from "./tool-result.js"
 import type { ImportedToolLookup } from "./ui-tool-check.js"
 
 /** What the install tool reads from the registration closure of `registerAppTools`. */
@@ -28,6 +29,8 @@ export interface AppInstallToolContext {
   ) => Promise<{ bound: string[]; warnings: string[] } | undefined>
   readonly workspacesConfigPath: string | undefined
   readonly onAppsChanged: (() => void) | undefined
+  readonly performInstall: typeof PerformInstall
+  readonly installPayload: typeof InstallPayload
 }
 
 export function registerAppInstallTool(
@@ -39,10 +42,10 @@ export function registerAppInstallTool(
     dataDir?: string,
     allowBuild?: boolean,
     catalogUrl?: string,
-  ) => Promise<Awaited<ReturnType<typeof performInstall>>>
+  ) => Promise<Awaited<ReturnType<typeof PerformInstall>>>
   stageFromUrl: (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }) => Promise<StagedApp>
 } {
-  const { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall } = ctx
+  const { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, performInstall, installPayload } = ctx
   const opts = { workspacesConfigPath: ctx.workspacesConfigPath, onAppsChanged: ctx.onAppsChanged }
 
   /** Swap a staged remote tree in at `<appsDir>/<slug>` and run the normal
