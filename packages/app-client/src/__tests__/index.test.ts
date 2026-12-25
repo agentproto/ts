@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { connectMcpApp, McpResultTruncatedError, McpToolError, type McpAppBridge } from "../index.js"
+import { connectMcpApp, McpResultTruncatedError, McpToolError, parseToolResult, type McpAppBridge } from "../index.js"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -310,5 +310,99 @@ describe("callAppTool (cross-app)", () => {
     const conn = await connectMcpApp()
     await expect(conn.callAppTool("@acme/ledger", "list")).rejects.toThrow(/cross-app calls need/)
     expect(fetchStub).not.toHaveBeenCalled()
+  })
+})
+
+describe("parseToolResult", () => {
+  const text = (t: string) => ({ type: "text", text: t })
+
+  it("returns a non-object value unchanged", () => {
+    expect(parseToolResult(null)).toBeNull()
+    expect(parseToolResult(undefined)).toBeUndefined()
+    expect(parseToolResult("raw")).toBe("raw")
+    expect(parseToolResult([1, 2])).toEqual([1, 2])
+  })
+
+  it("returns an object without content as is (a bare payload)", () => {
+    expect(parseToolResult({ ok: true })).toEqual({ ok: true })
+  })
+
+  it("prefers structuredContent over content", () => {
+    expect(parseToolResult({ structuredContent: { n: 1 }, content: [text('{"n":2}')] })).toEqual({ n: 1 })
+  })
+
+  it("ignores a structuredContent that is not an object", () => {
+    expect(parseToolResult({ structuredContent: 3, content: [text('{"n":2}')] })).toEqual({ n: 2 })
+  })
+
+  it("parses the first text block as JSON", () => {
+    expect(parseToolResult({ content: [text('{"a":1}'), text('{"a":2}')] })).toEqual({ a: 1 })
+    expect(parseToolResult({ content: [text("[1,2]")] })).toEqual([1, 2])
+  })
+
+  it("accepts a text block with no type", () => {
+    expect(parseToolResult({ content: [{ text: '{"a":1}' }] })).toEqual({ a: 1 })
+  })
+
+  it("skips non-text blocks to find the text", () => {
+    expect(parseToolResult({ content: [{ type: "image", data: "x" }, text('{"a":1}')] })).toEqual({ a: 1 })
+  })
+
+  it("returns plain text as a string when it is not JSON", () => {
+    expect(parseToolResult({ content: [text("hello")] })).toBe("hello")
+  })
+
+  it("unwraps an envelope wrapped inside the text", () => {
+    const inner = { structuredContent: { deep: true } }
+    expect(parseToolResult({ content: [text(JSON.stringify(inner))] })).toEqual({ deep: true })
+    expect(parseToolResult({ content: [text(JSON.stringify({ content: [text('{"x":1}')] }))] })).toEqual({ x: 1 })
+  })
+
+  it("throws with the text of an isError result", () => {
+    expect(() => parseToolResult({ isError: true, content: [text("boom")] })).toThrow("boom")
+  })
+
+  it("throws before reading structuredContent", () => {
+    expect(() => parseToolResult({ isError: true, structuredContent: { ok: 1 }, content: [text("nope")] })).toThrow(
+      "nope",
+    )
+  })
+
+  it("reads a nested JSON error message", () => {
+    const body = (v: unknown) => ({ isError: true, content: [text(JSON.stringify(v))] })
+    expect(() => parseToolResult(body({ error: { code: "x", message: "bad input" } }))).toThrow("bad input")
+    expect(() => parseToolResult(body({ error: "plain" }))).toThrow("plain")
+    expect(() => parseToolResult(body({ message: "top" }))).toThrow("top")
+  })
+
+  it("keeps the whole text when the JSON error has no message", () => {
+    expect(() => parseToolResult({ isError: true, content: [text('{"code":1}')] })).toThrow('{"code":1}')
+  })
+
+  it("throws a generic message for an isError result without text", () => {
+    expect(() => parseToolResult({ isError: true })).toThrow("Tool call failed")
+    expect(() => parseToolResult({ isError: true, content: [text("")] })).toThrow("Tool call failed")
+  })
+
+  it("throws for an isError envelope wrapped inside a success", () => {
+    const inner = { isError: true, content: [text("inner failure")] }
+    expect(() => parseToolResult({ content: [text(JSON.stringify(inner))] })).toThrow("inner failure")
+  })
+
+  it("returns an empty result unchanged, never undefined", () => {
+    expect(parseToolResult({ content: [] })).toEqual({ content: [] })
+    expect(parseToolResult({ content: [{ type: "image", data: "x" }] })).toEqual({
+      content: [{ type: "image", data: "x" }],
+    })
+    expect(parseToolResult({})).toEqual({})
+  })
+
+  it("throws McpResultTruncatedError for the over-cap marker, as an error or as a success", () => {
+    const marker = JSON.stringify({ truncated: true, totalBytes: 9, hint: "page smaller" })
+    expect(() => parseToolResult({ isError: true, content: [text(marker)] })).toThrow(McpResultTruncatedError)
+    expect(() => parseToolResult({ content: [text(marker)] })).toThrow(McpResultTruncatedError)
+    expect(() => parseToolResult({ content: [text(marker)] }, { toolName: "app_list", mode: "host" })).toThrow(
+      /app_list/,
+    )
   })
 })
