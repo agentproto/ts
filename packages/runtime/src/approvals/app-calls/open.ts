@@ -24,6 +24,7 @@ import { parseProducerTarget } from "../producer-target.js"
 import { parseReach } from "../reach-option.js"
 import { ApprovalError, type ApprovalRequester } from "../types.js"
 import { errorStatus } from "../error-status.js"
+import { requesterKind } from "../requester.js"
 import { APP_CALL_MAX_REQUESTS, APP_CALL_TOKEN_HEADER, releaseRequestSlot, reserveRequestSlot, verifyCallToken, type AppCallGrant } from "./tokens.js"
 
 export interface OpenAnswer {
@@ -187,7 +188,7 @@ export async function consumeWithCallToken(raw: string | undefined, id: string, 
   // No await sits between this check and the consumption.
   const mine = requesterOf(checked.grant)
   const owner = found.requestedBy
-  const theirs = "sessionId" in mine ? "sessionId" in owner && owner.sessionId === mine.sessionId : !("sessionId" in owner)
+  const theirs = "sessionId" in mine ? "sessionId" in owner && owner.sessionId === mine.sessionId : requesterKind(owner) === "operator"
   if (!theirs) return refuse(403, "not_requester", "this request was opened by another session")
   try {
     return { status: 200, body: { ...engine.consume(id, mine, payload, checked.grant.reservedApprovalId !== undefined ? { reservedApprovalId: checked.grant.reservedApprovalId } : undefined) } }

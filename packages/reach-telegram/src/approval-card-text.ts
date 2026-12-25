@@ -453,10 +453,22 @@ function plainPreviewHtml(
   return assemble(cuts.map((cut, i) => cutHtml(cut, fields[i]!.key !== undefined && !cut.text.includes("\n"))))
 }
 
+/** Who asked, said for each kind the daemon writes; one it does not know is never read as the operator. */
+function requesterLine(by: BridgeApprovalRecord["requestedBy"] | undefined): string {
+  if (by === undefined || by === null || typeof by !== "object") return "Requested by: unknown"
+  if ("sessionId" in by) return `Session: ${escapeHtml(String(by.sessionId))}`
+  if ("appDevice" in by) return `Requested by a page of the app ${escapeHtml(by.appDevice.appId)} (key ${escapeHtml(by.appDevice.deviceId.slice(0, 12))}), not by the operator: refuse if you did not ask for it`
+  if ("operator" in by) return "Requested by the operator"
+  // A kind this card does not know: said as unknown, never as the operator.
+  const unknown: never = by
+  void unknown
+  return "Requested by: unknown"
+}
+
 /** The footer every card ends with: who asked, and when it expires. */
 function cardTailHtml(record: BridgeApprovalRecord): string {
   const by = record.requestedBy
-  const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "appDevice" in by ? `Requested by a page of the app ${escapeHtml(by.appDevice.appId)} (key ${escapeHtml(by.appDevice.deviceId.slice(0, 12))}), not by the operator` : "Requested by the operator"]
+  const footer = ["", requesterLine(by)]
   if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
   return footer.join("\n")
 }

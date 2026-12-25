@@ -4,7 +4,8 @@
  *  1. request  `{ publicKey, label? }`: opens ONE approval of the reserved kind `app_device_grant` for the owner in person
  *     (`approvals/device-grant/engine-glue.ts`). The card names the app, the short fingerprint of the key and the duration;
  *     the label is the page's own words, cleaned, bounded and shown as not verified. Nothing is written yet. One request
- *     open per app, and at most one request per app per minute.
+ *     open per app, and at most one request per app per minute. The request lives 5 minutes and is never kept past a
+ *     restart (an `apd_` id, `approvals/store.ts`): a restart closes it, and an older daemon never loads it.
  *  2. the owner's yes (on a surface outside the app's page) writes the grant, 12 hours from then, once. A no, an expiry, a
  *     cancellation or a restart writes nothing.
  *  3. exchange `{ grantId | requestId, publicKey, ts, nonce, signature }` (the signature binds the id sent, `proof.ts`'s
@@ -44,7 +45,7 @@ export const DEVICE_TOKEN_MAX_MS = 15 * 60_000
 /** At most one request per app in this time. */
 export const DEVICE_REQUEST_MIN_INTERVAL_MS = 60_000
 /** A request the owner has not answered in this time ends with nothing written. */
-export const DEVICE_REQUEST_TTL_MS = 10 * 60_000
+export const DEVICE_REQUEST_TTL_MS = 5 * 60_000
 export const DEVICE_LABEL_MAX = 64
 const TOKENS_PER_GRANT = 4
 const MAX_TOKENS = 512
@@ -188,7 +189,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
         {
           kind: APP_DEVICE_GRANT_KIND,
           appId,
-          title: `Let one browser act for the app ${appId} for ${hours} hours (key ${deviceShort})`,
+          title: `Let one browser act for the app ${appId} for ${hours} hours (key ${deviceShort}): refuse if you did not ask for it`,
           preview: {
             summary:
               `A page of the app ${appId} asks that one browser may act for this app for ${hours} hours. ` +

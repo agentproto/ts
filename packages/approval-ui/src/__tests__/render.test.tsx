@@ -405,3 +405,27 @@ describe("a section with both body and a different text", () => {
     expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
   })
 })
+
+describe("a page of an app holding a browser key", () => {
+  const asked = () => within(facts()).getByText("Asked by").nextElementSibling!.textContent!
+
+  it("is read from the daemon's record and named as a page of its app, never as the operator", () => {
+    const read = readApproval({ id: "apd_x", title: "t", requestedBy: { appDevice: { appId: "@acme/notes", deviceId: "ab".repeat(32) } }, view: { state: "pending" } })!
+    expect(read.requester).toEqual({ kind: "appDevice", appId: "@acme/notes", deviceShort: "abababababab" })
+    render(<ApprovalCard approval={read} onDecide={async () => ({ ok: true as const })} />)
+    expect(asked()).toBe("A page of the app @acme/notes, browser key abababababab (not the operator, not verified as you)")
+    expect(asked()).not.toContain("The operator (local request)")
+  })
+
+  it("a requester this page does not know is never read as the operator, and gets no Approve", () => {
+    for (const requestedBy of [{ appDevice: { appId: "@acme/notes", deviceId: "short" } }, { somethingNew: { id: "x" } }, { operator: true, appDevice: "x" }]) {
+      cleanup()
+      const read = readApproval({ id: "apd_y", title: "t", requestedBy, preview: { summary: "s" }, view: { state: "pending" } })!
+      expect(read.requester, JSON.stringify(requestedBy)).toEqual({ kind: "unrecognised" })
+      render(<ApprovalCard approval={read} onDecide={async () => ({ ok: true as const })} />)
+      expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+      expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+      expect(document.querySelector('[data-slot="unknown-requester"]')).not.toBeNull()
+    }
+  })
+})

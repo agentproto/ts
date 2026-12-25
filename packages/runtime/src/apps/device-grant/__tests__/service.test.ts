@@ -3,7 +3,7 @@
  * Every value is invented.
  */
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -21,7 +21,7 @@ import { targetOfRecord } from "../../../approvals/classification.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { deviceIdOf } from "../proof.js"
 import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry } from "../registry.js"
-import { DEVICE_TOKEN_MAX_MS, DEVICE_REQUEST_MIN_INTERVAL_MS, DeviceGrantService, cleanDeviceLabel, deviceProofMessage, type DeviceGrantJournalEvent } from "../service.js"
+import { DEVICE_REQUEST_TTL_MS, DEVICE_TOKEN_MAX_MS, DEVICE_REQUEST_MIN_INTERVAL_MS, DeviceGrantService, cleanDeviceLabel, deviceProofMessage, type DeviceGrantJournalEvent } from "../service.js"
 
 const APP = "@acme/notes"
 const OTHER = "@acme/other"
@@ -330,5 +330,106 @@ describe("no line written for the owner or the operator reaches this request", (
     const denied = await answer(r.requestId, "deny")
     expect(engine.findRefusal({ demandeur: operatorDemandeur(), target: targetOfRecord(denied), payloadHash: denied.payloadHash })).toBeUndefined()
     expect(engine.findRefusal({ demandeur: demandeurOfRequester({ sessionId: "sess_any" }, () => "operator://someone"), target: targetOfRecord(denied), payloadHash: denied.payloadHash })).toBeUndefined()
+  })
+})
+
+describe("no rule, delegate, timer, session or other device can answer, consume or withdraw the request", () => {
+  const attempt = (fn: () => unknown) => Promise.resolve().then(fn)
+  const otherDevice = (): ApprovalRequester => ({ appDevice: { appId: APP, deviceId: keyPair().deviceId } })
+  const SESSION: ApprovalRequester = { sessionId: "sess_any" }
+
+  it("a rule: its responders are refused at the opening, and the call it judges never finds the request", async () => {
+    const mark = mintDeviceGrantMark(() => ({ granted: true }))
+    const k = keyPair()
+    expect(() => engine.openRequest({
+      kind: APP_DEVICE_GRANT_KIND, title: "t", preview: {}, payload: {}, appId: APP, deviceGrantMark: mark,
+      intake: { operationId: newOperationId(), personal: true }, facts: { responders: [{ who: "operator://someone" }], policyRuleId: "defaults:*" } as never,
+    }, { appDevice: { appId: APP, deviceId: k.deviceId } })).toThrow(/owner in person/)
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    const record = engine.get(r.requestId)!
+    expect(record.responders).toBeUndefined()
+    for (const requester of [{ operator: true } as const, SESSION]) {
+      const demandeur = demandeurOfRequester(requester, () => "operator://someone")
+      expect(engine.findApprovalForCall({ demandeur, target: targetOfRecord(record), payloadHash: record.payloadHash, subjects: [] })).toBeUndefined()
+    }
+  })
+
+  it("a delegate: neither its decision nor a delegated answer touches it", async () => {
+    const r = ask(keyPair())
+    if (!r.ok) throw new Error(r.error)
+    await expect(engine.decideByDelegate(r.requestId, { operator: "operator://someone", sessionId: "sess_d" }, "approve")).rejects.toThrow()
+    await expect(engine.decideByDelegate(r.requestId, { operator: "operator://someone", sessionId: "sess_d" }, "deny")).rejects.toThrow()
+    const out = await engine.recordDelegatedAnswer({ delegateSessionId: "sess_d", subject: { kind: "harness-permission", id: "perm_x" }, outcome: "allow", approvalIds: [r.requestId] })
+    expect(out).toEqual({ cancelled: [], keptOpen: [r.requestId] })
+    expect(engine.get(r.requestId)?.status).toBe("pending")
+    expect(registry.list(APP)).toEqual([])
+  })
+
+  it("a timer: the request lives 5 minutes, then ends with nothing written, and no yes is taken after", async () => {
+    const late = new DeviceGrantService({ registry, engine: () => engine, now: () => Date.now() - DEVICE_REQUEST_TTL_MS - 1000 })
+    const r = late.request({ appId: APP, origin: ORIGIN, publicKey: keyPair().publicKey, label: "x" })
+    if (!r.ok) throw new Error(r.error)
+    expect(Date.parse(engine.get(r.requestId)!.expiresAt!) - (Date.now() - DEVICE_REQUEST_TTL_MS - 1000)).toBe(DEVICE_REQUEST_TTL_MS)
+    expect(engine.get(r.requestId)?.status).toBe("expired")
+    await expect(answer(r.requestId, "approve")).rejects.toThrow()
+    expect(registry.list(APP)).toEqual([])
+  })
+
+  it("a session and another device: no answer channel, and no consume or withdraw", async () => {
+    const r = ask(keyPair())
+    if (!r.ok) throw new Error(r.error)
+    for (const who of [SESSION, otherDevice()]) {
+      await expect(attempt(() => engine.cancel(r.requestId, who))).rejects.toThrow(/not requested by this caller/)
+    }
+    // A channel a session or a page could reach is not one this request carries: only the owner's own.
+    expect(engine.get(r.requestId)?.channels).toEqual([WEB_CLICK_CHANNEL])
+    await expect(answer(r.requestId, "approve", "sess_any")).rejects.toThrow(/owner in person/)
+    const approved = await answer(r.requestId, "approve")
+    const payload = engine.getPayload(r.requestId)
+    for (const who of [SESSION, otherDevice()]) {
+      await expect(attempt(() => engine.consume(r.requestId, who, payload))).rejects.toThrow(/not requested by this caller/)
+    }
+    expect(engine.get(approved.id)?.status).toBe("approved")
+  })
+})
+
+describe("the request is short-lived on disk", () => {
+  const approvalsDir = () => join(dir, "approvals")
+  /** How a daemon reads its requests at start, this one and the ones before it: the entries of the folder that are not dot entries. */
+  const loadedAtStart = () => readdirSync(approvalsDir()).filter(n => !n.startsWith(".") && existsSync(join(approvalsDir(), n, "request.json")))
+
+  it("is written where no loader reads, so a restart closes it and an older daemon never sees it", async () => {
+    const r = ask(keyPair())
+    if (!r.ok) throw new Error(r.error)
+    expect(r.requestId).toMatch(/^apd_[0-9a-f]{20}$/)
+    expect(existsSync(join(approvalsDir(), ".ephemeral", r.requestId, "request.json"))).toBe(true)
+    expect(existsSync(join(approvalsDir(), r.requestId))).toBe(false)
+    expect(loadedAtStart()).not.toContain(r.requestId)
+    // An ordinary request of the operator, by contrast, is reloaded.
+    const ordinary = engine.request({ kind: "note", title: "n", preview: {}, payload: { a: 1 } }, { operator: true })
+    expect(ordinary.id).toMatch(/^apr_/)
+    expect(loadedAtStart()).toContain(ordinary.id)
+
+    // A restart: the request is gone, closed, and cannot be answered or exchanged.
+    engine.dispose()
+    engine = createApprovalsEngine({
+      homeDir: approvalsDir(), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
+      owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
+    })
+    expect(engine.get(r.requestId)).toBeUndefined()
+    expect(engine.get(ordinary.id)).toBeDefined()
+    await expect(answer(r.requestId, "approve")).rejects.toThrow()
+    expect(registry.list(APP)).toEqual([])
+  })
+
+  it("its yes signs the payload in that same folder", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    expect(grantId).toMatch(/^[0-9a-f]{32}$/)
+    const ids = readdirSync(join(approvalsDir(), ".ephemeral"))
+    expect(ids).toHaveLength(1)
+    expect(existsSync(join(approvalsDir(), ".ephemeral", ids[0]!, "payload.json"))).toBe(true)
+    expect(readdirSync(approvalsDir()).filter(n => n.startsWith("apd_"))).toEqual([])
   })
 })

@@ -21,6 +21,10 @@ export interface ApprovalSourceView {
 export type ApprovalRequester =
   | { kind: "session"; sessionId: string; agentId?: string; operator?: string }
   | { kind: "operator" }
+  /** A page of one app holding one browser key (a device grant): never the operator, never a session. `deviceShort` is for display only. */
+  | { kind: "appDevice"; appId: string; deviceShort: string }
+  /** The daemon named a requester this page does not know: it is shown as such, and the page offers no Approve. */
+  | { kind: "unrecognised" }
 
 /** One request, as the components need it. Every fact is optional: an absent one reads `unknown`. */
 export interface ApprovalItem {

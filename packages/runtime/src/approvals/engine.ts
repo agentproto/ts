@@ -37,8 +37,6 @@
  */
 
 import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
-import { join } from "node:path"
-import { rmSync } from "node:fs"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
@@ -73,12 +71,13 @@ import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
 import { createDeviceGrantGlue, sameAppDevice, type DeviceGrantMark } from "./device-grant/engine-glue.js"
+import { auditActorOf } from "./requester.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
 import {
   defaultApprovalsHomeDir,
-  loadAllApprovals,
+  loadAllApprovals, removeApprovalDir,
   loadAllCardTickets,
   hasRelayedMarker,
   loadAllRelayOutbox,
@@ -698,7 +697,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       throw new ApprovalError("no_agent_identity", "consumableByAgent needs a requesting session that carries an agent identity (label)")
     }
     if ("sessionId" in requester) requester = agentId ? { sessionId: requester.sessionId, agentId } : { sessionId: requester.sessionId }
-    const id = `apr_${randomUUID().replace(/-/g, "").slice(0, 20)}`
+    const id = `${deviceGlue.idPrefixOf(input.kind)}${randomUUID().replace(/-/g, "").slice(0, 20)}`
     const requestedChannels =
       approverOperator !== undefined ? [] : channelsOverride ? [...channelsOverride] : input.channels && input.channels.length > 0
         ? input.channels.filter(c => enabledChannels.includes(c))
@@ -811,7 +810,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       writePayload(homeDir, id, canonicalJson)
       writeApprovalRecord(homeDir, record)
     } catch (error) {
-      rmSync(join(homeDir, id), { recursive: true, force: true })
+      removeApprovalDir(homeDir, id)
       throw error
     }
     approvals.set(id, record)
@@ -1307,9 +1306,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     emit("approval:cancelled", record)
     notifyWaiters(record)
     await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      ...("sessionId" in requester
-        ? { actorKind: "agent" as const, actorId: requester.sessionId }
-        : { actorKind: "operator" as const, actorId: "local" }),
+      ...auditActorOf(requester),
       entityType: "approval",
       entityId: payloadRelativePath(record.id),
       // The audit grammar is `<entity>.<verb>` (like `approval.denied`): the
