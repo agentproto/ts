@@ -58,5 +58,9 @@ export function writeFrontMatter(body: string, data: Record<string, unknown>): s
 
 /** Parse a whole YAML document (not front matter), with the same YAML engine. */
 export function parseYamlDocument(text: string): unknown {
-  return (matter as unknown as { engines: { yaml: { parse: (s: string) => unknown } } }).engines.yaml.parse(text)
+  const engines: unknown = Reflect.get(matter, "engines")
+  const yaml: unknown = typeof engines === "object" && engines !== null ? Reflect.get(engines, "yaml") : undefined
+  const parse: unknown = typeof yaml === "object" && yaml !== null ? Reflect.get(yaml, "parse") : undefined
+  if (typeof parse !== "function") throw new Error("front matter: the YAML engine is not available")
+  return parse.call(yaml, text)
 }
