@@ -16,6 +16,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
+import type { AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
@@ -164,7 +165,7 @@ async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; 
 }
 
 /** The `crm.list` step of a registry built from `buildApp`: the app bundles two tools, and the order its drivers load in is not fixed. */
-function listExecute(reg: { candidates: ReadonlyArray<{ execute: Record<string, (args: never) => Promise<unknown>> }> } | undefined): (args: never) => Promise<unknown> {
+function listExecute(reg: AppToolRegistry | undefined): AppToolRegistry["candidates"][number]["execute"][string] {
   const found = reg?.candidates.flatMap(c => Object.entries(c.execute)).find(([id]) => id.endsWith(".list"))
   if (found === undefined) throw new Error("no .list tool in the registry")
   return found[1]
@@ -654,6 +655,46 @@ describe("an app's own agent, limited by its allow list, launching the workflows
       expect(run.status, path).toBe("failed")
       expect(run.text).toContain("refused to the session that started this run")
     }
+  })
+
+  it("refuses the step of a declared workflow rewritten in place since the app was installed, until the app is reinstalled", async () => {
+    const app = await buildApp({ id: "@test/rewritten", prefix: "rw" })
+    expect((await install(app)).isError).toBe(false)
+    const path = await declaredPath(app)
+    const original = await readFile(path, "utf8")
+    expect(original).toContain("tool: rw.list")
+    const caller = narrow()
+    // Same path, another step: the file now runs a daemon tool the session's allow list leaves out.
+    await writeFile(path, original.replace("tool: rw.list", "tool: daemon_health"), "utf8")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const run = await runAndWait(caller, path)
+      expect(run.status, run.text).toBe("failed")
+      expect(run.text).toContain("refused to the session that started this run")
+      expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes("differs from the workflow \"@test/rewritten\" declared"))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+    // The file as it was installed runs again; a reinstall sanctions the change.
+    await writeFile(path, original, "utf8")
+    expect((await runAndWait(caller, path)).status).toBe("done")
+    await writeFile(path, original.replace("tool: rw.list", "tool: daemon_health"), "utf8")
+    expect((await install(app)).isError).toBe(false)
+    const after = await runAndWait(caller, path)
+    expect(after.status, after.text).toBe("done")
+  })
+
+  it("an install record without the digest of a workflow gives it no allowance", async () => {
+    const { isWorkflowAsInstalled, workflowDigest } = await import("../apps/install/workflow-digest.js")
+    const { loadWorkflowHandle } = await import("@agentproto/workflow-loader")
+    const app = await buildApp({ id: "@test/legacy", prefix: "lg" })
+    const path = await declaredPath(app)
+    const handle = await loadWorkflowHandle(path)
+    const workflows = [{ id: "list-flow", path }]
+    expect(isWorkflowAsInstalled({ workflows }, path, handle)).toBe(false)
+    expect(isWorkflowAsInstalled({ workflows, workflowDigests: { [path]: workflowDigest(handle) } }, path, handle)).toBe(true)
+    // A digest for a path the app no longer lists does not count either.
+    expect(isWorkflowAsInstalled({ workflows: [], workflowDigests: { [path]: workflowDigest(handle) } }, path, handle)).toBe(false)
   })
 
   it("a session refused agent_start cannot reach it through a step, declared workflow or not", async () => {

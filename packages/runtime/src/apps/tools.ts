@@ -50,7 +50,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
@@ -1980,7 +1980,7 @@ export async function performInstall(
     ...(handle.name ? { name: handle.name } : {}),
     ...(handle.description ? { description: handle.description } : {}),
     agents: refs.agents,
-    workflows: refs.workflows,
+    workflows: refs.workflows, ...(await declaredWorkflowDigests(refs.workflows)),
     unvalidatedAgentTools,
     ...(handle.requires ? { requires: handle.requires } : {}),
     ...(handle.appRequirements.length > 0 ? { requiresApps: handle.appRequirements } : {}),

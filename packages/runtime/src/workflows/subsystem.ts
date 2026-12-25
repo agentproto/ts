@@ -10,6 +10,7 @@ import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { callerAppEnv, declaringAppOfWorkflowFile, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
 import { launcherRefusal, listsRefusal } from "../tools/launcher-gate.js"
+import { isWorkflowAsInstalled } from "../apps/install/workflow-digest.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
@@ -231,9 +232,13 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      // A workflow an installed app declares: the launcher's allow list and profile do not refuse its steps (its deny list does).
-      const declared = declaringAppOfWorkflowFile(appRegistry, workflowMdPath) !== undefined
+      // A workflow an installed app declares, as it was when the app was installed: the launcher's allow list and profile do not
+      // refuse its steps (its deny list does). A declared file rewritten since is judged as a workflow the session supplied.
       const note = (line: string): void => console.warn(`[workflow ${handle.id}] ${line}`)
+      const declaringId = declaringAppOfWorkflowFile(appRegistry, workflowMdPath)
+      const declaringApp = declaringId === undefined ? undefined : appRegistry.getApp(declaringId)
+      const declared = declaringApp !== undefined && isWorkflowAsInstalled(declaringApp, workflowMdPath, handle)
+      if (declaringApp !== undefined && !declared && launchers !== undefined && launchers.length > 0) note(`differs from the workflow "${declaringApp.appId}" declared when it was installed (or was installed before this was recorded): its steps are judged by the launcher's allow list and profile; reinstall the app to sanction the change`)
       const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions, apps: () => appRegistry.listApps(), declared, note }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
