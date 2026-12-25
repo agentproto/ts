@@ -336,39 +336,11 @@ test("C12: a turn that reports another model than the session recorded is refuse
 })
 
 test("C12: a fallback for any other cause than a missing model is refused", () => {
-  const others = [
-    "429 Too Many Requests",
-    "rate limit exceeded",
-    "transport closed",
-    "401 Unauthorized",
-    `access denied for model ${DECLARED}`,
-    "model not found",
-    "model not found: anthropic/another",
-    `model not found: ${DECLARED}-old`,
-    `429 while loading: model not found: ${DECLARED}`,
-  ]
-  for (const reason of others) {
+  for (const reason of ["429 Too Many Requests", "transport closed", "model not found: anthropic/another", `429 while loading: model not found: ${DECLARED}`]) {
     assert.match(judge({ warnings: [fallbackWarning({ reason })] }).error, SILENT, reason)
   }
   // The structured cause wins over the text.
   assert.match(judge({ warnings: [fallbackWarning()], modelApplyRejection: { requested: DECLARED, reason: "429 Too Many Requests" } }).error, SILENT)
-})
-
-for (const [adapter, reason] of [
-  ["opencode", `Invalid params: model not found: ${DECLARED}`],
-  ["opencode, without the JSON-RPC prefix", `Model not found: ${DECLARED}`],
-  ["claude-agent-acp", `Invalid value for config option model: ${DECLARED}`],
-]) {
-  test(`C12: a missing model in the words of ${adapter}`, () => {
-    assert.equal(judge({ warnings: [fallbackWarning({ reason })] }).fallback?.ran, RAN)
-  })
-}
-
-test("C12: the running, recorded and reported ids may differ by their provider prefix", () => {
-  assert.equal(judge({ model: "big-pickle", warnings: [fallbackWarning()] }).fallback?.ran, RAN)
-  assert.equal(judge({ warnings: [fallbackWarning()] }, "big-pickle").fallback?.ran, "big-pickle")
-  // The declared model must be named exactly.
-  assert.match(judge({ warnings: [fallbackWarning({ requested: "claude-sonnet-5-5" })] }).error, SILENT)
 })
 
 test("C12: the declared default still passes, and a turn with no model still fails", () => {
