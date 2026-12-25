@@ -29,6 +29,9 @@ vi.mock("@agentproto/command-sandbox", async original => {
   return real.closes ? mod : { ...mod, resolveCommandSandbox: () => ({ id: "test", closesThisMachine: true, wrap: (argv: string[]) => argv }) }
 })
 
+// Real daemons, several calls each: the usual 5 s is too close on a loaded machine.
+vi.setConfig({ testTimeout: 20_000 })
+
 const APP = "@acme/app", OTHER = "@acme/other"
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -40,6 +43,8 @@ const freePort = (): Promise<number> =>
 let home = "", workspace = "", appDir = "", otherDir = ""
 let gateway: GatewayHandle
 let starts: StartOptions[]
+/** Whether the harness can run without its built-in tools. */
+let canRunBare = true
 /** What the agents wait for before they end their turn. */
 let working: Promise<void> | undefined
 
@@ -66,6 +71,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   starts = []
+  canRunBare = true
   working = undefined
   workspace = await mkdtemp(join(home, "ws-"))
   await mkdir(join(workspace, ".agentproto"), { recursive: true })
@@ -88,7 +94,7 @@ async function open(): Promise<void> {
   gateway = await createGateway({
     workspace, specs: [], port: await freePort(), boot: false, persist: false, persistPath: join(home, "sessions.json"),
     resolveAgentAdapter: async () => ({
-      commandPreview: "mock", supportsFsZones: true, closesLocalPorts: true,
+      commandPreview: "mock", supportsFsZones: true, closesLocalPorts: true, ...(canRunBare ? { nativeToolsOff: true } : {}),
       startSession: async (o: StartOptions): Promise<AgentSessionLike> => {
         starts.push(o)
         return { sessionId: `acp_${starts.length}`, async *send() { await working; yield { kind: "turn-end", reason: "completed" } as never }, async cancel() {}, async close() {} }
@@ -245,6 +251,57 @@ describe("the session of an app, with apps.door on", () => {
     await vi.waitFor(() => expect(starts.length).toBe(1))
     expect(starts[0]!.fsZones).toBeUndefined()
     expect(starts[0]!.mcpServers![0]!.ref).toContain(gateway.url)
+  })
+})
+
+describe.each([[true], [false]])("an agent of an app that runs without the harness's built-in tools, with apps.door %s", door => {
+  const BARE = "@acme/bare"
+  let dir = ""
+  beforeEach(async () => {
+    await gateway.stop()
+    await writeFile(join(process.env.AGENTPROTO_HOME as string, "config.json"), JSON.stringify({ apps: { door } }))
+    await open()
+    dir = await mkdtemp(join(home, "app-"))
+    await defineApp({
+      id: BARE, name: BARE,
+      agents: [{ agent: defineAgent({ schema: "agent/v1", id: "bare", description: "Bare.", model: "claude-sonnet-5", tools: ["file_read"], workflows: [{ ref: "bare-step" }], metadata: { harness: "mock", agentproto: { nativeTools: "none" } } }), body: "Work." }],
+      workflows: [defineWorkflow({ id: "bare-step", name: "Bare", description: "Bare.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "agent", agent: { ref: "bare" }, prompt: "Work." }] } as never)],
+    } as never).emit(dir)
+    await operator("app_install", { dir })
+  }, 60_000)
+
+  const runStep = async (): Promise<unknown> => {
+    const { workflows } = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
+    return operator("workflow_run_file", { path: join(dir, workflows[0]!.path) })
+  }
+  const nativeToolsOf = (o: StartOptions): unknown => (o as { nativeTools?: unknown }).nativeTools
+
+  it("is started that way when it is run, restarted, and in the step of a workflow", async () => {
+    working = new Promise(() => {}) // the sessions stay, so that they can be looked at
+    await operator("app_run", { appId: BARE, prompt: "Work." })
+    await vi.waitFor(() => expect(starts.length).toBe(1))
+    await operator("session_restart", { sessionId: sessionIdOf(starts[0]!) })
+    await vi.waitFor(() => expect(starts.length).toBe(2))
+    await runStep()
+    await vi.waitFor(() => expect(starts.length).toBe(3))
+    for (const [i, o] of starts.entries()) {
+      expect(nativeToolsOf(o), String(i)).toBe("none")
+      expect(o.fsZones!.localPorts?.length, String(i)).toBe(door ? 1 : undefined)
+    }
+    for (const o of [starts[1]!, starts[2]!]) {
+      await vi.waitFor(() => expect(gateway.sessions.get(sessionIdOf(o))?.toolRestrictions).toEqual({ allowTools: ["file_read"], native: "none" }))
+      if (door) expect(await asAgent(o, async c => (await c.listTools()).tools.map(t => t.name))).toEqual(["file_read"])
+    }
+  })
+
+  it("does not start on a harness that cannot do it", async () => {
+    canRunBare = false
+    await withClient(`${gateway.url}/mcp`, {}, async c => {
+      expect((await callWith(c, "app_run", { appId: BARE, prompt: "Work." })).text).toMatch(/without built-in tools/)
+    })
+    await runStep()
+    await vi.waitFor(async () => expect((await operator("workflow_list", {})).text).toMatch(/"status": *"failed"/))
+    expect(starts).toEqual([])
   })
 })
 
