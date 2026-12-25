@@ -25,11 +25,27 @@
  *           useUntil      reserved: the app does not start after this date.
  *           device        reserved: the one device the entitlement is for.
  *
- * `req` is the guard that lets the format grow: this reader does not enforce
- * any named claim yet, so it refuses every entitlement that carries a well
- * formed `req` (`unsupported`, "needs a newer agentproto") instead of reading
- * it as if the claim were absent. An entitlement with no `req`, `useUntil` or
- * `device` is read exactly as before.
+ *           kind          optional: "purchase" (default), "subscription" or
+ *                         "trial". Wording only; an unknown value reads as a
+ *                         plain license. A subscription or a trial must carry
+ *                         `useUntil`.
+ *           devices       optional: how many devices the license allows
+ *                         (display only).
+ *
+ * `req` is the guard that lets the format grow. A caller declares the names it
+ * APPLIES in `opts.enforces` (empty by default, and nothing in this package
+ * declares any): an entitlement whose `req` names anything else is refused
+ * (`unsupported`, "needs a newer agentproto") instead of being read as if the
+ * claim were absent. Reading `useUntil` or `device` is not applying them, so
+ * they are only present on the result, and in its type, when the caller
+ * declared them. An entitlement with no `req`, `useUntil` or `device` is read
+ * exactly as before.
+ *
+ * Three pure functions answer the questions the verifier does not ask:
+ * {@link allowsUse}, {@link matchesDevice} and {@link allowsEdition}. A passed
+ * `useUntil` does not make an entitlement invalid: it stays authentic and
+ * readable, so the host can say when the right of use ended and where to
+ * renew it.
  *
  * The end of the update window does NOT expire the entitlement: it limits the
  * versions it covers ({@link coversRelease}). `exp` and `nbf` are refused, so
@@ -56,6 +72,12 @@ export const ENTITLEMENT_TOKEN_TYPE = "agentproto-entitlement+jwt"
 /** Longest token accepted, in characters. */
 export const ENTITLEMENT_MAX_CHARS = 8192
 
+/** The claims a caller may declare it applies (`opts.enforces`). */
+export type EnforcedClaim = "useUntil" | "device"
+
+/** What the licence is for; wording only. */
+export type EntitlementKind = "purchase" | "subscription" | "trial"
+
 export interface Entitlement {
   readonly licenseId: string
   /** Current id of the app, even when the token names a former one. */
@@ -67,7 +89,25 @@ export interface Entitlement {
   readonly updatesUntil: Date
   readonly catalogUrl: string
   readonly keyId: string
+  /** Wording only. Absent when the token carries no `kind` or an unknown one:
+   *  read it as a plain license ("purchase"). */
+  readonly kind?: EntitlementKind
+  /** How many devices the license allows. Display only. */
+  readonly devices?: number
 }
+
+/**
+ * The settings a verified entitlement carries ONLY for the names the caller
+ * declared in `enforces`. A caller that declares nothing gets an entitlement
+ * whose type has no `useUntil` and no `device`, so it cannot read them and
+ * believe it applies them.
+ */
+export type EntitlementSettings<E extends readonly EnforcedClaim[]> = ("useUntil" extends E[number]
+  ? { readonly useUntil: Date | undefined }
+  : unknown) &
+  ("device" extends E[number] ? { readonly device: string | undefined } : unknown)
+
+export type EntitlementOf<E extends readonly EnforcedClaim[] = readonly []> = Entitlement & EntitlementSettings<E>
 
 export type EntitlementRefusal =
   | "malformed"
@@ -77,8 +117,8 @@ export type EntitlementRefusal =
   | "wrong-app"
   | "unsupported"
 
-export type EntitlementResult =
-  | { readonly ok: true; readonly entitlement: Entitlement }
+export type EntitlementResult<E extends readonly EnforcedClaim[] = readonly []> =
+  | { readonly ok: true; readonly entitlement: EntitlementOf<E> }
   | { readonly ok: false; readonly reason: EntitlementRefusal; readonly message: string }
 
 // Fixed strings: a refusal never repeats anything read from the token.
@@ -98,7 +138,7 @@ const BASE64URL = /^[A-Za-z0-9_-]*$/
 const MAX_SECONDS = 253_402_300_799
 const MAX_SEATS = 1_000_000
 
-function refuse(reason: EntitlementRefusal): EntitlementResult {
+function refuse(reason: EntitlementRefusal): { ok: false; reason: EntitlementRefusal; message: string } {
   return { ok: false, reason, message: MESSAGES[reason] }
 }
 
@@ -161,15 +201,45 @@ function readClaims(claims: Map<string, unknown>, keyId: string): Entitlement | 
 
 /** The claims that, when present, must be named in `req`. */
 const REQUIRABLE: readonly string[] = ["useUntil", "device"]
+const KINDS: readonly string[] = ["purchase", "subscription", "trial"]
+
+/**
+ * The settings of signed claims: `undefined` when one is present but not
+ * readable, or when `kind` contradicts the fields (`subscription` and `trial`
+ * need `useUntil`). An unknown `kind` is a plain license.
+ */
+function readSettings(
+  claims: Map<string, unknown>,
+): { kind?: EntitlementKind; useUntil?: Date; device?: string; devices?: number } | undefined {
+  const rawKind = claims.get("kind")
+  const kind = typeof rawKind === "string" && KINDS.includes(rawKind) ? (rawKind as EntitlementKind) : undefined
+  const useUntil = claims.has("useUntil") ? integer(claims.get("useUntil"), MAX_SECONDS) : undefined
+  const device = claims.has("device") ? text(claims.get("device")) : undefined
+  const devices = claims.has("devices") ? integer(claims.get("devices"), MAX_SEATS) : undefined
+  if (claims.has("useUntil") && useUntil === undefined) return undefined
+  if (claims.has("device") && device === undefined) return undefined
+  if (claims.has("devices") && devices === undefined) return undefined
+  if ((kind === "subscription" || kind === "trial") && useUntil === undefined) return undefined
+  return {
+    ...(kind !== undefined ? { kind } : {}),
+    ...(useUntil !== undefined ? { useUntil: new Date(useUntil * 1000) } : {}),
+    ...(device !== undefined ? { device } : {}),
+    ...(devices !== undefined ? { devices } : {}),
+  }
+}
 
 /**
  * The `req` guard, applied to claims whose signature has verified:
- * `malformed` when `req` is not a non-empty list of distinct names, or when
- * `useUntil` / `device` is present without being named in it;
- * `unsupported` for any other `req`, since no name is known yet; `undefined`
- * when the claims carry none of these.
+ * `malformed` when `req` is not a non-empty list of distinct names, when
+ * `useUntil` / `device` is present without being named in it, or when a
+ * name of this reader's own (`useUntil`, `device`) is announced without its
+ * field; `unsupported` when `req` names anything the caller did not declare in
+ * `enforces` (every other name included); `undefined` otherwise.
  */
-function requirementsRefusal(claims: Map<string, unknown>): EntitlementRefusal | undefined {
+function requirementsRefusal(
+  claims: Map<string, unknown>,
+  enforces: readonly string[],
+): EntitlementRefusal | undefined {
   const req = claims.get("req")
   if (claims.has("req")) {
     const names = Array.isArray(req) ? req.map(name => text(name)) : []
@@ -182,9 +252,11 @@ function requirementsRefusal(claims: Map<string, unknown>): EntitlementRefusal |
       return "malformed"
     }
   }
-  const named = Array.isArray(req) ? req : []
+  const named: readonly string[] = Array.isArray(req) ? req : []
   if (REQUIRABLE.some(claim => claims.has(claim) && !named.includes(claim))) return "malformed"
-  return claims.has("req") ? "unsupported" : undefined
+  if (named.some(name => REQUIRABLE.includes(name) && !claims.has(name))) return "malformed"
+  if (!claims.has("req")) return undefined
+  return named.every(name => REQUIRABLE.includes(name) && enforces.includes(name)) ? undefined : "unsupported"
 }
 
 /** Ed25519 verification against one caller-supplied key: `undefined` when the
@@ -213,10 +285,16 @@ async function verifyWith(
  * signature has verified; before that only the header is read, to refuse the
  * token or to pick a key among the caller's own.
  */
-export async function verifyEntitlement(
+export async function verifyEntitlement<const E extends readonly EnforcedClaim[] = readonly []>(
   token: string,
-  opts: { readonly appId: string; readonly keys: readonly EntitlementKey[] },
-): Promise<EntitlementResult> {
+  opts: {
+    readonly appId: string
+    readonly keys: readonly EntitlementKey[]
+    /** The claims this caller APPLIES. Empty by default; an entitlement whose
+     *  `req` names anything else is refused as `unsupported`. */
+    readonly enforces?: E
+  },
+): Promise<EntitlementResult<E>> {
   if (typeof token !== "string" || token.length > ENTITLEMENT_MAX_CHARS) return refuse("malformed")
   const [headerPart, payloadPart, signaturePart, ...rest] = token.split(".")
   if (
@@ -260,12 +338,26 @@ export async function verifyEntitlement(
 
   const claims = parseObject(payload)
   const entitlement = claims && readClaims(claims, keyId)
-  if (!entitlement) return refuse("malformed")
-  const guard = requirementsRefusal(claims)
+  if (!claims || !entitlement) return refuse("malformed")
+  const settings = readSettings(claims)
+  if (!settings) return refuse("malformed")
+  const enforces: readonly string[] = opts.enforces ?? []
+  const guard = requirementsRefusal(claims, enforces)
   if (guard === "malformed") return refuse(guard)
   if (!isSameApp(entitlement.appId, opts.appId)) return refuse("wrong-app")
   if (guard !== undefined) return refuse(guard)
-  return { ok: true, entitlement }
+  // Only what the caller declared is handed over (a reader that did not
+  // declare a name has been refused above whenever the claim is present).
+  const read = {
+    ...entitlement,
+    ...(settings.kind !== undefined ? { kind: settings.kind } : {}),
+    ...(settings.devices !== undefined ? { devices: settings.devices } : {}),
+    // A declared setting is always a key (its value is `undefined` when the
+    // token sets none), so a function that needs it can require it by type.
+    ...(enforces.includes("useUntil") ? { useUntil: settings.useUntil } : {}),
+    ...(enforces.includes("device") ? { device: settings.device } : {}),
+  }
+  return { ok: true, entitlement: read as EntitlementOf<E> }
 }
 
 /**
@@ -279,4 +371,29 @@ export function coversRelease(
 ): boolean {
   const released = parseReleaseDate(releaseDate)
   return released !== undefined && released <= entitlement.updatesUntil.getTime()
+}
+
+/**
+ * Whether the right of use is still open at `instant` (`useUntil` included).
+ * No `useUntil` means no limit. An invalid `instant` is not allowed. Only an
+ * entitlement verified with `enforces: ["useUntil"]` can be passed.
+ */
+export function allowsUse(entitlement: EntitlementOf<readonly ["useUntil"]>, instant: Date): boolean {
+  const at = instant.getTime()
+  if (Number.isNaN(at)) return false
+  return entitlement.useUntil === undefined || at <= entitlement.useUntil.getTime()
+}
+
+/**
+ * Whether the entitlement is for this machine: any machine when it names none,
+ * otherwise exactly that one. Only an entitlement verified with
+ * `enforces: ["device"]` can be passed.
+ */
+export function matchesDevice(entitlement: EntitlementOf<readonly ["device"]>, machine: string): boolean {
+  return entitlement.device === undefined || entitlement.device === machine
+}
+
+/** Whether the entitlement's edition is one of the `editions` a listing accepts. */
+export function allowsEdition(entitlement: Pick<Entitlement, "edition">, editions: readonly string[]): boolean {
+  return editions.includes(entitlement.edition)
 }
