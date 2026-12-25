@@ -84,7 +84,7 @@ export function describePolicy(policy: PolicyResolution): { policy: PolicyResolu
   // An agent whose operator was named without proof: its own `allow` did not count, and the explanation says which.
   const ignored = policy.ignoredOwnAllow === undefined
     ? ""
-    : `; the \`allow\` written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`
+    : `; the \`allow\` (or \`notify\`) written for this agent (${policy.ignoredOwnAllow.join(", ")}) was read as not written, because the operator it was launched with was not proved at launch`
   // A rule that played on another reading of the command: the explanation names the command that was read.
   // The command is masked and cut like everywhere a person reads it, in the explanation and in `policy.reading` alike.
   const shown = policy.reading === undefined ? undefined : { ...policy.reading, text: shownCommand(policy.reading.text) }
@@ -93,7 +93,8 @@ export function describePolicy(policy: PolicyResolution): { policy: PolicyResolu
     : `; the rule played on the command read as \`${shown.text}\`` +
       (shown.via !== "" ? ` (through ${shown.via})` : "") +
       (shown.doubtful ? ", which could not be split with certainty, so it is a question for a person and not a refusal" : "")
-  return { policy: shown === undefined ? policy : { ...policy, reading: shown }, source: source + ignored + read }
+  const noticed = policy.verdict === "notify" ? "; the call goes through and a notice is written for the person (it is asked instead when the notice cannot be written)" : ""
+  return { policy: shown === undefined ? policy : { ...policy, reading: shown }, source: source + noticed + ignored + read }
 }
 
 export type { PolicyCall, RulesInput }

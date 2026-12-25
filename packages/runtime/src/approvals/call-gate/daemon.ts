@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { CONFIG_FILE_PATH } from "../../config/config.js"
 import { recognisedOperatorOf } from "../../sessions/attested-identity.js"
+import { createNoticeStore } from "../notices.js"
 import { defaultApprovalsHomeDir } from "../store.js"
 import { agentChainOf, type IdentityRowWithParent } from "../rules/explain.js"
 import { RULES_SEAL_FILE } from "../rules/seal.js"
@@ -90,6 +91,7 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
     ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),
     ...(opts.consume ? { consume: opts.consume } : {}),
     ...(opts.engine ? { engine: opts.engine } : {}),
+    writeNotice: notice => createNoticeStore(opts.stateDir ?? defaultApprovalsHomeDir()).record(notice),
     onReport: report => log(`[call-gate] ${report.code}: ${report.message}`),
   })
 }

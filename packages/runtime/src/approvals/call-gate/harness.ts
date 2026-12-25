@@ -12,7 +12,7 @@ import { payloadSha256 } from "../canonical.js"
 import { buildRefusal } from "./refusal.js"
 import { forgetRuledPermission, markRuledPermission } from "./ruled-permissions.js"
 import type { CallGate } from "./gate.js"
-import type { GateDecision } from "./types.js"
+import type { GateAssessment, GateDecision } from "./types.js"
 import { awaitHookGate } from "./hook-gate.js"
 import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
@@ -86,13 +86,14 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
   const target = harnessTarget(p.harness ?? "unknown", p.toolName)
   const payload = { harness: p.harness ?? "unknown", tool: p.toolName, ...(p.command !== undefined ? { command: p.command } : {}), inputSha256: payloadSha256(p.rawInput ?? null) }
   const input = p.rawInput !== null && typeof p.rawInput === "object" && !Array.isArray(p.rawInput) ? (p.rawInput as Record<string, unknown>) : undefined
-  const callOf = (peek: boolean) => ({
+  const callOf = () => ({
     site: "harness" as const, target, sessionId: p.sessionId, payload, pathWithoutRule: true as const,
     ...(p.command !== undefined ? { matchString: p.command, shell: true as const } : {}),
     // An `execute` fetch: its input is the program, not the fetch; the address is unknown, so a rule on a field of it is read as doubtful (a question, never a refusal).
     ...(p.viaExecute ? { inputUnknown: true as const } : input !== undefined ? { input } : {}),
     ...(p.hookDeny !== undefined ? { hookDeny: { rule: p.hookDeny } } : {}),
-    ...(peek ? { peek: true as const } : {}),
+    // A notice shows what the harness passed to the tool; without it, two calls cannot be told apart.
+    ...(p.rawInput !== undefined && p.rawInput !== null ? { shown: p.rawInput } : { incomparable: true as const }),
   })
   // A held prompt is marked before anything is awaited: a delegate that answers fast cannot get in before the rules are known.
   if (p.held) markRuledPermission(p.toolCallId, { state: "checking" })
@@ -102,9 +103,10 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
     if (!p.held) {
       // The ACP client has already answered this prompt on its own: nothing is held, so nothing can be refused or approved here.
       // Say so only when a rule would have mattered (a `deny` or an `ask`), once for the session and the rule.
-      const looked = gate === undefined ? undefined : await gate.check(callOf(true))
-      const mattered = p.hookDeny !== undefined || looked?.kind === "refuse" || looked?.kind === "ask"
-      const rule = p.hookDeny !== undefined ? `hooks.json:${p.hookDeny}` : looked?.kind === "refuse" ? (looked.refusal.rule ?? looked.refusal.code) : looked?.kind === "ask" ? (looked.open.facts.policyRuleId ?? "approvals.rules") : undefined
+      const looked = gate === undefined ? undefined : await gate.check({ ...callOf(), peek: true })
+      const noticed = looked?.kind === "would-pass" && looked.verdict === "notify"
+      const mattered = p.hookDeny !== undefined || looked?.kind === "refuse" || looked?.kind === "ask" || noticed
+      const rule = p.hookDeny !== undefined ? `hooks.json:${p.hookDeny}` : looked?.kind === "refuse" ? (looked.refusal.rule ?? looked.refusal.code) : looked?.kind === "ask" ? (looked.open.facts.policyRuleId ?? "approvals.rules") : noticed ? (looked.ruleIds[0] ?? "approvals.rules") : undefined
       const key = `${p.sessionId}|${rule}`
       if (mattered && !told.has(key)) {
         if (told.size >= MAX_TOLD) told.clear()
@@ -138,7 +140,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       markRuledPermission(p.toolCallId!, { state: "unknown" })
       io.say(`[permission] ${why}; the request stays held`)
     }
-    const apply = async (d: GateDecision, sameException?: { id: string | undefined }): Promise<void> => {
+    const apply = async (d: GateDecision | GateAssessment, sameException?: { id: string | undefined }): Promise<void> => {
       // A tool the daemon serves, with its own rule written, is asked once by the daemon: the harness's question is answered here when
       // it is only the fallback of `"*"` (or no rule) that asks about the harness target. A rule that names that target keeps its effect.
       if ((d.kind === "path" || (d.kind === "ask" && d.fromDefaults === true)) && io.parked() && p.hookRule === undefined && await answerForDaemon()) {
@@ -161,11 +163,14 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
             return res?.ok === false ? { ok: false, error: res.error ?? "not_delivered" } : { ok: true }
           },
         })
+      } else if (d.kind === "would-pass" && d.verdict === "notify" && io.parked()) {
+        // Not let through by the rule, so no notice is written: only the owner answers it, who then sees the call.
+        markRuledPermission(p.toolCallId!, { state: "unknown" })
       } else {
         forgetRuledPermission(p.toolCallId!)
       }
       if (d.kind === "refuse") return await refuse(d.refusal.message)
-      if ((d.kind === "approved" || d.kind === "pass") && !p.nameProved) {
+      if ((d.kind === "approved" || d.kind === "pass" || d.kind === "would-pass") && !p.nameProved) {
         // Named by a title only: a right is not given for it. The request keeps the path it had.
         if (io.parked()) io.say(`[permission] a rule gives a right for ${p.toolName}, but the tool's name could not be proved: the request stays held`)
         return
@@ -184,7 +189,7 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         await approveOnce()
         return
       }
-      if (d.kind === "pass" && io.parked() && !(await approveOnce())) {
+      if (d.kind === "would-pass" || (d.kind === "pass" && io.parked() && !(await approveOnce()))) {
         if (io.parked()) io.say("[permission] a rule allows this call, but the harness offers no plain \"allow once\" option; the request stays held")
       }
     }
@@ -210,20 +215,23 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       // A rule written and sealed names the daemon tool (`ask`, `deny`, or an `allow`): the daemon decides at the call. Nothing written: the harness's question stays.
       // A tool declared `approve` under enforcement is always asked by the daemon at the call, whatever is written.
       const declared = needsNativeApproval(tool) && nativeApprovalMode() === "enforce"
-      const controlled = declared || (seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0)))
+      const controlled = declared || (seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "would-pass" && seen.ruleIds.length > 0)))
       if (!controlled || !io.parked() || onlyAllowOnce(p.options ?? []) === undefined) return false
       io.say(`[permission] ${p.toolName} is served by the daemon: its own rules decide at the call, so the harness's question is answered`)
       return await approveOnce()
     }
-    const first = await gate.check(callOf(false))
-    if (p.hookGate !== true || !io.parked()) return await apply(first)
+    // A rule lets a call through only when this prompt can be answered for it: otherwise it is only read, and no notice says a call went through.
+    const decide = (): Promise<GateDecision | GateAssessment> =>
+      p.nameProved && io.parked() && onlyAllowOnce(p.options ?? []) !== undefined ? gate.check(callOf()) : gate.check({ ...callOf(), look: true })
+    if (p.hookGate !== true || !io.parked()) return await apply(await decide())
+    const first = await gate.check({ ...callOf(), look: true })
     // A prompt a hooks.json `gate` command settles stays marked `checking` from the start until the command is over, whatever the rules say: a delegate
     // is told to retry, and the owner alone can answer. The first reading only serves to refuse at once; any other answer waits for the command. A command
     // that fails (or says nothing) refuses, with nothing consumed; one that passes is followed by a second reading, the only one that counts.
     if (first.kind === "refuse") return await apply(first)
     if (!(await awaitHookGate(p.toolCallId))) return await refuse("a hooks.json gate refused this call: its command failed")
     if (!io.parked()) return
-    await apply(await gate.check(callOf(false)), { id: first.kind === "approved" ? first.id : undefined })
+    await apply(await decide(), { id: first.kind === "approved" ? first.id : undefined })
   } catch (err) {
     // An error never approves. A held prompt whose rules could not be read is for the owner alone.
     if (p.held) markRuledPermission(p.toolCallId, { state: "unknown" })

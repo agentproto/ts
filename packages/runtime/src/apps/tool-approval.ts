@@ -145,6 +145,7 @@ async function judgeAppTool(
     // Whoever the call runs for: the session that made it, else the root of the lineage that started it. Nobody: an unknown agent.
     ...(agentSession !== undefined ? { sessionId: agentSession } : opts.unidentified !== undefined ? { unidentified: opts.unidentified } : {}),
     declaredDefault: declaredDefaultOf(tool.approval),
+    shown: args,
     mutates: tool.mutates.length > 0,
     ...(declaredToolAction(tool.metadata) !== undefined ? { action: declaredToolAction(tool.metadata)! } : {}),
     ...(tool.approval.startsWith("policy:") && opts.policy

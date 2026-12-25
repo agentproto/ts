@@ -45,12 +45,13 @@ export async function answerCallProof(raw: string | undefined, claim: { appId?: 
   try {
     // Read the rules now: a rule removed or changed since the tool was launched answers differently.
     const looked = await gate.check({ ...grant.gateCall, peek: true })
-    if (looked.kind !== "pass" || looked.ruleIds.length === 0) {
-      return refuse("no_rule_proof", `no written allow rule covers this call (${looked.kind === "pass" ? "only the tool's own default allows it" : looked.kind}); the app must not treat it as authorised`)
+    // A `notify` lets the call run but is never proof: only a written `allow` is.
+    if (looked.kind !== "would-pass" || looked.verdict !== "allow" || looked.ruleIds.length === 0) {
+      return refuse("no_rule_proof", `no written allow rule covers this call (${looked.kind !== "would-pass" ? looked.kind : looked.verdict === "notify" ? "the rules let it run with a notice, which is not an approval" : "only the tool's own default allows it"}); the app must not treat it as authorised`)
     }
     // A no a human already gave to this content still binds a call a rule lets through; `peek` does not look for it.
-    const final = await gate.check({ ...grant.gateCall })
-    if (final.kind !== "pass" || final.ruleIds.length === 0) {
+    const final = await gate.check({ ...grant.gateCall, look: true })
+    if (final.kind !== "would-pass" || final.verdict !== "allow" || final.ruleIds.length === 0) {
       return refuse("no_rule_proof", `this call is not allowed any more (${final.kind === "refuse" ? final.refusal.code : final.kind})`)
     }
     served = true

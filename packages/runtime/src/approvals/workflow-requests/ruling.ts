@@ -4,6 +4,7 @@
  * The step is parked whatever the rules say; the ruling only decides what happens next:
  * - `allow`: only an `allow` rule that NAMES a workflow target (the exact step, or `workflow:<id>/*`) approves a step. A broad
  *   `allow` (the `"*"` fallback, a default, a whole category) never does: the step stays parked and is asked as it always was.
+ *   `notify` never approves a step: an approval step waits for an approval.
  * - `refuse`: any `deny`, broad or not, rejects the step (its reject branch runs). No exception is offered for a step.
  * - `ask`: the request names the responders of the rule, and both doors enforce them.
  * - `none`: no rule applies; the step behaves as without rules.
@@ -47,7 +48,8 @@ export async function rulingOf(gate: CallGate | undefined, step: { workflowId: s
         if (step.sessionId === undefined && !d.refusal.ruleIds.some(id => namesWorkflowTarget(id, step.workflowId, step.stepId))) return { kind: "owner" }
         return { kind: "refuse", ...(d.refusal.rule !== undefined ? { rule: d.refusal.rule } : {}), message: d.refusal.message }
       case "ask": return { kind: "ask", open: d.open, ...(d.open.facts.policyRuleId !== undefined ? { rule: d.open.facts.policyRuleId } : {}) }
-      case "pass": return d.ruleIds.length > 0 && d.ruleIds.every(id => namesWorkflowTarget(id, step.workflowId, step.stepId)) ? { kind: "allow", rule: d.ruleIds[0]! } : { kind: "none" }
+      // A `notify` is never an approval: the step is parked and asked as it always was.
+      case "would-pass": return d.verdict === "allow" && d.ruleIds.length > 0 && d.ruleIds.every(id => namesWorkflowTarget(id, step.workflowId, step.stepId)) ? { kind: "allow", rule: d.ruleIds[0]! } : { kind: "none" }
       default: return { kind: "none" }
     }
   } catch {

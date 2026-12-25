@@ -38,7 +38,7 @@ export function nativeLinesNotes(sessionId: string): string[] {
     const shown = names.slice(0, NAMED).join(", ") + (names.length > NAMED ? `, +${names.length - NAMED} more` : "")
     out.push(
       `native lines: ${names.length} rule(s) (${shown}) cannot be given to the harness as a line and apply only if it asks the question (${reasons.slice(0, NAMED).join(", ")}); ` +
-        "a deny among them is not applied when it does not ask" + (was.heldBy === "operator" ? ", whatever the operator's permissionHold holds of what it asks" : "") + ". Detail: session_capabilities, nativeLines.",
+        "a deny among them is not applied when it does not ask" + (asked.some(u => u.notify) ? "; a notify among them leaves no notice then" : "") + (was.heldBy === "operator" ? ", whatever the operator's permissionHold holds of what it asks" : "") + ". Detail: session_capabilities, nativeLines.",
     )
   }
   const state = startState(was)

@@ -8,7 +8,7 @@ import type { GateCall } from "../call-gate/types.js"
 /** The same gate, telling `seen` the call it is asked about (the call a later proof must judge again). No `seen`: the gate itself. */
 export function recordingGate(gate: CallGate | undefined, seen: ((call: GateCall) => void) | undefined): CallGate | undefined {
   if (gate === undefined || seen === undefined) return gate
-  return { ...gate, check: call => { seen(call); return gate.check(call) } }
+  return { ...gate, check: ((call: GateCall) => { seen(call); return gate.check(call) }) as CallGate["check"] }
 }
 
 /** Whether a driver that implements `toolId` lists `name` in `sandbox.env.pass`: the only way the name reaches its process. */

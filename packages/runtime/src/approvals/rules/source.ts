@@ -36,6 +36,17 @@ function notUnderstood(rules: ParsedRules, copy: "sealed" | "unsealed"): RuleRep
   return reports
 }
 
+/** A `notify` of the unsealed copy is never applied (a session never writes itself one): said, rule by rule. */
+function ignoredNotify(rules: ParsedRules): RuleReport[] {
+  const ids: string[] = []
+  for (const layer of rules.layers.values()) {
+    for (const rule of layer.rules) if (rule.decision === "notify") ids.push(`${layer.name}:${rule.pattern.text}`)
+    if (layer.star === "notify") ids.push(`${layer.name}:*`)
+  }
+  if (ids.length === 0) return []
+  return [{ code: "unsealed_notify_ignored", message: `a \`notify\` not written by a proven human is ignored: ${ids.join(", ")}` }]
+}
+
 /** Build the input of `resolvePolicy` from the configuration and the daemon's state directory. */
 export function loadRulesInput(config: RulesConfigView | undefined, stateDir: string, readSeal: SealRead = readRulesSeal(stateDir)): RulesInput {
   const reports: RuleReport[] = []
@@ -72,7 +83,7 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
   }
   if (!identical && written !== undefined) {
     unsealed = parseRulesBlock(written)
-    if (unsealed.state === "ok") reports.push(...notUnderstood(unsealed.rules, "unsealed"))
+    if (unsealed.state === "ok") reports.push(...notUnderstood(unsealed.rules, "unsealed"), ...ignoredNotify(unsealed.rules))
     if (unsealed.state === "unreadable") reports.push({ code: "unsealed_unreadable", message: `the rules in the configuration cannot be read: ${unsealed.reason}` })
   }
   return { sealed, unsealed, reports }

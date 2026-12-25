@@ -5,7 +5,8 @@
  * Principle: when in doubt, a written `ask` or `deny` is never dropped. An `ask` that is too wide costs one question to the daemon, which
  * decides; a native `allow` or `deny` that is too wide would contradict the rules without the daemon seeing it. So every `ask` or `deny`
  * rule of a layer that can apply to the agent or to a launcher gives its own line, or an `ask` of its tool, or an `ask` of every tool when
- * it cannot be spelled; no engine answer is needed to decide that. A lone `allow` gives nothing. What no line can reach says so (`onlyIfAsked`).
+ * it cannot be spelled; no engine answer is needed to decide that. A lone `allow` gives nothing. A sealed `notify` asks too: the daemon has to see
+ * the call to write its notice, and it answers yes. An unsealed `notify` is ignored. What no line can reach says so (`onlyIfAsked`).
  * `retainByRules` follows: any line, or any rule no line can reach, means the session must send its requests to the daemon.
  */
 
@@ -27,10 +28,10 @@ export function translateRules(input: TranslateInput): Translation {
   const noted = new Set<string>()
   let severe = false
   /** `key` is internal (it holds the layer kind, so a group and an agent of the same name stay apart); `ruleId` is the shown `<layer>:<pattern>`. */
-  const note = (key: string, ruleId: string, pattern: string, reason: UntranslatableReason, isSevere: boolean, extra: { onlyIfAsked?: boolean; coveredBy?: string } = {}): void => {
+  const note = (key: string, ruleId: string, pattern: string, reason: UntranslatableReason, isSevere: boolean, extra: { onlyIfAsked?: boolean; coveredBy?: string; from?: NativeLine["from"] } = {}): void => {
     if (!noted.has(`${key}|${reason}`)) {
       noted.add(`${key}|${reason}`)
-      untranslatable.push({ ruleId, pattern, reason, onlyIfAsked: extra.onlyIfAsked === true, ...(extra.coveredBy !== undefined ? { coveredBy: extra.coveredBy } : {}) })
+      untranslatable.push({ ruleId, pattern, reason, onlyIfAsked: extra.onlyIfAsked === true, ...(extra.from === "notify" ? { notify: true as const } : {}), ...(extra.coveredBy !== undefined ? { coveredBy: extra.coveredBy } : {}) })
     }
     if (isSevere) severe = true
   }
@@ -52,19 +53,19 @@ export function translateRules(input: TranslateInput): Translation {
   const every = input.harness === "opencode" ? OPENCODE_ASK_EVERY_TOOL : ASK_EVERY_TOOL
   const render = (kind: "exact" | "prefix", name: string, glob?: string, globStar = false) =>
     input.harness === "opencode" ? renderOpencodeAsk(kind, name, glob) : renderClaudeAsk(kind, name, glob, globStar)
-  type Src = { key: string; id: string; pattern: string; from: "ask" | "deny" }
+  type Src = { key: string; id: string; pattern: string; from: NativeLine["from"] }
   /** Ask about every tool: the daemon then sees each call, and answers the way it does today for any call no rule names. */
   const askEveryTool = (s: Src, reason: UntranslatableReason, speaks = "*"): void => {
-    if (!verified) return note(s.key, s.id, s.pattern, "harness_form_unverified", true, { onlyIfAsked: true })
+    if (!verified) return note(s.key, s.id, s.pattern, "harness_form_unverified", true, { onlyIfAsked: true, from: s.from })
     entries.push({ ...every, verdict: "ask", ruleId: s.id, from: s.from, speaks: [speaks] })
-    note(s.key, s.id, s.pattern, reason, true, { coveredBy: every.text })
+    note(s.key, s.id, s.pattern, reason, true, { coveredBy: every.text, from: s.from })
   }
   /** Ask about the named tool (wider than a rule on a field, a command or a case it cannot express); a name that cannot be spelled asks every tool. */
   const askTool = (s: Src, reason: UntranslatableReason, kind: "exact" | "prefix", name: string): void => {
     const line = verified ? render(kind, name) : undefined
     if (line === undefined) return askEveryTool(s, reason, kind === "prefix" ? `${name}*` : name)
     entries.push({ ...line, verdict: "ask", ruleId: s.id, from: s.from, speaks: [kind === "prefix" ? `${name}*` : name] })
-    note(s.key, s.id, s.pattern, reason, true, { coveredBy: line.text })
+    note(s.key, s.id, s.pattern, reason, true, { coveredBy: line.text, from: s.from })
   }
 
   const { sealed, unsealed } = input.rules
@@ -120,8 +121,8 @@ export function translateRules(input: TranslateInput): Translation {
    * Every `"*"` of a layer in a chain that can apply which is not an `allow`. Not only the nearest: the engine skips the `allow` star of an identity
    * that is not proved (`stepsThreeToFive`) and then reads the next one, so a farther `ask` or `deny` star can decide. An `allow` star gives nothing.
    */
-  const writtenStars = (rules: ParsedRules): Array<{ key: string; id: string; layer: string; verdict: "ask" | "deny" }> => {
-    const out = new Map<string, { key: string; id: string; layer: string; verdict: "ask" | "deny" }>()
+  const writtenStars = (rules: ParsedRules): Array<{ key: string; id: string; layer: string; verdict: NativeLine["from"] }> => {
+    const out = new Map<string, { key: string; id: string; layer: string; verdict: NativeLine["from"] }>()
     for (const chain of chains(rules)) for (const l of chain) if (l.star !== undefined && l.star !== "allow") out.set(`${l.kind}:${l.name}`, { key: `${l.kind}:${l.name}:*`, id: `${l.name}:*`, layer: `${l.kind}:${l.name}`, verdict: l.star })
     return [...out.values()]
   }
@@ -129,9 +130,10 @@ export function translateRules(input: TranslateInput): Translation {
   const walk = (rules: Rule[], layer: Layer, copy: "sealed" | "unsealed"): void => {
     for (const r of rules) {
       // A written `allow` gives nothing: a lone `allow` is the daemon's to apply.
-      if (r.decision === "allow") continue
+      const from = r.decision
+      if (from === "allow" || (from === "notify" && copy === "unsealed")) continue
       const text = r.pattern.text
-      const s: Src = { key: `${layer.kind}:${layer.name}:${text}`, id: `${layer.name}:${text}`, pattern: text, from: r.decision }
+      const s: Src = { key: `${layer.kind}:${layer.name}:${text}`, id: `${layer.name}:${text}`, pattern: text, from }
       const kind = classify(r.pattern)
       // An unsealed rule only ever makes a call stricter; a rule of an agent that cannot be named is asked at its tool: the daemon sorts it out.
       const coarse = copy === "unsealed" || !agentNamed
@@ -140,12 +142,12 @@ export function translateRules(input: TranslateInput): Translation {
       const viaLauncher = copy === "sealed" && agentNamed && !identified && !ownLayers.has(`${layer.kind}:${layer.name}`)
       switch (kind.k) {
         case "ignore": break
-        case "unknown": note(s.key, s.id, text, "pattern_not_understood", false); break
-        case "daemon": note(s.key, s.id, text, "daemon_door", false); break
+        case "unknown": note(s.key, s.id, text, "pattern_not_understood", false, { from }); break
+        case "daemon": note(s.key, s.id, text, "daemon_door", false, { from }); break
         case "star": case "every": askEveryTool(s, coarse ? reason : viaLauncher ? "launcher_not_identified" : "star_fallback"); break
-        case "category": note(s.key, s.id, text, coarse ? reason : "category_pattern", true, { onlyIfAsked: true }); break
+        case "category": note(s.key, s.id, text, coarse ? reason : "category_pattern", true, { onlyIfAsked: true, from }); break
         case "tool": {
-          if (!verified) { note(s.key, s.id, text, "harness_form_unverified", true, { onlyIfAsked: true }); break }
+          if (!verified) { note(s.key, s.id, text, "harness_form_unverified", true, { onlyIfAsked: true, from }); break }
           const p = r.pattern
           if (coarse) askTool(s, reason, kind.kind, kind.name)
           else if (p.field !== undefined) askTool(s, "field_pattern", kind.kind, kind.name)
@@ -153,8 +155,8 @@ export function translateRules(input: TranslateInput): Translation {
             const line = render(kind.kind, kind.name, p.glob, p.globStar === true)
             if (line === undefined) askTool(s, "glob_not_expressible", kind.kind, kind.name)
             else {
-              entries.push({ ...line, verdict: "ask", ruleId: s.id, from: r.decision, speaks: [kind.kind === "prefix" ? `${kind.name}*` : kind.name] })
-              if (viaLauncher) note(s.key, s.id, text, "launcher_not_identified", false, { coveredBy: line.text })
+              entries.push({ ...line, verdict: "ask", ruleId: s.id, from, speaks: [kind.kind === "prefix" ? `${kind.name}*` : kind.name] })
+              if (viaLauncher) note(s.key, s.id, text, "launcher_not_identified", false, { coveredBy: line.text, from })
             }
           }
         }
@@ -171,6 +173,9 @@ export function translateRules(input: TranslateInput): Translation {
   return finish()
 }
 
+/** Why a line that was not given to the harness leaves its rule unapplied when it does not ask. */
+const NOT_APPLIED: Readonly<Record<NativeLine["from"], UntranslatableReason>> = { ask: "ask_not_applied", notify: "notify_not_applied", deny: "deny_not_applied" }
+
 /**
  * A session that cannot send its requests to the daemon applies no `ask`: they are listed instead, each as a rule that only applies if the
  * harness asks. A `deny` written in them is NOT applied then (no line refuses it): the list says so, and the session fiche must show it.
@@ -184,7 +189,7 @@ export function withoutAsk(t: Translation): Translation {
   })
   return {
     entries: [],
-    untranslatable: [...standIn, ...t.entries.map((e): Untranslatable => ({ ruleId: e.ruleId, pattern: e.text, reason: e.from === "deny" ? "deny_not_applied" : "ask_not_applied", onlyIfAsked: true }))],
+    untranslatable: [...standIn, ...t.entries.map((e): Untranslatable => ({ ruleId: e.ruleId, pattern: e.text, reason: NOT_APPLIED[e.from], onlyIfAsked: true, ...(e.from === "notify" ? { notify: true as const } : {}) }))],
     retainByRules: t.retainByRules,
   }
 }
