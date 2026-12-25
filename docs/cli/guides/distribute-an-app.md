@@ -114,7 +114,8 @@ accepts:
   one. An older agentproto refuses to install the app, to update to that version
   of it, or to run it, and says which release is needed; an app that is already
   installed stays, with its data. Its workflows do not start either, from a
-  routine, a cron job or a retry included, and its own tools do not run. Its page
+  routine, a cron job or a retry included, its existing sessions are not resumed,
+  restarted or continued, and its own tools do not run. Its page
   still opens and reads its data. Releases that predate this key refuse the
   install too, but name the key instead: say on your page which release the app
   needs. `app pack --entry` copies it to the entry's `minAgentprotoVersion`. A

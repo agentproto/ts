@@ -32,6 +32,7 @@ import {
 } from "../../sessions/sessions.js"
 import { spawnAgentSession } from "../../spawn/session-spawn.js"
 import { boundaryMeta, buildAppBoundary, type AppBoundary } from "../boundary.js"
+import { installAppSessionSource } from "../session-refusals/lookup.js"
 
 const REFUSED = /app sessions do not run on harness "hermes".*Choose another agent/
 
@@ -175,13 +176,13 @@ describe("restart", () => {
 })
 
 describe("in-place resume", () => {
-  function reload(meta?: Record<string, string>) {
+  function reload(meta?: Record<string, string>, harness = "hermes") {
     const persistPath = join(base, "sessions.json")
     writeFileSync(persistPath, JSON.stringify({
       savedAt: "2026-07-23T00:00:00Z",
       sessions: [{
-        id: "sess_old", kind: "agent-cli", workspaceSlug: "default", command: "hermes (agent)", pid: null, status: "running",
-        startedAt: "2026-07-23T00:00:00Z", busy: false, adapterSlug: "hermes", adapterSessionId: "acp-old", cwd: appDir,
+        id: "sess_old", kind: "agent-cli", workspaceSlug: "default", command: `${harness} (agent)`, pid: null, status: "running",
+        startedAt: "2026-07-23T00:00:00Z", busy: false, adapterSlug: harness, adapterSessionId: "acp-old", cwd: appDir,
         ...(meta ? { meta } : {}),
       }],
     }))
@@ -194,6 +195,22 @@ describe("in-place resume", () => {
     try {
       expect(await reg.resumeOnBoot("sess_old")).toEqual({ status: "skipped", reason: "not-resumable" })
       await expect(reg.sendPrompt("sess_old", "go on")).rejects.toThrow(REFUSED)
+      expect(resumeAgent).not.toHaveBeenCalled()
+      expect(reg.get("sess_old")?.resumeAttempts ?? 0).toBe(0)
+    } finally {
+      reg.shutdown()
+    }
+  })
+
+  it("the same for an app that needs a newer agentproto", async () => {
+    const { reg, resumeAgent } = reload(boundaryMeta({ ...boundary, appId: "@acme/newer" }), "claude-code")
+    installAppSessionSource({
+      sessions: reg, declaringApp: () => undefined, appOfRun: () => undefined, appOfAppRun: () => undefined, maintenanceAppDir: () => undefined,
+      isInstalled: id => id === "@acme/newer", hostProblem: () => "needs agentproto 9.0.0 or later",
+    })
+    try {
+      expect(await reg.resumeOnBoot("sess_old")).toEqual({ status: "skipped", reason: "not-resumable" })
+      await expect(reg.sendPrompt("sess_old", "go on")).rejects.toThrow("needs agentproto 9.0.0 or later")
       expect(resumeAgent).not.toHaveBeenCalled()
       expect(reg.get("sess_old")?.resumeAttempts ?? 0).toBe(0)
     } finally {

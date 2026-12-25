@@ -172,6 +172,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         "`mcpServers` fully replaces the old mounts (it is not merged); `[]` restarts with none.",
         "An ACP-origin session resumes at the ACP level; only `preferNativeTerminal: true` opts it into a provider-native terminal resume. `cols` and `rows` (defaults 80 and 24) matter only for PTY resumes.",
         "A scoped orchestrator can restart only sessions in its own subtree.",
+        "A session of an app that needs a newer agentproto (`requires.agentproto`) is refused, like a prompt to it, until this one is updated.",
       ],
     },
     session_continue_interrupted: {

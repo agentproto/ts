@@ -168,6 +168,37 @@ describe("an app that needs a newer agentproto", () => {
     expect(again.isError, again.text).toBe(false)
   })
 
+  it("after going back, its session is not resumed, restarted, continued or handed off, and it resumes after the update", async () => {
+    await boot("2.1.0")
+    expect((await call("app_install", { dir: await emitApp("1.0.0", "2.1.0") })).isError).toBe(false)
+    const ran = await run()
+    const sessionId = /"sessionId":\s*"([^"]+)"/.exec(ran.text)?.[1]
+    expect(sessionId, ran.text).toBeDefined()
+    expect(started).toBe(1)
+
+    await boot("2.0.0")
+    const row = async () => (await call("session_list", {})).text
+    const before = await row()
+    for (const [name, args] of [
+      ["agent_prompt", { sessionId, prompt: "go on" }],
+      ["session_restart", { sessionId }],
+      ["session_continue_fresh", { sessionId }],
+      ["session_handoff", { sessionId, harness: "codex" }],
+      ["agent_start", { harness: "claude-code", cwd: join(home, "work"), parentSessionId: sessionId, prompt: "help" }],
+    ] as const) {
+      const refused = await call(name, args)
+      expect(refused.isError, `${name}: ${refused.text}`).toBe(true)
+      expect(refused.text, name).toMatch(TOO_OLD)
+    }
+    expect(started).toBe(1)
+    expect(await row()).toBe(before)
+
+    await boot("2.1.0")
+    const again = await call("agent_prompt", { sessionId, prompt: "go on" })
+    expect(again.isError, again.text).toBe(false)
+    expect(started).toBe(2)
+  })
+
   it("after going back, its own tools do not run, exposed or from its page, and its page still reads its data", async () => {
     await boot("2.1.0")
     const dir = await emitApp("1.0.0", "2.1.0")

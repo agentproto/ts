@@ -23,6 +23,7 @@
 
 import { carriedAccessSlot, slotRef } from "../accounts/slots.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
+import { APP_HOST_TOO_OLD, recordedAppHostProblem } from "../apps/session-refusals/host-release.js"
 import { APP_HARNESS_UNSUPPORTED, recordedAppHarnessMessage } from "../harness-slug-hint.js"
 import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } from "./context-checkpoint.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
@@ -474,6 +475,8 @@ async function continueAgentSessionFreshOnce(
   const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
   const appHarness = recordedAppHarnessMessage(adapter, prev.meta)
   if (appHarness) throw new ContinueFreshSpawnError(APP_HARNESS_UNSUPPORTED, `Cannot continue session ${prev.id} fresh: ${appHarness}`)
+  const tooOld = recordedAppHostProblem(prev.meta)
+  if (tooOld) throw new ContinueFreshSpawnError(APP_HOST_TOO_OLD, `Cannot continue session ${prev.id} fresh: ${tooOld}`)
 
   const contextPct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   const checkpoint = await buildContextCheckpoint(prev, {
@@ -737,6 +740,8 @@ export async function validateHandoffSpawnEligibility(
   if (removed) return removed
   const appHarness = recordedAppHarnessMessage(opts.harness, prev.meta)
   if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
+  const tooOld = recordedAppHostProblem(prev.meta)
+  if (tooOld) return { ok: false, code: APP_HOST_TOO_OLD, message: `agent_start: ${tooOld}` }
   const resolved = await deps.resolveAgentAdapter(opts.harness)
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
 

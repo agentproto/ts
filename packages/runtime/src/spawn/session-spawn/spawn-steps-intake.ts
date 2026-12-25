@@ -30,7 +30,8 @@ import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
 import { startedPostureRefusal } from "../../apps/session-refusals/refusal.js"
-import { appSessionOf, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
+import { APP_HOST_TOO_OLD } from "../../apps/session-refusals/host-release.js"
+import { appSessionOf, hostProblemOfApp, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
@@ -684,6 +685,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const ofApp = appBoundary !== undefined || ctx.input.appId !== undefined
   const appHarness = ofApp ? (appHarnessMessage(ctx.input.adapter) ?? appHarnessMessage(ctx.input.harness ?? "")) : undefined
   if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
+  const tooOld = hostProblemOfApp(appBoundary?.appId) ?? hostProblemOfApp(ctx.input.appId)
+  if (tooOld) return { ok: false, code: APP_HOST_TOO_OLD, message: `agent_start: ${tooOld}` }
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {
       ok: false,
