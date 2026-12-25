@@ -186,7 +186,7 @@ export const agentAppIn = (input: IsolationInput | undefined, meta: Readonly<Rec
   const app = input?.agentApp?.(meta)
   return app === undefined ? undefined : canonicalOf(input, app)
 }
-export const isKnownIn = (input: IsolationInput | undefined, id: string): boolean => isolationOf(input).known(id)
+export const isKnownIn = (input: IsolationInput | undefined, id: string): boolean => isolationOf(input).known(canonicalOf(input, id))
 export const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}): true => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
