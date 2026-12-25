@@ -17,6 +17,8 @@ import { rulesGrants } from "../../approvals/rules-read/grants.js"
 import { stableAppEmbedToken } from "../../embed-tokens.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { mintAppLinkSessionToken } from "../../apps/link-token.js"
+import { APP_OPERATOR_HEADER, appOperatorUrl } from "../../apps/app-operator.js"
+import { mintSessionToken, revokeSessionTokens } from "../../sessions/credentials.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
 import { configureOpenRoutes, OPEN_ROUTES, openRouteOf, PANEL_PATHS_OPENED_ON_GRANT, PANEL_PATHS_STAYING_CLOSED } from "../open-routes.js"
 import { noteAnonymousOperatorChange, resetAnonymousOperatorPolicy } from "../policy.js"
@@ -68,7 +70,7 @@ describe("what is a read, what is unclassified", () => {
   it("the list of open routes is short and each entry says why", () => {
     expect(OPEN_ROUTES.map(r => r.id)).toEqual([
       "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "parent-relay", "credential-relay",
-      "device-token-tool-call", "link-session-tool-call", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
+      "device-token-tool-call", "link-session-tool-call", "app-operator-right", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
       "link-session-approval-read",
     ])
     for (const r of OPEN_ROUTES) expect(r.reason.length, r.id).toBeGreaterThan(20)
@@ -337,6 +339,26 @@ describe("a link session opens the tool-call route of its own app only", () => {
     // only that route, only POST
     expect(openRouteOf(mint("some-app"), "POST", "/apps/some-app/apply")).toBeUndefined()
     expect(openRouteOf(mint("some-app"), "GET", "/apps/some-app/tool-call")).toBeUndefined()
+  })
+})
+
+describe("an app operator right opens the operator-session and tool-call routes of its own app only", () => {
+  const sessionId = "sess_open_routes_operator_fixture"
+  afterEach(() => { revokeSessionTokens(sessionId); delete process.env.AGENTPROTO_OPERATOR_APPS })
+  it("a right granted for that app is open; the header alone, an invented right and another app's right stay closed", () => {
+    process.env.AGENTPROTO_OPERATOR_APPS = "some-app,other-app"
+    mintSessionToken(sessionId)
+    const rightOf = (appId: string): string => new URLSearchParams(new URL(appOperatorUrl(appId, "http://127.0.0.1:18790", sessionId, undefined, undefined)!).hash.slice(1)).get("operator")!
+    const withRight = (value: string): IncomingMessage => ({ headers: { [APP_OPERATOR_HEADER]: value }, url: "/" }) as unknown as IncomingMessage
+    for (const path of ["/apps/some-app/operator-session", "/apps/some-app/tool-call"]) {
+      expect(openRouteOf(withRight(rightOf("some-app")), "POST", path), path).toBe("app-operator-right")
+      expect(openRouteOf(withRight(rightOf("other-app")), "POST", path), path).toBeUndefined()
+      expect(openRouteOf(withRight("not-a-right"), "POST", path), path).toBeUndefined()
+      expect(openRouteOf({ headers: {}, url: "/" } as unknown as IncomingMessage, "POST", path), path).toBeUndefined()
+    }
+    // only these two routes, only POST
+    expect(openRouteOf(withRight(rightOf("some-app")), "POST", "/apps/some-app/apply")).toBeUndefined()
+    expect(openRouteOf(withRight(rightOf("some-app")), "GET", "/apps/some-app/tool-call")).toBeUndefined()
   })
 })
 

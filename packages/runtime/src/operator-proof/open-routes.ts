@@ -15,6 +15,7 @@ import type { IncomingMessage } from "node:http"
 import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER, RULES_PATH, RULES_PREVIEW_PATH } from "../approvals/rules-read/route.js"
 import { rulesGrants } from "../approvals/rules-read/grants.js"
 import { RULES_DRAFT_PATH, RULES_DRAFT_PATHS } from "../approvals/rules-draft/route.js"
+import { APP_OPERATOR_HEADER, resolveAppOperator } from "../apps/app-operator.js"
 import { appLinkApprovalRequest, appLinkSessionReadAuth, appLinkToolCallAuth, SESSION_READ_RE } from "../apps/link-gate.js"
 import { deviceMaySessionRead, deviceRoute } from "../devices/access-http.js"
 import { extractDeviceToken } from "../devices/access.js"
@@ -52,10 +53,18 @@ function panelGrantValid(req: IncomingMessage, allowCode: boolean): boolean {
   return allowCode && code !== undefined && rulesGrants().codeUsable(code)
 }
 
+/** Only a valid right for the app named in the path opens it: the header alone, or the origin alone, never does. */
+function appOperatorOf(r: IncomingMessage, p: string): boolean {
+  const m = /^\/apps\/(.+)\/(?:operator-session|tool-call)$/.exec(p)
+  if (!m) return false
+  return resolveAppOperator(decodeURIComponent(m[1]!), r.headers[APP_OPERATOR_HEADER]) !== undefined
+}
+
 /**
  * The paths the approvals panel declares on its own host (`OWN_ORIGIN_PANEL_READS`/`_POSTS`) that are NOT opened here, because their handler asks for no
  * grant: `GET /approvals/inbox` is judged by the edge (same origin) and the upstream approvals gate only.
  */
+// Also closed on purpose: `/apps/:id/setup/steps/:stepId`. Its GET hands the single-use token to whoever asks, so that token does not prove the caller.
 export const PANEL_PATHS_STAYING_CLOSED: readonly string[] = ["/approvals/inbox"]
 export const PANEL_PATHS_OPENED_ON_GRANT: readonly string[] = [RULES_PATH, RULES_PREVIEW_PATH, RULES_DRAFT_PATH, ...RULES_DRAFT_PATHS]
 
@@ -84,6 +93,7 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "credential-relay", reason: "per-grant relay token, checked by the route", match: (_r, m, p) => m === "POST" && p === CREDENTIAL_RELAY_PATH },
   { id: "device-token-tool-call", reason: "an app tool call carrying a device token: grant, revocation and origin are judged by the route", match: (r, m, p) => m === "POST" && /^\/apps\/(.+)\/tool-call$/.test(p) && extractDeviceToken(r) !== undefined },
   { id: "link-session-tool-call", reason: "an app tool call carrying a link session verified and bound to that very app (the route and the app's tool scope judge the call again)", match: (r, m, p) => m === "POST" && toolCallOfLink(r, p) },
+  { id: "app-operator-right", reason: "an app session or tool call carrying the app operator right granted for that very app (the route also checks the same origin and that the session runs)", match: (r, m, p) => m === "POST" && appOperatorOf(r, p) },
   { id: "device-token-session-read", reason: "a session read by a device whose grant allows it (judged by the route)", match: (r, m, p) => (m === "GET" || m === "HEAD") && SESSION_READ_RE.test(p) && extractDeviceToken(r) !== undefined && deviceMaySessionRead(r) },
   { id: "link-session-read", reason: "a link session reads its own session (the route compares the session id)", match: (r, m, p) => appLinkSessionReadAuth(r, p, m, linkKeyPath) !== undefined },
   { id: "mcp-sandbox-origin", reason: "a request to an MCP App sandbox host, or carrying a sandbox Origin: answered by the sandbox handler or refused by the edge, never by a daemon route", match: (r) => sandboxRequest?.(r) === true },
