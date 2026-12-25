@@ -122,9 +122,17 @@ describe("deleteKeychainToken", () => {
   it("returns false when the entry is missing (no throw)", async () => {
     execFileMock.mockImplementation(
       (_cmd: string, _args: string[], cb: (e: unknown) => void) =>
-        cb(new Error("could not be found")),
+        cb(Object.assign(new Error("could not be found"), { code: 44 })),
     )
     await expect(deleteKeychainToken("svc", "acct")).resolves.toBe(false)
+  })
+
+  it("throws when the Keychain refuses, instead of passing for a missing entry", async () => {
+    execFileMock.mockImplementation(
+      (_cmd: string, _args: string[], cb: (e: unknown) => void) =>
+        cb(Object.assign(new Error("x"), { code: 36, stderr: "User interaction is not allowed." })),
+    )
+    await expect(deleteKeychainToken("svc", "acct")).rejects.toThrow(/cannot delete.*User interaction/)
   })
 })
 

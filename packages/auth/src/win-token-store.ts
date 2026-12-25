@@ -141,7 +141,7 @@ export async function deleteDpapiToken(service: string, account: string, deps?: 
   try {
     const { stdout } = await runPowerShell(args, deps)
     return stdout.trim() === "1"
-  } catch {
-    return false
+  } catch (err) {
+    throw new Error(`agentproto auth: cannot delete the stored credential: ${errMsg(err)}`)
   }
 }

@@ -836,10 +836,11 @@ and, for a stored secret, a one-way fingerprint + last4. Never the secret.
 import <origin> materializes a credential discovered by
 \`agentproto auth discover\` (origins: claude-code, hermes-config, env,
 codex) into a named profile. claude-code and codex are source-backed, a
-hermes-config key is linked (read from ~/.hermes/config.yaml at use, never
+hermes-config key is linked (read from the Hermes config.yaml at use, never
 copied), and an env key is COPIED to the keychain. The method is fixed by the
 origin. --replace-copy converts a hermes-config profile that still holds its own
-copy of the key: it keeps the profile and removes the copy.
+copy of the key: it keeps the profile and removes the copy. If the removal fails,
+run it again to finish.
 
 --subaccount <kind>:<id> pins the profile to one sub-account (org, workspace,
 project…) of its account, so a spawn on it bills THAT sub-account's quota. The
@@ -1480,7 +1481,7 @@ async function runProfileRm(args: readonly string[]): Promise<number> {
       result.deleted
         ? `agentproto auth: ✓ removed auth profile "${result.id}"${
             result.credentialRef && isLinkedCredentialRef(result.credentialRef)
-              ? " (the key itself stays in ~/.hermes/config.yaml)"
+              ? " (the key itself stays in the Hermes config.yaml)"
               : result.credentialRef ? ` (keychain slot ${result.credentialRef} cleared when no other profile references it)` : " (source-backed — no stored secret to clear)"
           }\n`
         : `agentproto auth: no auth profile with id "${id}"\n`,
@@ -1541,7 +1542,7 @@ async function runProfileImport(args: readonly string[]): Promise<number> {
         (created.fingerprint
           ? `  credential fingerprint ${created.fingerprint}\n`
           : created.credentialRef
-            ? `  read from ~/.hermes/config.yaml at use — no copy kept\n`
+            ? `  read from the Hermes config.yaml at use — no copy kept\n`
             : `  source-backed — no stored secret\n`) +
         `  bill spawns through it: agentproto sessions start <adapter> --access-profile ${created.id}\n`,
     )
@@ -1661,7 +1662,7 @@ const DISCOVER_USAGE = `agentproto auth discover — scan this host for importab
 
 Probes the well-known local locations where the CLIs and gateways you already
 use write their credentials (Claude Code's OAuth item, Codex login
-files, ~/.hermes/config.yaml, provider API-key env vars) and reports what it
+files, the Hermes config.yaml, provider API-key env vars) and reports what it
 FINDS — so you can import what you have instead of pasting it again.
 
 Read-only, and never prints a secret value — each hit is a provenance + a

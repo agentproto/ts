@@ -47,6 +47,7 @@ const authProfileSchema = z.object({
   vendor: z.string(),
   method: authMethodSchema,
   credentialRef: z.string().optional(),
+  replacedCopyRef: z.string().optional(),
   source: z.string().optional(),
   subaccount: subaccountPinSchema.optional(),
   codexHome: z.string().optional(),

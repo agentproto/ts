@@ -557,7 +557,7 @@ export function registerAuthProfileTools(server: McpServer): void {
       "named auth profile (WS6). Materializes source-backed where possible " +
       "(claude-code → the self-refreshing `claude-code-oauth` source; " +
       "codex → its external file-based login source); a Hermes api-key is " +
-      "LINKED to `~/.hermes/config.yaml` and read from there at use, never " +
+      "LINKED to the Hermes `config.yaml` and read from there at use, never " +
       "copied; only an api-key from the environment is COPIED into the keychain. " +
       "The method is fixed by `origin` — a subscription bearer can never be " +
       "stored as an api-key. Refuses unless the credential is STILL discovered " +

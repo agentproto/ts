@@ -506,21 +506,20 @@ export async function deleteAuthProfile(
   const profile = await deps.getProfile(trimmed)
   if (!profile) return { deleted: false, id: trimmed }
 
+  // The secret goes first: if that fails, the profile is still there to retry
+  // with. Source-backed and linked profiles store none.
+  const others = (await deps.listProfiles()).filter(p => p.id !== trimmed)
+  for (const ref of [profile.credentialRef, profile.replacedCopyRef]) {
+    if (ref === undefined || isLinkedCredentialRef(ref) || others.some(p => p.credentialRef === ref)) continue
+    await deps.store.delete?.({ path: ref })
+  }
   await deps.removeProfile(trimmed)
 
-  // Source-backed profiles store no secret — nothing to tear down.
-  if (profile.credentialRef === undefined) {
-    return { deleted: true, id: trimmed }
+  return {
+    deleted: true,
+    id: trimmed,
+    ...(profile.credentialRef !== undefined ? { credentialRef: profile.credentialRef } : {}),
   }
-
-  const stillReferenced = (await deps.listProfiles()).some(
-    p => p.credentialRef === profile.credentialRef,
-  )
-  if (!stillReferenced && !isLinkedCredentialRef(profile.credentialRef) && deps.store.delete) {
-    await deps.store.delete({ path: profile.credentialRef })
-  }
-
-  return { deleted: true, id: trimmed, credentialRef: profile.credentialRef }
 }
 
 /**
@@ -528,7 +527,11 @@ export async function deleteAuthProfile(
  * that owns it, keeping its id, label, curation and budget. The copy is removed
  * from the store unless another profile still uses the same slot. Refuses when
  * the owner's key is absent or differs from the copy, so a working credential
- * is never dropped. Idempotent for a profile already linked to `linkedRef`.
+ * is never dropped.
+ *
+ * The copy is removed only once the link is saved and read back. Until it is
+ * gone, `replacedCopyRef` remembers its slot: calling this again on a profile
+ * already linked finishes the removal, or does nothing when none is pending.
  */
 export async function linkAuthProfile(
   id: string,
@@ -542,7 +545,7 @@ export async function linkAuthProfile(
     throw new AuthProfileValidationError(`linkedRef is not a known link to a key for "${profile.endpoint}"`)
   }
   const copyRef = profile.credentialRef
-  if (copyRef === linkedRef) return profile
+  if (copyRef === linkedRef) return removeReplacedCopy(profile, deps)
   if (profile.method !== "api-key" || copyRef === undefined) {
     throw new AuthProfileValidationError(`profile "${id}" holds no copied API key`)
   }
@@ -557,11 +560,31 @@ export async function linkAuthProfile(
     )
   }
 
-  const updated: AuthProfile = { ...profile, credentialRef: linkedRef }
-  await deps.addProfile(updated)
-  const stillReferenced = (await deps.listProfiles()).some(p => p.credentialRef === copyRef)
-  if (!stillReferenced) await deps.store.delete?.({ path: copyRef })
-  return updated
+  await deps.addProfile({ ...profile, credentialRef: linkedRef, replacedCopyRef: copyRef })
+  const saved = await deps.getProfile(id)
+  if (saved?.credentialRef !== linkedRef || saved.replacedCopyRef !== copyRef) {
+    throw new AuthProfileValidationError(`the link for "${id}" was not saved; its copy of the key was kept`)
+  }
+  return removeReplacedCopy(saved, deps)
+}
+
+/** Remove the copy a linked profile no longer uses, then forget its slot. */
+async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<AuthProfile> {
+  const { replacedCopyRef: copyRef, ...linked } = profile
+  if (copyRef === undefined) return profile
+  if (!(await deps.listProfiles()).some(p => p.credentialRef === copyRef)) {
+    try {
+      await deps.store.delete?.({ path: copyRef })
+      if (await deps.store.read({ path: copyRef })) throw new Error("it is still there")
+    } catch (err) {
+      throw new AuthProfileValidationError(
+        `"${profile.id}" is now linked, but its old copy of the key could not be removed from the key store ` +
+          `(${err instanceof Error ? err.message : String(err)}). Run the same command again to finish`,
+      )
+    }
+  }
+  await deps.addProfile(linked)
+  return linked
 }
 
 /**

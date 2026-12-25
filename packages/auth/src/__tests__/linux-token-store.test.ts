@@ -104,6 +104,17 @@ describe("libsecret backend (fake keyring)", () => {
     // "true only when an entry existed".
     await expect(deleteLinuxToken("svc", "acct", deps)).resolves.toBe(false)
   })
+
+  it("a refused delete throws instead of passing for a missing entry", async () => {
+    const { deps, runSecretTool } = fakeKeyring()
+    await writeLinuxToken("svc", "acct", "fake", deps)
+    const real = runSecretTool.getMockImplementation()!
+    runSecretTool.mockImplementation(async (args, input) => {
+      if (args[0] === "clear") throw Object.assign(new Error("x"), { code: 1, stderr: "Cannot unlock the collection" })
+      return real(args, input)
+    })
+    await expect(deleteLinuxToken("svc", "acct", deps)).rejects.toThrow(/cannot delete.*unlock/)
+  })
 })
 
 describe("file fallback (real fs, temp HOME)", () => {
