@@ -42,11 +42,17 @@ export function redactSessionMounts<T extends { mcpServers?: AcpMcpServer[] }>(s
 /** Public descriptor projection. Resume environment (`ptyResumeEnv`) is
  * required by the registry to reattach native PTYs, but must never cross the
  * tool boundary. The AGENT.md system-prompt text (`appendSystemPrompt`) is
- * kept for restart re-application only and is not echoed either. Mount
+ * kept for restart re-application only and is not echoed either, nor is the
+ * pid stamp (`pidIdentity`), which only serves the liveness probe. Mount
  * secrets are redacted (see `redactMcpServers`). */
 export function publicSessionDescriptor(
   session: SessionDescriptor,
-): Omit<SessionDescriptor, "ptyResumeEnv" | "appendSystemPrompt"> {
-  const { ptyResumeEnv: _privateResumeEnv, appendSystemPrompt: _privateSystemPrompt, ...publicDescriptor } = session
+): Omit<SessionDescriptor, "ptyResumeEnv" | "appendSystemPrompt" | "pidIdentity"> {
+  const {
+    ptyResumeEnv: _privateResumeEnv,
+    appendSystemPrompt: _privateSystemPrompt,
+    pidIdentity: _pidIdentity,
+    ...publicDescriptor
+  } = session
   return redactSessionMounts(publicDescriptor)
 }
