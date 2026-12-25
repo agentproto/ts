@@ -53,6 +53,18 @@ const REFUSAL_CODES = new Set([
   "token_invalid",
   "operator_only",
   "operator_proof_required",
+  // app_call: the caller is not an installed app, so nothing proves who calls.
+  "caller_not_installed",
+  // app_call: the caller never declared the provider (requires.apps), as `workflow-not-allowed` for an undeclared workflow.
+  "not_declared",
+  // app_call: the provider does not expose the workflow to other apps (exposes.workflows).
+  "workflow_not_exposed",
+])
+
+/** Codes whose kind no pattern gives: `app_call`'s missing provider is not found, an installed version outside the declared range a conflict. */
+const KIND_OF_CODE: ReadonlyMap<string, ToolErrorKind> = new Map([
+  ["provider_not_installed", "not_found"],
+  ["version_mismatch", "conflict"],
 ])
 
 /**
@@ -61,6 +73,8 @@ const REFUSAL_CODES = new Set([
  */
 export function errorKindOf(given: string): ToolErrorKind {
   const code = given.replace(/-/g, "_")
+  const known = KIND_OF_CODE.get(code)
+  if (known !== undefined) return known
   if (REFUSAL_CODES.has(code) || /^identity_|_denied$|_refused$|(?:^|_)not_allowed$|(?:^|_)forbidden(?:_|$)/.test(code)) return "refused"
   if (code === "invalid_input" || code === "bad_request" || code.startsWith("invalid_")) return "invalid_input"
   if (code === "not_found" || code.endsWith("_not_found") || code.startsWith("no_such_")) return "not_found"
@@ -91,7 +105,7 @@ const CODE = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*(?::[a-z0-9_]+)?$/
 /** The MCP SDK's answer to arguments its schema rejected. */
 const INVALID_INPUT = /^(?:MCP error -32602|Input validation error|Invalid arguments)/
 /** `config_set failed [stale_revision]: ...`: the text form some tools give their code in. */
-const BRACKET_CODE = /^\S+ failed \[([a-z][a-z0-9_]*)\]: ([\s\S]*)$/
+const BRACKET_CODE = /^\S+ failed \[([a-z][a-z0-9_-]*)\]: ([\s\S]*)$/
 
 function errorOfMcp(result: McpToolResult): ToolResult {
   const text = (result.content ?? []).map(b => b.text ?? "").join("\n")
