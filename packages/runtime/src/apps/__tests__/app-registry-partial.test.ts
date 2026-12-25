@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile, readFile, utimes, stat } from "node:fs/promises"
+import matter from "gray-matter"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
@@ -14,7 +15,8 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../registry.js"
 import { initDataRoot } from "../data-markers.js"
-import { repairIncompleteApps, resolveAgentRefsForWorkflow } from "../tools.js"
+import { performInstall, repairIncompleteApps, resolveAgentRefsForWorkflow, type PerformInstallOptions } from "../tools.js"
+import { resyncStaleLocalApps, type LocalInstaller } from "../local-resync.js"
 
 let root: string
 let persistPath: string
@@ -145,6 +147,112 @@ describe("app registry: partial / malformed records", () => {
     const reg = createAppRegistry({ persistPath })
     expect(await repairIncompleteApps(reg, async () => [])).toEqual([])
     expect(reg.listIssues().map(i => i.kind)).toEqual(["incomplete", "dir-missing"])
+  })
+})
+
+describe("app registry: local install whose APP.md changed in place", () => {
+  async function installed(): Promise<{ reg: ReturnType<typeof createAppRegistry>; dir: string; appMd: string }> {
+    initDataRoot(root)
+    const dir = join(root, "app")
+    await emitApp("@t/fx", dir, "first")
+    const reg = createAppRegistry({ persistPath })
+    const res = await performInstall(dir, reg, async () => [], undefined, {
+      skipDaemonChecks: true,
+      dataDir: join(root, "custom-data"),
+    })
+    expect(res.ok).toBe(true)
+    return { reg, dir, appMd: join(dir, ".agentproto", "APP.md") }
+  }
+  const future = () => new Date(Date.now() + 60_000)
+  const installer = (reg: ReturnType<typeof createAppRegistry>): LocalInstaller => (d, o) =>
+    performInstall(d, reg, async () => [], undefined, o)
+
+  it("re-installs from the same dir when APP.md changed, keeping dataDir, and settles after one pass", async () => {
+    const { reg, dir, appMd } = await installed()
+    expect(reg.getApp("@t/fx")!.manifestMtimeMs).toBeDefined()
+    await emitApp("@t/fx", dir, "second")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual(["@t/fx"])
+    const app = reg.getApp("@t/fx")!
+    expect(app.workflows.map(w => w.id)).toEqual(["second"])
+    expect(app.dataDir).toBe(join(root, "custom-data"))
+    expect(app.dir).toBe(dir)
+    // A future mtime (clock skew) is not re-installed again on every boot.
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual([])
+  })
+
+  it("leaves a record alone when APP.md did not change", async () => {
+    const { reg } = await installed()
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual([])
+    expect(reg.getApp("@t/fx")!.workflows.map(w => w.id)).toEqual(["first"])
+  })
+
+  it("still sees an edit after an unrelated record write bumped updatedAt", async () => {
+    const { reg, dir, appMd } = await installed()
+    await emitApp("@t/fx", dir, "second")
+    await utimes(appMd, new Date(Date.now() - 5_000), new Date(Date.now() - 5_000))
+    await new Promise(r => setTimeout(r, 20))
+    reg.upsertApp({ ...reg.getApp("@t/fx")! }) // what markAppDataInitialized / a relocation does
+    expect(Date.parse(reg.getApp("@t/fx")!.updatedAt)).toBeGreaterThan((await stat(appMd)).mtimeMs)
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual(["@t/fx"])
+  })
+
+  it("keeps the previous record when the changed APP.md no longer loads or names another id", async () => {
+    const { reg, dir, appMd } = await installed()
+    const before = JSON.stringify(reg.getApp("@t/fx"))
+    await writeFile(appMd, "---\nschema: app/v1\nid: \"@t/fx\"\nagents: [unterminated\n---\n")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+
+    // Readable id, but a referenced file is missing: the install fails.
+    await emitApp("@t/fx", dir, "second")
+    await rm(join(dir, ".agentproto", "workflows", "second"), { recursive: true, force: true })
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+
+    await emitApp("@t/renamed", dir, "second")
+    await utimes(appMd, future(), future())
+    expect(await resyncStaleLocalApps(reg, installer(reg))).toEqual([])
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
+    expect(reg.getApp("@t/renamed")).toBeUndefined()
+  })
+
+  it("forwards workspacesConfigPath, forbids ui.build, keeps the source, and rebinds imports", async () => {
+    const { reg, dir, appMd } = await installed()
+    await emitApp("@t/fx", dir, "second")
+    await utimes(appMd, future(), future())
+    const seen: PerformInstallOptions[] = []
+    const bound: string[] = []
+    const out = await resyncStaleLocalApps(
+      reg,
+      (d, o) => {
+        seen.push(o)
+        return installer(reg)(d, o)
+      },
+      async rec => {
+        bound.push(rec.appId)
+        return { bound: [], warnings: [] }
+      },
+      { workspacesConfigPath: join(root, "ws.json") },
+    )
+    expect(out).toEqual(["@t/fx"])
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ workspacesConfigPath: join(root, "ws.json"), allowUiBuild: false, skipDaemonChecks: true })
+    expect(bound).toEqual(["@t/fx"])
+  })
+
+  it("does not run a changed ui.build at startup: the record stays, app_resync is the way", async () => {
+    const { reg, appMd } = await installed()
+    const before = JSON.stringify(reg.getApp("@t/fx"))
+    const parsed = matter(await readFile(appMd, "utf8"))
+    await writeFile(appMd, matter.stringify(parsed.content, { ...parsed.data, ui: { path: ".agentproto/ui/index.html", build: { command: "sh build.sh" } } }))
+    await utimes(appMd, future(), future())
+    let called = 0
+    expect(await resyncStaleLocalApps(reg, (d, o) => (called++, installer(reg)(d, o)))).toEqual([])
+    expect(called).toBe(0)
+    expect(JSON.stringify(reg.getApp("@t/fx"))).toBe(before)
   })
 })
 

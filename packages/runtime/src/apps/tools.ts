@@ -94,6 +94,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
+import { appManifestMtime, resyncLocalApp, resyncStaleLocalApps, type LocalInstaller } from "./local-resync.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
@@ -1632,7 +1633,7 @@ export async function performInstall(
   // exactly the case a declared `ui.build` exists to recover from. Peek the
   // frontmatter first (no html read) and build BEFORE the real load, so a
   // missing-but-buildable bundle installs instead of failing.
-  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir) ?? await earlyMinimumReleaseProblem(dir, appRegistry); if (early) return { ok: false, error: `app_install: ${early}` }
+  const manifestMtimeMs = await appManifestMtime(dir); let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir) ?? await earlyMinimumReleaseProblem(dir, appRegistry); if (early) return { ok: false, error: `app_install: ${early}` }
   try {
     uiPeek = await peekAppUi(dir)
   } catch (err) {
@@ -1879,6 +1880,7 @@ export async function performInstall(
   const record = appRegistry.upsertApp({
     appId: handle.id,
     dir,
+    ...(manifestMtimeMs !== undefined ? { manifestMtimeMs } : {}),
     dataDir: dataDirResult.dataDir,
     ...bound.record,
     ...(dataConfig !== undefined ? { dataConfig } : {}),
@@ -2608,22 +2610,6 @@ export function registerAppTools(
     ...(opts.persist !== undefined ? { persist: opts.persist } : {}),
   })
 
-  // Once per registry (this runs per MCP server instance): heal partial
-  // records from disk without blocking the first request.
-  if (
-    !repairStarted.has(appRegistry) &&
-    appRegistry.listIssues().some(i => i.kind === "incomplete" || i.kind === "dir-missing")
-  ) {
-    repairStarted.add(appRegistry)
-    void repairIncompleteApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter)
-      .then(() =>
-        repairWorktreeMissingApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-          ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-        }),
-      )
-      .catch(() => {})
-  }
-
   const appsDir =
     opts.appsDir ?? join(dirname(opts.persistPath ?? join(agentprotoHome(), "apps.json")), "apps")
 
@@ -2673,6 +2659,18 @@ export function registerAppTools(
 
   const loadRemoteCatalogEntries = createRemoteCatalogEntryLoader({ remoteCatalog, loadCatalogConfig, fallbackCatalogEntries })
 
+  const installLocal: LocalInstaller = (dir, o) => performInstall(dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, o)
+  const wsOpts = opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}
+  // Once per registry: heal partial records, then re-sync local installs whose APP.md changed (not blocking the first request).
+  if (!repairStarted.has(appRegistry)) {
+    repairStarted.add(appRegistry)
+    const heal = appRegistry.listIssues().some(i => i.kind === "incomplete" || i.kind === "dir-missing")
+    void (async () => {
+      if (heal) { await repairIncompleteApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter).catch(() => []); await repairWorktreeMissingApps(appRegistry, listRegisteredToolIds, resolveAgentAdapter, wsOpts).catch(() => []) }
+      await resyncStaleLocalApps(appRegistry, installLocal, bindImportsAfterInstall, { ...wsOpts, onAppsChanged: opts.onAppsChanged })
+    })().catch(() => {})
+  }
+
   const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
     appRegistry,
     appsDir,
@@ -2700,16 +2698,18 @@ export function registerAppTools(
       "the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. " +
       "`.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. " +
       "Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall " +
-      "(data dir kept). Apps installed from a local `dir` have no source to resync.",
+      "(data dir kept). A local `dir` app is re-installed from that same dir (the daemon also does so at " +
+      "startup when its APP.md changed): `changed` says whether the record moved.",
     { appId: z.string() },
     async input => {
       const app = appRegistry.getApp(input.appId)
       if (!app) return errorResult(`app_resync: no installed app "${input.appId}".`)
       const source = app.source
       if (source === undefined || source.kind === "local") {
-        return errorResult(
-          `app_resync: app "${input.appId}" was installed from a local dir — nothing to resync (re-run app_install).`,
-        )
+        const resynced = await resyncLocalApp(app, installLocal, bindImportsAfterInstall, { ...wsOpts, ensureServices })
+        if (!resynced.ok) return errorResult(resynced.error)
+        opts.onAppsChanged?.()
+        return textResult(resynced.payload)
       }
       try {
         // Catalog-tracked apps follow their catalog's entry: a versioned bundle

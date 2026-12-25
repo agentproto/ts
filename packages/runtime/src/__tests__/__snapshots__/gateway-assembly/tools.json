@@ -13075,7 +13075,7 @@
   },
   {
     "name": "app_resync",
-    "description": "An app installed from a catalog (`source.catalogId`) follows that catalog's current entry: a newer release (different digest/commit, version not lower) is staged from the entry's own URL and verified against its digest. Re-check an app installed from git or a `.agentapp` against its source and reinstall it if the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. `.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall (data dir kept). Apps installed from a local `dir` have no source to resync.",
+    "description": "An app installed from a catalog (`source.catalogId`) follows that catalog's current entry: a newer release (different digest/commit, version not lower) is staged from the entry's own URL and verified against its digest. Re-check an app installed from git or a `.agentapp` against its source and reinstall it if the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. `.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall (data dir kept). A local `dir` app is re-installed from that same dir (the daemon also does so at startup when its APP.md changed): `changed` says whether the record moved.",
     "inputSchema": {
       "type": "object",
       "properties": {

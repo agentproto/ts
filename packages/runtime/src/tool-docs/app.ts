@@ -94,9 +94,12 @@ export const appToolDoc = defineToolFamilyDoc({
     },
     app_resync: {
       effect: "write",
-      examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
-      returns: "`changed`, and `from`/`to` pins after a reinstall, plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool).",
-      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`.", "Not available to a session of an app."],
+      examples: [
+        { label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." },
+        { label: "Re-read a local install", args: { appId: APP_ID }, outcome: "Re-installs the app from its own `dir` (data dir kept): `{appId, changed, dir, version}`, `changed` saying whether the record moved." },
+      ],
+      returns: "`changed`, and `from`/`to` pins after a remote reinstall (`dir` and `version` for a local one), plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool) and `importBinding` when its imports bound with warnings.",
+      pitfalls: ["An app installed from a local `dir` has no source to follow: it is re-installed from that same dir, so its record follows an APP.md changed in place. The daemon also does this at startup, except for an APP.md that declares `ui.build` (the daemon runs no build command on its own: call `app_resync`). An APP.md that now declares another id is refused: use `app_install`.", "Not available to a session of an app."],
     },
     app_updates: {
       effect: "read",

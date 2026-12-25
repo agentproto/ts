@@ -53,6 +53,9 @@ export interface InstalledApp {
    *  from `dir` is what lets multi-GB generated output live outside the
    *  app's source tree. */
   readonly dataDir?: string
+  /** mtime (ms) of the APP.md this record was written from: a later, different mtime means the manifest changed in place
+   *  (`local-resync.ts`). Absent on records written before the field existed. */
+  readonly manifestMtimeMs?: number
   readonly dataBinds?: readonly AppDataBind[]
   readonly dataBindFingerprints?: Readonly<Record<string, string>>
   /** Config pair declared by APP.md `data.config` (canonical AIP-53 shape):

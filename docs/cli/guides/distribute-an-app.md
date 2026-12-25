@@ -79,7 +79,9 @@ app_list { "full": true }               // every record incl. source
 ```
 
 Apps installed from a local `dir` carry no `source`; `app_resync` on those
-is a no-op that tells you to re-run `app_install`.
+re-installs the app from that same dir (data dir kept), so the record follows
+an APP.md you edited or pulled in place. The daemon also does it at startup,
+except for an APP.md that declares `ui.build`: call `app_resync` for those.
 
 ## 3. Declare what your app needs and exposes
 
