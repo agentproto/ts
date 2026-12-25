@@ -159,6 +159,26 @@ describe("/cron REST route", () => {
     })
   })
 
+  it("PATCH sets and clears retry and notifyTo, and refuses a bad value", async () => {
+    await withServer(async (base, scheduler) => {
+      const seed = await scheduler.create({
+        schedule: "0 9 * * *",
+        action: { kind: "tool", tool: "worktree_gc" },
+        createdBy: { kind: "operator" },
+      })
+      const patch = (body: unknown) =>
+        fetch(`${base}/cron/${seed.id}`, { method: "PATCH", headers: authed, body: JSON.stringify(body) })
+      expect((await patch({ retry: { attempts: 1, delayMs: 120000 }, notifyTo: "label:brain" })).status).toBe(200)
+      expect(scheduler.get(seed.id)?.retry).toEqual({ attempts: 1, delayMs: 120000 })
+      expect(scheduler.get(seed.id)?.notifyTo).toBe("label:brain")
+      expect((await patch({ retry: { attempts: 99, delayMs: 1 } })).status).toBe(400)
+      expect((await patch({ notifyTo: "label:" })).status).toBe(400)
+      expect((await patch({ retry: null, notifyTo: null })).status).toBe(200)
+      expect(scheduler.get(seed.id)?.retry).toBeUndefined()
+      expect(scheduler.get(seed.id)?.notifyTo).toBeUndefined()
+    })
+  })
+
   it("refuses unauthenticated writes (no token) and leaves the scheduler untouched", async () => {
     await withServer(async (base, scheduler) => {
       const seed = await scheduler.create({

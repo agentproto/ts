@@ -1418,6 +1418,247 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("retries a failing tool action inside one run (retry)", async () => {
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      dispatchTool
+        .mockRejectedValueOnce(new Error("Request timed out"))
+        .mockResolvedValueOnce({ content: [{ type: "text", text: "done" }] })
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        retry: { attempts: 1, delayMs: 1 },
+      })
+      await scheduler.run(job.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(scheduler.get(job.id)?.lastResult?.ok).toBe(true)
+      expect(scheduler.get(job.id)?.consecutiveFailures ?? 0).toBe(0)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("records one failure when every retry fails, and never retries without a retry", async () => {
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      dispatchTool.mockRejectedValue(new Error("Request timed out"))
+      const withRetry = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        retry: { attempts: 2, delayMs: 1 },
+      })
+      await scheduler.run(withRetry.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(3)
+      expect(scheduler.get(withRetry.id)?.consecutiveFailures).toBe(1)
+      dispatchTool.mockClear()
+      const plain = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+      })
+      await scheduler.run(plain.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      await expect(
+        scheduler.create({
+          schedule: "0 0 1 1 *",
+          action: { kind: "tool", tool: "some_tool", inputs: {} },
+          retry: { attempts: 0, delayMs: 1 },
+        }),
+      ).rejects.toThrow(/retry/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("notify onFailure tells the owner once, after the last retry, for a tool job", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("Request timed out"))
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        label: "wake-test",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        retry: { attempts: 1, delayMs: 1 },
+      })
+      await scheduler.run(job.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      const [msg] = sendMessage.mock.calls[0] as unknown as [{ to: string; text: string; urgency: string }]
+      expect(msg.to).toBe("sess_owner")
+      expect(msg.text).toContain("Request timed out")
+      // A retry that clears the failure stays silent.
+      sendMessage.mockClear()
+      dispatchTool.mockReset()
+      dispatchTool
+        .mockRejectedValueOnce(new Error("Request timed out"))
+        .mockResolvedValueOnce({ content: [{ type: "text", text: "done" }] })
+      await scheduler.run(job.id)
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("a failing tool job says nothing without notify onFailure, and an unowned one has nobody to tell", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("boom"))
+      const quiet = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+      })
+      await scheduler.run(quiet.id)
+      const unowned = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+      })
+      await scheduler.run(unowned.id)
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("notifyTo label:<l> reaches the live session carrying that label, and an id is used as is", async () => {
+    const sendMessage = vi.fn(async (_msg: { to: string }) => ({}))
+    const sessions = [
+      { id: "sess_old", label: "brain", status: "exited", startedAt: "2026-01-01T00:00:00Z" },
+      { id: "sess_live", label: "brain", status: "running", startedAt: "2026-02-01T00:00:00Z" },
+    ]
+    const registry = {
+      get: vi.fn((id: string) => sessions.find(s => s.id === id)),
+      list: vi.fn(() => sessions),
+      sendPrompt: vi.fn(),
+      spawnAgent: vi.fn(),
+      sendMessage,
+    } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("boom"))
+      const byLabel = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "label:brain",
+      })
+      await scheduler.run(byLabel.id)
+      const byId = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "sess_explicit",
+      })
+      await scheduler.run(byId.id)
+      const gone = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "label:nobody",
+      })
+      await scheduler.run(gone.id)
+      const to = sendMessage.mock.calls.map(c => c[0].to)
+      expect(to).toEqual(["sess_live", "sess_explicit"])
+      await expect(
+        scheduler.create({ schedule: "0 0 1 1 *", action: { kind: "tool", tool: "x", inputs: {} }, notifyTo: "label:" }),
+      ).rejects.toThrow(/notifyTo/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("a notifyTo label with no live session sends nothing, even to an owner", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), list: vi.fn(() => []), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("boom"))
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "label:nobody",
+      })
+      await scheduler.run(job.id)
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("the failure notice of an isolated app's job leaves out the error text", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), {
+      registry,
+      keepOutput: () => true,
+    })
+    try {
+      dispatchTool.mockRejectedValue(new Error("secret app output"))
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+      })
+      await scheduler.run(job.id)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      const msg = (sendMessage.mock.calls[0] as unknown[])[0] as { text: string; data?: Record<string, unknown> }
+      expect(msg.text).toContain("failed")
+      expect(msg.text).not.toContain("secret app output")
+      expect(JSON.stringify(msg.data)).not.toContain("secret app output")
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("update refuses a bad notifyTo or retry before changing anything", async () => {
+    const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+      })
+      await expect(scheduler.update(job.id, { schedule: "0 5 1 1 *", notifyTo: "label:" })).rejects.toThrow(/notifyTo/)
+      await expect(scheduler.update(job.id, { schedule: "0 5 1 1 *", retry: { attempts: 9, delayMs: 1 } })).rejects.toThrow(/retry/)
+      expect(scheduler.get(job.id)?.schedule).toBe("0 0 1 1 *")
+      const set = await scheduler.update(job.id, { retry: { attempts: 2, delayMs: 5 }, notifyTo: "label:brain" })
+      expect(set.retry).toEqual({ attempts: 2, delayMs: 5 })
+      expect(set.notifyTo).toBe("label:brain")
+      const cleared = await scheduler.update(job.id, { retry: null, notifyTo: null })
+      expect(cleared.retry).toBeUndefined()
+      expect(cleared.notifyTo).toBeUndefined()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("shutdown ends a pending retry wait without running the action again", async () => {
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    dispatchTool.mockRejectedValue(new Error("Request timed out"))
+    const job = await scheduler.create({
+      schedule: "0 0 1 1 *",
+      action: { kind: "tool", tool: "some_tool", inputs: {} },
+      retry: { attempts: 3, delayMs: 3_600_000 },
+    })
+    const running = scheduler.run(job.id)
+    await vi.waitFor(() => expect(dispatchTool).toHaveBeenCalledTimes(1))
+    scheduler.shutdown()
+    await running
+    expect(dispatchTool).toHaveBeenCalledTimes(1)
+  })
+
   it("resets the failure counter on a produced run", async () => {
     let call = 0
     const observeTurn = vi.fn(async () =>
