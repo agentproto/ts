@@ -133,7 +133,7 @@ export function registerCronTools(
         "'tool' calls a registered daemon MCP tool in-process (cron_* refused).",
       ),
       notify: z.enum(["always", "onFailure"]).optional().describe(
-        "How loudly a successful `kind:\"command\"` run is heard by followers. " +
+        "How loudly a successful `kind:\"command\"` run is heard by followers. On a `kind:\"tool\"` job, `onFailure` tells the owner or creator session when a run fails, after its last retry. " +
           "`always` (default) wakes them; `onFailure` lands the success in the inbox as fyi and only " +
           "a non-zero exit wakes them.",
       ),

@@ -1472,6 +1472,64 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("notify onFailure tells the owner once, after the last retry, for a tool job", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("Request timed out"))
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        label: "wake-test",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        retry: { attempts: 1, delayMs: 1 },
+      })
+      await scheduler.run(job.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      const [msg] = sendMessage.mock.calls[0] as unknown as [{ to: string; text: string; urgency: string }]
+      expect(msg.to).toBe("sess_owner")
+      expect(msg.text).toContain("Request timed out")
+      // A retry that clears the failure stays silent.
+      sendMessage.mockClear()
+      dispatchTool.mockReset()
+      dispatchTool
+        .mockRejectedValueOnce(new Error("Request timed out"))
+        .mockResolvedValueOnce({ content: [{ type: "text", text: "done" }] })
+      await scheduler.run(job.id)
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("a failing tool job says nothing without notify onFailure, and an unowned one has nobody to tell", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const registry = { get: vi.fn(), sendPrompt: vi.fn(), spawnAgent: vi.fn(), sendMessage } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("boom"))
+      const quiet = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        ownedBy: "sess_owner",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+      })
+      await scheduler.run(quiet.id)
+      const unowned = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+      })
+      await scheduler.run(unowned.id)
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("resets the failure counter on a produced run", async () => {
     let call = 0
     const observeTurn = vi.fn(async () =>

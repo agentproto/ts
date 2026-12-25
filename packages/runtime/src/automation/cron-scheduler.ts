@@ -166,8 +166,10 @@ export interface CronJob {
   /** When false, the job fires once then deactivates (one-shot). Default true. */
   recurring: boolean
   action: CronAction
-  /** How loudly this job's success is heard: absent means `always`. Only a
-   *  `kind:"command"` job's successful exit uses it. */
+  /** How loudly this job's success is heard: absent means `always`. A
+   *  `kind:"command"` job's successful exit uses it. `onFailure` also tells the
+   *  job's owner or creator when a `kind:"tool"` run fails (after its last
+   *  retry), see {@link notifyRunFailure}. */
   notify?: CronNotify
   createdAt: string
   /** When false, the job will not fire. */
@@ -858,22 +860,21 @@ export function createCronScheduler(opts: {
 
   // ── Fire a job ────────────────────────────────────────────────────
 
-  /**
-   * Tell the job's own session that it was auto-paused, once per pause (the
-   * caller sits inside the `active -> paused` transition). The addressee is
-   * the owner session, else a session creator; a job made by the operator or
-   * the system has no session to tell and is surfaced by `daemon_health`
-   * (`cron.pausedJobs`) and the `cron:unhealthy` webhook instead. `fyi`
-   * urgency: it lands in the inbox without waking anything. Best effort, a
-   * delivery failure never affects the run ledger.
-   */
-  const notifyAutoPause = (job: CronJob, reason: string): void => {
-    // A job made by an operator or a service has no owner session: fall back
-    // to the session its prompt targets, so a pause is never silent.
-    const to =
-      job.ownedBy ??
-      (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
-      promptTargetSessionId(job)
+  /** The session told about a job's health: its owner, else a session
+   *  creator, else the session a `prompt-session` action targets. An operator
+   *  or service job with none has nobody to tell. */
+  const jobAddressee = (job: CronJob): string | undefined =>
+    job.ownedBy ??
+    (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
+    promptTargetSessionId(job)
+
+  const sendJobNotice = (
+    job: CronJob,
+    correlationId: string,
+    text: string,
+    data: Record<string, unknown>,
+  ): void => {
+    const to = jobAddressee(job)
     if (!to) return
     try {
       const msg = createSessionMessage({
@@ -881,9 +882,9 @@ export function createCronScheduler(opts: {
         from: { relation: "system" },
         kind: "notice",
         urgency: "fyi",
-        correlationId: `cron-paused:${job.id}`,
-        text: `Cron job ${job.label ?? job.id} was auto-paused and will not fire again until resumed (cron_update active:true): ${reason}`,
-        data: { jobId: job.id, ...(job.label ? { label: job.label } : {}), pausedReason: reason },
+        correlationId,
+        text,
+        data: { jobId: job.id, ...(job.label ? { label: job.label } : {}), ...data },
       })
       void registry.sendMessage(msg, { source: "cron", origin: job.id }).catch(() => {})
     } catch {
@@ -891,31 +892,28 @@ export function createCronScheduler(opts: {
     }
   }
 
+  const notifyAutoPause = (job: CronJob, reason: string): void =>
+    sendJobNotice(
+      job,
+      `cron-paused:${job.id}`,
+      `Cron job ${job.label ?? job.id} was auto-paused and will not fire again until resumed (cron_update active:true): ${reason}`,
+      { pausedReason: reason },
+    )
+
   /**
-   * Count one non-productive run against the job and auto-pause it at its
-   * threshold (`maxConsecutiveFailures`, default 2): the same accounting for a
-   * run that ended badly and for one that declared a failure afterwards.
+   * `notify: "onFailure"` on a `tool` job: tell the owner or creator that a
+   * run failed (called once per run, so after the last retry), by the same
+   * path as {@link notifyAutoPause}. Without it a failing tool job is only
+   * visible in `cron_list` and the `cron:failed` event.
    */
-  const countFailure = (state: JobState, outcome: CronRunOutcome, endedAt: string): void => {
-    const { job } = state
-    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
-    job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
-    if (job.active && job.consecutiveFailures >= max) {
-      job.active = false
-      job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
-      state.cronInstance?.stop()
-      state.cronInstance = undefined
-      sessionEvents.emit({
-        type: "cron:unhealthy",
-        jobId: job.id,
-        label: job.label,
-        consecutiveFailures: job.consecutiveFailures,
-        lastOutcome: outcome,
-        reason: job.pausedReason,
-        ts: endedAt,
-      })
-      notifyAutoPause(job, job.pausedReason)
-    }
+  const notifyRunFailure = (job: CronJob, error: string): void => {
+    if (job.notify !== "onFailure" || job.action.kind !== "tool") return
+    sendJobNotice(
+      job,
+      `cron-failed:${job.id}`,
+      `Cron job ${job.label ?? job.id} failed and was not run: ${error}`,
+      { error },
+    )
   }
 
   /**
@@ -982,6 +980,7 @@ export function createCronScheduler(opts: {
       const deciding = obs.reason === DECLARED_FAILURE_REASON && sessionId && !decided.has(sessionId) ? declaring.get(sessionId) : undefined
       if (deciding) void deciding.then(emitFailed, emitFailed)
       else emitFailed()
+      notifyRunFailure(job, runError ?? summary)
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome

@@ -116,6 +116,11 @@ attempt's outcome, so a failure that a retry clears does not count toward
 `maxConsecutiveFailures`. Set it with `cron_create`, `cron_update` (`null`
 clears it) or `POST /cron`. Ignored for `agent` and `prompt-session` jobs.
 
+`notify: onFailure` on a `tool` job sends an `fyi` notice to the job's owner or
+creator session (the same path as the auto-pause notice) when a run fails, once
+per run, after its last retry. A job created by an operator or a service has no
+session to tell: it stays visible in `cron list` and the `cron:failed` event.
+
 ## What it doesn't do
 
 - No backfill: fires missed while the daemon was down are lost; the job
