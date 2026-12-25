@@ -404,7 +404,7 @@ describe("agentproto install — vendored (generic ACP) step", () => {
  *  LOCAL presence probe (`npm ls -g … --depth=0`), matching the fixed
  *  manifest. The old `npm view … version` registry query can never fail, so
  *  it reported "already installed" on machines with nothing installed. */
-function fakeClaudeCodeHandle() {
+function fakeClaudeCodeHandle(range?: string) {
   return {
     slug: "claude-code",
     handle: {
@@ -419,6 +419,7 @@ function fakeClaudeCodeHandle() {
       version_check: {
         cmd: "npm ls -g @agentclientprotocol/claude-agent-acp --depth=0",
         parse: "(\\d+\\.\\d+\\.\\d+)",
+        ...(range ? { range } : {}),
       },
     },
     source: "npm" as const,
@@ -498,6 +499,23 @@ describe("agentproto install — version_check presence gating", () => {
     expect(spawnMock.mock.calls.find(([c]) => c === "npm")).toBeUndefined()
     expect(io.out.join("")).toMatch(/already installed \(version 0\.75\.1\)/)
     io.restore()
+  })
+
+  it("a pinned adapter installed in another version is installed again, and not when the version is right", async () => {
+    // `npm ls -g` prints its directory first; a Node version in it is not the package's.
+    const listed = (v: string) => `/home/me/.nvm/versions/node/v24.23.0/lib\n\`-- @agentclientprotocol/claude-agent-acp@${v}\n\n`
+    for (const [installed, runsNpm] of [["0.118.0", true], ["0.119.20", true], ["0.119.2", false]] as const) {
+      spawnMock.mockReset()
+      resolveAdapterMock.mockResolvedValue(fakeClaudeCodeHandle("=0.119.2"))
+      spawnDispatch({ code: 0, stdout: listed(installed) })
+      const io = captureStdio()
+
+      expect(await runInstall(["claude-code"])).toBe(0)
+
+      expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(runsNpm)
+      expect(io.out.join("").includes("not in version 0.119.2")).toBe(runsNpm)
+      io.restore()
+    }
   })
 })
 

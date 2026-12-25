@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { devNull, tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import type { Readable } from "node:stream"
 import { localServiceSettings } from "@agentproto/command-sandbox"
@@ -54,7 +54,7 @@ import {
 import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
-import { resolveNpxFastPath } from "./npx-fast-path.js"
+import { resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
 import {
   applyModelCommand,
@@ -715,8 +715,13 @@ export function createAgentCliRuntime(
       // Pinned `npx -y pkg@x.y.z` already in the npx cache, or installed
       // globally at that version ⇒ exec that bin directly; npm's own pre-run tree scans made spawns wait minutes
       // behind unrelated disk load (see `resolveNpxFastPath`'s doc).
-      const npxFast = resolveNpxFastPath(resolvedBin, composed.binArgs, env)
-      if (npxFast?.binDir) {
+      // An app's session only ever runs the installed package.
+      const installed = opts?.fsZones ? resolveInstalledLaunch(definition.id, resolvedBin, composed.binArgs, env) : undefined
+      const npxFast = installed ?? resolveNpxFastPath(resolvedBin, composed.binArgs, env)
+      // It does not read the operator's git config either, and git refuses to run
+      // when that file exists and is closed: give it an empty one.
+      if (opts?.fsZones && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
+      if (npxFast && "binDir" in npxFast && npxFast.binDir) {
         // Runs AFTER ensureExecDirOnPath, so this only adds to its append —
         // matches what npx itself would have put first on the child's PATH.
         env.PATH = [npxFast.binDir, ...(env.PATH ?? "").split(delimiter).filter(Boolean)].join(delimiter)
@@ -981,6 +986,7 @@ export function createAgentCliRuntime(
       const extraReadPaths = [
         ...resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env),
         ...(opts?.additionalReadPaths ?? []),
+        ...(installed?.readPaths ?? []),
       ]
       let confinedSpawn: boolean | undefined
       const willConfine = async (): Promise<boolean> =>

@@ -315,6 +315,20 @@ error asking for another agent, and a default Hermes preset is skipped for the
 next harness. Support returns once an app session gets its own state. Hermes
 sessions you start yourself are not affected.
 
+App sessions do not receive your shared toolchain and credential files. Two
+consequences:
+
+- **The agent must be installed.** `agentproto install claude-code` (or `codex`,
+  `opencode`, `mastracode`) installs the version an app runs. When it is missing,
+  the session is refused with the command to run, or skipped for the next
+  harness if the machine was choosing.
+- **Your git, GitHub and npm settings and logins are not there.** `git` works on
+  the app's own files, but has no author name unless the app sets one, and a
+  `git push`, a `gh` command or a private npm package that relied on your login
+  fails. A package manager needs a cache in the app's data directory.
+
+Sessions you start yourself are not affected.
+
 Naming any harness, model or account, in the AGENT.md or in the call, turns
 this off and keeps the resolution described above. An adapter that reads the
 AGENT.md itself (`mastra-agent`) is never chosen, because it needs a real model

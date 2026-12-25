@@ -68,8 +68,9 @@ const claudeCodeLike = (): AgentCliDefinition => ({
   id: "claude-code",
   description: "test double",
   version: "0.1.0",
-  bin: "npx",
-  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+  // Not `npx`: an app's session would look for the installed package.
+  bin: "stand-in",
+  bin_args: ["acp"],
   install: [{ method: "npm", package: "@agentclientprotocol/claude-agent-acp" }],
   version_check: { cmd: "npm view x", parse: "(\\d+)", range: ">=0.0.0" },
   sandbox: "./SANDBOX.md",

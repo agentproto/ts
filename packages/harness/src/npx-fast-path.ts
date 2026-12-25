@@ -90,7 +90,7 @@ function globalInstallBin(
   pin: { name: string; version: string },
   path: string | undefined,
   readFile: (p: string) => string,
-): string | undefined {
+): { bin: string; packageDir: string } | undefined {
   for (const dir of (path ?? "").split(delimiter)) {
     if (!isAbsolute(dir)) continue
     const packageDir = join(dirname(dir), "lib", "node_modules", pin.name)
@@ -98,7 +98,7 @@ function globalInstallBin(
     if (!binName) continue
     const binPath = join(dir, binName)
     try {
-      if (realpathSync(binPath).startsWith(realpathSync(packageDir) + sep)) return binPath
+      if (realpathSync(binPath).startsWith(realpathSync(packageDir) + sep)) return { bin: binPath, packageDir }
     } catch {
       // No such command in this prefix: try the next one.
     }
@@ -137,5 +137,48 @@ export function resolveNpxFastPath(
     if (exists(binPath)) return { bin: binPath, args: rest, binDir }
   }
   const installed = globalInstallBin(parsed, env["PATH"], readFile)
-  return installed ? { bin: installed, args: rest } : undefined
+  return installed ? { bin: installed.bin, args: rest } : undefined
+}
+
+/** An app's session: the installed command to exec, and what it may read of it. */
+export interface InstalledLaunch {
+  bin: string
+  args: string[]
+  readPaths: string[]
+}
+
+/**
+ * How an app's session starts an adapter launched through `npx`: always from
+ * the pinned version installed globally. `npx` itself needs the operator's
+ * shared npm cache, which such a session does not get, so a missing or stale
+ * install is refused with the command that fixes it. Undefined for an adapter
+ * that does not go through `npx`.
+ */
+export function resolveInstalledLaunch(
+  id: string,
+  bin: string,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  home: string = homedir(),
+): InstalledLaunch | undefined {
+  if (basename(bin) !== "npx") return undefined
+  const spec = args.find(a => !a.startsWith("-"))
+  const pin = spec === undefined ? undefined : parseExactSpec(spec)
+  // The bootstrap installer's npm prefix, in case the daemon started before it was on PATH.
+  const path = [env["PATH"], join(home, ".agentproto", "npm", "bin")].filter(Boolean).join(delimiter)
+  const installed = pin && globalInstallBin(pin, path, p => readFileSync(p, "utf8"))
+  if (!installed) {
+    throw new Error(
+      `agent-cli '${id}': an app's session runs the installed ${spec ?? "package"}, which is not installed on this machine. ` +
+        `Run \`agentproto install ${id}\`, then start the app again.`,
+    )
+  }
+  const packageDir = realpathSync(installed.packageDir)
+  return {
+    // The real script: a link next to it may not be visible in the confinement.
+    bin: realpathSync(installed.bin),
+    args: args.slice(args.indexOf(spec!) + 1),
+    // A linked checkout is not an installed package: its directory is not opened.
+    readPaths: packageDir.endsWith(join(sep, "node_modules", pin!.name)) ? [packageDir] : [],
+  }
 }

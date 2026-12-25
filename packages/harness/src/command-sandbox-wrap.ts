@@ -278,10 +278,13 @@ export async function willConfineAgentCliSpawn(
  * unconfined) still gets the loud warning, matching `command_execute`'s
  * reasoning that a live "off" state shouldn't fade into background noise.
  *
+ * With `opts.zones` (an app's session) the built-in toolchain defaults are left
+ * out, and only the caller's paths are granted.
+ *
  * Extra read/write paths (both the caller's `opts.extraReadPaths`/
  * `extraWritePaths` and the config file's `adapterSpawn.extraReadPaths`/
  * `extraWritePaths`) always merge in on top of the built-in toolchain
- * defaults whenever confinement is active, regardless of which side chose
+ * defaults (when they apply) whenever confinement is active, regardless of which side chose
  * the mode — they're workspace-level exceptions, not mode-selection.
  */
 export async function wrapAgentCliSpawn(
@@ -333,16 +336,19 @@ export async function wrapAgentCliSpawn(
     path: opts.path ?? process.env.PATH,
     ...(opts.zones?.hidden ? { hidden: opts.zones.hidden } : {}),
   })
+  // An app's session (`zones`) gets none of the operator's shared toolchain
+  // and credential files: what it needs is granted by name.
+  const shared = opts.zones === undefined
   const policy: SandboxPolicy = {
     workspace: opts.cwd,
     extraReadPaths: [
-      ...defaultToolchainReadPaths(),
+      ...(shared ? defaultToolchainReadPaths() : []),
       ...(fileCfg?.extraReadPaths ?? []),
       ...(opts.extraReadPaths ?? []),
       ...nodePaths,
     ],
     extraWritePaths: [
-      ...defaultToolchainWritePaths(),
+      ...(shared ? defaultToolchainWritePaths() : []),
       ...(fileCfg?.extraWritePaths ?? []),
       ...(opts.extraWritePaths ?? []),
     ],

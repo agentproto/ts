@@ -62,8 +62,9 @@ const opencodeLike = (): AgentCliDefinition => ({
   id: "opencode",
   description: "test double",
   version: "0.1.0",
-  bin: "npx",
-  bin_args: ["-y", "opencode-ai", "acp"],
+  // Not `npx`: an app's session would look for the installed package.
+  bin: "stand-in",
+  bin_args: ["acp"],
   install: [{ method: "npm", package: "opencode-ai" }],
   version_check: { cmd: "opencode --version", parse: "(\\d+)", range: ">=0.0.0" },
   auth: { ref: "./SECRETS.md", state: { env: ["OPENCODE_API_KEY"] } },

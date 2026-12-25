@@ -337,7 +337,11 @@ export async function runInstall(
   let alreadyInstalled = false
   if (!values.force) {
     const checked = await runVersionCheck(adapter.handle.version_check)
-    if (checked.ok) {
+    const pin = /^=\s*(\d+\.\d+\.\d+\S*)$/.exec(adapter.handle.version_check?.range ?? "")?.[1]
+    if (checked.ok && pin !== undefined && !namesVersion(checked.output, pin)) {
+      // Another version is there. An app's session only runs the pinned one.
+      process.stdout.write(`agentproto: '${slug}' is installed, but not in version ${pin}, the one it runs. Installing that one.\n`)
+    } else if (checked.ok) {
       process.stdout.write(
         `agentproto: '${slug}' already installed (${checked.message}). Pass --force to reinstall.\n`
       )
@@ -855,8 +859,8 @@ async function runVersionCheck(
   check: Awaited<
     ReturnType<typeof resolveAdapter>
   >["handle"]["version_check"]
-): Promise<{ ok: boolean; message: string }> {
-  if (!check) return { ok: false, message: "no version_check declared" }
+): Promise<{ ok: boolean; message: string; output: string }> {
+  if (!check) return { ok: false, message: "no version_check declared", output: "" }
   return new Promise((resolve) => {
     const [shell, args] = installShellArgv(check.cmd)
     const child = spawn(shell, args, {
@@ -866,11 +870,17 @@ async function runVersionCheck(
     child.stdout.on("data", (c: Buffer) => {
       buf += c.toString("utf8")
     })
-    child.once("error", () => resolve({ ok: false, message: "check failed" }))
+    child.once("error", () => resolve({ ok: false, message: "check failed", output: buf }))
     child.once("exit", (code) => {
-      resolve(interpretVersionCheck(check, code, buf))
+      resolve({ ...interpretVersionCheck(check, code, buf), output: buf })
     })
   })
+}
+
+/** True when `output` holds exactly this version. Searched in the whole output:
+ *  `npm ls -g` first prints its directory, which can hold a Node version. */
+function namesVersion(output: string, version: string): boolean {
+  return output.split(/[\s@v]+/).includes(version)
 }
 
 /** Verdict for one `version_check` run: exit code + captured stdout →
