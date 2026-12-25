@@ -45,7 +45,7 @@ export function firstRunBlockedReason(agentChecks: readonly StepCheck[]): string
     .map((c) => `  ${c.title}: ${c.detail ?? "not ready"} → ${c.fix}`)
   const lines = [
     "No test session: no agent harness is ready to run here yet.",
-    ...(fixes.length > 0 ? fixes : ["  Install one: agentproto install claude-code"]),
+    ...(fixes.length > 0 ? fixes : ["  Install one: agentproto install opencode (free models, no account), or agentproto install claude-code"]),
     "Then give it a credential (see `agentproto auth --help`) and run `agentproto setup` again.",
   ]
   return lines.join("\n")

@@ -449,7 +449,8 @@ describe("agents", () => {
       }),
     )
     expect(checks).toHaveLength(1)
-    expect(checks[0]).toMatchObject({ id: "agents.none", status: "missing", fix: "agentproto install claude-code" })
+    expect(checks[0]).toMatchObject({ id: "agents.none", status: "missing", fix: "agentproto install opencode" })
+    expect(checks[0]?.detail).toContain("agentproto install claude-code")
   })
 
   // The real claude-code/codex/mastracode shape: spawned via `npx -y <pkg>@pin`,
