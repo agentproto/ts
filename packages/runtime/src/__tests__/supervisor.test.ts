@@ -343,7 +343,7 @@ describe("WP2 — bounded nudge + escalate", () => {
     fireTurnEnd(bus)
     await waitFor(() => state.retries === 1)
 
-    expect(registry.sendPrompt).toHaveBeenCalledWith("sess_test", "fix it (exit 1)", { source: "policy:supervisor-nudge" })
+    expect(registry.sendPrompt).toHaveBeenCalledWith("sess_test", "fix it (exit 1)")
     expect(state.status).toBe("watching")
     expect(state.retries).toBe(1)
   })

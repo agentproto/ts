@@ -889,17 +889,17 @@ asks, and explicit handoffs (`session_checkpoint`, `session_continue_fresh`)
 are unaffected.
 
 `coldWakeGuard: { mode, atPct, idleMinutes }` guards against a cold-cache
-replay. With `mode: "auto"`, a prompt that reaches an idle session whose
+replay. With `mode: "auto"`, an HTTP-route prompt that reaches an idle session whose
 context is at or above `atPct` (default 50) and which has been idle for more
 than `idleMinutes` (default 60) makes the daemon checkpoint the session and
 deliver the prompt to a fresh continuation (the continue-fresh path: label,
 parent, posture, agent identity carry over, and the same rapid-continuation
 cap applies; when the cap refuses, the prompt stays on the session and the
 guard stops trying on it). Never
-applied to a busy session, nor to anything but a plain-text prompt from outside
-the daemon (the HTTP prompt route, the chat route, channels): `agent_prompt`,
-workflows, cron, supervisor policies, typed session messages and content-block
-prompts always run on the session as it is. Default `mode: "off"`.
+applied to a busy session. Applies only to plain-text prompts received on the
+HTTP prompt route (`POST /sessions/:id/prompt`), whose caller follows
+`continuedTo`; `agent_prompt`, `message_send` and every other in-daemon caller
+always run on the session they name. Default `mode: "off"`.
 
 ## contextSettings
 

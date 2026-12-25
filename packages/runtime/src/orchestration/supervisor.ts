@@ -1035,7 +1035,7 @@ export function createCompletionPolicySupervisor(opts: {
             schedulePersist()
             try {
               for (const id of running) {
-                await registry.sendPrompt(id, nudgeMsg, { source: "policy:supervisor-nudge" })
+                await registry.sendPrompt(id, nudgeMsg)
               }
             } catch {
               emitFailed(exitCode, "nudge prompt delivery failed")
@@ -1236,7 +1236,7 @@ export function createCompletionPolicySupervisor(opts: {
         })
 
         try {
-          await registry.sendPrompt(judgeId, fullPrompt, { source: "policy:supervisor-judge" })
+          await registry.sendPrompt(judgeId, fullPrompt)
         } catch (err) {
           return { passed: false, exitCode: 1, reason: `judge prompt failed: ${err instanceof Error ? err.message : String(err)}` }
         }

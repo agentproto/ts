@@ -245,7 +245,14 @@ export interface SessionsRegistry {
   sendPrompt(
     id: string,
     message: unknown,
-    opts?: { interrupt?: boolean; source?: string; system?: string; forceResume?: boolean }
+    opts?: {
+      interrupt?: boolean
+      source?: string
+      system?: string
+      forceResume?: boolean
+      /** Opt in to the cold-wake guard (see `enqueuePrompt`'s `coldWakeGuard`). */
+      coldWakeGuard?: boolean
+    }
   ): Promise<void>
   /** Fire-and-forget variant of `sendPrompt` for the TURN ITSELF only.
    *  Admission (resume attempt + the missing/wrong-kind/dead/busy
@@ -317,11 +324,11 @@ export interface SessionsRegistry {
        *  would otherwise be refused on (`session_superseded` /
        *  `session_retired`). Operator override; never set by automation. */
       forceResume?: boolean
-      /** `false`: never redirect this prompt to a cold-wake continuation
-       *  (`contextContinuity.coldWakeGuard`), for a caller that keeps state
-       *  bound to this session id (`agent_prompt`: its result, `agent_output`,
-       *  its MCP task). Unset: the guard decides from the prompt source. */
-      coldWakeGuard?: false
+      /** `true`: this prompt may be redirected to a cold-wake continuation
+       *  (`contextContinuity.coldWakeGuard`); its caller follows the old
+       *  session's `continuedTo`. Set only by the HTTP prompt route. Unset:
+       *  the prompt always runs on this session id. */
+      coldWakeGuard?: boolean
       /** On the queue arm, inject this prompt into the target's RUNNING turn
        *  at the next safe point (ACP steering) instead of waiting for the
        *  turn to end — when the agent advertises steering. FIFO among steered

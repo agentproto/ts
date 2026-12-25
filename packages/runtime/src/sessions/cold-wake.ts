@@ -14,28 +14,16 @@
  * notified, because nothing is blocked: the session keeps working as it would
  * without the guard.
  *
- * Out of scope, by design:
- * - Typed envelopes (`message_send`) and non-string prompts (content-block
- *   arrays): an envelope carries a sender trace and an inbox copy bound to the
- *   recipient id, and a content block may not be text at all. Both run on the
- *   session as it is.
- * - Every automated prompt source (`isAutomatedPromptSource`: workflows,
- *   cron, supervisor policies, `agent_prompt` and other session senders,
- *   daemon wake-ups, tool jobs...) and the runtime's own prompts
- *   (`runtime:*`). Those callers keep state bound to the session id (a
- *   workflow run's turn-end wait and release, an MCP task, a supervisor's
- *   fan-in set), so moving the prompt to another session would strand it.
- *   The guarded prompts are the ones from outside the daemon: the HTTP
- *   prompt route (no source), the chat route (`http:chat`), channels; their
- *   callers follow `continuedTo` themselves.
+ * Opt-in per prompt: only a prompt whose caller passes `coldWakeGuard: true`
+ * is ever redirected. The daemon sets it on the HTTP prompt route
+ * (`POST /sessions/:id/prompt`, both arms) and nowhere else: an outside
+ * caller of that route follows the old session's `continuedTo` itself, while
+ * every in-daemon caller (`agent_prompt`, workflows, cron, supervisors,
+ * conversation seats, reviewers, the chat route whose stream is bound to the
+ * id...) keeps state bound to the session id and would be stranded by a move.
+ * Typed envelopes and non-string prompts (content blocks) are never guarded.
  */
 
-/** True for a prompt source the guard may redirect (see the module doc). */
-export function isColdWakeGuardableSource(source: string | undefined): boolean {
-  return !isAutomatedPromptSource(source) && !source?.startsWith("runtime:")
-}
-
-import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 import { resolveColdWakeGuard, type ContextContinuityColdWakeGuard } from "../lifecycle/context-continuity.js"
 
 /** The descriptor fields the guard reads. */
@@ -68,7 +56,8 @@ export interface ColdWakeGuardDeps<RT extends ColdWakeSession> {
 }
 
 export interface ColdWakeGuard<RT extends ColdWakeSession> {
-  /** Continue `rt` fresh when the prompt would wake it cold. Resolves to the
+  /** Continue `rt` fresh when the prompt would wake it cold. Only called for
+   *  a prompt that opted in (see the module doc). Resolves to the
    *  continuation id; `undefined` = the prompt stays on `rt`. */
   maybeContinue(rt: RT, message: unknown, source: string | undefined): Promise<string | undefined>
 }
@@ -82,8 +71,6 @@ export function createColdWakeGuard<RT extends ColdWakeSession>(deps: ColdWakeGu
       if (guard.mode !== "auto" || refused.has(rt.desc.id)) return undefined
       if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return undefined
       if (typeof message !== "string" || deps.isBusy(rt)) return undefined
-      // Only a prompt from outside the daemon is guarded (see the module doc).
-      if (!isColdWakeGuardableSource(source)) return undefined
       const lastTurn = Date.parse(rt.desc.lastTurnEndedAt ?? rt.desc.lastActivityAt ?? "")
       if (!Number.isFinite(lastTurn)) return undefined
       const idleMs = deps.nowMs() - lastTurn

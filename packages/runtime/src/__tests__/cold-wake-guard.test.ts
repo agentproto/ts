@@ -87,13 +87,15 @@ describe("cold-wake guard", () => {
     })
 
   const AUTO = { mode: "auto", atPct: 50, idleMinutes: 60 } as const
+  /** The opt-in the HTTP prompt route sets: the only guarded prompts. */
+  const G = { coldWakeGuard: true } as const
 
   it("off by default: a cold, full session keeps the prompt", async () => {
     const h = harness(70)
     const { id } = spawn(h)
     await reg.sendPrompt(id, "first")
     nowMs += 120 * MIN
-    await reg.sendPrompt(id, "second")
+    await reg.sendPrompt(id, "second", G)
     expect(h.prompts).toEqual(["first", "second"])
     expect(fresh).toHaveLength(0)
     expect(reg.get(id)?.status).toBe("running")
@@ -105,7 +107,7 @@ describe("cold-wake guard", () => {
     const { id } = spawn(h, AUTO, { parentSessionId: parent.id })
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    await reg.sendPrompt(id, "wake up")
+    await reg.sendPrompt(id, "wake up", G)
     await vi.waitFor(() => expect(fresh).toHaveLength(1), { timeout: 5_000 })
     await vi.waitFor(() => expect(fresh[0]!.prompts.some(p => p === "wake up")).toBe(true), { timeout: 5_000 })
     expect(h.prompts).toEqual(["first"])
@@ -120,7 +122,7 @@ describe("cold-wake guard", () => {
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 59 * MIN
-    await reg.sendPrompt(id, "second")
+    await reg.sendPrompt(id, "second", G)
     expect(h.prompts).toEqual(["first", "second"])
     expect(fresh).toHaveLength(0)
   })
@@ -130,7 +132,7 @@ describe("cold-wake guard", () => {
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    await reg.sendPrompt(id, "second")
+    await reg.sendPrompt(id, "second", G)
     expect(h.prompts).toEqual(["first", "second"])
     expect(fresh).toHaveLength(0)
   })
@@ -144,7 +146,7 @@ describe("cold-wake guard", () => {
     // of real time, so the third continuation is refused.
     for (let hop = 1; hop <= 2; hop++) {
       nowMs += 61 * MIN
-      await reg.sendPrompt(id, `wake ${hop}`)
+      await reg.sendPrompt(id, `wake ${hop}`, G)
       await vi.waitFor(() => expect(fresh).toHaveLength(hop), { timeout: 5_000 })
       const next = reg.get(id)?.continuedTo
       expect(next).toBeDefined()
@@ -152,7 +154,7 @@ describe("cold-wake guard", () => {
       await vi.waitFor(() => expect(fresh[hop - 1]!.prompts.some(p => p === `wake ${hop}`)).toBe(true), { timeout: 5_000 })
     }
     nowMs += 61 * MIN
-    await reg.sendPrompt(id, "wake 3")
+    await reg.sendPrompt(id, "wake 3", G)
     expect(fresh).toHaveLength(2)
     expect(fresh[1]!.prompts).toContain("wake 3")
     expect(reg.get(id)?.status).toBe("running")
@@ -179,7 +181,7 @@ describe("cold-wake guard", () => {
     await vi.waitFor(() => expect(started).toBe(true), { timeout: 5_000 })
     nowMs += 120 * MIN
     // The session is busy: a third prompt queues behind the turn, no continuation.
-    const res = await reg.enqueuePrompt(id, "third", { queue: true })
+    const res = await reg.enqueuePrompt(id, "third", { queue: true, ...G })
     expect(res).toMatchObject({ queued: true })
     expect(fresh).toHaveLength(0)
     release()
@@ -192,7 +194,7 @@ describe("cold-wake guard", () => {
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    const res = await reg.enqueuePrompt(id, "wake up")
+    const res = await reg.enqueuePrompt(id, "wake up", G)
     expect(res.delivery).not.toBe("duplicate")
     const old = reg.get(id)
     expect(old?.status).toBe("killed")
@@ -206,7 +208,7 @@ describe("cold-wake guard", () => {
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    await reg.enqueuePrompt(id, "wake up", { queue: false })
+    await reg.enqueuePrompt(id, "wake up", { queue: false, ...G })
     await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
   })
 
@@ -218,7 +220,7 @@ describe("cold-wake guard", () => {
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
     let settled = false
-    const sent = reg.sendPrompt(id, "wake up", { system: "preamble" }).then(() => {
+    const sent = reg.sendPrompt(id, "wake up", { system: "preamble", ...G }).then(() => {
       settled = true
     })
     await vi.waitFor(() => expect(fresh).toHaveLength(1), { timeout: 5_000 })
@@ -252,7 +254,7 @@ describe("cold-wake guard", () => {
       await bare.sendPrompt(id, "first")
       for (const prompt of ["second", "third"]) {
         nowMs += 61 * MIN
-        await bare.sendPrompt(id, prompt)
+        await bare.sendPrompt(id, prompt, G)
       }
       expect(h.prompts).toEqual(["first", "second", "third"])
       expect(bare.get(id)?.status).toBe("running")
@@ -266,44 +268,27 @@ describe("cold-wake guard", () => {
     }
   })
 
-  // The HTTP prompt route stamps no source; the chat route stamps `http:chat`.
-  it.each([undefined, "http:chat"])("a prompt from outside the daemon (source %s) is guarded", async source => {
+  // Every in-daemon caller leaves `coldWakeGuard` unset: its prompt runs on the
+  // session it named, whatever its source. The option shapes below are those
+  // of the conversation seat host and the reviewer recovery follow-up.
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ["sendPrompt, no source", (id: string) => reg.sendPrompt(id, "internal")],
+    ["enqueuePrompt, no source", (id: string) => reg.enqueuePrompt(id, "internal")],
+    ["conversation seat turn", (id: string) => reg.enqueuePrompt(id, "internal", { queue: true, steer: false })],
+    ["reviewer follow-up", (id: string) => reg.enqueuePrompt(id, "internal")],
+    ["agent_prompt", (id: string) => reg.enqueuePrompt(id, "internal", { queue: true, steer: true, source: "agent:sess_parent" })],
+    ["supervisor nudge", (id: string) => reg.sendPrompt(id, "internal")],
+    ["workflow step", (id: string) => reg.sendPrompt(id, "internal", { source: "workflow:agent-step" })],
+    ["cron", (id: string) => reg.sendPrompt(id, "internal", { source: "cron" })],
+  ])("%s: never redirected", async (_name, send) => {
     const h = harness(70)
     const { id } = spawn(h, AUTO)
     await reg.sendPrompt(id, "first")
     nowMs += 61 * MIN
-    await reg.enqueuePrompt(id, "wake up", { origin: "user", ...(source ? { source } : {}) })
-    expect(reg.get(id)?.continuedTo).toBeDefined()
-    await vi.waitFor(() => expect(fresh[0]?.prompts).toContain("wake up"), { timeout: 5_000 })
-  })
-
-  it.each([
-    "agent:sess_parent", // agent_prompt from a session
-    "policy:supervisor-nudge",
-    "policy:supervisor-judge",
-    "workflow:agent-step",
-    "cron",
-    "daemon:task-idle",
-    "child:sess_child",
-  ])("an automated prompt (source %s) stays on the session", async source => {
-    const h = harness(70)
-    const { id } = spawn(h, AUTO)
-    await reg.sendPrompt(id, "first")
-    nowMs += 61 * MIN
-    await reg.sendPrompt(id, "automated", { source })
-    expect(h.prompts).toEqual(["first", "automated"])
+    await send(id)
+    await vi.waitFor(() => expect(h.prompts).toEqual(["first", "internal"]), { timeout: 5_000 })
     expect(fresh).toHaveLength(0)
     expect(reg.get(id)?.status).toBe("running")
-  })
-
-  it("coldWakeGuard: false keeps a source-less prompt on the session (agent_prompt from an operator)", async () => {
-    const h = harness(70)
-    const { id } = spawn(h, AUTO)
-    await reg.sendPrompt(id, "first")
-    nowMs += 61 * MIN
-    await reg.enqueuePrompt(id, "from agent_prompt", { queue: true, coldWakeGuard: false })
-    await vi.waitFor(() => expect(h.prompts).toEqual(["first", "from agent_prompt"]), { timeout: 5_000 })
-    expect(fresh).toHaveLength(0)
-    expect(reg.get(id)?.status).toBe("running")
+    expect(reg.get(id)?.continuedTo).toBeUndefined()
   })
 })
