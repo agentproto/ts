@@ -14,7 +14,9 @@
  * URI stays unknown, and `resources/list` only shows the allowlisted ones.
  */
 
-import { isolatedAppRefusal } from "./isolated/reach.js"
+import { isAppSessionCall, isolatedAppRefusal } from "./isolated/reach.js"
+import { isToolRegistered } from "../tools/guarded-call/in-process-tools.js"
+import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { appTarget } from "../permissions/target-id.js"
 import { rememberExposedTarget } from "../tool-jobs/exposed-targets.js"
 import { z, type ZodRawShape } from "zod"
@@ -29,6 +31,7 @@ import { performExposedToolCall, type AppToolCallDeps } from "./tools.js"
 export { defaultToolApprovalPolicy } from "./tool-approval.js"
 
 import {
+  exposedToolGrantKey,
   exposedToolVisible,
   planExposedTools,
   type ExposedToolCaller,
@@ -95,9 +98,23 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
 }
 
 /** An app served on its own origin is reached from its own address only: the owner is judged where the tool is registered, before the call is made. */
-function isolatedToolResult(appId: string): { isError: true; content: { type: "text"; text: string }[] } | undefined {
-  const door = isolatedAppRefusal(appId)
+function isolatedToolResult(appId: string, granted: boolean): { isError: true; content: { type: "text"; text: string }[] } | undefined {
+  const door = isolatedAppRefusal(appId, { granted })
   return door ? { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] } : undefined
+}
+
+/** To the session of an app, a tool that is not on its server gets one answer, whatever the reason: it says what to declare, not what exists. */
+function explainMissingTool(server: McpServer): void {
+  // The SDK has no public getter for an installed handler (see `withDeferredTools`), so what is there is checked.
+  const handlers: unknown = Reflect.get(server.server, "_requestHandlers")
+  const call: unknown = handlers instanceof Map ? handlers.get("tools/call") : undefined
+  if (typeof call !== "function") return
+  server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    // Registered, or the names cannot be read: the SDK answers.
+    if (isToolRegistered(server, request.params.name) !== false) return call(request, extra)
+    const message = `${JSON.stringify(request.params.name.slice(0, 100))} is not available to this session. A tool of another app opens to an app's own agent when the app's manifest names it in \`requires.apps[].tools\` and the app is installed with it`
+    return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "tool_not_available", message }) }] }
+  })
 }
 
 /** Returns the names it tried to register (a surrounding allow/deny wrapper may still drop one). */
@@ -122,9 +139,12 @@ export async function registerExposedAppTools(
     return typeof ui === "object" && ui !== null && !Array.isArray(ui) ? { ui } : undefined
   }
   const registered: string[] = []
+  const ofApp = isAppSessionCall()
+  const granted = (appId: string, name: string): boolean => opts.caller?.grants?.has(exposedToolGrantKey(appId, name)) ?? false
   for (const planned of tools) {
     const { entry, name, appId } = planned
     if (!exposedToolVisible(opts.mode, planned, opts.caller)) continue
+    if (ofApp && isolatedAppRefusal(appId, { granted: granted(appId, name) })) continue
     const shape = shapeFromInputs(planned.inputs)
     const meta = await importedUiMeta(entry.id)
     try {
@@ -138,7 +158,7 @@ export async function registerExposedAppTools(
           ...(meta ? { _meta: meta } : {}),
         },
         async (input: Record<string, unknown>, extra) =>
-          isolatedToolResult(appId) ?? performExposedToolCall(
+          isolatedToolResult(appId, granted(appId, name)) ?? performExposedToolCall(
             opts.appRegistry,
             {
               appId,
@@ -162,7 +182,8 @@ export async function registerExposedAppTools(
       )
     }
   }
-  registerExposedAppResources(server, opts, new Set(tools.map(t => t.appId)))
+  registerExposedAppResources(server, opts, new Set(tools.map(t => t.appId).filter(id => !ofApp || isolatedAppRefusal(id) === undefined)))
+  if (ofApp) explainMissingTool(server)
   return registered
 }
 

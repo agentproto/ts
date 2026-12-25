@@ -18,6 +18,12 @@ import { createAppRegistry, type AppRegistry, type InstalledApp } from "../apps/
 import { registerExposedAppTools, type RegisterExposedAppToolsOptions } from "../apps/exposed-tools.js"
 import { performExposedToolCall } from "../apps/tools.js"
 import { exposedToolGrantKey } from "../tools/exposed-tools-policy.js"
+import { boundaryMeta } from "../apps/boundary.js"
+import { installIsolation, runWithReach } from "../apps/isolated/reach.js"
+import { readIsolationSetting } from "../apps/isolated/settings.js"
+import { installAppSessionSource } from "../apps/session-refusals/lookup.js"
+import { isolationInputOf } from "../http/edge.js"
+import { runWithProof } from "../operator-proof/context.js"
 
 const SCREENSHOT_URI = "ui://bureau/screenshot"
 const RECORDING_URI = "ui://bureau/recording"
@@ -86,9 +92,10 @@ function fakeImport() {
   return { callImportedTool, listImportedTools, readImportedResource }
 }
 
-async function connect(opts: Partial<RegisterExposedAppToolsOptions>): Promise<Client> {
+async function connect(opts: Partial<RegisterExposedAppToolsOptions>, prepare?: (server: McpServer) => void): Promise<Client> {
   const server = new McpServer({ name: "gateway", version: "0" })
   await registerExposedAppTools(server, { appRegistry: registry, mode: "read", ...opts })
+  prepare?.(server)
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   await server.connect(serverSide)
   const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
@@ -163,6 +170,41 @@ describe("an imported exposed tool on the /mcp gateway", () => {
     expect(fake.listImportedTools).not.toHaveBeenCalled()
   })
 })
+
+/** Runs `fn` as the session `theirs` (of another app), `own` (of the exposing app) or `none`, with the exposing app on its own address. */
+async function isolated(fn: (as: <T>(sessionId: string, act: () => Promise<T>) => Promise<T>) => Promise<void>): Promise<void> {
+  const boundary = (appId: string) => ({ meta: boundaryMeta({ appId, root: dir, readOnly: [], writable: [], hidden: [], enforce: "best-effort" }) })
+  const rows: Record<string, { meta?: Record<string, string> }> = { theirs: boundary("@t/other"), own: boundary("@t/browser"), none: {} }
+  const sessions = { get: (id: string) => rows[id] }
+  installAppSessionSource({ sessions, declaringApp: () => undefined, appOfRun: () => undefined, appOfAppRun: () => undefined, isInstalled: () => true, maintenanceAppDir: () => undefined })
+  const restore = installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated: ["@t/browser"] }) }))
+  try {
+    await fn((sessionId, act) => runWithReach({ headers: {}, socket: { localPort: 1 } } as never, () => runWithProof({ current: () => ({ kind: "session", sessionId }) }, act)))
+  } finally { restore() }
+}
+const granted = (sessionId: string) => ({ ...fakeImport(), caller: { sessionId, grants: new Set([exposedToolGrantKey("@t/browser", "bureau_screenshot")]) } })
+
+it("opens the tool an app's session is granted of an app on its own address, not that app's views", () => isolated(async as => {
+  const seen = (sessionId: string): Promise<[number, number]> => as(sessionId, async () => {
+    const client = await connect(granted(sessionId))
+    return [(await client.listTools()).tools.length, await client.listResources().then(r => r.resources.length, () => 0)]
+  })
+  expect(await seen("theirs")).toEqual([1, 0])
+  expect(await seen("own")).toEqual([1, 1])
+  expect(await seen("none")).toEqual([1, 1])
+}))
+
+it("leaves the call to the SDK when it does not keep its tools in a plain object", () => isolated(as => as("theirs", async () => {
+  // A Map that still answers `tools[name]`, as the SDK reads it, and has no own key for it.
+  const asMap = (server: McpServer): void => {
+    const tools = Reflect.get(server, "_registeredTools") as object
+    Reflect.set(server, "_registeredTools", Object.setPrototypeOf(new Map(Object.entries(tools)), Object.assign(Object.create(Map.prototype), tools)))
+  }
+  const call = async (name: string, prepare?: (server: McpServer) => void) => (await connect(granted("theirs"), prepare)).callTool({ name, arguments: {} })
+  expect(await call("bureau_screenshot", asMap)).toEqual(IMPORTED_RESULT)
+  expect(JSON.stringify(await call("bureau_gone"))).toContain("tool_not_available")
+  expect(JSON.stringify(await call("bureau_gone", asMap))).not.toContain("tool_not_available")
+})))
 
 describe("an imported exposed tool at access: write", () => {
   beforeEach(() => {

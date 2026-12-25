@@ -29,6 +29,7 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { consumerAppOf } from "../tools/exposed-tools-policy.js"
 import { markRequestApp } from "../apps/device-grant/request-app.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { isLoopbackDirect } from "../operator-proof/loopback.js"
@@ -52,6 +53,8 @@ export interface IsolationInput {
   appOfRun?: (runId: string) => string | undefined
   /** The installed apps that own a workflow with this id (`workflow_start`). */
   appsOfWorkflow?: (workflowId: string) => readonly string[]
+  /** The installed app whose own agent runs the session of this record (`consumerAppOf`). */
+  agentApp?: (meta: Readonly<Record<string, string>> | undefined) => string | undefined
   /** The installed apps whose folder is this one, is inside it or contains it, by real path (`app_tunnel`). */
   appsOfDir?: (dir: string) => readonly string[]
 }
@@ -78,12 +81,13 @@ function related(a: string, b: string): boolean {
 }
 
 /** The input with the daemon's own reading of app ids (`resolveInstalledAppId`, as the routes use) and of which ids are apps. */
-export function isolationInputOf(registry: { getApp(id: string): unknown; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string }[] }, input: IsolationInput): IsolationInput {
+export function isolationInputOf(registry: { getApp(id: string): { appId?: string } | undefined; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string; agents?: readonly { path: string }[] }[] }, input: IsolationInput): IsolationInput {
   return {
     ...input,
     appOfRun: id => registry.getRun?.(id)?.appId,
     appsOfWorkflow: id => (registry.listApps?.() ?? []).filter(a => (a as { workflows?: readonly { id: string }[] }).workflows?.some(w => w.id === id)).map(a => a.appId),
     appsOfDir: dir => (registry.listApps?.() ?? []).filter(a => related(dir, a.dir)).map(a => a.appId),
+    agentApp: meta => consumerAppOf(registry, meta)?.appId,
     canonical: id => resolveInstalledAppId(registry, id) ?? canonicalAppId(id),
     known: id => registry.getApp(id) !== undefined || resolveBuiltinPanelUi(id, "http://daemon.invalid") !== undefined,
   }
@@ -178,6 +182,11 @@ export const canonicalOf = (input: IsolationInput | undefined, id: string): stri
 export const appOfRunIn = (input: IsolationInput | undefined, runId: string): string | undefined => input?.appOfRun?.(runId)
 export const appsOfWorkflowIn = (input: IsolationInput | undefined, id: string): readonly string[] => input?.appsOfWorkflow?.(id) ?? []
 export const appsOfDirIn = (input: IsolationInput | undefined, dir: string): readonly string[] => input?.appsOfDir?.(dir) ?? []
+export const agentAppIn = (input: IsolationInput | undefined, meta: Readonly<Record<string, string>> | undefined): string | undefined => {
+  const app = input?.agentApp?.(meta)
+  return app === undefined ? undefined : canonicalOf(input, app)
+}
+export const isKnownIn = (input: IsolationInput | undefined, id: string): boolean => isolationOf(input).known(canonicalOf(input, id))
 export const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}): true => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })

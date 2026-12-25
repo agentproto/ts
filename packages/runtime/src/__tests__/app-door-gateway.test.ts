@@ -17,8 +17,10 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
+import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { APP_SESSION_TOOLS } from "../apps/door/allowed.js"
 import type { StartOptions } from "../apps/door/launch.js"
+import { SESSION_TOKEN_HEADER, mintSessionToken } from "../sessions/credentials.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 // Where the machine has no sandbox that closes it, the daemon would refuse the start: the rest is tested with one that says it does.
@@ -93,12 +95,14 @@ afterEach(async () => { await gateway?.stop() })
 
 async function open(): Promise<void> {
   const { createGateway } = await import("../index.js")
+  // Of this test only: the run of a workflow may start its step again once its daemon has stopped, while the next test counts.
+  const mine = starts
   gateway = await createGateway({
     workspace, specs: [], port: await freePort(), boot: false, persist: false, persistPath: join(home, "sessions.json"),
     resolveAgentAdapter: async () => ({
       commandPreview: "mock", supportsFsZones: true, closesLocalPorts: true, ...(canRunBare ? { nativeToolsOff: true } : {}),
       startSession: async (o: StartOptions): Promise<AgentSessionLike> => {
-        starts.push(o)
+        mine.push(o)
         return { sessionId: `acp_${starts.length}`, async *send() { await working; yield { kind: "turn-end", reason: "completed" } as never }, async cancel() {}, async close() {} }
       },
     }) as never,
@@ -198,7 +202,6 @@ describe("the session of an app, with apps.door on", () => {
 
   it("stays the app's whatever identity it adds", async () => {
     const o = await runApp()
-    const { mintSessionToken, SESSION_TOKEN_HEADER } = await import("../sessions/credentials.js")
     const plain = gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: { sessionId: "p", async *send() {}, async cancel() {}, async close() {} }, adapterSlug: "mock" }).id
     const claims = { [SESSION_TOKEN_HEADER]: mintSessionToken(plain), "x-agentproto-caller-session-id": plain }
     // The same claims are worth that session's tools at the daemon's usual address.
@@ -304,6 +307,194 @@ describe.each([[true], [false]])("an agent of an app that runs without the harne
     await runStep()
     await waitFor(async () => expect((await operator("workflow_list", {})).text).toMatch(/"status": *"failed"/))
     expect(starts).toEqual([])
+  })
+})
+
+describe.each([[true], [false]])("the tools of apps served on their own address, with apps.door %s", door => {
+  const MINE = "@acme/desk", THEIRS = "@acme/ledger"
+  let mineDir = ""
+  /** The operator with their proof: these apps answer to nothing less. */
+  const proven = async (name: string, args: Record<string, unknown>): Promise<Answer> => {
+    ensureOperatorCredentialFile()
+    const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp`), {
+      fetch: (url, init) => fetch(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...operatorCredentialHeaders({ url: String(url), method: init?.method ?? "GET", ...(init?.body ? { body: init.body as string } : {}), env: {} }) } }),
+    }))
+    try {
+      const r = await callWith(client, name, args)
+      expect(r.isError, r.text).toBe(false)
+      return r
+    } finally { await client.close() }
+  }
+  const front = async (dir: string, yaml: string): Promise<void> => {
+    const manifest = join(dir, ".agentproto", "APP.md")
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace(/^---\n/, `---\n${yaml}\n`))
+  }
+  /** An app that exposes its workflow, a read tool `<prefix>_list` and a write tool `<prefix>_put`; both tools answer with the app's id. */
+  const exposing = async (id: string, prefix: string): Promise<string> => {
+    const dir = await emitApp(id)
+    await front(dir, `exposes:\n  prefix: ${prefix}\n  workflows: [own]\n  tools:\n    - { id: ${prefix}.list, access: read, description: "List." }\n    - { id: ${prefix}.put, access: write, description: "Put." }`)
+    for (const tool of [`${prefix}.list`, `${prefix}.put`]) {
+      const put = async (kind: string, name: string, file: string, data: Record<string, unknown>): Promise<void> => {
+        await mkdir(join(dir, ".agentproto", kind, name), { recursive: true })
+        await writeFile(join(dir, ".agentproto", kind, name, file), matter.stringify("", { id: name, name, description: "Made up.", version: "1.0.0", ...data }))
+      }
+      const nothing = { type: "object", properties: {} }
+      await put("tools", tool, "TOOL.md", { schema: "agentproto/tool/v1", inputs: nothing, outputs: nothing, ...(tool.endsWith("put") ? { tags: ["mutator"] } : {}) })
+      await put("drivers", `${tool}-cli`, "DRIVER.md", {
+        schema: "agentproto/driver/v1", kind: "cli", metadata: { cli: { bin: process.execPath } },
+        implements: [{ tool, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ from: ${JSON.stringify(id)} }))`], outputFormat: "json" } } }],
+      })
+    }
+    await proven("app_install", { dir })
+    return dir
+  }
+  beforeEach(async () => {
+    await gateway.stop()
+    await writeFile(join(process.env.AGENTPROTO_HOME as string, "config.json"), JSON.stringify({ apps: { door, isolated: [MINE, THEIRS] } }))
+    await open()
+    mineDir = await exposing(MINE, "desk")
+    await exposing(THEIRS, "ledger")
+    working = new Promise(() => {}) // the sessions stay, so that they can speak
+  }, 60_000)
+
+  const next = async (act: () => Promise<unknown>): Promise<StartOptions> => {
+    const before = starts.length
+    await act()
+    await waitFor(() => expect(starts.length).toBe(before + 1))
+    return starts.at(-1)!
+  }
+  type Who = "run" | "restarted" | "child"
+  /** Looks at the app's session as it is run, once restarted, and at a child it starts, each while it is there. */
+  const eachSession = async (look: (o: StartOptions, who: Who) => Promise<void>): Promise<void> => {
+    const run = await next(() => proven("app_run", { appId: MINE, prompt: "Work." }))
+    await look(run, "run")
+    const restarted = await next(() => proven("session_restart", { sessionId: sessionIdOf(run) }))
+    await look(restarted, "restarted")
+    const start = (c: Client): Promise<Answer> => callWith(c, "agent_start", { adapter: "claude-code", prompt: "x" })
+    await look(await next(() => (door ? withClient(`${gateway.url}/mcp?callerSessionId=${sessionIdOf(restarted)}`, {}, start) : asAgent(restarted, start))), "child")
+  }
+  const as = (o: StartOptions, name: string, args: Record<string, unknown> = {}): Promise<Answer> => asAgent(o, c => callWith(c, name, args))
+  const callOf = (callerAppId: string, workflow = "own"): Record<string, unknown> => ({ callerAppId, appId: THEIRS, workflow, timeoutMs: 200 })
+  const refused = (r: Answer, code: string, what: string): void => {
+    expect(r.isError, `${what}: ${r.text}`).toBe(true)
+    expect(r.text, what).toContain(door ? "app_door" : code)
+  }
+
+  const names = (o: StartOptions): Promise<string[]> => asAgent(o, async c => (await c.listTools()).tools.map(t => t.name))
+  /** The answer with the name asked for left out. */
+  const without = (r: Answer, name: string): string => r.text.replaceAll(name, "")
+  const declare = async (entry: string): Promise<void> => {
+    await front(mineDir, `requires:\n  apps:\n    - ${entry}`)
+    await proven("app_install", { dir: mineDir })
+  }
+  /** What no declaration opens, and what this one does not name. */
+  const closed = async (o: StartOptions, who: string): Promise<void> => {
+    for (const [tool, args] of [["app_setup_status", { appId: THEIRS }], ["app_data_list", { appId: THEIRS }], ["app_state_list", { appId: THEIRS }], ["app_skill_get", { appId: THEIRS, skill: "x" }]] as const) {
+      refused(await as(o, tool, args), "app_isolated", `${who} ${tool}`)
+    }
+    refused(await as(o, "ledger_list"), "tool_not_available", who)
+  }
+
+  it("are its own app's for a session of an app, and not another app's", async () => {
+    await eachSession(async (o, who) => {
+      const own = await as(o, "desk_list")
+      if (door) refused(own, "", who)
+      else expect(own.text, who).toBe(`{"from":"${MINE}"}`)
+      expect((await as(o, "app_data_list", { appId: MINE })).isError, who).toBe(false)
+      await closed(o, who)
+      expect((await names(o)).filter(n => n.startsWith("ledger_")), who).toEqual([])
+      refused(await as(o, "app_call", callOf(THEIRS)), "app_isolated", who)
+      refused(await as(o, "app_call", callOf(MINE)), who === "child" ? "app_isolated" : "not-declared", who)
+    })
+  })
+
+  it("are refused in the same words as those of an app that is not installed", async () => {
+    await eachSession(async (o, who) => {
+      const tool = await as(o, "ledger_list")
+      expect(without(tool, "ledger_list"), who).toBe(without(await as(o, "ghosts_list"), "ghosts_list"))
+      const status = await as(o, "app_setup_status", { appId: THEIRS })
+      expect(status.text, who).toBe((await as(o, "app_setup_status", { appId: "@acme/ghosts" })).text)
+      if (!door) for (const r of [tool, status]) expect(r.text, who).toContain("requires.apps")
+      const mine = { ...callOf(MINE) }
+      expect(without(await as(o, "app_call", mine), THEIRS), who).toBe(without(await as(o, "app_call", { ...mine, appId: "@acme/ghosts" }), "@acme/ghosts"))
+    })
+  })
+
+  it("are also those its app's requires.apps names, and no other, for the app's own agent", async () => {
+    await declare(`{ id: "${THEIRS}", tools: [ledger_put], workflows: [own] }`)
+    await eachSession(async (o, who) => {
+      const put = await as(o, "ledger_put")
+      if (door || who === "child") refused(put, "tool_not_available", who)
+      else expect(put.text, who).toBe(`{"from":"${THEIRS}"}`)
+      await closed(o, who)
+      refused(await as(o, "app_call", callOf(OTHER)), "app_isolated", who)
+      refused(await as(o, "app_call", callOf(MINE, "other")), who === "child" ? "app_isolated" : "workflow-not-allowed", who)
+      if (door || who === "child") return refused(await as(o, "app_call", callOf(MINE)), "app_isolated", who)
+      // The workflow starts: its agent never ends its turn here, and is at home in its own app.
+      const theirs = await next(async () => refused(await as(o, "app_call", callOf(MINE)), "timeout", who))
+      expect(sessionIdOf(theirs)).not.toBe(sessionIdOf(o))
+      const id = sessionIdOf(theirs)
+      await withClient(`${gateway.url}/mcp?callerSessionId=${id}`, { [SESSION_TOKEN_HEADER]: mintSessionToken(id) }, async c => {
+        expect((await callWith(c, "app_data_list", { appId: THEIRS })).isError, who).toBe(false)
+        refused(await callWith(c, "app_setup_status", { appId: MINE }), "app_isolated", who)
+      })
+    })
+  })
+
+  it("follow what was installed, not what the app's folder says since, and need the other app to expose them", async () => {
+    await declare(`{ id: "${THEIRS}", optional: true, tools: [ledger_put, ledger_gone] }`)
+    await eachSession(async (o, who) => {
+      refused(await as(o, "ledger_put"), "tool_not_available", who)
+      if (who !== "run") return
+      const manifest = join(mineDir, ".agentproto", "APP.md")
+      await writeFile(manifest, (await readFile(manifest, "utf8")).replace(", ledger_gone]", ", ledger_list], workflows: [own]"))
+      refused(await as(o, "ledger_put"), "tool_not_available", who)
+      refused(await as(o, "app_call", callOf(MINE)), "workflow-not-allowed", who)
+    })
+  })
+
+  it("are judged on the sessions that launched it, and closed when its app cannot be told", async () => {
+    const run = sessionIdOf(await next(() => proven("app_run", { appId: MINE, prompt: "Work." })))
+    const born = (more: Record<string, unknown>): string =>
+      gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: { sessionId: "p", async *send() {}, async cancel() {}, async close() {} }, adapterSlug: "mock", ...more }).id
+    const reached = async (id: string): Promise<boolean[]> =>
+      withClient(`${gateway.url}/mcp?callerSessionId=${id}`, { [SESSION_TOKEN_HEADER]: mintSessionToken(id) }, async c => {
+        const out: boolean[] = []
+        for (const [tool, args] of [["desk_list", {}], ["app_setup_status", { appId: MINE }], ["ledger_list", {}], ["app_setup_status", { appId: THEIRS }]] as const) out.push(!(await callWith(c, tool, args)).isError)
+        return out
+      })
+    const child = born({ parentSessionId: run })
+    for (const more of [{ parentSessionId: run }, { launchedBySessionId: run }, { parentSessionId: born({}), launchedBySessionId: child }]) {
+      expect(await reached(born(more)), JSON.stringify(more)).toEqual([true, true, false, false])
+    }
+    const broken = born({ meta: { appBoundary: "{" } })
+    for (const id of [broken, born({ parentSessionId: broken }), born({ launchedBySessionId: broken })]) expect(await reached(id)).toEqual([false, false, false, false])
+    // A session of no app, launched by one of no app.
+    expect(await reached(born({ parentSessionId: born({}) }))).toEqual([true, true, true, true])
+    // The launchers are read up to 16; past that the app cannot be told, for a session of no app too.
+    let last = born({})
+    for (let n = 1; n <= 16; n++) last = born({ parentSessionId: last })
+    expect(await reached(last)).toEqual([true, true, true, true])
+    expect(await reached(born({ parentSessionId: last }))).toEqual([false, false, false, false])
+  })
+
+  it("stay its app's when the session is continued afresh", async () => {
+    await declare(`{ id: "${THEIRS}", tools: [ledger_put] }`)
+    const run = await next(() => proven("app_run", { appId: MINE, prompt: "Work." }))
+    const o = await next(() => proven("session_continue_fresh", { sessionId: sessionIdOf(run) }))
+    expect(sessionIdOf(o)).not.toBe(sessionIdOf(run))
+    expect((await as(o, "app_data_list", { appId: MINE })).isError).toBe(false)
+    if (!door) {
+      expect((await as(o, "desk_list")).text).toBe(`{"from":"${MINE}"}`)
+      expect((await as(o, "ledger_put")).text).toBe(`{"from":"${THEIRS}"}`)
+    }
+    await closed(o, "fresh")
+  })
+
+  it("stay open to the operator", async () => {
+    expect((await proven("ledger_list", {})).text).toBe(`{"from":"${THEIRS}"}`)
+    expect((await proven("app_setup_status", { appId: THEIRS })).isError).toBe(false)
   })
 })
 

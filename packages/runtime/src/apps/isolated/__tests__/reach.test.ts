@@ -11,6 +11,8 @@ import { withRunApp } from "../../../orchestration/run-launchers-context.js"
 import { withReservedActCounting } from "../../../operator-proof/reserved-acts.js"
 import { APP_DOORS, appDoorRefusal, earlyInstallRefusal, hideIsolatedRuns, installRefusal, installRoutines, installRunApps, installIsolation, isolatedAppRefusal, runWithReach } from "../reach.js"
 import { labelOfApp, readIsolationSetting } from "../settings.js"
+import { installAppSessionSource } from "../../session-refusals/lookup.js"
+import { boundaryMeta } from "../../boundary.js"
 
 const RULES = "@acme/rules-desk"
 const OTHER = "@acme/other-desk"
@@ -248,6 +250,17 @@ describe("the other doors named by the review", () => {
       writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${OTHER}"\n---\n`)
       expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it("a session of an app names an installed app by its old id too", () => {
+    isolate()
+    const meta = boundaryMeta({ appId: OTHER, root: "/apps/other", readOnly: [], writable: [], hidden: [], enforce: "best-effort" })
+    const sessions = { get: (id: string) => (id === "of-other" ? { meta } : undefined) }
+    installAppSessionSource({ sessions, declaringApp: () => undefined, appOfRun: () => undefined, appOfAppRun: () => undefined, isInstalled: () => true, maintenanceAppDir: () => undefined })
+    const status = (appId: string) => asRequest(undefined, { kind: "session", sessionId: "of-other" }, () => appDoorRefusal("app_setup_status", { appId })?.code)
+    for (const id of ["@agentproto/session-chat", "@agentik/session-chat"]) expect(status(id), id).toBeUndefined()
+    for (const id of [RULES, "@acme/ghosts"]) expect(status(id), id).toBe("app_isolated")
+    restore?.(); isolate(["@agentproto/session-chat"])
+    for (const id of ["@agentproto/session-chat", "@agentik/session-chat"]) expect(status(id), `${id}, isolated`).toBe("app_isolated")
   })
   it("what a stop puts back is only its own installation", () => {
     const a = installIsolation(input([RULES]))

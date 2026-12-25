@@ -42,7 +42,7 @@ export type CallerProof =
   | { kind: "app-device"; appId: string; deviceId: string; grantId: string }
   /**
    * The call came through the access the daemon opened for one session of one app (`apps/door`). Only that access builds it. It is
-   * never `session` (which reaches every app), never served as the operator, and reaches its own app only.
+   * never `session`, never served as the operator, and reaches its own app only.
    */
   | { kind: "app"; appId: string; sessionId: string }
   | { kind: "session"; sessionId: string }

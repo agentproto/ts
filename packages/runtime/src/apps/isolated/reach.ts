@@ -9,7 +9,10 @@
  * Rule, for an app that is served on its own origin:
  *  1. a browser `Origin` is present: only the app's own origin passes, whatever the proof (a page never speaks for an operator or a
  *     session);
- *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not);
+ *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not). A session
+ *     that belongs to an app, itself or through a session that launched it, passes for that app only. The app's own agent also passes
+ *     for what the app's `requires.apps` named when it was installed, and for nothing else of the other app (`granted`): the tools,
+ *     judged where they are registered, and the workflows, which `app_call` checks;
  *  3. no request at all (an internal call): only the app itself, as the owner of the run the call belongs to;
  *     the session of an app that came through its own access (`apps/door`) passes for that app only;
  *  4. a step of a run never inherits the request that started it.
@@ -22,12 +25,13 @@ import matter from "gray-matter"
 import { readFile } from "node:fs/promises"
 import { join as joinPath, resolve as resolvePath } from "node:path"
 
-import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, settingIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
+import { agentAppIn, isKnownIn, appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, settingIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
 import { appUiToolId } from "../ui-apps.js"
 import { expandAppDataPlanPath } from "../data-plan.js"
 import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
 import { alsoOutsideProof, currentCallerProof } from "../../operator-proof/context.js"
 import { currentRunApp, inRunStep } from "../../orchestration/run-launchers-context.js"
+import { appChainOf, type AppChain } from "../session-refusals/lookup.js"
 
 interface Reach {
   /** The browser `Origin` of the request, when it carried one. */
@@ -71,8 +75,31 @@ export const APP_ISOLATED_CODE = "app_isolated"
 export interface DoorRefusal { code: typeof APP_ISOLATED_CODE; message: string }
 const refusal = (): DoorRefusal => ({ code: APP_ISOLATED_CODE, message: "this app is served on its own address; open it there" })
 
-/** Undefined when `appId` may be reached from here, the refusal when it may not. `always` refuses even a proven operator (`app_tunnel`). */
-export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repair?: boolean } = {}): DoorRefusal | undefined {
+/** The apps behind the proven session that makes this call; undefined for a session of no app and for any other caller. */
+function appsBehindCaller(): AppChain | undefined {
+  const proof = currentCallerProof()
+  if (proof?.kind !== "session") return undefined
+  const chain = appChainOf(proof.sessionId)
+  return chain.apps.length > 0 || chain.doubtful ? chain : undefined
+}
+/** True when this call is made by the session of an app and an app is isolated: what it does not reach is then not told from what does not exist. */
+export const isAppSessionCall = (): boolean => anyIsolated() && appsBehindCaller() !== undefined
+/** The session's own app, when every session behind the call is that app's: the only one `requires.apps` speaks for. */
+const appThatDeclares = (c: AppChain): string | undefined => (c.own !== undefined && !c.doubtful && c.apps.every(a => sameApp(a, c.own!)) ? c.own : undefined)
+/** Its own app; for a session that names none, the one app of the sessions that launched it. */
+const ownAppOf = (c: AppChain): string | undefined => c.own ?? (c.apps.every(a => sameApp(a, c.apps[0]!)) ? c.apps[0] : undefined)
+
+/** The answer to the session of an app, the same whether the other app is isolated or not installed. */
+const appSessionRefused: DoorRefusal = {
+  code: APP_ISOLATED_CODE,
+  message: "a session of an app reaches that app. A tool or a workflow of another app opens to the app's own agent when the app's manifest names it in `requires.apps[].tools` or `requires.apps[].workflows` and the app is installed with it",
+}
+
+/**
+ * Undefined when `appId` may be reached from here, the refusal when it may not. `always` refuses even a proven operator (`app_tunnel`).
+ * `granted`: the session's own app declares what is called in its `requires.apps`; it says nothing for any other caller.
+ */
+export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repair?: boolean; granted?: boolean } = {}): DoorRefusal | undefined {
   const input = installed
   const target = isolatedTargetOf(input, appId)
   if (target === undefined) return undefined
@@ -88,7 +115,13 @@ export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repa
   if (reach.origin !== undefined) return reach.port !== undefined && reach.origin === ownOrigin(target.listed, reach.port) ? undefined : refusal()
   const proof = currentCallerProof()
   if (proof?.kind === "app") return sameApp(proof.appId, appId) ? undefined : refusal()
-  return proof?.kind === "operator" || proof?.kind === "session" ? undefined : refusal()
+  if (proof?.kind === "session") {
+    const chain = appsBehindCaller()
+    if (chain === undefined) return undefined
+    const own = chain.doubtful ? undefined : ownAppOf(chain)
+    return own !== undefined && (sameApp(own, appId) || (opts.granted === true && appThatDeclares(chain) !== undefined)) ? undefined : appSessionRefused
+  }
+  return proof?.kind === "operator" ? undefined : refusal()
 }
 
 /**
@@ -264,8 +297,13 @@ export function appDoorRefusal(tool: string, args: unknown): DoorRefusal | undef
   const a = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
   const ids = door.apps(a)
   if (ids.length === 0 && door.unknownFromPage === true && storage.getStore()?.origin !== undefined && (settingIdsOf(installed).length > 0 || isolationInvalid(installed))) return refusal()
+  const chain = anyIsolated() ? appsBehindCaller() : undefined
+  // `app_call` by the app's own agent, in the name of its app: the call itself then refuses an app or a workflow that `requires.apps` does not name.
+  const declares = chain !== undefined && tool === "app_call" ? appThatDeclares(chain) : undefined
+  const granted = declares !== undefined && typeof a.callerAppId === "string" && sameApp(declares, a.callerAppId) && agentAppIn(installed, chain!.meta) === canonicalOf(installed, declares)
   for (const id of ids) {
-    const r = isolatedAppRefusal(id, { ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
+    if (chain !== undefined && !granted && !isKnownIn(installed, id)) return appSessionRefused
+    const r = isolatedAppRefusal(id, { ...(granted ? { granted } : {}), ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
     if (r) return r
   }
   return undefined
