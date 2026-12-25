@@ -6,6 +6,11 @@ import { createStore, sourceOf, type Outcome, type Source } from "./state.js"
 import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
 import { esc } from "./render.js"
+import { createDraftController } from "./draft-controller.js"
+import { cardForm, DRAFT_LIFE_NOTE, EMPTY_FORM, removalForm, SEND_NOTE, type FormValues } from "./draft-model.js"
+import { realDoc } from "./draft-dom.js"
+import { paintDraft } from "./draft-view.js"
+import type { Verdict } from "./draft-read.js"
 
 const INBOX = "/approvals/inbox"
 type Shown = Tab | "rules"
@@ -36,6 +41,35 @@ function boot(): void {
   getEl("rules-note").textContent = GRANT_NOTE
   // The token lives in this closure only: no storage, no cookie, no address. A reload loses it.
   const client = createRulesClient((path, init) => fetch(path, init), CODE)
+  const draftOut = getEl("draft-out")
+  getEl("draft-note").textContent = `${SEND_NOTE} ${DRAFT_LIFE_NOTE}`
+  const dom = realDoc(document, draftOut)
+  const draft = createDraftController(client, { set: (run, ms) => setTimeout(run, ms), clear: h => clearTimeout(h as ReturnType<typeof setTimeout>) },
+    v => paintDraft(dom.doc, dom.host, v, { send: () => void draft.send(), cancel: () => void draft.cancel() }))
+  const field = (id: string): HTMLInputElement => getEl(id) as HTMLInputElement
+  const formValues = (): FormValues => ({
+    kind: field("draft-kind").value === "remove" ? "remove" : "set",
+    layerKind: field("draft-layer-kind").value === "group" ? "group" : field("draft-layer-kind").value === "agent" ? "agent" : field("draft-layer-kind").value === "defaults" ? "defaults" : "",
+    layerName: field("draft-layer-name").value, target: field("draft-target").value,
+    verdict: (["allow", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
+    responders: field("draft-responders").value, exception: field("draft-exception").value,
+    previewAgent: field("draft-preview-agent").value, previewTarget: field("draft-preview-target").value,
+  })
+  /** Fills the form (values only, never sent) so the operator reads it and prepares the draft. */
+  function fillForm(f: FormValues): void {
+    field("draft-kind").value = f.kind; field("draft-layer-kind").value = f.layerKind; field("draft-layer-name").value = f.layerName
+    field("draft-target").value = f.target; field("draft-verdict").value = f.verdict; field("draft-responders").value = f.responders
+    field("draft-exception").value = f.exception; field("draft-preview-agent").value = f.previewAgent; field("draft-preview-target").value = f.previewTarget
+  }
+  fillForm(EMPTY_FORM)
+  getEl("draft-form").addEventListener("submit", ev => { ev.preventDefault(); void draft.prepare(formValues()) })
+  // A rule's "Prepare the removal" button: it fills the form for a removal, and prepares nothing by itself.
+  rulesOut.addEventListener("click", ev => {
+    const b = (ev.target as Element).closest?.(".prepare-removal") as HTMLElement | null
+    if (!b) return
+    const f = removalForm({ layerKind: b.dataset.layerKind ?? "", layer: b.dataset.layer ?? "", target: b.dataset.target ?? "" })
+    if (f) { fillForm(f); getEl("draft-target").focus() }
+  })
   let rulesPanel: Panel = { kind: "idle" }
   let previewPanel: Panel = { kind: "idle" }
 
@@ -75,6 +109,7 @@ function boot(): void {
   })
   // A read that ran out while the page stayed open: the rules go from the screen when the 15 minutes end.
   setInterval(() => {
+    if (!client.granted()) draft.grantEnded()
     if ((rulesPanel.kind === "html" || previewPanel.kind === "html") && !client.granted()) {
       rulesPanel = { kind: "problem", problem: "ended" }
       previewPanel = { kind: "idle" }
@@ -86,6 +121,7 @@ function boot(): void {
     const current = tab
     for (const t of TABS) getEl(`tab-${t}`).setAttribute("aria-selected", String(t === current))
     rulesEl.hidden = current !== "rules"
+    draft.seen(current === "rules" && !document.hidden)
     listEl.hidden = current === "rules"
     noteEl.hidden = current === "rules"
     if (current === "rules") {
@@ -145,17 +181,27 @@ function boot(): void {
     getEl(`tab-${t}`).addEventListener("click", () => {
       tab = t
       paint()
-      if (t === "rules") { void loadRules(); return }
+      if (t === "rules") { void loadRules().then(() => draft.refresh()); return }
       // Opening a tab reads its first page again unless more than that was read (the pages would be lost): a request decided a moment ago shows up.
       const source = sourceOf(t)
       if (!store.view(t).loaded || store.mayAutoRefresh(source)) void load(source)
     })
   }
-  getEl("refresh-btn").addEventListener("click", () => { const t = tab; if (t === "rules") void loadRules(); else void load(sourceOf(t)) })
+  document.addEventListener("visibilitychange", () => draft.seen(tab === "rules" && !document.hidden))
+  // A card's "Prepare: …" button opens the Rules tab with the form filled in. It sends nothing.
+  listEl.addEventListener("click", ev => {
+    const b = (ev.target as Element).closest?.(".prepare-rule") as HTMLElement | null
+    if (!b) return
+    fillForm(cardForm((b.dataset.verdict ?? "ask") as Verdict, b.dataset.target ?? "", b.dataset.agent))
+    tab = "rules"
+    paint()
+    void loadRules().then(() => draft.refresh())
+  })
+  getEl("refresh-btn").addEventListener("click", () => { const t = tab; if (t === "rules") void loadRules().then(() => draft.refresh()); else void load(sourceOf(t)) })
   moreEl.addEventListener("click", () => { const t = tab; if (t !== "rules") void load(sourceOf(t), true) })
   paint()
   // Opened with a code: the rules are read first, at once, while it lasts.
-  if (CODE !== undefined) void loadRules()
+  if (CODE !== undefined) void loadRules().then(() => draft.refresh())
   void load("waiting")
   // What waits changes while the panel is open; the history only on a refresh. Nothing is polled while the panel is hidden.
   // A failed reading makes the callback fail, so `poll`'s backoff slows the next one down (the clicks above ignore the result and never reject).
