@@ -239,7 +239,8 @@ async function build(
     generatedAt?: string
   },
 ): Promise<BuildOutcome> {
-  const base = opts.base !== undefined ? await loadBase(opts.base) : { entries: [] }
+  const base: Awaited<ReturnType<typeof loadBase>> =
+    opts.base !== undefined ? await loadBase(opts.base) : { entries: [], showcases: [], extras: {} }
   const paths = await collectEntryPaths(entryArgs)
   const incoming: AppCatalogEntry[] = []
   const incomingShowcases: AppCatalogShowcase[] = []

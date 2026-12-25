@@ -23,7 +23,7 @@ import { httpsUrl as normalizeHttpsUrl, parseReleaseDate, readEntitlementKeys, t
 import type { AppSource } from "./registry.js"
 
 export type { AppSource, EntitlementKey }
-export { httpsUrl as normalizeCatalogUrl, parseReleaseDate, readEntitlementKeys }
+export { normalizeHttpsUrl as normalizeCatalogUrl, parseReleaseDate, readEntitlementKeys }
 
 export type AppPlacement = "local" | "box" | "any" | "split"
 
