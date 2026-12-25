@@ -128,6 +128,39 @@ describe("board sentence classification", () => {
   })
 })
 
+describe("phrases that start or end on an accented letter or an apostrophe", () => {
+  it("reads \"à faire\" and \"à valider\" as tasks (\\b has no limit before \"à\")", () => {
+    expect(classifyBoardSentence("Reste à faire: le déploiement")).toBe("task")
+    expect(classifyBoardSentence("À faire demain")).toBe("task")
+    expect(classifyBoardSentence("Le plan est à valider")).toBe("task")
+    expect(classifyBoardSentence("À valider par le CTO")).toBe("task")
+    // a decomposed "à" (a + combining grave) reads the same
+    expect(classifyBoardSentence("Reste a\u0300 faire")).toBe("task")
+  })
+
+  it("accepts the typographic apostrophe as well as the typed one", () => {
+    for (const [text, kind] of [
+      ["I can’t reach the server", "blocker"],
+      ["I can't reach the server", "blocker"],
+      ["J’attends la réponse du client", "blocker"],
+      ["j'attends la réponse du client", "blocker"],
+      ["I’ll send the report", "promise"],
+      ["Je m’engage à livrer lundi", "promise"],
+      ["Je m’occupe de la facturation", "promise"],
+      ["Je m'occupe de la facturation", "promise"],
+    ] as const) {
+      expect(classifyBoardSentence(text)).toBe(kind)
+    }
+  })
+
+  it("keeps matching the accented endings, and stays off inside another word", () => {
+    expect(classifyBoardSentence("Le chantier est bloqué")).toBe("blocker")
+    expect(classifyBoardSentence("Les accès sont bloqués")).toBe("blocker")
+    expect(classifyBoardSentence("Le service est débloqué")).toBeUndefined()
+    expect(classifyBoardSentence("The reaction was fine")).toBeUndefined()
+  })
+})
+
 describe("extractBoardItems", () => {
   it("reads only the agent's own turns", () => {
     const items = extractBoardItems([
@@ -380,6 +413,61 @@ describe("a failing ledger never breaks the pass", () => {
 })
 
 describe("the board arm in the configuration", () => {
+  it("naming `board` with no option still picks the arm, through the parser", () => {
+    expect(parseClerkHookLevel({ run: { board: {} } }).run).toEqual({ board: {} })
+    const agent = parseAgentClerkHook({ hooks: { clerk: { run: { board: {} } } } })
+    const resolved = resolveClerkHookConfig({ daemon: parseClerkHookLevel({ enabled: true, run: { routine: "session-steward-hourly" } }), agent })
+    expect(resolved.config.run.board).toEqual({})
+    expect(resolved.config.run.routine).toBeUndefined()
+    expect(resolved.sources.run).toBe("agent")
+  })
+
+  it("an empty board at a workspace level replaces an inherited command", () => {
+    const resolved = resolveClerkHookConfig({
+      daemon: parseClerkHookLevel({ run: { command: "echo", args: ["x"] } }),
+      workspace: parseClerkHookLevel({ run: { board: {} } }),
+    })
+    expect(resolved.config.run.command).toBeUndefined()
+    expect(resolved.config.run.args).toBeUndefined()
+    expect(resolved.config.run.board).toEqual({})
+  })
+
+  it("a `kinds` with only unknown values writes nothing and says so, never everything", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const level = parseClerkHookLevel({ run: { board: { kinds: ["taks", "blockers"] } } })
+      expect(level.run?.board?.kinds).toEqual([])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("run.board.kinds")
+      const { ledger, writes } = fakeLedger()
+      runBoardClerkPass({ sessionId: "sess_pm", turns: REPORT_TURNS, config: boardConfig({ run: level.run! }), ledger })
+      expect(writes).toHaveLength(0)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("keeps the valid kinds of a partly wrong list, and a non-list `kinds` writes nothing", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      expect(parseClerkHookLevel({ run: { board: { kinds: ["task", "oops"] } } }).run?.board?.kinds).toEqual(["task"])
+      expect(parseClerkHookLevel({ run: { board: { kinds: "task" } } }).run?.board?.kinds).toEqual([])
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("valid kinds do not warn", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      expect(parseClerkHookLevel({ run: { board: { kinds: ["task", "promise"] } } }).run?.board?.kinds).toEqual(["task", "promise"])
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it("replaces the inherited routine arm (the arms are exclusive)", () => {
     const agent = parseAgentClerkHook({ hooks: { clerk: { run: { board: { boardId: "pm:sarah" } } } } })
     const resolved = resolveClerkHookConfig({ agent })

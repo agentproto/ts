@@ -19,16 +19,30 @@ export interface BoardClerkRunnerOptions {
   ledger: () => BoardClerkLedger | undefined
   /** Reads a transcript tail. Injectable for tests. */
   readTurns?: (eventsPath: string) => BoardClerkTurn[]
+  /** Diagnostic sink. Default: `console.warn`. */
+  log?: (line: string) => void
 }
+
+const MAX_LOGGED_ERROR_CHARS = 200
 
 export function createBoardClerkRunner(opts: BoardClerkRunnerOptions): (input: ClerkPassInput) => BoardClerkPassResult {
   const readTurns = opts.readTurns ?? readRecentTurnsSync
+  const log = opts.log ?? ((line: string): void => console.warn(line))
   return input => {
     const empty = (error: string): BoardClerkPassResult => ({ boardId: "", created: 0, skipped: 0, items: [], errors: [error] })
     const ledger = opts.ledger()
-    if (!ledger) return empty("the task ledger is not available")
+    const refuse = (error: string): BoardClerkPassResult => {
+      log(`[clerk-board] pass for ${input.sessionId}: ${error}`)
+      return empty(error)
+    }
+    if (!ledger) return refuse("the task ledger is not available")
     const eventsPath = opts.sessions.get(input.sessionId)?.eventsPath
-    if (!eventsPath) return empty(`session ${input.sessionId} has no transcript to read`)
-    return runBoardClerkPass({ sessionId: input.sessionId, turns: readTurns(eventsPath), config: input.config, ledger })
+    if (!eventsPath) return refuse(`session ${input.sessionId} has no transcript to read`)
+    const result = runBoardClerkPass({ sessionId: input.sessionId, turns: readTurns(eventsPath), config: input.config, ledger })
+    // Counts and the first ledger error only: never the sentences the agent wrote.
+    if (result.errors.length > 0) {
+      log(`[clerk-board] pass for ${input.sessionId}: ${result.errors.length} error(s), ${result.created} written; first: ${result.errors[0]!.slice(0, MAX_LOGGED_ERROR_CHARS)}`)
+    }
+    return result
   }
 }

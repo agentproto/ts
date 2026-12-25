@@ -61,7 +61,7 @@ import { z } from "zod"
 export const CLERK_HOOK_EVENTS = ["turn_end"] as const
 export type ClerkHookEvent = (typeof CLERK_HOOK_EVENTS)[number]
 
-/** The kinds of item the board clerk extracts from a agent's turn: a TASK
+/** The kinds of item the board clerk extracts from an agent's turn: a TASK
  *  (something to do), a PROMISE (something the agent committed to) and a
  *  BLOCKER (something standing in the way). */
 export const BOARD_ITEM_KINDS = ["task", "promise", "blocker"] as const
@@ -76,7 +76,7 @@ export interface ClerkBoardRun {
    *  spawn-stamped `meta.boardId` (an `agent_start.boardId`), else the
    *  lineage board `tree:<rootSessionId>`. */
   boardId?: string
-  /** Which item kinds to write. Absent → all of them. */
+  /** Which item kinds to write. Absent → all of them; an empty list → none. */
   kinds?: BoardItemKind[]
   /** How many items one pass writes at most. Absent → 10. */
   maxItems?: number
@@ -215,16 +215,25 @@ export function parseClerkHookLevel(raw: unknown): Partial<ClerkHookConfig> {
       const b = r.board
       const board: ClerkBoardRun = {}
       if (typeof b.boardId === "string" && b.boardId.length > 0) board.boardId = b.boardId
-      if (Array.isArray(b.kinds)) {
-        const kinds = b.kinds.filter((k): k is BoardItemKind =>
+      if (b.kinds !== undefined) {
+        // A `kinds` that is set but wrong must not widen what the arm writes:
+        // unknown values are dropped, and a list left with none writes nothing.
+        const given = Array.isArray(b.kinds) ? b.kinds : []
+        const kinds = given.filter((k): k is BoardItemKind =>
           typeof k === "string" && (BOARD_ITEM_KINDS as readonly string[]).includes(k),
         )
-        if (kinds.length > 0) board.kinds = kinds
+        if (!Array.isArray(b.kinds) || kinds.length < given.length) {
+          console.warn(
+            `[runtime] clerk hook run.board.kinds: ignoring unknown kinds (allowed: ${BOARD_ITEM_KINDS.join(", ")}); the board arm writes ${kinds.length > 0 ? kinds.join(", ") : "nothing"}`,
+          )
+        }
+        board.kinds = kinds
       }
       if (typeof b.maxItems === "number" && Number.isFinite(b.maxItems) && b.maxItems > 0) {
         board.maxItems = Math.floor(b.maxItems)
       }
-      if (Object.keys(board).length > 0) run.board = board
+      // Naming `board` is what picks the arm, even with no option set.
+      run.board = board
     }
     if (typeof r.cwd === "string" && r.cwd.length > 0) run.cwd = r.cwd
     if (typeof r.timeoutMs === "number" && Number.isFinite(r.timeoutMs) && r.timeoutMs > 0) {

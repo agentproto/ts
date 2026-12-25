@@ -269,6 +269,18 @@ describe("createClerkReaction shared run", () => {
     expect(h.runPass).toHaveBeenCalledTimes(2)
   })
 
+  it("tells a board pass whose writes all failed, or some, from a clean one, and never retries it", async () => {
+    const pass = (created: number, errors: string[]) => () => ({ boardId: "b", created, skipped: 0, items: [], errors })
+    for (const [created, errors, ref] of [
+      [2, [], "board"],
+      [1, ["create: down"], "board:partial"],
+      [0, ["create: down", "create: down"], "board:failed"],
+    ] as const) {
+      const h = harness({ config: clerkConfig({ run: { board: {} } }), runPass: pass(created, [...errors]) })
+      expect(await h.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: ref })
+    }
+  })
+
   it("reports routine:<id> for a routine arm", async () => {
     const h = harness({ config: clerkConfig({ run: { routine: "steward" } }) })
     expect(await h.reaction.binding.target.run(receipt())).toEqual({

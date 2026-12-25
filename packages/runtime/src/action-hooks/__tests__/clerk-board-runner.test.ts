@@ -63,4 +63,25 @@ describe("createBoardClerkRunner", () => {
     expect(result.created).toBe(0)
     expect(result.errors[0]).toMatch(/no transcript/)
   })
+
+  it("logs the error count and the first error, never the agent's sentences", () => {
+    const { ledger, sessions } = setup()
+    const lines: string[] = []
+    const failing = { ...ledger, create: () => { throw new Error("ledger offline") } } as unknown as typeof ledger
+    const run = createBoardClerkRunner({ sessions, ledger: () => failing, readTurns: () => TURNS, log: l => lines.push(l) })
+    const result = run(input("pm"))
+    expect(result.created).toBe(0)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("2 error(s)")
+    expect(lines[0]).toContain("create: ledger offline")
+    expect(lines[0]).not.toContain("rapport")
+    expect(lines[0]).not.toContain("budget")
+  })
+
+  it("logs nothing for a clean pass", () => {
+    const { ledger, sessions } = setup()
+    const lines: string[] = []
+    createBoardClerkRunner({ sessions, ledger: () => ledger, readTurns: () => TURNS, log: l => lines.push(l) })(input("pm"))
+    expect(lines).toEqual([])
+  })
 })

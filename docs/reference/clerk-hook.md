@@ -55,7 +55,7 @@ states, so an agent that sets `enabled` alone still inherits the workspace's
 | `run.timeoutMs` | number | - | Hard cap on the pass's runtime |
 | `run.board` | object | - | The board arm (see [Board arm](#board-arm)): the pass writes the tasks, promises and blockers an agent stated in its last turns to its board. Off unless named |
 | `run.board.boardId` | string | the session's own board | Board to write to. Absent: the spawn-stamped board, else `tree:<rootSessionId>` |
-| `run.board.kinds` | (`"task"` \| `"promise"` \| `"blocker"`)[] | all three | Which kinds of item to write |
+| `run.board.kinds` | (`"task"` \| `"promise"` \| `"blocker"`)[] | all three | Which kinds of item to write. Unknown values are dropped with a warning; a list left with none writes nothing (a typo never widens the arm) |
 | `run.board.maxItems` | number | `10` | Most items one pass writes |
 | `exclude` | string[] | - | Sessions the hook never touches (id / label / title / slug / origin) |
 
@@ -179,6 +179,9 @@ Limits:
   duplicate diff and the ledger interface.
 - `packages/runtime/src/action-hooks/clerk-board-runner.ts` - hands the
   session's last turns and the task ledger to the board arm.
+- `packages/runtime/src/action-hooks/clerk-pass-wiring.ts` - the daemon's
+  pass runner: the package runner with the routine registrar, the command
+  allowlist and the board arm behind it.
 - `packages/runtime/src/action-hooks/clerk-reaction.ts` - the opt-in durable
   reaction and the dispatch the controller calls.
 
@@ -236,7 +239,15 @@ Guarantees:
   the session may use that board. `@agentproto/clerk` imports nothing from the
   runtime: the daemon hands it the task ledger.
 
-The reaction records `board` as the outcome of a durable board pass.
+Naming `board`, even as `{}`, is enough to choose the arm: it replaces an
+inherited routine or command.
+
+The pass logs one line when a write failed (the number of errors, how many rows
+were written and the first ledger error, never the agent's sentences). The
+durable reaction records `board` as the outcome of a clean board pass,
+`board:partial` when some writes failed and `board:failed` when none went
+through. None of these is retried: the pass is idempotent and the next turn end
+extracts what is missing.
 
 ## Recursion guard
 

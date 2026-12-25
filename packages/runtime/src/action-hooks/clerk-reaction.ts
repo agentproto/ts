@@ -64,6 +64,17 @@ export async function readClerkReactionOwnedWorkspaces(): Promise<readonly strin
   }
 }
 
+/**
+ * `board` for a clean board pass, `board:partial` when some writes failed and
+ * `board:failed` when none went through. The pass is idempotent and the next
+ * turn end re-extracts what is missing, so a failure is recorded, not retried.
+ */
+function boardOutcomeRef(result: unknown): string {
+  const { created, errors } = (result ?? {}) as { created?: unknown; errors?: unknown }
+  if (!Array.isArray(errors) || errors.length === 0) return "board"
+  return typeof created === "number" && created > 0 ? "board:partial" : "board:failed"
+}
+
 export function createClerkReaction(opts: ClerkReactionOptions): ClerkReaction {
   const maxAttempts = opts.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
   const nowIso = opts.nowIso ?? (() => new Date().toISOString())
@@ -112,14 +123,16 @@ export function createClerkReaction(opts: ClerkReactionOptions): ClerkReaction {
     if (inFlight.has(sessionId)) return { ok: true, outcomeRef: "skipped:single_flight" }
     inFlight.add(sessionId)
     try {
-      const outcomeRef = config.run.routine
-        ? `routine:${config.run.routine}`
-        : config.run.command
-          ? `command:${basename(config.run.command)}`
-          : config.run.board
-            ? "board"
+      // Same order as the pass runner: the board arm first.
+      const outcomeRef = config.run.board
+        ? "board"
+        : config.run.routine
+          ? `routine:${config.run.routine}`
+          : config.run.command
+            ? `command:${basename(config.run.command)}`
             : "skipped:config"
       const result = await opts.runPass({ sessionId, session, config })
+      if (config.run.board) return { ok: true, outcomeRef: boardOutcomeRef(result) }
       if (!config.run.routine && config.run.command) {
         if (
           result !== null &&

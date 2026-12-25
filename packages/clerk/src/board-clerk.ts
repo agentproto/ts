@@ -77,55 +77,64 @@ const KIND_TAG: Record<BoardItemKind, string> = {
   blocker: "[blocker]",
 }
 
+/**
+ * Compile a phrase pattern with Unicode word limits. `\b` is ASCII-based: it
+ * finds no limit between a space and "à", nor after "é", so a pattern that
+ * starts or ends on an accented letter never matches with it. The
+ * lookarounds below treat every letter and digit as a word character. `'`
+ * in a source stands for either apostrophe (typed `'` or typographic `’`).
+ */
+function phrase(source: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${source.replace(/'/g, "['\u2019]")})(?![\\p{L}\\p{N}_])`, "iu")
+}
+
 /** A BLOCKER wins over a PROMISE, and a PROMISE over a TASK: the most
  *  actionable reading of the sentence. French and English phrasings both count. */
 const BLOCKER_PATTERNS: readonly RegExp[] = [
-  // `\b` is ASCII-based, so it never matches after an accented letter
-  // ("bloqué" ends on a non-word character) - the lookahead does.
-  /bloqu(?:é|ée|és|ées|age)(?![a-z0-9])/iu,
-  /\bblocked\b/iu,
-  /\ben attente de\b/iu,
-  /\bj'attends\b/iu,
-  /\bwaiting (?:on|for)\b/iu,
-  /\bpas de r[ée]ponse\b/iu,
-  /\bneeds? (?:approval|sign-?off|access|input|a decision)\b/iu,
-  /\bne peux pas\b/iu,
-  /\bimpossible de\b/iu,
-  /\bcan't\b/iu,
-  /\bcannot\b/iu,
-  /\bd[ée]pend de\b/iu,
-]
+  "bloqu(?:ée?s?|age)",
+  "blocked",
+  "en attente de",
+  "j'attends",
+  "waiting (?:on|for)",
+  "pas de r[ée]ponse",
+  "needs? (?:approval|sign-?off|access|input|a decision)",
+  "ne peux pas",
+  "impossible de",
+  "can't",
+  "cannot",
+  "d[ée]pend de",
+].map(phrase)
 
 const PROMISE_PATTERNS: readonly RegExp[] = [
-  /\bje m'engage\b/iu,
-  /\bje promets\b/iu,
-  /\bje prends en charge\b/iu,
-  /\bje m'occupe de\b/iu,
-  /\bje garantis\b/iu,
-  /\bje vais\b/iu,
-  /\bje ferai\b/iu,
-  /\bi (?:will|promise|commit|shall)\b/iu,
-  /\bi'll\b/iu,
-  /\bi am going to\b/iu,
-]
+  "je m'engage",
+  "je promets",
+  "je prends en charge",
+  "je m'occupe de",
+  "je garantis",
+  "je vais",
+  "je ferai",
+  "i (?:will|promise|commit|shall)",
+  "i'll",
+  "i am going to",
+].map(phrase)
 
 const TASK_PATTERNS: readonly RegExp[] = [
-  /\btodo\b/iu,
-  /\bt[âa]che\b/iu,
-  /\baction\b/iu,
-  /\b[àa] faire\b/iu,
-  /\bje dois\b/iu,
-  /\bil faut\b/iu,
-  /\bi need to\b/iu,
-  /\bi have to\b/iu,
-  /\bwe need to\b/iu,
-  /\bnext step\b/iu,
-  /\bnext action\b/iu,
-  /\bprochaine [ée]tape\b/iu,
-  /\bprochain pas\b/iu,
-  /\b[àa] valider\b/iu,
-  /\bto (?:do|validate|review|prepare|send)\b/iu,
-]
+  "todo",
+  "t[âa]che",
+  "action",
+  "[àa] faire",
+  "je dois",
+  "il faut",
+  "i need to",
+  "i have to",
+  "we need to",
+  "next step",
+  "next action",
+  "prochaine [ée]tape",
+  "prochain pas",
+  "[àa] valider",
+  "to (?:do|validate|review|prepare|send)",
+].map(phrase)
 
 /**
  * Split a turn's text into candidate sentences. Newlines and sentence
@@ -143,7 +152,9 @@ export function splitBoardSentences(text: string): string[] {
  * Classify one sentence: `blocker`, `promise`, `task`, or `undefined` when
  * the sentence states none of them.
  */
-export function classifyBoardSentence(sentence: string): BoardItemKind | undefined {
+export function classifyBoardSentence(rawSentence: string): BoardItemKind | undefined {
+  // A decomposed "à" (a + combining grave) must read like the composed one.
+  const sentence = rawSentence.normalize("NFC")
   if (BLOCKER_PATTERNS.some(p => p.test(sentence))) return "blocker"
   if (PROMISE_PATTERNS.some(p => p.test(sentence))) return "promise"
   if (TASK_PATTERNS.some(p => p.test(sentence))) return "task"
@@ -202,7 +213,8 @@ export function extractBoardItems(
   turns: readonly BoardClerkTurn[],
   opts: { kinds?: readonly BoardItemKind[] } = {},
 ): BoardItem[] {
-  const wanted = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null
+  // An explicit empty list writes nothing (a mistyped `kinds` must never widen the arm).
+  const wanted = opts.kinds ? new Set(opts.kinds) : null
   const items: BoardItem[] = []
   const seen: string[] = []
   for (const turn of turns ?? []) {
