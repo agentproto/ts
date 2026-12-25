@@ -5,6 +5,7 @@
  * session's directories and identity) comes on top.
  */
 import { appProcessEnv } from "@agentproto/command-sandbox"
+import { modelProvider } from "./model-provider.js"
 import type { AgentCliDefinition } from "./types.js"
 
 export function appSessionEnv(
@@ -35,8 +36,10 @@ export function appSessionEnv(
  */
 function ambientKeyNames(definition: AgentCliDefinition, model: unknown, routeKey: string | undefined): string[] {
   const byProvider = definition.models?.env ?? {}
-  const single = definition.provider !== undefined && Object.keys(byProvider).length <= 1
-  const provider = providerOf(definition, typeof model === "string" && model !== "" ? model : undefined)
+  const provider = modelProvider(definition, typeof model === "string" ? model : undefined)
+  // A CLI made for one provider may read its key under several names. A model of
+  // its menu served by another one (a gateway) gets none of them.
+  const single = definition.provider !== undefined && provider === definition.provider && Object.keys(byProvider).length <= 1
   const own =
     routeKey && Object.values(byProvider).includes(routeKey) ? routeKey
     : provider !== undefined && Object.hasOwn(byProvider, provider) ? byProvider[provider]
@@ -44,25 +47,4 @@ function ambientKeyNames(definition: AgentCliDefinition, model: unknown, routeKe
   const keys = single ? (definition.auth?.state?.env ?? []) : own === undefined ? [] : [own]
   const urls = keys.flatMap(k => /^(.+)_(?:API_KEY|AUTH_TOKEN)$/.exec(k)?.[1] ?? []).map(vendor => `${vendor}_BASE_URL`)
   return [...keys, ...urls]
-}
-
-/**
- * Who serves the model. The CLI's own menu says it, and is asked first: the id
- * alone can name the model's maker (`z-ai/...`, served by OpenRouter) or spell
- * the provider in another way (`moonshotai/...`). For an id that is not in the
- * menu, its prefix, when the CLI knows it; else the CLI's own provider.
- */
-function providerOf(definition: AgentCliDefinition, model: string | undefined): string | undefined {
-  const id = model ?? (definition.provider === undefined ? definition.models?.default : undefined)
-  if (id === undefined) return definition.provider
-  const menu = (definition.models?.allowed ?? []).flatMap(m => (typeof m === "string" || !m.provider ? [] : [{ id: m.id, provider: m.provider }]))
-  // The launch drops the `@route` a menu entry may end with.
-  const listed = menu.find(m => m.id === id) ?? menu.find(m => m.id.startsWith(`${id}@`))
-  if (listed) return listed.provider
-  const prefix = /^([^/:]+)[/:]/.exec(id)?.[1]
-  if (prefix !== undefined && Object.hasOwn(definition.models?.env ?? {}, prefix)) return prefix
-  if (definition.provider !== undefined) return definition.provider
-  // A name without a prefix runs on the provider of the CLI's default model.
-  const fallback = definition.models?.default
-  return prefix === undefined && fallback !== undefined && fallback !== id ? providerOf(definition, fallback) : undefined
 }

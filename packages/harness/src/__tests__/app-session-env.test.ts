@@ -35,12 +35,10 @@ describe("the daemon's variables an app's session keeps", () => {
     expect(names(several, { model: "local/m" })).toEqual([])
   })
 
-  it("asks the CLI's own menu who serves a model, before reading its name", () => {
-    const router = define({
-      provider: "router", models: { default: "maker/a@router", env: { router: "OPENROUTER_API_KEY", openai: "OPENAI_API_KEY" }, allowed: [{ id: "maker/a@router", provider: "router" }, { id: "alias/b", provider: "openai" }] },
-    })
-    for (const model of ["maker/a", "maker/a@router", "maker/not-listed", undefined]) expect(names(router, { ...(model ? { model } : {}) })).toEqual(["OPENROUTER_API_KEY"])
-    for (const model of ["alias/b", "openai:c", "openai/c"]) expect(names(router, { model })).toEqual(["OPENAI_API_KEY"])
+  it("holds none of the CLI's own keys for a model another provider serves", () => {
+    const own = define({ provider: "openai", auth: { state: { env: ["OPENAI_API_KEY"] } }, models: { env: { openai: "OPENAI_API_KEY" }, allowed: [{ id: "maker/a", provider: "openrouter" }] } })
+    expect(names(own)).toEqual(["OPENAI_API_KEY"])
+    expect(names(own, { model: "maker/a" })).toEqual([])
   })
 
   it("does not keep a variable named like an object's own method", () => {
