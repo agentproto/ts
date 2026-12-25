@@ -35,7 +35,7 @@ import { boxLoginDeclFor, type SpawnDefaultsConfig, type DefaultsAdapterAuthConf
 import { type BundleValidationMode, type BundlesFile } from "../bundles.js"
 import { type ImportedMcpsConfig } from "../mcp/imports.js"
 import { type ImportedSkillsConfig } from "../skill-imports.js"
-import { startedModelFields } from "./session-spawn/model-fallback.js"
+import { correctStartedModel, startedModelFields } from "./session-spawn/model-fallback.js"
 import { emitLaunchWarnings } from "./session-spawn/spawn-helpers.js"
 import { SANDBOX_BRANCH_PREFIX, type CheckpointRestoreSnapshot } from "../sandbox/workspace-remote.js"
 import { formatDeliveryNotice, resolveSandboxCheckpointConfig, type SandboxDeliveryRecord, type SandboxDeliveryTarget, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
@@ -1554,18 +1554,13 @@ async function spawnAgentSessionOnce(
           )
           if (resumed) Object.assign(pendingDesc, resumedLineageFields())
           // The record was made before the harness answered: correct the model it names.
-          const started = await startedModelFields({
+          const modelWarnings = await correctStartedModel(pendingDesc, {
             session: agentSession,
-            sentModel: pendingDesc.model,
             modelIsDefault: launchConfig.modelIsDefault === true,
             route: descriptorRoute,
             accessProfileRef: accessProfileEcho?.profileRef,
           })
-          if (started.warnings.length > 0) {
-            if (!started.fields.route) delete pendingDesc.route
-            Object.assign(pendingDesc, started.fields)
-            registry.emitHarnessWarning(pendingDesc.id, started.warnings, ctx.input.label)
-          }
+          if (modelWarnings.length > 0) registry.emitHarnessWarning(pendingDesc.id, modelWarnings, ctx.input.label)
           let asyncPrompt = ctx.effectivePrompt
           if (ctx.input.posture !== undefined) {
             const resolution = resolvePosture(ctx.input.posture, agentSession.availableModes ?? [])
@@ -1703,6 +1698,7 @@ async function spawnAgentSessionOnce(
     let agentSession: AgentSessionLike
     let commandPreview: string | undefined
     let readUsage: (() => Promise<import("../accounts/usage.js").UsageReadResult | null>) | undefined
+    let sandboxModel: string | undefined
     let sandboxId: string | undefined
     let sandboxProvider: string | undefined
     let sandboxEgressIp: { slot: string; publicIp: string } | undefined
@@ -1938,6 +1934,7 @@ async function spawnAgentSessionOnce(
       if (!ctx.authSpec) recordSandboxSpawnAuth(mintedSessionId, ctx.input.auth)
       commandPreview = booted.commandPreview
       sandboxId = booted.sandboxId
+      sandboxModel = booted.model
       sandboxProvider = booted.provider
       sandboxEgressIp = booted.egressIp
       sandboxProviderChoice = booted.choice
@@ -2026,7 +2023,7 @@ async function spawnAgentSessionOnce(
     const defaultModel = resolved?.defaultModel
     const { fields: modelFields, warnings: mismatchWarnings } = await startedModelFields({
       session: agentSession,
-      sentModel: ctx.input.model || defaultModel,
+      sentModel: ctx.input.model || sandboxModel || defaultModel,
       modelIsDefault: launchConfig.modelIsDefault === true,
       route: descriptorRoute,
       accessProfileRef: accessProfileEcho?.profileRef,

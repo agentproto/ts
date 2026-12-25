@@ -120,6 +120,7 @@ import {
   type SpawnAgentSessionResult,
   type SpawnClaim,
 } from "../spawn/session-spawn.js"
+import { catalogContextWindow } from "../context-window.js"
 import { buildCatalogModels, type CatalogAdapterInput } from "../catalog-models.js"
 import {
   AuthReauthRequiredError,
@@ -5035,7 +5036,8 @@ describe("spawnAgentSession — async worktree provisioning (WP-F)", () => {
   })
 
   it("a default the harness did not serve: the record made before the start is corrected, and warned about", async () => {
-    const DEFAULT = "anthropic/claude-sonnet-5-5"
+    // A gateway model on an Anthropic-wire adapter: the default alone sets a route.
+    const DEFAULT = "moonshot/kimi-k2.6"
     storeKeys.value = {}
     const resolveAgentAdapter = (async () => ({
       startSession: async () => ({
@@ -5044,7 +5046,7 @@ describe("spawnAgentSession — async worktree provisioning (WP-F)", () => {
         availableConfigOptions: [{ id: "model", currentValue: "opencode/big-pickle" }],
       }),
       commandPreview: "mock-adapter",
-      authDescriptor: { modelDerivedApiKey: true },
+      authDescriptor: { provider: "anthropic", modelDerivedApiKey: true },
       defaultModel: DEFAULT,
       routeSelection: "derived-from-model",
     })) as unknown as AgentAdapterResolver
@@ -5057,7 +5059,10 @@ describe("spawnAgentSession — async worktree provisioning (WP-F)", () => {
     )
     if (!result.ok) throw new Error("expected success")
     const id = result.descriptor.id
-    expect(registry.get(id)?.model).toBe(DEFAULT)
+    const early = { ...registry.get(id) }
+    expect(early.model).toBe(DEFAULT)
+    expect(early.route).toEqual({ gateway: "moonshot" })
+    expect(early.contextSize).toBe(catalogContextWindow(DEFAULT))
 
     resolve(isolated)
     await vi.waitFor(() => expect(registry.get(id)?.status).toBe("running"))
@@ -5065,6 +5070,9 @@ describe("spawnAgentSession — async worktree provisioning (WP-F)", () => {
     expect(desc).toMatchObject({ model: "opencode/big-pickle", activeModel: "opencode/big-pickle" })
     expect(desc?.modelApplyRejection?.requested).toBe(DEFAULT)
     expect(desc?.route).toBeUndefined()
+    // The window follows the model that runs, not the default that gave way.
+    expect(desc?.contextSize).toBe(catalogContextWindow("opencode/big-pickle"))
+    expect(desc?.contextSize).not.toBe(early.contextSize)
     expect(warn).toHaveBeenCalledWith(id, [expect.stringContaining('running "opencode/big-pickle"')], undefined)
   })
 

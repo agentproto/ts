@@ -1,7 +1,8 @@
 import { getAuthProfile } from "@agentproto/auth"
 import { profileAllowsModelId } from "../../accounts/profile-model-allowlist.js"
 import type { RouteSpec } from "../../config/session-config.js"
-import { modelApplyMismatch, modelApplyWarning } from "../../model-apply-mismatch.js"
+import { resetContextWindowForModel } from "../../context-window.js"
+import { MODEL_WARNING_PREFIX, modelApplyMismatch, modelApplyWarning } from "../../model-apply-mismatch.js"
 import type { SessionDescriptor } from "../../sessions/contract.js"
 
 /** The part of a session's record that says which model runs, and by which route. */
@@ -43,7 +44,7 @@ export async function startedModelFields(input: {
     !profileAllowsModelId(profile, reportedModel, { ...(route?.gateway ? { route: route.gateway } : {}) })
   ) {
     warnings.push(
-      `[model] adapter is running "${reportedModel}", which auth profile ` +
+      `${MODEL_WARNING_PREFIX}adapter is running "${reportedModel}", which auth profile ` +
         `"${profile.id}" does not allow; this session may bill outside the profile's curation.`,
     )
   }
@@ -56,4 +57,30 @@ export async function startedModelFields(input: {
     },
     warnings,
   }
+}
+
+/**
+ * The same, for a record made before the harness answered (background start):
+ * correct the model, route and context window it names. Returns the warnings.
+ */
+export async function correctStartedModel(
+  desc: SessionDescriptor,
+  input: Omit<Parameters<typeof startedModelFields>[0], "sentModel">,
+): Promise<string[]> {
+  const { fields, warnings } = await startedModelFields({ ...input, sentModel: desc.model })
+  if (warnings.length === 0) return warnings
+  if (!fields.route) delete desc.route
+  Object.assign(desc, fields)
+  // The window so far is the refused default's: drop it rather than keep it for
+  // a model the catalog does not know. The first usage frame then fills it.
+  delete desc.contextSize
+  delete desc.contextSizeSource
+  resetContextWindowForModel(desc, fields.model)
+  return warnings
+}
+
+/** The model a box daemon recorded for its own session, off its `agent_start` answer. */
+export function boxModelOf(remoteDesc: unknown): string | undefined {
+  const { activeModel, model } = (remoteDesc ?? {}) as { activeModel?: unknown; model?: unknown }
+  return [activeModel, model].find((m): m is string => typeof m === "string" && m.length > 0)
 }

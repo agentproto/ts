@@ -160,6 +160,28 @@ describe("sandbox spawn — posture forwarding", () => {
     if (result.ok) expect(result.warnings).not.toContain(boxWarning)
   })
 
+  const inBox = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac" }
+
+  it("a spawn that names no model takes the box's word for the one that runs", async () => {
+    const warning = '[model] requested "a/default" was not applied by the adapter (model not found); the session is running "b/free".'
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", warnings: [warning] })
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    expect(startMock.mock.calls[0]?.[0]).not.toHaveProperty("model")
+    expect(result).toMatchObject({ ok: true, warnings: expect.arrayContaining([warning]) })
+    if (result.ok) expect(registry.get(result.descriptor.id)?.model).toBe("b/free")
+  })
+
+  it("a requested model stays the one on record", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free" })
+    const result = await spawnAgentSession(makeDeps(registry), { ...inBox, model: "a/asked" })
+    expect(result.ok && registry.get(result.descriptor.id)?.model).toBe("a/asked")
+  })
+
+  it("names no model when the box reported none (older box daemon)", async () => {
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    expect(result.ok && registry.get(result.descriptor.id)?.model).toBeUndefined()
+  })
+
   it("stays advisory when the box reports nothing (older box daemon)", async () => {
     const result = await spawnAgentSession(makeDeps(registry), {
       adapter: "opencode",

@@ -22,6 +22,8 @@ import type { Posture, RouteSpec } from "../../config/session-config.js"
 import { join } from "node:path"
 import { createSandboxAgentSessionHost, isSandboxBootCancelledError, isSandboxEgressAllCoolingError, isSandboxBoxGoneError, renamedSandboxKeyError, resolveLifecyclePolicy, SandboxHostBootFailedError, type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
 import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../../sandbox/agent-session-proxy.js"
+import { MODEL_WARNING_PREFIX } from "../../model-apply-mismatch.js"
+import { boxModelOf } from "./model-fallback.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
 import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
 import { isZeroCostModel } from "../../model-list-store.js"
@@ -93,6 +95,10 @@ export type SandboxBootResult =
        *  (`"resumed via ACP"`). Absent on a fresh spawn or a resume the box
        *  fell back from — never a silent claim of continuity. */
       resumeVia?: string
+      /** The model the box daemon recorded for its session. The host knows no
+       *  adapter default for a box, so a spawn that names no model learns it
+       *  here. Absent from a box that reported none. */
+      model?: string
     }
   | {
       ok: false
@@ -1026,6 +1032,7 @@ export async function bootSandboxAgentSession(opts: {
   }
   let boxResumeVia: string | undefined
   let boxSpawnEnforcedPostures: string[] | undefined
+  let boxModel: string | undefined
   if (bootCancelled()) {
     revokeRelayGrant()
     return cancelBoot()
@@ -1090,13 +1097,16 @@ export async function bootSandboxAgentSession(opts: {
       return cancelBoot()
     }
     boxSpawnEnforcedPostures = boxSpawnEnforcedPosturesOf(remoteDesc)
-    // The box resolves its own harness. Relay that harness's deprecation
-    // while keeping warnings about the host's internal request in the box.
+    boxModel = boxModelOf(remoteDesc)
+    // The box resolves its own harness and, when none was asked for, its own
+    // model. Relay that harness's deprecation and a default model that gave
+    // way, while keeping warnings about the host's internal request in the box.
     const remoteWarnings = (remoteDesc as { warnings?: unknown }).warnings
     if (Array.isArray(remoteWarnings)) {
       const prefix = harnessDeprecationPrefix(opts.adapter)
       for (const warning of remoteWarnings) {
-        if (typeof warning === "string" && warning.startsWith(prefix)) {
+        if (typeof warning !== "string") continue
+        if (warning.startsWith(prefix) || (!opts.model && warning.startsWith(MODEL_WARNING_PREFIX))) {
           bootWarnings.push(warning)
         }
       }
@@ -1312,6 +1322,7 @@ export async function bootSandboxAgentSession(opts: {
     ...(bootNotices.length > 0 ? { notices: bootNotices } : {}),
     ...(bootWarnings.length > 0 ? { warnings: bootWarnings } : {}),
     ...(boxResumeVia ? { resumeVia: boxResumeVia } : {}),
+    ...(boxModel ? { model: boxModel } : {}),
     // BOOTSTRAP P7a — the device provider resolves the paired host's REAL
     // fingerprint at boot (even for a name target); forward it so the
     // caller can stamp `hostFingerprint` on the descriptor.

@@ -49,6 +49,9 @@ export function modelApplyMismatch(input: {
   }
 }
 
+/** How a warning about the running model starts, here and in a box's answer. */
+export const MODEL_WARNING_PREFIX = "[model] "
+
 /** Human-readable warning for the descriptor's `session:harness-warning`
  *  event and the spawn result's `warnings` list. */
 export function modelApplyWarning(mismatch: ModelApplyMismatch): string {
@@ -56,7 +59,7 @@ export function modelApplyWarning(mismatch: ModelApplyMismatch): string {
     ? `the session is running "${mismatch.reportedModel}"`
     : "the session is running the adapter's default model"
   return (
-    `[model] requested "${mismatch.rejection.requested}" was not applied by the adapter ` +
+    `${MODEL_WARNING_PREFIX}requested "${mismatch.rejection.requested}" was not applied by the adapter ` +
     `(${mismatch.rejection.reason}); ${on}.`
   )
 }
