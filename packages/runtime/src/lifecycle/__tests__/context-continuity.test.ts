@@ -359,3 +359,51 @@ describe("describeBandLayers", () => {
     )
   })
 })
+
+describe("coldWakeGuard settings", () => {
+  it("validates mode, atPct and idleMinutes", () => {
+    expect(validateContextContinuityPolicy({ coldWakeGuard: { mode: "auto", atPct: 50, idleMinutes: 60 } }).ok).toBe(true)
+    expect(validateContextContinuityPolicy({ coldWakeGuard: {} }).ok).toBe(true)
+    const badMode = validateContextContinuityPolicy({ coldWakeGuard: { mode: "on" as never } })
+    expect(badMode.ok).toBe(false)
+    if (!badMode.ok) expect(badMode.reason).toContain("coldWakeGuard.mode")
+    const badPct = validateContextContinuityPolicy({ coldWakeGuard: { atPct: 120 } })
+    expect(badPct.ok).toBe(false)
+    if (!badPct.ok) expect(badPct.reason).toContain("coldWakeGuard.atPct")
+    const badIdle = validateContextContinuityPolicy({ coldWakeGuard: { idleMinutes: -1 } })
+    expect(badIdle.ok).toBe(false)
+    if (!badIdle.ok) expect(badIdle.reason).toContain("coldWakeGuard.idleMinutes")
+  })
+
+  it("resolve merges the guard per key across layers and leaves it unset by default", () => {
+    expect(resolveContextContinuityPolicy(undefined, undefined, undefined, undefined).coldWakeGuard).toBeUndefined()
+    const resolved = resolveContextContinuityPolicy(
+      { coldWakeGuard: { atPct: 70, idleMinutes: 30 } },
+      undefined,
+      undefined,
+      { coldWakeGuard: { mode: "auto" } },
+    )
+    expect(resolved.coldWakeGuard).toEqual({ mode: "auto", atPct: 70, idleMinutes: 30 })
+  })
+
+  it("resolve keeps a lower layer's guard field when a higher layer sets it to undefined", () => {
+    const resolved = resolveContextContinuityPolicy(
+      { coldWakeGuard: { mode: "auto", atPct: 70 } },
+      undefined,
+      undefined,
+      { coldWakeGuard: { mode: undefined, atPct: undefined, idleMinutes: 10 } },
+    )
+    expect(resolved.coldWakeGuard).toEqual({ mode: "auto", atPct: 70, idleMinutes: 10 })
+  })
+
+  it("layerContextSettings keeps a lower layer's guard keys when a higher layer sets only mode", () => {
+    const layered = layerContextSettings(
+      { coldWakeGuard: { atPct: 80, idleMinutes: 45 } },
+      { coldWakeGuard: { mode: "auto", atPct: undefined } },
+    )
+    expect(layered?.coldWakeGuard).toEqual({ mode: "auto", atPct: 80, idleMinutes: 45 })
+    expect(layerContextSettings({ coldWakeGuard: { mode: "auto" } }, { warnAtPct: 40 })?.coldWakeGuard).toEqual({
+      mode: "auto",
+    })
+  })
+})

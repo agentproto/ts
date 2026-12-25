@@ -909,12 +909,25 @@ with no billed model turn before compaction. The context-rescue path never
 asks, and explicit handoffs (`session_checkpoint`, `session_continue_fresh`)
 are unaffected.
 
+`coldWakeGuard: { mode, atPct, idleMinutes }` guards against a cold-cache
+replay. With `mode: "auto"`, an HTTP-route prompt that reaches an idle session whose
+context is at or above `atPct` (default 50) and which has been idle for more
+than `idleMinutes` (default 60) makes the daemon checkpoint the session and
+deliver the prompt to a fresh continuation (the continue-fresh path: label,
+parent, posture, agent identity carry over, and the same rapid-continuation
+cap applies; when the cap refuses, the prompt stays on the session and the
+guard stops trying on it). Never
+applied to a busy session. Applies only to plain-text prompts received on the
+HTTP prompt route (`POST /sessions/:id/prompt`), whose caller follows
+`continuedTo`; `agent_prompt`, `message_send` and every other in-daemon caller
+always run on the session they name. Default `mode: "off"`.
+
 ## contextSettings
 
 The AIP-46 name of the context-settings block. Its keys are exactly those
 described under [contextContinuity](#contextcontinuity): `mode`, the percent
 bands (`warnAtPct`, `compactAtPct`, `continueFreshAtPct`, `hardStopAtPct`),
-`autoCompactAtTokens`, `compactRequiresOperator`, `compactHandoffTurn`,
+`autoCompactAtTokens`, `compactRequiresOperator`, `compactHandoffTurn`, `coldWakeGuard`,
 `handoffAtQuotaRemaining`, and the checkpoint sections.
 
 Each setting is its own axis: the block layers over the daemon, adapter and

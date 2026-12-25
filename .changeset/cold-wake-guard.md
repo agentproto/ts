@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+New `coldWakeGuard` context-continuity setting (`{ mode: "off" | "auto", atPct, idleMinutes }`, default `off`). With `mode: "auto"`, a prompt received on the HTTP prompt route that reaches an idle session at or above `atPct` of context that has been idle for more than `idleMinutes` (the provider prompt cache is cold) makes the daemon checkpoint the session and deliver the prompt to a fresh continuation instead of replaying the whole history. The prompt is queued on the continuation behind its checkpoint turn, and `sendPrompt` waits for that prompt's own turn to end. The rapid-continuation cap applies; when it refuses, the prompt stays on the session and the guard stops trying on that session. A busy session is never continued by the guard. The guard applies only to plain-text prompts received on the HTTP prompt route (`POST /sessions/:id/prompt`, both arms), whose caller follows the old session's `continuedTo`; every other prompt (`agent_prompt`, `message_send`, the chat route, workflows, cron, supervisors and other in-daemon callers) always runs on the session it names.

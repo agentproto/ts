@@ -74,6 +74,19 @@ export const contextContinuityInputSchema = z.object({
   handoffAtQuotaRemaining: z.number().min(0).optional(),
   compactRequiresOperator: z.boolean().optional(),
   compactHandoffTurn: z.boolean().optional(),
+  coldWakeGuard: z
+    .object({
+      mode: z.enum(["off", "auto"]).optional(),
+      atPct: z.number().min(0).max(100).optional(),
+      idleMinutes: z.number().min(0).optional(),
+    })
+    .optional()
+    .describe(
+      "Cold-wake guard: with mode \"auto\", a prompt reaching an idle session whose context is at " +
+        "or above atPct (default 50) and which has been idle for more than idleMinutes (default 60, " +
+        "the provider prompt cache is cold) is delivered to a fresh continuation (checkpoint first) " +
+        "instead of replaying the whole history. Default mode \"off\".",
+    ),
   goal: z.boolean().optional(),
   plan: z.boolean().optional(),
   decisions: z.boolean().optional(),

@@ -47,6 +47,8 @@ import {
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
+import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
+import { createColdWakeGuard } from "./cold-wake.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
@@ -476,7 +478,7 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
 
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"
 import { isHeld } from "./held-by-rules.js"
-import { isRecordedProcessAlive, launchedPid } from "./pid-identity.js"
+import { launchedPid } from "./pid-identity.js"
 import { promptTextForIndex, quoteArg } from "./prompt-text.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
@@ -983,64 +985,6 @@ const INTERRUPT_CALLER_LABELS: Record<string, string> = {
   deliverQueuedPrompt: "a queue deliver-now (session_queue_deliver)",
 }
 
-/** Stamp the derived `desc.alive` liveness signal (§SessionDescriptor.alive):
- *  true iff the row's status counts as alive — the same "running" or
- *  "starting" test `validateAgentTurn` (and every internal isAlive check)
- *  uses. Mutates `desc` in place; called at read time, never persisted. */
-function stampAlive(desc: SessionDescriptor): void {
-  desc.alive = desc.status === "running" || desc.status === "starting"
-}
-
-/** Read-time liveness projection for BOTH planes: the local OS process
- *  (`stampProcessAlive`, which also stamps the status-derived `alive`
- *  above) and, for remote sandbox sessions, the box's provider-liveness
- *  ledger verdict (`stampSandboxLiveness`). A pass over many rows passes ONE
- *  `sandboxLedgerLookup()` so the ledger file is read once, not per row. */
-function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup = sandboxLedgerLookup()): void {
-  stampProcessAlive(desc)
-  stampSandboxLiveness(desc, ledger)
-}
-
-/** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
- *  "signal 0" check — `process.kill(pid, 0)` throws `ESRCH` (or
- *  `EPERM`, treated as "exists but not ours") when the process is
- *  dead, and is a no-op (no actual signal delivered) when it succeeds —
- *  plus the recorded `pidIdentity`, so a reused pid reads as dead.
- *  Mutates `desc` in place; called at read time (list()/get()) rather
- *  than persisted, since it's a live OS query that goes stale the
- *  instant it's written to disk. Also stamps the status-derived
- *  `alive` signal, so every read path that refreshes processAlive
- *  refreshes liveness too. */
-function stampProcessAlive(desc: SessionDescriptor): void {
-  stampAlive(desc)
-  if (desc.pid === null || desc.pid === undefined) {
-    delete desc.processAlive
-    return
-  }
-  desc.processAlive = isRecordedProcessAlive(desc.pid, desc.pidIdentity)
-}
-
-/** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,
- *  stamped by `GET /sandboxes/:id/alive`, `sandbox list`'s probe, or a reconnect
- *  that hit not-found) onto a REMOTE row at read time: ephemeral like
- *  `stampProcessAlive`, the only box-death signal of a row with no local PID.
- *  Fields deleted for local rows and never-probed boxes (absent is not "alive"). */
-function stampSandboxLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup): void {
-  if (!desc.sandboxId) {
-    delete desc.sandboxAlive
-    delete desc.sandboxCheckedAt
-    return
-  }
-  const row = ledger(desc.sandboxId)
-  if (!row || row.sandboxAlive === undefined) {
-    delete desc.sandboxAlive
-    delete desc.sandboxCheckedAt
-    return
-  }
-  desc.sandboxAlive = row.sandboxAlive
-  desc.sandboxCheckedAt = row.sandboxCheckedAt
-}
-
 /** SIGTERM/SIGKILL a session's OS child, but ONLY if it actually
  *  spawned. A ChildProcess whose spawn FAILED (bad cwd, missing binary
  *  — `pid` is `undefined` and the async "error" event may not have
@@ -1464,6 +1408,9 @@ export function createSessionsRegistry(opts?: {
    *  When omitted, auto-continuation degrades to a hard-stop instead of
    *  spawning a replacement session. */
   resolveAgentAdapter?: AgentAdapterResolver
+  /** Clock (ms since epoch) the cold-wake guard measures idleness with.
+   *  Tests only; default `Date.now`. */
+  coldWakeNowMs?: () => number
   /** Harness capability lister — the "which installed harness has usable
    *  credentials" signal behind the `session:handoff-suggested` event.
    *  Omitted → nothing is suggested. */
@@ -1602,6 +1549,7 @@ export function createSessionsRegistry(opts?: {
       : undefined)
   const sessionEvents = opts?.sessionEvents
   const resolveAgentAdapter = opts?.resolveAgentAdapter
+  const coldWakeNowMs = opts?.coldWakeNowMs ?? Date.now
   const runWorktreeAutoReclaim = opts?.runWorktreeAutoReclaim
   const runSandboxCheckpointGc = opts?.runSandboxCheckpointGc
   const sessions = new Map<string, SessionRuntime>()
@@ -5321,9 +5269,10 @@ export function createSessionsRegistry(opts?: {
 
   async function performContextContinueFresh(
     rt: SessionRuntime,
-    opts?: { deferTranscriptClose?: boolean },
-  ): Promise<void> {
+    opts?: { deferTranscriptClose?: boolean; keepOnFailure?: boolean },
+  ): Promise<string | undefined> {
     if (!resolveAgentAdapter) {
+      if (opts?.keepOnFailure) return undefined
       appendLine(
         rt,
         "[context] continue-fresh requested but no adapter resolver is configured; hard-stopping instead",
@@ -5334,7 +5283,7 @@ export function createSessionsRegistry(opts?: {
         computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model) ?? 100,
         { deferTranscriptClose: opts?.deferTranscriptClose },
       )
-      return
+      return undefined
     }
     try {
       const result = await continueAgentSessionFresh(
@@ -5363,12 +5312,15 @@ export function createSessionsRegistry(opts?: {
       // notice before closing. The standalone callers (turn-boundary action,
       // structured-question answer) have no rescue notice, so they close here.
       if (!opts?.deferTranscriptClose) trackWrite(transcriptWriter.close(rt.desc.id))
+      return result.descriptor.id
     } catch (err) {
       appendLine(
         rt,
         `[context] continue-fresh failed: ${err instanceof Error ? err.message : String(err)}`,
         "stderr",
       )
+      // Cold wake: a refusal leaves the session alive and the prompt on it.
+      if (opts?.keepOnFailure) return undefined
       // A chain of rapid continuations is a loop, not a long task: stop THIS
       // link (hard stop, no further successor) and tell the parent, instead
       // of letting every hop replay the handoff.
@@ -5377,8 +5329,29 @@ export function createSessionsRegistry(opts?: {
         await performContextHardStop(rt, pct, { deferTranscriptClose: opts?.deferTranscriptClose })
         await notifyContinuationCap(rt, err)
       }
+      return undefined
     }
   }
+
+  // Cold-wake guard (see cold-wake.ts). The rescue hold parks prompts racing the continuation.
+  const coldWake = createColdWakeGuard<SessionRuntime>({
+    nowMs: coldWakeNowMs,
+    isBusy: rt => rt.busy || holdsPrompts(rt) || !!rt.contextRescue,
+    contextPct: contextPctNow,
+    keepsSession: (rt, message, source) =>
+      isCompactPrompt(message) || source === HANDOFF_PROMPT_SOURCE || !!matchStructuredQuestionAnswer(rt, message),
+    log: (rt, line) => appendLine(rt, line, "stdout"),
+    continueFresh: async rt => {
+      const held = performContextContinueFresh(rt, { keepOnFailure: true })
+      rt.contextRescue = held.then(() => undefined)
+      try {
+        return await held
+      } finally {
+        rt.contextRescue = undefined
+        if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+      }
+    },
+  })
 
   /** Signal the parent that a continuation chain was cut (typed `blocker`
    *  message, delivered after its current turn — never an interrupt). */
@@ -8774,6 +8747,14 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
+      // Cold wake: wait for this prompt's own turn on the continuation (queued behind its checkpoint turn).
+      const coldTo = rtPre && opts?.coldWakeGuard ? await coldWake.maybeContinue(rtPre, message, opts?.source) : undefined
+      const coldRt = coldTo ? sessions.get(coldTo) : undefined
+      if (coldRt) {
+        const done = park(coldRt)
+        dispatchQueuedPrompt(coldRt)
+        return done
+      }
       const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
       const structuredAnswer = isChildPromptSource(opts?.source)
         ? undefined
@@ -8968,6 +8949,9 @@ export function createSessionsRegistry(opts?: {
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
+      // Cold wake: queued behind the continuation's checkpoint turn, never steered into or forced past it.
+      const coldTo = envelope || !opts?.coldWakeGuard ? undefined : await coldWake.maybeContinue(rtPre, message, opts?.source)
+      if (coldTo) return registry.enqueuePrompt(coldTo, message, { ...opts, queue: true, interrupt: false, steer: false, force: false, deliverWithinMs: undefined })
       const rt = validateAgentTurn(id, "enqueuePrompt", { compaction: isCompactPrompt(message) })
       // Admission succeeded: record the key before any turn is launched, and
       // before the structured-answer branch.

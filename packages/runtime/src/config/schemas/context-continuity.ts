@@ -15,6 +15,13 @@ export const contextContinuityPolicySchema: z.ZodType<ContextContinuityPolicy> =
     handoffAtQuotaRemaining: z.number().min(0).optional(),
     compactRequiresOperator: z.boolean().optional(),
     compactHandoffTurn: z.boolean().optional(),
+    coldWakeGuard: z
+      .object({
+        mode: z.enum(["off", "auto"]).optional(),
+        atPct: z.number().min(0).max(100).optional(),
+        idleMinutes: z.number().min(0).optional(),
+      })
+      .optional(),
     goal: z.boolean().optional(),
     plan: z.boolean().optional(),
     decisions: z.boolean().optional(),

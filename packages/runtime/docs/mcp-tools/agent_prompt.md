@@ -4,6 +4,9 @@ Send a follow-up prompt to a live agent session — multi-turn continuity withou
 re-spawning. The session id comes from `agent_start` (or `agent_sessions_list`).
 Returns immediately; tail output via `agent_output` or the SSE
 `/sessions/:id/stream` endpoint.
+The prompt always runs on the session you named: the cold-wake guard
+(`contextContinuity.coldWakeGuard`) never moves an `agent_prompt` to a fresh
+continuation, so `agent_output` and the returned `sessionId` stay valid.
 
 Mid-turn, the prompt is steered into the running turn when the adapter supports
 it (`steering: true` in `session_list`; `delivery: "steered"`), else queued FIFO

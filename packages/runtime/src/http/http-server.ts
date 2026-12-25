@@ -6809,19 +6809,17 @@ code { color: #9ad; }
         // echoed straight back in the response below without a second
         // round-trip to read the descriptor back for it.
         const queueId = queue ? `q_${randomUUID().slice(0, 8)}` : undefined
-        // `origin: "user"` labels a queued item as coming from the human/
-        // operator surface (POST /sessions/:id/prompt — the CLI, the VS Code
-        // panel, curl). It only affects the after-the-fact queue origin
-        // badge; transcript provenance is untouched (`source` is not set).
-        // `steer: true`: a human instruction to a mid-turn steering-capable
-        // agent is injected into the running turn instead of waiting for it to
-        // end (a plain non-steering target still queues).
+        // `origin: "user"`: queue origin badge for the human/operator surface
+        // (the CLI, the VS Code panel, curl); `source` is not set. `steer: true`:
+        // injected into a steering-capable running turn. `coldWakeGuard`: the
+        // only cold-wake opt-in, as this caller follows `continuedTo` itself.
         const enq = await registry.enqueuePrompt(id, prompt, {
           interrupt,
           queue,
           force,
           queueId,
           origin: "user",
+          coldWakeGuard: true,
           ...(dedupeKey !== undefined ? { dedupeKey } : {}),
           ...(forceResume ? { forceResume: true } : {}),
           ...(queue && !force ? { steer: true } : {}),
@@ -6856,7 +6854,7 @@ code { color: #9ad; }
         // not to get. Both arms now honour it identically. `queue`/`force`
         // are NOT supported here — a blocking caller can't be told "your
         // prompt is waiting" without a second read; use ?wait=false.
-        await registry.sendPrompt(id, prompt, { interrupt, ...(forceResume ? { forceResume: true } : {}) })
+        await registry.sendPrompt(id, prompt, { interrupt, coldWakeGuard: true, ...(forceResume ? { forceResume: true } : {}) })
         json(200, { ok: true, id })
       }
     } catch (err) {
