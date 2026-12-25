@@ -79,8 +79,10 @@ npm install -g @opencode/cli
 curl -fsSL https://opencode.ai/v2/install | bash
 ```
 
-The npx form `npx -y @opencode/cli acp` works without a global install
-— the adapter prefers this for ephemeral / sandboxed spawns.
+The adapter runs the version it pins. When `npm install -g` put that exact
+version on `PATH`, the installed `opencode` is started directly. Otherwise, or
+on Windows, the adapter falls back to `npx -y @opencode/cli@<version> acp`,
+which needs no global install but downloads the package the first time.
 
 OpenCode 2 uses the same default `opencode.db` location as OpenCode 1 and
 migrates an existing database when it opens it. ACP can resume migrated
