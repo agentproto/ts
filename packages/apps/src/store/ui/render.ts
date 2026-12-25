@@ -655,13 +655,11 @@ export function describeApplyFailure(message: string): string {
   // The daemon's own sentence already says it ("Could not remove: ..."); say it again only when it did not.
   const stuck = Array.isArray(body.rollbackIncomplete) ? body.rollbackIncomplete : []
   if (stuck.length > 0 && !lines[0]!.includes("Could not remove")) {
-    lines.push(`These apps could not be removed again and are still installed: ${stuck.map(r => `${r.appId} (${r.reason})`).join("; ")}.`)
+    lines.push(`These apps are still installed: ${stuck.map(r => `${r.appId} (${r.reason})`).join("; ")}.`)
   }
   const data = list(body.dataKept)
-  const code = list(body.codeKept)
   const state = list(body.stateKept)
   if (data.length > 0) lines.push(`Data folders left where they are, nothing of yours was deleted: ${data.join(", ")}.`)
-  if (code.length > 0) lines.push(`App folders that were already there and were left in place: ${code.join(", ")}.`)
   if (state.length > 0) lines.push(`State folders left where they are: ${state.join(", ")}.`)
   return lines.join("\n")
 }

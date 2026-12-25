@@ -174,6 +174,5 @@ export interface PlanApplyFailureRow {
   /** Apps a removal could not take out again: they are still installed. */
   rollbackIncomplete?: { appId: string; reason: string }[]
   dataKept?: string[]
-  codeKept?: string[]
   stateKept?: string[]
 }

@@ -76,13 +76,11 @@ describe("parseInstallPlan / describeApplyFailure", () => {
       errorCode: "step-failed",
       rolledBack: ["@acme/provider", "@acme/base"],
       dataKept: ["/data/base"],
-      codeKept: ["/apps/provider"],
       stateKept: ["/state/base"],
     })
     expect(describeApplyFailure(text)).toEqual([
       'step 3 of 3 ("@acme/app") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.',
       "Data folders left where they are, nothing of yours was deleted: /data/base.",
-      "App folders that were already there and were left in place: /apps/provider.",
       "State folders left where they are: /state/base.",
     ])
     expect(describeApplyFailure("plain text")).toEqual(["plain text"])
@@ -105,7 +103,7 @@ describe("warnings, a stuck removal, the unknown tool", () => {
     const unsaid = JSON.stringify({ error: "app_install_plan_apply: step 2 of 2 failed: boom.", rollbackIncomplete: stuck })
     expect(describeApplyFailure(unsaid)).toEqual([
       "step 2 of 2 failed: boom.",
-      "These apps could not be removed again and are still installed: @acme/provider (applied to a scope).",
+      "These apps are still installed: @acme/provider (applied to a scope).",
     ])
   })
 

@@ -793,7 +793,6 @@ describe("store panel — installing an app that requires others", () => {
                 errorCode: "step-failed",
                 rolledBack: ["@acme/provider", "@acme/base"],
                 dataKept: ["/data/base"],
-                codeKept: ["/apps/provider"],
                 stateKept: ["/state/base"],
               }),
             },
@@ -808,7 +807,6 @@ describe("store panel — installing an app that requires others", () => {
     const text = String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
     expect(text).toContain('step 3 of 3 ("@acme/greeter") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.')
     expect(text).toContain("Data folders left where they are, nothing of yours was deleted: /data/base.")
-    expect(text).toContain("App folders that were already there and were left in place: /apps/provider.")
     expect(text).toContain("State folders left where they are: /state/base.")
     expect(text).not.toContain("dataKept")
     expect(window.document.getElementById("statusbar")!.textContent).toContain("Install failed")
@@ -880,7 +878,7 @@ describe("store panel — installing an app that requires others", () => {
       click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
       await settle(100)
       const text = String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
-      expect(text.split("These apps could not be removed again").length - 1).toBe(expectedExtra)
+      expect(text.split("These apps are still installed").length - 1).toBe(expectedExtra)
       expect(text).toContain("@acme/provider (applied to a scope)")
       expect(text).not.toContain("rollbackIncomplete")
     }
