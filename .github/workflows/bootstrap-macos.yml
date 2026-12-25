@@ -24,6 +24,7 @@ on:
       - "packages/harness/src/confined-node-paths.ts"
       - "packages/harness/src/define-agent-cli.ts"
       - "packages/harness/src/npx-fast-path.ts"
+      - "packages/harness/src/protocol/print-arm.ts"
       - "packages/harness/src/__tests__/confined-node-home.test.ts"
       - "scripts/bootstrap/install.sh"
       - ".github/workflows/bootstrap-macos.yml"
@@ -34,6 +35,7 @@ permissions:
 jobs:
   confined-start:
     name: Confined agent start (${{ matrix.os }})
+    if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:

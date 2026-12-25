@@ -163,13 +163,16 @@ export function resolveUnreadablePaths(paths: readonly string[], home: string = 
 
 /**
  * bwrap shows only what is bound, so a link such as `<prefix>/bin/npx` does not
- * exist in there even though the script it leads to does: name the script.
+ * exist in there even though the script it leads to does: name the script. Same
+ * for a link in the home to a program outside it. Names a path, opens none.
  */
-function visibleBin(bin: string, granted: readonly string[]): string {
+export function visibleBin(bin: string, granted: readonly string[], home: string = homedir()): string {
   if (!isAbsolute(bin)) return bin
   try {
     const target = realpathSync(bin)
-    return granted.some(p => target.startsWith(`${p}/`)) ? target : bin
+    const homes = [home, realpathSync(home)].map(h => `${h}/`)
+    const leavesHome = homes.some(h => bin.startsWith(h)) && !homes.some(h => target.startsWith(h))
+    return leavesHome || granted.some(p => target === p || target.startsWith(`${p}/`)) ? target : bin
   } catch {
     return bin
   }

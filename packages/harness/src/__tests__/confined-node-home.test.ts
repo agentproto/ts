@@ -15,7 +15,7 @@ import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { confinedNodeReadPaths } from "../confined-node-paths.js"
-import { wrapAgentCliSpawn, type WrapAgentCliSpawnOptions } from "../command-sandbox-wrap.js"
+import { visibleBin, wrapAgentCliSpawn, type WrapAgentCliSpawnOptions } from "../command-sandbox-wrap.js"
 import { createAgentCliRuntime } from "../define-agent-cli.js"
 import type { AgentCliDefinition } from "../types.js"
 
@@ -149,6 +149,27 @@ describe("confinedNodeReadPaths", () => {
   })
 })
 
+describe("visibleBin", () => {
+  it("names the real file behind a link that bubblewrap would not show", () => {
+    const link = (name: string, to: string): string => {
+      const at = join(home, ".agentproto", "links", name)
+      mkdirSync(dirname(at), { recursive: true })
+      symlinkSync(to, at)
+      return at
+    }
+    // Leads to the granted file itself, not to something below it.
+    expect(visibleBin(link("node", node), [node], home)).toBe(node)
+    // Leads out of the home.
+    expect(visibleBin(link("sh", "/bin/sh"), [], home)).toBe(realpathSync("/bin/sh"))
+    // Leads to a file of the home nothing grants: left as it is.
+    const closed = link("closed", join(home, SECRETS[0]!))
+    expect(visibleBin(closed, [node], home)).toBe(closed)
+    // Not in the home, not granted: left as it is.
+    expect(visibleBin("/bin/sh", [node], home)).toBe("/bin/sh")
+    expect(visibleBin("npx", [node], home)).toBe("npx")
+  })
+})
+
 describe("a confined agent on a Node in the home, for real", () => {
   const usable = (): boolean => {
     const backend = resolveCommandSandbox()
@@ -193,7 +214,7 @@ describe("a confined agent on a Node in the home, for real", () => {
     const secrets = SECRETS.map(s => join(home, s))
     expect(secrets.every(existsSync)).toBe(true)
     expect(await launch(join(prefix, "bin", "npx"), [])).toBe("npx ran")
-    for (const [bin, args] of [[join(npm, "bin", "stand-in-agent"), []], [node, [cli]]] as const) {
+    for (const [bin, args] of [[join(npm, "bin", "stand-in-agent"), []], [node, [cli]], [join(home, ".agentproto", "bin", "node"), [cli]]] as const) {
       const out = JSON.parse(await launch(bin, [...args], {}, [...secrets, cli])) as { word: string; read: Record<string, boolean> }
       expect(out.word).toBe("dep loaded")
       expect(out.read).toEqual({ ...Object.fromEntries(secrets.map(s => [s, false])), [cli]: true })
