@@ -269,7 +269,7 @@ export function registerAppInstallTool(
               })
             : await stageFromUrl(input)
       } catch (err) {
-        if (err instanceof EntitlementRefusedError) return errorResult(`app_install: ${err.message}`, err.refusal.code)
+        if (err instanceof EntitlementRefusedError) return errorResult(`app_install: ${err.message}`, err.refusal.code, err.details)
         const advice = err instanceof DownloadRefusedError && err.advice === undefined ? ". If the app is paid, install it from its catalog by its id, with its license." : ""
         return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}${advice}`)
       }
@@ -282,7 +282,12 @@ export function registerAppInstallTool(
       if (!result.ok) return errorResult(`app_install: ${result.error}`)
       const importBinding = await bindImportsAfterInstall(result.record)
       opts.onAppsChanged?.()
-      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
+      return textResult({
+        ...installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }),
+        ...(staged.insteadOf !== undefined
+          ? { insteadOf: { version: staged.insteadOf, reason: "The license does not cover the listed version, released after its update window; the latest version it covers was installed." } }
+          : {}),
+      })
     },
   )
 

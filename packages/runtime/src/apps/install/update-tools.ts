@@ -1,12 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { catalogEntryReplaces, isCatalogUpdate, loadAppCatalogFile } from "../catalog.js"
-import type { InstallLicensing } from "../entitled/licensing.js"
+import { EntitlementRefusedError, type InstallLicensing } from "../entitled/licensing.js"
 import type { resyncLocalApp } from "../local-resync.js"
 import type { AppRegistry, InstalledApp } from "../registry.js"
 import { remoteGitSha, stageAgentApp, stageGitApp, type StagedApp } from "../remote-install.js"
 import type { registerAppInstallTool } from "./app-install-tool.js"
-import type { createRemoteCatalogEntryLoader } from "./catalog-entries.js"
+import type { createRemoteCatalogEntryLoader, RemoteCatalogEntryRef } from "./catalog-entries.js"
 import { stageCatalogEntry } from "./stage-entry.js"
 import { errorResult, textResult } from "./tool-result.js"
 
@@ -34,6 +34,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
       "Re-check an app installed from git or a `.agentapp` against its source and reinstall it if " +
       "the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. " +
       "`.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. " +
+      "A version of a paid app that its license does not cover is refused, with `renewal: {url, licenseId}`; the installed one stays. " +
       "Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall " +
       "(data dir kept). A local `dir` app is re-installed from that same dir (the daemon also does so at " +
       "startup when its APP.md changed): `changed` says whether the record moved.",
@@ -61,7 +62,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
               return textResult({ appId: input.appId, changed: false, catalogUrl: tracked.catalogUrl })
             }
             const fromPin = source.kind === "git" ? source.sha : source.sha256
-            const catalogStaged = await stageCatalogEntry(tracked, { appsDir, licensing })
+            const catalogStaged = await stageCatalogEntry(tracked, { appsDir, licensing, update: true })
             const updated = await installStaged(
               catalogStaged,
               undefined,
@@ -127,6 +128,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
           ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         })
       } catch (err) {
+        if (err instanceof EntitlementRefusedError) return errorResult(`app_resync: ${err.message}`, err.refusal.code, err.details)
         return errorResult(`app_resync: ${err instanceof Error ? err.message : String(err)}`)
       }
     },
@@ -136,11 +138,12 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
     "app_updates",
     "Check installed apps that came from a catalog (`app_install {catalogUrl}`, recorded as " +
       "`source.catalogId`) against that catalog's current entry, without installing anything. " +
-      "Returns `{ updates: [{appId, from, to, catalogUrl, stale?}], upToDate, notListed, untracked }`: " +
+      "Returns `{ updates: [{appId, from, to, catalogUrl, stale?, covered?}], upToDate, notListed, untracked }`: " +
       "an entry is an update when its pin (bundle sha256 / git commit) differs and its version is " +
       "not lower than the installed one; `notListed` = the catalog no longer lists the app (or is " +
       "unreachable); `untracked` = remote installs not tied to a catalog (check those with " +
-      "`app_resync`). Apply an update with `app_resync {appId}`. An app installed under an id " +
+      "`app_resync`). For a paid app, `covered` says whether its license covers the new version; when it does not, " +
+      "`code`, `reason` and `renewal: {url, licenseId}` say why and where to renew. Apply an update with `app_resync {appId}`. An app installed under an id " +
       "that a catalog entry `replaces` (a renamed app) is offered that entry as an update, " +
       "tracked or not: the update then carries `replacedBy` (the new appId, not installed yet). " +
       "Install it with `app_install` (`catalogUrl` + `appId: replacedBy`); `app_resync` cannot " +
@@ -173,7 +176,12 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
         )
         return candidates.find(r => r.catalogUrl === catalogUrl) ?? candidates[0]
       }
-      const replacementUpdate = (app: InstalledApp, rep: NonNullable<ReturnType<typeof replacementFor>>) => {
+      const coverageOf = async (ref: RemoteCatalogEntryRef) => {
+        const { entry, catalogUrl } = ref
+        const version = entry.source.kind === "agentapp" ? entry.source.version : entry.version
+        return entry.entitlement === undefined ? undefined : licensing.coverage({ appId: entry.appId, ...(version !== undefined ? { version } : {}), catalogUrl })
+      }
+      const replacementUpdate = async (app: InstalledApp, rep: NonNullable<ReturnType<typeof replacementFor>>) => {
         const src = app.source
         const es = rep.entry.source
         updates.push({
@@ -191,6 +199,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
                 : {},
           catalogUrl: rep.catalogUrl,
           ...(rep.stale ? { stale: true } : {}),
+          ...(await coverageOf(rep)),
         })
       }
       for (const app of tracked) {
@@ -202,7 +211,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
         // The old id still listed: the usual pin comparison. Gone from the
         // catalog but replaced: offer the replacement.
         if (hit === undefined && rep !== undefined) {
-          replacementUpdate(app, rep)
+          await replacementUpdate(app, rep)
           continue
         }
         if (hit === undefined) {
@@ -228,6 +237,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
                 : {},
           catalogUrl: hit.catalogUrl,
           ...(hit.stale ? { stale: true } : {}),
+          ...(await coverageOf(hit)),
         })
       }
       const untracked: string[] = []
@@ -235,7 +245,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
         if (tracked.includes(a)) continue
         const rep = replacementFor(a.appId)
         if (rep !== undefined) {
-          replacementUpdate(a, rep)
+          await replacementUpdate(a, rep)
         } else untracked.push(a.appId)
       }
       const result = textResult({ updates, upToDate, notListed, untracked }) as {

@@ -90,6 +90,9 @@ export interface StagedApp {
   readonly source: AppSource
   /** Set when the package was obtained under a license. */
   readonly license?: InstalledAppLicense
+  /** The version the catalog lists, when the license does not cover it and an
+   *  earlier one was staged. */
+  readonly insteadOf?: string
   /** Remove the staged tree (idempotent) — call when the stage is not swapped in. */
   discard(): Promise<void>
 }

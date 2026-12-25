@@ -4,9 +4,9 @@ export function textResult(body: unknown): { content: { type: "text"; text: stri
   return { content: [{ type: "text", text: JSON.stringify(body) }] }
 }
 
-export function errorResult(text: string, errorCode?: string): {
+export function errorResult(text: string, errorCode?: string, details?: Readonly<Record<string, unknown>>): {
   content: { type: "text"; text: string }[]
   isError: true
 } {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
+  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}), ...details }) }], isError: true }
 }

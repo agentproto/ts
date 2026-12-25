@@ -6,11 +6,11 @@ import { stageAgentApp, stageGitApp, type StagedApp } from "../remote-install.js
  *  entitlement when the app is paid. Nothing is installed. */
 export async function stageCatalogEntry(
   { entry, catalogUrl }: { readonly entry: AppCatalogEntry; readonly catalogUrl: string },
-  { appsDir, licensing }: { readonly appsDir: string; readonly licensing: InstallLicensing },
+  { appsDir, licensing, update }: { readonly appsDir: string; readonly licensing: InstallLicensing; /** An installed app: only the listed version will do. */ readonly update?: boolean },
 ): Promise<StagedApp> {
   const { appId, source: s } = entry
   if (entry.entitlement !== undefined) {
-    return licensing.stage({ appsDir, appId, ...(s.kind === "agentapp" ? { version: s.version } : {}), catalogUrl })
+    return licensing.stage({ appsDir, appId, ...(s.kind === "agentapp" ? { version: s.version } : {}), catalogUrl, ...(update ? { update } : {}) })
   }
   if (s.kind === "agentapp") {
     return stageAgentApp({ appsDir, url: s.url, expectedSha256: s.sha256, announced: { appId, version: s.version, ...(s.archiveSha256 !== undefined ? { archiveSha256: s.archiveSha256 } : {}) } })

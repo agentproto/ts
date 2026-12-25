@@ -47,6 +47,10 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
   let downloads: { path: string; authorization: string | undefined }[]
   let sources: { url: string }[]
   let outputs: string[]
+  let latest: { status?: number; body?: string; location?: string } | undefined
+  let latestAsked: (string | undefined)[]
+  /** Requests that left for another origin, with what they carried. */
+  let elsewhere: { url: string; authorization: string | null }[]
   const logs: string[] = []
 
   beforeEach(async () => {
@@ -56,6 +60,9 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     packages = new Map()
     downloads = []
     outputs = []
+    latest = undefined
+    latestAsked = []
+    elsewhere = []
     catalogPath = "/catalog.json"
     logs.length = 0
     sources = [{ url: CATALOG }]
@@ -65,6 +72,10 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     server = createServer((req, res) => {
       const path = req.url ?? ""
       if (path === catalogPath) return void res.end(catalog)
+      if (path === "/latest-covered") {
+        latestAsked.push(req.headers.authorization)
+        return void res.writeHead(latest?.status ?? (latest === undefined ? 404 : 200), latest?.location !== undefined ? { location: latest.location } : {}).end(latest?.body ?? "{}")
+      }
       const body = packages.get(path)
       if (body === undefined) return void res.writeHead(404).end()
       downloads.push({ path, authorization: req.headers.authorization })
@@ -75,7 +86,10 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     const { port } = server.address() as AddressInfo
     const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
       const url = new URL(String(input))
-      if (url.origin !== HOME) throw new Error(`unexpected origin ${url.origin}`)
+      if (url.origin !== HOME) {
+        elsewhere.push({ url: url.href, authorization: new Headers(init?.headers).get("authorization") })
+        throw new Error(`unexpected origin ${url.origin}`)
+      }
       return fetch(`http://127.0.0.1:${port}${url.pathname}`, init)
     }) as typeof fetch
     const mcp = new McpServer({ name: "t", version: "0.0.0" })
@@ -124,21 +138,23 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     packages.set(`/reports-${version}.agentapp`, file)
     return { version, releasedAt, url: `${HOME}/reports-${version}.agentapp`, sha256: packed.manifest.sha256, archiveSha256: createHash("sha256").update(file).digest("hex") }
   }
-  const publish = (r: Release, keys = [acme]): void => {
-    catalog = JSON.stringify({
-      schema: "app-catalog/v1",
-      keys: keys.map(k => k.key),
-      entries: [
-        {
-          appId: APP,
-          version: r.version,
-          releasedAt: r.releasedAt,
-          entitlement: { required: true, purchaseUrl: `${HOME}/buy` },
-          source: { kind: "agentapp", url: r.url, sha256: r.sha256, version: r.version, archiveSha256: r.archiveSha256 },
-        },
-      ],
-    })
+  const entryOf = (r: Release) => ({
+    appId: APP,
+    version: r.version,
+    releasedAt: r.releasedAt,
+    entitlement: { required: true, purchaseUrl: `${HOME}/buy` },
+    source: { kind: "agentapp", url: r.url, sha256: r.sha256, version: r.version, archiveSha256: r.archiveSha256 },
+  })
+  const publish = (r: Release, keys = [acme], more: Record<string, unknown> = {}): void => {
+    catalog = JSON.stringify({ schema: "app-catalog/v1", keys: keys.map(k => k.key), entries: [entryOf(r)], ...more })
   }
+  /** The listed version came out after the update window; the publisher says where to ask for a covered one. */
+  const publishUncovered = async (latestCoveredUrl = `${HOME}/latest-covered`): Promise<Release> => {
+    const listed = await release("3.0.0", "2028-06-01")
+    publish(listed, [acme], { latestCoveredUrl })
+    return listed
+  }
+  const RENEWAL = { url: `${HOME}/buy`, licenseId: "lic_0001" }
   const licensed = async (): Promise<void> => {
     await store.writePublisherKeys(CATALOG, [acme.key])
     await store.writeToken(APP, token)
@@ -362,5 +378,108 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     expect(res.isError).toBe(true)
     expect(appRegistry.listApps()).toEqual([])
     expect(await readdir(join(root, "state", "apps"))).toEqual([])
+  })
+
+  describe("once the update window is over", () => {
+    it("a new installation gets the latest covered version, with the digest the publisher gives for it", async () => {
+      const listed = await publishUncovered()
+      const covered = await release("2.0.0")
+      latest = { body: JSON.stringify(entryOf(covered)) }
+      await licensed()
+      const res = await install(listed)
+      expect(res.isError, res.text).toBe(false)
+      expect(res.body).toMatchObject({ version: "2.0.0", insteadOf: { version: "3.0.0" } })
+      expect(latestAsked).toEqual([`Bearer ${token}`])
+      expect(downloads.map(d => d.path)).toEqual(["/reports-2.0.0.agentapp"])
+      expect(elsewhere).toEqual([])
+      expect(appRegistry.getApp(APP)).toMatchObject({ version: "2.0.0", license: { licenseId: "lic_0001" }, source: { sha256: covered.sha256, catalogId: { url: CATALOG } } })
+
+      // From then on it is an installed app: it stays, and is told what is not covered.
+      const before = appRegistry.getApp(APP)
+      expect((await call("app_updates", {})).body).toMatchObject({
+        updates: [{ appId: APP, to: { version: "3.0.0" }, covered: false, code: "entitlement-version-not-covered", renewal: RENEWAL }],
+      })
+      const resync = await call("app_resync", { appId: APP })
+      expect(resync).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+      expect(resync.body.error).toContain(`${HOME}/buy`)
+      expect(resync.body.error).toContain("lic_0001")
+      expect(await install(listed)).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+      expect(latestAsked).toHaveLength(1)
+      expect(downloads).toHaveLength(1)
+      expect(appRegistry.getApp(APP)).toEqual(before)
+    })
+
+    it("a plan pins the listed version, so it says no", async () => {
+      await publishUncovered()
+      latest = { body: JSON.stringify(entryOf(await release("2.0.0"))) }
+      await licensed()
+      expect((await call("app_install_plan", { appId: APP })).body).toMatchObject({ installable: false, problems: [{ refusalCode: "entitlement-version-not-covered", message: expect.stringMatching(/installing the app on its own/) }] })
+      expect(latestAsked).toEqual([])
+      expect(outputs.at(-1)).not.toContain("lic_0001")
+    })
+
+    it("an update it covers is said to be covered, a free app says nothing", async () => {
+      const v1 = await release("1.0.0")
+      publish(v1)
+      await licensed()
+      await install(v1)
+      const v2 = await release("2.0.0")
+      publish(v2)
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ appId: APP, covered: true })])
+      const { entitlement: _paid, ...free } = entryOf(v2)
+      publish(v2, [acme], { entries: [free] })
+      expect((await call("app_updates", {})).body.updates[0]).not.toHaveProperty("covered")
+    })
+
+    it.each([
+      ["none is covered", () => ({ status: 404 }), /no version this entitlement covers/],
+      ["the entitlement is refused", () => ({ status: 403 }), /did not accept the entitlement \(HTTP 403\)/],
+      ["it is unavailable", () => ({ status: 503 }), /cannot be used \(HTTP 503\)/],
+      ["a redirect to another host", () => ({ status: 302, location: "https://cdn.example/latest" }), /cannot be used \(HTTP 302\)/],
+      ["a redirect within the origin", () => ({ status: 302, location: "/elsewhere" }), /cannot be used \(HTTP 302\)/],
+      ["not JSON", () => ({ body: "<html>" }), /cannot be used/],
+      ["too large", (e: object) => ({ body: JSON.stringify({ ...e, description: "x".repeat(300_000) }) }), /cannot be used/],
+      ["another app", (e: object) => ({ body: JSON.stringify({ ...e, appId: "@acme/other" }) }), /cannot be used/],
+      ["a free entry", (e: object) => ({ body: JSON.stringify({ ...e, entitlement: undefined }) }), /cannot be used/],
+      ["two versions in one entry", (e: object) => ({ body: JSON.stringify({ ...e, version: "1.0.0" }) }), /cannot be used/],
+      ["the listed version under another date", (e: any) => ({ body: JSON.stringify({ ...e, version: "3.0.0", source: { ...e.source, version: "3.0.0" } }) }), /cannot be used/],
+      ["a version newer than the listed one", (e: any) => ({ body: JSON.stringify({ ...e, version: "4.0.0", source: { ...e.source, version: "4.0.0" } }) }), /cannot be used/],
+      ["a version it does not cover", (e: object) => ({ body: JSON.stringify({ ...e, releasedAt: "2028-01-01" }) }), /if the license was renewed, record it again/],
+    ] as const)("the publisher's answer is refused: %s", async (_name, answer, why) => {
+      const listed = await publishUncovered()
+      latest = answer(entryOf(await release("2.0.0")))
+      await licensed()
+      const res = await install(listed)
+      expect(res).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", error: expect.stringMatching(why), renewal: RENEWAL } })
+      expect(latestAsked).toHaveLength(1)
+      expect([downloads, elsewhere, appRegistry.listApps()]).toEqual([[], [], []])
+      expect(await store.readToken(APP)).toEqual({ status: "ok", token })
+    })
+
+    it.each(["https://cdn.example/latest", "https://apps.acme.example:8443/latest-covered", "https://api.apps.acme.example/latest-covered"])(
+      "the entitlement is not sent to %s, which is not the origin of the catalog",
+      async address => {
+        const listed = await publishUncovered(address)
+        await licensed()
+        expect((await install(listed)).text).toMatch(/not on the origin of the catalog, so it was not asked/)
+        expect([latestAsked, elsewhere, downloads]).toEqual([[], [], []])
+      },
+    )
+
+    it("a package that does not match the digest given with the covered version is refused", async () => {
+      const listed = await publishUncovered()
+      latest = { body: JSON.stringify(entryOf({ ...(await release("2.0.0")), sha256: "b".repeat(64) })) }
+      await licensed()
+      expect((await install(listed)).text).toMatch(/digest mismatch/)
+      expect(appRegistry.listApps()).toEqual([])
+    })
+
+    it("the package of the covered version, on another host, is asked for without the entitlement", async () => {
+      const listed = await publishUncovered()
+      latest = { body: JSON.stringify(entryOf({ ...(await release("2.0.0")), url: "https://cdn.example/reports.agentapp" })) }
+      await licensed()
+      expect((await install(listed)).isError).toBe(true)
+      expect(elsewhere).toEqual([{ url: "https://cdn.example/reports.agentapp", authorization: null }])
+    })
   })
 })

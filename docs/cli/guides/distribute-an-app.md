@@ -243,8 +243,9 @@ A catalog document can announce, besides `entries`:
   `releasedAt` is missing or not a readable date (same reading as the
   entitlement's update window); `app pack --entry` and `catalog verify` call it,
   so such an entry is flagged when it is produced or verified.
-- `latestCoveredUrl` (https) is where the catalog says to look for the latest
-  version an entitlement covers.
+- `latestCoveredUrl` (https, on the origin of the catalog) is where agentproto
+  asks for the latest version an entitlement covers. See
+  [When the update window is over](#when-the-update-window-is-over).
 - `entitlementRefreshUrl` (https) is where a newer entitlement is fetched to
   replace the one a machine holds. It must be on the catalog's own origin
   (same scheme, host and port); one that is not, or is not an https address, is
@@ -317,6 +318,23 @@ address that answers with `{"entitlement": "..."}` or with the text of the
 entitlement alone, and publish the fingerprint of your keys where they can compare it. Do not make that
 address single-use: a buyer who stops to compare the fingerprint asks for it
 again.
+
+#### When the update window is over
+
+An installed app keeps working: nothing is checked when it starts.
+`app_updates` says `covered: false` for a version released after the window,
+and `app_resync` refuses it. Both give `renewal`: the entry's `purchaseUrl` and
+the license id to name there.
+
+A new installation gets the latest version the entitlement covers. agentproto
+sends `GET <latestCoveredUrl>` with `Authorization: Bearer <entitlement>`.
+Answer 200 with one catalog entry, in the same form as in `entries`, for an
+older version than the listed one, with its `releasedAt` and its own `sha256` and
+`archiveSha256`;
+404 when no version is covered; 401 or 403 to refuse. The digest of that version
+is not in the catalog, so this answer is trusted as the catalog is: the address
+must be on the exact origin of the catalog, and a redirect is not followed. The
+package is then downloaded and checked like any other.
 
 **What `app_catalog` reports.** A paid installable entry carries `entitlement`
 (`required`, `purchaseUrl`) and `releasedAt`. A showcase is a row with

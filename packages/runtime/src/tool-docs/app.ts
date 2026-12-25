@@ -71,7 +71,7 @@ export const appToolDoc = defineToolFamilyDoc({
         {
           label: "Install a paid app with its license file",
           args: { url: "https://apps.example.com/reports-2.0.0.agentapp", sha256: "0000000000000000000000000000000000000000000000000000000000000000", catalogUrl: "https://apps.example.com/catalog.json", licenseFile: "/path/to/license.txt" },
-          outcome: "Records the entitlement of the file, checks it, then downloads the package with it. Without `licenseFile`, the entitlement already recorded for the app is used. The record notes `license.licenseId`.",
+          outcome: "Records the entitlement of the file, checks it, then downloads the package with it. Without `licenseFile`, the entitlement already recorded for the app is used. The record notes `license.licenseId`. When the app is not installed and its listed version came out after the update window of the entitlement, the latest version it covers is installed, and `insteadOf: {version, reason}` names the listed one.",
         },
       ],
       returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`, and its sessions are not resumed, restarted or continued; nothing installed is changed or removed.",
@@ -135,7 +135,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Re-read a local install", args: { appId: APP_ID }, outcome: "Re-installs the app from its own `dir` (data dir kept): `{appId, changed, dir, version}`, `changed` saying whether the record moved." },
       ],
       returns: "`changed`, and `from`/`to` pins after a remote reinstall (`dir` and `version` for a local one), plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool) and `importBinding` when its imports bound with warnings.",
-      pitfalls: ["An app installed from a local `dir` has no source to follow: it is re-installed from that same dir, so its record follows an APP.md changed in place. The daemon also does this at startup, except for an APP.md that declares `ui.build` (the daemon runs no build command on its own: call `app_resync`). An APP.md that now declares another id is refused: use `app_install`.", "An update of a paid app that its entitlement does not cover, or whose catalog cannot be read, is refused: the installed version and its data stay.", "Not available to a session of an app."],
+      pitfalls: ["An app installed from a local `dir` has no source to follow: it is re-installed from that same dir, so its record follows an APP.md changed in place. The daemon also does this at startup, except for an APP.md that declares `ui.build` (the daemon runs no build command on its own: call `app_resync`). An APP.md that now declares another id is refused: use `app_install`.", "An update of a paid app that its entitlement does not cover is refused with `errorCode: entitlement-version-not-covered` and `renewal: {url, licenseId}`; one whose catalog cannot be read is refused too. The installed version and its data stay, and keep working.", "Not available to a session of an app."],
     },
     app_updates: {
       effect: "read",
@@ -143,7 +143,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Check every catalog-tracked app", args: {}, outcome: "Returns `{ updates: [{appId, from, to, catalogUrl}], upToDate, notListed, untracked }`; nothing is installed." },
         { label: "Check one app and bypass the cache", args: { appId: APP_ID, refresh: true }, outcome: "Same shape for that app, refetching the catalog instead of using the 5-minute cache." },
       ],
-      returns: "`updates[].appId` to pass to `app_resync`; `untracked` lists remote installs not tied to a catalog.",
+      returns: "`updates[].appId` to pass to `app_resync`; for a paid app, `covered`, and when it is false `code`, `reason` and `renewal: {url, licenseId}` (such an update is refused by `app_resync`); `untracked` lists remote installs not tied to a catalog.",
     },
     app_catalog: {
       effect: "read",

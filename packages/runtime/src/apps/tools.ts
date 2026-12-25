@@ -2652,7 +2652,7 @@ export function registerAppTools(
     ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
   }); const importedTools = opts.listImportedTools ? importedToolLookup(opts.listImportedTools, opts.importStore) : undefined
 
-  const licensing = createInstallLicensing({ remoteCatalog, ...(opts.entitlements ?? {}) })
+  const licensing = createInstallLicensing({ remoteCatalog, hasApp: id => existsSync(appRegistry.getApp(id)?.dir ?? ""), ...(opts.entitlements ?? {}) })
   const loadRemoteCatalogEntries = createRemoteCatalogEntryLoader({ remoteCatalog, loadCatalogConfig, fallbackCatalogEntries, publisherSources: licensing.publisherSources })
 
   const installLocal: LocalInstaller = (dir, o) => performInstall(dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, o)

@@ -18,7 +18,7 @@
  *   - keys read from a stale copy are never offered for confirmation.
  *
  * A refusal is a normal result. Its `reason` is made of fixed text and catalog
- * data, never of anything read from a token.
+ * data, never of anything read from a token; the license id has its own field.
  */
 
 import { createHash } from "node:crypto"
@@ -39,10 +39,13 @@ export interface AppEntitlementRefusal {
   readonly appId: string
   readonly code: EntitlementRefusalCode
   readonly reason: string
+  /** For a version that is not covered: where the update window is extended,
+   *  and the license to name there. */
+  readonly renewal?: { readonly url: string; readonly licenseId: string }
 }
 
 /** One fetched source: its own address, keys and entries, never merged. */
-export type PublisherCatalog = Pick<CatalogSourceResult, "catalogUrl" | "keys" | "entries" | "stale">
+export type PublisherCatalog = Pick<CatalogSourceResult, "catalogUrl" | "keys" | "entries" | "stale" | "latestCoveredUrl">
 
 /** What the user is shown and confirms. Passed back unchanged: a catalog that
  *  announces other keys in between has another fingerprint. */
@@ -67,7 +70,13 @@ export type EntitlementCheck =
       readonly entitlement?: Entitlement
       readonly credential?: EntitlementCredential
     }
-  | { readonly ok: false; readonly refusal: AppEntitlementRefusal }
+  | {
+      readonly ok: false
+      readonly refusal: AppEntitlementRefusal
+      /** A genuine entitlement that does not cover the listed version: what is
+       *  needed to look for one it covers. */
+      readonly held?: { readonly entry: AppCatalogEntry; readonly entitlement: Entitlement; readonly credential: EntitlementCredential }
+    }
 
 export type EntitlementAcceptance =
   | { readonly ok: true; readonly entitlement: Entitlement }
@@ -152,16 +161,23 @@ export async function checkAppEntitlement(
   if (judged.verdict === "refused") return refuse(appId, judged.code, judged.reason)
   if (judged.verdict === "unconfirmed") return refuse(appId, "entitlement-invalid", UNCONFIRMED)
   const { entitlement } = judged
+  const credential = new EntitlementCredential(stored.token, entitlement.catalogUrl)
   if (entry.releasedAt === undefined || !coversRelease(entitlement, entry.releasedAt)) {
-    return refuse(
+    const { purchaseUrl } = entry.entitlement
+    const { refusal } = refuse(
       appId,
       "entitlement-version-not-covered",
       entry.releasedAt === undefined
         ? "the catalog gives no release date for this version, so no entitlement covers it"
-        : "this version was released after the end of the entitlement's update window",
+        : `this version was released after the end of the entitlement's update window; an installed version keeps working, and the license is renewed at ${purchaseUrl}`,
     )
+    return {
+      ok: false,
+      refusal: { ...refusal, ...(entry.releasedAt !== undefined ? { renewal: { url: purchaseUrl, licenseId: entitlement.licenseId } } : {}) },
+      held: { entry, entitlement, credential },
+    }
   }
-  return { ok: true, entry, entitlement, credential: new EntitlementCredential(stored.token, entitlement.catalogUrl) }
+  return { ok: true, entry, entitlement, credential }
 }
 
 /**

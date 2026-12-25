@@ -214,7 +214,9 @@ ones agentproto reads from now on, for listings and updates. The command refuses
 agent session.
 
 Later updates (`resync`, `update`) use the recorded license. When it does not
-cover a new version, the installed one stays.
+cover a new version, the installed one stays and keeps working, and the command
+says where to renew and which license to name; `update --all` skips it. A new
+installation then gets the latest version the license covers.
 
 ### `license add <appId> [<source>] [--catalog <url>] [--trust-publisher <fingerprint>]`
 

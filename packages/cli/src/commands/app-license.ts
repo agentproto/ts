@@ -13,7 +13,7 @@ import { parseArgs } from "node:util"
 import { createLicenseClient, entitlementText, isCopyableAddress, readEntitlementFile, type LicenseClient, type PaidAppCatalog, type PublisherChallenge } from "@agentproto/runtime/app-license"
 import { expandHome } from "./skill-install/pack-resolve.js"
 import { pathExists } from "./skill-install/shared.js"
-import { plain } from "./approvals-confirm.js"
+import { plain } from "../util/plain-text.js"
 import { readSecretFromStdin } from "./auth.js"
 
 const USAGE = `agentproto app license: record the license of a paid app (experimental)
@@ -175,7 +175,8 @@ export async function runAppLicense(args: readonly string[], over: Partial<Licen
     )
     const refusal = await deps.client().licensing.refusal({ appId, catalogUrl: catalog.url, ...(catalog.package !== undefined ? { version: catalog.package.version } : {}) })
     if (refusal !== undefined) deps.err(`agentproto app license: the version the catalog lists now cannot be installed: ${plain(refusal.reason)}.\n`)
-    else deps.out(`Install it with: agentproto app install "${appId}"\n`)
+    // Not installed yet, it gets the latest version the license covers.
+    if (refusal === undefined || refusal.code === "entitlement-version-not-covered") deps.out(`Install it with: agentproto app install "${appId}"\n`)
     return 0
   } catch (err) {
     deps.err(`agentproto app license: ${licenseFailure(err)}\n`)

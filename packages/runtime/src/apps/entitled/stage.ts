@@ -11,7 +11,7 @@
 import type { AppCatalogEntry } from "../catalog.js"
 import type { Entitlement } from "../entitlement.js"
 import { DownloadRefusedError, stageAgentApp, type StagedApp } from "../remote-install.js"
-import { checkAppEntitlement, type AppEntitlementRefusal, type PublisherCatalog } from "./check.js"
+import { checkAppEntitlement, type EntitlementCheck, type PublisherCatalog } from "./check.js"
 import { fetchWithEntitlement } from "./credential.js"
 import type { EntitlementStore } from "./store.js"
 
@@ -22,7 +22,7 @@ const ENTITLEMENT_REFUSED =
 
 export type StagedEntitledApp =
   | { readonly ok: true; readonly staged: StagedApp; readonly entry: AppCatalogEntry; readonly entitlement?: Entitlement }
-  | { readonly ok: false; readonly refusal: AppEntitlementRefusal }
+  | Extract<EntitlementCheck, { readonly ok: false }>
 
 export async function stageEntitledApp(
   input: { readonly appsDir: string; readonly appId: string; readonly version?: string; readonly catalog: PublisherCatalog },

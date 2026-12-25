@@ -64,6 +64,7 @@ import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-ca
 import { catalogDependencies, normalizeCatalogUrl, parseReleaseDate, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import type { PaidAppCatalog } from "@agentproto/runtime/app-license"
+import { plain } from "../util/plain-text.js"
 import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -828,6 +829,10 @@ interface AppUpdateRow {
   replacedBy?: string
   catalogUrl?: string
   stale?: boolean
+  /** Paid app: whether its license covers the new version. */
+  covered?: boolean
+  reason?: string
+  renewal?: { url?: string; licenseId?: string }
 }
 
 /** Display label for an update pin: its version, else a short digest. */
@@ -835,6 +840,12 @@ function pinLabel(pin: AppUpdatePin | undefined): string | undefined {
   if (pin?.version !== undefined && pin.version !== "") return pin.version
   const digest = pin?.sha256 ?? pin?.sha
   return digest !== undefined && digest !== "" ? digest.slice(0, 7) : undefined
+}
+
+/** Why the license does not cover an update. The words come from a catalog. */
+function notCovered(update: AppUpdateRow): string {
+  const id = update.renewal?.licenseId
+  return plain(`Not covered by its license: ${update.reason ?? "no reason given"}.${id !== undefined ? ` License to renew: ${id}.` : ""}`)
 }
 
 /** `update available` plus whichever version/sha transition or replacement
@@ -1203,6 +1214,7 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
       const from = pinLabel(u.from) ?? "?"
       const to = u.replacedBy !== undefined ? `replaced by ${u.replacedBy}` : pinLabel(u.to) ?? "?"
       process.stdout.write(`${u.appId}  ${from} -> ${to}${suffix}\n`)
+      if (u.covered === false) process.stdout.write(`  ${notCovered(u)}\n`)
     }
     if (!all && suffix === "") {
       process.stdout.write("Apply with: agentproto app update <appId>  (or: agentproto app update --all)\n")
@@ -1241,7 +1253,9 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
   if (all) {
     const listed = await callUpdates()
     if (listed.code !== 0) return listed.code
-    targets = listed.updates.map(u => u.appId)
+    // Asking again would be refused each time: said, and not a failure.
+    for (const u of listed.updates) if (u.covered === false) process.stderr.write(`agentproto app update: ${u.appId} was left as it is. ${notCovered(u)}\n`)
+    targets = listed.updates.filter(u => u.covered !== false).map(u => u.appId)
   } else {
     targets = [appId as string]
   }

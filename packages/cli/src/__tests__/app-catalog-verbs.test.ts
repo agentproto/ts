@@ -271,6 +271,30 @@ describe("app uninstall", () => {
 })
 
 describe("app update", () => {
+  const PAID = {
+    appId: "@acme/reports",
+    from: { version: "2.0.0" },
+    to: { version: "3.0.0" },
+    covered: false,
+    reason: "released after the update window\u001b[2J",
+    renewal: { url: "https://apps.acme.example/buy", licenseId: "lic_0001" },
+  }
+
+  it("says what the license does not cover, and --all leaves it out without failing", async () => {
+    h.responses.app_updates = result([{ updates: [PAID, { appId: "@acme/free", from: { version: "1.0.0" }, to: { version: "1.1.0" } }, { ...PAID, appId: "@acme/kept", covered: true }] }])
+    h.responses.app_resync = result([{ changed: true }])
+    const listed = await of(m => m.runAppUpdate([]))
+    expect(listed.out).toMatch(/@acme\/reports  2\.0\.0 -> 3\.0\.0\n  Not covered by its license: released after.*License to renew: lic_0001\./)
+    expect(listed.out.match(/Not covered/g)).toHaveLength(1)
+    expect(listed.out).not.toContain("\u001b")
+
+    h.calls.length = 0
+    const all = await of(m => m.runAppUpdate(["--all"]))
+    expect(all.code).toBe(0)
+    expect(all.err).toMatch(/@acme\/reports was left as it is\. Not covered/)
+    expect(h.calls.filter(c => c.name === "app_resync").map(c => c.arguments.appId)).toEqual(["@acme/free", "@acme/kept"])
+  })
+
   const UPDATES = result([
     {
       updates: [

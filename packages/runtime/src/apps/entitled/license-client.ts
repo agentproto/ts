@@ -9,6 +9,7 @@ import { isSameApp } from "@agentproto/apps"
 import { loadConfig, type CatalogConfig } from "../../config/config.js"
 import { createRemoteCatalogClient, loadAppCatalogFile, resolveCatalogSources, type RemoteCatalogClient } from "../catalog.js"
 import { httpsUrl } from "../entitlement-keys.js"
+import { boundedText } from "../bounded-text.js"
 import { ENTITLEMENT_MAX_CHARS } from "../entitlement.js"
 import { fetchHttpsAllTheWay } from "../https-only-fetch.js"
 import { createInstallLicensing, entitlementText, type InstallLicensing } from "./licensing.js"
@@ -109,18 +110,8 @@ export async function readLicenseAddress(address: string, fetchImpl: typeof fetc
   try {
     const res = await fetchHttpsAllTheWay(address, { signal: AbortSignal.timeout(ADDRESS_TIMEOUT_MS), headers: { accept: "text/plain, */*" } }, fetchImpl)
     status = res.status
-    if (res.ok && res.body !== null) {
-      const chunks: Uint8Array[] = []
-      let size = 0
-      for await (const chunk of res.body) {
-        size += chunk.byteLength
-        if (size > 2 * ENTITLEMENT_MAX_CHARS) break
-        chunks.push(chunk)
-      }
-      if (size <= 2 * ENTITLEMENT_MAX_CHARS) body = Buffer.concat(chunks).toString("utf8")
-    } else {
-      await res.body?.cancel()
-    }
+    if (res.ok) body = await boundedText(res, 2 * ENTITLEMENT_MAX_CHARS)
+    else await res.body?.cancel()
   } catch {
     // The cause may quote the address, so it is not passed on.
     throw new Error("the license address could not be read: check the connection and the address")
