@@ -45,6 +45,43 @@ const RANK = { patch: 1, minor: 2, major: 3 }
 const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
 
 /**
+ * Index just after `key:` in code, never in a comment, string, template or
+ * regex literal (a banner may mention `noExternal:`); -1 when absent.
+ */
+function findKey(source, key) {
+  let prev = '' // last significant character, to tell a regex from a division
+  for (let i = 0; i < source.length; ) {
+    const c = source[i]
+    const skipPast = (token, from, width) => {
+      const end = source.indexOf(token, from)
+      i = end < 0 ? source.length : end + width
+    }
+    if (c === '/' && source[i + 1] === '/') skipPast('\n', i, 0)
+    else if (c === '/' && source[i + 1] === '*') skipPast('*/', i + 2, 2)
+    else if (c === '"' || c === "'" || c === '`' || (c === '/' && /^[(,=:[{!&|?;]?$/.test(prev))) {
+      let inClass = false
+      for (i++; i < source.length && !(source[i] === c && !inClass) && !(c !== '`' && source[i] === '\n'); i++) {
+        if (source[i] === '\\') i++
+        else if (c === '/') inClass = source[i] === '[' ? true : source[i] === ']' ? false : inClass
+      }
+      i++
+      prev = c
+    } else if (/[A-Za-z_$]/.test(c)) {
+      let j = i
+      while (j < source.length && /[\w$]/.test(source[j])) j++
+      const m = /^\s*:\s*/.exec(source.slice(j))
+      if (source.slice(i, j) === key && m && prev !== '.') return j + m[0].length
+      prev = 'a'
+      i = j
+    } else {
+      if (!/\s/.test(c)) prev = c
+      i++
+    }
+  }
+  return -1
+}
+
+/**
  * What a tsup config bundles: `{ reliable, matchers }` where `matchers` is a
  * list of `(name) => boolean`. Reads the `noExternal` array literal (strings
  * and regex literals); anything else inside it (identifier, spread, call) or
@@ -52,9 +89,8 @@ const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencie
  * nothing.
  */
 export function parseNoExternal(source) {
-  const key = /\bnoExternal\s*:\s*/.exec(source)
-  if (!key) return { reliable: true, matchers: [] }
-  let i = key.index + key[0].length
+  let i = findKey(source, 'noExternal')
+  if (i < 0) return { reliable: true, matchers: [] }
   if (source[i] !== '[') return { reliable: false, matchers: [] }
   i++
   const matchers = []
@@ -189,35 +225,60 @@ export function planBundledReleases({ pkgs, tsupSources, changesets }) {
   const bumps = pendingBumps(changesets)
   const added = []
 
+  // Never lowers a bump: a bundler with a patch changeset and a major bundled
+  // package is added again at minor (changesets keeps the highest).
+  const raise = (name, bump, because) => {
+    if (RANK[bump] <= (RANK[bumps.get(name)] ?? 0)) return false
+    bumps.set(name, bump)
+    added.push({ name, bump, because })
+    return true
+  }
+
   for (let changed = true; changed; ) {
     changed = false
     for (const bundler of [...bundled.keys()].sort()) {
-      if (bumps.has(bundler)) continue
       const hits = [...bundled.get(bundler)].filter((n) => bumps.has(n)).sort()
       if (!hits.length) continue
       const bump = hits.some((n) => bumps.get(n) === 'major') ? 'minor' : 'patch'
-      bumps.set(bundler, bump)
-      added.push({ name: bundler, bump, because: `it bundles ${hits.join(', ')}` })
-      changed = true
+      if (raise(bundler, bump, `it bundles ${hits.join(', ')}`)) changed = true
     }
   }
 
   for (const [baker, source] of Object.entries(VERSION_BAKERS)) {
     const level = bumps.get(source)
-    if (bumps.has(baker) || !version.has(baker)) continue
-    // `^0.1.1` accepts no 0.2.0 and `^1.2.0` no 2.0.0; a minor on 1.x+ is in range.
-    const breaksRange = level === 'major' || (level === 'minor' && String(version.get(source)).startsWith('0.'))
-    if (!breaksRange) continue
-    bumps.set(baker, 'patch')
-    added.push({ name: baker, bump: 'patch', because: `it bakes the range of ${source}, which gets a ${level}` })
+    if (bumps.has(baker) || !version.has(baker) || !level) continue
+    if (breaksCaret(version.get(source), level)) {
+      raise(baker, 'patch', `it bakes the range of ${source}, which gets a ${level}`)
+    }
   }
   return added
 }
 
-/** The changeset markdown for `added` (from `planBundledReleases`), or null. */
-export function renderChangeset(added) {
+/**
+ * True when `^version` does not accept the version after a `level` bump:
+ * `^1.2.3` takes minors and patches, `^0.1.3` patches only, `^0.0.3` nothing.
+ */
+export function breaksCaret(version, level) {
+  const [major, minor] = String(version).split('.').map((n) => Number.parseInt(n, 10) || 0)
+  if (level === 'major') return true
+  if (level === 'minor') return major === 0
+  return major === 0 && minor === 0
+}
+
+/**
+ * The changeset markdown for `added` (from `planBundledReleases`), or null when
+ * there is nothing to write. With `existing` (the generated file already on
+ * disk) the result keeps its entries and notes, each package at the highest of
+ * the two bumps, so rewriting the file never loses anything.
+ */
+export function renderChangeset(added, existing = null) {
   if (!added.length) return null
-  const front = added.map((a) => `"${a.name}": ${a.bump}`).join('\n')
-  const body = added.map((a) => `- \`${a.name}\`: ${a.because}.`).join('\n')
-  return `---\n${front}\n---\n\nRelease the packages that carry another released package.\n\n${body}\n`
+  const bumps = existing ? pendingBumps([existing]) : new Map()
+  const notes = existing ? existing.split(/\r?\n/).filter((l) => l.startsWith('- `')) : []
+  for (const a of added) {
+    if (RANK[a.bump] > (RANK[bumps.get(a.name)] ?? 0)) bumps.set(a.name, a.bump)
+    notes.push(`- \`${a.name}\` (${a.bump}): ${a.because}.`)
+  }
+  const front = [...bumps].map(([name, bump]) => `"${name}": ${bump}`).join('\n')
+  return `---\n${front}\n---\n\nRelease the packages that carry another released package.\n\n${notes.join('\n')}\n`
 }

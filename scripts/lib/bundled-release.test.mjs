@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  breaksCaret,
   computeBundledPublic,
   parseNoExternal,
   pendingBumps,
@@ -92,13 +93,32 @@ test('a patch of a bundled package patches the SDK', () => {
   assert.deepEqual(added.map((a) => [a.name, a.bump]), [['@agentproto/sdk', 'patch']])
 })
 
-test('a bundler with its own changeset is left alone', () => {
+test('a bundler whose own changeset is high enough is left alone', () => {
   const added = planBundledReleases({
     pkgs: WORKSPACE,
     tsupSources: TSUP,
     changesets: [cs({ '@agentproto/harness': 'minor' }), cs({ '@agentproto/sdk': 'patch' })],
   })
   assert.deepEqual(added, [])
+  const higher = planBundledReleases({
+    pkgs: WORKSPACE,
+    tsupSources: TSUP,
+    changesets: [cs({ '@agentproto/harness': 'major' }), cs({ '@agentproto/sdk': 'minor' })],
+  })
+  assert.deepEqual(higher.map((a) => a.name), ['create-agentproto-app'])
+})
+
+test('a bundler with a patch changeset is raised to minor when a bundled package gets a major', () => {
+  const input = {
+    pkgs: WORKSPACE,
+    tsupSources: TSUP,
+    changesets: [cs({ '@agentproto/app-client': 'major' }), cs({ '@agentproto/sdk': 'patch' })],
+  }
+  const added = planBundledReleases(input)
+  assert.deepEqual(added.map((a) => [a.name, a.bump]), [['@agentproto/sdk', 'minor'], ['create-agentproto-app', 'patch']])
+  const md = renderChangeset(added)
+  assert.deepEqual(pendingBumps([...input.changesets, md]).get('@agentproto/sdk'), 'minor')
+  assert.deepEqual(planBundledReleases({ ...input, changesets: [...input.changesets, md] }), [])
 })
 
 test('a major of a bundled package makes the SDK minor, and create-agentproto-app gets a patch', () => {
@@ -220,4 +240,64 @@ test('a bundler installed dependency is not walked through', () => {
   const input = CHAIN(true)
   input.pkgs[0].dependencies = ws('@agentproto/mid')
   assert.deepEqual(planBundledReleases(input), [])
+})
+
+test('breaksCaret follows caret ranges', () => {
+  assert.equal(breaksCaret('0.0.3', 'patch'), true)
+  assert.equal(breaksCaret('0.1.1', 'patch'), false)
+  assert.equal(breaksCaret('0.1.1', 'minor'), true)
+  assert.equal(breaksCaret('1.2.0', 'minor'), false)
+  assert.equal(breaksCaret('1.2.0', 'patch'), false)
+  assert.equal(breaksCaret('1.2.0', 'major'), true)
+})
+
+test('create-agentproto-app: patch for a 0.0.x SDK patch, none for a minor on a 1.x SDK', () => {
+  const run = (sdkVersion, bump) =>
+    planBundledReleases({
+      pkgs: WORKSPACE.map((p) => (p.name === '@agentproto/sdk' ? { ...p, version: sdkVersion } : p)),
+      tsupSources: TSUP,
+      changesets: [cs({ '@agentproto/sdk': bump })],
+    }).map((a) => a.name)
+  assert.deepEqual(run('0.0.4', 'patch'), ['create-agentproto-app'])
+  assert.deepEqual(run('1.3.0', 'minor'), [])
+  assert.deepEqual(run('1.3.0', 'major'), ['create-agentproto-app'])
+})
+
+test('a comment, banner or string mentioning noExternal: is not the config key', () => {
+  const src = `// noExternal: ["@agentproto/fake"],
+/* noExternal: BAD */
+banner: "noExternal: nope",
+re: /["']noExternal:/,
+noExternal: [/^@agentproto\\//],`
+  const p = parseNoExternal(src)
+  assert.equal(p.reliable, true)
+  assert.equal(p.matchers.length, 1)
+  assert.ok(p.matchers[0]('@agentproto/x'))
+  assert.equal(parseNoExternal('// noExternal: X,\nexport default {}').matchers.length, 0)
+})
+
+test('an existing generated file is merged, never overwritten or ignored', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bundled-'))
+  mkdirSync(join(root, '.changeset'))
+  for (const [dir, pkg, tsup] of [
+    ['packages/sdk', { name: '@agentproto/sdk', version: '0.1.1', devDependencies: ws('@agentproto/harness') }, SDK_TSUP],
+    ['packages/harness', { name: '@agentproto/harness', version: '1.0.0' }, null],
+    ['packages/cli', { name: '@agentproto/cli', version: '1.0.0', devDependencies: ws('@agentproto/harness') }, 'noExternal: ["@agentproto/harness"],'],
+  ]) {
+    mkdirSync(join(root, dir), { recursive: true })
+    writeFileSync(join(root, dir, 'package.json'), JSON.stringify(pkg))
+    if (tsup) writeFileSync(join(root, dir, 'tsup.config.ts'), tsup)
+  }
+  const file = join(root, '.changeset/bundled-release-propagation.md')
+  writeFileSync(file, '---\n"@agentproto/stale": patch\n---\n\n- `@agentproto/stale` (patch): kept.\n')
+  writeFileSync(join(root, '.changeset/fix.md'), cs({ '@agentproto/harness': 'patch' }))
+  const opts = { run: () => 0, runtimeVersion: () => '1', log: () => {}, root }
+  versionPackages(opts)
+  const first = readFileSync(file, 'utf8')
+  assert.match(first, /"@agentproto\/stale": patch/)
+  assert.match(first, /"@agentproto\/sdk": patch/)
+  assert.match(first, /"@agentproto\/cli": patch/)
+  assert.match(first, /kept/)
+  versionPackages(opts)
+  assert.equal(readFileSync(file, 'utf8'), first)
 })

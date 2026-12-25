@@ -41,10 +41,14 @@ function defaultRuntimeVersion() {
 
 const GENERATED = 'bundled-release-propagation.md'
 
-/** Writes the propagation changeset when one is missing; returns the added packages. */
+/**
+ * Adds what the pending changesets (the generated file included) still miss to
+ * the propagation changeset, never dropping what it already holds; returns the
+ * added packages.
+ */
 function defaultPropagate(root = ROOT) {
   const dir = resolve(root, '.changeset')
-  if (existsSync(resolve(dir, GENERATED))) return []
+  const target = resolve(dir, GENERATED)
   const changesets = readdirSync(dir)
     .filter((f) => f.endsWith('.md') && f !== 'README.md')
     .map((f) => readFileSync(resolve(dir, f), 'utf8'))
@@ -55,8 +59,8 @@ function defaultPropagate(root = ROOT) {
     if (pkg.name && existsSync(file)) tsupSources.set(pkg.name, readFileSync(file, 'utf8'))
   }
   const added = planBundledReleases({ pkgs: workspace.map((w) => w.pkg), tsupSources, changesets })
-  const md = renderChangeset(added)
-  if (md) writeFileSync(resolve(dir, GENERATED), md)
+  const md = renderChangeset(added, existsSync(target) ? readFileSync(target, 'utf8') : null)
+  if (md) writeFileSync(target, md)
   return added
 }
 
