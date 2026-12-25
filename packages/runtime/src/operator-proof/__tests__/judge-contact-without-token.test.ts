@@ -185,6 +185,7 @@ describe("a judge session", () => {
   it("is refused nothing with the default settings", async () => {
     const g = await boot()
     const id = await startJudge(g, "claude-code")
+    expect(sessionStartedWithoutToken(id)).toBe(false)
     expect(await closedActRefused(g, id)).toBe(false)
   })
 
@@ -219,6 +220,7 @@ describe("an inbound-contact session", () => {
   it("is refused nothing with the default settings", async () => {
     const g = await boot()
     const { id } = await startContact(g, "claude-code")
+    expect(sessionStartedWithoutToken(id)).toBe(false)
     expect(await closedActRefused(g, id)).toBe(false)
   })
 
