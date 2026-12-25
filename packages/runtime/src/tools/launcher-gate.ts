@@ -6,11 +6,13 @@
  *   is gone since.
  * - The written rules are asked for the session while it exists; a session that is gone is an unidentified caller (the rule
  *   that asks the owner applies), never the operator. `listsRefusal`, asked first, already refuses a step whose session is gone, unless the run is a workflow an installed app declares.
+ * - A tool declared `approve` asks a person once per step, after every launcher's rules let it through: in the name of the first
+ *   launcher (unidentified when it is gone), or with no session for a run nobody started.
  */
 
 import type { RunLauncher } from "@agentproto/run"
 import type { SessionsRegistry } from "../sessions/types.js"
-import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
+import { gateDaemonCall, nativeApprovalAnswer, toolDenyRefusal, type GateAnswer } from "./tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
 import { effectiveToolLists } from "./session-restrictions/restrictions.js"
@@ -23,6 +25,8 @@ export async function launcherRefusal(input: {
   launchers: readonly RunLauncher[] | undefined
   sessions: Pick<SessionsRegistry, "get">
 }): Promise<string | undefined> {
+  // A run nobody started: only a tool declared `approve` is judged, with no session.
+  if ((input.launchers ?? []).length === 0) return nativeRefusal(input.tool, await nativeApprovalAnswer({ name: input.tool, input: input.args, entry: "workflow" }))
   // The launchers as they are now and the setting, read once for the call.
   const now = await launchersNow(input.launchers, input.sessions)
   // The explicit refusals of every session come first: a question to a person is asked only for a step none of them refuses.
@@ -38,13 +42,32 @@ export async function launcherRefusal(input: {
       grants: grantsJudgedFor(l, input.tool, now.mode),
       sessionId: here ? l.sessionId : undefined,
       grantsSessionId: l.sessionId,
+      // Asked once below for the step, not once per launcher.
+      nativeApproval: false,
     })
     if (answer === undefined) continue
-    let reason = ""
-    try { reason = String((JSON.parse(answer.content[0]?.text ?? "{}") as { reason?: unknown }).reason ?? "") } catch { /* the refusal still stands */ }
+    const reason = reasonOf(answer)
     return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId})${reason !== "" ? `: ${reason}` : ""}`
   }
-  return undefined
+  const first = now.launchers[0]
+  const here = first !== undefined && input.sessions.get(first.sessionId) !== undefined
+  const native = await nativeApprovalAnswer({
+    name: input.tool,
+    input: input.args,
+    ...(first === undefined ? {} : here ? { sessionId: first.sessionId } : { unidentified: first.sessionId }),
+    entry: "workflow",
+  })
+  return nativeRefusal(input.tool, native)
+}
+
+function nativeRefusal(tool: string, answer: GateAnswer): string | undefined {
+  if (answer === undefined) return undefined
+  const reason = reasonOf(answer)
+  return `tool "${tool}" needs an approval on every call${reason !== "" ? `: ${reason}` : ""}`
+}
+
+function reasonOf(answer: NonNullable<GateAnswer>): string {
+  try { return String((JSON.parse(answer.content[0]?.text ?? "{}") as { reason?: unknown }).reason ?? "") } catch { return "" }
 }
 
 /**

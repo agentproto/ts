@@ -188,6 +188,8 @@ export interface RuntimeHttpServerOptions {
     appCallToken?: string,
     /** `/tools` only: the caller named a session without proving it, so the grants its manifest carries are withheld. */
     bareClaim?: boolean,
+    /** The external entry this server answers. Set, a caller with no session still meets the approval a tool declared `approve` asks for; unset (the daemon's own in-process server), the caller asks it itself. */
+    entry?: "mcp" | "rest",
   ) => Promise<McpServer>
   /**
    * Optional — when wired, every `/mcp` request carrying a

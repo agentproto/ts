@@ -26,6 +26,7 @@ export async function assertCreatorMayCall(guard: GuardedToolCall | undefined, a
   const tool = action.kind === "tool" ? action.tool : action.kind === "agent" ? "agent_start" : undefined
   if (!guard || tool === undefined) return
   const principal = principalOfCreator(creator)
-  const why = await guard.refusal(principal, tool, action.inputs)
+  // The approval a tool declared `approve` asks for is asked when the job runs, for that run's content: not here.
+  const why = await guard.refusal(principal, tool, action.inputs, { nativeApproval: false })
   if (why !== undefined && principal.kind === "session") throw new ToolCallRefused(tool, principal.sessionId, why)
 }

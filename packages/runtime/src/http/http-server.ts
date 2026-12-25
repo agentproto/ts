@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport, nativeApprovalsReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -1479,7 +1479,7 @@ export async function startHttpServer(
       identityRefused: kind => { identityRefused[kind]++; identityDirty = true },
       claimClass: claimOnlyClassOf,
       foreignCredential: extractDeviceToken(req) ? "device" : requestEmbedToken(req) ? "widget" : presentsAppLinkSession(req, opts.appLinkKeyPath) ? "link" : undefined,
-      buildServer: c => opts.mcpServerFactory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, requestHttpBaseUrl(req), appCallTokenOf(req), c.bareClaim),
+      buildServer: c => opts.mcpServerFactory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, requestHttpBaseUrl(req), appCallTokenOf(req), c.bareClaim, "rest"),
       appRegistry: opts.appRegistry,
     })
   }
@@ -1544,7 +1544,7 @@ export async function startHttpServer(
         surface,
         credentialSessionOf(req),
         profile,
-        requestHttpBaseUrl(req), appCallTokenOf(req),
+        requestHttpBaseUrl(req), appCallTokenOf(req), undefined, "mcp",
       )
 
     const modernEnabled =
@@ -4955,7 +4955,7 @@ export async function startHttpServer(
               refused: totals.refused,
               byRoute: totals.byRoute,
               claimOnlyByClass: totals.claimOnlyByClass,
-              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...await reservedActsReportFresh(),
+              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...await reservedActsReportFresh(), nativeApprovals: nativeApprovalsReport(),
               enforces: {
                 mode,
                 surfaces: ["/mcp", ...IDENTITY_GATED_SESSION_ROUTES.map(r => r.label)],
