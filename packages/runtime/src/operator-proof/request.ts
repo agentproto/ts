@@ -24,6 +24,8 @@ import { clientKindOf } from "./client-kind.js"
 import { isLoopbackDirect } from "./loopback.js"
 import { plausibleProof } from "./proof.js"
 import { runWithReach } from "../apps/isolated/reach.js"
+import { requestAppOf } from "../apps/device-grant/request-app.js"
+import { APP_DEVICE_HEADER, sharedDeviceGrants } from "../apps/device-grant/shared.js"
 import { observeReservedAct } from "./reserved-acts.js"
 import { admitBodyForProof, admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
 import { configureProofKindOf, originAsTokenClosed } from "./origin-acceptance.js"
@@ -100,6 +102,9 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
   const bound = boundHost(req)
   const claim = claimOf(req)
   const sessionToken = first(req.headers[SESSION_TOKEN_HEADER])
+  // Present means present: an empty header is still a device header, and it is refused, never read as no token.
+  const deviceHeader = req.headers[APP_DEVICE_HEADER]
+  const appDeviceToken = deviceHeader === undefined ? undefined : (Array.isArray(deviceHeader) ? (deviceHeader.length === 1 ? deviceHeader[0]! : "") : deviceHeader)
   const method = req.method ?? "GET"
   const target = req.url ?? "/"
   // A proof that cannot be valid (not a direct local request, wrong host or port, bad form, outside the window)
@@ -117,6 +122,8 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
       if (memo) return memo
       if (scoped.has(req)) return (memo = { kind: "scope" })
       const bodyDone = digest === undefined || digest() !== undefined
+      // The app a device token is judged against is the edge's, known once the edge ran (`apps/device-grant/request-app.ts`).
+      const requestAppId = requestAppOf(req)
       const proof = callerProof({
         ...(presented !== undefined ? { operatorProof: presented } : {}),
         loopbackDirect,
@@ -129,8 +136,12 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
         ...(sessionToken !== undefined ? { sessionToken } : {}),
         ...(claim !== undefined ? { claimedSessionId: claim } : {}),
         verifySessionToken: t => verifySessionToken(t),
+        ...(appDeviceToken !== undefined ? { appDeviceToken } : {}),
+        ...(requestAppId !== undefined ? { requestAppId } : {}),
+        verifyAppDeviceToken: t => sharedDeviceGrants()?.verifyToken(t),
       })
-      if (bodyDone) memo = proof
+      // A device token is re-judged on each ask: its grant is read again (revoked or over stops it at once), and the app is known only after the edge.
+      if (bodyDone && appDeviceToken === undefined) memo = proof
       return proof
     },
   }

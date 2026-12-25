@@ -100,6 +100,7 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "inbound-endpoint", reason: "provider webhook: verified by the endpoint's own signature secret", match: (_r, _m, p) => /^\/inbound\/[^/]+$/.test(p) },
   { id: "device-pairing", reason: "pairing and device routes: an offer plus a human confirmation, or a device token, judged by the route", match: (_r, m, p) => deviceRoute(m, p) !== undefined },
   { id: "link-auth", reason: "link-token exchange: its credential is the link token and the signed identity in the body", match: (_r, m, p) => m === "POST" && /^\/apps\/(.+)\/link-auth$/.test(p) },
+  { id: "device-grant", reason: "device-grant request, exchange and revoke: judged by the edge (own host, own Origin) and by the route: the owner's confirmation, or a signature by a key that holds a grant", match: (_r, m, p) => m === "POST" && /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/.test(p) },
   { id: "parent-relay", reason: "per-session relay token, checked by the route", match: (_r, m, p) => m === "POST" && p === PARENT_RELAY_PATH },
   { id: "credential-relay", reason: "per-grant relay token, checked by the route", match: (_r, m, p) => m === "POST" && p === CREDENTIAL_RELAY_PATH },
   { id: "device-token-tool-call", reason: "an app tool call carrying a device token: grant, revocation and origin are judged by the route", match: (r, m, p) => m === "POST" && /^\/apps\/(.+)\/tool-call$/.test(p) && extractDeviceToken(r) !== undefined },

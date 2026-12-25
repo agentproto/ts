@@ -25,6 +25,7 @@ import { reachContentFromPreview } from "@agentproto/reach"
 
 import { APPROVAL_WITHHELD, isWithheldFor, mayReadByReach } from "./isolated-view.js"
 import { CardTicketError, type ApprovalRecord } from "./types.js"
+import { byRequester } from "./requester.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { UI_CARD_CHANNEL } from "./registry.js"
 import { approvalCardResourceUri } from "./card.js"
@@ -168,7 +169,11 @@ const cardListTool = defineTool<CardListInput, CardListOutput, CardDecideContext
 })
 
 export function requestedByText(record: ApprovalRecord): string {
-  return "sessionId" in record.requestedBy ? record.requestedBy.sessionId : "operator"
+  return byRequester(record.requestedBy, {
+    session: s => s.sessionId,
+    operator: () => "operator",
+    appDevice: d => `a page of the app ${d.appId} (key ${d.deviceId.slice(0, 12)}, not the operator)`,
+  })
 }
 
 function cardListDriver(): DriverHandle {

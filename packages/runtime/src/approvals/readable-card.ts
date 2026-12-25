@@ -36,6 +36,7 @@
 import { parseTargetId } from "../permissions/target-id.js"
 import type { ApprovalCategory, ApprovalControl, ApprovalReason, ApprovalSource } from "./classification.js"
 import { isSensitiveKey, PREVIEW_MAX_STRING } from "./masked-preview.js"
+import { byRequester } from "./requester.js"
 import type { ApprovalRequester } from "./types.js"
 
 /** The metadata key of a tool's card declaration. */
@@ -318,9 +319,11 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
     add("argument", label, isSensitiveKey(name) ? "hidden" : isEmpty(v) ? "(empty)" : quoted(show(v)))
   }
   const unlisted = Math.max(0, others.length - MAX_ARGS)
-  daemon("Requested by", "sessionId" in input.requester
-    ? `The agent in session ${input.requester.sessionId}${input.requesterOperator ? ` (operator ${oneLine(input.requesterOperator, 80)})` : ""}`
-    : "The operator")
+  daemon("Requested by", byRequester(input.requester, {
+    session: r => `The agent in session ${r.sessionId}${input.requesterOperator ? ` (operator ${oneLine(input.requesterOperator, 80)})` : ""}`,
+    operator: () => "The operator",
+    appDevice: d => `A page of the app ${oneLine(d.appId, 80)} (key ${d.deviceId.slice(0, 12)}), not the operator`,
+  }))
   daemon("Control", CONTROL_LABELS[input.control ?? "unknown"])
   daemon("State", input.state)
   if (notShown.length > 0 || unlisted > 0) {

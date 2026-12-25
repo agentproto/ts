@@ -7,6 +7,12 @@
  * write-tmp+rename, same recipe as `agentproto-dir.ts` / `task-ledger.ts`.
  * Everything reloads at boot: a pending request (and a live card ticket)
  * survives a daemon restart.
+ *
+ * Except a short-lived request (an id that starts with `apd_`, a device grant):
+ * it is written under `<homeDir>/.ephemeral/<id>/`, which no loader reads. It is
+ * never reloaded, so a restart closes it, and an older daemon that skips dot
+ * entries the same way never sees it at all (it can never become a request of
+ * the operator there). Such folders are pruned a day after they were written.
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -18,6 +24,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 
@@ -50,8 +57,39 @@ function readJsonIfExists<T>(path: string): T | undefined {
   }
 }
 
+/** The folder of the requests that never outlive the daemon process (see the module doc). */
+export const EPHEMERAL_APPROVALS_DIR = ".ephemeral"
+/** The id prefix of such a request. */
+export const EPHEMERAL_APPROVAL_PREFIX = "apd_"
+const EPHEMERAL_KEEP_MS = 24 * 60 * 60 * 1000
+export const isEphemeralApproval = (id: string): boolean => id.startsWith(EPHEMERAL_APPROVAL_PREFIX)
+
 function approvalDir(homeDir: string, id: string): string {
-  return join(homeDir, id)
+  return isEphemeralApproval(id) ? join(homeDir, EPHEMERAL_APPROVALS_DIR, id) : join(homeDir, id)
+}
+/** Where a request's files live (its id decides). */
+export const approvalDirOf = approvalDir
+/** Remove what a request that failed to open left behind. */
+export function removeApprovalDir(homeDir: string, id: string): void {
+  rmSync(approvalDir(homeDir, id), { recursive: true, force: true })
+}
+
+/** At start: the short-lived requests of an earlier process are not read (they are closed); their folders go after a day. */
+function pruneEphemeral(homeDir: string, now = Date.now()): void {
+  const dir = join(homeDir, EPHEMERAL_APPROVALS_DIR)
+  let entries: string[]
+  try {
+    entries = readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const id of entries) {
+    try {
+      if (now - statSync(join(dir, id)).mtimeMs > EPHEMERAL_KEEP_MS) rmSync(join(dir, id), { recursive: true, force: true })
+    } catch {
+      /* best effort */
+    }
+  }
 }
 
 function requestPath(homeDir: string, id: string): string {
@@ -93,7 +131,7 @@ function relayedPath(homeDir: string, id: string): string {
  *  takes as its `artifactPath` (relative to the governance workspace root,
  *  which IS this same `homeDir`). */
 export function payloadRelativePath(id: string): string {
-  return `${id}/payload.json`
+  return isEphemeralApproval(id) ? `${EPHEMERAL_APPROVALS_DIR}/${id}/payload.json` : `${id}/payload.json`
 }
 
 export function writePayload(homeDir: string, id: string, canonicalJson: string): void {
@@ -131,6 +169,7 @@ export function readCardTicket(homeDir: string, id: string): CardTicketRecord | 
 export function loadAllApprovals(homeDir: string): Map<string, ApprovalRecord> {
   const out = new Map<string, ApprovalRecord>()
   if (!existsSync(homeDir)) return out
+  pruneEphemeral(homeDir)
   let entries: string[]
   try {
     entries = readdirSync(homeDir)
