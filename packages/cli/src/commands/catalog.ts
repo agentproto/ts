@@ -437,7 +437,10 @@ export interface VerifyReport {
  *  bundle as verified. A failure (1) wins over unchecked (3). */
 export const VERIFY_EXIT_UNCHECKED = 3
 
-/** The download of a reserved bundle was refused for want of a right. */
+/** The download of a reserved bundle was refused for want of a right.
+ *  Reads the status out of `downloadTo`'s message ("... failed: HTTP 401"),
+ *  which is fragile on purpose for now: a typed error from the download code
+ *  will replace this text match when that code changes. */
 function isEntitlementRefusal(message: string): boolean {
   return /failed: HTTP (401|403)$/.test(message)
 }
