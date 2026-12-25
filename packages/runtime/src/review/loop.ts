@@ -546,7 +546,7 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
       const chain = launcherIdsOf(callerSessionId, (id) => registry.get(id))
       const ofAuthor = callerSessionId === workerSessionId || chain.ids.includes(workerSessionId)
       // A chain that cannot be read to its end may hide the author.
-      const unreadable = chain.cut || chain.ids.some((id) => !registry.get(id))
+      const unreadable = chain.cut || [callerSessionId, ...chain.ids].some((id) => !registry.get(id))
       if (!ofAuthor && !unreadable) return undefined
       const why = ofAuthor
         ? `is the author of review loop ${loopId} or was launched from it`

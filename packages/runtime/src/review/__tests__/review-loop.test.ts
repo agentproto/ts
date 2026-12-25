@@ -554,6 +554,30 @@ describe("review loop — who may cancel", () => {
     await loop.owner.call("review_cancel", { runId: loop.id })
   })
 
+  it("not a caller the registry does not know", async () => {
+    const loop = await running()
+    await refusedBoth(loop, "sess-unregistered")
+    await loop.owner.call("review_cancel", { runId: loop.id })
+  })
+
+  it("an external row the registry holds", async () => {
+    expect(registry.touchExternal({ id: "claude-desktop", host: "claude-desktop" })?.id).toBe("claude-desktop")
+    const loop = await running()
+    const res = await (await loop.as("claude-desktop")).call("review_cancel", { runId: loop.id })
+    expect(res.body.cancelled, res.text).toBe(true)
+  })
+
+  it("the starter, even once the registry no longer holds it", async () => {
+    const starter = spawn({})
+    registry.get(authorId)!.allowPromptFrom = [starter]
+    const loop = await running(starter)
+    registry.kill(starter)
+    expect(registry.forgetSession(starter)).toBe("forgotten")
+    expect(registry.get(starter)).toBeUndefined()
+    const res = await (await loop.as(starter)).call("review_cancel", { runId: loop.id })
+    expect(res.body.cancelled, res.text).toBe(true)
+  })
+
   it("a descendant of the author that started the loop", async () => {
     const child = spawn({ parentSessionId: authorId })
     registry.get(authorId)!.allowPromptFrom = [child]
