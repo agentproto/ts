@@ -260,6 +260,13 @@ export interface ApprovalStep {
   /** Give up waiting after this long — the step resolves as REJECTED with
    *  `who: "timeout"` (the host decides; the runtime enforces it). */
   timeoutMs?: number
+  /** `cancel`: a timeout cancels the run (AIP-15 `on_timeout`). Absent: it is
+   *  a rejection like any other. */
+  onTimeout?: "cancel"
+  /** Whether this decision ends the workflow (AIP-15 `next: $end`): the steps
+   *  after this one are skipped and the run succeeds. Read for a step of the
+   *  workflow's own top-level list only. */
+  endsWorkflow?: (decision: { approved: boolean; who: string }) => boolean
   onApprove?: readonly RunStep[]
   onReject?: readonly RunStep[]
 }
@@ -842,6 +849,9 @@ export interface ApprovalRequest {
   /** The step's `timeoutMs` when set — the host may enforce it itself; the
    *  runtime's default when the host doesn't is to wait forever. */
   timeoutMs?: number
+  /** `cancel`: when `timeoutMs` elapses the host cancels the run as well as
+   *  answering `{ approved: false, who: "timeout" }`. */
+  onTimeout?: "cancel"
 }
 
 export interface ResumeRequest {

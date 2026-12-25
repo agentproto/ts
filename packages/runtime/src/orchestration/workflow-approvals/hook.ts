@@ -36,7 +36,14 @@ export interface PendingApproval {
 }
 
 export interface ApproveHookDeps {
-  state: { run: WorkflowRun; pendingApprovals?: Map<string, PendingApproval> }
+  state: {
+    run: WorkflowRun
+    pendingApprovals?: Map<string, PendingApproval>
+    /** What `on_timeout: cancel` needs to cancel the run, as `WorkflowRunner.cancel` does. */
+    cancelled?: boolean
+    abort?: AbortController
+    eventLog?: { append: (event: { type: "run.cancelled"; data: Record<string, never> }) => unknown }
+  }
   signal: AbortSignal
   sessionEvents: SessionEventBus
   persist?: () => void
@@ -130,7 +137,14 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         requestedAt,
         ts: requestedAt,
       })
-      if (req.timeoutMs !== undefined) timer = setTimeout(() => finish({ approved: false, who: "timeout" }, "timeout"), req.timeoutMs)
+      const expire = (): void => {
+        finish({ approved: false, who: "timeout" }, "timeout")
+        if (req.onTimeout !== "cancel" || signal.aborted) return
+        state.cancelled = true
+        state.abort?.abort()
+        state.eventLog?.append({ type: "run.cancelled", data: {} })
+      }
+      if (req.timeoutMs !== undefined) timer = setTimeout(expire, req.timeoutMs)
       signal.addEventListener("abort", onAbort, { once: true })
       // What the rules say is read after the step is parked (the step is visible and answerable by its owner meanwhile). A delegate is
       // told to retry until the reading ends, and an error never approves: the request is then for the owner alone.
