@@ -3,7 +3,7 @@
   "lineLimit": 1500,
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3053,
-    "packages/runtime/src/apps/tools.ts": 4177,
+    "packages/runtime/src/apps/tools.ts": 4142,
     "packages/runtime/src/config/config-schema.ts": 3381,
     "packages/runtime/src/host-registry.ts": 1536,
     "packages/runtime/src/http/http-server.ts": 8984,
