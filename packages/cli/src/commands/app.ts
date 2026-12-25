@@ -42,6 +42,7 @@ import {
   unpackApp,
   type PackDenyRules,
   isRelease,
+  parseRequiredApps,
 } from "@agentproto/app"
 import { ensureAppUiBuilt } from "@agentproto/runtime/app-ui-build"
 import { pathExists } from "./skill-install/shared.js"
@@ -1364,6 +1365,12 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       process.stderr.write(
         `agentproto app pack: 'requires.agentproto' in APP.md must be a quoted release such as "2.1.0", got ${JSON.stringify(minimum)}.\n`,
       )
+      return 1
+    }
+    try {
+      parseRequiredApps(front.requires) // the manifest loader's own rules
+    } catch (err) {
+      process.stderr.write(`agentproto app pack: invalid 'requires' in APP.md: ${err instanceof Error ? err.message : String(err)}\n`)
       return 1
     }
     const dependencies = catalogDependencies(front.requires) // list form or `{ apps }`

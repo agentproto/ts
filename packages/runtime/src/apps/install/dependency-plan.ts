@@ -177,8 +177,12 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     if (by === undefined) return
     if (!step.requiredBy.includes(by)) step.requiredBy.push(by)
     if (range === undefined) return
-    const earlier = step.ranges.find(r => r.by !== by)
-    if (!step.ranges.some(r => r.by === by && r.range === range)) step.ranges.push({ by, range })
+    // The same requester asking for the same range again was already judged.
+    if (step.ranges.some(r => r.by === by && r.range === range)) return
+    const version = step.version
+    // Only another requester whose range the version really fails is worth naming.
+    const earlier = version === undefined ? undefined : step.ranges.find(r => r.by !== by && !satisfies(version, r.range))
+    step.ranges.push({ by, range })
     if (step.version === undefined) {
       problems.push({
         code: "version-unknown",

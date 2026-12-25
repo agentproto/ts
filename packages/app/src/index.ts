@@ -65,6 +65,7 @@ export type {
 } from "./exposed-tools.js"
 export {
   parseServiceList,
+  parseRequiredApps,
   DEFAULT_SERVICE_IDLE_STOP_MS,
   DEFAULT_SERVICE_START_TIMEOUT_MS,
 } from "./manifest-fields.js"

@@ -12964,7 +12964,7 @@
   },
   {
     "name": "app_install_plan",
-    "description": "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, optional ones, and every problem that makes the plan not installable. When the plan is installable the result carries a single-use `planToken`, valid for 5 minutes, for `app_install_plan_apply`.",
+    "description": "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, optional ones, and every problem that makes the plan not installable.",
     "inputSchema": {
       "type": "object",
       "properties": {

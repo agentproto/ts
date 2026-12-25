@@ -118,14 +118,36 @@ describe("computeInstallPlan", () => {
     expect(p.installable).toBe(false)
   })
 
-  it("a second range that the version breaks names both requesters", async () => {
+  it("an earlier range the version satisfies is not named in a later conflict", async () => {
     const p = await plan({ appId: "@acme/app" }, [
       ref(entry("@acme/app", "1.0.0", [{ id: "@acme/left" }, { id: "@acme/right" }])),
       ref(entry("@acme/left", "1.0.0", [{ id: "@acme/base", version: "^2" }])),
       ref(entry("@acme/right", "1.0.0", [{ id: "@acme/base", version: "^1" }])),
       ref(entry("@acme/base", "2.0.0")),
     ])
-    expect(p.problems.map(x => x.message)).toEqual(['"@acme/base" 2.0.0 does not satisfy both @acme/left (^2) and @acme/right (^1).'])
+    expect(p.problems.map(x => x.message)).toEqual(['"@acme/base" 2.0.0 does not satisfy @acme/right (^1).'])
+  })
+
+  it("a second range that the version also breaks names both requesters", async () => {
+    const p = await plan({ appId: "@acme/app" }, [
+      ref(entry("@acme/app", "1.0.0", [{ id: "@acme/left" }, { id: "@acme/right" }])),
+      ref(entry("@acme/left", "1.0.0", [{ id: "@acme/base", version: "^1" }])),
+      ref(entry("@acme/right", "1.0.0", [{ id: "@acme/base", version: "^3" }])),
+      ref(entry("@acme/base", "2.0.0")),
+    ])
+    expect(p.problems.map(x => x.message)).toEqual([
+      '"@acme/base" 2.0.0 does not satisfy @acme/left (^1).',
+      '"@acme/base" 2.0.0 does not satisfy both @acme/left (^1) and @acme/right (^3).',
+    ])
+  })
+
+  it("the same requester asking for the same range twice gives one problem", async () => {
+    const p = await plan({ appId: "@acme/app" }, [
+      ref(entry("@acme/app", "1.0.0", [{ id: "@acme/left" }])),
+      ref(entry("@acme/left", "1.0.0", [{ id: "@acme/base", version: "^1" }, { id: "@acme/base", version: "^1" }])),
+      ref(entry("@acme/base", "2.0.0")),
+    ])
+    expect(p.problems.map(x => x.message)).toEqual(['"@acme/base" 2.0.0 does not satisfy @acme/left (^1).'])
   })
 
   it("a declared range with no catalog version is version-unknown", async () => {

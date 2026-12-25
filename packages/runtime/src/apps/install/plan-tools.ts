@@ -7,8 +7,7 @@ import { catalogDependencies, type AppCatalogFile } from "../catalog.js"
 import type { AppRegistry } from "../registry.js"
 import { errorResult, textResult } from "../tools.js"
 import type { RemoteCatalogEntryRef } from "./catalog-entries.js"
-import { computeInstallPlan, type InstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
-import { createPlanStore } from "./plan-store.js"
+import { computeInstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
 import { runInstallPreflight, type InstallPreflightCheck } from "./preflight.js"
 
 export interface InstallPlanToolsDeps {
@@ -42,14 +41,11 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
 }
 
 export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToolsDeps): void {
-  const plans = createPlanStore<InstallPlan>()
-
   server.tool(
     "app_install_plan",
     "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, " +
       "in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, " +
-      "optional ones, and every problem that makes the plan not installable. When the plan is installable the result carries a single-use " +
-      "`planToken`, valid for 5 minutes, for `app_install_plan_apply`.",
+      "optional ones, and every problem that makes the plan not installable.",
     {
       appId: z.string().optional().describe("The app to install, as a catalog lists it. Give this or `dir`."),
       catalogUrl: z
@@ -90,8 +86,7 @@ export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToo
           plan.installable = false
         }
       }
-      const planToken = plan.installable ? plans.issue(plan) : undefined
-      return textResult({ ...plan, ...(warnings.length > 0 ? { warnings } : {}), ...(planToken !== undefined ? { planToken } : {}) })
+      return textResult({ ...plan, ...(warnings.length > 0 ? { warnings } : {}) })
     },
   )
 }

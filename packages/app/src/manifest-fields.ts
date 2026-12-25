@@ -173,6 +173,16 @@ function appRequirementList(v: unknown, key: string, fail: Fail): readonly AppRe
   return entries
 }
 
+/** The `requires.apps` entries of an APP.md `requires` value (the direct list
+ *  or the `{ apps }` object), checked by the same rules as the manifest
+ *  loader. Throws an `Error` naming the offending entry. */
+export function parseRequiredApps(requires: unknown): readonly AppRequirement[] {
+  const fail: Fail = message => new Error(message)
+  if (Array.isArray(requires)) return appRequirementList(requires, "requires", fail)
+  if (isRecord(requires)) return appRequirementList(requires.apps, "requires.apps", fail)
+  return []
+}
+
 const SERVICE_NAME_RE = /^[a-z][a-z0-9-]*$/
 // Verbatim `services[].cwd` pattern from AIP-53 APP.schema.json: relative, no `..` segment.
 const SERVICE_CWD_RE = /^(?!\/)(?!(?:.*\/)?\.\.(?:\/|$)).*\S/

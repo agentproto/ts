@@ -47,29 +47,26 @@ function setup(preflightChecks: readonly InstallPreflightCheck[] = []) {
 }
 
 describe("app_install_plan tool", () => {
-  it("an installable plan lists the steps and carries a planToken; the registry is untouched", async () => {
+  it("an installable plan lists the steps; the registry is untouched", async () => {
     const { appRegistry, call } = setup()
     const before = JSON.stringify(appRegistry.listApps())
     const { body } = await call({ appId: "@acme/app" })
     expect(body.installable).toBe(true)
     expect(body.steps.map((s: { appId: string }) => s.appId)).toEqual(["@acme/base", "@acme/app"])
-    expect(body.planToken).toMatch(/^[0-9a-f]{32}$/)
     expect(JSON.stringify(appRegistry.listApps())).toBe(before)
   })
 
-  it("a plan with a problem has no token", async () => {
+  it("a plan with a problem is not installable", async () => {
     const { body } = await setup().call({ appId: "@acme/lonely" })
     expect(body.installable).toBe(false)
     expect(body.problems[0]).toMatchObject({ code: "not-found", appId: "@acme/gone" })
-    expect(body.planToken).toBeUndefined()
   })
 
-  it("a refusing check gives a `refused` problem with its refusalCode, and no token", async () => {
+  it("a refusing check gives a `refused` problem with its refusalCode", async () => {
     const deny: InstallPreflightCheck = async () => [{ appId: "@acme/base", code: "acme-denied", reason: "not allowed" }]
     const { body } = await setup([deny]).call({ appId: "@acme/app" })
     expect(body.installable).toBe(false)
     expect(body.problems).toEqual([{ code: "refused", appId: "@acme/base", refusalCode: "acme-denied", message: '"@acme/base" cannot be installed: not allowed' }])
-    expect(body.planToken).toBeUndefined()
   })
 
   it("refuses `appId` and `dir` together, or neither", async () => {
