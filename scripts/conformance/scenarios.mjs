@@ -589,8 +589,9 @@ export async function c11TurnEnd(ctx) {
 /**
  * What a start answer says about a default model that gave way: which model was
  * declared, why it was not applied, which one runs. The cause is read from the
- * structured `modelApplyRejection` when the record has it; a session in a box
- * only relays the warning. Null without a warning that names both models. Pure.
+ * structured `modelApplyRejection` when the record has it; for a session in a
+ * box the host relays the box's model and its "[model]" warning, nothing more.
+ * Null without a warning that names both models. Pure.
  */
 export function readFallback(descriptor) {
   for (const warning of Array.isArray(descriptor?.warnings) ? descriptor.warnings : []) {
@@ -608,7 +609,9 @@ export function readFallback(descriptor) {
  * said so. The second one needs all of: a warning naming the declared and the
  * running model; the turn reported the model the session recorded; the declared
  * model does not exist here ("model not found", not a rate limit or a transport
- * error). Anything short of that is the silent vendor default. Pure.
+ * error). Anything short of that is the silent vendor default. Ids and cause
+ * are compared exactly, not with `sameModel`: "a/x" running as "b/x" is another
+ * provider, and an unknown wording must be looked at before it is trusted. Pure.
  */
 export function judgeDefaultTurn({ declared, reported, descriptor }) {
   if (!reported) return { error: `a model-less spawn completed a turn without reporting its model (declared default ${declared})` }

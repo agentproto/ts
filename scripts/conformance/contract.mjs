@@ -12,7 +12,9 @@
  * ## Result model
  *
  * Every cell (adapter x scenario) ends in exactly ONE status:
- *   pass     the scenario ran and every assertion held.
+ *   pass     the scenario ran and every assertion held. An optional `reason`
+ *            is a note on HOW it passed (C12's named fallback): the matrix
+ *            shows "pass (see note)" and lists it. It still counts as a pass.
  *   fail     it ran and an assertion failed, or the harness errored. `error`
  *            carries the FIRST error line, never a bare exit code.
  *   n/a      the adapter does not declare the capability the scenario
