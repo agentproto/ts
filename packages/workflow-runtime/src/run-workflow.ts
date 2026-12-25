@@ -188,6 +188,17 @@ export class WorkflowCancelledError extends Error {
   }
 }
 
+/**
+ * An approval with `on_timeout: cancel` timed out: the run is over. Unlike any
+ * other failure of an item, a tolerant fan-out does not collect it.
+ */
+class ApprovalTimeoutCancelError extends WorkflowCancelledError {
+  constructor(stepId: string, timeoutMs: number | undefined) {
+    super(stepId)
+    this.message = `approval step '${stepId}' timed out after ${timeoutMs}ms: run cancelled (on_timeout: cancel)`
+  }
+}
+
 interface RunState {
   readonly input: unknown
   readonly steps: Record<string, unknown>
@@ -1513,7 +1524,7 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: out } : out
           breaker.settle()
         } catch (err) {
-          if (!tolerant) {
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) {
             failed = true
             throw err
           }
@@ -1569,7 +1580,8 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: prev } : prev
           breaker.settle()
         } catch (err) {
-          if (!tolerant) throw err
+          if (err instanceof ApprovalTimeoutCancelError) next = items.length // no new item starts
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) throw err
           results[idx] = { status: "rejected", index: idx, item: items[idx], error: errorMessage(err) }
           reportItemFailure(err, wrapped, stageId)
           breaker.settle(err)
@@ -1684,7 +1696,7 @@ async function execStepBody(
       const decision: ApprovalDecision =
         typeof raw === "boolean" ? { approved: raw, who: "host" } : raw
       if (step.onTimeout === "cancel" && !decision.approved && decision.who === "timeout") {
-        throw new Error(`approval step '${step.id}' timed out after ${step.timeoutMs}ms: run cancelled (on_timeout: cancel)`)
+        throw new ApprovalTimeoutCancelError(step.id, step.timeoutMs)
       }
       const approved = decision.approved
       const followups = approved

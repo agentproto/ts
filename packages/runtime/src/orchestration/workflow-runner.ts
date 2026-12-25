@@ -105,6 +105,7 @@ import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
+import { cancelExecutingRun } from "./workflow-approvals/cancel-run.js"
 import type { WorkflowRequests } from "../approvals/workflow-requests/requests.js"
 
 export type {
@@ -1903,6 +1904,10 @@ async function executeRunWorkflowBody(
       },
     })
 
+    // A tolerant fan-out returns what it has when the run is cancelled: as the
+    // last step, it must not turn the cancelled run into a success.
+    if (signal.aborted) throw new Error("run cancelled")
+
     // Success — close out every stage/step. A step that started but whose
     // completion was never observed is done (fallback for any missed hook);
     // one that never started at all (an untaken branch arm, F31/F22) is
@@ -3379,18 +3384,7 @@ export function createWorkflowRunner(opts: {
         notifyCallerOfOutcome(runId)
         return
       }
-      // The engine doesn't observe the abort mid-turn: end + archive the
-      // run's open step sessions now (which also ends any in-flight wait).
-      state.agents?.releaseAll().catch(err => {
-        console.warn(`[workflow-runner] releasing step sessions for cancelled run ${runId} failed:`, err)
-      })
-      if (state.run.status === "running" || state.run.status === "awaiting-input" || state.run.status === "awaiting-approval") {
-        ensureFull(state)
-        state.run.status = "cancelled"
-        state.run.endedAt = new Date().toISOString()
-        markDirty(state)
-        state.eventLog?.append({ type: "run.cancelled", data: {} })
-      }
+      cancelExecutingRun(state, () => markDirty(state), () => ensureFull(state))
     },
 
     retry: async (originalRunId, retryInput) => {

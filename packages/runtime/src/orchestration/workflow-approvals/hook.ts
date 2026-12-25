@@ -23,6 +23,7 @@ import { workflowTarget } from "../../permissions/target-id.js"
 import { ledgerActorOf } from "../../approvals/delegated.js"
 import type { AppStateEventInput } from "../../apps/state.js"
 import type { SessionEventBus } from "../../sessions/event-bus.js"
+import { cancelExecutingRun, type CancellableRun } from "./cancel-run.js"
 
 /** One parked approval step of a live run. */
 export interface PendingApproval {
@@ -36,14 +37,7 @@ export interface PendingApproval {
 }
 
 export interface ApproveHookDeps {
-  state: {
-    run: WorkflowRun
-    pendingApprovals?: Map<string, PendingApproval>
-    /** What `on_timeout: cancel` needs to cancel the run, as `WorkflowRunner.cancel` does. */
-    cancelled?: boolean
-    abort?: AbortController
-    eventLog?: { append: (event: { type: "run.cancelled"; data: Record<string, never> }) => unknown }
-  }
+  state: CancellableRun & { pendingApprovals?: Map<string, PendingApproval> }
   signal: AbortSignal
   sessionEvents: SessionEventBus
   persist?: () => void
@@ -139,10 +133,7 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
       })
       const expire = (): void => {
         finish({ approved: false, who: "timeout" }, "timeout")
-        if (req.onTimeout !== "cancel" || signal.aborted) return
-        state.cancelled = true
-        state.abort?.abort()
-        state.eventLog?.append({ type: "run.cancelled", data: {} })
+        if (req.onTimeout === "cancel" && !signal.aborted) cancelExecutingRun(state, persist)
       }
       if (req.timeoutMs !== undefined) timer = setTimeout(expire, req.timeoutMs)
       signal.addEventListener("abort", onAbort, { once: true })

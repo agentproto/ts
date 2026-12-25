@@ -86,6 +86,25 @@ describe("approval decisions", () => {
     expect((await run(steps("cancel"), NO)).ran).toEqual([])
   })
 
+  it.each([1, 2])("on_timeout: cancel is not collected by a tolerant map (parallelism %i)", async (parallelism) => {
+    const body = [ask({ timeout_ms: 5, on_timeout: "cancel" }), work("a")]
+    const map = { id: "each", kind: "map", over: "$input.items", parallelism, onError: "collect", steps: body }
+    let asked = 0
+    await expect(run([map, work("after")], () => (asked++, LATE))).rejects.toThrow(/run cancelled/)
+    expect(asked).toBe(parallelism)
+  })
+
+  it("on_timeout: cancel is not collected by a tolerant pipeline", async () => {
+    const approval = compile([ask({ timeout_ms: 5, on_timeout: "cancel" })]).steps[0]!
+    let asked = 0
+    const pipeline = {
+      kind: "pipeline" as const, id: "p", concurrency: 1, onError: "collect" as const, over: () => [1, 2], stages: [() => approval],
+    }
+    const approve = async () => (asked++, LATE)
+    await expect(runWorkflow({ workflow: { id: "wf", steps: [pipeline] }, input: {}, approve })).rejects.toThrow(/run cancelled/)
+    expect(asked).toBe(1)
+  })
+
   it("tells the host that a timeout cancels the run", async () => {
     const seen: ApprovalRequest[] = []
     await run([ask({ timeout_ms: 5, on_timeout: "cancel" })], (req) => (seen.push(req), YES))
