@@ -3,8 +3,9 @@
  * Checked at install and update (`performInstall`) and before the app is
  * started (`app_run`, `app_call`, its services, its own and exposed tools, and any
  * run of its workflows, whoever starts it: a tool call, a routine, a cron job, a
- * retry). The daemon tools of its page keep working. A refusal leaves everything
- * as it was: an app installed before the host went back to an older release
+ * retry). Its sessions are not resumed, restarted or continued either
+ * (`../session-refusals/host-release.ts`). The daemon tools of its page keep
+ * working. A refusal leaves everything as it was: an app installed before the host went back to an older release
  * stays installed, with its data, and starts again once the host is updated.
  */
 import { readFile } from "node:fs/promises"

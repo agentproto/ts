@@ -86,6 +86,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         "The old session is not closed by this tool; use `session_handoff` when the source should be replaced and close itself.",
         "An overridden `model` or `access.profileRef` is validated like `agent_start`; an ineligible one fails the spawn instead of landing on a wrong wallet.",
         "Only the owner of the session (its spawner, the operator, itself or an ancestor) may drive it, unless a `session:control` grant admits the caller.",
+        "A session of an app that needs a newer agentproto (`requires.agentproto`) is refused until this one is updated; no checkpoint is written.",
       ],
     },
     session_handoff: {
@@ -113,6 +114,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         "`context: \"none\"` cannot change the harness.",
         "On a self-handoff `notes` is the only summary the successor gets (the caller cannot be asked mid-turn), and `askSource` is always false.",
         "`closeSource` defaults to true and is ignored for in-place modes; `fellBackTo` shows the mode that really ran when it differs.",
+        "A session of an app that needs a newer agentproto (`requires.agentproto`) is refused until this one is updated: `spawn_refused`, and the source stays open.",
       ],
     },
     session_migrate: {
@@ -171,7 +173,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
         "Generic `command` sessions have no resume path and return an error.",
         "`mcpServers` fully replaces the old mounts (it is not merged); `[]` restarts with none.",
         "An ACP-origin session resumes at the ACP level; only `preferNativeTerminal: true` opts it into a provider-native terminal resume. `cols` and `rows` (defaults 80 and 24) matter only for PTY resumes.",
-        "A scoped orchestrator can restart only sessions in its own subtree.",
+        "A scoped orchestrator can restart only sessions in its own subtree. A session of an app that needs a newer agentproto (`requires.agentproto`) is refused, like a prompt to it, until this one is updated.",
       ],
     },
     session_continue_interrupted: {

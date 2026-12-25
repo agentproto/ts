@@ -33,7 +33,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
 import { adoptConversationId, restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
-import { unusableHarnessMessage } from "../harness-slug-hint.js"
+import { recordedSessionProblem } from "../apps/session-refusals/host-release.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "../orchestration/agent-role-refresh.js"
@@ -4257,7 +4257,7 @@ export function createSessionsRegistry(opts?: {
     const cwd = rt.desc.cwd
     // isResumable guaranteed all three; this only re-narrows them for the type-checker.
     if (!adapterSlug || !adapterSessionId || !cwd) return
-    if (unusableHarnessMessage(adapterSlug, rt.desc.meta)) throw new Error(`session "${rt.desc.id}" cannot be resumed: ${unusableHarnessMessage(adapterSlug, rt.desc.meta)}`)
+    const problem = recordedSessionProblem(registry, adapterSlug, rt.desc.meta); if (problem) throw new Error(`session "${rt.desc.id}" cannot be resumed: ${problem}`)
     if (rt.resumePromise) {
       await rt.resumePromise
       return
@@ -9391,7 +9391,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) return { status: "skipped", reason: "already-live" }
       // Base eligibility (§5): agent-cli with the resume essentials and not
       // archived. PTY/command/archived rows are never in-place resumable.
-      if (!isResumable(rt.desc) || unusableHarnessMessage(rt.desc.adapterSlug ?? "", rt.desc.meta)) return { status: "skipped", reason: "not-resumable" }
+      if (!isResumable(rt.desc) || recordedSessionProblem(registry, rt.desc.adapterSlug ?? "", rt.desc.meta)) return { status: "skipped", reason: "not-resumable" }
       if (isRetired(rt.desc)) return { status: "skipped", reason: "retired" }
       // Eager-only clause layered on top of the base predicate (§5): the boot
       // pass resurrects ONLY rows the daemon restart itself killed. Operator
