@@ -719,7 +719,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       ok: false,
       code: "resume_cwd_missing",
       message:
-        `agent_start: session ${resumed.sessionId} worked in ${resumed.cwd}, which no longer exists. ` +
+        `agent_start: session ${resumed.sessionId} worked in ${resumed.cwd}, which no longer exists or cannot be read. ` +
         "Restore that folder, or pass `cwd` to resume the conversation somewhere else.",
       details: { sessionId: resumed.sessionId, cwd: resumed.cwd },
     }

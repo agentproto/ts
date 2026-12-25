@@ -4,12 +4,12 @@
  * explicit `cwd` still wins, and a folder that is gone is refused by name.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
-import { spawnAgentSession, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let tmp: string
@@ -69,8 +69,8 @@ function endedSession(extra: { adapterSlug?: string } = {}) {
   return prev
 }
 
-const resume = (input: Partial<SpawnAgentSessionInput>) =>
-  spawnAgentSession({ registry, resolveAgentAdapter }, { adapter: "mock-adapter", ...input } as SpawnAgentSessionInput)
+const resume = (input: Partial<SpawnAgentSessionInput>, deps: Partial<SpawnAgentSessionDeps> = {}) =>
+  spawnAgentSession({ registry, resolveAgentAdapter, ...deps }, { adapter: "mock-adapter", ...input } as SpawnAgentSessionInput)
 
 describe("resumeSessionId without cwd", () => {
   it.each(["session id", "adapter conversation id"])("keeps the original folder, resumed by %s", async kind => {
@@ -121,6 +121,74 @@ describe("resumeSessionId without cwd", () => {
     endedSession({ adapterSlug: "other-adapter" }).adapterSessionId = "shared-id"
     const result = await resume({ resumeSessionId: "shared-id" })
     expect(result).toMatchObject({ ok: true, descriptor: { cwd: active } })
+  })
+
+  it("finds an archived session by its adapter conversation id", async () => {
+    const prev = endedSession()
+    registry.archiveSession(prev.id)
+    const result = await resume({ resumeSessionId: prev.adapterSessionId! })
+    expect(result).toMatchObject({ ok: true, descriptor: { cwd: origin, resumedFrom: prev.id } })
+  })
+
+  it("finds a session moved to cold history by its adapter conversation id", async () => {
+    registry.shutdown()
+    registry = createSessionsRegistry({ persistPath: join(tmp, "sessions.json"), terminalRowSweepMs: 0 })
+    const prev = endedSession()
+    registry.get(prev.id)!.startedAt = "2026-01-01T00:00:00.000Z"
+    // Newer finished rows fill the hot budget (200), so the sweep parks `prev`.
+    for (let i = 0; i < 200; i++) endedSession()
+    registry.compactTerminalRows({ nowMs: Date.now() + 24 * 60 * 60_000 })
+    expect(registry.get(prev.id)?.cold).toBe(true)
+    const result = await resume({ resumeSessionId: prev.adapterSessionId! })
+    expect(result).toMatchObject({ ok: true, descriptor: { cwd: origin, resumedFrom: prev.id } })
+  })
+
+  it.each([
+    ["belongs to another adapter", { adapterSlug: "other-adapter" }],
+    ["has no recorded conversation", { adapterSessionId: undefined }],
+  ])("ignores the folder of a session that %s, even when it is gone", async (_why, patch) => {
+    const prev = endedSession()
+    Object.assign(registry.get(prev.id)!, patch)
+    rmSync(origin, { recursive: true })
+    const result = await resume({ resumeSessionId: prev.id })
+    expect(result).toMatchObject({ ok: true, descriptor: { cwd: active } })
+    expect(starts[0]?.resumeSessionId).toBeUndefined()
+  })
+
+  // Root reads through any mode, so there is nothing to observe there.
+  it.skipIf(process.getuid?.() === 0)("refuses a folder that cannot be read (EACCES)", async () => {
+    const prev = endedSession()
+    const closed = join(tmp, "closed")
+    mkdirSync(join(closed, "sub"), { recursive: true })
+    registry.get(prev.id)!.cwd = join(closed, "sub")
+    chmodSync(closed, 0o000)
+    try {
+      const result = await resume({ resumeSessionId: prev.id })
+      expect(result).toMatchObject({ ok: false, code: "resume_cwd_missing" })
+    } finally {
+      chmodSync(closed, 0o700)
+    }
+  })
+
+  it.each([
+    ["on request", { worktree: true }, "on-request"],
+    ["by policy", {}, "always"],
+  ] as const)("cuts no worktree %s when neither cwd nor workspaceSlug is given", async (_how, input, mode) => {
+    const prev = endedSession()
+    const provisionWorktree = vi.fn()
+    const result = await resume({ resumeSessionId: prev.id, ...input }, { resolveWorktreeIsolation: async () => mode, provisionWorktree })
+    expect(result).toMatchObject({ ok: false, code: "worktree_requires_explicit_repo" })
+    expect(provisionWorktree).not.toHaveBeenCalled()
+  })
+
+  it("cuts the worktree from the original folder when only a workspaceSlug is given", async () => {
+    const prev = endedSession()
+    const provisionWorktree = vi.fn(async () => ({ isolated: false as const, reason: "not-a-git-repo" as const }))
+    await resume(
+      { resumeSessionId: prev.id, workspaceSlug: "active", worktree: { async: false } },
+      { resolveWorktreeIsolation: async () => "on-request", provisionWorktree },
+    )
+    expect(provisionWorktree).toHaveBeenCalledWith(expect.objectContaining({ cwd: origin }))
   })
 
   it("does not read the in-box folder of a sandbox session as a host folder", async () => {
