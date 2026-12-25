@@ -184,7 +184,7 @@ describe("computeInstallPlan", () => {
     expect(p.problems).toEqual([
       { code: "unreadable", appId: "@acme/local", message: 'The local catalog lists "@acme/local" at "/apps/local", but its APP.md declares "@acme/other".' },
     ])
-    expect(p.steps).toEqual([])
+    expect(ids(p)).toEqual(["@acme/app"])
     expect(p.installable).toBe(false)
   })
 
