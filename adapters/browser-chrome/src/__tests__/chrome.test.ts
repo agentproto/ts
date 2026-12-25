@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { createServer as createNetServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -170,6 +171,46 @@ describe("launch and attach against a stub Chrome binary that speaks minimal CDP
     expect(lines.join("\n")).not.toContain(SECRET)
     expect(readFileSync(logFile, "utf8").split("\n").filter((l) => l.includes('"kind":"argv"')).join("\n")).not.toContain(SECRET)
   }, 60_000)
+
+  it("with a fixed port, finds the endpoint through /json/version (Chrome writes no DevToolsActivePort then)", async () => {
+    const free = await new Promise<number>((resolve) => {
+      const srv = createNetServer()
+      srv.listen(0, "127.0.0.1", () => {
+        const port = (srv.address() as { port: number }).port
+        srv.close(() => resolve(port))
+      })
+    })
+    const provider = createChromeProvider({ dataDir: join(root, "fixed-data"), executablePath: STUB })
+    const instance = await provider.launch({ label: "fixed", port: free, timeoutMs: 5_000, env: { STUB_CHROME_LOG: join(root, "fixed.log") } }, {})
+    try {
+      expect(instance.endpoints.cdp).toBe(`ws://127.0.0.1:${free}/devtools/browser/stub`)
+      expect((await instance.health()).ok).toBe(true)
+      expect(readLog(join(root, "fixed.log")).find((e) => e.kind === "argv")?.args).toContain(`--remote-debugging-port=${free}`)
+    } finally {
+      await instance.stop()
+    }
+  }, 60_000)
+
+  it("refuses a fixed port another program already holds, without spawning", async () => {
+    const holder = createNetServer()
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()))
+    const port = (holder.address() as { port: number }).port
+    let spawned = 0
+    const provider = createChromeProvider({
+      dataDir: join(root, "busy-data"),
+      executablePath: STUB,
+      spawn: (): ChromeProcess => {
+        spawned++
+        throw new Error("spawn must not be called")
+      },
+    })
+    try {
+      await expect(provider.launch({ label: "busy", port }, {})).rejects.toThrow(/already in use/)
+      expect(spawned).toBe(0)
+    } finally {
+      holder.close()
+    }
+  })
 
   it("replaces a stale DevToolsActivePort left by a dead browser", async () => {
     const provider = createChromeProvider({ dataDir: join(root, "stale-data"), executablePath: STUB })
