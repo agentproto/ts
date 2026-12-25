@@ -178,14 +178,14 @@ async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boo
   let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
   let installedIn: string | undefined
   if (missing) {
-    const argv = ["install", ...missing.install.split(" ").slice(2)] // "npm i <args>"
-    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${argv.join(" ")}\n`)
+    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${missing.npmArgs.join(" ")}\n`)
     if (dryRun) return 0
-    const code = await spawnNpmInherit(argv)
+    const code = await spawnNpmInherit(missing.npmArgs)
     if (code !== 0) return code
     const prefix = npmGlobalPrefixForCli()
     if (await binOnPath(missing.bin)) missing = undefined
-    else if (prefix) installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
+    else if (!prefix) installedIn = "npm's global directory (see `npm prefix -g`)" // CLI run from npx or a checkout
+    else installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
   }
 
   if (showNext && !dryRun) {
