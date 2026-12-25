@@ -60,6 +60,8 @@ vi.mock("@agentproto/command-sandbox", async importOriginal => ({
 
 const { createAgentCliRuntime } = await import("@agentproto/harness")
 const { hermes } = await import("../../../../adapters/hermes/src/index.js")
+/** The Hermes adapter and its menu, under a name of its own: the daemon starts no app session on Hermes itself. */
+const manyProviders: typeof hermes = { ...hermes, id: "many-providers" }
 const { pi } = await import("../../../../adapters/pi/src/index.js")
 const { appSessionEnv } = await import("../../../harness/src/app-session-env.js")
 const { buildAppBoundary } = await import("../apps/boundary.js")
@@ -121,19 +123,19 @@ const listed = (definition: typeof hermes, provider: string, id: RegExp): string
 
 describe("an app's agent on a machine with no OS sandbox", () => {
   it("receives the key of its model's provider and no other variable of the daemon, whoever made the model", async () => {
-    expect(await received(hermes, listed(hermes, "openrouter", /^z-ai\//))).toEqual(["OPENROUTER_API_KEY"])
+    expect(await received(manyProviders, listed(hermes, "openrouter", /^z-ai\//))).toEqual(["OPENROUTER_API_KEY"])
   })
 
   it("receives the key of the route the launch names, when two serve the same model", async () => {
     const menu = (hermes.models?.allowed ?? []).flatMap(m => (typeof m === "string" ? [] : [m.id]))
     const direct = menu.find(id => menu.includes(`${id}@openrouter`))!
-    expect(await received(hermes, `${direct}@openrouter`)).toEqual(["OPENROUTER_API_KEY"])
+    expect(await received(manyProviders, `${direct}@openrouter`)).toEqual(["OPENROUTER_API_KEY"])
     spawns.length = 0
-    expect(await received(hermes, direct)).toEqual(["OPENAI_API_KEY"])
+    expect(await received(manyProviders, direct)).toEqual(["OPENAI_API_KEY"])
   })
 
   it("receives that key for the default model", async () => {
-    expect(await received(hermes, undefined)).toEqual(["OPENROUTER_API_KEY"])
+    expect(await received(manyProviders, undefined)).toEqual(["OPENROUTER_API_KEY"])
   })
 
   it("receives the key of a provider the CLI spells in another way", () => {
@@ -144,6 +146,6 @@ describe("an app's agent on a machine with no OS sandbox", () => {
   })
 
   it("while a session of the user keeps them all", async () => {
-    expect(await received(hermes, undefined, false)).toEqual(KEYS)
+    expect(await received(manyProviders, undefined, false)).toEqual(KEYS)
   })
 })

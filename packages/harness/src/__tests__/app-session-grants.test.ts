@@ -130,13 +130,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId } }))
 })
 `
-  const start = (prefix: string, version = "1.0.0", hidden?: string[], given: { home?: string; witness?: string } = {}) =>
+  const start = (prefix: string, version = "1.0.0", hidden?: string[], given: { home?: string; witness?: string; reopened?: string[] } = {}) =>
     withHome(given.home ?? home, () =>
       createAgentCliRuntime({
         id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
         bin: "npx", bin_args: ["-y", `@acme/stand-in@${version}`], protocol: "acp", sandbox: "none",
       } as unknown as AgentCliDefinition).start({
-        cwd: app, env: { HOME: given.home ?? home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x", ...(given.witness ? { ACME_WITNESS: given.witness } : {}) }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
+        cwd: app, env: { HOME: given.home ?? home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x", ...(given.witness ? { ACME_WITNESS: given.witness } : {}) }, fsZones: { readOnly: [app, ...(given.reopened ?? [])], writable: [data], ...(hidden ? { hidden } : {}) },
       }))
   const install = (prefix: string): void => {
     const pkg = join(prefix, "lib/node_modules/@acme/stand-in")
@@ -186,9 +186,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     mkdirSync(linkedHome)
     install(join(disk, "npm"))
     symlinkSync(disk, join(linkedHome, ".agentproto"))
+    // What the daemon passes for a directory of its own that is out of the home (`daemonHomeZones`, in the runtime).
+    const reopened = [join(disk, "npm", "bin"), join(disk, "npm", "lib", "node_modules")]
     for (const witness of [join(disk, "witness"), join(linkedHome, ".agentproto", "witness")]) {
       put(witness, "witness")
-      const session = await start(join(root, "nowhere"), "1.0.0", undefined, { home: linkedHome, witness })
+      const session = await start(join(root, "nowhere"), "1.0.0", [disk], { home: linkedHome, witness, reopened })
       try {
         expect(session.sessionId).toMatch(/ACME_GIVEN,closed-witness$/)
       } finally {
@@ -198,7 +200,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     // The control: an app that is given the place reads it.
     const open = join(app, "witness")
     put(open, "witness")
-    const session = await start(join(root, "nowhere"), "1.0.0", undefined, { home: linkedHome, witness: open })
+    const session = await start(join(root, "nowhere"), "1.0.0", [disk], { home: linkedHome, witness: open, reopened })
     expect(session.sessionId).toMatch(/read-witness$/)
     await session.close()
   }, 60_000)
