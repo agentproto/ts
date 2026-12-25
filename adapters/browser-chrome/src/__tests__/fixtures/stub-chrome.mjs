@@ -8,6 +8,9 @@ import { WebSocketServer } from "ws"
 const args = process.argv.slice(2)
 const dirArg = args.find((a) => a.startsWith("--user-data-dir="))
 const dir = dirArg ? dirArg.slice("--user-data-dir=".length) : undefined
+// Like the real browser: it writes DevToolsActivePort only for port 0.
+const portArg = args.find((a) => a.startsWith("--remote-debugging-port="))
+const wantedPort = portArg ? Number(portArg.slice("--remote-debugging-port=".length)) : 0
 const logFile = process.env.STUB_CHROME_LOG
 const record = (entry) => {
   if (logFile) appendFileSync(logFile, `${JSON.stringify(entry)}\n`)
@@ -17,7 +20,7 @@ if (!dir) process.exit(2)
 
 const server = createServer((req, res) => {
   if (req.url === "/json/version") {
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ Browser: "StubChrome/1.0" }))
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ Browser: "StubChrome/1.0", webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/devtools/browser/stub` }))
   } else {
     res.writeHead(404).end()
   }
@@ -51,9 +54,9 @@ wss.on("connection", (ws) => {
   })
 })
 
-server.listen(0, "127.0.0.1", () => {
+server.listen(wantedPort, "127.0.0.1", () => {
   const { port } = server.address()
-  writeFileSync(join(dir, "DevToolsActivePort"), `${port}\n/devtools/browser/stub\n`)
+  if (wantedPort === 0) writeFileSync(join(dir, "DevToolsActivePort"), `${port}\n/devtools/browser/stub\n`)
   record({ kind: "listening", port })
 })
 
