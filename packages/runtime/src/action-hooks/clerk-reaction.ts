@@ -116,7 +116,9 @@ export function createClerkReaction(opts: ClerkReactionOptions): ClerkReaction {
         ? `routine:${config.run.routine}`
         : config.run.command
           ? `command:${basename(config.run.command)}`
-          : "skipped:config"
+          : config.run.board
+            ? "board"
+            : "skipped:config"
       const result = await opts.runPass({ sessionId, session, config })
       if (!config.run.routine && config.run.command) {
         if (

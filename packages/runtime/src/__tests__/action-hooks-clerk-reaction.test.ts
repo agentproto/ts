@@ -285,6 +285,14 @@ describe("createClerkReaction shared run", () => {
     })
   })
 
+  it("reports board for a board arm and never reads its result as an exit code", async () => {
+    const h = harness({
+      config: clerkConfig({ run: { board: {} } }),
+      runPass: () => ({ boardId: "tree:root", created: 1, skipped: 0, items: [], errors: [] }),
+    })
+    expect(await h.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "board" })
+  })
+
   it("reports done for a command arm that resolves code 0", async () => {
     const h = harness({
       config: clerkConfig({ run: { command: "/usr/local/bin/steward" } }),

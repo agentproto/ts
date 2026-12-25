@@ -452,7 +452,7 @@ import { createRoutineRegistrar } from "./automation/routine-registrar.js"
 import { alertRoutineReconcileMissing } from "./routines/reconcile-supervisor.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 import { createNativeMemoryCapture } from "./memory/capture.js"
-import { createClerkPassRunner } from "@agentproto/clerk"
+import { createClerkPassRunner } from "@agentproto/clerk"; import { createBoardClerkRunner } from "./action-hooks/clerk-board-runner.js"
 import type { ClerkSessionLike } from "@agentproto/clerk"
 import {
   loadDaemonClerkHook,
@@ -3823,7 +3823,7 @@ export async function createGateway(
   // every other workspace keeps the legacy pass runner. The runner and the
   // wiring were created above, so a forward box carries the binding back.
   const legacyClerkPassRunner = createClerkPassRunner({
-    triggerRoutine: routineId => routineRegistrar.trigger(routineId),
+    triggerRoutine: routineId => routineRegistrar.trigger(routineId), runBoardClerk: createBoardClerkRunner({ sessions, ledger: () => taskLedger }),
     // The command arm is default-deny: same allowlist as `command_execute`.
     allowCommand: async spec =>
       isCommandAllowed(await loadAllowlistEntries(workspace), spec.command, spec.args),

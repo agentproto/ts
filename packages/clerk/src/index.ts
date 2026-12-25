@@ -13,6 +13,7 @@
 export const SPEC_NAME = "clerk/v1" as const
 
 export {
+  BOARD_ITEM_KINDS,
   CLERK_HOOK_DEFAULTS,
   CLERK_HOOK_DEFAULT_DEBOUNCE_MS,
   CLERK_HOOK_EVENTS,
@@ -26,6 +27,8 @@ export {
   resolveClerkHookConfig,
 } from "./clerk-hook-config.js"
 export type {
+  BoardItemKind,
+  ClerkBoardRun,
   ClerkHookConfig,
   ClerkHookEvent,
   ClerkHookRun,
@@ -46,3 +49,27 @@ export type {
   ClerkCommandSpec,
   ClerkPassRunnerOptions,
 } from "./clerk-pass-runner.js"
+export {
+  BOARD_CLERK_DEFAULT_MAX_ITEMS,
+  BOARD_CLERK_MAX_TITLE_CHARS,
+  boardItemKey,
+  boardItemTitle,
+  boardRunOf,
+  classifyBoardSentence,
+  extractBoardItems,
+  isSameBoardItem,
+  normalizeBoardTitle,
+  runBoardClerkPass,
+  splitBoardSentences,
+  stripKindTag,
+} from "./board-clerk.js"
+export type {
+  BoardClerkCaller,
+  BoardClerkLedger,
+  BoardClerkPassInput,
+  BoardClerkPassResult,
+  BoardClerkTask,
+  BoardClerkTurn,
+  BoardClerkWriteResult,
+  BoardItem,
+} from "./board-clerk.js"
