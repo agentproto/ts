@@ -264,13 +264,13 @@ function onLocalhostName(req: IncomingMessage): boolean {
   return h !== null && h.port === String(req.socket?.localPort) && canonName(h.name).endsWith(".localhost")
 }
 
-/** Is this raw path one that some panel declared as a read? */
 /** What follows the own app's id in the path, when exactly that app is named; undefined when another app of the daemon could be read from the path too. */
 const ownRest = (iso: Isolation, prefixes: readonly { id: string; rest: string }[], ownId: string): string | undefined => {
   const mine = iso.canonical(ownId)
   const hit = prefixes.find(p => iso.canonical(p.id) === mine)
   return hit && !prefixes.some(p => iso.canonical(p.id) !== mine && iso.known(iso.canonical(p.id))) ? hit.rest : undefined
 }
+/** Is this raw path one that some panel declared as a read? */
 const isPanelReadPath = (iso: Isolation, path: string): boolean => [...iso.reads.values(), ...iso.posts.values()].some(paths => paths.includes(path))
 
 /**
