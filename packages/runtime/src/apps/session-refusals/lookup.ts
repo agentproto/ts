@@ -19,6 +19,8 @@ export interface AppSessionSource {
   readonly sessions: SessionRows
   /** The installed app that declares this workflow file in its manifest, or undefined. */
   readonly declaringApp: (workflowPath: string) => string | undefined
+  /** The app a workflow run belongs to; undefined for a run of no app and for one the daemon does not know. */
+  readonly appOfRun: (runId: string) => string | undefined
   /** Whether the app is installed now. */
   readonly isInstalled: (appId: string) => boolean
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */
@@ -28,6 +30,8 @@ export interface AppSessionSource {
 const sources = new Set<WeakRef<AppSessionSource>>()
 /** Keeps a source for as long as its sessions registry lives. */
 const kept = new WeakMap<object, AppSessionSource>()
+/** The app sessions each gateway has judged: a run one of them started is still judged as theirs once its record is erased. */
+const seen = new WeakMap<AppSessionSource, Map<string, AppBoundary>>()
 
 /** Installs a gateway's source. It lives as long as the gateway's sessions registry: once that is gone nothing is left here. */
 export function installAppSessionSource(source: AppSessionSource): void {
@@ -38,6 +42,12 @@ export function installAppSessionSource(source: AppSessionSource): void {
   sources.add(new WeakRef(source))
 }
 
+function remember(source: AppSessionSource, sessionId: string, boundary: AppBoundary): void {
+  const known = seen.get(source) ?? new Map<string, AppBoundary>()
+  known.set(sessionId, boundary)
+  seen.set(source, known)
+}
+
 /** The boundary of the app session `sessionId`, with the gateway that owns it; undefined for any other session. */
 export function appSessionOf(sessionId: string | undefined): { boundary: AppBoundary; source: AppSessionSource | undefined } | undefined {
   if (sessionId === undefined) return undefined
@@ -46,11 +56,28 @@ export function appSessionOf(sessionId: string | undefined): { boundary: AppBoun
     const row = source?.sessions.get(sessionId)
     if (row === undefined) continue
     const boundary = boundaryFromMeta(row.meta)
-    return boundary === undefined ? undefined : { boundary, source }
+    if (source === undefined || boundary === undefined) return undefined
+    remember(source, sessionId, boundary)
+    return { boundary, source }
   }
   // A session whose driver is starting has no row yet: its spawn staged the same fields.
   const starting = boundaryFromMeta(spawningCallerContext(sessionId)?.meta)
-  return starting === undefined ? undefined : { boundary: starting, source: undefined }
+  if (starting !== undefined) return { boundary: starting, source: sourceWith(starting.appId) }
+  for (const ref of sources) {
+    const source = ref.deref()
+    const boundary = source === undefined ? undefined : seen.get(source)?.get(sessionId)
+    if (boundary !== undefined) return { boundary, source }
+  }
+  return undefined
+}
+
+/** The gateway where this app is installed: a session that is only starting is in no registry yet. */
+function sourceWith(appId: string): AppSessionSource | undefined {
+  for (const ref of sources) {
+    const source = ref.deref()
+    if (source?.isInstalled(appId)) return source
+  }
+  return undefined
 }
 
 const inherited = new AsyncLocalStorage<AppBoundary>()

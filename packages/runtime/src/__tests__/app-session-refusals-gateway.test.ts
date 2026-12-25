@@ -63,8 +63,8 @@ beforeEach(async () => {
   appDir = await mkdtemp(join(home, "app-"))
   await defineApp({
     id: APP, name: APP,
-    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }] }), body: "Work." }],
-    workflows: [defineWorkflow({ id: "own", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "host_load" }] })],
+    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }, { ref: "own-forbidden" }] }), body: "Work." }],
+    workflows: ["host_load", "config_set"].map((tool, i) => defineWorkflow({ id: i === 0 ? "own" : "own-forbidden", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool, input: i === 0 ? {} : { key: "defaults.recap.enabled", value: true } }] })),
   } as never).emit(appDir)
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
@@ -87,8 +87,9 @@ async function call(name: string, args: Record<string, unknown>, sessionId?: str
   } finally { await client.close() }
 }
 const refusedToApp = (r: { isError: boolean; text: string }) => r.isError && /"rule":"app-session"/.test(r.text)
-const workflowPath = async (dir: string) =>
-  join(dir, (matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }).workflows[0]!.path)
+const jsonOf = <T>(r: { isError: boolean; text: string }): T => { expect(r.isError, r.text).toBe(false); return JSON.parse(r.text) as T }
+const workflowPath = async (dir: string, index = 0) =>
+  join(dir, (matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }).workflows[index]!.path)
 
 describe("the session of an app on a real daemon", () => {
   it.each([
@@ -137,6 +138,67 @@ describe("the session of an app on a real daemon", () => {
       expect((await call(tool, { jobId: foreign, ...args }, appSession)).text, tool).toMatch(/only act on the cron jobs of that app/)
     }
     expect((await call("cron_delete", { jobId }, appSession)).isError).toBe(false)
+  })
+
+  it("reads the cron jobs of its app only; another session reads them all", async () => {
+    const schedule = "0 0 1 1 *"
+    const make = async (sessionId: string) => jsonOf<{ jobId: string }>(await call("cron_create", { schedule, action: { kind: "agent", harness: "mock", prompt: "x" } }, sessionId)).jobId
+    const own = await make(appSession), foreign = await make(plainSession)
+    const listed = async (sessionId: string) => jsonOf<{ jobs: Array<{ id: string }> }>(await call("cron_list", {}, sessionId)).jobs.map(j => j.id)
+    expect(await listed(appSession)).toEqual([own])
+    expect((await listed(plainSession)).sort()).toEqual([own, foreign].sort())
+    for (const tool of ["cron_get", "cron_runs"]) {
+      expect((await call(tool, { jobId: own }, appSession)).isError, tool).toBe(false)
+      expect((await call(tool, { jobId: foreign }, appSession)).text, tool).toMatch(/of that app/)
+      expect((await call(tool, { jobId: own }, plainSession)).isError, tool).toBe(false)
+    }
+    expect((await call("cron_runs", {}, appSession)).text).toMatch(/one job at a time/)
+    expect((await call("cron_runs", {}, plainSession)).isError).toBe(false)
+    // The history outlives the job, and then says no more whose it was.
+    expect((await call("cron_delete", { jobId: foreign }, plainSession)).isError).toBe(false)
+    expect((await call("cron_runs", { jobId: foreign }, appSession)).isError).toBe(true)
+  })
+
+  it("cannot put a workflow, or a run of another app, in a cron job", async () => {
+    expect((await call("app_install", { dir: appDir })).isError).toBe(false)
+    const job = (tool: string, inputs: Record<string, unknown>) => ({ schedule: "0 0 1 1 *", action: { kind: "tool", tool, inputs } })
+    const workflow = job("workflow_run_file", { path: await workflowPath(appDir, 1) })
+    expect((await call("cron_create", workflow, appSession)).text).toMatch(/can only call/)
+    expect((await call("cron_create", job("app_run", { appId: "@acme/other" }), appSession)).text).toMatch(/can only run that app/)
+    const { jobId } = jsonOf<{ jobId: string }>(await call("cron_create", job("app_run", { appId: APP }), appSession))
+    expect((await call("cron_update", { jobId, action: workflow.action }, appSession)).text).toMatch(/can only call/)
+    expect((await call("cron_create", workflow, plainSession)).isError).toBe(false)
+  })
+
+  it("a declared workflow it starts cannot do in a step what the session is refused", async () => {
+    expect((await call("app_install", { dir: appDir })).isError).toBe(false)
+    const { runId } = jsonOf<{ runId: string }>(await call("workflow_run_file", { path: await workflowPath(appDir, 1) }, appSession))
+    await vi.waitFor(async () => {
+      const run = (await call("workflow_status", { runId, full: true }, appSession)).text
+      expect(run).toMatch(/"status":"failed"/)
+      expect(run).toMatch(/not available to a session of an app/)
+    }, { timeout: 10_000, interval: 100 })
+  })
+
+  it("reaches the workflow runs of its app only; another session reaches them all", async () => {
+    expect((await call("app_install", { dir: appDir })).isError).toBe(false)
+    const stages = [{ steps: [{ label: "a", harness: "mock", prompt: "x" }] }]
+    const own = jsonOf<{ runId: string }>(await call("workflow_start", { workflowId: "mine", stages, cwd: appDir }, appSession)).runId
+    const foreign = jsonOf<{ runId: string }>(await call("workflow_start", { workflowId: "theirs", stages, cwd: workspace }, plainSession)).runId
+    const listed = async (sessionId: string) => (await call("workflow_list", { limit: 200 }, sessionId)).text
+    expect(await listed(appSession)).toContain(own)
+    expect(await listed(appSession)).not.toContain(foreign)
+    expect(await listed(plainSession)).toContain(foreign)
+    expect(await listed(plainSession)).toContain(own)
+    const tools: Array<[string, Record<string, unknown>]> = [
+      ["workflow_status", {}], ["run_events", {}], ["workflow_artifact_get", { key: "k" }], ["workflow_publish", { artifactKey: "k" }],
+      ["workflow_escalation_resolve", { payload: {} }], ["workflow_retry", {}], ["workflow_cancel", {}],
+    ]
+    for (const [tool, args] of tools) {
+      expect(refusedToApp(await call(tool, { runId: foreign, ...args }, appSession)), tool).toBe(true)
+      expect(refusedToApp(await call(tool, { runId: own, ...args }, appSession)), tool).toBe(false)
+      expect(refusedToApp(await call(tool, { runId: foreign, ...args }, plainSession)), tool).toBe(false)
+    }
   })
 
   it("an agent its cron job starts is held in the same directories, and starts in the app", async () => {
@@ -200,8 +262,13 @@ describe("the session of an app on a real daemon", () => {
     expect((await call("workflow_retry", { runId })).text).toMatch(/not installed any more/)
   })
 
-  it("cannot open a directory it does not see to a run of an app", async () => {
+  it("runs its own app only, and cannot open to it a directory it does not see", async () => {
+    expect((await call("app_install", { dir: appDir })).isError).toBe(false)
     expect(refusedToApp(await call("app_run", { appId: APP, cwd: outside }, appSession))).toBe(true)
+    expect(refusedToApp(await call("app_run", { appId: "@acme/other", prompt: "x" }, appSession))).toBe(true)
+    expect((await call("app_run", { appId: "@acme/other", prompt: "x" }, plainSession)).text).toMatch(/no installed app/)
+    const ran = await call("app_run", { appId: APP, prompt: "x", harness: "mock" }, appSession)
+    expect(ran.isError, ran.text).toBe(false)
   })
 
   it("reads no page of this machine, whatever the spelling; another session still does", async () => {

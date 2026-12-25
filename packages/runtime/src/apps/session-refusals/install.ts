@@ -4,12 +4,14 @@ import type { SessionsRegistry } from "../../sessions/types.js"
 import { resolveRepoMaintenanceApp } from "../../git/maintain-run-tool.js"
 import { declaringAppOfWorkflowFile } from "../app-call-caller.js"
 import type { AppRegistry } from "../registry.js"
+import { appOfWorkflowRun } from "../isolated/reach.js"
 import { installAppSessionSource } from "./lookup.js"
 
 export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps">): void {
   installAppSessionSource({
     sessions,
     declaringApp: path => declaringAppOfWorkflowFile(appRegistry, path),
+    appOfRun: appOfWorkflowRun,
     isInstalled: appId => appRegistry.listApps().some(a => a.appId === appId),
     maintenanceAppDir: () => {
       try {

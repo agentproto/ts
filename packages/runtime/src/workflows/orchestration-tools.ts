@@ -519,10 +519,6 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       // try/catch is defense in depth for anything else, mirroring
       // `workflow_run_file`'s own handler above.
       try {
-        const own = appOfCaller(callerSessionId)
-        if (own !== undefined && workflowRunner.status(input.runId)?.appId !== own.appId) {
-          return { content: [{ type: "text", text: JSON.stringify({ error: "not_retryable", message: `a session of app '${own.appId}' can only retry the runs of that app` }) }], isError: true }
-        }
         const result = await workflowRunner.retry(input.runId, {
           ...(input.input !== undefined ? { input: input.input } : {}),
           ...(callerSessionId ? { callerSessionId } : {}),
@@ -631,7 +627,10 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       "workflowId/status/startedAt/endedAt/error/awaitingApproval) — the " +
       "full per-stage step detail is behind `full: true` / `compact: false`.",
     inputSchema: workflowListSchema,
-    handler: async () => hideIsolatedRuns(workflowRunner.list()),
+    handler: async () => {
+      const own = appOfCaller(callerSessionId)
+      return hideIsolatedRuns(workflowRunner.list()).filter(r => own === undefined || r.appId === own.appId)
+    },
     transformers: [
       catchErrors(),
       legacyListEnvelope(rows => rows),

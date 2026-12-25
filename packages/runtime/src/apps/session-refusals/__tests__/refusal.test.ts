@@ -2,16 +2,16 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCronScheduler } from "../../../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { stageSpawningCaller } from "../../../spawn/caller-context.js"
-import { boundaryMeta, buildAppBoundary } from "../../boundary.js"
-import { boundaryFromMeta } from "../../boundary.js"
+import { boundaryFromMeta, boundaryMeta, boundaryToSandboxZones, buildAppBoundary, withDaemonHomeHidden } from "../../boundary.js"
 import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import { appCronRefusal, appOfCreator } from "../cron.js"
 import { inheritedBoundary, installAppSessionSource } from "../lookup.js"
 import { appSessionRefusal } from "../refusal.js"
+import { launcherRefusal } from "../../../tools/launcher-gate.js"
 
 let base = "", appDir = "", dataDir = ""
 const rows = new Map<string, { meta?: Record<string, string> }>()
@@ -25,7 +25,7 @@ beforeEach(() => {
   rows.set("sess_app", { meta: meta("@acme/app", appDir) })
   rows.set("sess_other_app", { meta: meta("@acme/other", appDir) })
   rows.set("sess_plain", {})
-  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), isInstalled: () => true, maintenanceAppDir: () => join(base, "maintenance") })
+  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), isInstalled: () => true, appOfRun: id => (id === "run_own" ? "@acme/app" : id === "run_other" ? "@acme/other" : undefined), maintenanceAppDir: () => join(base, "maintenance") })
 })
 afterEach(() => rmSync(base, { recursive: true, force: true }))
 
@@ -42,6 +42,32 @@ describe("appSessionRefusal", () => {
   it.each(["create_driver", "load_driver", "list_driver", "update_driver", "resolve_driver", "delete_driver"])("refuses %s", tool => {
     expect(appSessionRefusal("sess_app", tool, {})).toMatch(/not available/)
     expect(appSessionRefusal("sess_plain", tool, {})).toBeUndefined()
+  })
+
+  it("knows the app of a session still starting: its own declared workflow runs, another file does not", () => {
+    const own = join(appDir, "WORKFLOW.md"); writeFileSync(own, "x")
+    const done = stageSpawningCaller("sess_starting", { meta: meta("@acme/app", appDir) })
+    try {
+      expect(appSessionRefusal("sess_starting", "workflow_run_file", { path: own })).toBeUndefined()
+      expect(appSessionRefusal("sess_starting", "workflow_run_file", { path: join(base, "other.md") })).toMatch(/declares in its manifest/)
+    } finally { done() }
+  })
+
+  it("still judges the steps of a run once the record of the session that started it is erased", async () => {
+    const step = (tool: string, sessionId: string) => launcherRefusal({ tool, args: {}, launchers: [{ sessionId, proved: true }], sessions: { get: (id: string) => rows.get(id) } as never })
+    expect(appSessionRefusal("sess_app", "workflow_run_file", { path: join(appDir, "WORKFLOW.md") })).toBeUndefined()
+    expect(appSessionRefusal("sess_plain", "workflow_run_file", { path: join(appDir, "WORKFLOW.md") })).toBeUndefined()
+    rows.clear()
+    expect(await step("config_set", "sess_app")).toMatch(/not available to a session of an app/)
+    expect(await step("config_set", "sess_plain")).toBeUndefined()
+  })
+
+  it("publishes an artifact only where the session can write", () => {
+    const publish = (to?: string, runId = "run_own") => appSessionRefusal("sess_app", "workflow_publish", { runId, artifactKey: "k", ...(to ? { to } : {}) })
+    expect(publish()).toBeUndefined()
+    expect(publish(join(dataDir, "out.txt"))).toBeUndefined()
+    for (const to of [join(appDir, "out.txt"), join(base, "out.txt"), "../out.txt"]) expect(publish(to), to).toBeDefined()
+    expect(publish(join(dataDir, "out.txt"), "run_other")).toMatch(/only reaches the workflow runs/)
   })
 
   it("leaves maintain_run to the maintenance app shipped with the daemon, not to an app that takes its id", () => {
@@ -105,10 +131,13 @@ describe("the cron jobs of an app's session", () => {
 
   it("a job made before the app was recorded: judged by its creator, refused when that creator is unknown", async () => {
     const old = (id: string, sessionId: string) => ({ id, schedule, recurring: true, action: command, createdAt: "2026-01-01T00:00:00Z", active: true, finished: false, createdBy: by(sessionId) })
-    writeFileSync(persistPath, JSON.stringify([old("cron_app", "sess_app"), old("cron_user", "sess_plain"), old("cron_gone", "sess_gone"), { ...old("cron_operator", "x"), createdBy: { kind: "operator" } }]))
+    writeFileSync(persistPath, JSON.stringify([old("cron_app", "sess_app"), { ...old("cron_workflow", "sess_app"), action: { kind: "tool", tool: "workflow_run_file", inputs: { path: "/x" } } }, { ...old("cron_other_app", "sess_app"), action: { kind: "tool", tool: "app_run", inputs: { appId: "@acme/other" } } }, old("cron_user", "sess_plain"), old("cron_gone", "sess_gone"), { ...old("cron_operator", "x"), createdBy: { kind: "operator" } }]))
     const s = scheduler()
     try {
       expect((await s.run("cron_app")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/cannot run a command/) })
+      expect((await s.run("cron_workflow")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/can only call/) })
+      expect((await s.run("cron_other_app")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/can only run that app/) })
+      expect(seen).toEqual([])
       expect((await s.run("cron_gone")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/create the job again/) })
       expect((await s.run("cron_user")).result?.ok).toBe(true)
       expect((await s.run("cron_operator")).result?.ok).toBe(true)
@@ -131,5 +160,23 @@ describe("the record of a session", () => {
     expect(second.forgetSession(id)).toBe("forgotten")
     expect(second.get(id)).toBeUndefined()
     await second.shutdown()
+  })
+})
+
+describe("the daemon's own directory outside the user's home", () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it("is hidden from an agent when it was given a place of its own; the harness handles a linked ~/.agentproto", () => {
+    const home = join(base, "home"), disk = join(base, "disk"), own = join(base, "own")
+    for (const d of [home, disk, own]) mkdirSync(d)
+    symlinkSync(disk, join(home, ".agentproto"))
+    vi.stubEnv("HOME", home)
+    const zones = (daemonHome: string) => { vi.stubEnv("AGENTPROTO_HOME", daemonHome); return boundaryToSandboxZones(boundaryFromMeta(meta("@acme/app", appDir))!) }
+    const usual = zones(join(home, ".agentproto"))
+    expect(usual.hidden).not.toContain(disk)
+    // A command has no agent to find there: hidden in every case, once.
+    expect(withDaemonHomeHidden(usual).hidden.filter(h => h === disk)).toEqual([disk])
+    const separate = zones(own)
+    expect(separate.hidden.filter(h => h === own)).toEqual([own])
+    expect(withDaemonHomeHidden(separate).hidden.filter(h => h === own || h === disk).sort()).toEqual([disk, own].sort())
   })
 })

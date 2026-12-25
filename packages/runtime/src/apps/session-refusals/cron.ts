@@ -8,15 +8,18 @@ import { boundaryFromMeta, type AppBoundary } from "../boundary.js"
 import { appSessionOf } from "./lookup.js"
 
 type Creator = { kind: string; sessionId?: string } | undefined
-interface Action { kind: string; tool?: string; sessionId?: string; agent?: string }
+interface Action { kind: string; tool?: string; inputs?: Record<string, unknown>; sessionId?: string; agent?: string }
 interface Rows { get?(id: string): { readonly meta?: Readonly<Record<string, string>> | undefined } | undefined }
 
 /** The boundary of the app whose session made the job; `null` when it was no app's; undefined when that cannot be told any more. */
 export type JobApp = AppBoundary | null | undefined
 interface Job { createdBy?: Creator; creatorApp?: AppBoundary | null }
 
-/** The tools whose call from a job is confined without a caller: an app's run gets the app's own boundary, `agent_start` the creator's. */
-const JOB_TOOLS: ReadonlySet<string> = new Set(["agent_start", "app_run", "workflow_run_file"])
+/**
+ * The tools whose call from a job is confined without a caller: the agents of the app's own run get the app's boundary,
+ * `agent_start` the creator's. Not a workflow: its tool steps are judged for the session that started it, and a job has none.
+ */
+const JOB_TOOLS: ReadonlySet<string> = new Set(["agent_start", "app_run"])
 
 /** What `creator` is now, to record on a job. */
 export function appOfCreator(creator: Creator, rows: Rows): JobApp {
@@ -39,7 +42,8 @@ export function appCronRefusal(app: JobApp, action: Action): string | undefined 
     case "agent":
       return undefined
     case "tool":
-      return action.tool !== undefined && JOB_TOOLS.has(action.tool) ? undefined : `${who} can only call ${[...JOB_TOOLS].join(", ")}`
+      if (action.tool === undefined || !JOB_TOOLS.has(action.tool)) return `${who} can only call ${[...JOB_TOOLS].join(", ")}`
+      return action.tool === "app_run" && action.inputs?.appId !== app.appId ? `${who} can only run that app` : undefined
     case "prompt-session":
       return action.sessionId !== undefined && appSessionOf(action.sessionId)?.boundary.appId === app.appId
         ? undefined
@@ -65,7 +69,20 @@ export function admitFire(job: Job & { action: Action }, rows: Rows): AppBoundar
   return app ?? undefined
 }
 
-/** Why the calling session may not change, delete or fire this job, or undefined. The session of an app only reaches its app's jobs. */
+/** The jobs the caller may see: the session of an app sees its app's. */
+export function jobsForCaller<J extends Job>(callerSessionId: string | undefined, jobs: J[], rows: Rows): J[] {
+  const app = appSessionOf(callerSessionId)?.boundary.appId
+  return app === undefined ? jobs : jobs.filter(job => appOfJob(job, rows)?.appId === app)
+}
+
+/** The same for the fire history, which outlives a job: the session of an app names one of its app's jobs that still exists. */
+export function appJobRunsRefusal(callerSessionId: string | undefined, job: Job | undefined, rows: Rows): string | undefined {
+  const app = appSessionOf(callerSessionId)?.boundary.appId
+  if (app === undefined || (job !== undefined && appOfJob(job, rows)?.appId === app)) return undefined
+  return `a session of app '${app}' reads the runs of one job at a time: give the \`jobId\` of a job of that app`
+}
+
+/** Why the calling session may not read, change, delete or fire this job, or undefined. The session of an app only reaches its app's jobs. */
 export function appJobRefusal(callerSessionId: string | undefined, jobOf: () => Job | undefined, rows: Rows): string | undefined {
   const app = appSessionOf(callerSessionId)?.boundary.appId
   if (app === undefined) return undefined

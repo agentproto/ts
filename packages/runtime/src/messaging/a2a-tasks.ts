@@ -274,14 +274,11 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** True when an ended session failed. Someone's interruption of a turn is not a
- *  failure; a session killed in the middle of one is (`killed-mid-turn`).
+ *  failure; a session killed in the middle of one is (`killed-mid-turn`), and
+ *  so is one that ended with no finished turn (`no-turn`): it did nothing.
  *  Reported `activity` wins over the descriptor: after a restart or a migration
  *  it follows the new session, the descriptor still shows the old one. */
-function sessionBroke(s: A2aRunSession, desc: A2aSessionDescriptor, activity: Activity): boolean {
-  if (activity.state !== "error" || activity.reason === "interrupted") return false
-  if (activity.reason === "no-turn" && s.activity === undefined) return sessionTurnFailed(desc)
-  return true
-}
+const sessionBroke = (activity: Activity): boolean => activity.state === "error" && activity.reason !== "interrupted"
 
 /** `app_status`'s reconciled run status → A2A task state. A run that is
  *  still `running` with no session yet is submitted; once a session exists it
@@ -317,7 +314,7 @@ export function mapRunState(run: { status?: string; activity?: Activity; session
         // The rule `app_status.activity` uses: still working, or idle with a wake-up pending.
         const activity = (s as A2aRunSession).activity ?? sessionActivity(desc)
         if (activity.state === "busy" || activity.state === "waiting") return "TASK_STATE_WORKING"
-        if (sessionBroke(s as A2aRunSession, desc, activity)) failed = true
+        if (sessionBroke(activity)) failed = true
       }
       return failed ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
     }

@@ -399,18 +399,31 @@ export function boundaryToSandboxZones(b: AppBoundary): {
   return {
     readOnly: [...b.readOnly],
     writable: [...b.writable],
-    hidden: [...b.hidden],
+    hidden: [...b.hidden, ...separateDaemonHome()],
     ...(b.unreadable?.length ? { unreadable: [...b.unreadable] } : {}),
   }
 }
 
+const existingOutsideHome = (paths: string[]): string[] => {
+  const home = canonicalizePath(homedir())
+  return [...new Set(paths.map(p => canonicalizePath(p)))].filter(p => !isPathWithin(p, home) && existsSync(p))
+}
+
 /**
- * The zones with the daemon's own directory hidden when it really lives outside the user's home (a link to another disk): the
+ * The daemon's own directory when it was given another place (`AGENTPROTO_HOME`) outside the user's home. Not `~/.agentproto`, even
+ * when that is a link: the harness closes it itself for an agent, whose own CLI may be installed there and is opened by name.
+ */
+function separateDaemonHome(): string[] {
+  const usual = canonicalizePath(join(homedir(), ".agentproto"))
+  return existingOutsideHome([agentprotoHome()]).filter(p => p !== usual)
+}
+
+/**
+ * The zones of a command, with the daemon's own directory hidden when it really lives outside the user's home (a link to another disk): the
  * sandbox closes the home, not what a link in it leads to. The app's own zones inside it are re-opened as usual.
  */
 export function withDaemonHomeHidden<Z extends { hidden: string[] }>(zones: Z): Z {
-  const home = canonicalizePath(homedir())
-  const outside = [...new Set([agentprotoHome(), join(homedir(), ".agentproto")].map(p => canonicalizePath(p)))].filter(p => !isPathWithin(p, home) && existsSync(p))
+  const outside = existingOutsideHome([agentprotoHome(), join(homedir(), ".agentproto")]).filter(p => !zones.hidden.includes(p))
   return outside.length === 0 ? zones : { ...zones, hidden: [...zones.hidden, ...outside] }
 }
 

@@ -27,19 +27,36 @@ const NEVER: Readonly<Record<string, string>> = {
 /** The tools that write, read and delete a driver manifest at any path of this machine. */
 const DRIVER_TOOLS: ReadonlySet<string> = new Set(["create", "load", "list", "update", "resolve", "delete"].map(verb => `${verb}_driver`))
 
+/** The tools that read, change or answer the workflow run named by `runId`. */
+const RUN_TOOLS: ReadonlySet<string> = new Set([
+  "workflow_status", "run_events", "workflow_artifact_get", "workflow_publish", "workflow_cancel", "workflow_retry", "workflow_escalation_resolve",
+])
+
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined)
 
-/** A directory the session names for a run becomes readable to that run's sessions: it must already be readable to this one. */
-function cwdRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
-  const cwd = text(input.cwd)
-  if (cwd === undefined) return undefined
-  if (!isAbsolute(cwd)) return `\`cwd\` must be an absolute path inside app '${b.appId}'`
+/** Why the path the session gives as `field` is not one it can itself read (or write). A path left out is not judged. */
+function pathRefusal(b: AppBoundary, input: Record<string, unknown>, field: string, access: "read" | "write"): string | undefined {
+  const path = text(input[field])
+  if (path === undefined) return undefined
+  if (!isAbsolute(path)) return `\`${field}\` must be an absolute path inside app '${b.appId}'`
   try {
-    resolveBoundaryPath(b, cwd, "read")
+    resolveBoundaryPath(b, path, access)
     return undefined
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
+}
+
+/** A directory the session names for a run becomes readable to that run's sessions: it must already be readable to this one. */
+const cwdRefusal = (b: AppBoundary, input: Record<string, unknown>): string | undefined => pathRefusal(b, input, "cwd", "read")
+
+/** Only the runs of the session's own app. A run of no app, and one the daemon does not know, get the same answer. */
+function runToolRefusal(b: AppBoundary, tool: string, input: Record<string, unknown>, source: AppSessionSource | undefined): string | undefined {
+  const runId = text(input.runId)
+  // The tool's own schema refuses a call with no run.
+  if (runId === undefined) return undefined
+  if (source?.appOfRun(runId) !== b.appId) return `a session of app '${b.appId}' only reaches the workflow runs of that app`
+  return tool === "workflow_publish" ? pathRefusal(b, input, "to", "write") : undefined
 }
 
 /** A run may only name its own app, and only be supervised by a session of that app. */
@@ -88,9 +105,10 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
       // The agents of a run get their boundary from the installed app.
       return source?.isInstalled(boundary.appId) ? runRefusal(boundary, args) : `app '${boundary.appId}' is not installed any more`
     case "app_run":
-      return cwdRefusal(boundary, args)
+      // Its agents get the rights of the app that is run.
+      return args.appId === boundary.appId ? cwdRefusal(boundary, args) : `a session of app '${boundary.appId}' can only run that app`
     default:
-      return undefined
+      return RUN_TOOLS.has(tool) ? runToolRefusal(boundary, tool, args, source) : undefined
   }
 }
 
