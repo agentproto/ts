@@ -168,6 +168,16 @@ describe("discoverCredentials — hermes config", () => {
     expect(found.map((f) => f.hint)).toEqual(["OPENAI_API_KEY in /srv/hermes/config.yaml"])
   })
 
+  it("shows a Windows path with Windows separators", () => {
+    const { deps: d } = deps({
+      platform: "win32",
+      homeDir: "C:\\Users\\t",
+      readFile: fakeReadFile({ "C:\\Users\\t\\AppData\\Local\\hermes\\config.yaml": "OPENAI_API_KEY: fake\n" }),
+    })
+    const found = discoverCredentials(d).filter((f) => f.origin === "hermes-config")
+    expect(found.map((f) => f.hint)).toEqual(["OPENAI_API_KEY in ~\\AppData\\Local\\hermes\\config.yaml"])
+  })
+
   it("reports OPENROUTER/OPENAI keys present in ~/.hermes/config.yaml", () => {
     const { deps: d } = deps({
       readFile: fakeReadFile({
@@ -336,6 +346,7 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
       method: "api-key",
       endpoint: "openai",
       link: { via: "hermes", key: "OPENAI_API_KEY" },
+      copy: { via: "hermes", key: "OPENAI_API_KEY" }, // deprecated, for older callers
     })
   })
   it("rejects an unknown origin, a mismatched source endpoint, or an unmapped endpoint", () => {

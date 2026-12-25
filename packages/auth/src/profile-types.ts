@@ -102,6 +102,10 @@ export interface AuthProfile {
    *  time, not stored inline. Set for a credential-backed profile; absent for
    *  a source-backed profile. Mutually exclusive with {@link source}. */
   credentialRef?: string
+  /** The store slot of a copied key this profile no longer uses, while its
+   *  removal is not confirmed ({@link credentialRef} is then a link). Set and
+   *  cleared by `linkAuthProfile`, so an interrupted run can be finished. */
+  replacedCopyRef?: string
   /** Self-refreshing credential source (`oauth-bearer` only) — same value
    *  spawn's subscription resolution accepts (today, only
    *  `"claude-code-oauth"`, `spawn-defaults.ts`'s `CLAUDE_CODE_OAUTH_SOURCE`).

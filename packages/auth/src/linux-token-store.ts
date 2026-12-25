@@ -151,8 +151,11 @@ async function deleteLibsecret(service: string, account: string, deps?: LinuxTok
   const existed = (await readLibsecret(service, account, deps)) !== undefined
   try {
     await runSecretTool(["clear", "service", service, "account", account], undefined, deps)
-  } catch {
-    return false
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    const detail = String(stderr ?? "").trim()
+    if (code === 1 && !detail) return false // nothing matched
+    throw new Error(`agentproto auth: cannot delete from the Secret Service: ${detail || `exit ${code ?? "unknown"}`}`)
   }
   return existed
 }
@@ -182,8 +185,9 @@ async function deleteFile(service: string, account: string, deps?: LinuxTokenDep
   try {
     await fs.unlink(linuxFile(service, account, deps))
     return true
-  } catch {
-    return false
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw err
   }
 }
 

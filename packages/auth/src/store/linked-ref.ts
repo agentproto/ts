@@ -12,16 +12,26 @@
 
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, posix, win32 } from "node:path"
 
-/** The operator's own Hermes home, by Hermes' own rule: `$HERMES_HOME`, else
- *  `~/.hermes` (`AppData/Local/hermes` on Windows). Not a session's private one. */
+/** The operator's own Hermes home, by Hermes' own rule (`hermes_constants.py`):
+ *  `$HERMES_HOME`, trimmed, with variables then a leading `~` expanded; else
+ *  `~/.hermes`, or `hermes` in the local app data on Windows. Not a session's
+ *  private one. An unknown variable stays as written, as it does in Hermes. */
 export function hermesHomeDir(
   opts: { homeDir?: string; env?: Record<string, string | undefined>; platform?: NodeJS.Platform } = {},
 ): string {
   const { homeDir = homedir(), env = process.env, platform = process.platform } = opts
-  const explicit = env.HERMES_HOME
-  return explicit?.trim() ? explicit : join(homeDir, platform === "win32" ? "AppData/Local/hermes" : ".hermes")
+  const windows = platform === "win32"
+  const path = windows ? win32 : posix
+  const explicit = env.HERMES_HOME?.trim()
+  if (explicit) {
+    const variables = windows ? /\$\{(\w+)\}|\$(\w+)|%(\w+)%/g : /\$\{(\w+)\}|\$(\w+)/g
+    const expanded = explicit.replace(variables, (text, a, b, c) => env[a ?? b ?? c] ?? text)
+    return (windows ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/).test(expanded) ? path.join(homeDir, expanded.slice(1)) : expanded
+  }
+  if (!windows) return path.join(homeDir, ".hermes")
+  return path.join(env.LOCALAPPDATA?.trim() || path.join(homeDir, "AppData", "Local"), "hermes")
 }
 
 const HERMES_REF_PREFIX = "hermes-config:"

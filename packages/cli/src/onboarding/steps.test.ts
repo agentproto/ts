@@ -682,6 +682,7 @@ describe("auth", () => {
           listAuthProfiles: async () => [
             { ...base, id: "copied", credentialRef: "agentproto.auth.openrouter" },
             { ...base, id: "linked", credentialRef: "hermes-config:OPENROUTER_API_KEY" },
+            { ...base, id: "half", credentialRef: "hermes-config:OPENROUTER_API_KEY", replacedCopyRef: "agentproto.auth.openrouter" },
           ],
         },
       }),
@@ -691,6 +692,7 @@ describe("auth", () => {
       fix: "agentproto auth profile import hermes-config openrouter --id copied --replace-copy",
     })
     expect(checks.some((c) => c.id === "auth.copied.linked")).toBe(false)
+    expect(byId(checks, "auth.copied.half").detail).toContain("still to be removed")
   })
 
   it("discovery failure degrades to not checked", async () => {

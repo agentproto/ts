@@ -3,7 +3,7 @@
  *
  * Probes the well-known local locations where the CLIs and gateways this host
  * knows about write their credentials (Claude Code's OAuth item, Codex
- * login file, `~/.hermes/config.yaml`, and the provider API-key env vars) and
+ * login file, the Hermes `config.yaml`, and the provider API-key env vars) and
  * reports what it FINDS — so onboarding can offer to import a credential the
  * user already has, instead of making them paste it again.
  *
@@ -42,7 +42,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, posix, win32 } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
   createAuthProfile,
@@ -156,7 +156,7 @@ export function jsonFieldPresent(raw: string, path: string): boolean {
 }
 
 /**
- * Does `~/.hermes/config.yaml` carry a non-empty value for `key`? Presence
+ * Does the Hermes `config.yaml` carry a non-empty value for `key`? Presence
  * only — returns a boolean, NEVER the value (the discovery invariant).
  */
 export function yamlKeyPresent(raw: string, key: string): boolean {
@@ -179,11 +179,13 @@ const FILE_OAUTH_PROBES: ReadonlyArray<{
   { origin: "codex", endpoint: "openai", file: CODEX_DEFAULT_FILE, jsonPath: "tokens.access_token" },
 ]
 
-/** The Hermes config, and how to show it: `~/…` under the home directory. */
+/** The Hermes config, and how to show it: `~/…` (`~\\…` on Windows) under the
+ *  home directory. */
 function hermesConfigFile(d: ResolvedDeps): { path: string; shown: string } {
+  const { join, sep } = d.platform === "win32" ? win32 : posix
   const path = join(hermesHomeDir(d), "config.yaml")
-  const home = join(d.homeDir, "/")
-  return { path, shown: path.startsWith(home) ? `~/${path.slice(home.length)}` : path }
+  const home = join(d.homeDir, sep)
+  return { path, shown: path.startsWith(home) ? `~${sep}${path.slice(home.length)}` : path }
 }
 
 /** Provider API-key env vars — presence only. */
@@ -441,7 +443,14 @@ const SOURCE_BACKED_ORIGINS: Record<string, { source: string; endpoint: string }
  *  or an api-key COPIED from the environment. */
 export type ImportMaterialization =
   | { method: "oauth-bearer"; endpoint: string; source: string }
-  | { method: "api-key"; endpoint: string; link: { via: "hermes"; key: string } }
+  | {
+      method: "api-key"
+      endpoint: string
+      link: { via: "hermes"; key: string }
+      /** @deprecated Read `link`: the key is not copied any more. Same content,
+       *  kept for callers written when it was. */
+      copy: { via: "hermes"; key: string }
+    }
   | { method: "api-key"; endpoint: string; copy: { via: "env"; key: string } }
 
 /**
@@ -477,10 +486,11 @@ export function planCredentialImport(
     const entry = HERMES_CONFIG_KEYS.find((h) => h.endpoint === wanted)
     if (!entry) {
       throw new CredentialImportError(
-        `no known ~/.hermes/config.yaml key maps to endpoint "${wanted}"`,
+        `no known key of the Hermes config maps to endpoint "${wanted}"`,
       )
     }
-    return { method: "api-key", endpoint: wanted, link: { via: "hermes", key: entry.key } }
+    const located = { via: "hermes" as const, key: entry.key }
+    return { method: "api-key", endpoint: wanted, link: located, copy: located }
   }
   throw new CredentialImportError(`unknown credential origin "${origin}"`)
 }
@@ -644,7 +654,7 @@ export function registerCredentialDiscoveryTools(server: McpServer): void {
   server.tool(
     "auth_discover_credentials",
     "Read-only scan of the known local credential locations (Claude Code's " +
-      "Keychain/OAuth file, Codex login file, `~/.hermes/config.yaml`, " +
+      "Keychain/OAuth file, Codex login file, the Hermes `config.yaml`, " +
       "and the provider API-key env vars). Reports which credentials are " +
       "PRESENT and where they came from, so onboarding can offer to import one " +
       "you already have. Returns only non-secret provenance — `{ endpoint, " +
