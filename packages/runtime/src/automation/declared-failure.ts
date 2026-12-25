@@ -46,6 +46,8 @@ export interface DeclaredFailure {
   delivered: DeclaredFailureDelivery
   /** The session that got the notice, for `owner` / `creator`. */
   recipient?: string
+  /** True when the operator had stopped the run: the declaration is kept but nothing was reported. */
+  stopped?: boolean
   /** False when this call repeated an earlier declaration of the same run (nothing new was sent). */
   first: boolean
 }
@@ -125,7 +127,9 @@ export async function answerParentlessReport(
   if (kind === "blocker") {
     const d = await host.declare(sessionId, input.message)
     if (!d) return undefined
-    const note = !d.first
+    const note = d.stopped
+      ? "The operator had stopped this run, so it is not reported as a failure and nothing was sent."
+      : !d.first
       ? "This run already declared a failure: the first declaration is kept and nothing new was sent."
       : d.delivered === "none"
         ? "No one could be reached. The failure is recorded on this run and shows in cron_get and cron_runs."
@@ -140,6 +144,7 @@ export async function answerParentlessReport(
         delivered: d.delivered,
         ...(d.recipient ? { recipient: d.recipient } : {}),
         ...(d.first ? {} : { duplicate: true }),
+        ...(d.stopped ? { runStopped: true } : {}),
         note,
       }),
     }

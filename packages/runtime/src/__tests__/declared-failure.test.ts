@@ -417,6 +417,65 @@ describe("a scheduled session with no parent declares a failed run", () => {
     expect(texts[1]).toContain("the run declared a failure")
   })
 
+  describe.each([true, false])("a declaration after the run was recorded as a failure (operator webhook set: %s)", webhookSet => {
+    const declaredEvents = (events: SessionEvent[]) => events.filter(e => e.type === "cron:failed" && (e as { declared?: boolean }).declared)
+
+    it.each([
+      ["timeout", { outcome: "timeout", durationMs: 30_000 } as CronTurnObservation, "timeout", undefined],
+      ["errored turn", { outcome: "errored", reason: "error", error: "turn blew up" } as CronTurnObservation, "errored", "error"],
+    ])("%s: keeps the real cause, counts once, tells the operator once", async (_name, obs, outcome, reason) => {
+      setOperatorChannelProbe(() => webhookSet)
+      const w = world(async () => obs)
+      const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, maxConsecutiveFailures: 5 })
+      const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+      expect(w.scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+      const before = w.events.filter(e => e.type === "cron:failed").length
+
+      const reply = JSON.parse(textOf(await callParent(w.registry, sessionId!, { message: "service is down", kind: "blocker" })))
+      expect(reply).toMatchObject({ ok: true, declaredFailure: true, delivered: webhookSet ? "operator" : "none" })
+      await callParent(w.registry, sessionId!, { message: "service is down again", kind: "blocker" })
+
+      const [run] = w.scheduler.runs({ jobId: job.id }).runs
+      expect(run).toMatchObject({ ok: false, outcome, declaredFailure: "service is down" })
+      expect(run!.reason).toBe(reason)
+      expect(run!.reason).not.toBe("declared-failure")
+      expect(w.scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+      expect(w.scheduler.get(job.id)?.lastOutcome).toBe(outcome)
+      expect(declaredEvents(w.events)).toHaveLength(1)
+      expect(w.events.filter(e => e.type === "cron:failed").length).toBe(before + 1)
+    })
+
+    it("an operator stop then a declaration: no alert, no count, no promise of delivery", async () => {
+      setOperatorChannelProbe(() => webhookSet)
+      const w = world(async () => ({ outcome: "errored", reason: "stopped", error: "stopped by the operator before completing a turn" }))
+      const owner = spawnNode(w.registry)
+      const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+      const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+      expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(0)
+
+      const reply = JSON.parse(textOf(await callParent(w.registry, sessionId!, { message: "too late", kind: "blocker" })))
+      expect(reply).toMatchObject({ ok: true, delivered: "none", runStopped: true })
+      expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(0)
+      expect(toOwner(w.sent, owner.id)).toHaveLength(0)
+      expect(w.scheduler.get(job.id)?.consecutiveFailures ?? 0).toBe(0)
+      const [run] = w.scheduler.runs({ jobId: job.id }).runs
+      expect(run).toMatchObject({ reason: "stopped" })
+      expect(run!.declaredFailure).toBeUndefined()
+    })
+  })
+
+  it("a late declaration that an owner heard adds no second alert for a run that was already a failure", async () => {
+    const w = world(async () => ({ outcome: "timeout", durationMs: 1 }))
+    const owner = spawnNode(w.registry)
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id, maxConsecutiveFailures: 5 })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+    const before = w.events.filter(e => e.type === "cron:failed").length
+    expect(JSON.parse(textOf(await callParent(w.registry, sessionId!, { message: "down", kind: "blocker" })))).toMatchObject({ delivered: "owner" })
+    expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(before)
+    expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ outcome: "timeout", declaredFailure: "down" })
+    expect(w.scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+  })
+
   it("an operator stop stays a stop even if the session had declared a failure", async () => {
     const gate = deferred()
     const w = world(async () => {

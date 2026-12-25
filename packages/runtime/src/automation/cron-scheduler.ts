@@ -991,32 +991,54 @@ export function createCronScheduler(opts: {
     return undefined
   }
 
+  /** The ledger row of the pass that created this session, once that pass is recorded. */
+  const finishedRunOf = (state: JobState, sessionId: string): CronRun | undefined => {
+    if (state.runningSessionId === sessionId) return undefined
+    const runId = launchedBy.get(sessionId)?.runId
+    return runId ? runHistory.get(state.job.id)?.find(r => r.runId === runId) : undefined
+  }
+
   /**
-   * A declaration that comes after the run was recorded: the ledger row, the
-   * job's last result and its failure count follow it, once. While the run is
-   * still observed, the observer reads the declaration instead.
+   * A declaration that comes after the run was recorded.
+   *  - A run recorded as a success becomes `errored`: the row, the job's last
+   *    result and its failure count follow it, once.
+   *  - A run already recorded as a failure (timeout, a turn error, awaiting
+   *    input, empty) keeps its own cause and its place in the failure count;
+   *    the declaration is written next to it, and the operator is told once.
+   *  - An operator stop stays a stop: nothing is written, nothing is sent.
+   * While the run is still observed, the scheduler reads the declaration
+   * when the observation ends instead.
    */
   const amendFinishedRun = (state: JobState, sessionId: string, decl: DeclaredFailure): void => {
-    if (state.runningSessionId === sessionId) return
-    const history = runHistory.get(state.job.id)
-    const run = history?.find(r => r.runId === launchedBy.get(sessionId)?.runId && r.ok)
-    if (!history || !run) return
-    run.ok = false
-    run.outcome = "errored"
-    run.reason = DECLARED_FAILURE_REASON
-    run.error = decl.text
-    run.result = `errored: session ${sessionId} ${decl.text}`
-    if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
-    if (history[history.length - 1] === run) {
-      state.job.lastResult = { ok: false, summary: run.result }
-      state.job.lastOutcome = "errored"
-      countFailure(state, "errored", decl.at)
+    const run = finishedRunOf(state, sessionId)
+    // Not recorded yet, already recorded from this declaration, or stopped.
+    if (!run || run.reason === DECLARED_FAILURE_REASON || run.reason === "stopped") return
+    const history = runHistory.get(state.job.id)!
+    run.declaredFailure = decl.text
+    if (run.ok) {
+      run.ok = false
+      run.outcome = "errored"
+      run.reason = DECLARED_FAILURE_REASON
+      run.error = decl.text
+      run.result = `errored: session ${sessionId} ${decl.text}`
+      if (history[history.length - 1] === run) {
+        state.job.lastResult = { ok: false, summary: run.result }
+        state.job.lastOutcome = "errored"
+        countFailure(state, "errored", decl.at)
+      }
+    } else if (!declaredEventFields(sessionId).declared) {
+      // The run's own failure already went out and was counted. Someone
+      // who heard this declaration needs nothing more.
+      if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
+      persistNow()
+      return
     }
+    if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
     sessionEvents.emit({
       type: "cron:failed",
       jobId: state.job.id,
       label: state.job.label,
-      error: run.result,
+      error: run.ok === false && run.reason === DECLARED_FAILURE_REASON ? run.result : `declared: session ${sessionId} ${decl.text}`,
       ts: decl.at,
       ...declaredEventFields(sessionId),
     })
@@ -1046,9 +1068,14 @@ export function createCronScheduler(opts: {
         declarations.set(sessionId, decl)
         trim(declarations)
         try {
-          const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
-          if (sent) Object.assign(decl, sent)
-          else if (operatorChannelReachable()) decl.delivered = "operator"
+          if (finishedRunOf(state, sessionId)?.reason === "stopped") {
+            // The operator stopped this run: it is not a failure to report.
+            decl.stopped = true
+          } else {
+            const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
+            if (sent) Object.assign(decl, sent)
+            else if (operatorChannelReachable()) decl.delivered = "operator"
+          }
         } finally {
           // From here the event may say who heard it (see `finalizeRun`).
           decided.set(sessionId, true)
