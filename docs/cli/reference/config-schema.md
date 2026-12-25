@@ -306,11 +306,11 @@ before the handler acts, on `/mcp`, `POST /sessions/agent`,
 `POST /sessions/chat` and `POST /sessions/:id/messages`: a token that is
 malformed, unknown or revoked (`identity_unverified`), a token minted for
 another session than the caller claim (`identity_mismatch`), and a claim
-without token naming a session the token was delivered to
-(`identity_unverified`). An anonymous caller, an external identifier
-(`?host=`), and a claim naming a session on an adapter or placement that gets
-no token (codex, opencode, a sandboxed session, one spawned while `"off"`) are
-never refused: enforcement never outruns delivery (rule 8). The default stays
+without token naming a session other than a live one that could not be given a
+token (`identity_unverified`). An anonymous caller, an external identifier
+(`?host=`), and a claim naming a live session on an adapter or placement that
+gets no token (codex, opencode, a sandboxed session, one spawned while `"off"`,
+a workflow step) are never refused: enforcement never outruns delivery (rule 8). The default stays
 `"shadow"`. Before turning it on, read `GET /identity`: `claimOnlyByClass.delivered`
 counts the requests enforce would refuse as claim-only, `counters.mismatch` and
 `counters.invalid_token` the others, and `enforces` lists the surfaces and
@@ -326,8 +326,8 @@ its scope token, and an anonymous loopback caller is the operator and is
 never refused. The list is ignored while `sessionTokens` is `"off"` (rule 8:
 no token is minted, so nobody could be proven). Read
 `GET /identity` `spawnProof.wouldRefuse` and its `claimedByClass` split
-before listing it: a `claimed` caller on an adapter or placement that cannot
-carry a token (`undelivered`) cannot spawn while the action is listed. The
+before listing it: a `claimed` caller that is a live session on an adapter or
+placement that cannot carry a token (`undelivered`) cannot spawn while the action is listed. The
 same trusted caller id now reaches the delegation, auth-profile and stdio
 mount gates for a spawn made over the HTTP routes, so those spawns are
 judged instead of reading `no_caller`.

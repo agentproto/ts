@@ -110,7 +110,7 @@ export interface SpawnProofReport {
   /** ISO time this process started counting (resets on a restart). */
   since: string
   counts: Record<SpawnProofVerdict, number>
-  /** `claimed` readings split by whether a token was ever deliverable. */
+  /** `claimed` readings split by whether the session is a live one that could not be given a token (`undelivered`). */
   claimedByClass: { delivered: number; undelivered: number }
   /** Readings a listing of `session:spawn` would refuse: claimed + mismatch. */
   wouldRefuse: number

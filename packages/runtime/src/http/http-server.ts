@@ -1393,11 +1393,11 @@ export async function startHttpServer(
    * The enforce-mode gate (AIP-46 §Session principals). Observes the request
    * (once) and, when the mode is `"enforce"`, refuses with 403 before the
    * handler acts: an invalid token (rule 4) and a claim without token naming
-   * a session the token was delivered to (rules 3 and 8) are
-   * `identity_unverified`, a token whose session differs from the claim is
-   * `identity_mismatch` (rule 3). Never refuses an anonymous or verified
-   * caller, an external label (rule 7), or a claim naming a session the
-   * daemon could not deliver a token to (rule 8). Returns true when it
+   * any session other than a live one that could not be given a token (rules
+   * 3 and 8) are `identity_unverified`, a token whose session differs from
+   * the claim is `identity_mismatch` (rule 3). Never refuses an anonymous or
+   * verified caller, an external label (rule 7), or a claim naming a live
+   * session the daemon could not give a token to (rule 8). Returns true when it
    * refused. The body names no token, hash or session id.
    */
   async function enforceCallerIdentity(req: IncomingMessage, res: ServerResponse, route: string): Promise<boolean> {

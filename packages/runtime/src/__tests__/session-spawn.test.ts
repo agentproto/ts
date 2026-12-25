@@ -139,7 +139,8 @@ import {
   resetSpawnProofObservations,
   spawnProofReport,
 } from "../permissions/proof-gate.js"
-import { clearSessionCredentials, mintSessionToken } from "../sessions/credentials.js"
+import { clearSessionCredentials, mintSessionToken, noteSessionTokenHandOver } from "../sessions/credentials.js"
+import { sessionTokenDeliverySafe } from "../config/identity-defaults.js"
 import { getMcpCredentialDeps, setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import {
   createSessionsRegistry,
@@ -9091,14 +9092,17 @@ describe("spawnAgentSession - spawn proof gate", () => {
     }
   }
 
+  /** A live agent row; a token-taking adapter was handed a token at its start, as the spawn path leaves it. */
+  let callerCount = 0
   function registerCaller(registry: SessionsRegistry, adapterSlug = "claude-code") {
-    const caller = registry.spawn({
-      kind: "command",
+    const acpId = `acp_caller_${++callerCount}`
+    const caller = registry.spawnAgent({
       workspaceSlug: "default",
-      argv: ["true"],
       cwd: "/tmp",
+      agentSession: { sessionId: acpId, async *send() {}, async cancel() {}, async close() {} },
+      adapterSlug,
     })
-    caller.adapterSlug = adapterSlug
+    noteSessionTokenHandOver(caller.id, sessionTokenDeliverySafe(adapterSlug))
     return caller
   }
 
@@ -9270,13 +9274,7 @@ describe("spawnAgentSession - spawn proof gate", () => {
 
   it("(k) a claimed caller whose adapter cannot carry a token is refused as undelivered", async () => {
     const { registry, deps } = baseDeps(proofConfig(["session:spawn"]))
-    // A live agent row on an adapter that takes no token (a command row that has exited is not one).
-    const caller = registry.spawnAgent({
-      workspaceSlug: "default",
-      cwd: "/tmp",
-      agentSession: { sessionId: "acp_codex", async *send() {}, async cancel() {}, async close() {} },
-      adapterSlug: "codex",
-    })
+    const caller = registerCaller(registry, "codex")
 
     const result = await spawnAgentSession(deps, {
       ...childRequest(),

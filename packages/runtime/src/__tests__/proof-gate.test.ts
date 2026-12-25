@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   clearSessionCredentials,
   mintSessionToken,
   noteNoSessionToken,
+  forgetNoTokenNotesOnExit,
   noteSessionTokenHandOver,
   revokeSessionTokens,
   sessionStartedWithoutToken,
@@ -156,6 +158,53 @@ describe("claimClassOf", () => {
     noteNoSessionToken("sess_1")
     revokeSessionTokens("sess_1")
     expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+  })
+})
+
+describe("the note of a start that handed no token, at the end of a session", () => {
+  beforeEach(() => clearSessionCredentials())
+  afterEach(() => clearSessionCredentials())
+
+  const setup = () => {
+    const bus = createSessionEventBus()
+    const status = new Map<string, string>()
+    const stop = forgetNoTokenNotesOnExit(bus, id => status.get(id) === "running")
+    const exit = (id: string, to: string) => {
+      status.set(id, to)
+      bus.emit({ type: "session:exited", sessionId: id, status: to as "exited", ts: new Date().toISOString() })
+    }
+    return { status, exit, stop }
+  }
+
+  it("is dropped once the session has left running", () => {
+    const { status, exit, stop } = setup()
+    status.set("sess_1", "running")
+    noteNoSessionToken("sess_1")
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+    stop()
+  })
+
+  it("is kept for a row that is alive again by the time the exit is seen, and a new start notes it again", () => {
+    const { status, exit, stop } = setup()
+    noteNoSessionToken("sess_1")
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+    // resumed under the same id: the start notes it again
+    noteNoSessionToken("sess_1")
+    status.set("sess_1", "running")
+    // a late exit event of the earlier run, seen while the row is running again
+    exit("sess_1", "running")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(true)
+    stop()
+  })
+
+  it("stops listening once unsubscribed", () => {
+    const { exit, stop } = setup()
+    stop()
+    noteNoSessionToken("sess_1")
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(true)
   })
 })
 

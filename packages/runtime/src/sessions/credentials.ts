@@ -27,6 +27,7 @@
 
 import { revokeCallTokensOf } from "../approvals/app-calls/tokens.js"
 import { agentprotoHome } from "../agentproto-home.js"
+import type { SessionEventBus } from "./event-bus.js"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -193,6 +194,17 @@ export function noteNoSessionToken(sessionId: string): void {
 /** Whether `sessionId` was noted as started without a token and not revoked since. */
 export function sessionStartedWithoutToken(sessionId: string): boolean {
   return noTokenHandedOver.has(sessionId)
+}
+
+/**
+ * Drop the note of a session that ended by itself, so the set does not grow with ended sessions. Runs on the exit
+ * event, which fires once the row has left running/starting; a row that is alive again by then (resumed or
+ * restarted under the same id, which notes its start again) keeps its note. Returns the unsubscribe function.
+ */
+export function forgetNoTokenNotesOnExit(events: Pick<SessionEventBus, "on">, isAlive: (sessionId: string) => boolean): () => void {
+  return events.on("session:exited", ev => {
+    if (!isAlive(ev.sessionId)) noTokenHandedOver.delete(ev.sessionId)
+  })
 }
 
 /** The hand-over of a start: it left a token (`handed`) or it did not. */

@@ -151,7 +151,7 @@ import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
 import {
   attachSessionCredentialStore,
-  revokeSessionTokens,
+  revokeSessionTokens, forgetNoTokenNotesOnExit,
   sessionCredentialsFile,
 } from "./sessions/credentials.js"
 import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
@@ -3504,9 +3504,9 @@ export async function createGateway(
       })
     : undefined
   if (persist) sweepStaleSessionTokenFiles() // a file whose session retired while the daemon was down
-  const unsubscribeSessionCredentials = sessions.onSessionRetired(ev => {
-    revokeSessionTokens(ev.sessionId)
-  })
+  const unsubscribeRetired = sessions.onSessionRetired(ev => revokeSessionTokens(ev.sessionId))
+  const unsubscribeExited = forgetNoTokenNotesOnExit(sessionEvents, id => { const st = sessions.get(id)?.status; return st === "running" || st === "starting" })
+  const unsubscribeSessionCredentials = () => { unsubscribeRetired(); unsubscribeExited() }
 
   // `agentproto:session-completed` host event: derived after `session:exited`
   // from the descriptor outcome or a recorded `policy:passed`. The bus has no

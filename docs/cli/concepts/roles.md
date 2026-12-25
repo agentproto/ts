@@ -351,7 +351,7 @@ A scoped orchestrator child is `proven` by its scope token, so nothing
 changes for it.
 
 The list is opt-in because enforcement never outruns delivery (AIP-46 rule
-8): a session whose adapter or placement cannot carry a token (codex,
+8): a live session whose adapter or placement cannot carry a token (codex,
 opencode, a sandboxed session, one spawned while `sessionTokens` was `off`)
 can never be proven, and would stop being able to spawn the moment the action
 was listed. The gate is also ignored while
