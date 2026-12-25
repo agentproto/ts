@@ -27,7 +27,7 @@ import { exposedToolOptIn, toolDenyGrants } from "@agentproto/operator"
 import type { Grant } from "@agentproto/policy"
 import { stripOwner } from "@agentproto/app"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
+import { projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "../action-hooks/clerk-on-entry.js"
 import { parseAgentMemoryBinding, type AgentMemoryBinding } from "../memory/stores.js"
@@ -166,7 +166,7 @@ export async function loadAgentManifestDefaults(
   const optIn = exposedToolOptIn(loaded.handle.tools ?? [])
   const delegatesTo = resolveManifestDelegatesTo(loaded.handle.delegates_to)
   const projected = projectAgentToSpawn(
-    { path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) },
+    await withToolsDeclared({ path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) }),
     caps,
     opts.modelOverride,
     { importFiltersApplied: true },

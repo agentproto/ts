@@ -1195,9 +1195,9 @@ export async function startHttpServer(
     const qIdx = url.indexOf("?")
     if (qIdx === -1) return undefined
     const raw = new URLSearchParams(url.slice(qIdx + 1)).get(param)
-    if (!raw) return undefined
+    if (raw === null || (!raw && param === "denyTools")) return undefined
     const names = raw.split(",").map(s => s.trim()).filter(Boolean)
-    return names.length > 0 ? new Set(names) : undefined
+    return names.length > 0 || param === "allowTools" ? new Set(names) : undefined
   }
 
   /** `?profile=core,apps`: named MCP surface profiles (tool-profiles.ts).

@@ -85,7 +85,6 @@ export async function createAgentManifest(input: CreateAgentInput): Promise<Crea
       id: input.id,
       description,
       model,
-      tools: [],
       ...(grants.length > 0 ? { actions: { granted: [...grants] } } : {}),
       skills: [],
       workflows: [],

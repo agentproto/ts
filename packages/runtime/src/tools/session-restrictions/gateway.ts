@@ -1,10 +1,8 @@
 import { spawningCallerContext } from "../../spawn/caller-context.js"
 import { effectiveToolLists } from "./restrictions.js"
-import type { ToolLists } from "../tool-subset.js"
+import { NO_TOOL, type ToolLists } from "../tool-subset.js"
 import type { SessionToolRestrictions } from "./types.js"
 
-/** Matches no tool name: an allowlist nothing survives must not read as "no allowlist". */
-const NO_TOOL = "\u0000no-tool-admitted"
 
 /** The `mcpServerFactory` signature (index.ts), argument for argument. */
 export type McpServerFactory<R> = (

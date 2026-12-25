@@ -1,0 +1,8 @@
+---
+"@agentproto/runtime": patch
+"@agentproto/cli": patch
+---
+
+An empty tool list is now an empty allowlist. `?allowTools=` present but empty on a `/mcp` mount admits no tool (an absent parameter still applies no allowlist). An agent manifest whose `tools` list admits no daemon tool (`tools: []`, `allow: []` on the daemon server, every listed name denied, or only entries with no gateway name) gives the session no daemon tool and no gateway mount, with a launch warning; a list that names only another MCP server keeps the default gateway; the same holds for a workflow agent step and for `agent_start`, and the empty list is kept on the session record across a restart or fresh continuation. A manifest with no `tools` key is unchanged, and a manifest file that cannot be read is treated as declaring its list. The authoring tools (`create_agent`, `create_tool`, `delete_tool`, `created_tool_call`) and `self_inspect` now obey `allowTools` and `denyTools` like every other tool; `profile` and deferred loading are unchanged.
+
+Existing manifests: an AGENT.md that already carries `tools: []` no longer receives any daemon tool; removing the key restores the default gateway. `create_agent` and `agentproto agent create` no longer write `tools: []`, so an agent they create keeps the default gateway. With deferred loading, the listing, `tool_search` and `tool_call` follow the same allow and deny lists: an empty list offers nothing, a list that names a tool deferred loading hides keeps `tool_search` and `tool_call` and they reach only the listed tools, and a denied `tool_search` or `tool_call` is not offered.

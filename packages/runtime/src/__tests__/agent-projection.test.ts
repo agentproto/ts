@@ -5,7 +5,10 @@
 
 import { describe, it, expect } from "vitest"
 import { defineAgent, type AgentHandle } from "@agentproto/agent"
-import { prefixPrompt, projectAgentToSpawn } from "../agent-projection.js"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { prefixPrompt, projectAgentToSpawn, withToolsDeclared } from "../agent-projection.js"
 
 const PATH = "/apps/trip/.agentproto/agents/scout/AGENT.md"
 
@@ -287,5 +290,67 @@ describe("prefixPrompt", () => {
     expect(prefixPrompt("Rules.", undefined)).toBe("Rules.")
     expect(prefixPrompt(undefined, "Go.")).toBe("Go.")
     expect(prefixPrompt("  ", "Go.")).toBe("Go.")
+  })
+
+  describe("a declared list that admits nothing is an empty allowlist, never an absent one", () => {
+    const project = (tools: Parameters<typeof defineAgent>[0]["tools"]) =>
+      projectAgentToSpawn({ ...input(scout({ tools })), toolsDeclared: true }, { agentManifestOption: "agent" })
+
+    it("`tools: []` gives no daemon tool, with a warning", () => {
+      const p = project([])
+      expect(p.tools).toEqual([])
+      expect(joined(p.warnings)).toMatch(/admits no daemon tool.*the session gets none/)
+    })
+
+    it("an item `allow: []` on the daemon server gives the same", () => {
+      expect(project([{ kind: "mcp", server: "agentproto", allow: [] }]).tools).toEqual([])
+    })
+
+    it("a list whose names are all denied gives none and cites the names", () => {
+      const p = project(["file_write", { kind: "mcp", server: "agentproto", allow: [], deny: ["file_write"] }])
+      expect(p.tools).toEqual([])
+      expect(joined(p.warnings)).toMatch(/listed: file_write, all denied/)
+    })
+
+    it("a list of only structured entries with no gateway name gives none", () => {
+      expect(project([{ ref: "@x/structured" }]).tools).toEqual([])
+    })
+
+    it("no `tools` in the file is unchanged: a loaded handle reads it as [], the projection still sends no list", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "agp-tools-declared-"))
+      try {
+        const write = (name: string, tools: string): string => {
+          const path = join(dir, name)
+          writeFileSync(path, `---\nschema: agent/v1\nid: ${name}\ndescription: d\nmodel: m\n${tools}---\nbody\n`)
+          return path
+        }
+        expect((await withToolsDeclared({ path: write("none.md", "") })).toolsDeclared).toBe(false)
+        expect((await withToolsDeclared({ path: write("empty.md", "tools: []\n") })).toolsDeclared).toBe(true)
+        expect((await withToolsDeclared({ path: write("some.md", "tools:\n  - file_read\n") })).toolsDeclared).toBe(true)
+        // the key counts whatever its value (the loader itself refuses a null list, see the launch tests)
+        expect((await withToolsDeclared({ path: write("null.md", "tools:\n") })).toolsDeclared).toBe(true)
+        // a file that cannot be read fails closed, and says so
+        const missing = await withToolsDeclared({ path: join(dir, "missing.md") })
+        expect(missing).toMatchObject({ toolsDeclared: true, toolsUnverified: true })
+        const failed = projectAgentToSpawn({ ...input(scout({ tools: [] })), ...missing }, { agentManifestOption: "agent" })
+        expect(failed.tools).toEqual([])
+        expect(joined(failed.warnings)).toMatch(/could not be read to tell whether it declares `tools`/)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+      const p = projectAgentToSpawn({ ...input(scout({ tools: [] })), toolsDeclared: false }, { agentManifestOption: "agent" })
+      expect(p.tools).toBeUndefined()
+      expect(joined(p.warnings)).not.toMatch(/daemon tool/)
+    })
+
+    it("a list that names only another server leaves the default gateway (no list sent)", () => {
+      const p = project([{ kind: "mcp", server: "github" }])
+      expect(p.tools).toBeUndefined()
+      expect(joined(p.warnings)).not.toMatch(/admits no daemon tool/)
+    })
+
+    it("a skill-only list stays neutral (not an empty allowlist)", () => {
+      expect(project([{ kind: "mcp", server: "agentproto", allow: ["skill.secret"] }]).tools).toBeUndefined()
+    })
   })
 })

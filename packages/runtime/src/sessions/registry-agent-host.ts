@@ -135,7 +135,9 @@ export function agentStepMcpServers(input: {
   const { adapter, daemonMcpUrl, sessionId, agentTools } = input
   if (!daemonMcpUrl) return undefined
   const params = new URLSearchParams()
-  if (agentTools !== undefined && agentTools.length > 0) {
+  // A declared EMPTY list mounts no gateway: the step's session gets no daemon tool.
+  if (agentTools !== undefined && agentTools.length === 0) return undefined
+  if (agentTools !== undefined) {
     params.set("allowTools", agentTools.join(","))
     params.set("deferred", "0")
   } else if (!shouldInjectDaemonSelfMount(adapter, undefined)) {

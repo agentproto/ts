@@ -66,7 +66,7 @@ import { isOnDemandService, onDemandServiceState, startOnDemandService } from ".
 import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
 import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
-import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
+import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
@@ -412,7 +412,7 @@ export async function resolveAgentRefsForWorkflow(
       adapterCaps = projectionCapsFor(resolveAgentAdapter, adapter)
       caps.set(adapter, adapterCaps)
     }
-    const projected = projectAgentToSpawn(loaded, await adapterCaps)
+    const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await adapterCaps)
     refs[agent.id] = {
       adapter,
       ...(projected.options !== undefined ? { options: projected.options } : {}),
@@ -3551,7 +3551,7 @@ export function registerAppTools(
           runHarness = harnessSlug
         }
 
-        const projected = projectAgentToSpawn(loaded, await capsFor(adapterSlug), model, { importFiltersApplied: true })
+        const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await capsFor(adapterSlug), model, { importFiltersApplied: true })
         const spawnModel = projected.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
         // adapter's text goes through `appendSystemPrompt` instead, so it

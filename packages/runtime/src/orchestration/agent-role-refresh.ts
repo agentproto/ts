@@ -57,7 +57,8 @@ export function fingerprintAgentRole(
   defaults: Pick<AgentManifestSpawnDefaults, "instructions" | "systemPrompt" | "tools">,
 ): AgentRoleFingerprint {
   const roleText = defaults.systemPrompt ?? defaults.instructions ?? ""
-  const toolsText = [...(defaults.tools ?? [])].sort().join(",")
+  // No list (the default gateway) keeps the text it always had; a declared empty list is another state (no daemon tool), so it gets its own marker.
+  const toolsText = defaults.tools?.length === 0 ? "\u0000none" : [...(defaults.tools ?? [])].sort().join(",")
   return { roleHash: hashText(roleText), toolsHash: hashText(toolsText) }
 }
 

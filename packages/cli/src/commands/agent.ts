@@ -119,7 +119,6 @@ export async function runAgentCreate(args: readonly string[]): Promise<number> {
         id: slug,
         description,
         model,
-        tools: [],
         ...(grants.length > 0 ? { actions: { granted: grants } } : {}),
         skills: [],
         workflows: [],

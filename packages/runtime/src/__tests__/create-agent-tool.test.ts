@@ -35,6 +35,14 @@ describe("createAgentManifest", () => {
     expect(fm.model).toBe(DEFAULT_CREATED_AGENT_MODEL)
   })
 
+  it("writes no `tools` key: a key is a declaration, and `tools: []` would give the agent no daemon tool", async () => {
+    const workspace = await mktmp()
+    const created = await createAgentManifest({ workspace, id: "reviewer" })
+    const fm = matter(await readFile(created.path, "utf8")).data as Record<string, unknown>
+    expect(Object.hasOwn(fm, "tools")).toBe(false)
+    expect(fm.skills).toEqual([])
+  })
+
   it("strips an @owner/ prefix for the on-disk dir (matches spawn resolution)", async () => {
     const workspace = await mktmp()
     const created = await createAgentManifest({ workspace, id: "@acme/reviewer" })

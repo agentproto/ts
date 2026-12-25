@@ -137,9 +137,12 @@ export interface RuntimeHttpServerOptions {
    * reaches registration regardless of deferred status.
    */
   /**
-   * `allowTools`, when non-empty, is parsed from the request's
+   * `allowTools`, when present, is parsed from the request's
    * `?allowTools=a,b` query string (see `handleMcp` below) — an ALLOWLIST
-   * for this one request: only the named tools register. A workflow agent
+   * for this one request: only the named tools register. The parameter
+   * present but EMPTY (`?allowTools=`) admits no tool; absent, no allowlist
+   * applies. The authoring tools and `self_inspect` follow it and
+   * `denyTools` like any other tool. A workflow agent
    * step's session carries it, scoped to its AGENT.md `tools:` list (see
    * `agentStepMcpServers` in sessions-registry-agent-host.ts). Composes with
    * `denyTools` (a name on both is excluded).
