@@ -93,8 +93,8 @@ export function refuseUnusableDeviceToken(req: IncomingMessage, res: ServerRespo
   const proof = currentCallerProof()
   const appId = requestAppOf(req)
   if (proof?.kind === "app-device" && appId !== undefined && proof.appId === appId) {
-    // A valid token does not act through the app's tools yet: the tool routes do not know this caller and would read it
-    // as the operator. Refused, and nothing is called, until they name it.
+    // A valid token does not act through the app's tools yet: the tool routes do not name this caller yet. Refused, and
+    // nothing is called.
     if (!ACTING_ROUTE.test((req.url ?? "").split("?")[0] ?? "")) return false
     sharedDeviceGrants()?.noteTokenRefused(appId, "device_token_not_supported_here")
     send(res, 403, { error: "device_token_not_supported_here", message: "a device token cannot call this route yet" })

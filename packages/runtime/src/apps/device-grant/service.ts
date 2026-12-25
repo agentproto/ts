@@ -47,7 +47,7 @@ export const DEVICE_REQUEST_MIN_INTERVAL_MS = 60_000
 /** A request the owner has not answered in this time ends with nothing written. */
 export const DEVICE_REQUEST_TTL_MS = 5 * 60_000
 export const DEVICE_LABEL_MAX = 64
-/** After a no or an expiry, the same key of the same app waits this long before asking again, doubled at each new one, up to `DEVICE_REQUEST_BACKOFF_MAX_MS`. */
+/** After a no or an expiry, the app waits this long before asking again (whatever key it shows: a new key does not start afresh), doubled at each new one, up to `DEVICE_REQUEST_BACKOFF_MAX_MS`; a yes starts it afresh. */
 export const DEVICE_REQUEST_BACKOFF_MS = 15 * 60_000
 export const DEVICE_REQUEST_BACKOFF_MAX_MS = 12 * 3_600_000
 const TOKENS_PER_GRANT = 4
@@ -137,7 +137,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
   /** App -> the one request it may have open. */
   private readonly openByApp = new Map<string, string>()
   private readonly lastRequestAt = new Map<string, number>()
-  /** `<appId> <deviceId>` -> how many of its requests ended with a no or unanswered, and until when it may not ask again. */
+  /** App -> how many of its requests in a row ended with a no or unanswered, and until when it may not ask again. Per app, not per key. */
   private readonly backoff = new Map<string, Backoff>()
   /** Approval id -> the grant its yes wrote. */
   private readonly grantOfRequest = new Map<string, string>()
@@ -175,9 +175,9 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     if (engine === undefined) return this.refuse(appId, refusal(503, "approvals_unavailable", "the approvals engine is not running"), { deviceShort })
     const now = this.clock()
     this.settleEnded(engine, now)
-    const waits = this.backoff.get(`${appId} ${deviceId}`)
+    const waits = this.backoff.get(appId)
     if (waits !== undefined && now < waits.until) {
-      return this.refuse(appId, refusal(429, "device_grant_backoff", `the last request of this key was refused or not answered; it may ask again in ${Math.ceil((waits.until - now) / 60_000)} minutes`), { deviceShort })
+      return this.refuse(appId, refusal(429, "device_grant_backoff", `the last request of this app was refused or not answered; it may ask again in ${Math.ceil((waits.until - now) / 60_000)} minutes`), { deviceShort })
     }
     const open = this.openByApp.get(appId)
     if (open !== undefined && engine.get(open)?.status === "pending") {
@@ -244,9 +244,9 @@ export class DeviceGrantService implements DeviceTokenVerifier {
         if (now - r.at > 2 * DEVICE_REQUEST_TTL_MS) this.requests.delete(id)
         continue
       }
-      // A no, an expiry, a withdrawal, or a request this engine no longer knows: the key waits longer each time.
+      // A no, an expiry, a withdrawal, or a request this engine no longer knows: the app waits longer each time.
       const endedAt = Date.parse(record?.decision?.decidedAt ?? record?.expiresAt ?? "") || now
-      const key = `${r.appId} ${r.deviceId}`
+      const key = r.appId
       const count = (this.backoff.get(key)?.count ?? 0) + 1
       this.backoff.set(key, { count, until: endedAt + Math.min(DEVICE_REQUEST_BACKOFF_MS * 2 ** (count - 1), DEVICE_REQUEST_BACKOFF_MAX_MS) })
       this.requests.delete(id)
@@ -262,6 +262,8 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     const created = this.registry.create({ appId: req.appId, deviceId: req.deviceId, label: req.label })
     if (!created.ok) return { granted: false, reason: created.reason }
     this.grantOfRequest.set(record.id, created.grant.id)
+    // The owner said yes: the app's wait starts afresh.
+    this.backoff.delete(req.appId)
     return { granted: true, grantId: created.grant.id }
   }
 

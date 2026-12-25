@@ -169,48 +169,70 @@ describe("the reserved kind is never answered by a rule, a delegate or anyone bu
 })
 
 describe("one request at a time, and not too often", () => {
-  it("a second request while one waits is busy; after the answer, the next one waits a minute", async () => {
+  it("a second request while one waits is busy; after a yes, the next one waits a minute", async () => {
     const r1 = ask(keyPair())
     if (!r1.ok) throw new Error(r1.error)
     expect(ask(keyPair())).toMatchObject({ ok: false, status: 409, error: "device_grant_busy" })
     // Another app is not held back by this one.
     expect(ask(keyPair(), OTHER)).toMatchObject({ ok: true })
-    await answer(r1.requestId, "deny")
+    await answer(r1.requestId, "approve")
     expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_busy" })
     t += DEVICE_REQUEST_MIN_INTERVAL_MS
     expect(ask(keyPair())).toMatchObject({ ok: true })
   })
 
-  it("after a no or an expiry, the same key waits 15 minutes, doubled each time, at most 12 hours; another key does not", async () => {
-    const k = keyPair()
+  it("after a no, the app waits 15 minutes, doubled each time, at most 12 hours, whatever key it shows next", async () => {
     const MIN = 60_000
     const refusedAgain = async (wait: number) => {
-      const r = ask(k)
+      const r = ask(keyPair())
       if (!r.ok) throw new Error(`${r.error}: ${r.message}`)
       await answer(r.requestId, "deny")
-      // Just before the end of the wait: refused, and nothing is opened.
+      // Just before the end of the wait: a new key of the same app is refused, and nothing is opened.
       t = Date.parse(engine.get(r.requestId)!.decision!.decidedAt) + wait - 1000
       const before = engine.list().length
-      expect(ask(k)).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+      expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
       expect(engine.list()).toHaveLength(before)
       t += 1000
     }
     await refusedAgain(DEVICE_REQUEST_BACKOFF_MS)
-    // Another key of the same app is not held back by this one's wait.
-    t -= 1000
-    const other = ask(keyPair())
-    expect(other).toMatchObject({ ok: true })
-    if (other.ok) await answer(other.requestId, "approve")
-    t += 1000 + DEVICE_REQUEST_MIN_INTERVAL_MS
     await refusedAgain(2 * DEVICE_REQUEST_BACKOFF_MS)
     await refusedAgain(4 * DEVICE_REQUEST_BACKOFF_MS)
     for (const wait of [8, 16, 32]) await refusedAgain(Math.min(wait * DEVICE_REQUEST_BACKOFF_MS, DEVICE_REQUEST_BACKOFF_MAX_MS))
     await refusedAgain(DEVICE_REQUEST_BACKOFF_MAX_MS)
-
+    // Another app is not held back.
+    expect(ask(keyPair(), OTHER)).toMatchObject({ ok: true })
     expect(15 * MIN).toBe(DEVICE_REQUEST_BACKOFF_MS)
   })
 
-  it("an unanswered request counts as a no: the next one of that key waits 15 minutes from its end", () => {
+  it("a no, then a new key: refused; a yes starts the wait afresh", async () => {
+    const first = ask(keyPair())
+    if (!first.ok) throw new Error(first.error)
+    await answer(first.requestId, "deny")
+    t = Date.parse(engine.get(first.requestId)!.decision!.decidedAt) + DEVICE_REQUEST_MIN_INTERVAL_MS
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+    // A second no doubles the wait.
+    t = Date.parse(engine.get(first.requestId)!.decision!.decidedAt) + DEVICE_REQUEST_BACKOFF_MS
+    const second = ask(keyPair())
+    if (!second.ok) throw new Error(second.error)
+    await answer(second.requestId, "deny")
+    t = Date.parse(engine.get(second.requestId)!.decision!.decidedAt) + DEVICE_REQUEST_BACKOFF_MS
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+    t = Date.parse(engine.get(second.requestId)!.decision!.decidedAt) + 2 * DEVICE_REQUEST_BACKOFF_MS
+    // A yes: the count goes back to zero, so the next no waits 15 minutes again, not 60.
+    const yes = ask(keyPair())
+    if (!yes.ok) throw new Error(yes.error)
+    await answer(yes.requestId, "approve")
+    t += DEVICE_REQUEST_MIN_INTERVAL_MS
+    const third = ask(keyPair())
+    if (!third.ok) throw new Error(third.error)
+    await answer(third.requestId, "deny")
+    t = Date.parse(engine.get(third.requestId)!.decision!.decidedAt) + DEVICE_REQUEST_BACKOFF_MS - 1000
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+    t += 1000
+    expect(ask(keyPair())).toMatchObject({ ok: true })
+  })
+
+  it("an unanswered request counts as a no: the app's next request, with any key, waits 15 minutes from its end", () => {
     // A clock set in the past, so that the engine sees the request's end now.
     let tl = Date.now() - DEVICE_REQUEST_TTL_MS - 1000
     const late = new DeviceGrantService({ registry, engine: () => engine, now: () => tl })
@@ -220,7 +242,7 @@ describe("one request at a time, and not too often", () => {
     expect(engine.get(r.requestId)?.status).toBe("expired")
     const ended = Date.parse(engine.get(r.requestId)!.expiresAt!)
     tl = ended + DEVICE_REQUEST_BACKOFF_MS - 1000
-    expect(late.request({ appId: APP, origin: ORIGIN, publicKey: k.publicKey, label: "x" })).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+    expect(late.request({ appId: APP, origin: ORIGIN, publicKey: keyPair().publicKey, label: "x" })).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
     tl += 1000
     expect(late.request({ appId: APP, origin: ORIGIN, publicKey: k.publicKey, label: "x" })).toMatchObject({ ok: true })
   })
