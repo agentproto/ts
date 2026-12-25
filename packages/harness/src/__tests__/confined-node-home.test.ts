@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { execFile, execFileSync } from "node:child_process"
 import {
-  chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -134,6 +134,32 @@ describe("confinedNodeReadPaths", () => {
     expect(paths({ home: join(odd, "home/.agentproto/lib/node_modules"), execPath: "/none/node", bin: "/bin/sh", path: join(odd, "p/bin") })).toEqual([])
   })
 
+  it("~/.agentproto linked to another place: the same files, by both names, and never the whole of it", () => {
+    for (const state of [join(root, "disk", "state"), join(root, "linked-home", "state")]) {
+      const linkedHome = join(root, "linked-home")
+      rmSync(linkedHome, { recursive: true, force: true })
+      mkdirSync(linkedHome)
+      mkdirSync(join(state, "node/bin"), { recursive: true })
+      mkdirSync(join(state, "node/lib/node_modules"), { recursive: true })
+      mkdirSync(join(state, "npm/lib/node_modules/x"), { recursive: true })
+      mkdirSync(join(state, "npm/bin"), { recursive: true })
+      put(join(state, "node/bin/node"), "", 0o755)
+      put(join(state, "npm/lib/node_modules/x/cli.js"), "")
+      const link = join(linkedHome, ".agentproto")
+      symlinkSync(state, link)
+      const over = { home: linkedHome, bin: join(link, "node/bin/node"), execPath: "/nowhere/node", path: join(link, "node/bin"), args: [join(link, "npm/lib/node_modules/x/cli.js")] }
+      const files = ["node/bin/node", "node/lib/node_modules", "npm/bin", "npm/lib/node_modules"]
+      expect(paths(over)).toEqual(files.flatMap(f => [join(link, f), join(state, f)]).sort())
+      // A closed place stays closed under both names.
+      expect(paths({ ...over, hidden: [state] })).toEqual([])
+      // The link leads to a Node's own prefix: its modules would hold ~/.agentproto itself.
+      rmSync(link)
+      mkdirSync(join(state, "node/lib/node_modules/state"))
+      symlinkSync(join(state, "node/lib/node_modules/state"), link)
+      expect(paths({ ...over, bin: join(state, "node/bin/node"), path: join(state, "node/bin"), args: [] })).toEqual([])
+    }
+  })
+
   it("a module directory that links elsewhere is not followed", () => {
     const linked = join(root, "linked")
     mkdirSync(join(linked, "bin"), { recursive: true })
@@ -218,6 +244,32 @@ describe("a confined agent on a Node in the home, for real", () => {
       const out = JSON.parse(await launch(bin, [...args], {}, [...secrets, cli])) as { word: string; read: Record<string, boolean> }
       expect(out.word).toBe("dep loaded")
       expect(out.read).toEqual({ ...Object.fromEntries(secrets.map(s => [s, false])), [cli]: true })
+    }
+  }, 60_000)
+
+  it("starts when ~/.agentproto is a link to another place, and its credentials stay closed", async ctx => {
+    if (!usable()) return ctx.skip()
+    const linkedHome = join(root, "home-2")
+    const state = join(linkedHome, "moved-state")
+    mkdirSync(linkedHome)
+    renameSync(join(home, ".agentproto"), state)
+    symlinkSync(state, join(linkedHome, ".agentproto"))
+    symlinkSync(state, join(home, ".agentproto"))
+    const before = [home, childPath] as const
+    try {
+      home = linkedHome
+      const at = (p: string): string => join(linkedHome, ".agentproto", p)
+      childPath = [at("node/bin"), at("npm/bin"), "/usr/bin", "/bin"].join(delimiter)
+      const secrets = [at("config.json"), join(state, "config.json"), join(state, "auth-profiles.json")]
+      expect(secrets.every(existsSync)).toBe(true)
+      for (const [bin, args] of [[at("npm/bin/stand-in-agent"), []], [at("node/bin/node"), [at("npm/lib/node_modules/stand-in-agent/cli.js")]]] as const) {
+        const out = JSON.parse(await launch(bin, [...args], {}, secrets)) as { word: string; read: Record<string, boolean> }
+        expect(out).toEqual({ word: "dep loaded", read: Object.fromEntries(secrets.map(s => [s, false])) })
+      }
+    } finally {
+      ;[home, childPath] = before
+      rmSync(join(home, ".agentproto"))
+      renameSync(state, join(home, ".agentproto"))
     }
   }, 60_000)
 

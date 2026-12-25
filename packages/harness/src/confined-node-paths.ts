@@ -68,11 +68,16 @@ function onPath(name: string, path: string | undefined): string | undefined {
  * Read-only grants for this launch, as real paths. Empty when nothing it runs
  * is in the home, and also when any computed path is the home, `~/.agentproto`
  * or a directory above one of them: a surprising layout opens nothing.
+ *
+ * `~/.agentproto` may be a link to another place. The same rules then hold for
+ * the place it leads to, and each grant there is also named through the link:
+ * bubblewrap shows only the names that are bound, and the PATH uses that one.
  */
 export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
   const home = real(launch.home ?? homedir())
   if (home === undefined) return []
-  const agentproto = join(home, ".agentproto")
+  const linked = join(home, ".agentproto")
+  const agentproto = real(linked) ?? linked
   const execPath = launch.execPath ?? process.execPath
 
   const bin = isAbsolute(launch.bin) ? launch.bin : onPath(launch.bin, launch.path)
@@ -100,8 +105,10 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
     for (const dir of [npmModules, join(npm, "bin")]) if (real(dir) === dir) grants.add(dir)
   }
 
-  const inHome = [...grants].filter(p => within(p, home))
+  const inHome = [...grants].filter(p => within(p, home) || within(p, agentproto))
   if ([...grants].some(p => within(home, p) || within(agentproto, p))) return []
   const hidden = (launch.hidden ?? []).map(h => real(h) ?? h)
-  return inHome.filter(p => !hidden.some(h => within(p, h) || within(h, p)))
+  const open = inHome.filter(p => !hidden.some(h => within(p, h) || within(h, p)))
+  if (agentproto === linked) return open
+  return open.flatMap(p => (within(p, agentproto) ? [p, join(linked, relative(agentproto, p))] : [p]))
 }
