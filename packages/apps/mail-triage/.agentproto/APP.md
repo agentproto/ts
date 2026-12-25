@@ -37,6 +37,12 @@ exposes:
       description: >-
         Completes a pass with its report, updates the index and the waiting
         list.
+    - id: mailtriage.run.undo.record
+      mcpName: run_undo_record
+      access: write
+      description: >-
+        Notes that a pass was undone in the mailbox, in the pass file and the
+        index; nothing is erased.
     - id: mailtriage.run.list
       mcpName: run_list
       access: read

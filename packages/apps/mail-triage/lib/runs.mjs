@@ -127,6 +127,15 @@ function indexEntry(run) {
     families: families.map((f) => f.id),
     truncated: truncatedFlag(families),
     counters: runCounters(run),
+    // Per family: what was filed, left in the inbox and held by the guard. A missing count stays null.
+    by_family: families.map((f) => ({
+      id: f.id,
+      filed: isCount(f.filed) ? f.filed : null,
+      remaining: isCount(f.remaining) ? f.remaining : null,
+      held_by_guard: isCount(f.held_by_guard) ? f.held_by_guard : null,
+      truncated: typeof f.truncated === "boolean" ? f.truncated : null,
+    })),
+    undone_at: run.undone_at ?? null,
   }
 }
 
@@ -162,6 +171,23 @@ export async function openRun(dir, { source = "pass", run_ref = null, now = Date
 }
 
 /* ---------------------------------------------------------------- record */
+
+/**
+ * Snapshot, taken when the report arrives, of where a pass acted: the chosen
+ * connection and mailbox and, per family, the action and the label it used.
+ * An undo is built from it, never from the settings and rules of the day.
+ */
+async function resolveUndoTarget(dir, families) {
+  const settings = await readJson(join(dir, "settings.json"))
+  const rules = await readJson(join(dir, "rules.json"))
+  const labelOf = new Map((isRecord(rules) && Array.isArray(rules.families) ? rules.families : []).filter(isRecord).map((f) => [f.id, isText(f.label_name) ? f.label_name : null]))
+  const text = (v) => (isText(v) ? v : null)
+  return {
+    connection: text(isRecord(settings) ? settings.connection : null),
+    mailbox: text(isRecord(settings) ? settings.mailbox : null),
+    families: families.map((f) => ({ id: f.id, action: f.action, label_name: labelOf.get(f.id) ?? null })),
+  }
+}
 
 const FAMILY_COUNTS = ["candidates", "filed", "remaining", "held_by_guard"]
 
@@ -258,9 +284,11 @@ export async function recordRun(dir, id, report, { now = Date.now() } = {}) {
   const run = await readRun(dir, id)
   if (!run) fail(`no pass '${id}'`)
   if (run.status === "succeeded" || run.status === "undone") fail(`pass '${id}' already has a report`)
+  const undo_target = await resolveUndoTarget(dir, normalized.families)
   const done = {
     ...run,
     ...normalized,
+    undo_target,
     run_ref: normalized.run_ref ?? run.run_ref ?? null,
     finished_at: normalized.finished_at ?? new Date(now).toISOString(),
   }
@@ -273,6 +301,34 @@ export async function recordRun(dir, id, report, { now = Date.now() } = {}) {
       items: done.waiting.map((w) => ({ ...w, run_id: done.id })),
     })
   }
+  return done
+}
+
+/* ------------------------------------------------------------------ undo */
+
+/**
+ * Notes that a pass was undone in the mailbox: the pass file and the index get
+ * `status: "undone"`, `undone_at` and the per family restored counts. Nothing
+ * is erased: the families and their filed mails stay as they were reported.
+ * `families` is `[{ id, restored }]`; every id must be a family of the pass.
+ */
+export async function recordUndo(dir, id, families, { now = Date.now() } = {}) {
+  if (!Array.isArray(families) || families.length === 0) fail("families must be a non-empty list")
+  const run = await readRun(dir, id)
+  if (!run) fail(`no pass '${id}'`)
+  if (run.status === "undone") fail(`pass '${id}' is already undone`)
+  if (run.status !== "succeeded") fail(`pass '${id}' has no successful report to undo`)
+  const known = new Set((run.families ?? []).map((f) => f.id))
+  const restored = families.map((f, i) => {
+    if (!isRecord(f) || !isText(f.id)) fail(`families[${i}].id is required`)
+    if (!known.has(f.id.trim())) fail(`families[${i}] '${f.id}' is not a family of this pass`)
+    if (!isAbsent(f.restored) && !isCount(f.restored)) fail(`families[${i}].restored must be a non-negative integer or null`)
+    return { id: f.id.trim(), restored: f.restored ?? null }
+  })
+  if (new Set(restored.map((f) => f.id)).size !== restored.length) fail("families lists an id twice")
+  const done = { ...run, status: "undone", undone_at: new Date(now).toISOString(), undone_families: restored }
+  await writeJson(runPath(dir, id), done)
+  await upsertIndex(dir, done)
   return done
 }
 
@@ -317,14 +373,16 @@ export function periodStarts(now) {
   return { day: day.getTime(), week: week.getTime(), month: month.getTime() }
 }
 
+// Undoing a pass puts filed mails back; drafts and sent replies stay what they were.
+const UNDONE_ZEROED = ["filed", "marked_read", "trashed"]
 const COUNTER_KEYS = ["filed", "marked_read", "trashed", "drafts_created", "replies_sent"]
 
-/** Totals per period, from the passes started in it. Not measured adds nothing; all unmeasured stays null. */
+/** Totals per period, from the passes started in it (an undone pass counts 0 filed, marked read and trashed). Not measured adds nothing; all unmeasured stays null. */
 export function totals(entries, now) {
   return Object.fromEntries(
     Object.entries(periodStarts(now)).map(([name, from]) => {
       const inPeriod = entries.filter((e) => Date.parse(e.started_at) >= from && Date.parse(e.started_at) <= now)
-      return [name, Object.fromEntries(COUNTER_KEYS.map((key) => [key, sumOrNull(inPeriod.map((e) => e.counters?.[key]))]))]
+      return [name, Object.fromEntries(COUNTER_KEYS.map((key) => [key, sumOrNull(inPeriod.map((e) => (e.status === "undone" && UNDONE_ZEROED.includes(key) && isCount(e.counters?.[key]) ? 0 : e.counters?.[key])))]))]
     }),
   )
 }

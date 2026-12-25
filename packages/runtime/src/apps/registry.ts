@@ -98,6 +98,9 @@ export interface InstalledApp {
   readonly description?: string
   readonly agents: readonly InstalledAppRef[]
   readonly workflows: readonly InstalledAppRef[]
+  /** The digest of each declared workflow as it loaded at install, by absolute path (`apps/install/workflow-digest.ts`): only a
+   *  workflow that still has it runs as one the app declares. Absent on records written before the field existed. */
+  readonly workflowDigests?: Readonly<Record<string, string>>
   /** Agent-declared (AIP-14) tool refs — the adapter's business, never
    *  validated at install time. Surfaced for visibility only. */
   readonly unvalidatedAgentTools: readonly string[]
@@ -223,6 +226,10 @@ export interface InstalledApp {
 export interface AppRunSession {
   readonly agentId: string
   readonly sessionId: string
+  /** Set when the app imposed no harness: the one the runtime chose for this
+   *  session, and why (`present-agent.ts`). */
+  readonly harness?: string
+  readonly harnessReason?: string
 }
 
 export interface AppRun {

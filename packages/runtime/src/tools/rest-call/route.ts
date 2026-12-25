@@ -3,8 +3,10 @@
  * `/mcp` serves. The server is the one `mcpServerFactory` builds for `/mcp`
  * (deferred loading off), driven by an in-memory MCP client, so identity,
  * rights, validation, the approval gate and the handler are the MCP ones and a
- * tool written once is callable by its MCP name. Pagination and long jobs keep
- * their MCP form for now.
+ * tool written once is callable by its MCP name. A call's MCP result is read
+ * once into a neutral result (`result/result.ts`) and answered in its REST form
+ * (`result/rest.ts`): a value, a page, a detached job (202, read again at
+ * `GET /tools/jobs/<id>` through `tool_job_get`), or an error with its code.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -17,7 +19,8 @@ import { NATIVE_TOOL_DECLARATIONS } from "../native-exposure/declarations.js"
 import { planExposedTools } from "../exposed-tools-policy.js"
 import { SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { decideToolsCaller, type ToolsCaller, type ToolsCallerInput } from "./caller.js"
-import { answerOf, type McpToolResult, type ToolsAnswer } from "./outcome.js"
+import { errorResult, resultOfJob, resultOfMcp, type McpToolResult, type ToolResult } from "./result/result.js"
+import { restAnswerOf, TOOL_JOBS_PATH, type RestAnswer } from "./result/rest.js"
 import { unknownFields } from "./strict-input.js"
 
 export const TOOLS_PATH = "/tools"
@@ -58,9 +61,22 @@ async function appAccessOf(registry: AppRegistry | undefined): Promise<ReadonlyM
   return new Map(tools.map(t => [t.name, t.entry.access]))
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
+function send(res: ServerResponse, status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): void {
+  res.writeHead(status, { ...headers, "content-type": "application/json", "cache-control": "no-store" })
   res.end(JSON.stringify(body))
+}
+
+function answer(res: ServerResponse, result: ToolResult): void {
+  const out = restAnswerOf(result)
+  send(res, out.status, out.body, out.headers)
+}
+
+/** The caller claim the request carried in its query, which a job's `Location` repeats. */
+function queryClaimOf(req: IncomingMessage): string | undefined {
+  const url = req.url ?? ""
+  const q = url.indexOf("?")
+  const claim = q === -1 ? null : new URLSearchParams(url.slice(q + 1)).get("callerSessionId")
+  return claim ? claim : undefined
 }
 
 async function readJsonObject(req: IncomingMessage): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; message: string }> {
@@ -106,72 +122,95 @@ async function listAll(client: Client): Promise<Awaited<ReturnType<Client["listT
   return tools
 }
 
-/** The tool a `/tools/<name>` path names, undefined for `/tools`; not ok when the name is malformed percent-encoding. */
-function toolNameOf(path: string): { ok: true; name: string | undefined } | { ok: false } {
-  if (path === TOOLS_PATH) return { ok: true, name: undefined }
+type ToolsPath = { kind: "list" } | { kind: "call"; name: string } | { kind: "job"; jobId: string }
+
+/** What a `/tools...` path addresses; not ok when a segment is malformed percent-encoding. */
+function toolsPathOf(path: string): { ok: true; target: ToolsPath } | { ok: false } {
+  if (path === TOOLS_PATH) return { ok: true, target: { kind: "list" } }
   try {
-    return { ok: true, name: decodeURIComponent(path.slice(TOOLS_PATH.length + 1)) }
+    if (path.startsWith(`${TOOL_JOBS_PATH}/`)) return { ok: true, target: { kind: "job", jobId: decodeURIComponent(path.slice(TOOL_JOBS_PATH.length + 1)) } }
+    return { ok: true, target: { kind: "call", name: decodeURIComponent(path.slice(TOOLS_PATH.length + 1)) } }
   } catch {
     return { ok: false }
   }
 }
 
-/** Serves `/tools` and `/tools/<name>`. The caller has already passed the origin gate of `/mcp`. */
+/** The tool a detached call is read back with. */
+const JOB_READ_TOOL = "tool_job_get"
+
+/** Serves `/tools`, `/tools/<name>` and `/tools/jobs/<id>`. The caller has already passed the origin gate of `/mcp`. */
 export async function serveTools(req: IncomingMessage, res: ServerResponse, path: string, deps: ToolsRouteDeps): Promise<void> {
-  const decoded = toolNameOf(path)
+  const decoded = toolsPathOf(path)
   if (!decoded.ok) {
-    send(res, 400, { error: "invalid_input", message: "the tool name in the path is not valid percent-encoding" })
+    answer(res, errorResult("invalid_input", "the tool name in the path is not valid percent-encoding"))
     return
   }
-  const name = decoded.name
-  if (name === undefined ? req.method !== "GET" : req.method !== "POST" || name === "" || name.includes("/")) {
-    send(res, 405, { error: "method_not_allowed", message: "GET /tools lists the tools, POST /tools/<name> calls one" })
+  const target = decoded.target
+  const allowed =
+    target.kind === "list" ? req.method === "GET" : target.kind === "job" ? req.method === "GET" && target.jobId !== "" && !target.jobId.includes("/") : req.method === "POST" && target.name !== "" && !target.name.includes("/")
+  if (!allowed) {
+    send(res, 405, { error: "method_not_allowed", message: "GET /tools lists the tools, POST /tools/<name> calls one, GET /tools/jobs/<id> reads a detached call" })
     return
   }
   if (deps.foreignCredential !== undefined) {
-    send(res, 403, { error: "tools_forbidden_credential", message: `a ${deps.foreignCredential} credential cannot use /tools` })
+    answer(res, errorResult("tools_forbidden_credential", `a ${deps.foreignCredential} credential cannot use /tools`))
     return
   }
   const rawToken = req.headers[SESSION_TOKEN_HEADER]
   const caller = decideToolsCaller({ ...deps, tokenPresented: Boolean((Array.isArray(rawToken) ? rawToken[0] : rawToken)?.trim()) })
   if (!caller.ok) {
     deps.identityRefused?.(caller.kind)
-    send(res, 403, { error: caller.code, message: caller.message })
+    answer(res, errorResult(caller.code, caller.message))
     return
   }
   let body: Record<string, unknown> = {}
-  if (name !== undefined) {
+  if (target.kind === "call") {
     const read = await readJsonObject(req)
     if (!read.ok) {
-      send(res, 400, { error: "invalid_input", message: read.message })
+      answer(res, errorResult("invalid_input", read.message))
       return
     }
     body = read.value
   }
   const server = await deps.buildServer(caller)
+  const toRest = (result: ToolResult): RestAnswer => restAnswerOf(result, { callerSessionId: queryClaimOf(req) })
   const abort = new AbortController()
   res.on("close", () => {
     if (!res.writableEnded) abort.abort()
   })
-  const answer = await withClient<ToolsAnswer | ListedTool[]>(server, async client => {
+  const out = await withClient<RestAnswer | ListedTool[]>(server, async client => {
     const tools = await listAll(client)
-    if (name === undefined) {
+    if (target.kind === "list") {
       const appAccess = await appAccessOf(deps.appRegistry)
       return tools.map(t => ({ name: t.name, ...(t.description !== undefined ? { description: t.description } : {}), inputSchema: t.inputSchema, access: accessOf(t, appAccess) }))
     }
-    const tool = tools.find(t => t.name === name)
-    if (!tool) return { status: 404, body: { error: "tool_not_found", message: `no tool "${name}" is available to this caller` } }
-    const unknown = unknownFields(tool.inputSchema, body)
-    if (unknown.length > 0) return { status: 400, body: { error: "invalid_input", message: `unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`, fields: unknown } }
-    try {
-      return answerOf((await client.callTool({ name, arguments: body }, undefined, { signal: abort.signal, timeout: 30 * 60_000, resetTimeoutOnProgress: true })) as McpToolResult)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      const invalid = (err as { code?: unknown }).code === -32602
-      return { status: invalid ? 400 : 500, body: { error: invalid ? "invalid_input" : "tool_failed", message } }
+    const call = async (name: string, args: Record<string, unknown>): Promise<McpToolResult | ToolResult> => {
+      try {
+        return (await client.callTool({ name, arguments: args }, undefined, { signal: abort.signal, timeout: 30 * 60_000, resetTimeoutOnProgress: true })) as McpToolResult
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return (err as { code?: unknown }).code === -32602 ? errorResult("invalid_input", message) : errorResult("tool_failed", message, {}, "failed")
+      }
     }
+    const isNeutral = (r: McpToolResult | ToolResult): r is ToolResult => "kind" in r
+    if (target.kind === "job") {
+      const read = tools.find(t => t.name === JOB_READ_TOOL)
+      if (!read) return toRest(errorResult("tool_not_found", `no tool "${JOB_READ_TOOL}" is available to this caller`))
+      const got = await call(JOB_READ_TOOL, { jobId: target.jobId })
+      if (isNeutral(got)) return toRest(got)
+      const job = resultOfMcp(got, read)
+      if (job.kind !== "value" || typeof job.value !== "object" || job.value === null || Array.isArray(job.value)) return toRest(job)
+      return toRest(resultOfJob(job.value as Record<string, unknown>, name => tools.find(t => t.name === name)?.inputSchema))
+    }
+    const name = target.name
+    const tool = tools.find(t => t.name === name)
+    if (!tool) return toRest(errorResult("tool_not_found", `no tool "${name}" is available to this caller`))
+    const unknown = unknownFields(tool.inputSchema, body)
+    if (unknown.length > 0) return toRest(errorResult("invalid_input", `unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`, { fields: unknown }))
+    const got = await call(name, body)
+    return toRest(isNeutral(got) ? got : resultOfMcp(got, tool))
   })
   if (res.writableEnded || res.destroyed) return
-  if (Array.isArray(answer)) send(res, 200, { tools: answer })
-  else send(res, answer.status, answer.body)
+  if (Array.isArray(out)) send(res, 200, { tools: out })
+  else send(res, out.status, out.body, out.headers)
 }

@@ -68,6 +68,8 @@ export interface RunLauncher {
   denyGrants?: readonly object[]
   /** The refusals the session inherited from the sessions that launched it, kept apart from its own: whether they apply is the operator's `tools.inheritDeny` setting. */
   inheritedDenyGrants?: readonly object[]
+  /** The tool names the session's recorded deny list (`denyTools`) held then: they keep refusing a step of a declared workflow if the session is gone later. */
+  denyTools?: readonly string[]
 }
 
 /** The app that called the run through `app_call`, as the daemon knew it when the run started. */

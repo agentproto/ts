@@ -107,7 +107,6 @@ import {
 } from "../util/agentproto-config.js"
 import { daemonFetch, discoverDaemon } from "./_daemon-helpers.js"
 import { harnessFlags } from "../util/harness-flag.js"
-import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { describeExpiry, profileStatuses } from "../reauth/auth-status.js"
 import { runAuthReauth } from "../reauth/run.js"
 
@@ -1694,7 +1693,6 @@ async function runAuthDiscover(args: readonly string[]): Promise<number> {
   let found: DiscoveredCredential[]
   try {
     found = discoverCredentialsImpl({
-      keychainLookup: quietKeychainLookup,
       warn: msg =>
         process.stderr.write(`agentproto auth discover: ⚠ ${msg}\n`),
     })

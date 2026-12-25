@@ -57,6 +57,15 @@ describe("a tool outside a launcher's surface lists", () => {
     expect(listsRefusal({ tool: "crm.read", names: ["crm_read", "file_read"], launchers, sessions })).toBeUndefined()
     expect(listsRefusal({ tool: "config_get", launchers: [{ sessionId: "sess_plain", proved: true }], sessions })).toBeUndefined()
   })
+  it("refuses a tool when any one of its names is denied, even if another name is admitted, declared or not", () => {
+    const names = ["app_tool_call", "app:@test/crm/crm.list", "crm.list"]
+    for (const denied of names) {
+      const deniedOne = { get: (id: string) => ({ id, toolRestrictions: { denyTools: [denied] } }) as never }
+      for (const declared of [true, false]) {
+        expect(listsRefusal({ tool: "crm.list", names, launchers, sessions: deniedOne, declared }), `${denied} declared=${declared}`).toMatch(/deny list/)
+      }
+    }
+  })
   it("refuses for a session that is gone, and refuses nothing with no starting session", () => {
     expect(listsRefusal({ tool: "file_read", launchers: [{ sessionId: "sess_gone", proved: true }], sessions })).toMatch(/no longer exists/)
     expect(listsRefusal({ tool: "config_get", launchers: undefined, sessions })).toBeUndefined()

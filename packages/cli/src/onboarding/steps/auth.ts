@@ -145,12 +145,13 @@ export const authStep: OnboardingStep = {
         id: "auth.import",
         title:
           "Found logins from tools already installed here (claude-code, codex, …). Import them as agentproto credentials so spawned agents can bill through them?",
-        default: true,
+        // Nothing is imported unless the user picks it, and never under --yes.
+        default: false,
         choices: pending.map((p) => ({
           value: `${p.origin} ${p.endpoint}`,
           label: `${p.endpoint} from ${p.origin}`,
           ...(p.method ? { hint: p.method } : {}),
-          default: true,
+          default: false,
         })),
         async apply(io, selected = []) {
           const failed: string[] = []
