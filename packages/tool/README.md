@@ -9,6 +9,13 @@ framework-specific adapter (`@agentproto/adapter-mastra`, `@agencies/tool-langch
 `@agencies/tool-a2a`, …) can wrap the resulting `ToolHandle` into its native
 tool API.
 
+```sh
+npm i @agentproto/tool @agentproto/driver zod
+```
+
+`@agentproto/sdk` carries both in one package (`@agentproto/sdk/tool` and
+`@agentproto/sdk/driver`).
+
 ```js
 import { defineTool, ToolError } from "@agentproto/tool"
 import { defineDriver, implementTool, runTool } from "@agentproto/driver"
