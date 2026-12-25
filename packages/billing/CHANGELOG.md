@@ -1,5 +1,13 @@
 # @agentproto/billing
 
+## 1.0.3
+
+### Patch Changes
+
+- Updated dependencies [053219d]
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/product@1.0.8
+
 ## 1.0.2
 
 ### Patch Changes

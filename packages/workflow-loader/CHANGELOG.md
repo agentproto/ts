@@ -1,5 +1,12 @@
 # @agentproto/workflow-loader
 
+## 0.2.16
+
+### Patch Changes
+
+- Updated dependencies [d5d564c]
+  - @agentproto/workflow@0.9.0
+
 ## 0.2.15
 
 ### Patch Changes

@@ -1,5 +1,111 @@
 # @agentproto/cli
 
+## 2.1.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+- 97178ad: An app can declare the oldest agentproto release it runs on: `requires: { agentproto: "2.1.0" }` in APP.md. An older daemon refuses to install it, to update to it or to run it or its workflows, and says to update agentproto; an app that is already installed stays, with its data. `agentproto app pack --entry` copies it to the catalog entry. A daemon built from a checkout counts as the release its pending changes will become, shown by `agentproto --version` and `agentproto daemon status`.
+- 0a15f7c: New command `agentproto app secret set|rm|list <appId> [<NAME>]`: store, remove and list the secrets an installed app declares under `requires.secrets`, on macOS, Windows and Linux. The value comes from a hidden prompt, a pipe or `--from-file`, is never printed, and never replaces a stored one without `--replace`. On macOS and Windows, a credential written to the key store no longer appears in the process list or in an error message; on macOS, one longer than about 4,000 characters is still passed as an argument, and a write that the Keychain did not keep is now an error. A stored value with accents or other non-ASCII characters now reads back unchanged on both systems.
+
+  A Hermes key followed by a comment on the same line is now read without the comment. For a Hermes key, `planCredentialImport` returns `copy` next to `link` again, deprecated and with the same content, so callers written before the link keep working.
+
+- 3287630: A new setting, `apps.door` (off by default, applied when the daemon restarts), gives each session of an app an access to the daemon of its own.
+
+  - The session gets a fresh local address and a secret for each start. Both end with the session, its program or the daemon, and a restarted session gets new ones.
+  - Through it the session is offered a short list of tools, and only for its own app.
+  - The other network addresses of this machine are closed to the session and to the commands it runs. A session that cannot be closed this way (no sandbox for it, a harness that cannot do it such as OpenCode, which talks to a local server of its own, or a proxy or a model served on this machine, also when the daemon's own environment names it) does not start.
+  - `@agentproto/command-sandbox`: zones accept `localPorts`, the only ports of this machine a confined program may reach. It needs the macOS sandbox; elsewhere the call is refused unless the network is closed.
+  - With it on, the daemon does no pull request, workflow run or git status lookup for such a session.
+
+  With the setting off, nothing changes.
+
+- 053219d: The daemon runs the `setup[]` steps (AIP-53) of an installed app. `app_setup_status` reads where setup stands and `app_setup_run` runs one step, some or all of them, with the answers passed in (`answers`, `yes`, `decline`, `force`, `only`, `dryRun`); `agentproto app setup <appId>` takes the same input. The steps `prompt` (no secret), `choice`, `external`, `check` and `auth-profile` are handled; any other kind (a secret `prompt`, `pairing`, `oauth`, `cmd`, `x-*`) fails with `setup_unsupported_step` while the other steps still run. The ledger is kept per app, workspace and user, with the status, fingerprint, slot name and non-secret answers of each step; a `check` is evaluated on every pass and never recorded as done, a lost ledger converges through the live probes, and the older harness ledger format is still read. `app_list` shows `setup: {state, pending}` beside each app that declares steps.
+- a30e9a0: A change to the approval rules can now be sent for confirmation from the approvals panel, and answered either on the phone (the owner's signed card, as before) or at the terminal with `agentproto approvals confirm <id>`. The panel's own host gets three exact POST calls (prepare a draft, send it, cancel what the same read grant sent) and a read of their state; none of them writes a rule. Sending opens one request of the kind a proposal opens, one from the panel at a time, with the notes the approval page shows first (what the real gate says before and after, and the effect of a first seal). The terminal answer is a channel of its own that only that kind of request carries and only a decision marked by the confirmation route can use: it needs the operator's own proof, no `Origin`, the hash the command displayed to approve, and a real keyboard. Every change that is sealed now keeps the block it replaces in a file of its own, and its audit line carries the difference and the request. A change that cannot keep that block is not made.
+- 8c234b5: Discovering, importing and reading an API key from the Hermes config now looks where Hermes keeps it: `config.yaml` in `$HERMES_HOME` when that variable is set (a leading `~` and variables are expanded, as Hermes does), and in `%LOCALAPPDATA%\hermes` on Windows. Before, only `~/.hermes/config.yaml` was read. `@agentproto/auth` exports `hermesHomeDir`.
+
+  `agentproto auth profile import … --replace-copy` can now be run again when the old copy could not be removed: the error says that the profile is already linked, `agentproto doctor` keeps listing it, and the next run finishes. A credential that the key store refuses to delete is now an error; before, the failure was silent. `auth profile rm` then keeps the profile, so it can be run again.
+
+  For a Hermes key, `planCredentialImport` returns `copy` next to `link`, deprecated and with the same content, so callers written before the link keep working.
+
+- 535df54: `agentproto install codex` now installs the Codex CLI when it is missing, as `install claude-code` does for Claude Code, and offers its sign-in. When the command was just installed in a directory this terminal does not see, the message names that directory instead of asking to install it again. On a machine whose Node came from the install script, `npm i -g` now puts commands in a directory that is on `PATH`.
+- 209fea0: Importing an API key from the Hermes config no longer copies it. The profile links to the key, which is read from `~/.hermes/config.yaml` each time it is used. A profile imported earlier keeps working and keeps its copy until you run `agentproto auth profile import hermes-config <endpoint> --id <id> --replace-copy`, which links it and removes the copy; `agentproto doctor` lists those profiles. The bootstrap script's `--uninstall --purge-data` now also deletes the data when an earlier `--uninstall` had kept it. For a Hermes key, `planCredentialImport` now returns `link` instead of `copy`.
+- 0ae5a6a: A process a session launches can now prove which session it runs in. At every start of a claude-code or hermes session (spawn, restart, lazy resume, continue-fresh) the daemon writes the session's token to an owner-only file in the session's config dir and puts only its path in `AGENTPROTO_SESSION_TOKEN_FILE`; the token is the same one the daemon mount carries, and a new start replaces it. The CLI presents it, as `x-agentproto-session-token`, only to the loopback daemon that minted it and only for the session it was minted for. Nothing is refused by this change itself.
+- 3ef17e4: `agentproto setup` now offers the catalog's agents on a machine that has none, instead of only pointing at an install command. Nothing is selected in advance, on Windows either: an agent is installed only if you pick it, and `--yes` installs none. `agentproto doctor` names OpenCode, which has free models and needs no account, next to Claude Code.
+- 71ea9f2: One generic call path for daemon tools. `GET /tools` lists the tools the caller may call (name, description, input JSON schema, `access`, an app tool's being the one its `exposes.tools` line declares, `approve` included), and `POST /tools/<name>` calls one with the body as its arguments: both go through the same per-caller server as `/mcp` (deferred loading off), so identity, rights, the call gate and validation are the MCP ones. An unknown field is refused with 400 before anything runs (an object whose schema sets `additionalProperties` takes any key); a refusal (an approval not yet given included) is 403 with its code, a malformed tool name in the path 400, an unknown or unavailable tool 404, a failure 500 with the tool's code (`errorCode` when it gives one) and its message. A session is proven by its token: a claim without the token is refused when the daemon delivered that session a token, and a bare claim never carries the grants of its manifest (exposed app tools, `create_tool`, `delete_tool`, `create_agent`); `/tools` is observed and gated by caller identity like `/mcp`, so `GET /identity` counts it. A device or widget credential is refused. `agentproto tools [--json]` and `agentproto call <name> [--<field> value ...] [--input @file.json] [--json]` use it, with options derived from the tool's schema (`--<field>` / `--no-<field>` for a boolean), and inside a daemon-spawned session they name that session (`AGENTPROTO_SESSION_ID`), so the daemon answers with the session's rights, never the operator's (exit 0 ok, 2 invalid input, 1 refusal or failure). Pagination and long jobs keep their MCP form.
+- 79b953c: One result shape for `/tools` and `agentproto call`. The daemon reads each call's MCP result once into a neutral result (a value, a page, a detached job, or an error with a stable code), then answers it per surface. MCP output is unchanged for every tool.
+
+  Visible changes on REST (`POST /tools/<name>`):
+
+  - A paged tool (one that takes `cursor`) answers `200 { items, nextCursor? }` plus its other fields (`total`, ...), not `{ result: { ... } }`. Its unpaged form (`{ jobs: [...] }`, `{ roles: [...] }`) is read the same way, the list under `items`.
+  - A call the tool-call detach wrapper detached answers `202 { jobId, tool, status: "running", location }` with `Location: /tools/jobs/<id>` (which repeats a `?callerSessionId=` claim the call carried in its query). New: `GET /tools/jobs/<id>` reads that job through `tool_job_get`: `202` while it runs, then the tool's own result (value, page or error), or `500` with `tool_failed`, `job_cancelled` or `job_timed_out`.
+  - Errors carry their code (`{ error: <code>, message }`) and a status by kind: 400 for invalid input (`invalid_input`, `invalid_*`, `bad_request`), 403 for a refusal (`tool_denied`, `caller_required`, `operator_only`, `*_denied`, `*_refused`, `identity_*`, `*_forbidden*`, ...), 404 for not found (`not_found`, `*_not_found`, `no_such_*`), 409 for a conflict (`conflict`, `stale_revision`, `*_in_use`, `already_*`), else 500. A code reads the same with `-` or `_` (`session-refused` is a refusal). A code a tool gives as `<tool> failed [<code>]: ...` text is read too. Before, only a refusal and SDK input errors had their own status, everything else was 500.
+  - `approval_required` stays a 403 refusal for now.
+
+  Visible changes on `agentproto call`:
+
+  - A page prints its items, and on stderr the same call with the `--cursor` that reads the next one.
+  - A detached call prints its job id (exit 0). `--wait-for-job` waits for its result through `GET /tools/jobs/<id>`, bounded by `--job-timeout <seconds>` (default 600); past it, exit 1 with `wait_timed_out` and the job id.
+  - Exit codes: 0 ok, 2 invalid input, 1 a refusal, not found, conflict or failure; the code is printed, and with `--json` the full error.
+  - A tool field named `wait-for-job` or `job-timeout` is passed through `--input`, like `json`, `input` and `help`. A tool's own `wait` field keeps its `--wait` option.
+
+### Patch Changes
+
+- e060aed: App sessions no longer receive the user's shared toolchain and credential files. An app's agent now runs from its installed package: when that package is missing, the session is refused with the `agentproto install` command to run (on Windows, where no confinement exists, it still starts through `npx`). **Behavior change for apps that use git, gh or npm:** git no longer sees the user's global settings, so a commit needs an author set by the app, and a push, a `gh` command or a private npm package that relied on the user's login fails. Sessions the user starts are not affected. `agentproto install` now looks for the exact npm package an agent runs, as an app does: another version, or a copy from another installer, no longer counts as installed, and a package whose program does not start is installed again. It now fails when, once the steps have run, the package is still missing or does not start. An agent package that gives one file two command names, as OpenCode does, is now recognised when it is installed.
+- cf7e855: A session started without naming a model no longer fails when the harness does not serve its declared default (for example OpenCode with no Anthropic key): it starts on the harness's own default, and the session and a warning name the model that runs. A session started in a sandbox without naming a model now also records the model its box runs. A requested model that is unavailable is still refused, and so is the default when a credential, an access profile, a route or a model policy was given. The model catalog now marks OpenCode's free models as runnable without a credential, so pickers can list them.
+- 3d0dab0: An empty tool list is now an empty allowlist. `?allowTools=` present but empty on a `/mcp` mount admits no tool (an absent parameter still applies no allowlist). An agent manifest whose `tools` list admits no daemon tool (`tools: []`, `allow: []` on the daemon server, every listed name denied, or only entries with no gateway name) gives the session no daemon tool and no gateway mount, with a launch warning; a list that names only another MCP server keeps the default gateway; the same holds for a workflow agent step and for `agent_start`, and the empty list is kept on the session record across a restart or fresh continuation. A manifest with no `tools` key is unchanged, and a manifest file that cannot be read is treated as declaring its list. The authoring tools (`create_agent`, `create_tool`, `delete_tool`, `created_tool_call`) and `self_inspect` now obey `allowTools` and `denyTools` like every other tool; `profile` and deferred loading are unchanged.
+
+  Existing manifests: an AGENT.md that already carries `tools: []` no longer receives any daemon tool; removing the key restores the default gateway. `create_agent` and `agentproto agent create` no longer write `tools: []`, so an agent they create keeps the default gateway. With deferred loading, the listing, `tool_search` and `tool_call` follow the same allow and deny lists: an empty list offers nothing, a list that names a tool deferred loading hides keeps `tool_search` and `tool_call` and they reach only the listed tools, and a denied `tool_search` or `tool_call` is not offered.
+
+- a64e767: `agentproto setup` no longer selects the logins it finds in advance: a login is imported only if you pick it, and `--yes` imports none. On macOS, credential discovery asks the Keychain whether the Claude Code login exists without reading its value, and names the login file as well when both exist. `discoverCredentials` accepts `keychainHas`, which returns a boolean and takes priority; `keychainLookup` still works and is deprecated.
+- Updated dependencies [dba8709]
+- Updated dependencies [0f2665a]
+- Updated dependencies [50cdba7]
+- Updated dependencies [97178ad]
+- Updated dependencies [0a15f7c]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [053219d]
+- Updated dependencies [855a82f]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [ff5d4ba]
+- Updated dependencies [c78d4a9]
+- Updated dependencies [8c234b5]
+- Updated dependencies [209fea0]
+- Updated dependencies [84d1394]
+- Updated dependencies [2c4e44a]
+- Updated dependencies [7ed69a0]
+- Updated dependencies [6be45e8]
+- Updated dependencies [a1d65a0]
+- Updated dependencies [c87d68b]
+- Updated dependencies [df8cc7a]
+- Updated dependencies [ef81201]
+- Updated dependencies [659194a]
+- Updated dependencies [659292b]
+  - @agentproto/harness@4.7.0
+  - @agentproto/app-client@0.9.0
+  - @agentproto/apps@0.32.0
+  - @agentproto/app@2.13.0
+  - @agentproto/auth@2.3.0
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/sandbox-e2b@0.12.11
+  - create-agentproto-app@0.5.1
+  - @agentproto/worktree@0.30.1
+  - @agentproto/inference-endpoint@1.0.22
+  - @agentproto/secrets@2.6.3
+  - @agentproto/sentinel@0.10.1
+  - @agentproto/sandbox-box@0.2.60
+  - @agentproto/sandbox-computer@0.9.10
+  - @agentproto/sandbox-instabox@0.2.27
+  - @agentproto/workflow-loader@0.2.16
+  - @agentproto/driver@0.6.1
+  - @agentproto/acp@0.18.0
+  - @agentproto/pairing-host@0.6.9
+  - @agentproto/model-catalog@0.22.0
+  - @agentproto/adapter-browser@0.9.12
+
 ## 2.0.0
 
 ### Major Changes

@@ -1,5 +1,13 @@
 # @agentproto/browser-profiles
 
+## 0.2.15
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver-browser@0.4.10
+
 ## 0.2.14
 
 ### Patch Changes

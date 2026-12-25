@@ -1,5 +1,12 @@
 # @agentproto/voice
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [053219d]
+  - @agentproto/provider-kit@0.9.0
+
 ## 0.5.1
 
 ### Patch Changes

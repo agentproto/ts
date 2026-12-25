@@ -1,5 +1,12 @@
 # @agentproto/pairing-host
 
+## 0.6.9
+
+### Patch Changes
+
+- @agentproto/secrets@2.6.3
+- @agentproto/acp@0.18.0
+
 ## 0.6.8
 
 ### Patch Changes

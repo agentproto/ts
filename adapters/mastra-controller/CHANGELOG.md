@@ -1,5 +1,18 @@
 # @agentproto/adapter-mastra-controller
 
+## 0.2.16
+
+### Patch Changes
+
+- Updated dependencies [dba8709]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [df8cc7a]
+  - @agentproto/harness@4.7.0
+
 ## 0.2.15
 
 ### Patch Changes

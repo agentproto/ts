@@ -1,5 +1,12 @@
 # @agentproto/pair-client
 
+## 1.5.4
+
+### Patch Changes
+
+- @agentproto/secrets@2.6.3
+- @agentproto/acp@0.18.0
+
 ## 1.5.3
 
 ### Patch Changes

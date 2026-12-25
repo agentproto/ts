@@ -1,5 +1,20 @@
 # @agentproto/sandbox-e2b
 
+## 0.12.11
+
+### Patch Changes
+
+- ff5d4ba: A failed `connect()` to an existing e2b box no longer destroys it. The box is kept, and the error names it and says it still exists: a box the connect woke up is paused again, a box that was already running is left running until its lifetime ends. Only a failed `boot()` destroys the box it just created.
+
+  Providers can now implement `pause(sandboxId)`, a control-plane pause that needs no healthy daemon. The sandbox gc uses it when a dead session's box must be paused, so a box with a broken daemon is not woken again on every pass.
+
+- ef81201: Cancelling a `sandbox_exec` call (or disconnecting from it, over MCP or `POST /sandboxes/exec`) now destroys the ephemeral box that call booted. The box used to keep running at the provider until the command ended. A box named by `sandboxId` is never destroyed by a cancel.
+
+  The e2b provider now honours the boot `signal`: a boot cancelled midway kills its box at once instead of finishing the boot first.
+
+- Updated dependencies [ff5d4ba]
+  - @agentproto/sandbox@1.0.19
+
 ## 0.12.10
 
 ### Patch Changes

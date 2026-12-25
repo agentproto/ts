@@ -1,5 +1,13 @@
 # @agentproto/driver-sdk
 
+## 0.2.12
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
 ## 0.2.11
 
 ### Patch Changes

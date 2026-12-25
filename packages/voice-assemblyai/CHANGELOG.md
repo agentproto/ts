@@ -1,5 +1,11 @@
 # @agentproto/voice-assemblyai
 
+## 0.2.5
+
+### Patch Changes
+
+- @agentproto/voice@0.5.2
+
 ## 0.2.4
 
 ### Patch Changes
