@@ -127,5 +127,12 @@ function declaresProvider(
   const { projectDisableEnv: _, ...files } = decl.userConfig ?? {}
   return userConfigFiles(files, cwd, env)
     .filter(f => existsSync(f) && mayRead(f))
-    .some(f => readFileSync(f, "utf8").includes(`"provider"`))
+    .some(f => {
+      try {
+        return readFileSync(f, "utf8").includes(`"provider"`)
+      } catch {
+        // Unreadable (a directory, no permission): it declares nothing.
+        return false
+      }
+    })
 }

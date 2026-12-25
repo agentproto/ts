@@ -279,8 +279,8 @@ export function createAgentCliRuntime(
   definition: AgentCliHandle,
 ): AgentCliRuntime {
   const driver = {
-    /** `onFailure` collects what to undo when the session does not start. */
-    async start(opts: AgentCliStartOptions | undefined, onFailure: Array<() => void>): Promise<AgentCliRuntimeSession> {
+    /** `cleanups` collects what goes away with the session, or at once when it does not start. */
+    async start(opts: AgentCliStartOptions | undefined, cleanups: Array<() => void>): Promise<AgentCliRuntimeSession> {
       // Before anything is spawned: a refusal must leave nothing to clean up.
       if (opts?.startTimeoutMs !== undefined) assertStartTimeoutMs(opts.startTimeoutMs)
       const cwd = opts?.cwd ?? process.cwd()
@@ -539,7 +539,7 @@ export function createAgentCliRuntime(
         assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
         const made = prepareAppSessionHome(appHomeDecl, opts?.configDir)
         appHome = made
-        if (made.temporary) onFailure.push(() => rmSync(made.dir, { recursive: true, force: true }))
+        if (made.temporary) cleanups.push(() => rmSync(made.dir, { recursive: true, force: true }))
         Object.assign(env, appHome.env)
         credentialDataDir = definition.credentialDataHome && appHome.env[definition.credentialDataHome.env]
       }
@@ -570,9 +570,6 @@ export function createAgentCliRuntime(
       // absolute path (hermes' agentproto plugin reads
       // `AGENTPROTO_SYSTEM_PROMPT_FILE`).
       const systemPromptDecl = definition.systemPrompt
-      // A private temp dir holding the file-list text when the host gave no
-      // config dir — removed with the session (see `close()` below).
-      let systemPromptTmpDir: string | undefined
       // ── AIP-72 native memory (section 9 inject, native-dir path) ──────
       // Decided here, before the system-prompt channel, because the fallback
       // rides that channel: a claude-code session whose auto memory is
@@ -606,14 +603,13 @@ export function createAgentCliRuntime(
             : memoryDigestFallback
           : opts?.appendSystemPrompt
       // Write the system-prompt text to `<config dir>/agentproto-system-prompt.md`
-      // — or a private temp dir when the host gave no config dir (tracked in
-      // `systemPromptTmpDir` for removal in `close()`) — and return the file's
+      // — or a private temp dir when the host gave no config dir (removed
+      // through `cleanups`) — and return the file's
       // absolute path. Shared by the `inline-config` file-list shape and the
       // `env-file` channel.
       const writeSystemPromptFile = (text: string): string => {
-        const dir =
-          opts?.configDir ??
-          (systemPromptTmpDir = mkdtempSync(join(tmpdir(), "agentproto-system-prompt-")))
+        const dir = opts?.configDir ?? mkdtempSync(join(tmpdir(), "agentproto-system-prompt-"))
+        if (!opts?.configDir) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
         mkdirSync(dir, { recursive: true })
         const file = join(dir, "agentproto-system-prompt.md")
         writeFileSync(file, text)
@@ -1638,8 +1634,6 @@ export function createAgentCliRuntime(
             if (child) await terminateChildTree(child)
             // After the tree: a client still attached could restart what this stops.
             await releaseStateHome()
-            if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
-            if (appHome?.temporary) rmSync(appHome.dir, { recursive: true, force: true })
           }
         },
       }
@@ -1648,11 +1642,25 @@ export function createAgentCliRuntime(
   const runtime: AgentCliRuntime = {
     definition,
     async start(opts) {
-      const onFailure: Array<() => void> = []
+      // One place for every protocol, whichever way the session ends.
+      const cleanups: Array<() => void> = []
+      const cleanUp = (): void => cleanups.forEach(undo => undo())
       try {
-        return await driver.start(opts, onFailure)
+        const session = await driver.start(opts, cleanups)
+        if (cleanups.length === 0) return session
+        const { close } = session
+        // Not a copy: `sessionId` may be a getter.
+        return Object.assign(session, {
+          async close() {
+            try {
+              await close.call(session)
+            } finally {
+              cleanUp()
+            }
+          },
+        })
       } catch (err) {
-        for (const undo of onFailure) undo()
+        cleanUp()
         throw err
       }
     },

@@ -414,7 +414,7 @@ export const opencode: AgentCliHandle = defineHarness({
       description:
         "Keep opencode's first request near its own floor (~8k tokens): no auto-discovered " +
         "skills (`.claude/skills`, `.agents/skills`, `~/.claude/skills` — a repo with 100+ skills " +
-        "lists them all, ~20k tokens), no AGENTS.md / CLAUDE.md / project opencode.json pulled in " +
+        "lists them all, ~20k tokens), no AGENTS.md / CLAUDE.md pulled in " +
         "from the cwd and its parents (agentproto's own AGENTS.md pointer in the first prompt " +
         "already names the contract), and the user's global `agentproto` MCP bridge " +
         "(`mcp.agentproto` in ~/.config/opencode/opencode.jsonc — 280+ tool schemas, ~100k tokens " +

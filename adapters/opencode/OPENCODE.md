@@ -130,15 +130,14 @@ about 33k chars, roughly 8k tokens.
 
 The `lean` context mode (`contextProfile: "lean"`) turns off exactly the
 agentproto-side parts: `OPENCODE_DISABLE_EXTERNAL_SKILLS`,
-`OPENCODE_DISABLE_PROJECT_CONFIG` (no `AGENTS.md` autoload, no project
-`opencode.json`) and an inline config disabling the global `agentproto` MCP
+`OPENCODE_DISABLE_PROJECT_CONFIG` (no `AGENTS.md` autoload; OpenCode 2.6.7
+still reads the project's `opencode.json`) and an inline config disabling the global `agentproto` MCP
 server. It is the default for **executor** sessions (a depth-0 spawn with no
 delegation reach). Opt out per spawn with `contextProfile: "full"`, or
 globally with `defaults.adapters.opencode.contextProfile: "full"`; opt a
 supervisor in with `contextProfile: "lean"`.
 
-Caveats: `lean` drops the repo's `AGENTS.md` and project opencode config, so
-the agent no longer sees repo conventions unless the task prompt carries them.
+Caveats: `lean` drops the repo's `AGENTS.md`, so the agent no longer sees repo conventions unless the task prompt carries them.
 Only the global `agentproto` MCP server is disabled — other MCP servers a user
 declared globally stay on (opencode has no flag to drop them).
 

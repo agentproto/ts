@@ -197,7 +197,7 @@ const setupStepSchema = z.discriminatedUnion("kind", [
 ])
 
 /** A path relative to the session's own directory, which it cannot leave. */
-const sessionRelativePath = z.string().min(1).refine(p => !p.startsWith("/") && !p.split("/").includes(".."), {
+const sessionRelativePath = z.string().min(1).refine(p => !/^([\\/]|[A-Za-z]:)/.test(p) && !p.split(/[\\/]/).includes(".."), {
   message: "paths are relative to the session's directory and stay inside it",
 })
 

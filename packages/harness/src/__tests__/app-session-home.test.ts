@@ -8,6 +8,7 @@ import { createAgentCliRuntime } from "../define-agent-cli.js"
 import { readOpencodeConfigs } from "../opencode-permission.js"
 import { SESSION_CACHE_MANIFEST } from "../session-cache-manifest.js"
 import { resolveSmallModelEnv } from "../small-model.js"
+import { agentCliFrontmatterSchema } from "../schema.js"
 import type { AgentCliDefinition, ResolvedAuthSpec } from "../types.js"
 
 let root: string
@@ -40,7 +41,7 @@ describe("the session's own directories", () => {
     expect(readFileSync(join(root, "session", SESSION_CACHE_MANIFEST), "utf8")).toContain("cache")
   })
 
-  it("are removed when the session does not start", async () => {
+  it.skipIf(process.platform === "win32")("are removed when the session does not start", async () => {
     const tmp = join(root, "tmp")
     mkdirSync(tmp)
     vi.stubEnv("TMPDIR", tmp)
@@ -53,6 +54,29 @@ describe("the session's own directories", () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it.skipIf(process.platform === "win32")("are removed when the session ends, also for a CLI that runs once per turn", async () => {
+    const tmp = join(root, "tmp")
+    mkdirSync(tmp)
+    vi.stubEnv("TMPDIR", tmp)
+    try {
+      const once = { ...definition, bin: process.execPath, bin_args: [], protocol: "print", print: {} } as unknown as AgentCliDefinition
+      const session = await createAgentCliRuntime(once).start({
+        cwd: root, config: { options: { model: "local/m" } }, env: {}, fsZones: { readOnly: [root], writable: [] },
+      } as never)
+      expect(readdirSync(tmp)).toHaveLength(1)
+      await session.close()
+      expect(readdirSync(tmp)).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("cannot be declared outside the session's directory, with either separator", () => {
+    const parses = (dir: string) => agentCliFrontmatterSchema.shape.appSessionHome.safeParse({ dirs: { A: dir } }).success
+    expect(parses("config/sub")).toBe(true)
+    for (const dir of ["/etc", "../out", "a/../../out", "..\\out", "a\\..\\..\\out", "\\out", "C:\\out", "C:out"]) expect(parses(dir)).toBe(false)
   })
 
   it("without a session's directory, are temporary", () => {
@@ -111,6 +135,19 @@ describe("an app's session with no key of its own", () => {
     put(join(root, "opencode.json"), `{"provider":{}}`)
     expect(check()).not.toThrow()
     expect(check({ env: { NO_PROJECT_CONFIG: "1" } })).not.toThrow()
+  })
+
+  it("starts on the key or the app's provider when the host resolved an external login nobody chose", () => {
+    const auth = { externalCredential: true, explicit: false, enforce: "when-configured" } as const
+    expect(check({ auth, model: "anthropic/m", env: { ANTHROPIC_API_KEY: "k" } })).not.toThrow()
+    expect(check({ auth })).toThrow(command("anthropic"))
+    put(join(root, "opencode.json"), `{"provider":{}}`)
+    expect(check({ auth })).not.toThrow()
+  })
+
+  it("is refused, not broken, by a config file that cannot be read", () => {
+    mkdirSync(join(root, "opencode.json"))
+    expect(check()).toThrow(command("anthropic"))
   })
 
   it("is refused before anything is prepared or started", async () => {
