@@ -752,7 +752,8 @@ export function createCronScheduler(opts: {
       try {
         return await executeAction(job)
       } catch (err) {
-        if (!retry || attempt >= retry.attempts) throw err
+        // Shut down before the wait is even registered: nothing would wake it.
+        if (!retry || attempt >= retry.attempts || retryClosed) throw err
         await new Promise<void>(resolve => {
           const done = (): void => {
             clearTimeout(timer)

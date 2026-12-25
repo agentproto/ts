@@ -1531,7 +1531,7 @@ describe("CronScheduler — run health", () => {
   })
 
   it("notifyTo label:<l> reaches the live session carrying that label, and an id is used as is", async () => {
-    const sendMessage = vi.fn(async () => ({}))
+    const sendMessage = vi.fn(async (_msg: { to: string }) => ({}))
     const sessions = [
       { id: "sess_old", label: "brain", status: "exited", startedAt: "2026-01-01T00:00:00Z" },
       { id: "sess_live", label: "brain", status: "running", startedAt: "2026-02-01T00:00:00Z" },
@@ -1567,7 +1567,7 @@ describe("CronScheduler — run health", () => {
         notifyTo: "label:nobody",
       })
       await scheduler.run(gone.id)
-      const to = sendMessage.mock.calls.map(c => (c[0] as unknown as { to: string }).to)
+      const to = sendMessage.mock.calls.map(c => c[0].to)
       expect(to).toEqual(["sess_live", "sess_explicit"])
       await expect(
         scheduler.create({ schedule: "0 0 1 1 *", action: { kind: "tool", tool: "x", inputs: {} }, notifyTo: "label:" }),
