@@ -29,6 +29,7 @@ import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
+import { noteNoSessionToken } from "../sessions/credentials.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import {
@@ -282,6 +283,8 @@ export function createInboundWatcher(opts: {
       // AGENTPROTO_SESSION_ID into the child's own env before the adapter
       // process ever exec's, then reused (not re-minted) on `spawnAgent`.
       const contactSessionId = mintSessionId()
+      // A contact session is given no session token: noted before the start.
+      noteNoSessionToken(contactSessionId)
       const agentSession = await resolved.startSession({
         cwd: state.input.cwd,
         configDir: adapterConfigDirFor(contactSessionId),

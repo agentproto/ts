@@ -177,6 +177,30 @@ export function hasSessionCredential(sessionId: string): boolean {
   return false
 }
 
+/**
+ * Sessions started with no token handed over (an adapter that takes none, a box, mode `off`, a start path that
+ * never mints). Noted BEFORE the start, in memory only: a daemon restart stops these programs, and a resume goes
+ * through the hand-over again. Cleared with the session's tokens, so a token handed over and then revoked leaves
+ * no trace of "none was given".
+ */
+const noTokenHandedOver = new Set<string>()
+
+/** Note that `sessionId` is being started without a token. Call before the start, after any revocation. */
+export function noteNoSessionToken(sessionId: string): void {
+  noTokenHandedOver.add(sessionId)
+}
+
+/** Whether `sessionId` was noted as started without a token and not revoked since. */
+export function sessionStartedWithoutToken(sessionId: string): boolean {
+  return noTokenHandedOver.has(sessionId)
+}
+
+/** The hand-over of a start: it left a token (`handed`) or it did not. */
+export function noteSessionTokenHandOver(sessionId: string, handed: boolean): void {
+  if (handed) noTokenHandedOver.delete(sessionId)
+  else noTokenHandedOver.add(sessionId)
+}
+
 /** Listeners told when a session's tokens are revoked (the token file module removes the file). */
 const revokeListeners = new Set<(sessionId: string) => void>()
 
@@ -207,6 +231,7 @@ export function revokeSessionTokens(sessionId: string): number {
     }
   }
   if (revoked > 0) persistCredentials()
+  noTokenHandedOver.delete(sessionId)
   // The call tokens of the session's running app tools die with it.
   revokeCallTokensOf(sessionId)
   for (const listener of revokeListeners) listener(sessionId)
@@ -217,5 +242,6 @@ export function revokeSessionTokens(sessionId: string): number {
  *  file is left as is, so a re-attach simulates a daemon restart). */
 export function clearSessionCredentials(): void {
   credentials.clear()
+  noTokenHandedOver.clear()
   storePath = undefined
 }

@@ -23,7 +23,7 @@
 
 import type { ClaimOnlyClass } from "../identity-observations.js"
 import type { SessionDescriptor } from "../sessions/types.js"
-import { hasSessionCredential } from "../sessions/credentials.js"
+import { sessionStartedWithoutToken } from "../sessions/credentials.js"
 import { sessionTokenDeliverySafe } from "../config/identity-defaults.js"
 
 /** What the gate concluded for one spawn. */
@@ -76,9 +76,14 @@ export function spawnGateCallerId(
 
 /**
  * What a claim without a token names (AIP-46 rules 7 and 8): an external
- * label, a host-spawned session the token was delivered to, one it could not
- * be delivered to (adapter or placement), or an id the registry does not
- * know. Shared by the HTTP observer and the spawn proof gate so the two
+ * label, a session the registry knows, or an id it does not. A known session
+ * is `undelivered` only when it is alive AND no token could be given to it at
+ * its last start: an adapter that takes none, a sandbox or remote placement, a
+ * terminal or command row, or a start noted as handing none over (mode `off`, a
+ * start path that never mints, a hand-over that kept nothing). Any other known
+ * session is `delivered`, a session that ended, was killed or lost its token
+ * included: it had, or could have had, a token, and the caller did not present
+ * it. Shared by the HTTP observer and the spawn proof gate so the two
  * classifications cannot drift.
  */
 export function claimClassOf(
@@ -87,13 +92,13 @@ export function claimClassOf(
 ): ClaimOnlyClass {
   if (!descriptor) return "unknown"
   if (descriptor.kind === "external") return "external"
+  if (descriptor.status !== "running" && descriptor.status !== "starting") return "delivered"
   // Every sandbox provider (the built-in `local` included) stamps
   // `remote: true` alongside its `sandboxId`; treating either as a sandboxed
   // placement keeps a boxed claude-code row `undelivered` (rule 8).
   const sandboxed = descriptor.remote === true || descriptor.sandboxId !== undefined ? true : undefined
-  return sessionTokenDeliverySafe(descriptor.adapterSlug, sandboxed) && hasSessionCredential(id)
-    ? "delivered"
-    : "undelivered"
+  const takesToken = descriptor.kind === "agent-cli" && sessionTokenDeliverySafe(descriptor.adapterSlug, sandboxed)
+  return takesToken && !sessionStartedWithoutToken(id) ? "delivered" : "undelivered"
 }
 
 /** Actions whose callers must be `proven`. Only what this build evaluates. */

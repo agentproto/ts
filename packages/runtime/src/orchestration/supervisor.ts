@@ -118,7 +118,7 @@ import {
   readFileSync,
   promises as fsp,
 } from "node:fs"
-import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
+import { adapterConfigDirFor, isResumable, mintSessionId, noteNoSessionToken, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict } from "../sessions/event-bus.js"
@@ -1182,7 +1182,7 @@ export function createCompletionPolicySupervisor(opts: {
         // Minted BEFORE the spawn so it can be injected as
         // AGENTPROTO_SESSION_ID into the judge's own env, then reused (not
         // re-minted) on `spawnAgent`.
-        const judgeSessionId = mintSessionId()
+        const judgeSessionId = mintSessionId(); noteNoSessionToken(judgeSessionId) // the judge is given no session token
         const agentSession = await resolved.startSession({
           cwd,
           configDir: adapterConfigDirFor(judgeSessionId),

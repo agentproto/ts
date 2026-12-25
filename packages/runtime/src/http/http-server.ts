@@ -1318,9 +1318,9 @@ export async function startHttpServer(
   let identityClassifyFailureLogged = false
 
   /** What a claim without token names (AIP-46 rules 7 and 8): an external
-   *  label, a host-spawned session the token was delivered to, one it could
-   *  not be delivered to (adapter or placement, or spawned while `off`), or
-   *  an id the registry does not know. */
+   *  label, a host-spawned session, an id the registry does not know, or a
+   *  live session that could not be given a token (`undelivered`); one that
+   *  ended or lost its token is `delivered`. */
   function claimOnlyClassOf(claim: string): ClaimOnlyClass {
     return claimClassOf(claim, opts.sessions?.get(claim))
   }

@@ -9,6 +9,7 @@
  */
 
 import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
+import { noteNoSessionToken } from "./credentials.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./contract.js"
 import { APP_HARNESS_UNSUPPORTED, appHarnessMessage, removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
@@ -637,6 +638,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     })
     // Who this step is for the rules: one object, read before the descriptor exists and written on it below.
     const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
+    // No session token is minted for a workflow step: noted before the start, so it reads as one that was given none.
+    noteNoSessionToken(stepSessionId)
     const agentSession = await resolved.startSession({
       cwd,
       launchIdentity: launchId,
