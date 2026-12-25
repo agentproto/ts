@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { KeychainStore } from "../store/keychain-store.js"
-import { runSecurityWrite } from "../token-store.js"
+import { assertKeychainHolds, runSecurityWrite } from "../token-store.js"
 
 const enabled = process.env.GITHUB_ACTIONS === "true" && process.env.AGENTPROTO_TEST_REAL_KEY_STORE === "1"
 
@@ -32,18 +32,24 @@ describe.runIf(enabled)("the real key store", () => {
     expect(await store.read(ref)).toBeUndefined()
   })
 
-  // `runSecurityWrite` rejects only on a non-zero exit code. Neither failure
-  // opens a window: a duplicate without -U, and a keychain that does not exist.
-  it.runIf(process.platform === "darwin")("a write refused by `security -i` is an error, not a silent success", { timeout: 60_000 }, async () => {
+  // Two refused writes that open no window: a duplicate without -U, and a
+  // keychain that does not exist, for which `security -i` was seen to exit 0.
+  it.runIf(process.platform === "darwin")("a refused write is never taken for a success", { timeout: 60_000 }, async () => {
     const store = new KeychainStore()
     const ref = { path: "agentproto.app-secret", account: "refused-write" }
     const line = `add-generic-password -s "${ref.path}" -a "${ref.account}" -w "second"`
+    const attempt = async (text: string) => {
+      const exit = await runSecurityWrite(["-i"], text).then(() => "exit 0", (e: Error) => e.message)
+      const kept = await assertKeychainHolds(ref.path, ref.account, "second").then(() => true, () => false)
+      console.log(`refused write: ${exit}`)
+      return kept
+    }
     await store.write(ref, { value: "first", kind: "pat" })
-    await expect(runSecurityWrite(["-i"], `${line}\n`)).rejects.toThrow(/cannot write to the macOS Keychain/)
+    expect(await attempt(`${line}\n`)).toBe(false)
     expect((await store.read(ref))?.value).toBe("first")
     await store.delete(ref)
     const absent = join(mkdtempSync(join(tmpdir(), "agentproto-key-store-")), "absent.keychain")
-    await expect(runSecurityWrite(["-i"], `${line} "${absent}"\n`)).rejects.toThrow(/cannot write to the macOS Keychain/)
+    expect(await attempt(`${line} "${absent}"\n`)).toBe(false)
     expect(await store.has(ref)).toBe(false)
   })
 })

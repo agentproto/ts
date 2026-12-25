@@ -94,8 +94,8 @@ export function securityAddLine(service: string, account: string, token: string)
 
 /** Run `security`, with `input` on its stdin. A failure never repeats the
  *  arguments: `execFile` puts the whole command line in its message. With `-i`,
- *  `security` exits with the status of the last command it read, so a refused
- *  write fails here too (`real-key-store.test.ts` checks it on macOS). */
+ *  `security` can also exit 0 after a command it refused, so a clean exit proves
+ *  nothing: see `assertKeychainHolds`. */
 export function runSecurityWrite(args: string[], input?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = execFile("security", args, (err, _stdout, stderr) => {
@@ -109,9 +109,18 @@ export function runSecurityWrite(args: string[], input?: string): Promise<void> 
   })
 }
 
+/** Read the entry back and fail unless it holds `token`: the only proof that
+ *  `security` wrote it. `-w` prints a value that is not printable ASCII as hex. */
+export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
+  const held = await readKeychainToken(service, account)
+  if (held === token || held?.toLowerCase() === Buffer.from(token, "utf8").toString("hex")) return
+  throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
+}
+
 /** Write a token to the platform key store (upsert). On macOS it goes to
  *  `security` on stdin, so it stays out of the process list; one too long for
- *  that (about 4,000 characters) still goes as an argument. */
+ *  that (about 4,000 characters) still goes as an argument. Throws unless the
+ *  entry then holds the token. */
 export async function writeKeychainToken(
   service: string,
   account: string,
@@ -121,8 +130,9 @@ export async function writeKeychainToken(
   if (process.platform === "linux") return writeLinuxToken(service, account, token)
   assertKeychainSupported()
   const line = securityAddLine(service, account, token)
-  if (line !== undefined) return runSecurityWrite(["-i"], `${line}\n`)
-  return runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"])
+  if (line !== undefined) await runSecurityWrite(["-i"], `${line}\n`)
+  else await runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"])
+  await assertKeychainHolds(service, account, token)
 }
 
 /** Whether an entry exists, without reading its value. Unlike

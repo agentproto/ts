@@ -95,16 +95,19 @@ describe("writeKeychainToken", () => {
   })
   afterEach(restorePlatform)
 
-  const mockSecurity = (err: unknown = null, stderr = "") =>
-    execFileMock.mockImplementation((_cmd: string, _args: string[], cb: (e: unknown, o: string, s: string) => void) => {
-      queueMicrotask(() => cb(err, "", stderr))
+  /** `held` is what the read after the write finds. */
+  const mockSecurity = (held: string, err: unknown = null) =>
+    execFileMock.mockImplementation((_cmd: string, args: string[], cb: (e: unknown, o: unknown, s: string) => void) => {
+      const reading = args[0] === "find-generic-password"
+      queueMicrotask(() => (reading ? cb(null, { stdout: `${held}\n` }, "") : cb(err, "", "")))
       return { stdin: { on: () => {}, end: (text: string) => void (stdin += text) } }
     })
 
   it("gives the secret to security on stdin, never as an argument", async () => {
-    mockSecurity()
+    mockSecurity('se"cr\\et $x')
     await writeKeychainToken("svc", "@acme/app/KEY", 'se"cr\\et $x')
-    expect(execFileMock.mock.calls.map(c => c.slice(0, 2))).toEqual([["security", ["-i"]]])
+    expect(execFileMock.mock.calls[0]?.slice(0, 2)).toEqual(["security", ["-i"]])
+    expect(JSON.stringify(execFileMock.mock.calls.map(c => c[1]))).not.toContain("cr\\\\et")
     expect(stdin.endsWith("\n")).toBe(true)
     expect(splitLine(stdin)).toEqual([
       "add-generic-password", "-U", "-s", "svc", "-a", "@acme/app/KEY", "-D", "agentproto auth token", "-w", 'se"cr\\et $x',
@@ -125,15 +128,29 @@ describe("writeKeychainToken", () => {
   it("never puts a line break or an over-long line on stdin: the rest would run as a command", async () => {
     expect(securityAddLine("s\ndelete-generic-password", "a", "t")).toBeUndefined()
     expect(securityAddLine("s", "a", "x".repeat(5000))).toBeUndefined()
-    mockSecurity()
+    mockSecurity("x".repeat(5000))
     await writeKeychainToken("svc", "acct", "x".repeat(5000))
     expect(execFileMock.mock.calls[0]?.[1]).toContain("add-generic-password")
     expect(stdin).toBe("")
   })
 
+  it("fails when security exits 0 but the entry does not hold the value", async () => {
+    for (const held of ["", "previous-secret"]) {
+      mockSecurity(held)
+      const err = await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e)
+      expect(String(err)).toContain("did not keep the value")
+      expect(String(err)).not.toMatch(/new-secret|previous-secret/)
+    }
+  })
+
+  it("accepts a value that security prints back as hex", async () => {
+    mockSecurity("c3a9")
+    await expect(writeKeychainToken("svc", "acct", "é")).resolves.toBeUndefined()
+  })
+
   it("a failure never repeats the secret", async () => {
     for (const secret of ["short-secret", "x".repeat(5000)]) {
-      mockSecurity(Object.assign(new Error(`Command failed: security -w ${secret}`), { code: 36 }))
+      mockSecurity("", Object.assign(new Error(`Command failed: security -w ${secret}`), { code: 36 }))
       const err = await writeKeychainToken("svc", "acct", secret).catch((e: Error) => e)
       expect(String(err)).toContain("exit 36")
       expect(String(err)).not.toContain(secret)

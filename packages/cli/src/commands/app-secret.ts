@@ -28,9 +28,10 @@ Usage:
 
 set:
   Asks for the value with a hidden prompt, or reads it from a pipe or from
-  --from-file (a key file of several lines is kept as it is). The value is never
-  a command-line argument and is never printed. A stored secret is kept unless
-  you pass --replace.
+  --from-file (a key file of several lines is kept as it is). You never type the
+  value in the command itself, and it is never printed. A stored secret is kept
+  unless you pass --replace. On macOS, a value of more than about 4,000
+  characters is briefly visible in the process list.
 
 rm:
   Removes the stored value.
