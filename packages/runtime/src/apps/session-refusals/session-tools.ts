@@ -5,7 +5,7 @@
  *   refused      no session of an app may call it (`NEVER` in `refusal.ts` says why)
  *   own-session  only on sessions of the same app, named by their id; no session named = the caller itself
  *   own-app      the tool only reaches what the sessions of the same app started
- *   drive        the check on driving another session decides (`checkDrive`); `session_restart` may not give a posture
+ *   drive        the check on driving another session decides (`checkDrive`); `session_restart` may only give a posture that restricts
  *   self         works on the calling session only
  *   not-scoped   not scoped by this change
  */

@@ -155,7 +155,7 @@ describe("the session of an app on a real daemon", () => {
       config_set: { key: "defaults.recap.enabled", value: true },
       app_install: { dir: join(outside, "some-app") }, app_apply: { appId: APP }, app_resync: { appId: APP }, app_unapply: { appId: APP }, app_uninstall: { appId: APP },
       app_data_purge: { path: join(outside, "some-data") }, app_data_relocate: { appId: APP },
-      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, skill_import: { path: join(outside, "some-skill") },
+      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, user_preset_save: { id: "x", label: "x" }, skill_import: { path: join(outside, "some-skill") },
       sandbox_exec: { provider: "none", command: "true" }, review_run: { cwd: join(outside, "some-repo") }, decision_run_review: { policy: "x", select: {}, cwd: outside },
       policy_attach: { sessionId: "sess_x", then: "emit" }, policy_ack: { policyId: "x", approve: false }, terminal_start: { argv: ["true"] },
       created_tool_call: { id: "x" }, mcp_app_tool_call: { sessionId: "sess_x", server: "x", tool: "x", originToolCallId: "x" },
@@ -479,13 +479,14 @@ describe("the session of an app on a real daemon", () => {
     expect(modes).toEqual(["bypassPermissions"])
     // Nor by starting or restarting one, now or from a cron job.
     const start = { harness: "mock", prompt: "x", cwd: appDir }
-    const asked: Array<Record<string, unknown>> = [posture, { posture: "plan" }, { mode: "bypassPermissions" }, { mode: "bypass-permissions" }]
+    const asked: Array<Record<string, unknown>> = [posture, { posture: "default" }, { posture: "accept-edits" }, { mode: "bypassPermissions" }, { mode: "full-access" }, { mode: "some-mode" }]
     const before = gateway.sessions.list().length
     for (const fields of asked) {
       for (const [tool, r] of await callAll([["agent_start", { ...start, ...fields }], ["session_restart", { sessionId: own, ...fields }]], own)) {
         expect(r, `${tool} ${JSON.stringify(fields)}`).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
       }
     }
+    expect(await call("session_restart", { sessionId: own, posture: { harnessModeId: "plan" } }, own)).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
     const option = { options: { dangerously_skip_permissions: true } }
     const refusedToo = await callAll([
       ["agent_start", { ...start, ...option }],
@@ -493,10 +494,56 @@ describe("the session of an app on a real daemon", () => {
     ], own)
     for (const [tool, r] of refusedToo) expect(r.text, tool).toMatch(/without asking the user/)
     expect(gateway.sessions.list()).toHaveLength(before)
-    for (const session of [own, plainSession]) expect((await call("agent_start", { ...start, ...(session === own ? {} : posture) }, session)).isError, session).toBe(false)
+    // What restricts is accepted, and so is asking for nothing; another session may ask for any.
+    for (const fields of [{}, { posture: "plan" }, { posture: "read-only" }, { mode: "plan" }]) expect(await call("agent_start", { ...start, ...fields }, own), JSON.stringify(fields)).toMatchObject({ isError: false })
+    expect(await call("agent_start", { ...start, ...posture }, plainSession)).toMatchObject({ isError: false })
     const both = (sessionId: string): Array<[string, Record<string, unknown>]> => [["agent_set_model", { sessionId, model: "m" }], ["agent_set_effort", { id: sessionId, effort: "low" }]]
     expect((await callAll(both(users), appSession)).map(([, r]) => refusedToApp(r))).toEqual([true, true])
     expect((await callAll(both(own), appSession)).map(([, r]) => refusedToApp(r))).toEqual([false, false])
+  })
+
+  it("a session that may only read is not restarted in a looser posture", async () => {
+    const restart = (sessionId: string, posture: string) => call("session_restart", { sessionId, posture }, sessionId)
+    const inPosture = (posture?: unknown) => gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: appDir, agentSession: agentSession(), adapterSlug: "mock", meta: boundaryMeta(boundary), ...(posture === undefined ? {} : { posture }) } as never).id
+    for (const now of ["read-only", { harnessModeId: "some-mode" }]) {
+      const id = inPosture(now)
+      expect((await restart(id, "plan")).text).toMatch(/without asking the user/)
+      expect((await restart(id, "read-only")).text).not.toMatch(/without asking the user/)
+    }
+    expect((await restart(inPosture(), "plan")).text).not.toMatch(/without asking the user/)
+  })
+
+  it("every tool that takes a posture goes through this refusal", async () => {
+    const client = await connect(plainSession)
+    const taking = new Map<string, string>()
+    const walk = (tool: string, schema: Record<string, any> | undefined, path: string[]): void => {
+      if (schema === undefined || schema === null || typeof schema !== "object") return
+      for (const [key, value] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, any>>)) {
+        // A `mode` with a closed list of its own (a routing mode, say) names no posture.
+        if (/posture|harnessModeId|permission_?mode|skip_?permissions/i.test(key) || (key === "mode" && value.enum === undefined)) taking.set(tool, taking.get(tool) ?? [...path, key].join("."))
+        walk(tool, value, [...path, key])
+      }
+      for (const list of [schema.anyOf, schema.oneOf, schema.allOf]) for (const one of list ?? []) walk(tool, one, path)
+      for (const one of [schema.items, schema.additionalProperties]) if (typeof one === "object") walk(tool, one, path)
+    }
+    try {
+      let cursor: string | undefined
+      do {
+        const page = await client.listTools(cursor === undefined ? {} : { cursor })
+        for (const tool of page.tools) walk(tool.name, tool.inputSchema as Record<string, any>, [])
+        cursor = page.nextCursor
+      } while (cursor !== undefined)
+    } finally { await client.close() }
+    // How each one is refused; a new tool that takes a posture is added here with its refusal.
+    const judged = ["agent_start", "session_restart", "cron_create", "cron_update"]
+    const refused = REFUSED_TO_APP_SESSIONS.filter(tool => taking.has(tool))
+    expect(Object.fromEntries([...taking].filter(([tool]) => !judged.includes(tool) && !refused.includes(tool)))).toEqual({})
+    expect(judged.filter(tool => !taking.has(tool))).toEqual([])
+    const action = { kind: "agent", harness: "mock", prompt: "x" }
+    const { jobId } = jsonOf<{ jobId: string }>(await call("cron_create", { schedule: "0 0 1 1 *", action }, appSession))
+    for (const [tool, args] of [["cron_create", { schedule: "0 0 1 1 *" }], ["cron_update", { jobId }]] as const) {
+      expect((await call(tool, { ...args, action: { ...action, posture: "bypass" } }, appSession)).text, tool).toMatch(/without asking the user/)
+    }
   })
 
   it("cannot restart, continue or hand off a session of another app", async () => {
