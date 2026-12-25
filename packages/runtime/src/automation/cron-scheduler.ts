@@ -939,7 +939,7 @@ export function createCronScheduler(opts: {
   /** Sessions this scheduler created (not reused ones), with the pass that created them. */
   const launchedBy = new Map<string, { jobId: string; startedAt: string }>()
   /** Sessions whose declaration has its delivery decided. */
-  const decided = new Set<string>()
+  const decided = new Map<string, true>()
   const declarations = new Map<string, DeclaredFailure>()
   const declaring = new Map<string, Promise<DeclaredFailure>>()
   const forwarded = new Map<string, number>()
@@ -1050,7 +1050,7 @@ export function createCronScheduler(opts: {
           else if (operatorChannelReachable()) decl.delivered = "operator"
         } finally {
           // From here the event may say who heard it (see `finalizeRun`).
-          decided.add(sessionId)
+          decided.set(sessionId, true)
           trim(decided)
         }
         amendFinishedRun(state, sessionId, decl)
