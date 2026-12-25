@@ -14,6 +14,7 @@ import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
 import { effectiveToolLists } from "./session-restrictions/restrictions.js"
+import { resolveDottedRecord, type ExposingApp } from "./session-restrictions/dotted-names.js"
 
 /** Why the step must not run, or undefined when every launcher may call the tool. Waits when a rule asks a person. */
 export async function launcherRefusal(input: {
@@ -52,12 +53,13 @@ export async function launcherRefusal(input: {
  * reachable under several names (`names`) is admitted when one of them is. A session that is gone is refused too; with no starting
  * session at all, nothing is refused.
  */
-export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get"> }): string | undefined {
+export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get">; /** The apps a name written with dots is resolved against, as the gateway resolves a session's lists. */ apps?: () => readonly ExposingApp[] }): string | undefined {
   for (const l of input.launchers ?? []) {
     const row = input.sessions.get(l.sessionId)
     // A session that is gone has no recorded lists to apply: refused, as a cron created by it is.
     if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
-    const lists = effectiveToolLists({}, row.toolRestrictions)
+    const recorded = row.toolRestrictions
+    const lists = effectiveToolLists({}, recorded === undefined || input.apps === undefined ? recorded : resolveDottedRecord(recorded, input.apps))
     if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined
