@@ -67,6 +67,8 @@ in the scaffolded output.
 
 ## Next steps after scaffolding
 
+The `agentproto` command comes from the CLI: `npm i -g @agentproto/cli`.
+
 ```bash
 cd my-app
 pnpm install
@@ -75,6 +77,10 @@ agentproto app dev .     # Vite dev server + a bridge proxy at /__agentproto
 agentproto app build .
 agentproto app serve .
 ```
+
+The `vanilla` and `book` templates have nothing to install: run
+`agentproto app serve .`. The `trame` template has no `package.json` either:
+run `node scripts/verify.mjs`, then `agentproto app serve .`.
 
 See the [create-agentproto-app guide](../../docs/cli/guides/create-agentproto-app.md)
 and [`agentproto app`](../../docs/cli/verbs/app.md) for the full CLI surface.

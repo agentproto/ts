@@ -8,6 +8,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest"
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -63,6 +64,23 @@ describe("runCreateApp", () => {
     expect(stdout.text()).toContain("scaffolded")
     expect(stdout.text()).toContain(target)
     expect(stdout.text()).toContain("agentproto app dev .")
+    expect(stdout.text()).toContain("pnpm install")
+    expect(stdout.text()).toContain("npm i -g @agentproto/cli")
+  })
+
+  it("--template trame prints steps that match its files (no pnpm install)", async () => {
+    const root = await mktmp()
+    const target = join(root, "trame-app")
+    const stdout = captureStdout()
+
+    const code = await runCreateApp([target, "--template", "trame"])
+    expect(code).toBe(0)
+    expect(existsSync(join(target, "package.json"))).toBe(false)
+    expect(stdout.text()).toContain("node scripts/verify.mjs")
+    expect(stdout.text()).toContain("agentproto app serve .")
+    expect(stdout.text()).toContain("npm i -g @agentproto/cli")
+    expect(stdout.text()).not.toContain("pnpm install")
+    expect(stdout.text()).not.toContain("agentproto app dev .")
   })
 
   it("--json prints a parseable object with the resolved fields", async () => {
@@ -136,5 +154,7 @@ describe("runCreateApp", () => {
     expect(code).toBe(0)
     expect(stdout.text()).toContain("create-agentproto-app")
     expect(stdout.text()).toContain("Usage:")
+    expect(stdout.text()).toContain("react-ts|vanilla|book|trame")
+    expect(stdout.text()).toContain('"trame"')
   })
 })
