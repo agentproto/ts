@@ -127,6 +127,7 @@ import {
   loadAppCatalogFile, createRemoteCatalogClient, isCatalogUpdate, catalogEntryReplaces,
   type AppCatalogEntry, type RemoteCatalogClient,
 } from "./catalog.js"
+import { remoteEntryRow, showcaseListing, sourceAnnouncements } from "./catalog-listing.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "../first-party-catalog.js"
 import { loadConfig, type CatalogConfig } from "../config/config.js"
 import { builtinPanelCatalogEntries } from "./builtin-apps.js"
@@ -3937,50 +3938,15 @@ export function registerAppTools(
         }
       })
 
-      const { remoteEntries, warnings: remoteWarnings } = await loadRemoteCatalogEntries(
+      const { remoteEntries, warnings: remoteWarnings, listing } = await loadRemoteCatalogEntries(
         input.refresh === true,
         catalog.sources,
       )
 
-      for (const { entry, origin, catalogUrl, stale } of remoteEntries) {
-        if (seen.has(entry.appId)) continue
-        seen.add(entry.appId)
-        const installed = installedById.get(entry.appId)
-        const name = entry.name ?? installed?.name
-        const description = entry.description ?? installed?.description
-        const installedCatalog =
-          installed?.source !== undefined && installed.source.kind !== "local" ? installed.source.catalogId : undefined
-        const updateAvailable =
-          installed !== undefined && installedCatalog !== undefined &&
-          installedCatalog.url === catalogUrl &&
-          isCatalogUpdate(installed, entry)
-        entries.push({
-          appId: entry.appId,
-          ...(name ? { name } : {}),
-          ...(description ? { description } : {}),
-          ...(entry.category ? { category: entry.category } : {}),
-          source: entry.source,
-          ...(entry.placement ? { placement: entry.placement } : {}),
-          ...(entry.version ? { version: entry.version } : {}),
-          ...(entry.tier ? { tier: entry.tier } : {}),
-          ...(entry.icon ? { icon: entry.icon } : {}),
-          ...(entry.publisher ? { publisher: entry.publisher } : {}),
-          ...(entry.publisherUrl ? { publisherUrl: entry.publisherUrl } : {}),
-          ...(entry.license ? { license: entry.license } : {}),
-          ...(entry.requires ? { requires: entry.requires } : {}), ...(entry.dependencies ? { dependencies: entry.dependencies } : {}),
-          ...(entry.minAgentprotoVersion ? { minAgentprotoVersion: entry.minAgentprotoVersion } : {}),
-          ...(entry.featured ? { featured: true } : {}),
-          ...(entry.replaces !== undefined ? { replaces: entry.replaces } : {}),
-          origin,
-          catalogUrl,
-          ...(stale ? { stale: true } : {}),
-          installed: installed !== undefined,
-          ...(installed?.version !== undefined ? { installedVersion: installed.version } : {}),
-          ...(updateAvailable ? { updateAvailable: true } : {}),
-          hasUi: installed?.ui !== undefined,
-          hasArtifact: installed?.artifact !== undefined,
-          hasSkill: installed?.skill !== undefined,
-        })
+      for (const ref of remoteEntries) {
+        if (seen.has(ref.entry.appId)) continue
+        seen.add(ref.entry.appId)
+        entries.push(remoteEntryRow(ref, installedById.get(ref.entry.appId)))
       }
 
       for (const app of installedApps) {
@@ -4000,11 +3966,24 @@ export function registerAppTools(
       // Builtin panels + their real fallback state (see builtin-apps.ts).
       entries.push(...builtinPanelCatalogEntries({ appRegistry }).filter(e => !e.fallback).map(e => ({ ...e })))
 
+      // Showcases last: after every installable entry, never hiding one.
+      entries.push(
+        ...showcaseListing(
+          listing,
+          new Set(entries.map(e => String(e.appId))),
+          new Set(remoteEntries.flatMap(r => catalogEntryReplaces(r.entry))),
+        ),
+      )
+
       // Entries stay the first content block (a bare JSON array) so existing
       // clients keep parsing; warnings ride in a second block only when present.
       const result = textResult(entries) as { content: { type: "text"; text: string }[] }
       if (remoteWarnings.length > 0) {
         result.content.push({ type: "text", text: JSON.stringify({ warnings: remoteWarnings }) })
+      }
+      const announcements = sourceAnnouncements(listing)
+      if (announcements.length > 0) {
+        result.content.push({ type: "text", text: JSON.stringify({ sources: announcements }) })
       }
       return result
     },

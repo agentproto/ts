@@ -1,5 +1,6 @@
 import { resolveCatalogSources, type AppCatalogEntry, type AppCatalogSource, type RemoteCatalogClient } from "../catalog.js"
 import type { CatalogConfig } from "../../config/config.js"
+import { catalogSourceListings, type CatalogSourceListing } from "../catalog-listing.js"
 
 export interface RemoteCatalogEntryRef {
   entry: AppCatalogEntry
@@ -23,7 +24,7 @@ export function createRemoteCatalogEntryLoader(
 ): (
   refresh: boolean,
   fileSources: readonly AppCatalogSource[] | undefined,
-) => Promise<{ remoteEntries: RemoteCatalogEntryRef[]; warnings: string[] }> {
+) => Promise<{ remoteEntries: RemoteCatalogEntryRef[]; warnings: string[]; listing: CatalogSourceListing[] }> {
   const { remoteCatalog, loadCatalogConfig, fallbackCatalogEntries } = deps
   return async (refresh, fileSources) => {
     let catalogConfig: { sources?: unknown; defaultSource?: unknown } | undefined
@@ -53,6 +54,6 @@ export function createRemoteCatalogEntryLoader(
         remoteEntries.push({ entry, origin: src.origin, catalogUrl: src.url, stale: result.stale })
       }
     })
-    return { remoteEntries, warnings: remote.warnings }
+    return { remoteEntries, warnings: remote.warnings, listing: catalogSourceListings(sources, remote.bySource) }
   }
 }
