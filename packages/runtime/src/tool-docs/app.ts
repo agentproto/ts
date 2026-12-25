@@ -103,11 +103,9 @@ export const appToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Not for an install the user asked for: use `app_install`, which re-points an app as before. To move to the offered version of a `kept` app, install it with `app_install`; its data follows.",
         "Never moves, copies or deletes data. A refused data location comes back `kept` (or `refused` for a new app) with the `app_data_relocate` step to take.",
-        "When the recorded folder is really absent, the app is installed over its record and the previous record is saved under `<daemon dir>/apps/.replaced/` first.",
-        "A folder that cannot be read for another reason, or that sits under a mount point that is missing (an unplugged disk), is `kept` with `folder-unavailable` and nothing is written.",
+        "When the recorded folder is really absent, the app is installed over its record and the previous record is saved under `<daemon dir>/apps/.replaced/` first. A folder that cannot be read for another reason, or that sits under a mount point that is missing (an unplugged disk), is `kept` with `folder-unavailable` and nothing is written.",
         "It never retries by itself: a caller that gets `refused` should retry only when the offered version or the right has changed.",
-        "A catalog that could only be read from an old copy (it was unreachable) is never installed from: an installed app is `kept` with `catalog-stale`, a missing one is an error. A build runs only when updating a git app that was installed with its build agreed, as `app_resync` does; a new install never builds.",
-        "A catalog package is checked before anything is written: it must declare the id asked for and must not land in the folder of another installed app. With `catalogUrl`, only that catalog is read.",
+        "A catalog that could only be read from an old copy (it was unreachable) is never installed from: an installed app is `kept` with `catalog-stale`, a missing one is an error. A catalog package is checked before anything is written: it must declare the id asked for and must not land in the folder of another installed app. With `catalogUrl`, only that catalog is read. A build runs only when updating a git app that was installed with its build agreed, as `app_resync` does; a new install never builds.",
       ],
       aip: [53],
     },
