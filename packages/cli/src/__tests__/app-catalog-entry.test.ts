@@ -153,3 +153,45 @@ describe("buildCatalogEntry dependencies", () => {
     expect("dependencies" in buildCatalogEntry({ ...input, dependencies: [] })).toBe(false)
   })
 })
+
+describe("buildCatalogEntry (free and paid)", () => {
+  const input = {
+    appId: "@acme/shop-app",
+    name: "Shop App",
+    description: "A shop",
+    category: "commerce",
+    placement: "any" as const,
+    version: "2.0.1",
+    publisher: "Acme",
+    minAgentprotoVersion: "2.1.0",
+    dependencies: [{ id: "@acme/base", version: "^1" }],
+    url: "https://example.test/a.agentapp",
+    sha256: "a".repeat(64),
+    size: 123,
+    replaces: "@acme/old",
+  }
+
+  // Written by the builder as it was before paid entries existed.
+  const FREE_GOLDEN = "{\n  \"appId\": \"@acme/shop-app\",\n  \"name\": \"Shop App\",\n  \"description\": \"A shop\",\n  \"category\": \"commerce\",\n  \"source\": {\n    \"kind\": \"agentapp\",\n    \"url\": \"https://example.test/a.agentapp\",\n    \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"version\": \"2.0.1\",\n    \"size\": 123\n  },\n  \"placement\": \"any\",\n  \"version\": \"2.0.1\",\n  \"tier\": \"bundle\",\n  \"publisher\": \"Acme\",\n  \"license\": {\n    \"kind\": \"free\"\n  },\n  \"minAgentprotoVersion\": \"2.1.0\",\n  \"dependencies\": [\n    {\n      \"id\": \"@acme/base\",\n      \"version\": \"^1\"\n    }\n  ],\n  \"replaces\": \"@acme/old\"\n}\n"
+
+  it("writes a free entry byte for byte as before", () => {
+    expect(JSON.stringify(buildCatalogEntry(input), null, 2) + "\n").toBe(FREE_GOLDEN)
+  })
+
+  it("writes a paid entry with its entitlement, release date and paid license", () => {
+    const entry = buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt: "2026-12-01" } })
+    expect(entry.entitlement).toEqual({ required: true, purchaseUrl: "https://shop.example.test/buy" })
+    expect(entry.releasedAt).toBe("2026-12-01")
+    expect(entry.license).toEqual({ kind: "paid" })
+  })
+
+  it.each([["2026-02-30"], ["soon"]])("refuses the release date %s", releasedAt => {
+    expect(() => buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt } })).toThrow(/releasedAt/)
+  })
+
+  it("refuses a purchase address with credentials", () => {
+    expect(() =>
+      buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://a@evil.example/", releasedAt: "2026-12-01" } }),
+    ).toThrow(/purchaseUrl/)
+  })
+})

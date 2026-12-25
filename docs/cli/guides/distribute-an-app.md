@@ -260,11 +260,9 @@ normalised form and refused when they carry credentials or a backslash. A key
 must be written in canonical base64 (no whitespace); otherwise it is dropped
 with a warning.
 
-**Not carried through yet.** `agentproto catalog build --base` keeps only
-`entries` and `generatedAt` of an existing catalog, so it drops `keys` and
-`latestCoveredUrl`; and `app_catalog` does not return `entitlement`,
-`releasedAt`, showcases, keys or `latestCoveredUrl`. The reader above is the
-only part that exists.
+**Publishing.** `agentproto app pack --release --entry --purchase-url <https-url> --released-at <date>` writes a paid entry (both options or neither; nothing is written otherwise); without them the entry is the free entry as before. `agentproto catalog build --base` carries the base's `keys`, `latestCoveredUrl` and showcases as written, and fails on a key it cannot read or that carries anything besides `keyId` and `publicKey` (a private key is never read or accepted). `catalog verify` downloads nothing for a showcase, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3 (1 stays "a check failed", 0 only when everything was checked); it sends no entitlement. `paidEntryProblems` is now called by `app pack --entry` and `catalog verify`.
+
+**Not carried through yet.** `app_catalog` does not return `entitlement`, `releasedAt`, showcases, keys or `latestCoveredUrl`.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
 this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`

@@ -58,7 +58,7 @@ import { runAppInit, runAppValidate } from "./app-init.js"
 import { runAppSetupCommand } from "./app-setup.js"
 import { hostRelease } from "../util/host-release.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
-import { catalogDependencies, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
+import { catalogDependencies, normalizeCatalogUrl, parseReleaseDate, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -69,6 +69,7 @@ Usage:
                  pack [--deny-file <rules.json>]
                  pack --release --entry [--asset-url <url>] [--publisher <p>]
                                         [--media-base-url <url>]
+                                        [--purchase-url <https-url> --released-at <date>]
   agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
   agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--sha <commit>]
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
@@ -118,6 +119,10 @@ pack:
   <slug>-<version>.agentapp; override with --asset-url) and whose
   sha256/size are the bundle's own manifest digest and file size. Feed the
   entries to \`agentproto catalog build\`.
+  --purchase-url <https-url> --released-at <YYYY-MM-DD|YYYY-MM-DDTHH:MM:SS[.sss]Z>
+  (experimental, both or neither, only with --entry) write a PAID entry:
+  entitlement { required: true, purchaseUrl }, the release date of this
+  version, and license kind "paid". Without them the entry is the free entry.
   With an APP.md \`store:\` block (tagline, categories, publisher,
   publisherUrl, homepage, repository, icon, listing markdown file,
   screenshots with alt text), the entry also carries the store listing;
@@ -1285,6 +1290,8 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       entry: { type: "boolean" },
       "asset-url": { type: "string" },
       "media-base-url": { type: "string" },
+      "purchase-url": { type: "string" },
+      "released-at": { type: "string" },
       publisher: { type: "string" },
       "deny-file": { type: "string" },
       json: { type: "boolean" },
@@ -1325,6 +1332,31 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       `agentproto app pack: --entry requires --release (catalog entries describe published release bundles).\n`,
     )
     return 2
+  }
+
+  // EXPERIMENTAL paid entry: both options or neither, checked before anything
+  // is packed or written.
+  const purchaseUrlArg = values["purchase-url"]
+  const releasedAtArg = values["released-at"]
+  let paid: { purchaseUrl: string; releasedAt: string } | undefined
+  if (purchaseUrlArg !== undefined || releasedAtArg !== undefined) {
+    const problem =
+      !withEntry
+        ? "--purchase-url and --released-at only apply with --entry"
+        : typeof purchaseUrlArg !== "string" || purchaseUrlArg === ""
+          ? "--released-at needs --purchase-url: a paid entry has both an address to buy it and a release date"
+          : typeof releasedAtArg !== "string" || releasedAtArg === ""
+            ? "--purchase-url needs --released-at: without the release date of this version, no entitlement covers it"
+            : normalizeCatalogUrl(purchaseUrlArg) === undefined
+              ? "--purchase-url must be an https address without credentials"
+              : parseReleaseDate(releasedAtArg) === undefined
+                ? "--released-at must be YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z (a real date)"
+                : undefined
+    if (problem !== undefined) {
+      process.stderr.write(`agentproto app pack: ${problem}.\n`)
+      return 2
+    }
+    paid = { purchaseUrl: purchaseUrlArg as string, releasedAt: releasedAtArg as string }
   }
 
   // Catalog-entry metadata comes straight from APP.md frontmatter.
@@ -1457,6 +1489,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
         sha256: manifest.sha256,
         size,
         ...(listing !== undefined ? { listing: listing.fields } : {}),
+        ...(paid !== undefined ? { paid } : {}),
       })
       // The entry (description, listing text) is public too: same content rules.
       if (deny?.content !== undefined && deny.content.length > 0) {

@@ -6,19 +6,29 @@
  * catalog TypeScript file. Single source of truth -- no copies.
  */
 
-import { CATALOG_SCHEMA_V1, type AppCatalogEntry } from "./apps/catalog.js"
+import { CATALOG_SCHEMA_V1, type AppCatalogEntry, type AppCatalogShowcase } from "./apps/catalog.js"
 
 /** A v1 catalog document as published at `DEFAULT_CATALOG_SOURCE_URL`. */
 export interface CatalogDocument {
   schema: string
   generatedAt: string
-  entries: AppCatalogEntry[]
+  /** EXPERIMENTAL. The publisher's public keys, carried as written. */
+  keys?: unknown[]
+  /** EXPERIMENTAL. https address of the latest covered version, as written. */
+  latestCoveredUrl?: string
+  /** Installable entries and (experimental) showcases, sorted by `appId`. */
+  entries: Array<AppCatalogEntry | AppCatalogShowcase>
+}
+
+/** Document-level members `buildCatalogDocument` carries beside the entries. */
+export interface CatalogDocumentExtras {
+  keys?: readonly unknown[]
+  latestCoveredUrl?: string
+  showcases?: readonly AppCatalogShowcase[]
 }
 
 /** Entries sorted by `appId` (stable order for deterministic output). */
-export function sortCatalogEntries(
-  entries: readonly AppCatalogEntry[],
-): AppCatalogEntry[] {
+export function sortCatalogEntries<T extends { appId: string }>(entries: readonly T[]): T[] {
   return [...entries].sort((a, b) => (a.appId < b.appId ? -1 : a.appId > b.appId ? 1 : 0))
 }
 
@@ -26,8 +36,20 @@ export function sortCatalogEntries(
 export function buildCatalogDocument(
   entries: readonly AppCatalogEntry[],
   generatedAt: string,
+  extras: CatalogDocumentExtras = {},
 ): CatalogDocument {
-  return { schema: CATALOG_SCHEMA_V1, generatedAt, entries: sortCatalogEntries(entries) }
+  // A document without extras is byte-for-byte what it was before they existed.
+  const showcases = extras.showcases ?? []
+  const all: Array<AppCatalogEntry | AppCatalogShowcase> = [...sortCatalogEntries(entries), ...sortCatalogEntries(showcases)]
+  // Stable sort: an installable entry stays before a showcase of the same app.
+  const sorted = all.sort((a, b) => (a.appId < b.appId ? -1 : a.appId > b.appId ? 1 : 0))
+  return {
+    schema: CATALOG_SCHEMA_V1,
+    generatedAt,
+    ...(extras.keys !== undefined ? { keys: [...extras.keys] } : {}),
+    ...(extras.latestCoveredUrl !== undefined ? { latestCoveredUrl: extras.latestCoveredUrl } : {}),
+    entries: sorted,
+  }
 }
 
 /** JSON serialization used for every published catalog file (2-space

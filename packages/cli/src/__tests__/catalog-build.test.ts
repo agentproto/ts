@@ -12,6 +12,7 @@ import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 import { pathToFileURL, fileURLToPath } from "node:url"
+import { generateKeyPairSync } from "node:crypto"
 
 import { AppCatalogEntrySchema, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
 import { runCatalog } from "../commands/catalog.js"
@@ -330,3 +331,85 @@ describe("publish pipeline end to end", () => {
   })
 })
 
+
+describe("catalog build: paid catalog members (experimental)", () => {
+  const spki = () => generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64")
+  const showcase = {
+    appId: "@acme/reports",
+    publisherCatalogUrl: "https://shop.example.test/catalog.json",
+    entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+  }
+
+  async function withBase(extra: Record<string, unknown>, entries: unknown[] = []) {
+    const root = await mktmp()
+    const basePath = join(root, "base.json")
+    await writeFile(
+      basePath,
+      JSON.stringify({ schema: "app-catalog/v1", generatedAt: "2026-01-01T00:00:00.000Z", ...extra, entries }, null, 2) + "\n",
+      "utf8",
+    )
+    return { root, basePath, out: join(root, "apps.json") }
+  }
+
+  it("carries keys, latestCoveredUrl and showcases of the base as written", async () => {
+    const keys = [{ keyId: "k1", publicKey: spki() }]
+    const latestCoveredUrl = "https://shop.example.test/latest"
+    const { root, basePath, out } = await withBase({ keys, latestCoveredUrl }, [showcase])
+    const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
+    const res = await runBuild([e, "--base", basePath, "--out", out])
+    expect(res.code).toBe(0)
+    const doc = JSON.parse(await readFile(out, "utf8"))
+    expect(doc.keys).toEqual(keys)
+    expect(doc.latestCoveredUrl).toBe(latestCoveredUrl)
+    expect(doc.entries.map((x: { appId: string }) => x.appId)).toEqual(["@acme/reports", "alpha"])
+    // Carried unchanged, not normalised.
+    expect(doc.entries[0]).toEqual(showcase)
+  })
+
+  it("a rebuild over such a base changes nothing, and --check agrees", async () => {
+    const { root, basePath, out } = await withBase({ keys: [{ keyId: "k1", publicKey: spki() }], latestCoveredUrl: "https://shop.example.test/latest" }, [
+      showcase,
+      entry({ appId: "alpha", version: "1.0.0" }),
+    ])
+    const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
+    expect((await runBuild([e, "--base", basePath, "--out", out])).code).toBe(0)
+    expect(await readFile(out, "utf8")).toBe(await readFile(basePath, "utf8"))
+    expect((await runBuild([e, "--base", basePath, "--out", out, "--check"])).code).toBe(0)
+  })
+
+  it("--check fails when the keys of --out differ from the base's", async () => {
+    const { root, basePath, out } = await withBase({ keys: [{ keyId: "k1", publicKey: spki() }] }, [entry({ appId: "alpha", version: "1.0.0" })])
+    const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
+    expect((await runBuild([e, "--base", basePath, "--out", out])).code).toBe(0)
+    const doc = JSON.parse(await readFile(out, "utf8"))
+    delete doc.keys
+    await writeFile(out, JSON.stringify(doc, null, 2) + "\n", "utf8")
+    expect((await runBuild([e, "--base", basePath, "--out", out, "--check"])).code).toBe(1)
+  })
+
+  it("accepts a showcase file like an entry file", async () => {
+    const { root, out } = await withBase({})
+    const f = await writeEntry(root, "reports.json", showcase)
+    const res = await runBuild([f, "--out", out])
+    expect(res.code).toBe(0)
+    expect(JSON.parse(await readFile(out, "utf8")).entries).toEqual([showcase])
+  })
+
+  it.each([
+    ["a key that is not an Ed25519 public key", { keys: [{ keyId: "k1", publicKey: "AAAA" }] }],
+    [
+      "a private key (PKCS8) as publicKey",
+      { keys: [{ keyId: "k1", publicKey: generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "der" }).toString("base64") }] },
+    ],
+    ["a private member in a key", { keys: [{ keyId: "k1", publicKey: spki(), privateKey: "x" }] }],
+    ["a keyId with two different keys", { keys: [{ keyId: "k1", publicKey: spki() }, { keyId: "k1", publicKey: spki() }] }],
+    ["a latestCoveredUrl with credentials", { latestCoveredUrl: "https://a@evil.example/" }],
+  ])("fails on %s and writes nothing", async (_name, extra) => {
+    const { root, basePath, out } = await withBase(extra as Record<string, unknown>)
+    const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
+    const res = await runBuild([e, "--base", basePath, "--out", out])
+    expect(res.code).toBe(1)
+    expect(res.stderr).toContain("base catalog")
+    expect(existsSync(out)).toBe(false)
+  })
+})
