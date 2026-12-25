@@ -21,7 +21,7 @@ import { targetOfRecord } from "../../../approvals/classification.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { deviceIdOf } from "../proof.js"
 import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry } from "../registry.js"
-import { DEVICE_REQUEST_BACKOFF_MAX_MS, DEVICE_REQUEST_BACKOFF_MS, DEVICE_REQUEST_TTL_MS, DEVICE_TOKEN_MAX_MS, DEVICE_REQUEST_MIN_INTERVAL_MS, DeviceGrantService, cleanDeviceLabel, deviceProofMessage, type DeviceGrantJournalEvent } from "../service.js"
+import { DEVICE_REQUEST_BACKOFF_MAX_MS, DEVICE_REQUEST_BACKOFF_MS, DEVICE_REQUEST_TTL_MS, DEVICE_TOKEN_MAX_MS, DEVICE_REQUEST_MIN_INTERVAL_MS, DEVICE_LABEL_SECTION_TITLE, DeviceGrantService, cleanDeviceLabel, deviceGrantPreview, deviceProofMessage, type DeviceGrantJournalEvent } from "../service.js"
 
 const APP = "@acme/notes"
 const OTHER = "@acme/other"
@@ -274,9 +274,97 @@ describe("the label is the page's own words", () => {
     expect(clean).not.toMatch(/[\u0000-\u001f\u200b\u202e]/)
     const r = ask(keyPair(), APP, hostile)
     if (!r.ok) throw new Error(r.error)
-    const preview = engine.get(r.requestId)!.preview as { label?: { text: string; verified: boolean } }
-    expect(preview.label).toMatchObject({ text: clean, verified: false })
+    // In the preview convention every surface reads, and nothing else: the label is a section that says it is not verified.
+    const preview = engine.get(r.requestId)!.preview as Record<string, unknown>
+    expect(Object.keys(preview).sort()).toEqual(["sections", "summary"])
+    expect(preview.sections).toContainEqual({ title: DEVICE_LABEL_SECTION_TITLE, text: clean })
+    expect(DEVICE_LABEL_SECTION_TITLE).toContain("not verified")
     expect(cleanDeviceLabel(42)).toBe("")
+  })
+
+  it("the card names the app, the short fingerprint and the duration in sections; no label, no label section", () => {
+    const k = keyPair()
+    const r = ask(k, APP, "")
+    if (!r.ok) throw new Error(r.error)
+    expect(engine.get(r.requestId)!.preview).toEqual({
+      summary: expect.stringContaining(k.deviceId.slice(0, 12)),
+      sections: [
+        { title: "App", text: APP },
+        { title: "Key fingerprint", text: k.deviceId.slice(0, 12) },
+        { title: "Duration", text: "12 hours" },
+      ],
+    })
+    expect(deviceGrantPreview({ appId: APP, deviceShort: "abc", hours: 12, label: "Laptop" }).sections.at(-1)).toEqual({ title: DEVICE_LABEL_SECTION_TITLE, text: "Laptop" })
+  })
+})
+
+describe("nothing is kept in memory for what is over", () => {
+  type Memory = { requests: Map<string, unknown>; grantOfRequest: Map<string, unknown>; tokens: Map<string, unknown> }
+  const memory = () => service as unknown as Memory
+
+  it("the glue forgets a request at its expiry, its cancellation, and any decision, the owner's or not", () => {
+    const glue = createDeviceGrantGlue()
+    const mark = () => mintDeviceGrantMark(() => ({ granted: true, grantId: "g" }))
+    const rec = (id: string, decision: "approved" | "denied" = "approved") =>
+      ({ id, kind: APP_DEVICE_GRANT_KIND, personal: true, status: decision, decision: { decision, channel: WEB_CLICK_CHANNEL, decidedAt: "now" } }) as unknown as ApprovalRecord
+    for (const id of ["apd_expired", "apd_cancelled", "apd_not_owner", "apd_denied", "apd_yes"]) glue.noteOpened({ kind: APP_DEVICE_GRANT_KIND, deviceGrantMark: mark() }, rec(id))
+    expect(glue.openedCount()).toBe(5)
+    glue.forget("apd_expired")
+    glue.forget("apd_cancelled")
+    expect(glue.openedCount()).toBe(3)
+    // A yes that is not the owner's writes nothing, and the request is forgotten all the same.
+    expect(glue.afterDecision(rec("apd_not_owner"), false).deviceGrantOutcome).toEqual({ granted: false, reason: "not_owner" })
+    expect(glue.afterDecision(rec("apd_not_owner"), true).deviceGrantOutcome).toEqual({ granted: false, reason: "not_opened_by_daemon" })
+    glue.afterDecision(rec("apd_denied", "denied"), true)
+    glue.afterDecision(rec("apd_yes"), true)
+    expect(glue.openedCount()).toBe(0)
+  })
+
+  it("a withdrawn request takes no yes after, and writes nothing", async () => {
+    const k = keyPair()
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    await engine.cancel(r.requestId, { appDevice: { appId: APP, deviceId: k.deviceId } })
+    expect(engine.get(r.requestId)?.status).toBe("cancelled")
+    await expect(answer(r.requestId, "approve")).rejects.toThrow()
+    expect(registry.list(APP)).toEqual([])
+  })
+
+  it("a request that ended is settled by the sweep, without waiting for the app's next request", async () => {
+    const r = ask(keyPair())
+    if (!r.ok) throw new Error(r.error)
+    await answer(r.requestId, "deny")
+    expect(memory().requests.size).toBe(1)
+    service.sweep()
+    expect(memory().requests.size).toBe(0)
+    // The no still counts: the app's next request waits.
+    t = Date.parse(engine.get(r.requestId)!.decision!.decidedAt) + DEVICE_REQUEST_MIN_INTERVAL_MS
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_backoff" })
+  })
+
+  it("the link from a request to its grant goes when the grant is revoked, or when it is over", async () => {
+    const k = keyPair()
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    const grantId = (await answer(r.requestId, "approve")).deviceGrantOutcome!.grantId!
+    expect(memory().grantOfRequest.size).toBe(1)
+    expect(service.revoke({ appId: APP, origin: ORIGIN, body: proof(k, "revoke", grantId) })).toEqual({ ok: true, grantId })
+    expect(memory().grantOfRequest.size).toBe(0)
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: { ...proof(k, "exchange", r.requestId), grantId: undefined, requestId: r.requestId } })).toMatchObject({ ok: false, error: "device_grant_refused" })
+
+    t += DEVICE_REQUEST_MIN_INTERVAL_MS
+    const k2 = keyPair()
+    const r2 = ask(k2)
+    if (!r2.ok) throw new Error(r2.error)
+    await answer(r2.requestId, "approve")
+    const token = service.exchange({ appId: APP, origin: ORIGIN, body: { ...proof(k2, "exchange", r2.requestId), grantId: undefined, requestId: r2.requestId } })
+    expect(token).toMatchObject({ ok: true })
+    expect(memory().grantOfRequest.size).toBe(1)
+    expect(memory().tokens.size).toBe(1)
+    t += DEVICE_GRANT_MAX_MS
+    service.sweep()
+    expect(memory().grantOfRequest.size).toBe(0)
+    expect(memory().tokens.size).toBe(0)
   })
 })
 

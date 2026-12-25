@@ -527,10 +527,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     for (const resolve of list) resolve(record)
   }
 
+  const deviceGlue = createDeviceGrantGlue() // before `emit`, which tells it a request ended
   const emit = (
     type: "approval:requested" | "approval:decided" | "approval:consumed" | "approval:expired" | "approval:cancelled",
     record: ApprovalRecord,
   ): void => {
+    if (type === "approval:expired" || type === "approval:cancelled") deviceGlue.forget(record.id)
     const ts = new Date().toISOString()
     const base = { approvalId: record.id, ...(record.taskId ? { taskId: record.taskId } : {}), ts }
     if (type === "approval:requested") {
@@ -653,7 +655,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     isDisposed: () => disposed,
   })
 
-  const rulesGlue = createRulesChangeGlue(opts.rulesChange), deviceGlue = createDeviceGrantGlue()
+  const rulesGlue = createRulesChangeGlue(opts.rulesChange)
 
   const openRequest = (
     input: ApprovalRequestInput,

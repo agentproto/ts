@@ -10,7 +10,8 @@
  *    closes it, and an older daemon never loads it;
  *  - the engine remembers, in memory, which requests it opened that way, with the function their mark carries; a
  *    request it did not open (or one that survived a restart) writes nothing;
- *  - after the owner's yes, and only then, that function writes the grant, once.
+ *  - after the owner's yes, and only then, that function writes the grant, once. Any end of the request (a decision, an
+ *    expiry, a cancellation) forgets it, so nothing is kept for a request that is over.
  */
 
 import { ApprovalError, type ApprovalRecord, type ApprovalRequester } from "../types.js"
@@ -39,10 +40,10 @@ export function sameAppDevice(a: ApprovalRequester, b: ApprovalRequester): boole
 export function createDeviceGrantGlue() {
   const opened = new Map<string, DeviceGrantApply>()
   const outcome = (record: ApprovalRecord, ownerDecided: boolean): DeviceGrantOutcome => {
-    if (!ownerDecided || record.personal !== true || record.status !== "approved") return { granted: false, reason: "not_owner" }
+    // One request, one decision: the entry leaves first, whoever decided, so it is never applied twice nor kept after.
     const apply = opened.get(record.id)
-    // One request, one grant: the entry leaves before the write, so it is never applied twice.
     opened.delete(record.id)
+    if (!ownerDecided || record.personal !== true || record.status !== "approved") return { granted: false, reason: "not_owner" }
     if (apply === undefined) return { granted: false, reason: "not_opened_by_daemon" }
     try {
       return apply(record)
@@ -76,6 +77,12 @@ export function createDeviceGrantGlue() {
       const apply = applyOfMark(input.deviceGrantMark)
       if (input.kind === APP_DEVICE_GRANT_KIND && apply !== undefined && record.personal === true) opened.set(record.id, apply)
     },
+    /** A request that ended without a decision (expired, cancelled): forgotten, nothing is written. Any id is accepted. */
+    forget(id: string): void {
+      opened.delete(id)
+    },
+    /** How many requests are remembered: for tests. */
+    openedCount: (): number => opened.size,
     /**
      * The record once decided: for an approved request of this kind, with what its yes wrote (`deviceGrantOutcome`); a
      * refused one is forgotten. Any other record comes back as it is. `ownerDecided`: the decision is the owner's, signed.

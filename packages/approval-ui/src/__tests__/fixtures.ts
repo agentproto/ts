@@ -22,6 +22,7 @@ export function item(over: Partial<ApprovalItem> = {}): ApprovalItem {
     reason: "declared-default",
     source: { type: "app", id: "forge", verified: true },
     target: "app:@acme/forge/forge.key_create",
+    requester: { kind: "session", sessionId: "sess_fixture" },
     preview: { summary: "A new key works at once.", sections: [{ title: "Limit", text: "60 calls a minute" }] },
     requestedAt: "2026-12-23T10:00:00.000Z",
     expiresAt: "2026-12-23T11:00:00.000Z",

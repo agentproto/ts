@@ -53,3 +53,25 @@ describe("who asked, on the card", () => {
     expect(text).not.toContain("Requested by the operator")
   })
 })
+
+describe("a device-grant request, as the daemon writes it", () => {
+  const record = {
+    id: "apd_card", title: "Let one browser act for the app @acme/notes", kind: "app_device_grant", channels: ["telegram"], status: "pending",
+    preview: {
+      summary: "A page of the app @acme/notes asks that one browser may act for this app for 12 hours. Key fingerprint: abababababab.",
+      sections: [
+        { title: "App", text: "@acme/notes" },
+        { title: "Key fingerprint", text: "abababababab" },
+        { title: "Duration", text: "12 hours" },
+        { title: "Name given by the page (not verified)", text: "My laptop" },
+      ],
+    },
+    requestedBy: { appDevice: { appId: "@acme/notes", deviceId: "ab".repeat(32) } },
+  }
+
+  it.each([["the card", describeApproval], ["the full text", describeApprovalFull]] as const)("%s shows each part in words, the label as not verified, and no raw JSON", (_n, describe_) => {
+    const text = plain(describe_(record as never))
+    for (const part of ["@acme/notes", "abababababab", "12 hours", "Name given by the page (not verified)", "My laptop"]) expect(text).toContain(part)
+    expect(text).not.toMatch(/[{}]|"text"|"title"|"verified"/)
+  })
+})

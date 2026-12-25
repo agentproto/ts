@@ -47,6 +47,8 @@ export const DEVICE_REQUEST_MIN_INTERVAL_MS = 60_000
 /** A request the owner has not answered in this time ends with nothing written. */
 export const DEVICE_REQUEST_TTL_MS = 5 * 60_000
 export const DEVICE_LABEL_MAX = 64
+/** How often the daemon's service drops what ended from its memory (`DeviceGrantService#sweep`). */
+export const DEVICE_SWEEP_INTERVAL_MS = 60_000
 /** After a no or an expiry, the app waits this long before asking again (whatever key it shows: a new key does not start afresh), doubled at each new one, up to `DEVICE_REQUEST_BACKOFF_MAX_MS`; a yes starts it afresh. */
 export const DEVICE_REQUEST_BACKOFF_MS = 15 * 60_000
 export const DEVICE_REQUEST_BACKOFF_MAX_MS = 12 * 3_600_000
@@ -97,6 +99,29 @@ export function cleanDeviceLabel(label: unknown): string {
     .slice(0, DEVICE_LABEL_MAX)
 }
 
+/** The title of the section that carries the page's own label: the words are the page's, and nothing in them is checked. */
+export const DEVICE_LABEL_SECTION_TITLE = "Name given by the page (not verified)"
+
+/**
+ * The card of a request, in the preview convention every approval surface reads (`summary`, `sections`): the app, the
+ * short fingerprint, the duration and, when the page gave one, its label under a title that says it is not verified.
+ * No other key: a surface shows everything here, and leaves nothing out.
+ */
+export function deviceGrantPreview(input: { appId: string; deviceShort: string; hours: number; label: string }): { summary: string; sections: Array<{ title: string; text: string }> } {
+  const { appId, deviceShort, hours, label } = input
+  return {
+    summary:
+      `A page of the app ${appId} asks that one browser may act for this app for ${hours} hours. ` +
+      `Key fingerprint: ${deviceShort}. The page shows the same fingerprint: refuse if it differs, or if you did not ask for this.`,
+    sections: [
+      { title: "App", text: appId },
+      { title: "Key fingerprint", text: deviceShort },
+      { title: "Duration", text: `${hours} hours` },
+      ...(label !== "" ? [{ title: DEVICE_LABEL_SECTION_TITLE, text: label }] : []),
+    ],
+  }
+}
+
 /** A P-256 public key, DER SPKI in base64url; undefined for anything else. */
 function readKey(publicKey: unknown): Uint8Array | undefined {
   if (typeof publicKey !== "string" || !KEY.test(publicKey)) return undefined
@@ -139,8 +164,8 @@ export class DeviceGrantService implements DeviceTokenVerifier {
   private readonly lastRequestAt = new Map<string, number>()
   /** App -> how many of its requests in a row ended with a no or unanswered, and until when it may not ask again. Per app, not per key. */
   private readonly backoff = new Map<string, Backoff>()
-  /** Approval id -> the grant its yes wrote. */
-  private readonly grantOfRequest = new Map<string, string>()
+  /** Approval id -> the grant its yes wrote, until that grant is revoked or over (`sweep`, `dropTokens`). */
+  private readonly grantOfRequest = new Map<string, { grantId: string; expiresAt: number }>()
   private readonly tokens = new Map<string, Token>()
 
   constructor(opts: DeviceGrantServiceOptions) {
@@ -174,7 +199,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     const engine = this.engine()
     if (engine === undefined) return this.refuse(appId, refusal(503, "approvals_unavailable", "the approvals engine is not running"), { deviceShort })
     const now = this.clock()
-    this.settleEnded(engine, now)
+    this.sweep(now)
     const waits = this.backoff.get(appId)
     if (waits !== undefined && now < waits.until) {
       return this.refuse(appId, refusal(429, "device_grant_backoff", `the last request of this app was refused or not answered; it may ask again in ${Math.ceil((waits.until - now) / 60_000)} minutes`), { deviceShort })
@@ -200,16 +225,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
           kind: APP_DEVICE_GRANT_KIND,
           appId,
           title: `Let one browser act for the app ${appId} for ${hours} hours (key ${deviceShort}): refuse if you did not ask for it`,
-          preview: {
-            summary:
-              `A page of the app ${appId} asks that one browser may act for this app for ${hours} hours. ` +
-              `Key fingerprint: ${deviceShort}. The page shows the same fingerprint: refuse if it differs, or if you did not ask for this.`,
-            app: appId,
-            device: deviceShort,
-            duration: `${hours} hours`,
-            // The page's own words: nothing in them is checked.
-            ...(label !== "" ? { label: { text: label, verified: false, writtenBy: "the app's page, not checked" } } : {}),
-          },
+          preview: deviceGrantPreview({ appId, deviceShort, hours, label }),
           payload: { appId, deviceId, label, origin: input.origin },
           expiresAt: new Date(now + DEVICE_REQUEST_TTL_MS).toISOString(),
           wake: false,
@@ -231,6 +247,18 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     this.openByApp.set(appId, record.id)
     this.note({ type: "requested", appId, deviceShort, requestId: record.id })
     return { ok: true, requestId: record.id, deviceShort, durationMs: DEVICE_GRANT_MAX_MS, expiresAt: record.expiresAt ?? new Date(now + DEVICE_REQUEST_TTL_MS).toISOString() }
+  }
+
+  /**
+   * What this service keeps in memory, brought back to what is still live, whatever the pages do next: requests that
+   * ended are settled (`settleEnded`), the request -> grant links of a grant that is over are dropped, and so are the
+   * tokens past their end. Run before every request, exchange and revoke, and on a timer (`startDeviceGrants`).
+   */
+  sweep(now: number = this.clock()): void {
+    const engine = this.engine()
+    if (engine !== undefined) this.settleEnded(engine, now)
+    for (const [id, g] of this.grantOfRequest) if (now >= g.expiresAt) this.grantOfRequest.delete(id)
+    for (const [t, v] of this.tokens) if (now >= v.expiresAt) this.tokens.delete(t)
   }
 
   /** Requests that ended without a yes start or lengthen their key's wait; then they are forgotten. */
@@ -261,7 +289,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     if (req === undefined || record.appId !== req.appId) return { granted: false, reason: "not_opened_by_daemon" }
     const created = this.registry.create({ appId: req.appId, deviceId: req.deviceId, label: req.label })
     if (!created.ok) return { granted: false, reason: created.reason }
-    this.grantOfRequest.set(record.id, created.grant.id)
+    this.grantOfRequest.set(record.id, { grantId: created.grant.id, expiresAt: created.grant.expiresAt })
     // The owner said yes: the app's wait starts afresh.
     this.backoff.delete(req.appId)
     return { granted: true, grantId: created.grant.id }
@@ -271,7 +299,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
   private grantOf(requestId: unknown, appId: string, deviceId: string): string | DeviceGrantRefusal {
     if (typeof requestId !== "string") return refusal(400, "bad_request", "grantId or requestId is required")
     const granted = this.grantOfRequest.get(requestId)
-    if (granted !== undefined) return granted
+    if (granted !== undefined) return granted.grantId
     const req = this.requests.get(requestId)
     if (req !== undefined && req.appId === appId && req.deviceId === deviceId && this.engine()?.get(requestId)?.status === "pending") {
       return refusal(409, "device_grant_pending", "the owner has not answered yet")
@@ -283,6 +311,7 @@ export class DeviceGrantService implements DeviceTokenVerifier {
   private proven(usage: DeviceProofUsage, input: { appId: string; origin: string; body: Record<string, unknown> }, accept: ReadonlySet<string>):
     { ok: true; grantId: string; deviceId: string; grantExpiresAt?: number; finished?: true } | DeviceGrantRefusal {
     const { appId, origin, body } = input
+    this.sweep()
     const spki = readKey(body.publicKey)
     if (spki === undefined) return this.refuse(appId, refusal(400, "device_key_invalid", "publicKey must be a P-256 public key, DER SPKI in base64url"))
     const deviceId = deviceIdOf(spki)
@@ -337,7 +366,6 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     const { grantId, deviceId } = proven
     const grantExpiresAt = proven.grantExpiresAt!
     const now = this.clock()
-    for (const [t, v] of this.tokens) if (now >= v.expiresAt) this.tokens.delete(t)
     const mine = [...this.tokens].filter(([, v]) => v.grantId === grantId).sort((a, b) => a[1].issuedAt - b[1].issuedAt)
     // A few tabs of one browser may each hold one; the oldest goes first.
     for (const [t] of mine.slice(0, Math.max(0, mine.length - (TOKENS_PER_GRANT - 1)))) this.tokens.delete(t)
@@ -364,9 +392,10 @@ export class DeviceGrantService implements DeviceTokenVerifier {
     return { ok: true, grantId: proven.grantId }
   }
 
-  /** Forget every token of a grant (revoked here or elsewhere). */
+  /** Forget every token of a grant (revoked here or elsewhere), and the request that led to it. */
   dropTokens(grantId: string): void {
     for (const [t, v] of this.tokens) if (v.grantId === grantId) this.tokens.delete(t)
+    for (const [id, g] of this.grantOfRequest) if (g.grantId === grantId) this.grantOfRequest.delete(id)
   }
 
   /** What a token stands for right now, or undefined. Re-reads the grant on every call. */
@@ -404,10 +433,19 @@ export function logDeviceGrantEvent(event: DeviceGrantJournalEvent): void {
 /**
  * The daemon's wiring: a registry under the daemon's home, requests in `engine`, the journal on the daemon's log; the
  * service is installed for the request layer. `enabled` false (a daemon that persists nothing): no service, every
- * device token is refused and the routes answer 503. `stop` removes it.
+ * device token is refused and the routes answer 503. The service sweeps its memory once a minute (`sweep`), so what a
+ * page left behind does not wait for its next call. `stop` removes it and ends the timer.
  */
 export function startDeviceGrants(engine: () => Pick<ApprovalsEngine, "openRequest" | "get"> | undefined, enabled: boolean): { service?: DeviceGrantService; stop: () => void } {
   const service = enabled ? new DeviceGrantService({ registry: new DeviceGrantRegistry({ onEvent: registryJournal(logDeviceGrantEvent) }), engine, journal: logDeviceGrantEvent }) : undefined
-  const stop = installDeviceGrants(service)
-  return { ...(service ? { service } : {}), stop }
+  const uninstall = installDeviceGrants(service)
+  const timer = service === undefined ? undefined : setInterval(() => {
+    try {
+      service.sweep()
+    } catch {
+      /* a failed sweep is tried again at the next tick */
+    }
+  }, DEVICE_SWEEP_INTERVAL_MS)
+  timer?.unref?.()
+  return { ...(service ? { service } : {}), stop: () => { if (timer !== undefined) clearInterval(timer); uninstall() } }
 }
