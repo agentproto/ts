@@ -27,9 +27,10 @@ const expanders = new Set<GrantExpander>()
 /**
  * Installed by a gateway: widens the grants that name a tool with dots to the exposed tools it stands for, so every place
  * that judges a refusal reads the same one (see `session-restrictions/dotted-names.ts`). Each gateway adds its own, and a
- * refusal for a session is widened by the expander of the gateway that owns the session, with that gateway's apps; a
- * session no gateway owns (one that is gone, or none) is widened by the latest one. Returns the function that removes it.
- * None installed: grants are read as written.
+ * refusal for a session is widened by the expander of the gateway that owns the session, with that gateway's apps only; a
+ * session no gateway owns (one that is gone, still starting, or none) is widened by every installed expander, and the
+ * grants it gets are the union: refusing more is the safe side, and a gateway that is gone gives back the grants as written.
+ * Returns the function that removes it. None installed: grants are read as written.
  */
 export function addGrantExpander(expander: GrantExpander): () => void {
   expanders.add(expander)
@@ -41,13 +42,17 @@ export function resetGrantExpanders(): void {
   expanders.clear()
 }
 
-function expanderFor(sessionId: string | undefined): GrantExpander | undefined {
-  let latest: GrantExpander | undefined
-  for (const e of expanders) {
-    if (sessionId !== undefined && e.owns(sessionId)) return e
-    latest = e
+function expandedGrants(grants: readonly Grant[], sessionId: string | undefined): readonly Grant[] {
+  // A copy: an expander whose gateway is gone removes itself while it is asked.
+  const installed = [...expanders]
+  const owner = sessionId === undefined ? undefined : installed.find(e => e.owns(sessionId))
+  if (owner !== undefined) return owner.expand(grants)
+  const extra: Grant[] = []
+  for (const e of installed) {
+    const out = e.expand(grants)
+    if (out !== grants) extra.push(...out.filter(g => !grants.includes(g)))
   }
-  return latest
+  return extra.length === 0 ? grants : [...grants, ...extra]
 }
 
 /** The refusal for `tool` (a bare built-in name or `<server>/<name>`), or
@@ -64,7 +69,7 @@ export function toolDenyRefusal(
       : { kind: "operator", via: "anonymous-local" },
     "tool.invoke",
     { kind: "tool", name: tool },
-    { policy: { inputs: [{ default: "allow", grants: [...(expanderFor(callerSessionId)?.expand(grants) ?? grants)] }] } },
+    { policy: { inputs: [{ default: "allow", grants: [...expandedGrants(grants, callerSessionId)] }] } },
   )
   if (decision.allow) return undefined
   return {

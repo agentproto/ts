@@ -208,6 +208,33 @@ describe("expandDottedGrants", () => {
       resetGrantExpanders()
     }
   })
+  it("a session no gateway owns is refused with the apps of every gateway", async () => {
+    const { toolDenyRefusal, resetGrantExpanders } = await import("../tools/tool-deny-refusal.js")
+    const none = { get: () => undefined }
+    const grants = [deny("agentproto/items.list")]
+    try {
+      resetGrantExpanders()
+      withSessionRestrictions(async () => undefined, none, { apps: () => [app("aaa", tool("items.list"))], warn: () => undefined })
+      withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps: () => [app("bbb", tool("items.list"))], warn: () => undefined })
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "gone")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "bbb_items_list", "gone")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "ccc_items_list", "gone")).toBeUndefined()
+    } finally {
+      resetGrantExpanders()
+    }
+  })
+  it("an expander added last that gives the grants back and removes itself does not keep the others from widening the first call", async () => {
+    const { toolDenyRefusal, resetGrantExpanders, addGrantExpander } = await import("../tools/tool-deny-refusal.js")
+    const grants = [deny("agentproto/items.list")]
+    try {
+      resetGrantExpanders()
+      withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps: () => [app("aaa", tool("items.list"))], warn: () => undefined })
+      const remove = addGrantExpander({ owns: () => false, expand: g => { remove(); return g } })
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "gone")).toBeDefined()
+    } finally {
+      resetGrantExpanders()
+    }
+  })
   it("a `*` deny on a prefix refuses every exposed tool it covers and warns only when it covers none", () => {
     const warn = vi.fn()
     const out = expandDottedGrants([deny("agentproto/acme.items.*")], apps, warn)
