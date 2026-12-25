@@ -74,10 +74,10 @@ function findPinnedSpec(args: readonly string[]): { index: number; from: number;
 
 const isNpxYes = (arg: string | undefined): boolean => arg !== undefined && /^(-y|--yes(=.*)?)$/.test(arg)
 
-/** An option that cannot take the next argument as its value: `--name=value`, or one npm knows as a plain switch. Not `--package=`, which makes the
- *  next argument a command. */
+/** An option of npm's that changes neither the package nor what it is given, and cannot take the next argument as its value: a plain switch, or
+ *  one of these three written `--name=value`. Any other is refused rather than dropped: `--package=` and `--call=` change what runs. */
 const isNpxOption = (arg: string | undefined): boolean =>
-  arg !== undefined && !arg.startsWith("--package=") && /^(--[\w-]+=.*|--(prefer-offline|prefer-online|offline|quiet|silent)|-[qs])$/.test(arg)
+  arg !== undefined && /^(--(registry|cache|loglevel)=.*|--(prefer-offline|prefer-online|offline|quiet|silent)(=(true|false))?|-[qs])$/.test(arg)
 
 /** npm's own rule (`get-bin-from-manifest`): a lone bin wins, also under
  *  several names (`@opencode/cli`), and the first name is the one it runs;

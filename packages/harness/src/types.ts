@@ -1032,6 +1032,18 @@ export interface AgentCliDefinition {
    */
   credentialDataHome?: { env: string; disposable?: string[] }
   /**
+   * For a CLI that creates its own cache, settings and data directories at
+   * startup (opencode). In an app's session the user's home is closed, so each
+   * variable of `dirs` is pointed at that subdirectory of the session's own
+   * directory, created before the spawn. The user's settings and login are then
+   * neither read nor copied: {@link confinedReadPaths} is not granted, the
+   * variables in `unset` are dropped from the daemon's environment, and a
+   * session with no key of its own is refused before it starts. `disposable`
+   * lists what session GC may delete, relative to the session's directory.
+   * Sessions the user starts are unchanged. See `app-session-home.ts`.
+   */
+  appSessionHome?: { dirs: Record<string, string>; unset?: string[]; disposable?: string[] }
+  /**
    * For a CLI that runs an auxiliary "small model" for background chores
    * (opencode: session titles / summaries) and otherwise picks one itself —
    * on OpenCode Zen a PAID one, even for a `-free` session. The driver pins it

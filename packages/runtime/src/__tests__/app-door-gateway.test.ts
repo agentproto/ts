@@ -103,6 +103,8 @@ async function open(): Promise<void> {
       commandPreview: "mock", supportsFsZones: true, closesLocalPorts: true, ...(canRunBare ? { nativeToolsOff: true } : {}),
       startSession: async (o: StartOptions): Promise<AgentSessionLike> => {
         mine.push(o)
+        // No `pid` here, or give `waitFor` less than 5 s: the watch on an agent's program (`apps/door/liveness.ts`, every 5 s) would
+        // close the access in place of the end of the session, and hide a session that ends without closing it.
         return { sessionId: `acp_${starts.length}`, async *send() { await working; yield { kind: "turn-end", reason: "completed" } as never }, async cancel() {}, async close() {} }
       },
     }) as never,

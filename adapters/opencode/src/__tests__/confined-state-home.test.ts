@@ -1,6 +1,6 @@
 /**
  * A confined opencode spawn (a workflow agent step under an app boundary)
- * must get a WRITABLE state home.
+ * must get WRITABLE directories of its own.
  *
  * opencode keeps the lock/state store its MCP client registers
  * `session/new.mcpServers` entries through in `$XDG_STATE_HOME/opencode`.
@@ -17,8 +17,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import { execSync, type ChildProcess } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { opencode } from "../index.js"
 
@@ -128,7 +128,7 @@ describe("opencode confined state home", () => {
   })
 
   it.runIf(backendAvailable())(
-    "points XDG_STATE_HOME at the session config dir and grants it writable",
+    "points its state, cache, config and data at the session config dir and grants it writable",
     async () => {
       const app = join(base, "app")
       const runWs = join(base, "runs", "r1")
@@ -139,7 +139,8 @@ describe("opencode confined state home", () => {
       await runtime.start({
         cwd: app,
         configDir,
-        env: { PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
+        config: { options: { model: "anthropic/some-model" } },
+        env: { ANTHROPIC_API_KEY: "not-a-key", PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
         fsZones: { readOnly: [], writable: [runWs] },
       })
 
@@ -147,6 +148,13 @@ describe("opencode confined state home", () => {
       // The bug: no isolation left opencode on ~/.local/state, which the
       // boundary denies, and its MCP client then dropped the daemon mount.
       expect(call.env.XDG_STATE_HOME).toBe(configDir)
+      // Created at start by opencode, in a home it cannot write.
+      for (const [name, dir] of [["XDG_CACHE_HOME", "cache"], ["XDG_CONFIG_HOME", "config"], ["XDG_DATA_HOME", "auth-data"]] as const) {
+        expect(call.env[name]).toBe(join(configDir, dir))
+        expect(existsSync(join(configDir, dir))).toBe(true)
+      }
+      // The user's own settings are not opened.
+      expect(call.args.join("\n")).not.toContain(join(homedir(), ".config", "opencode"))
 
       expect(["sandbox-exec", "bwrap"]).toContain(call.bin)
       if (call.bin === "sandbox-exec") {

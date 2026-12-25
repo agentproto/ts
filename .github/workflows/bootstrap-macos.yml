@@ -25,6 +25,7 @@ on:
       - "adapters/codex/src/index.ts"
       - "adapters/opencode/src/index.ts"
       - "packages/command-sandbox/src/**"
+      - "packages/harness/src/app-session-home.ts"
       - "packages/harness/src/command-sandbox-wrap.ts"
       - "packages/harness/src/confined-node-paths.ts"
       - "packages/harness/src/define-agent-cli.ts"

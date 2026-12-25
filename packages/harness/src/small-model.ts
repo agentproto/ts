@@ -105,6 +105,8 @@ export function resolveSmallModelEnv(
     options?: Record<string, unknown>
     env: Record<string, string>
     cwd: string
+    /** An app's session: config files outside its boundary are not read. */
+    mayRead?: (file: string) => boolean
   },
 ): Record<string, string> | undefined {
   if (!decl) return undefined
@@ -135,7 +137,7 @@ export function resolveSmallModelEnv(
   // An explicit option is the operator's pick for THIS spawn — it beats
   // whatever the user's config files say. The session-model default does not.
   if (!explicit && decl.userConfig) {
-    const files = userConfigFiles(decl.userConfig, input.cwd, input.env)
+    const files = userConfigFiles(decl.userConfig, input.cwd, input.env).filter(input.mayRead ?? (() => true))
     if (files.some(f => fileSetsKey(f, decl.key))) return undefined
   }
 

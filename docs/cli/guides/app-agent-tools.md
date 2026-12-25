@@ -319,7 +319,7 @@ App sessions do not receive your shared toolchain and credential files. Two
 consequences:
 
 - **The agent must be installed.** `agentproto install claude-code` (or `codex`,
-  `opencode`, `mastracode`) installs the version an app runs. When it is missing,
+  `opencode`) installs the version an app runs. When it is missing,
   the session is refused with the command to run, or skipped for the next
   harness if the machine was choosing.
 - **Your git, GitHub and npm settings and logins are not there.** `git` works on
