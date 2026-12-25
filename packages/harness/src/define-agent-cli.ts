@@ -24,6 +24,7 @@ import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { agentCliSupportsHostContextIsolation, hostContextExcludes } from "./host-context.js"
 import { resolveSmallModelEnv } from "./small-model.js"
+import { appSessionEnv } from "./app-session-env.js"
 import { assertAppSessionCredential, insideRoots, prepareAppSessionHome, type AppSessionHome } from "./app-session-home.js"
 import {
   mergeOpencodePermission,
@@ -418,6 +419,16 @@ export function createAgentCliRuntime(
         !hasGatewayAuthToken &&
         (resolverCoupledGateway || !hasGatewayBaseUrl) &&
         (authSpec.enforce === "always" || authSpec.explicit === true)
+      if (opts?.fsZones) {
+        // An app's session gets a closed list of the daemon's variables. What
+        // the launch adds below, and `opts.env`, come on top of it.
+        const kept = appSessionEnv(definition, {
+          env: ambientEnv,
+          model: config?.options?.model,
+          accountChosen: engageAuth || authSpec?.explicit === true || hasGatewayAuthToken,
+        })
+        for (const key of Object.keys(env)) if (!(key in kept) && !(key in composed.env)) delete env[key]
+      }
       if (authSpec && engageAuth) {
         // Scrub the conflicting credential(s)/toggles BEFORE setting this
         // mode's own credential. A key this spawn's own mode/option patch

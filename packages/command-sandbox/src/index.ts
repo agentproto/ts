@@ -47,6 +47,7 @@
  */
 
 export { isOnThisMachine, localServiceSettings } from "./local-services.js"
+export { appProcessEnv } from "./app-env.js"
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"

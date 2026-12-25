@@ -991,6 +991,13 @@ export interface AgentCliDefinition {
    */
   stateHome?: AgentCliStateHome
   /**
+   * Settings this CLI reads from the host's environment and keeps in an app's
+   * session, which otherwise gets a closed list of system and network names, the
+   * chosen credential and what the launch sets (see `app-session-env.ts`). Never
+   * a secret.
+   */
+  appSessionEnv?: string[]
+  /**
    * READ-only paths the CLI needs when its spawn is OS-confined
    * (`fsZones` / `commandSandbox`). The confinement denies `$HOME`, so a CLI
    * that reads its own GLOBAL config at startup dies before the protocol

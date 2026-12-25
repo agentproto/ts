@@ -11,7 +11,7 @@
  *
  * `CONFINED_START_REQUIRED=1` (CI) fails instead of skipping.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { execFile, execFileSync } from "node:child_process"
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
@@ -123,7 +123,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const { id, method } = JSON.parse(line)
   if (id === undefined) return
   const git = spawnSync("git", ["config", "--list"], { encoding: "utf8" })
-  const sessionId = "git:" + git.status + ":" + git.stdout.includes("Witness")
+  const seen = ["SSH_AUTH_SOCK", "ACME_API_KEY", "ACME_GIVEN"].filter(name => process.env[name] !== undefined)
+  const sessionId = "git:" + git.status + ":" + git.stdout.includes("Witness") + ":" + seen
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId } }))
 })
 `
@@ -133,7 +134,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
         id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
         bin: "npx", bin_args: ["-y", `@acme/stand-in@${version}`], protocol: "acp", sandbox: "none",
       } as unknown as AgentCliDefinition).start({
-        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter) }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
+        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x" }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
       }))
   const install = (prefix: string): void => {
     const pkg = join(prefix, "lib/node_modules/@acme/stand-in")
@@ -144,15 +145,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     symlinkSync("../lib/node_modules/@acme/stand-in/cli.js", join(prefix, "bin", "stand-in"))
   }
 
-  it("starts from any npm prefix in the home, and git runs without the operator's config", async ctx => {
+  it("starts from any npm prefix in the home, and git runs without the operator's config, nor the daemon's keys", async ctx => {
     if (!usable()) return ctx.skip()
+    vi.stubEnv("SSH_AUTH_SOCK", "/sock")
+    vi.stubEnv("ACME_API_KEY", "not-a-key")
     put(join(home, ".gitconfig"), "[user]\n\tname = Witness\n")
     const prefix = join(home, ".npm-global")
     install(prefix)
     const session = await start(prefix)
     try {
-      expect(session.sessionId).toBe("git:0:false")
+      expect(session.sessionId).toBe("git:0:false:ACME_GIVEN")
     } finally {
+      vi.unstubAllEnvs()
       await session.close()
     }
   }, 60_000)

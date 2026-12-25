@@ -123,6 +123,31 @@ header is merged on top of any static `headers` already on that entry.
 Full command reference:
 [`verbs/auth.md#cred`](../verbs/auth.md#cred--broker-credentials-for-child-mcp-auth-050).
 
+## What an app gets of the daemon's environment
+
+An app's agent session, and the commands it asks the daemon to run
+(`command_execute`), do not receive the daemon's whole environment. They get
+system and network variables (`PATH`, `HOME`, the locale, proxies,
+certificates), without the user's SSH agent (`SSH_AUTH_SOCK`), and what the
+launch itself sets.
+
+An agent session gets the credential of the account chosen for it. When none was
+chosen, it keeps one key if the daemon has it, the one of its model's provider:
+
+- a model written `provider/model` names it: `openrouter/...` keeps
+  `OPENROUTER_API_KEY`;
+- otherwise it is the CLI's own provider, else the provider of the CLI's default
+  model;
+- when none of these is known, no key is kept.
+
+The rest of an app is not covered:
+
+- a command step of its workflows (`kind: gate`) and its services receive the
+  daemon's environment;
+- a tool receives the variables its `TOOL.md` and `DRIVER.md` name.
+
+Sessions the user starts outside an app are unchanged.
+
 ## App tool secrets (`requires.secrets`)
 
 An installed app names the secrets its bundled tools need under
