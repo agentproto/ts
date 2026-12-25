@@ -27,7 +27,9 @@
  * loop/parallel body). Arms are EXCLUSIVE by default — exactly one arm body
  * runs, then execution continues at the join (see `compileExclusiveBranch`);
  * `fallthrough: true` opts into the legacy "target + everything after it"
- * semantics (see `compileBranchChain`). Compiling a full goto graph
+ * semantics (see `compileBranchChain`). An approval's `on_approve` /
+ * `on_reject` / `on_timeout` targets follow the same forward-only, exclusive
+ * rules (see `compileApproval`). Compiling a full goto graph
  * (backward jumps, cross-scope targets) is a separable follow-up; hand-author
  * a `loop` step for retry-style control flow instead.
  */
@@ -658,7 +660,7 @@ export function compileWorkflow(
   return {
     id: handle.id,
     description: handle.description,
-    steps: compileSiblingsToSteps(steps, ctx),
+    steps: compileSiblingsToSteps(steps, ctx, true),
     ...(finallySteps?.length ? { finally: compileSiblingsToSteps(finallySteps, finallyCtx) } : {}),
     ...(output ? { output } : {}),
     ...(outputsFiles ? { outputsFiles } : {}),
@@ -673,9 +675,11 @@ export function compileWorkflow(
  * default — see {@link compileExclusiveBranch}) compiles to one runtime node
  * and the walk resumes at its join point; a legacy `fallthrough: true`
  * branch swallows every sibling after it (see {@link compileBranchChain}),
- * so the walk stops there.
+ * so the walk stops there. An `approval` step that says where a decision leads
+ * routes to its siblings the same way (see {@link compileApproval}).
+ * `topLevel` is true for the workflow's own list, the only one `$end` can end.
  */
-function compileSiblingsToSteps(steps: readonly SourceStep[], ctx: Ctx): RunStep[] {
+function compileSiblingsToSteps(steps: readonly SourceStep[], ctx: Ctx, topLevel = false): RunStep[] {
   assertLinear(steps)
   const out: RunStep[] = []
   for (let i = 0; i < steps.length; i++) {
@@ -688,6 +692,12 @@ function compileSiblingsToSteps(steps: readonly SourceStep[], ctx: Ctx): RunStep
       const { node, joinIdx } = compileExclusiveBranch(steps, i, s, ctx)
       out.push(node)
       i = joinIdx - 1
+      continue
+    }
+    if (s.kind === "approval") {
+      const { nodes, nextIdx } = compileApproval(steps, i, s, ctx, topLevel)
+      out.push(...nodes)
+      i = nextIdx - 1
       continue
     }
     out.push(compileStep(s, ctx))
@@ -745,6 +755,7 @@ function compileExclusiveBranch(
   i: number,
   branchStep: StepOf<"branch">,
   ctx: Ctx,
+  sourceId: string = branchStep.id,
 ): { node: RunStep; joinIdx: number } {
   const branches = branchStep.branches
   const defaultTarget = branchStep.default
@@ -797,7 +808,7 @@ function compileExclusiveBranch(
       {
         kind: "branch",
         id: k === 0 ? branchStep.id : `${branchStep.id}__branch${k}`,
-        ...(k === 0 ? {} : { sourceId: branchStep.id }),
+        ...(k === 0 && sourceId === branchStep.id ? {} : { sourceId }),
         cond: (b: Bindings) => evalPredicate(condExpr, b),
         then: bodyAt(armIdx[k]!),
         ...(otherwise.length > 0 ? { otherwise } : {}),
@@ -805,6 +816,114 @@ function compileExclusiveBranch(
     ]
   }
   return { node: otherwise[0]!, joinIdx }
+}
+
+/** The `next` of an approval's `on_approve` / `on_reject`, if declared. */
+function decisionNext(step: StepOf<"approval">, field: "on_approve" | "on_reject"): string | undefined {
+  const value: unknown = step[field]
+  if (value === undefined) return undefined
+  if (!isPlain(value) || typeof value.next !== "string" || Object.keys(value).length !== 1) {
+    throw new WorkflowCompileError(
+      `approval step '${step.id}' has an invalid '${field}' (${JSON.stringify(value)}): ` +
+        `it takes only { next: <id of a later step> } or { next: "$end" }`,
+    )
+  }
+  return value.next
+}
+
+/**
+ * Compile an `approval` step (index `i` in `steps`) and where each decision
+ * leads (AIP-15 `on_approve`, `on_reject`, `on_timeout`).
+ *
+ * A step id routes like a `branch` arm: a later sibling, exclusive, then the
+ * walk resumes at the join (see {@link compileExclusiveBranch}). An outcome
+ * that is not declared goes on with the next step; a timeout not declared is a
+ * rejection. `$end` ends the workflow. `on_timeout` also takes `continue` (the
+ * next step) and `cancel` (the run is cancelled). Anything else fails here.
+ */
+function compileApproval(
+  steps: readonly SourceStep[],
+  i: number,
+  step: StepOf<"approval">,
+  ctx: Ctx,
+  topLevel: boolean,
+): { nodes: RunStep[]; nextIdx: number } {
+  const { id } = step
+  const following = i + 1
+  const onTimeout: unknown = step.on_timeout
+  const resolveTarget = (field: string, next: string): number => {
+    const idx = steps.findIndex((s) => s.id === next)
+    if (idx <= i) {
+      throw new WorkflowCompileError(
+        `approval step '${id}' ${field} targets '${next}', which is not a later step of the same list: ` +
+          `a decision can only lead forward. To ask again after a change, put the approval in a 'loop' step.`,
+      )
+    }
+    return idx
+  }
+  const decisionTarget = (field: "on_approve" | "on_reject"): number | "$end" => {
+    const next = decisionNext(step, field)
+    if (next === undefined) return following
+    if (next !== "$end") return resolveTarget(`${field}.next`, next)
+    if (!topLevel) {
+      throw new WorkflowCompileError(
+        `approval step '${id}' ${field}.next is '$end', which is only supported for a step of the ` +
+          `workflow's own list, not inside a branch arm, a 'map', 'loop' or 'parallel' body, or 'finally'`,
+      )
+    }
+    return "$end"
+  }
+  const approved = decisionTarget("on_approve")
+  const rejected = decisionTarget("on_reject")
+  let timedOut: number | undefined
+  if (onTimeout !== undefined) {
+    if (typeof onTimeout !== "string" || onTimeout === "$end") {
+      throw new WorkflowCompileError(
+        `approval step '${id}' has an invalid 'on_timeout' (${JSON.stringify(onTimeout)}): ` +
+          `it takes 'cancel', 'continue' or the id of a later step`,
+      )
+    }
+    if (step.timeout_ms === undefined) {
+      throw new WorkflowCompileError(`approval step '${id}' has 'on_timeout' but no 'timeout_ms': it would never apply`)
+    }
+    if (onTimeout === "continue") timedOut = following
+    else if (onTimeout !== "cancel") timedOut = resolveTarget("on_timeout", onTimeout)
+  }
+
+  const own = compileStep(step, ctx) as Extract<RunStep, { kind: "approval" }>
+  const node: RunStep = {
+    ...own,
+    ...(onTimeout === "cancel" ? { onTimeout } : {}),
+    ...(approved === "$end" || rejected === "$end"
+      ? {
+          endsWorkflow: (d) =>
+            d.approved ? approved === "$end" : rejected === "$end" && !(timedOut !== undefined && d.who === "timeout"),
+        }
+      : {}),
+  }
+
+  // The rejection comes last: it is the default arm, so a decision that could
+  // not be read is never taken for an approval.
+  const routes = [
+    { when: `$steps.${id}.approved == true`, target: approved },
+    ...(timedOut !== undefined ? [{ when: `$steps.${id}.who == timeout`, target: timedOut }] : []),
+    { when: `$steps.${id}.approved == false`, target: rejected },
+  ].filter((r): r is { when: string; target: number } => r.target !== "$end")
+  const first = Math.min(steps.length, ...routes.map((r) => r.target))
+  if (first > following) {
+    throw new WorkflowCompileError(
+      `approval step '${id}': step '${steps[following]!.id}' can never run, no decision leads to it`,
+    )
+  }
+  if (routes.every((r) => r.target === following)) return { nodes: [node], nextIdx: following }
+  const branch = {
+    kind: "branch",
+    id: `${id}__decision`,
+    branches: routes.slice(0, -1).map((r) => ({ when: r.when, next: steps[r.target]!.id })),
+    default: steps[routes.at(-1)!.target]!.id,
+  } as StepOf<"branch">
+  const { node: routed, joinIdx } = compileExclusiveBranch(steps, i, branch, ctx, id)
+  return { nodes: [node, routed], nextIdx: joinIdx }
 }
 
 /**
