@@ -221,7 +221,7 @@ export function pendingBumps(changesets) {
  */
 export function planBundledReleases({ pkgs, tsupSources, changesets }) {
   const bundled = computeBundledPublic(pkgs, tsupSources)
-  const version = new Map(pkgs.filter((p) => p?.name).map((p) => [p.name, p.version]))
+  const version = new Map(pkgs.filter((p) => p?.name && p.private !== true).map((p) => [p.name, p.version]))
   const bumps = pendingBumps(changesets)
   const added = []
 
@@ -234,6 +234,7 @@ export function planBundledReleases({ pkgs, tsupSources, changesets }) {
     return true
   }
 
+  // One fixpoint for both rules: a baker raised here may itself be bundled.
   for (let changed = true; changed; ) {
     changed = false
     for (const bundler of [...bundled.keys()].sort()) {
@@ -242,13 +243,12 @@ export function planBundledReleases({ pkgs, tsupSources, changesets }) {
       const bump = hits.some((n) => bumps.get(n) === 'major') ? 'minor' : 'patch'
       if (raise(bundler, bump, `it bundles ${hits.join(', ')}`)) changed = true
     }
-  }
-
-  for (const [baker, source] of Object.entries(VERSION_BAKERS)) {
-    const level = bumps.get(source)
-    if (bumps.has(baker) || !version.has(baker) || !level) continue
-    if (breaksCaret(version.get(source), level)) {
-      raise(baker, 'patch', `it bakes the range of ${source}, which gets a ${level}`)
+    for (const [baker, source] of Object.entries(VERSION_BAKERS)) {
+      const level = bumps.get(source)
+      if (bumps.has(baker) || !version.has(baker) || !level) continue
+      if (breaksCaret(version.get(source), level)) {
+        if (raise(baker, 'patch', `it bakes the range of ${source}, which gets a ${level}`)) changed = true
+      }
     }
   }
   return added
@@ -268,7 +268,8 @@ export function breaksCaret(version, level) {
 /**
  * The changeset markdown for `added` (from `planBundledReleases`), or null when
  * there is nothing to write. With `existing` (the generated file already on
- * disk) the result keeps its entries and notes, each package at the highest of
+ * disk) the result keeps its entries and notes (stale ones too: an entry for a
+ * package that no longer needs it stays, an accepted extra patch), each package at the highest of
  * the two bumps, so rewriting the file never loses anything.
  */
 export function renderChangeset(added, existing = null) {

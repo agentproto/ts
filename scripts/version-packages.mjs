@@ -5,7 +5,8 @@
  * 1. Add the changeset that releases the public packages carrying a package
  *    this release bumps (`scripts/lib/bundled-release.mjs`: the SDK bundles
  *    every `@agentproto/*` package but changesets does not follow
- *    `devDependencies`). A run that finds it already there adds nothing.
+ *    `devDependencies`). The file is merged, never
+ *    overwritten, and a run with nothing missing leaves it as is.
  * 2. `changeset version`, as before.
  * 3. When that bumped `@agentproto/runtime`, refresh the app list embedded in
  *    it (`packages/runtime/src/first-party-catalog.ts`) from the published
