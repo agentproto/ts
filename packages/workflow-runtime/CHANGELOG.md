@@ -1,5 +1,24 @@
 # @agentproto/workflow-runtime
 
+## 0.25.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+- d5d564c: A workflow `tool` step can be marked `optional: true` for a tool another app may provide. `app_install` no longer refuses a workflow whose only reference to a missing tool is from optional steps: it adds a warning naming the tool and the workflow, and still refuses when any required step cites the tool. When the step starts, the daemon checks that the tool is registered at that moment; if it is not, the step succeeds with `{ "unavailable": true, "tool": "<id>" }`, is not cached, and the workflow continues. Only absence is tolerated: a tool error, a refused session or approval, a timeout or a daemon that is not ready fails the step. `optional` must be a boolean on a `tool` step.
+- 57c159d: A WORKFLOW.md `approval` step now follows its `on_approve`, `on_reject` and `on_timeout` fields (AIP-15); they were ignored without a warning. `on_approve` and `on_reject` take `next: <later step>` or `next: $end`, which ends the workflow and skips the remaining steps. `on_timeout` takes `cancel`, `continue` or a later step. A value that is not supported is refused when the workflow is loaded, so a workflow that carried one and ran before may now need a fix. An approval step without any of these fields behaves as before: after a rejection or a timeout, the run goes on with the next step.
+
+  A run cancelled while its last step is a tolerant `map` (`onError: collect`) now stays cancelled; it used to end as a success.
+
+### Patch Changes
+
+- Updated dependencies [d5d564c]
+- Updated dependencies [c87d68b]
+  - @agentproto/workflow@0.9.0
+  - @agentproto/tool@0.9.3
+  - @agentproto/corpus@1.0.10
+  - @agentproto/driver@0.6.1
+
 ## 0.24.0
 
 ### Minor Changes

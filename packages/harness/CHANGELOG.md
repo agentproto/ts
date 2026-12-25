@@ -1,5 +1,34 @@
 # @agentproto/harness
 
+## 4.7.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+- 3287630: A new setting, `apps.door` (off by default, applied when the daemon restarts), gives each session of an app an access to the daemon of its own.
+
+  - The session gets a fresh local address and a secret for each start. Both end with the session, its program or the daemon, and a restarted session gets new ones.
+  - Through it the session is offered a short list of tools, and only for its own app.
+  - The other network addresses of this machine are closed to the session and to the commands it runs. A session that cannot be closed this way (no sandbox for it, a harness that cannot do it such as OpenCode, which talks to a local server of its own, or a proxy or a model served on this machine, also when the daemon's own environment names it) does not start.
+  - `@agentproto/command-sandbox`: zones accept `localPorts`, the only ports of this machine a confined program may reach. It needs the macOS sandbox; elsewhere the call is refused unless the network is closed.
+  - With it on, the daemon does no pull request, workflow run or git status lookup for such a session.
+
+  With the setting off, nothing changes.
+
+- e060aed: App sessions no longer receive the user's shared toolchain and credential files. An app's agent now runs from its installed package: when that package is missing, the session is refused with the `agentproto install` command to run (on Windows, where no confinement exists, it still starts through `npx`). **Behavior change for apps that use git, gh or npm:** git no longer sees the user's global settings, so a commit needs an author set by the app, and a push, a `gh` command or a private npm package that relied on the user's login fails. Sessions the user starts are not affected. `agentproto install` now looks for the exact npm package an agent runs, as an app does: another version, or a copy from another installer, no longer counts as installed, and a package whose program does not start is installed again. It now fails when, once the steps have run, the package is still missing or does not start. An agent package that gives one file two command names, as OpenCode does, is now recognised when it is installed.
+- cf7e855: A session started without naming a model no longer fails when the harness does not serve its declared default (for example OpenCode with no Anthropic key): it starts on the harness's own default, and the session and a warning name the model that runs. A session started in a sandbox without naming a model now also records the model its box runs. A requested model that is unavailable is still refused, and so is the default when a credential, an access profile, a route or a model policy was given. The model catalog now marks OpenCode's free models as runnable without a credential, so pickers can list them.
+
+### Patch Changes
+
+- f21f816: An app's session no longer loads the project's local (personal) Claude Code settings, `.claude/settings.local.json`. An app installed from a linked git worktree now starts on Claude Code: it used to be refused because that file belongs to the main checkout, which the session cannot read. Other sessions are unchanged.
+- e47c53b: An app's agent now starts on a machine whose Node is installed in the user's home, which is where the bootstrap installer puts it. The confinement of an app's agent closes the home, so `npx` and the agent's own package could not be read and the session ended before the protocol handshake. The launched Node binary, the `lib/node_modules` of its prefix, and `bin` and `lib/node_modules` of `~/.agentproto/npm` when the launch uses them, are now readable; nothing there is writable, and the rest of `~/.agentproto` stays closed.
+- df8cc7a: A harness launched through a version-pinned `npx` command now runs the copy installed with `npm install -g` when it is that exact version, instead of downloading the package a second time. On a small machine that download could exhaust memory and outlast the start timeout of the first OpenCode session. Any other installed version, and Windows, still go through `npx`.
+- Updated dependencies [3287630]
+- Updated dependencies [7243309]
+- Updated dependencies [09f76cb]
+  - @agentproto/command-sandbox@0.6.0
+  - @agentproto/acp@0.18.0
+
 ## 4.6.0
 
 ### Minor Changes

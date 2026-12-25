@@ -1,5 +1,13 @@
 # @agentproto/adapter-browser-chrome
 
+## 0.8.12
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver-browser@0.4.10
+
 ## 0.8.11
 
 ### Patch Changes
