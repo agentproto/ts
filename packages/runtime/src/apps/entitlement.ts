@@ -18,6 +18,18 @@
  *           seats         number of seats
  *           updatesUntil  end of the update window (same unit as `iat`)
  *           catalog       https address of the publisher's catalog
+ *           req           optional: names of the claims a reader MUST enforce.
+ *                         A reader that meets a name it does not know refuses
+ *                         the entitlement. `useUntil` and `device` must be
+ *                         listed here when present.
+ *           useUntil      reserved: the app does not start after this date.
+ *           device        reserved: the one device the entitlement is for.
+ *
+ * `req` is the guard that lets the format grow: this reader does not enforce
+ * any named claim yet, so it refuses every entitlement that carries a well
+ * formed `req` (`unsupported`, "needs a newer agentproto") instead of reading
+ * it as if the claim were absent. An entitlement with no `req`, `useUntil` or
+ * `device` is read exactly as before.
  *
  * The end of the update window does NOT expire the entitlement: it limits the
  * versions it covers ({@link coversRelease}). `exp` and `nbf` are refused, so
@@ -63,6 +75,7 @@ export type EntitlementRefusal =
   | "unknown-key"
   | "tampered"
   | "wrong-app"
+  | "unsupported"
 
 export type EntitlementResult =
   | { readonly ok: true; readonly entitlement: Entitlement }
@@ -75,6 +88,7 @@ const MESSAGES: Readonly<Record<EntitlementRefusal, string>> = {
   "unknown-key": "the entitlement is signed with a key this publisher does not list",
   tampered: "the entitlement signature does not verify: it was modified or signed by someone else",
   "wrong-app": "the entitlement was issued for another app",
+  unsupported: "the entitlement needs a newer agentproto",
 }
 
 const ALGORITHMS: ReadonlySet<unknown> = new Set(["EdDSA", "Ed25519"])
@@ -143,6 +157,34 @@ function readClaims(claims: Map<string, unknown>, keyId: string): Entitlement | 
     catalogUrl,
     keyId,
   }
+}
+
+/** The claims that, when present, must be named in `req`. */
+const REQUIRABLE: readonly string[] = ["useUntil", "device"]
+
+/**
+ * The `req` guard, applied to claims whose signature has verified:
+ * `malformed` when `req` is not a non-empty list of distinct names, or when
+ * `useUntil` / `device` is present without being named in it;
+ * `unsupported` for any other `req`, since no name is known yet; `undefined`
+ * when the claims carry none of these.
+ */
+function requirementsRefusal(claims: Map<string, unknown>): EntitlementRefusal | undefined {
+  const req = claims.get("req")
+  if (claims.has("req")) {
+    const names = Array.isArray(req) ? req.map(name => text(name)) : []
+    if (
+      !Array.isArray(req) ||
+      names.length === 0 ||
+      names.some(name => name === undefined) ||
+      new Set(names).size !== names.length
+    ) {
+      return "malformed"
+    }
+  }
+  const named = Array.isArray(req) ? req : []
+  if (REQUIRABLE.some(claim => claims.has(claim) && !named.includes(claim))) return "malformed"
+  return claims.has("req") ? "unsupported" : undefined
 }
 
 /** Ed25519 verification against one caller-supplied key: `undefined` when the
@@ -219,7 +261,10 @@ export async function verifyEntitlement(
   const claims = parseObject(payload)
   const entitlement = claims && readClaims(claims, keyId)
   if (!entitlement) return refuse("malformed")
+  const guard = requirementsRefusal(claims)
+  if (guard === "malformed") return refuse(guard)
   if (!isSameApp(entitlement.appId, opts.appId)) return refuse("wrong-app")
+  if (guard !== undefined) return refuse(guard)
   return { ok: true, entitlement }
 }
 
