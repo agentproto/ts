@@ -4,7 +4,7 @@
  * is imposed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -182,6 +182,7 @@ describe("app_run on an agent that imposes nothing", () => {
     /** Installed harnesses; a string is the error its start fails with. */
     installed: Record<string, true | string>
     model?: string
+    authDescriptor?: NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>["authDescriptor"]
     args?: Record<string, unknown>
   }) {
     await defineApp({
@@ -199,6 +200,7 @@ describe("app_run on an agent that imposes nothing", () => {
       if (state === undefined) return null
       return {
         commandPreview: slug,
+        ...(opts.authDescriptor ? { authDescriptor: opts.authDescriptor } : {}),
         startSession: vi.fn(async (o: Record<string, unknown>) => {
           started.push(slug)
           if (state !== true) throw new Error(state)
@@ -267,6 +269,28 @@ describe("app_run on an agent that imposes nothing", () => {
     })
     expect(started).toEqual([])
     expect(ran.errors[0].error).toMatch(/profile "gone" which is missing.*codex was chosen/)
+  })
+
+  it("a preset's model and retry reach the session when a profile connects the harness", async () => {
+    // A Codex profile with its own login home: checked for real, no keychain involved.
+    const codexHome = join(homedir(), "codex-work")
+    await mkdir(codexHome, { recursive: true })
+    await writeFile(join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "test", account_id: "acct" } }))
+    const profile: AuthProfile = { id: "work", endpoint: "openai", method: "oauth-bearer", source: "codex", codexHome }
+    await writeFile(join(homedir(), ".agentproto", "auth-profiles.json"), JSON.stringify({ version: 1, profiles: { work: { ...profile, vendor: "openai" } } }))
+    const { ran, startOpts, registry } = await run({
+      deps: machine({
+        profiles: [profile],
+        presets: [preset("codex", { defaultModel: "gpt-5.5", turnRetry: { on: ["rate-limit"], maxRetries: 2 } })],
+      }),
+      installed: { codex: true },
+      authDescriptor: { provider: "openai", authSubscription: { external: true } },
+    })
+    expect(ran.errors).toBeUndefined()
+    expect(startOpts[0]!.model).toBe("gpt-5.5")
+    const session = registry.get(ran.sessions[0].sessionId)!
+    expect(session.accessProfile?.profileRef).toBe("work")
+    expect(session.turnRetry).toMatchObject({ on: ["rate-limit"], maxRetries: 2 })
   })
 
   it("nothing available: a failed run whose error says what to connect", async () => {
