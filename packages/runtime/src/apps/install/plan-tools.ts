@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import { catalogDependencies, type AppCatalogFile } from "../catalog.js"
 import type { AppRegistry } from "../registry.js"
@@ -26,7 +26,7 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
   try {
     const text = await readFile(join(dir, ".agentproto", "APP.md"), "utf8")
     if (!/^---\r?\n/.test(text)) return undefined
-    const { data } = matter(text) as { data: Record<string, unknown> }
+    const data = readFrontMatter(text).data as Record<string, unknown>
     const id = typeof data.id === "string" && data.id.trim() !== "" ? data.id.trim() : typeof data.slug === "string" ? data.slug.trim() : ""
     if (id === "") return undefined
     return {
