@@ -200,6 +200,78 @@ validation is skipped with a warning, the rest of the catalog still loads.
 `dependencies` (`[{ id, version?, optional? }]`) lists the apps the app needs;
 `app pack --entry` writes it from the app's `requires.apps`.
 
+### Paid apps in a catalog (experimental)
+
+> **Experimental.** These fields may change without a deprecation period.
+> Nothing in a catalog sells or downloads anything yet: it only describes a
+> paid app. Buying, downloading with an entitlement and refusing a version
+> come in later changes.
+
+A catalog document can announce, besides `entries`:
+
+```json
+{
+  "schema": "app-catalog/v1",
+  "keys": [{ "keyId": "acme-2026", "publicKey": "<base64 of the SPKI DER of an Ed25519 key>" }],
+  "latestCoveredUrl": "https://shop.example.com/catalog/latest-covered",
+  "entries": [
+    {
+      "appId": "@acme/reports",
+      "version": "2.0.0",
+      "releasedAt": "2026-12-01",
+      "entitlement": { "required": true, "purchaseUrl": "https://shop.example.com/buy/reports" },
+      "source": { "kind": "agentapp", "url": "https://shop.example.com/reports-2.0.0.agentapp", "sha256": "…", "version": "2.0.0" }
+    }
+  ]
+}
+```
+
+- `keys` are the publisher's Ed25519 public keys, the ones that verify the
+  entitlements it issues. A key that is not well formed is dropped with a
+  warning; the catalog still loads.
+- `entitlement.required` marks an app that needs a signed entitlement;
+  `purchaseUrl` (https) is where it is bought. `releasedAt`
+  (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`) is the release date of that version,
+  compared with the end of the entitlement's update window. The schema stays
+  shape-only, so a paid entry without `releasedAt` still loads (an older reader
+  must never drop an entry over a limit); but no entitlement covers a version
+  without a date. The helper `paidEntryProblems` reports a paid entry whose
+  `releasedAt` is missing or not a readable date (same reading as the
+  entitlement's update window); no tool calls it yet, so today nothing flags
+  such an entry at publish time.
+- `latestCoveredUrl` (https) is where the catalog says to look for the latest
+  version an entitlement covers.
+- **Showcase.** An entry may have no package: no `source`, but
+  `publisherCatalogUrl` (https; the catalog that lists the installable entry)
+  and usually `entitlement.purchaseUrl`. `source` is required for every other
+  entry. A showcase is returned apart from the installable entries
+  (`bySource[].showcases`), so nothing that installs from entries meets one.
+
+**Trust.** The keys of a catalog are valid for that catalog and the apps it
+publishes, and no others. `app_catalog`'s remote client returns them per
+source, next to that source's address (`bySource[].url` and its normalised
+form `catalogUrl`, the form an entitlement's `catalog` claim takes); they are
+never merged across sources. A `keyId` announced twice with different keys is
+dropped (all of its keys) with a warning; announced twice with the same key, it
+is kept once. When a source cannot be reached, its keys come from the last copy
+read (`stale: true`), so a key withdrawn since may still be listed there.
+`purchaseUrl`, `publisherCatalogUrl` and a showcase's `publisherUrl` are read in
+normalised form and refused when they carry credentials or a backslash. A key
+must be written in canonical base64 (no whitespace); otherwise it is dropped
+with a warning.
+
+**Not carried through yet.** `agentproto catalog build --base` keeps only
+`entries` and `generatedAt` of an existing catalog, so it drops `keys` and
+`latestCoveredUrl`; and `app_catalog` does not return `entitlement`,
+`releasedAt`, showcases, keys or `latestCoveredUrl`. The reader above is the
+only part that exists.
+
+**Compatibility.** A free entry reads exactly as before. A daemon from before
+this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`
+(unknown fields are ignored), and skips a showcase with the warning
+`entries[N] invalid`, since its entry schema requires `source`: a showcase
+must not be published before a version that reads it is released.
+
 ### Publishing with the CLI: pack --release --entry, then catalog build
 
 You do not have to hand-write those entries. Two CLI verbs cover the

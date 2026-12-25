@@ -35,18 +35,14 @@
 
 import { canonicalAppId, isSameApp } from "@agentproto/apps"
 import { nodeCryptoProvider } from "@agentproto/secrets/pairing"
+import { httpsUrl, parseReleaseDate, text, type EntitlementKey } from "./entitlement-keys.js"
+
+export type { EntitlementKey }
 
 export const ENTITLEMENT_TOKEN_TYPE = "agentproto-entitlement+jwt"
 
 /** Longest token accepted, in characters. */
 export const ENTITLEMENT_MAX_CHARS = 8192
-
-export interface EntitlementKey {
-  /** Matched against the token's `kid` header. */
-  readonly keyId: string
-  /** Ed25519 public key, base64 of its SPKI DER encoding. */
-  readonly publicKey: string
-}
 
 export interface Entitlement {
   readonly licenseId: string
@@ -110,26 +106,8 @@ function parseObject(bytes: Buffer): Map<string, unknown> | undefined {
   }
 }
 
-function text(value: unknown, max = 256): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= max && !/[\p{Cc}]/u.test(value)
-    ? value
-    : undefined
-}
-
 function integer(value: unknown, max: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= max ? value : undefined
-}
-
-function httpsUrl(value: unknown): string | undefined {
-  const raw = text(value, 2048)
-  if (raw === undefined || !raw.startsWith("https://") || /[\s\\]/.test(raw)) return undefined
-  try {
-    const url = new URL(raw)
-    // The normalised form, so that what gets displayed is what gets contacted.
-    return url.username === "" && url.password === "" ? url.href : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function readClaims(claims: Map<string, unknown>, keyId: string): Entitlement | undefined {
@@ -243,20 +221,6 @@ export async function verifyEntitlement(
   if (!entitlement) return refuse("malformed")
   if (!isSameApp(entitlement.appId, opts.appId)) return refuse("wrong-app")
   return { ok: true, entitlement }
-}
-
-const RELEASE_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{3})?Z)?$/
-
-/** A release date as `YYYY-MM-DD` (midnight UTC) or `YYYY-MM-DDTHH:MM:SS[.sss]Z`,
- *  `undefined` for anything else, impossible calendar dates included. */
-function parseReleaseDate(value: string): number | undefined {
-  const match = RELEASE_DATE.exec(value)
-  if (!match) return undefined
-  const [, time, millis] = match
-  const iso = time === undefined ? `${value}T00:00:00.000Z` : millis === undefined ? value.replace("Z", ".000Z") : value
-  const ms = Date.parse(iso)
-  // Date.parse rolls 02-30 over into March: the round trip refuses it.
-  return Number.isNaN(ms) || new Date(ms).toISOString() !== iso ? undefined : ms
 }
 
 /**
