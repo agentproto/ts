@@ -187,10 +187,15 @@ export const appToolDoc = defineToolFamilyDoc({
     app_status: {
       effect: "read",
       examples: [
-        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status}` per session (with `harness` and `harnessReason` when the runtime chose the harness) plus the app's workflow runs." },
+        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status, activity}` per session (with `harness` and `harnessReason` when the runtime chose the harness) plus the app's workflow runs." },
         { label: "Full descriptors", args: { appRunId: "run_example", full: true }, outcome: "Full session descriptors and workflow step outputs." },
       ],
-      returns: "Per-session `status` and the run `status`; `sessionId` values feed the session tools.",
+      returns: "The run `activity` and `status`, and both per session; `sessionId` values feed the session tools. `activity` is `{state, reason?, message?}`: `busy` (a turn is running, queued or about to start), `waiting` (idle, but a question, a permission, a sub-agent, a workflow, a background task, a retry or another wake-up is pending; `reason` says which), `succeeded` (the last turn ended cleanly and nothing is pending), `error` (the last turn failed or was interrupted, or the session was stopped or is gone; `message` is a short masked text when there is one). `reason: interrupted` or `stopped` is someone's own stop, not a breakdown.",
+      pitfalls: [
+        "To know that a launch is over, read the run's `activity.state`: it is over at `succeeded` or `error`. Do not wait for `status` to leave `running`: it follows the session process, which stays open after the agent answered.",
+        "`activity` is computed on each read and never stored: a new message to a finished session makes it `busy` again. A run started without a `prompt` stays `busy` (`not-started`) until its first turn ends.",
+        "An agent that scheduled its own next wake-up (a follow, a watch, a recurring prompt) reads `waiting`, not `succeeded`, for as long as that wake-up exists.",
+      ],
     },
     app_stop: {
       effect: "write",

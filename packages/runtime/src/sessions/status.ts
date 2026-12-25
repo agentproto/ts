@@ -249,8 +249,8 @@ function hasLiveBackgroundTasks(s: SessionStatusInput): boolean {
  *  listed for display without changing the state. A `supervisor` entry runs
  *  the other way (someone waits on THIS session), which is `parked`, not
  *  waiting. */
-function hasPassiveWait(s: SessionStatusInput): boolean {
-  return (s.waitingOn ?? []).some(
+export function passiveWaitOf(s: Pick<SessionStatusInput, "waitingOn">): SessionWaitRef | undefined {
+  return (s.waitingOn ?? []).find(
     w => w.kind !== "supervisor" && (w.target !== undefined || w.until !== undefined),
   )
 }
@@ -295,7 +295,7 @@ export function fineStatusFor(s: SessionStatusInput, opts?: PresenceOptions): Se
   if (s.lastTurnErroredAt) return "errored-turn"
   if (inAttentionGrace(s, opts)) return "working"
   if ((s.childrenBusy ?? 0) > 0) return "delegating"
-  if (hasPassiveWait(s) || hasLiveBackgroundTasks(s)) return "waiting-passive"
+  if (passiveWaitOf(s) !== undefined || hasLiveBackgroundTasks(s)) return "waiting-passive"
   if ((s.pendingBgTasks ?? 0) > 0) return "bg-unwatched"
   if (s.awaitingInput === true) return "idle-awaiting"
   if ((s.watchers ?? 0) > 0) return "parked"

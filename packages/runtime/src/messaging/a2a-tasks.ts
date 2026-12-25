@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto"
 import { appendFile, mkdir, open, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { sessionActivity, type SessionActivityInput } from "../apps/run-activity.js"
 
 /** A2A spec version the field names and error codes below follow. */
 export const A2A_PROTOCOL_VERSION = "1.0"
@@ -217,7 +218,7 @@ export function extractSkillRequest(
 // ── run → task mapping ─────────────────────────────────────────────────
 
 /** The `descriptor` an `app_status` session carries (`full: true`). */
-export interface A2aSessionDescriptor {
+export interface A2aSessionDescriptor extends SessionActivityInput {
   status?: string
   busy?: boolean
   awaitingInput?: boolean
@@ -273,7 +274,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 /** `app_status`'s reconciled run status → A2A task state. A run that is
  *  still `running` with no session yet is submitted; once a session exists it
  *  is working — unless every session carries a descriptor whose turn is done
- *  (see `sessionTurnDone`), in which case the run is completed even though the
+ *  (see `sessionActivity`), in which case the run is completed even though the
  *  run status itself has not reconciled yet — unless any of those turns ended
  *  in error (see `sessionTurnFailed`), which makes the task failed. A session
  *  with no descriptor (a slim `app_status` reply) keeps the
@@ -294,7 +295,9 @@ export function mapRunState(run: { status?: string; sessions?: readonly unknown[
       for (const s of sessions) {
         if (!isPlainObject(s) || !isPlainObject(s.descriptor)) return "TASK_STATE_WORKING"
         const desc = s.descriptor as A2aSessionDescriptor
-        if (!sessionTurnDone(desc)) return "TASK_STATE_WORKING"
+        // The rule `app_status.activity` uses: still working, or idle with a wake-up pending.
+        const { state } = sessionActivity(desc)
+        if (state === "busy" || state === "waiting") return "TASK_STATE_WORKING"
         if (sessionTurnFailed(desc)) failed = true
       }
       return failed ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
