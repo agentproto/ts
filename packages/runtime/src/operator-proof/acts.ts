@@ -8,6 +8,7 @@ export type ReservedAct =
   | "session_drive" // 7: kill or steer another session
   | "host_exec_and_auth" // 10: run commands, change auth profiles, open the host
   | "unclassified" // a tool or route that is neither a reserved act nor a known read
+  | "local_read" // a known read: a read-only tool, a GET/HEAD route that returns state, an MCP resource
 
 export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "approval_card_decision",
@@ -17,7 +18,8 @@ export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "session_drive",
   "host_exec_and_auth",
   "unclassified",
+  "local_read",
 ]
 
-/** The acts the setting `defaults.identity.anonymousOperator` can refuse: every reserved act but `unclassified`. */
-export const REFUSABLE_ACT_IDS: readonly ReservedAct[] = RESERVED_ACT_IDS.filter(a => a !== "unclassified")
+/** The acts the setting `defaults.identity.anonymousOperator` can refuse: every act, `unclassified` and `local_read` included. */
+export const REFUSABLE_ACT_IDS: readonly ReservedAct[] = RESERVED_ACT_IDS

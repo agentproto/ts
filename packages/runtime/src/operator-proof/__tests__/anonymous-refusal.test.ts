@@ -46,7 +46,7 @@ describe("the setting", () => {
 
   it("applies the acts it understands, and reports the ones it does not", () => {
     const p = parseAnonymousOperator({ refuse: ["permission_answer", "bogus", "unclassified", 3] })
-    expect([...p.refused]).toEqual(["permission_answer"])
+    expect([...p.refused]).toEqual(["permission_answer", "unclassified"])
     expect(p.problems).toEqual(["3 unknown act(s) ignored"])
   })
 
@@ -145,7 +145,8 @@ describe("one decision for the counter and the refusal", () => {
     }
     expect(refuseIf("config_write", { kind: "claim", claimedSessionId: "u" })).toBeUndefined()
     expect(refuseIf("config_write", { kind: "anonymous" })).toMatchObject({ error: "operator_proof_required", act: "config_write" })
-    expect(refuseIf("unclassified", { kind: "anonymous" })).toBeUndefined()
+    expect(refuseIf("unclassified", { kind: "anonymous" })).toMatchObject({ error: "operator_proof_required", act: "unclassified" })
+    expect(refuseIf("local_read", { kind: "anonymous" })).toMatchObject({ act: "local_read" })
     expect(refusalCounts().config_write!.total).toBe(1)
   })
 })

@@ -43,7 +43,8 @@ import { actsAsOperatorToday, type CallerProof, type CallerProofKind } from "./c
 import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
 import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
 import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
-import { currentCallerProof } from "./context.js"
+import { currentCallerProof, currentClientKind } from "./context.js"
+import type { ClientKind } from "./client-kind.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
 export { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
@@ -170,6 +171,11 @@ export function actOfCall(tool: string, args?: unknown): ReservedAct | undefined
   return reservedActOf(tool, args) ?? (KNOWN_READS.has(tool) ? undefined : "unclassified")
 }
 
+/** The act a tool call is judged under: its own act, else `local_read` for a known read. */
+export function gateActOf(tool: string, args?: unknown): ReservedAct {
+  return actOfCall(tool, args) ?? "local_read"
+}
+
 export const isKnownRead = (tool: string): boolean => KNOWN_READS.has(tool)
 
 interface ActCounts {
@@ -181,21 +187,24 @@ interface ActCounts {
   claimClasses: Partial<Record<ClaimClass, number>>
   /** Calls through a paired device's channel, by origin (`paired:<short code>`). */
   pairedOrigins: Record<string, number>
+  /** Which kind of client called, as the client declares it (a count label, never a proof). */
+  byClient: Partial<Record<ClientKind, number>>
   /** Where the calls came from: a tool name or `METHOD /route`. */
   via: Record<string, number>
 }
 
-const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, pairedOrigins: {}, via: {} })
+const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, pairedOrigins: {}, byClient: {}, via: {} })
 const counts = new Map<ReservedAct, ActCounts>()
 const registered = new Set<string>()
 
 /** Count one reserved act reached by a call of this proof. */
-export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string): void {
+export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string, client?: ClientKind): void {
   if (!proof || !actsAsOperatorToday(proof)) return
   const c = counts.get(act) ?? fresh()
   c.calls++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
   c.via[via] = (c.via[via] ?? 0) + 1
+  if (client) c.byClient[client] = (c.byClient[client] ?? 0) + 1
   if (proof.kind === "paired") c.pairedOrigins[proof.origin] = (c.pairedOrigins[proof.origin] ?? 0) + 1
   const verdict = callVerdict(proof)
   if (verdict.claimClass) {
@@ -234,13 +243,28 @@ export function withReservedActCounting(server: McpServer): McpServer {
               // An app served on its own origin is reached from its own origin only: before anything is counted, created or detached.
               const door = appDoorRefusal(name, args[0])
               if (door) return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] }
-              const act = actOfCall(name, args)
-              if (act) {
-                const proof = currentCallerProof()
-                observeReservedAct(act, proof, name)
-                const refusal = await refusalFor(act, proof)
-                if (refusal) return refusedToolResult(refusal)
-              }
+              const act = gateActOf(name, args)
+              const proof = currentCallerProof()
+              observeReservedAct(act, proof, name, currentClientKind())
+              const refusal = await refusalFor(act, proof)
+              if (refusal) return refusedToolResult(refusal)
+              return (handler as (...a: unknown[]) => unknown)(...args)
+            }
+          }
+          return (Reflect.get(target, prop, receiver) as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
+        }
+      }
+      if (prop === "resource" || prop === "registerResource") {
+        // A resource read can carry a panel's credentials: it is judged like a read, before the handler renders anything.
+        return (name: string, ...rest: unknown[]): unknown => {
+          const last = rest.length - 1
+          const handler = rest[last]
+          if (typeof handler === "function") {
+            rest[last] = async (...args: unknown[]): Promise<unknown> => {
+              const proof = currentCallerProof()
+              observeReservedAct("local_read", proof, "resources/read", currentClientKind())
+              const refusal = await refusalFor("local_read", proof)
+              if (refusal) throw new Error(JSON.stringify(refusal))
               return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
@@ -268,7 +292,7 @@ export function reservedActsReport(): {
   const reservedActs: Record<string, ActCounts> = {}
   for (const act of RESERVED_ACT_IDS) {
     const c = counts.get(act)
-    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, pairedOrigins: { ...c.pairedOrigins }, via: { ...c.via } } : fresh()
+    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, pairedOrigins: { ...c.pairedOrigins }, byClient: { ...c.byClient }, via: { ...c.via } } : fresh()
   }
   return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt, anonymousOperatorRefusals: refusalCounts() }
 }

@@ -64,14 +64,14 @@ export function resetRefusalCounts(): void {
  * an HTTP request, once the body was read). Counts the refusal.
  */
 export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
-  if (!proof || act === "unclassified") return undefined
+  if (!proof) return undefined
   if (!(await refusedActs()).has(act)) return undefined
   return refuseIf(act, proof)
 }
 
 /** Same, when the set of refused acts is already known. */
 export function refuseIf(act: ReservedAct, proof: CallerProof): OperatorProofRequired | undefined {
-  if (act === "unclassified" || proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired") return undefined
+  if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired") return undefined
   if (!callVerdict(proof).refuse) return undefined
   const c = refusals.get(act) ?? { total: 0, byProof: {} }
   c.total++

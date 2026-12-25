@@ -3,10 +3,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import type { CallerProof } from "./caller.js"
+import type { ClientKind } from "./client-kind.js"
 
 /** Evaluates lazily: a proof is bound to the request body, which is complete only once it was read. */
 export interface ProofHandle {
   current(): CallerProof
+  /** Declared by the client's headers, for counts only. */
+  client?: ClientKind
 }
 
 const storage = new AsyncLocalStorage<ProofHandle>()
@@ -14,6 +17,11 @@ const storage = new AsyncLocalStorage<ProofHandle>()
 /** The proof of the request this code runs under; undefined outside an HTTP request. */
 export function currentCallerProof(): CallerProof | undefined {
   return storage.getStore()?.current()
+}
+
+/** The declared client kind of the request this code runs under, for counts. */
+export function currentClientKind(): ClientKind | undefined {
+  return storage.getStore()?.client
 }
 
 /** Run `fn` with `handle` as the proof of everything it goes on to do: scoped to `fn`, never set on a shared execution context. */
