@@ -137,13 +137,14 @@ export async function sessionRecords(ctx, sessionId) {
 }
 
 /** Start a session for this lane. Returns { id, descriptor }. */
-export async function startSession(ctx, { label, model = ctx.lane.model, posture, withoutModel = false, auth, contextProfile } = {}) {
+export async function startSession(ctx, { label, model = ctx.lane.model, posture, withoutModel = false, full = false, auth, contextProfile } = {}) {
   const args = {
     adapter: ctx.lane.adapter,
     label: `conf-${ctx.lane.adapter}-${label}-${ctx.runId}`,
     maxCostUsd: ctx.maxCostUsd,
     allowSharedCwd: true,
     ...(withoutModel || !model ? {} : { model }),
+    ...(full ? { full: true } : {}),
     ...(posture ? { posture } : {}),
     ...(contextProfile ? { contextProfile } : {}),
     ...((auth ?? ctx.lane.auth) ? { auth: auth ?? ctx.lane.auth } : {}),
@@ -585,6 +586,49 @@ export async function c11TurnEnd(ctx) {
   return pass(evidence)
 }
 
+/**
+ * What a start answer says about a default model that gave way: which model was
+ * declared, why it was not applied, which one runs. The cause is read from the
+ * structured `modelApplyRejection` when the record has it, else from the
+ * warning. Null without a warning that names both models. Pure.
+ */
+export function readFallback(descriptor) {
+  for (const warning of Array.isArray(descriptor?.warnings) ? descriptor.warnings : []) {
+    const m = /^\[model\] requested "([^"]+)" was not applied by the adapter \((.*)\); the session is running "([^"]+)"\.$/s.exec(String(warning))
+    if (!m) continue
+    const { requested, reason } = descriptor.modelApplyRejection ?? { requested: m[1], reason: m[2] }
+    return { warning, named: m[1], requested, reason, running: m[3] }
+  }
+  return null
+}
+
+/**
+ * Judge a completed turn of a session started without a model. Two outcomes
+ * pass: the declared default ran, or the harness's own model ran and the session
+ * said so. The second one needs all of: a warning naming the declared and the
+ * running model; the turn reported the model the session recorded; the declared
+ * model does not exist here ("model not found", not a rate limit or a transport
+ * error). Anything short of that is the silent vendor default. Ids and cause
+ * are compared exactly, not with `sameModel`: "a/x" running as "b/x" is another
+ * provider, and an unknown wording must be looked at before it is trusted. Pure.
+ */
+export function judgeDefaultTurn({ declared, reported, descriptor }) {
+  if (!reported) return { error: `a model-less spawn completed a turn without reporting its model (declared default ${declared})` }
+  if (sameModel(reported, declared)) return {}
+  const fallback = readFallback(descriptor)
+  const recorded = descriptor?.activeModel ?? descriptor?.model
+  const notServed = [`model not found: ${declared}`, `Invalid params: model not found: ${declared}`]
+  const named =
+    declared &&
+    fallback?.named === declared &&
+    fallback.requested === declared &&
+    fallback.running === recorded &&
+    reported === recorded &&
+    notServed.includes(fallback.reason)
+  if (!named) return { error: `a model-less spawn ran ${reported}, not the declared default ${declared} (a silent vendor default)` }
+  return { fallback: { declared, ran: reported, warning: fallback.warning } }
+}
+
 export async function c12Model(ctx) {
   const turn = await mainTurn(ctx)
   const broken = turnFailure(turn)
@@ -594,15 +638,16 @@ export async function c12Model(ctx) {
   const evidence = { requested, ran, reportedModels: [...new Set(turn.models)] }
   if (!ran) return fail("no model reported for the turn (usage records carry none)", evidence)
   if (!sameModel(ran, requested)) return fail(`requested ${requested} but ${ran} ran`, evidence)
-  // A model-less spawn must run the manifest's declared default, or refuse
-  // clearly (e.g. no credential for the default's provider on this lane).
+  // A model-less spawn must run the manifest's declared default, refuse
+  // clearly (e.g. no credential for the default's provider on this lane), or
+  // say that the declared model does not exist here and name the one it runs.
   // What the HARNESS reports as having run decides, not the daemon's own
   // descriptor (which merely echoes the default it assumes).
   const defaultModel = ctx.caps.defaultModel
   evidence.defaultDeclared = defaultModel
   let bare
   try {
-    bare = await startSession(ctx, { label: "default-model", withoutModel: true })
+    bare = await startSession(ctx, { label: "default-model", withoutModel: true, full: true })
   } catch (error) {
     const message = error.message
     // The model guard can refuse before the first turn when the lane cannot
@@ -619,11 +664,13 @@ export async function c12Model(ctx) {
   evidence.defaultRan = t.reportedModel
   evidence.defaultTurn = t.turnEnds
   if (t.turnEnds.includes("completed")) {
-    if (!t.reportedModel) return fail(`a model-less spawn completed a turn without reporting its model (declared default ${ctx.caps.defaultModel})`, evidence)
-    if (!sameModel(t.reportedModel, ctx.caps.defaultModel)) {
-      return fail(`a model-less spawn ran ${t.reportedModel}, not the declared default ${ctx.caps.defaultModel} (a silent vendor default)`, evidence)
+    const { error, fallback } = judgeDefaultTurn({ declared: defaultModel, reported: t.reportedModel, descriptor: bare.descriptor })
+    if (error) return fail(error, evidence)
+    if (!fallback) return pass(evidence)
+    return {
+      ...pass({ ...evidence, defaultFallback: fallback }),
+      reason: `named fallback: declared ${fallback.declared}, ran ${fallback.ran}; warning: ${fallback.warning}`,
     }
-    return pass(evidence)
   }
   if (t.timedOut) {
     evidence.records = t.records.length

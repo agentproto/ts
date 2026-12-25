@@ -194,8 +194,9 @@ export interface AgentSessionLike {
    *  session is alive on the adapter's own default model, not the requested
    *  one. Recorded onto {@link SessionDescriptor.modelApplyRejection} at spawn
    *  and restart so the descriptor stops claiming the requested model. Absent
-   *  for arms/adapters with no connect-time config apply. */
-  readonly modelApplyRejection?: { requested: string; reason: string }
+   *  for arms/adapters with no connect-time config apply. `running` is the
+   *  model a box daemon named, for a session proxied from a box. */
+  readonly modelApplyRejection?: { requested: string; reason: string; running?: string }
   /** Inject content into the turn in flight — mirrors
    *  `AgentCliRuntimeSession.steer`: `"steered"` (injected), `"promptRequired"`
    *  (no host turn in flight — deliver as a normal prompt), `"unsupported"`.
