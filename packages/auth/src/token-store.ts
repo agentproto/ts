@@ -94,8 +94,8 @@ export function securityAddLine(service: string, account: string, token: string)
 
 /** Run `security`, with `input` on its stdin. A failure never repeats the
  *  arguments: `execFile` puts the whole command line in its message. With `-i`,
- *  `security` can also exit 0 after a command it refused, so a clean exit proves
- *  nothing: see `assertKeychainHolds`. */
+ *  `security` exits with the status of the last command it read
+ *  (`real-key-store.test.ts` checks it on macOS). */
 export function runSecurityWrite(args: string[], input?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = execFile("security", args, (err, _stdout, stderr) => {
@@ -109,8 +109,9 @@ export function runSecurityWrite(args: string[], input?: string): Promise<void> 
   })
 }
 
-/** Read the entry back and fail unless it holds `token`: the only proof that
- *  `security` wrote it. `-w` prints a value that is not printable ASCII as hex. */
+/** Read the entry back and fail unless it holds `token`: a second check, for
+ *  callers that never look again, that does not rely on the exit status. `-w`
+ *  prints a value that is not printable ASCII as hex. */
 export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
   const held = await readKeychainToken(service, account)
   if (held === token || held?.toLowerCase() === Buffer.from(token, "utf8").toString("hex")) return

@@ -33,23 +33,20 @@ describe.runIf(enabled)("the real key store", () => {
   })
 
   // Two refused writes that open no window: a duplicate without -U, and a
-  // keychain that does not exist, for which `security -i` was seen to exit 0.
-  it.runIf(process.platform === "darwin")("a refused write is never taken for a success", { timeout: 60_000 }, async () => {
+  // command without its account. (A keychain that does not exist is no refusal:
+  // macOS was seen to store the item all the same, in one it searches.)
+  it.runIf(process.platform === "darwin")("a refused write is an error, and the read back sees it too", { timeout: 60_000 }, async () => {
     const store = new KeychainStore()
     const ref = { path: "agentproto.app-secret", account: "refused-write" }
-    const line = `add-generic-password -s "${ref.path}" -a "${ref.account}" -w "second"`
-    const attempt = async (text: string) => {
-      const exit = await runSecurityWrite(["-i"], text).then(() => "exit 0", (e: Error) => e.message)
-      const kept = await assertKeychainHolds(ref.path, ref.account, "second").then(() => true, () => false)
-      console.log(`refused write: ${exit}`)
-      return kept
-    }
     await store.write(ref, { value: "first", kind: "pat" })
-    expect(await attempt(`${line}\n`)).toBe(false)
-    expect((await store.read(ref))?.value).toBe("first")
+    for (const line of [
+      `add-generic-password -s "${ref.path}" -a "${ref.account}" -w "second"`,
+      `add-generic-password -s "${ref.path}" -w "second"`,
+    ]) {
+      await expect(runSecurityWrite(["-i"], `${line}\n`)).rejects.toThrow(/cannot write to the macOS Keychain/)
+      await expect(assertKeychainHolds(ref.path, ref.account, "second")).rejects.toThrow(/did not keep/)
+      expect((await store.read(ref))?.value).toBe("first")
+    }
     await store.delete(ref)
-    const absent = join(mkdtempSync(join(tmpdir(), "agentproto-key-store-")), "absent.keychain")
-    expect(await attempt(`${line} "${absent}"\n`)).toBe(false)
-    expect(await store.has(ref)).toBe(false)
   })
 })
