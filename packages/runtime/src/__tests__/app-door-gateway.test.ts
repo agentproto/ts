@@ -143,7 +143,8 @@ describe("the session of an app, with apps.door on", () => {
   it("lists the open tools and nothing else, and no resource", async () => {
     const o = await runApp()
     const listed = await asAgent(o, async c => {
-      expect(c.getServerCapabilities()?.resources).toBeUndefined()
+      // What it announces is what it answers.
+      expect(Object.keys(c.getServerCapabilities() ?? {})).toEqual(["tools"])
       return (await c.listTools()).tools.map(t => t.name)
     })
     expect(listed.sort()).toEqual([...APP_SESSION_TOOLS].sort())
@@ -165,6 +166,26 @@ describe("the session of an app, with apps.door on", () => {
       expect((await callWith(c, "file_read", { path: join(otherDir, ".agentproto", "APP.md") })).isError).toBe(true)
     })
     expect(starts).toHaveLength(1)
+  })
+
+  it("is still judged by what its session is refused, for every open tool", async () => {
+    const o = await runApp()
+    const session = gateway.sessions.get(sessionIdOf(o))!
+    const { countedToolNames } = await import("../operator-proof/reserved-acts.js")
+    await asAgent(o, async c => {
+      const { tools } = await c.listTools()
+      expect(tools).toHaveLength(APP_SESSION_TOOLS.size)
+      for (const { name, inputSchema } of tools) {
+        // The least the tool's own schema accepts, so that the call gets as far as the refusal.
+        const fields = (inputSchema.properties ?? {}) as Record<string, { type?: string; enum?: unknown[]; pattern?: string }>
+        const args = Object.fromEntries((inputSchema.required ?? []).map(k => [k, k === "appId" ? APP : k === "url" ? "https://acme.test/" : fields[k]?.pattern?.startsWith("^tj_") ? "tj_9f3a1c2e" : (fields[k]?.enum?.[0] ?? ({ array: [], object: {}, number: 1, integer: 1, boolean: true } as Record<string, unknown>)[fields[k]?.type ?? ""] ?? "x")]))
+        Object.assign(session, { toolDenyGrants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/${name}` }] }] })
+        const r = await callWith(c, name, args)
+        expect(r.isError, `${name}: ${r.text}`).toBe(true)
+        expect(r.text, name).toContain("tool_denied")
+        expect(countedToolNames().has(name), name).toBe(true)
+      }
+    })
   })
 
   it("stays the app's whatever identity it adds", async () => {

@@ -48,7 +48,8 @@ export function createAppDoors(seam: { closesThisMachine?: () => boolean; log?: 
 
   const openFor = async (sessionId: string, appId: string, lists: MountLists, program: Liveness): Promise<Access> => {
     if (daemon === undefined) throw refused(appId, "the daemon is not serving yet, or is stopping")
-    const { factory, serve } = daemon
+    const serving = daemon
+    const { factory, serve } = serving
     const admitted = [...APP_SESSION_TOOLS].filter(tool => toolListsAdmit(tool, lists))
     const access = await openAccess({
       sessionId,
@@ -61,6 +62,11 @@ export function createAppDoors(seam: { closesThisMachine?: () => boolean; log?: 
         buildServer: id => factory(undefined, id, undefined, false, new Set(admitted.length > 0 ? admitted : [NO_TOOL]), undefined, undefined, undefined, undefined, undefined, undefined, "mcp"),
       },
     })
+    // The daemon may have stopped while the port was opening: its accesses are closed already, and this one would be left behind.
+    if (daemon !== serving) {
+      await access.close()
+      throw refused(appId, "the daemon is stopping")
+    }
     const before = open.get(sessionId)
     open.set(sessionId, access)
     await before?.close()

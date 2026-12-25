@@ -2,7 +2,7 @@
 
 /** `url` names this machine. */
 export function isOnThisMachine(url: URL): boolean {
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()
   return host === "localhost" || host.endsWith(".localhost") || /^127(?:\.\d{1,3}){3}$/.test(host) || host === "0.0.0.0" || host === "::" || host === "::1" || host.startsWith("::ffff:7f")
 }
 
@@ -12,6 +12,8 @@ const urlOf = (value: string): URL | undefined => {
 
 /** Values often written without a scheme (`127.0.0.1:8080`): a proxy, and the local model server. */
 const PROXY_OR_HOST = /^(?!NO_PROXY$).*_PROXY$|^OLLAMA_HOST$/i
+/** The one of them that may also be written without a port, or with a port alone. */
+const MODEL_HOST = /^OLLAMA_HOST$/i
 const MODEL_ADDRESS = /_(?:BASE_?URL|API_BASE|API_URL|API_HOST)$|^(?!OTEL_).*_ENDPOINT$/i
 
 /**
@@ -24,7 +26,8 @@ export function localServiceSettings(env: Readonly<Record<string, string | undef
     const bare = PROXY_OR_HOST.test(name)
     if (!bare && !MODEL_ADDRESS.test(name)) return false
     const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
-    if (!hasScheme && !(bare && /:\d+\/?$/.test(value))) return false
+    if (MODEL_HOST.test(name) && /^:\d+\/?$/.test(value)) return true
+    if (!hasScheme && !MODEL_HOST.test(name) && !(bare && /:\d+\/?$/.test(value))) return false
     // Read as http: `URL` leaves the host of an unknown scheme as it is written.
     const url = urlOf(`http://${value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")}`)
     return url !== undefined && isOnThisMachine(url)

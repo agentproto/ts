@@ -1,8 +1,10 @@
 /** What the start of an app's session becomes with `apps.door` on, and when it does not start. */
 
 import { spawn } from "node:child_process"
+import { Server } from "node:net"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { agentprotoConfigSchema, findConfigKey, validateConfig, validateConfigKeyValue } from "../../../config/config-schema.js"
 import { SESSION_ID_ENV } from "../../../sessions/env.js"
 import { mintSessionToken, verifySessionToken } from "../../../sessions/credentials.js"
 import { stageSpawningCaller } from "../../../spawn/caller-context.js"
@@ -36,10 +38,25 @@ it("localServices names the setting, never its value", () => {
   expect(found).toEqual(["HTTPS_PROXY", "base_url"])
 })
 
+it("localServices also looks at what the start inherits, unless the start replaces it", () => {
+  const inherited = { OLLAMA_HOST: "localhost", ANTHROPIC_BASE_URL: "http://localhost.:4000", PATH: "/usr/bin" }
+  const of = (env: Record<string, string>) => localServices({ cwd: "/", env } as unknown as StartOptions, inherited)
+  expect(of({})).toEqual(["OLLAMA_HOST", "ANTHROPIC_BASE_URL"])
+  expect(of({ OLLAMA_HOST: "https://models.acme.test", ANTHROPIC_BASE_URL: "https://api.acme.test" })).toEqual([])
+})
+
 it("apps.door: only false or nothing is off", () => {
   const warn = vi.fn()
   expect([undefined, {}, { door: false }, { door: true }, { door: "false" }, { door: 0 }].map(v => readDoorSetting(v, warn))).toEqual([false, false, false, true, true, true])
   expect(warn).toHaveBeenCalledTimes(2)
+})
+
+it("apps.door in the configuration: declared, off by default, edited by hand and applied on restart; a wrong value reaches the reading above", () => {
+  const key = findConfigKey("apps.door")
+  expect(key).toMatchObject({ writable: false, apply: "restart", default: false, section: findConfigKey("apps.isolated")!.section })
+  expect(validateConfigKeyValue("apps.door", true).ok).toBe(false)
+  expect(validateConfig({ apps: { door: "yes" } }).ok).toBe(true)
+  expect((agentprotoConfigSchema.parse({ apps: { door: "yes" } }).apps as { door?: unknown }).door).toBe("yes")
 })
 
 describe("the start of a session", () => {
@@ -124,6 +141,25 @@ describe("the start of a session", () => {
     await doors.detach()
     expect(await status(started[3]!)).toBe("closed")
     await expect(start()).rejects.toThrow(/not serving/)
+  })
+
+  it("does not start, and leaves no port open, when the daemon stops while the access opens", async () => {
+    const listen = Server.prototype.listen
+    let opened: Server | undefined
+    const spy = vi.spyOn(Server.prototype, "listen").mockImplementationOnce(function (this: Server, ...args: unknown[]) {
+      opened = this
+      void doors.detach()
+      return listen.apply(this, args as never)
+    } as never)
+    try { await expect(start()).rejects.toThrow(/is stopping/) } finally { spy.mockRestore() }
+    expect(opened!.listening).toBe(false)
+    expect(started).toEqual([])
+  })
+
+  it("does not start when the daemon's own environment names a service of this machine", async () => {
+    vi.stubEnv("OLLAMA_HOST", "localhost")
+    try { await expect(start()).rejects.toThrow(/OLLAMA_HOST/) } finally { vi.unstubAllEnvs() }
+    expect(started).toEqual([])
   })
 
   it("closes the access when the program dies and nothing says so", async () => {

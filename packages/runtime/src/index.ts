@@ -15,7 +15,7 @@
  * server.
  */
 import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
-import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
+import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
@@ -5734,7 +5734,7 @@ export async function createGateway(
     // `?callerSessionId=` names a session caller, otherwise the single
     // operator bearer (plan §1 — no per-caller auth-profile principal in v1).
     const eventsPrincipal = callerSessionId ? sessionPrincipal(callerSessionId) : daemonBearerPrincipal()
-    registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
+    if (!cameThroughDoor()) registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
     return server
   }
 

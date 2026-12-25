@@ -12,3 +12,11 @@ it("names the proxies and model addresses that are on this machine, and nothing 
   }
   expect(localServiceSettings({ ...local, ...other })).toEqual(Object.keys(local))
 })
+
+it.each(["localhost", "127.0.0.1", ":11434", "localhost.:11434", "http://localhost.:11434"])("reads OLLAMA_HOST=%s as this machine", value => {
+  expect(localServiceSettings({ OLLAMA_HOST: value })).toEqual(["OLLAMA_HOST"])
+})
+
+it("leaves a model served elsewhere alone, and a proxy variable that holds no address", () => {
+  expect(localServiceSettings({ OLLAMA_HOST: "models.acme.test", USE_PROXY: "0" })).toEqual([])
+})
