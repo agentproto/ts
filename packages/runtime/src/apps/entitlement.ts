@@ -19,11 +19,14 @@
  *           updatesUntil  end of the update window (same unit as `iat`)
  *           catalog       https address of the publisher's catalog
  *           req           optional: names of the claims a reader MUST enforce.
- *                         A reader that meets a name it does not know refuses
- *                         the entitlement. `useUntil` and `device` must be
- *                         listed here when present.
- *           useUntil      reserved: the app does not start after this date.
- *           device        reserved: the one device the entitlement is for.
+ *                         A reader that meets a name it does not enforce
+ *                         refuses the entitlement. `useUntil` and `device` must
+ *                         be listed here when present.
+ *           useUntil      optional: the app does not start after this date.
+ *                         Read, and handed over, only when the caller declares
+ *                         it in `enforces`.
+ *           device        optional: the one device the entitlement is for.
+ *                         Same rule as `useUntil`.
  *
  *           kind          optional: "purchase" (default), "subscription" or
  *                         "trial". Wording only; an unknown value reads as a
@@ -31,6 +34,14 @@
  *                         `useUntil`.
  *           devices       optional: how many devices the license allows
  *                         (display only).
+ *
+ * The verdicts come in this order: a `req` that is not a non-empty list of
+ * distinct names is `malformed`; another app's entitlement is `wrong-app`; a
+ * `req` that names a claim this reader does not know is `unsupported`, without
+ * judging the other settings (they may be in a newer shape); then a setting
+ * this reader cannot read, or that contradicts `req` or `kind`, is `malformed`;
+ * and last a name this reader knows but the caller did not declare is
+ * `unsupported`.
  *
  * `req` is the guard that lets the format grow. A caller declares the names it
  * APPLIES in `opts.enforces` (empty by default, and nothing in this package
@@ -205,13 +216,16 @@ const KINDS: readonly string[] = ["purchase", "subscription", "trial"]
 
 /**
  * The settings of signed claims: `undefined` when one is present but not
- * readable, or when `kind` contradicts the fields (`subscription` and `trial`
- * need `useUntil`). An unknown `kind` is a plain license.
+ * readable (a `kind` that is not a string included), or when `kind`
+ * contradicts the fields (`subscription` and `trial` need `useUntil`). An
+ * unknown `kind` string is a plain license.
  */
 function readSettings(
   claims: Map<string, unknown>,
 ): { kind?: EntitlementKind; useUntil?: Date; device?: string; devices?: number } | undefined {
   const rawKind = claims.get("kind")
+  // Any string is tolerated (an unknown one is a plain license); anything else is unreadable.
+  if (claims.has("kind") && typeof rawKind !== "string") return undefined
   const kind = typeof rawKind === "string" && KINDS.includes(rawKind) ? (rawKind as EntitlementKind) : undefined
   const useUntil = claims.has("useUntil") ? integer(claims.get("useUntil"), MAX_SECONDS) : undefined
   const device = claims.has("device") ? text(claims.get("device")) : undefined
@@ -229,34 +243,25 @@ function readSettings(
 }
 
 /**
- * The `req` guard, applied to claims whose signature has verified:
- * `malformed` when `req` is not a non-empty list of distinct names, when
- * `useUntil` / `device` is present without being named in it, or when a
- * name of this reader's own (`useUntil`, `device`) is announced without its
- * field; `unsupported` when `req` names anything the caller did not declare in
- * `enforces` (every other name included); `undefined` otherwise.
+ * The names `req` announces, or `malformed` when it is not a non-empty list of
+ * distinct names. No `req` is no name.
  */
-function requirementsRefusal(
-  claims: Map<string, unknown>,
-  enforces: readonly string[],
-): EntitlementRefusal | undefined {
+function readReq(claims: Map<string, unknown>): readonly string[] | "malformed" {
+  if (!claims.has("req")) return []
   const req = claims.get("req")
-  if (claims.has("req")) {
-    const names = Array.isArray(req) ? req.map(name => text(name)) : []
-    if (
-      !Array.isArray(req) ||
-      names.length === 0 ||
-      names.some(name => name === undefined) ||
-      new Set(names).size !== names.length
-    ) {
-      return "malformed"
-    }
+  if (!Array.isArray(req)) return "malformed"
+  const names = req.map(name => text(name))
+  if (names.length === 0 || names.some(name => name === undefined) || new Set(names).size !== names.length) {
+    return "malformed"
   }
-  const named: readonly string[] = Array.isArray(req) ? req : []
-  if (REQUIRABLE.some(claim => claims.has(claim) && !named.includes(claim))) return "malformed"
-  if (named.some(name => REQUIRABLE.includes(name) && !claims.has(name))) return "malformed"
-  if (!claims.has("req")) return undefined
-  return named.every(name => REQUIRABLE.includes(name) && enforces.includes(name)) ? undefined : "unsupported"
+  return names as string[]
+}
+
+/** Whether `req` and the claims agree: `useUntil` / `device` present is named in
+ *  it, and a name of this reader's own is announced with its field. */
+function reqMatchesClaims(claims: Map<string, unknown>, named: readonly string[]): boolean {
+  if (REQUIRABLE.some(claim => claims.has(claim) && !named.includes(claim))) return false
+  return !named.some(name => REQUIRABLE.includes(name) && !claims.has(name))
 }
 
 /** Ed25519 verification against one caller-supplied key: `undefined` when the
@@ -339,13 +344,16 @@ export async function verifyEntitlement<const E extends readonly EnforcedClaim[]
   const claims = parseObject(payload)
   const entitlement = claims && readClaims(claims, keyId)
   if (!claims || !entitlement) return refuse("malformed")
-  const settings = readSettings(claims)
-  if (!settings) return refuse("malformed")
-  const enforces: readonly string[] = opts.enforces ?? []
-  const guard = requirementsRefusal(claims, enforces)
-  if (guard === "malformed") return refuse(guard)
+  const named = readReq(claims)
+  if (named === "malformed") return refuse("malformed")
   if (!isSameApp(entitlement.appId, opts.appId)) return refuse("wrong-app")
-  if (guard !== undefined) return refuse(guard)
+  // A name this reader does not know: the other settings may be in a newer
+  // shape, so they are not judged.
+  if (named.some(name => !REQUIRABLE.includes(name))) return refuse("unsupported")
+  const settings = readSettings(claims)
+  if (!settings || !reqMatchesClaims(claims, named)) return refuse("malformed")
+  const enforces: readonly string[] = opts.enforces ?? []
+  if (named.some(name => !enforces.includes(name))) return refuse("unsupported")
   // Only what the caller declared is handed over (a reader that did not
   // declare a name has been refused above whenever the claim is present).
   const read = {
@@ -385,8 +393,8 @@ export function allowsUse(entitlement: EntitlementOf<readonly ["useUntil"]>, ins
 }
 
 /**
- * Whether the entitlement is for this machine: any machine when it names none,
- * otherwise exactly that one. Only an entitlement verified with
+ * Whether the entitlement is for this machine: any machine when it names none
+ * (even an empty `machine`), otherwise exactly that one. Only an entitlement verified with
  * `enforces: ["device"]` can be passed.
  */
 export function matchesDevice(entitlement: EntitlementOf<readonly ["device"]>, machine: string): boolean {
