@@ -2,6 +2,7 @@
  * What the Rules tab shows, as HTML strings built from `rules-read.ts`. Pure: no network, no DOM. Every value that came from the daemon goes
  * through `esc`; nothing is ever trusted as markup. A list is never silently empty: it says why, and says what could not be read.
  */
+import { NOTIFY_UNSEEN_NOTE } from "./draft-model.js"
 import { esc } from "./render.js"
 import type { Problem } from "./rules-client.js"
 import type { Exception, HandLine, LayerLine, PreviewPage, Provenance, Responder, RuleLine, RulesPage } from "./rules-read.js"
@@ -43,9 +44,15 @@ function dl(rows: Array<[string, string]>): string {
 
 export function renderRule(r: RuleLine): string {
   const rows: Array<[string, string]> = [["Layer", `${r.layer} (${r.layerKind})`]]
-  rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
-  if (r.exception !== undefined) rows.push(["Exception", exceptionText(r.exception)])
-  if (r.timeoutMs !== undefined) rows.push(["Times out after", `${Math.round(r.timeoutMs / 1000)} s`])
+  // Only an `ask` asks: an `allow` or a `notify` asks nobody, and a `deny` shows the responders only when some are written on it.
+  if (r.verdict === "ask" || (r.verdict === "deny" && r.responders !== undefined)) rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
+  if (r.verdict === "notify") {
+    rows.push(["Notifies", `you, with a notice; nobody is asked. ${NOTIFY_UNSEEN_NOTE}`])
+    if (r.responders !== undefined || r.exception !== undefined || r.timeoutMs !== undefined) rows.push(["No effect", "the responders, exception or timeout written on a notify"])
+  } else {
+    if (r.exception !== undefined) rows.push(["Exception", exceptionText(r.exception)])
+    if (r.timeoutMs !== undefined) rows.push(["Times out after", `${Math.round(r.timeoutMs / 1000)} s`])
+  }
   const flags = [...(r.legacy ? ["read from an older setting, not written as a rule"] : []), ...(!r.understood ? ["not understood: kept as written, never applied"] : [])]
   if (flags.length > 0) rows.push(["Note", flags.join("; ")])
   // A rule written as a rule (not read from an older setting) can be removed: this prepares a draft to read, and removes nothing.
@@ -119,7 +126,7 @@ export const NO_INPUT_NOTE = "no input and no command were given, so the rules t
 
 export function decisionText(p: PreviewPage): string {
   const d = p.decision
-  if (d.kind === "pass") return `Would pass, ${JUDGING}${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.`
+  if (d.kind === "pass") return `Would pass, ${JUDGING}${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.${d.notice === true ? ` A notice would be written for you. ${NOTIFY_UNSEEN_NOTE}` : ""}`
   if (d.kind === "refuse") {
     const lift = d.final ? " This refusal is final: no exception can lift it." : d.exception === "none" ? " No exception can be admitted." : d.exception.length > 0 ? ` An exception may be admitted by ${d.exception.join(", ")}.` : ""
     return `Would be refused (${d.code}), ${JUDGING}${d.rule !== undefined ? `, by ${d.rule}` : ""}.${lift}`

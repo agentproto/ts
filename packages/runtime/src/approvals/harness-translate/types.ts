@@ -16,8 +16,8 @@ export interface NativeLine {
   ruleId: string
   /** The tool patterns of the rules this line stands for (`*` every tool, `name`, `prefix*`): what the rules speak about, whatever the spelling of the line. */
   speaks?: string[]
-  /** What the written rule said: a `deny` is asked here, and the daemon refuses it with its reason and the exception it admits. */
-  from: "ask" | "deny"
+  /** What the written rule said: a `deny` is asked here, and the daemon refuses it with its reason and the exception it admits; a `notify` is asked here, and the daemon writes its notice and answers yes. */
+  from: "ask" | "deny" | "notify"
 }
 
 export type UntranslatableReason =
@@ -40,6 +40,7 @@ export type UntranslatableReason =
   | "builtin_agents_unknown"
   | "builtin_agent_overridden"
   | "ask_not_applied"
+  | "notify_not_applied"
   | "deny_not_applied"
 
 export interface Untranslatable {
@@ -51,6 +52,8 @@ export interface Untranslatable {
    * session cannot hold a request. The session fiche must show it, never hide it. `false`: either nothing is needed, or `coveredBy` asks instead.
    */
   onlyIfAsked: boolean
+  /** The rule is a `notify`: when the harness does not ask, the call goes through with no notice. */
+  notify?: true
   /** The `ask` line that stands in for the rule (wider than it): the question reaches the daemon, which decides. */
   coveredBy?: string
 }

@@ -21,6 +21,12 @@ export const CHOOSE_LAYER = "Choose who the rule is for: every agent, a group, o
 export const WRITING_NOTE = "Approved. The daemon is writing the rules…"
 export const NOT_YET = "This page shows no draft yet. Prepare a change with the form, or from a rule."
 
+/** Said wherever `notify` is chosen or previewed: nobody is told yet. */
+export const NOTIFY_UNSEEN_NOTE = "Notices are kept in notices.json; the inbox does not show them yet."
+
+/** The line beside the form's verdict: empty when there is nothing to say. */
+export const notifyNoteFor = (verdict: string): string => (verdict === "notify" ? NOTIFY_UNSEEN_NOTE : "")
+
 export const confirmCommand = (id: string): string => `agentproto approvals confirm ${id}`
 
 const layerText = (g: GestureView): string => (g.layer.kind === "defaults" ? "every agent (defaults)" : `${g.layer.kind} ${g.layer.name}`)
@@ -41,7 +47,7 @@ export interface Section { title: string; lines: string[]; /** Shown as a block 
 export function draftSections(d: DraftPage): Section[] {
   // A rule for every agent says so first, before anything else is read.
   const out: Section[] = d.gesture.layer.kind === "defaults" ? [{ title: "Who it reaches", lines: [EVERYONE_NOTE] }] : []
-  out.push({ title: "The change", lines: [gestureText(d.gesture)] })
+  out.push({ title: "The change", lines: [gestureText(d.gesture), ...(d.gesture.verdict === "notify" ? [NOTIFY_UNSEEN_NOTE] : [])] })
   const diffLines = (x: DraftPage["diff"]): string[] => [
     ...x.loosens.map(l => `Loosens: ${l}`), ...x.tightens.map(l => `Tightens: ${l}`), ...x.other.map(l => `Other: ${l}`), ...x.wide.map(l => `Reaches many: ${l}`),
     ...(x.more > 0 ? [`and ${x.more} more not shown`] : []),

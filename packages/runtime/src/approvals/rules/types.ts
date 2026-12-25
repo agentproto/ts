@@ -7,8 +7,15 @@
  * registry happens outside it.
  */
 
-/** A rule verdict. Strictness order: `deny` > `ask` > `allow`. */
-export type Verdict = "allow" | "ask" | "deny"
+/** A rule verdict. Strictness order: `deny` > `ask` > `notify` > `allow`. `notify` lets the call through and writes a notice (`notices.ts`). */
+export type Verdict = "allow" | "notify" | "ask" | "deny"
+
+/** Strictness of each verdict. A record, so that a new verdict does not type-check until it is ranked. */
+export const VERDICT_RANK: Readonly<Record<Verdict, number>> = { allow: 0, notify: 1, ask: 2, deny: 3 }
+
+const LETS_THROUGH: Readonly<Record<Verdict, boolean>> = { allow: true, notify: true, ask: false, deny: false }
+/** `allow` and `notify`: the call proceeds, nobody answers it. Where `allow` is barred, so is `notify`. */
+export const letsThrough = (verdict: Verdict): boolean => LETS_THROUGH[verdict]
 
 /** One responder, or one joint group (`{ all }`), optionally with its own timeout. */
 export type ResponderStep =
@@ -62,6 +69,8 @@ export interface Layer {
 /** A readable `approvals.rules` block. Keys: `defaults`, `group:<name>`, `agent:<key>`. */
 export interface ParsedRules {
   layers: Map<string, Layer>
+  /** A rule or a `"*"` of these rules is a `notify`. */
+  notify: boolean
 }
 
 /** What reading one rules block gave. */
@@ -130,7 +139,7 @@ export interface AgentIdentity {
   operator?: string
   /**
    * The launch named this operator without proving it. The rules written for it still hold the agent back (its own
-   * `ask` and `deny`), but its own `allow` is read as if it were not written: resolution goes on with the rules it
+   * `ask` and `deny`), but its own `allow` (and `notify`, unless stricter) is read as if it were not written: resolution goes on with the rules it
    * extends, the launcher's and the defaults.
    */
   unproved?: true
@@ -204,6 +213,10 @@ export type RuleReportCode =
   | "config_unreadable"
   /** The seal file is gone while the journal says rules were sealed: the owner is asked. */
   | "seal_missing"
+  /** A `notify` of the unsealed copy: nobody proven wrote it, it is not applied. */
+  | "unsealed_notify_ignored"
+  /** A `notify` whose notice could not be written: the owner is asked. */
+  | "notice_unwritable"
 
 export interface RuleReport {
   code: RuleReportCode
@@ -242,7 +255,7 @@ export interface PolicyResolution {
   /** Doubt about a compound command: a text pattern could not loosen the result. */
   doubt: boolean
   reports: RuleReport[]
-  /** `allow` rules of an agent whose operator was not proved, read as if they were not written. The explanation says which and why. */
+  /** `allow` and `notify` rules of an agent whose operator was not proved, read as if they were not written. The explanation says which and why. */
   ignoredOwnAllow?: string[]
   /** The rule played on this other reading of the command (what a launcher or a way of writing the program set aside), and on no other. `doubtful`: the command could not be split with certainty, so a `deny` was turned into a question. */
   reading?: { text: string; doubtful: boolean; via: string }

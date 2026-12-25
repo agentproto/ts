@@ -15,12 +15,14 @@ import { normalizeSubjects } from "../request-intake/subjects.js"
 import type { ApprovalForCallQuery, RefusalQuery, RequestClass } from "../request-intake/lookup.js"
 import type { RequestIntake } from "../request-intake/admit.js"
 import { resolvePolicy } from "../rules/resolve.js"
+import { letsThrough } from "../rules/types.js"
 import type { AgentIdentity, ExceptionSpec, PolicyCall, PolicyResolution, ResponderStep, RuleReport, RulesInput, Verdict } from "../rules/types.js"
 import { ApprovalError, type ResponderStepRecord } from "../types.js"
 import type { ApprovalHostFacts } from "../classification.js"
 import { buildRefusal, codeOfResolution } from "./refusal.js"
 import { holdForApproval, type HoldEngine } from "./hold.js"
-import type { GateCall, GateDecision, GateOpen } from "./types.js"
+import type { NoticeInput } from "../notices.js"
+import type { AssessCall, GateAssessment, GateCall, GateDecision, GateOpen, PassVerdict } from "./types.js"
 
 export interface LoadedRules {
   input: RulesInput
@@ -40,6 +42,8 @@ export interface CallGateDeps {
   consume?: (id: string, sessionId: string | undefined, payload: unknown) => void
   /** The engine a daemon tool opens its request on and waits on. */
   engine?: HoldEngine
+  /** Writes the notice of a `notify`, before the call goes through; throws when it cannot. Absent: nothing can be written, so a `notify` asks. */
+  writeNotice?: (notice: NoticeInput) => void
   /** Told once about each distinct report (unsealed rules, a seal that went missing). */
   onReport?: (report: RuleReport) => void
   now?: () => number
@@ -56,6 +60,9 @@ export interface ExceptionOpening {
 }
 
 export interface CallGate {
+  /** A look (`look`, `peek`): reads what the call would get. Writes no notice and never answers `pass`. */
+  check(call: AssessCall): Promise<GateAssessment>
+  /** A call about to run. A `pass` lets it through: the notice of a `notify` is written before it is answered. */
   check(call: GateCall): Promise<GateDecision>
   /** The request for the refusal `refusalId`, for the session that was refused. Throws an `ApprovalError`. */
   exception(refusalId: string, sessionId: string | undefined): ExceptionOpening
@@ -145,12 +152,12 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     return id
   }
 
-  const policyCallOf = (call: GateCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
+  const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, ...rest } = call
     return rest
   }
 
-  async function verdictsOf(call: GateCall): Promise<Map<string, Verdict | undefined>> {
+  async function verdictsOf(call: GateCall | AssessCall): Promise<Map<string, Verdict | undefined>> {
     const out = new Map<string, Verdict | undefined>()
     if (call.policyVerdict === undefined) return out
     const refs = new Set<string>()
@@ -162,18 +169,46 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     return out
   }
 
-  const askOrRefuse = (call: GateCall, reports: RuleReport[]): PolicyResolution => askOrRefusePolicy(policyCallOf(call), reports)
+  const askOrRefuse = (call: GateCall | AssessCall, reports: RuleReport[]): PolicyResolution => askOrRefusePolicy(policyCallOf(call), reports)
 
-  async function check(call: GateCall): Promise<GateDecision> {
+  /** The agent of the chain, only as far as the launch attested it. */
+  const agentOf = (sessionId: string | undefined): string | undefined => deps.chainOf(sessionId).agent.operator
+
+  /** Writes the notice of a call about to go through. A report says why it could not, never what was in it. */
+  function notice(call: GateCall | AssessCall, operationId: string, ruleIds: string[]): RuleReport | undefined {
+    const failed = (why: string): RuleReport => ({ code: "notice_unwritable", message: `the notice of a \`notify\` could not be written (${why}); the owner is asked` })
+    if (deps.writeNotice === undefined) return failed("no notice store")
+    try {
+      const agent = agentOf(call.sessionId)
+      deps.writeNotice({
+        ...(agent !== undefined ? { agent } : {}),
+        target: call.target,
+        policyRuleIds: ruleIds,
+        payload: call.payload,
+        shown: call.shown ?? call.input ?? call.matchString ?? call.payload,
+        ...(call.incomparable ? { incomparable: true as const } : {}),
+        operationId,
+      })
+      return undefined
+    } catch (err) {
+      return failed((err as NodeJS.ErrnoException).code ?? (err as Error).name)
+    }
+  }
+
+  /** `passes` is how the two doors differ: what a call that goes through is answered. */
+  async function decide<P>(call: GateCall | AssessCall, passes: (base: { operationId: string; reports: RuleReport[]; source?: PolicyResolution["source"] }, verdict: PassVerdict, ruleIds: string[]) => P | RuleReport): Promise<Exclude<GateDecision, { kind: "pass" }> | P> {
     const operationId = call.operationId ?? newOperationId()
     const loaded = await deps.loadRules()
     const verdicts = loaded !== "unreadable" && hasBlock(loaded.input) ? await verdictsOf(call) : new Map<string, Verdict | undefined>()
     const settled = resolveLoaded(loaded, () => deps.chainOf(call.sessionId), policyCallOf(call), { policyVerdict: ref => verdicts.get(ref) })
-    const reports = settled.reports
+    // A copy: the array belongs to rules the reader keeps between calls, and this call may add its own report.
+    const reports = [...settled.reports]
     let resolution: PolicyResolution | undefined = settled.resolution
-    for (const r of reports) {
+    let noticeFailed = false
+    const tell = (r: RuleReport): void => {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
     }
+    reports.forEach(tell)
     const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}) }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
     const demandeur: Demandeur = demandeurOfRequester(call.sessionId !== undefined ? { sessionId: call.sessionId } : call.unidentified !== undefined ? { sessionId: call.unidentified } : { operator: true }, deps.attestedOperatorOf)
@@ -218,7 +253,8 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     // A tool declared `approve` is asked every time: a rule that asks keeps its own responders, anything looser (no block, no rule, `allow`) asks the owner.
     if (call.alwaysAsk === true && resolution?.verdict !== "ask") resolution = { ...askOwner(reports), reason: "declared-default" }
     if (resolution === undefined || resolution.verdict === undefined || (call.alwaysAsk !== true && (call.hardenOnly === true || onlyImpliedAsk))) return { ...base, kind: "path" }
-    if (resolution.verdict === "allow") {
+    if (letsThrough(resolution.verdict)) {
+      const verdict = resolution.verdict as PassVerdict
       // Every origin is judged, not the first: one subject that rests on rules nobody can read or nobody sealed is not an allow.
       const doubtful = resolution.origins.some(o => o.kind === "unreadable" || o.copy === "unsealed")
       if (!doubtful) {
@@ -227,9 +263,16 @@ export function createCallGate(deps: CallGateDeps): CallGate {
         if (refused !== undefined) {
           return { ...base, kind: "refuse", refusal: { code: "refused_content", target: call.target, ruleIds: resolution.ruleIds, final: false, exception: "none", message: `${call.target} is refused: this content was refused by request ${refused.id}; nothing was run. Reopen it with approval_request { reopens: "${refused.id}", reopenReason: "<new reason>" } and the same content.` } }
         }
-        return { ...base, kind: "pass", ruleIds: resolution.ruleIds }
+        const passed = passes(base, verdict, resolution.ruleIds)
+        if (!isReport(passed)) return passed
+        // No notice, no passage: the call is asked, and never goes through as if it were allowed.
+        noticeFailed = true
+        reports.push(passed)
+        tell(passed)
+        resolution = { ...resolution, verdict: "ask", responders: OWNER, delegable: false }
+      } else {
+        resolution = askOrRefuse(call, reports)
       }
-      resolution = askOrRefuse(call, reports)
     }
     const approved = call.peek === true ? undefined : found()
     if (approved !== undefined) return { ...base, kind: "approved", id: approved.record.id, ...(approved.class === "exception" ? { exception: true as const } : {}) }
@@ -244,9 +287,22 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     }
     // Where the question comes from is what the rules engine says about every origin, never a comparison of text.
     // An agent the engine cannot name has its answer folded into one origin (`unidentified`): `reason` then says whether a rule or only the fallback spoke.
-    const fromDefaults = resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
+    // A question raised because a notice could not be written is not the default asking: nothing may answer it in the owner's place.
+    const fromDefaults = !noticeFailed && resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
       && resolution.origins.every(o => (o.kind === "star" || o.kind === "declared-default" || o.kind === "unidentified") && o.copy === "sealed")
     return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}) }
+  }
+
+  const isReport = (x: unknown): x is RuleReport => typeof x === "object" && x !== null && "code" in x && !("kind" in x)
+
+  function check(call: AssessCall): Promise<GateAssessment>
+  function check(call: GateCall): Promise<GateDecision>
+  function check(call: GateCall | AssessCall): Promise<GateDecision | GateAssessment> {
+    if (call.peek === true || call.look === true) {
+      return decide<Extract<GateAssessment, { kind: "would-pass" }>>(call, (base, verdict, ruleIds) => ({ ...base, kind: "would-pass", verdict, ruleIds }))
+    }
+    return decide<Extract<GateDecision, { kind: "pass" }>>(call, (base, verdict, ruleIds) =>
+      (verdict === "notify" ? notice(call, base.operationId, ruleIds) : undefined) ?? { ...base, kind: "pass", verdict, ruleIds })
   }
 
   function exception(refusalId: string, sessionId: string | undefined): ExceptionOpening {

@@ -18,7 +18,7 @@ export interface AppliedLines {
   /** Who holds the questions: the rules (the look), the operator's `permissionHold` (everything is held), or nobody (no look at that start). */
   heldBy: "rules" | "operator" | "none"
   /** Rules no line speaks for, as the translator named them. */
-  unspelled: Array<Pick<Untranslatable, "ruleId" | "pattern" | "reason" | "onlyIfAsked"> & { coveredBy?: string }>
+  unspelled: Array<Pick<Untranslatable, "ruleId" | "pattern" | "reason" | "onlyIfAsked" | "notify"> & { coveredBy?: string }>
   /** What the adapter said when it wrote the lines itself (OpenCode). */
   adapter?: AdapterLinesReport
   /** What the start knew of the rules: read, unreadable, seal missing, or not computed at all (the computation threw). Only `read` is compared with later. */
@@ -64,7 +64,7 @@ export function appliedFromAdapter(harness: string, lines: NativeLines, heldBy: 
     harness,
     requested: base.lines,
     lines: base.lines.filter(l => written.has(l)),
-    unspelled: [...base.unspelled, ...missing.map(e => ({ ruleId: e.ruleId, pattern: e.text, ...why(e.text) }))],
+    unspelled: [...base.unspelled, ...missing.map(e => ({ ruleId: e.ruleId, pattern: e.text, ...why(e.text), ...(e.from === "notify" ? { notify: true as const } : {}) }))],
     adapter: report,
   }
 }
@@ -74,7 +74,7 @@ export function appliedFrom(lines: NativeLines, heldBy: AppliedLines["heldBy"]):
   return {
     lines: lines.settings?.permissions.ask ?? [],
     heldBy,
-    unspelled: lines.translation.untranslatable.map(u => ({ ruleId: u.ruleId, pattern: u.pattern, reason: u.reason, onlyIfAsked: u.onlyIfAsked, ...(u.coveredBy !== undefined ? { coveredBy: u.coveredBy } : {}) })),
+    unspelled: lines.translation.untranslatable.map(u => ({ ruleId: u.ruleId, pattern: u.pattern, reason: u.reason, onlyIfAsked: u.onlyIfAsked, ...(u.notify ? { notify: true as const } : {}), ...(u.coveredBy !== undefined ? { coveredBy: u.coveredBy } : {}) })),
     rules: lines.problem ?? "read",
     at: new Date().toISOString(),
   }

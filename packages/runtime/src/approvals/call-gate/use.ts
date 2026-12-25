@@ -21,8 +21,8 @@ export function factsOf(g: GateDecision | undefined): Pick<ApprovalHostFacts, "r
   return g?.kind === "ask" ? g.open.facts : {}
 }
 
-/** The one journal line of a call a written rule let through. A default that allows (no rule) is as silent as it always was. */
+/** The one journal line of a call a written rule let through (`allow`, or `notify`). A default that allows (no rule) is as silent as it always was. */
 export function logPass(log: ((line: string) => void) | undefined, target: string, g: Extract<GateDecision, { kind: "pass" }>): void {
   if (g.ruleIds.length === 0) return
-  ;(log ?? console.log)(`[call-gate] allow target=${target} rule=${g.ruleIds.join(",")} op=${g.operationId}`)
+  ;(log ?? console.log)(`[call-gate] ${g.verdict} target=${target} rule=${g.ruleIds.join(",")} op=${g.operationId}`)
 }

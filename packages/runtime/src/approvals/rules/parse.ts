@@ -11,12 +11,13 @@
 
 import { canonicalOperatorRef } from "../../sessions/operator.js"
 import { parsePattern } from "./pattern.js"
+import { VERDICT_RANK } from "./types.js"
 import type { ExceptionSpec, Layer, ParsedRules, ResponderStep, Rule, RulesState, Verdict } from "./types.js"
 
 /** `extends` goes at most this deep, the implicit `defaults` link included. */
 export const MAX_EXTENDS_DEPTH = 5
 
-const VERDICTS: readonly string[] = ["allow", "ask", "deny"]
+const VERDICTS: readonly string[] = Object.keys(VERDICT_RANK)
 const OPERATOR_REF = /^operator:\/\/[A-Za-z][A-Za-z0-9._@/-]*$/
 
 class Unreadable extends Error {}
@@ -179,7 +180,8 @@ export function parseRulesBlock(raw: unknown): RulesState {
         current = layers.get(nextKey)
       }
     }
-    return { state: "ok", rules: { layers } satisfies ParsedRules }
+    const notify = [...layers.values()].some(l => l.star === "notify" || l.rules.some(r => r.decision === "notify"))
+    return { state: "ok", rules: { layers, notify } satisfies ParsedRules }
   } catch (err) {
     if (err instanceof Unreadable) return { state: "unreadable", reason: err.message }
     throw err

@@ -12,7 +12,7 @@ type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Obj) : undefined)
 const text = (v: unknown, max: number): string | undefined => (typeof v === "string" ? cleanText(v, max) : undefined)
 
-export type Verdict = "allow" | "ask" | "deny"
+export type Verdict = "allow" | "notify" | "ask" | "deny"
 export type LayerView = { kind: "defaults" } | { kind: "group" | "agent"; name: string }
 export interface GestureView {
   kind: "set" | "remove"
@@ -53,7 +53,7 @@ export interface RequestPage {
 
 export interface PanelState { draft?: DraftPage; request?: RequestPage }
 
-const VERDICTS: readonly string[] = ["allow", "ask", "deny"]
+const VERDICTS: readonly string[] = ["allow", "notify", "ask", "deny"]
 /** The id the daemon gives a request: it ends up inside a command, so nothing else is accepted. */
 export const REQUEST_ID = /^apr_[A-Za-z0-9]{1,64}$/
 

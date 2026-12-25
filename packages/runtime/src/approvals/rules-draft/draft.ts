@@ -91,7 +91,7 @@ function configWith(config: object, block: unknown): object {
 }
 
 export function describeDecision(d: PreviewDecision): string {
-  if (d.kind === "pass") return d.ruleIds.length > 0 ? `lets the call through (by ${d.ruleIds.map(shown).join(", ")})` : "lets the call through"
+  if (d.kind === "pass") return `lets the call through${d.notice ? " and writes a notice" : ""}${d.ruleIds.length > 0 ? ` (by ${d.ruleIds.map(shown).join(", ")})` : ""}`
   if (d.kind === "refuse") return `refuses it (${shown(d.code)}${d.rule !== undefined ? `, by ${shown(d.rule)}` : ""})`
   if (d.kind === "ask") return `asks ${d.responders.length > 0 ? d.responders.map(shown).join(", ") : "the owner"}${d.rule !== undefined ? ` (by ${shown(d.rule)})` : d.fromDefaults ? " (by the defaults)" : ""}`
   return "goes by its own path"
@@ -99,7 +99,7 @@ export function describeDecision(d: PreviewDecision): string {
 
 /** What the answer is, without which rule gave it: a call let through by another rule is still let through. */
 const answerOf = (d: PreviewDecision): string =>
-  d.kind === "pass" ? "pass"
+  d.kind === "pass" ? (d.notice ? "notify" : "pass")
   : d.kind === "refuse" ? JSON.stringify(["refuse", d.code, d.final, d.exception])
   : d.kind === "ask" ? JSON.stringify(["ask", d.responders])
   : "path"

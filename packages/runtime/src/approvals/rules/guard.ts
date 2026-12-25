@@ -9,9 +9,7 @@
  * On equal strictness the answer with the rules wins.
  */
 
-import type { Verdict } from "./types.js"
-
-const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
+import { VERDICT_RANK as RANK, type Verdict } from "./types.js"
 
 export function stricterUnderDoubt<T extends { verdict: Verdict }>(answer: T | undefined, without: T | undefined): T | undefined {
   if (without === undefined) return answer

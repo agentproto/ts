@@ -3,6 +3,11 @@
  * describes the call it is about to run; the gate says what happens to it.
  * The gate decides nothing by itself: it reads the rules, resolves, looks for
  * an approval the call may use, and hands back one of five outcomes.
+ *
+ * Two answers, told apart by type. For a call about to run, `check` answers a
+ * `pass`: it goes through, and the notice of a `notify` is already written. For
+ * a call marked `look` or `peek` it answers `would-pass` instead, never `pass`,
+ * so nothing can run on it.
  */
 
 import type { ApprovalHostFacts } from "../classification.js"
@@ -27,13 +32,26 @@ export interface GateCall extends PolicyCall {
   alwaysAsk?: true
   /** The verdict of a named policy, read when a tool declares `policy:<ref>`. */
   policyVerdict?: (ref: string) => Promise<Verdict | undefined>
-  /** Only look at what the call would get: nothing is remembered, no approval is looked for or used, no request is offered. */
-  peek?: true
+  /** Only an {@link AssessCall} looks or peeks: a call that is about to run never does. */
+  peek?: never
+  look?: never
+  /** What a notice shows of this call, when `input` is not it. Masked and cut before it is kept. */
+  shown?: unknown
+  /** The payload does not tell this call apart from another one (the input is not known): its notice is never grouped. */
+  incomparable?: true
   /** Nothing written names this call and no `"*"` was written: the site keeps its own path instead of the default `ask`. */
   pathWithoutRule?: true
   /** Already minted by the daemon for this call (a second check of the same call hands it on). */
   operationId?: string
 }
+
+/** A look at a call that is not (or not yet) let through. */
+export type AssessCall = Omit<GateCall, "peek" | "look"> & (
+  /** Only look at what the call would get: nothing is remembered, no approval is looked for or used, no request is offered. */
+  | { peek: true; look?: true }
+  /** Read it as a real call (approvals are looked for, a refusal is remembered), without letting it through: no notice is written. */
+  | { look: true; peek?: true }
+)
 
 /** What a refused call returns to the agent: stable, and enough to ask for an exception. */
 export interface GateRefusal {
@@ -57,14 +75,28 @@ export interface GateOpen {
   intake: RequestIntake
 }
 
-export type GateDecision = { operationId: string; reports: RuleReport[]; /** Which copy of the rules the answer rests on (`PolicySource`): only `sealed` is the rules a proven human sealed. */ source?: PolicySource } & (
+interface GateDecisionBase { operationId: string; reports: RuleReport[]; /** Which copy of the rules the answer rests on (`PolicySource`): only `sealed` is the rules a proven human sealed. */ source?: PolicySource }
+
+/** The verdicts that let a call through. */
+export type PassVerdict = Extract<Verdict, "allow" | "notify">
+
+/** What both doors answer the same way. */
+type HeldOrRefused = GateDecisionBase & (
   /** No written rule applies, or no block exists: the site keeps the path it follows today. */
   | { kind: "path" }
-  /** A rule allows the call. The site still asks if its own control asked. */
-  | { kind: "pass"; ruleIds: string[] }
   /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
   | { kind: "approved"; id: string; /** The approval is an exception that lifted a `deny`, not an ordinary yes. */ exception?: true }
   /** Open this request, wait for it. */
   | { kind: "ask"; open: GateOpen; /** The question comes only from the `"*"` fallback or a default, read in the sealed rules: no rule names this target, by name or by prefix. */ fromDefaults?: true }
   | { kind: "refuse"; refusal: GateRefusal }
 )
+
+export type GateDecision =
+  | HeldOrRefused
+  /** A rule lets the call through (`notify`: its notice is written). The site still asks if its own control asked. */
+  | (GateDecisionBase & { kind: "pass"; verdict: PassVerdict; ruleIds: string[] })
+
+export type GateAssessment =
+  | HeldOrRefused
+  /** A rule would let the call through. Nothing was written: nothing may run on this answer. */
+  | (GateDecisionBase & { kind: "would-pass"; verdict: PassVerdict; ruleIds: string[] })

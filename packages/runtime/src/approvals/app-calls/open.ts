@@ -16,7 +16,7 @@ import { isLoopbackDirect } from "../../operator-proof/loopback.js"
 import type { ApprovalsEngine } from "../engine.js"
 import type { ApprovalHostFacts } from "../classification.js"
 import type { CallGate } from "../call-gate/gate.js"
-import type { GateDecision } from "../call-gate/types.js"
+import type { GateAssessment } from "../call-gate/types.js"
 import { installedCallGate } from "../call-gate/installed.js"
 import { newOperationId } from "../request-intake/operation-id.js"
 import { daemonOnlyFieldSupplied } from "../request-intake/caller-fields.js"
@@ -89,7 +89,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
   // What the request is about answers to THAT target's rules, never to the launching tool's: another tool's
   // `deny` is never lifted by the approval that launched this call, and its responders are its own.
   const aimed = target.target !== undefined && target.target !== grant.gateCall?.target
-  let looked: GateDecision | undefined
+  let looked: GateAssessment | undefined
   if (target.target === undefined) looked = undefined
   else if (!aimed) looked = own
   else if (gate !== undefined) {
@@ -107,7 +107,7 @@ export async function openWithCallToken(raw: string | undefined, body: unknown, 
     source: { type: "app", id: grant.appId, verified: true },
     ...(looked?.kind === "ask" ? looked.open.facts : {}),
   }
-  const ruleIds = looked?.kind === "ask" ? looked.open.intake.policyRuleIds : looked?.kind === "pass" ? looked.ruleIds : undefined
+  const ruleIds = looked?.kind === "ask" ? looked.open.intake.policyRuleIds : looked?.kind === "would-pass" ? looked.ruleIds : undefined
   // The token is read again with no await before the place is taken: it may have ended or expired during the rule checks.
   const alive = verifyCallToken(raw)
   if (!alive.ok) return refuse(403, alive.code, alive.message)

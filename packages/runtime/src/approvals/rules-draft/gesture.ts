@@ -9,7 +9,7 @@
 import { parseRulesBlock } from "../rules/parse.js"
 import { hashRulesBlock } from "../rules/seal.js"
 import { operatorOfAgentName } from "../rules/view.js"
-import type { Verdict } from "../rules/types.js"
+import { VERDICT_RANK, type Verdict } from "../rules/types.js"
 
 /** `block` is counted in bytes of the JSON text (UTF-8), `pattern`, `name` and `responder` in characters. */
 export const GESTURE_LIMITS = { pattern: 200, name: 120, responders: 8, responder: 200, block: 262_144 } as const
@@ -28,7 +28,7 @@ export type GestureParse = { ok: true; gesture: Gesture } | GestureRefusal
 
 const refuse = (code: GestureRefusal["code"], message: string): GestureRefusal => ({ ok: false, code, message })
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-const VERDICTS: readonly string[] = ["allow", "ask", "deny"]
+const VERDICTS: readonly string[] = Object.keys(VERDICT_RANK)
 /** Names that would reach the prototype of a plain object. */
 const RESERVED = new Set(["__proto__"])
 
@@ -99,7 +99,7 @@ export function parseGesture(raw: unknown): GestureParse {
   }
   const common = { layer, target, ...(preview !== undefined ? { preview } : {}) }
   if (kind === "remove") return { ok: true, gesture: { kind: "remove", ...common } }
-  if (typeof raw.verdict !== "string" || !VERDICTS.includes(raw.verdict)) return refuse("invalid_gesture", "`verdict` is `allow`, `ask` or `deny`")
+  if (typeof raw.verdict !== "string" || !VERDICTS.includes(raw.verdict)) return refuse("invalid_gesture", "`verdict` is `allow`, `notify`, `ask` or `deny`")
   const verdict = raw.verdict as Verdict
   let responders: string[] | undefined
   if (raw.responders !== undefined) {

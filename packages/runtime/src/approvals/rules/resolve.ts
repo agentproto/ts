@@ -14,9 +14,16 @@
  * stricter than the sealed one for this call, or of the same rank when the
  * sealed answer is only the implied default (`ask` with no rule and no
  * written `"*"`) and the unsealed one is a written rule. It never picks a
- * responder, an exception or a timeout (the owner answers), and it only
+ * responder, an exception or a timeout (the owner answers), a `notify` in it
+ * is never read (a session never writes itself one), and it only
  * counts through a rule that names the call: its `"*"`, its declared-default
  * fallback and a lone `*` pattern are never read.
+ *
+ * `notify` lets the call through like `allow` and is barred wherever `allow`
+ * is (a category only declared, a part that could not be read with certainty,
+ * the own layer of an unproved operator), except that there it may still make
+ * the result stricter: each subject is resolved with and without those rules,
+ * and they count only when the result with them is stricter.
  *
  * Two things the CALLER of this function must do (the next PR wires them):
  *
@@ -37,6 +44,7 @@ import { stricterUnderDoubt } from "./guard.js"
 import { agentLayerKey, layerChain } from "./parse.js"
 import { commandReadings } from "./readings.js"
 import { splitCompound } from "./shell.js"
+import { letsThrough, VERDICT_RANK as RANK } from "./types.js"
 import type {
   AgentIdentity,
   DeclaredDefault,
@@ -87,13 +95,12 @@ interface Answer {
   unsealed?: boolean
   /** The implicit `ask` of step 5: no rule names the call and no `"*"` was written. */
   implied?: true
-  /** `allow` rules of an agent whose operator was not proved, read as not written (rule ids, `<layer>:*` for a `"*"`). */
+  /** `allow` and `notify` rules of an agent whose operator was not proved, read as not written (rule ids, `<layer>:*` for a `"*"`). */
   ignoredOwnAllow?: string[]
   /** The answer comes from another reading of the command, not from the text as written. */
   reading?: { text: string; doubtful: boolean; via: string }
 }
 
-const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
 const rankOf = (a: Answer): number => RANK[a.verdict]
 /** `next` replaces `chosen` when it is stricter, or, at the same rank, when `chosen` is only the implied default of AIP-7 and `next` is written. Between two written answers the first (the nearest) stays. */
 const supersedes = (next: Answer, chosen: Answer): boolean => rankOf(next) > rankOf(chosen) || (rankOf(next) === rankOf(chosen) && chosen.implied === true && next.implied !== true)
@@ -112,6 +119,8 @@ interface Mode {
   ignoreGlob: boolean
   /** The field conditions of `[field]` patterns are taken as met: the input is unknown. */
   ignoreField?: boolean
+  /** Also read the `notify` rules that sit where an `allow` is barred. Their answer counts only when it is stricter. */
+  barredNotify?: boolean
 }
 
 interface Candidate {
@@ -131,13 +140,16 @@ function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyC
   return { key, category: subject.category, categoryVerified: subject.categoryVerified, matchString: match, uncertain: subject.uncertain, input }
 }
 
+/** Whether a rule that sits where `allow` is barred is left out: always for an `allow`, for a `notify` unless this pass reads them. */
+const barred = (verdict: Verdict, mode: Mode): boolean => letsThrough(verdict) && !(verdict === "notify" && mode.barredNotify === true)
+
 /** A matching rule, with the verdict `allow` of an only-declared category never counted. */
 function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
   if (mode.explicit && rule.pattern.toolKind === "any") return false
   if (!patternMatches(rule.pattern, ps, mode.ignoreGlob, mode.ignoreField === true)) return false
-  if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
+  if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && barred(rule.decision, mode)) return false
   // A part that could not be read with certainty is never recognised by an `allow`: a more precise one would hide the `deny` that may concern it.
-  if (ps.uncertain !== undefined && rule.decision === "allow") return false
+  if (ps.uncertain !== undefined && barred(rule.decision, mode)) return false
   return true
 }
 
@@ -170,11 +182,11 @@ function answerOfRule(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string)
     // An unsealed rule never picks who answers: the owner does, with the default exception.
     return {
       verdict: c.rule.decision, ruleId: id, reason, origin, step: 3, unsealed: true,
-      responders: c.rule.decision === "allow" ? [] : OWNER, delegable: false,
+      responders: letsThrough(c.rule.decision) ? [] : OWNER, delegable: false,
       ...(c.rule.decision === "deny" ? { exception: OWNER } : {}),
     }
   }
-  const responders = c.rule.decision === "allow" ? [] : (c.rule.approver ?? inherited(chain, c.index, "approver") ?? OWNER)
+  const responders = letsThrough(c.rule.decision) ? [] : (c.rule.approver ?? inherited(chain, c.index, "approver") ?? OWNER)
   const exception = c.rule.decision !== "deny"
     ? undefined
     : (c.rule.exception ?? inherited(chain, c.index, "exception") ?? inherited(chain, c.index, "approver") ?? OWNER)
@@ -195,7 +207,7 @@ function declaredVerdict(d: DeclaredDefault, mutates: boolean | undefined, deps:
 
 /** Steps 3 to 5 for an identified agent whose chain is `chain`. */
 function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: PolicyCall["input"], match: string | undefined, mode: Mode, deps: PolicyInput["deps"], ownKey?: string, unproved = false): Answer | undefined {
-  // An agent whose operator was not proved: the `allow` it wrote for itself (its own layer, first of the chain) is read as not written.
+  // An agent whose operator was not proved: the `allow` (or `notify`) it wrote for itself (its own layer, first of the chain) is read as not written.
   const ownLayer = unproved && ownKey !== undefined && chain[0] !== undefined && `${chain[0].kind}:${chain[0].name}` === ownKey ? chain[0] : undefined
   const ignored: string[] = []
   const withIgnored = (a: Answer): Answer => (ignored.length === 0 ? a : { ...a, ignoredOwnAllow: [...new Set(ignored)] })
@@ -204,8 +216,8 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
       const ps = patternSubject(key, subject, input, match)
       for (let i = 0; i < chain.length; i += 1) {
         const matching = chain[i]!.rules.filter(r => ruleMatches(r, ps, mode))
-        const kept = chain[i] === ownLayer ? matching.filter(r => r.decision !== "allow") : matching
-        if (kept.length < matching.length) for (const r of matching) if (r.decision === "allow") ignored.push(`${chain[i]!.name}:${r.pattern.text}`)
+        const kept = chain[i] === ownLayer ? matching.filter(r => !barred(r.decision, mode)) : matching
+        if (kept.length < matching.length) for (const r of matching) if (barred(r.decision, mode)) ignored.push(`${chain[i]!.name}:${r.pattern.text}`)
         const found = kept.map(rule => ({ rule, layer: chain[i]!, index: i }))
         if (found.length > 0) return withIgnored(answerOfRule(best(found, ps.uncertain !== undefined), chain, mode, ownKey))
       }
@@ -215,15 +227,15 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
   const approver = inherited(chain, 0, "approver") ?? OWNER
   if (subject.declaredDefault !== undefined) {
     const verdict = declaredVerdict(subject.declaredDefault, subject.mutates, deps)
-    return withIgnored({ verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
+    return withIgnored({ verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: letsThrough(verdict) ? [] : approver,
       ...(verdict === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) })
   }
   // A `"*": allow` written in the agent's own layer is one of the `allow` an unproved agent does not get.
-  const starLayer = chain.find(l => l.star !== undefined && !(l === ownLayer && l.star === "allow"))
-  if (ownLayer?.star === "allow" && starLayer !== ownLayer) ignored.push(`${ownLayer.name}:*`)
+  const starLayer = chain.find(l => l.star !== undefined && !(l === ownLayer && barred(l.star, mode)))
+  if (ownLayer?.star !== undefined && barred(ownLayer.star, mode) && starLayer !== ownLayer) ignored.push(`${ownLayer.name}:*`)
   const star = starLayer?.star ?? "ask"
   // A written `"*"` has an id of its own (`<layer>:*`), so an exception granted under it is not read as one for another rule-less answer.
-  return withIgnored({ verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
+  return withIgnored({ verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: letsThrough(star) ? [] : approver,
     ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) })
 }
 
@@ -257,7 +269,7 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   const top = candidates.reduce((a, b) => (supersedes(b, a) ? b : a))
   const { exception: _e, ...rest } = top
   return {
-    ...rest, origin: { kind: "unidentified" }, delegable: false, responders: top.verdict === "allow" ? [] : OWNER,
+    ...rest, origin: { kind: "unidentified" }, delegable: false, responders: letsThrough(top.verdict) ? [] : OWNER,
     ...(top.verdict === "deny" ? { exception: top.exception === "none" ? ("none" as const) : OWNER } : {}),
   }
 }
@@ -287,9 +299,19 @@ function untilReadable(state: RulesState): ParsedRules | undefined {
   return state.state === "ok" ? state.rules : undefined
 }
 
-/** The answer of one atomic subject: the copies combined, the doubt guard applied. */
+/** The answer of one atomic subject. A `notify` sitting where `allow` is barred counts only when it makes the result stricter. */
 function answerForSubject(
   p: PolicyInput, subject: PolicySubjectInput, match: string | undefined, doubt: boolean, ids: AgentIdentity[],
+): Answer | undefined {
+  const answer = answerWith(p, subject, match, doubt, ids, false)
+  // Without a `notify` in the sealed copy both readings give the same result: an unsealed `notify` is never applied.
+  if (p.rules.sealed.state !== "ok" || !p.rules.sealed.rules.notify) return answer
+  return stricterUnderDoubt(answer, answerWith(p, subject, match, doubt, ids, true))
+}
+
+/** One reading of the rules for one subject: the copies combined, the doubt guard applied. */
+function answerWith(
+  p: PolicyInput, subject: PolicySubjectInput, match: string | undefined, doubt: boolean, ids: AgentIdentity[], barredNotify: boolean,
 ): Answer | undefined {
   const sealed = p.rules.sealed
   const unsealed = p.rules.unsealed
@@ -298,14 +320,14 @@ function answerForSubject(
     if (sealed.state === "unreadable") {
       base = { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     } else if (sealed.state === "ok") {
-      base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob, ignoreField }, p.deps)
+      base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob, ignoreField, barredNotify }, p.deps)
     } else if (unsealed.state === "unreadable") {
       // No seal and a block nobody can read: the spec says ask the owner.
       return { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     }
     const loose = untilReadable(unsealed)
-    const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob, ignoreField }, p.deps) : undefined
-    if (over !== undefined && over.verdict !== "allow" && (base === undefined || supersedes(over, base))) return over
+    const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob, ignoreField, barredNotify }, p.deps) : undefined
+    if (over !== undefined && !letsThrough(over.verdict) && (base === undefined || supersedes(over, base))) return over
     return base
   }
   const answer = run(false)
@@ -317,7 +339,7 @@ function answerForSubject(
     if (found === undefined) return kept
     const read: Answer = found.verdict !== "deny" ? found : (({ exception: _e, timeoutMs: _t, ...rest }) => ({ ...rest, verdict: "ask" as const, responders: OWNER, delegable: false }))(found)
     // The implied `ask` of "no rule names the call" gives way to a written rule that may apply.
-    if (kept?.implied === true && found.implied !== true && read.verdict !== "allow") return read
+    if (kept?.implied === true && found.implied !== true && !letsThrough(read.verdict)) return read
     return stricterUnderDoubt(kept, read)
   }
   if (!doubt) return unknownInput(answer)
@@ -334,7 +356,8 @@ function combine(answers: Answer[]): Answer {
   const tied = answers.filter(a => rankOf(a) === top)
   // A written answer speaks for the tie before an implied one.
   const first = tied.find(a => a.implied !== true) ?? tied[0]!
-  if (top === 0) return first
+  // Nobody answers a call that goes through: ties between responders do not apply.
+  if (letsThrough(first.verdict)) return first
   const same = tied.every(a => JSON.stringify([a.responders, a.timeoutMs, a.exception]) === JSON.stringify([first.responders, first.timeoutMs, first.exception]))
   if (same) return first
   const anyNone = tied.some(a => a.exception === "none")
@@ -394,7 +417,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
     const a = answerForSubject(p, s.subject, s.match, s.doubt, ids)
     if (a) answers.push(a)
   }
-  // The other readings of a command: only a written `deny` or `ask` counts, and a doubtful reading asks a person, it never refuses.
+  // The other readings of a command: only a written `deny`, `ask` or `notify` counts, and a doubtful reading asks a person, it never refuses.
   for (const r of readings) {
     const a = answerForSubject(p, r.uncertain !== undefined ? { ...r.subject, uncertain: r.uncertain } : r.subject, r.text, false, ids)
     if (a === undefined || a.verdict === "allow" || (a.reason !== "agent-rule" && a.reason !== "shared-rule")) continue

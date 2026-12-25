@@ -107,7 +107,7 @@ at launch. The answer is given once per call:
   that was only declared is not named and `session.proved` is `false`.
 - `403 no_rule_proof`: no written rule allows it. A tool whose own default is
   `auto` and that no rule names gets no proof, and neither does a rule that was
-  removed, changed or turned into `ask` or `deny` since the launch, or a content
+  removed, changed or turned into `notify`, `ask` or `deny` since the launch, or a content
   a person already refused.
 - `403 app_call_proof_used`, `app_call_mismatch`, `app_call_unknown`,
   `app_call_expired`, `app_call_malformed`, `app_call_token_required`,
@@ -406,6 +406,8 @@ is read as an agent the daemon cannot name). The answer is applied like this:
   belongs to. A broad `allow` (the `"*"` fallback, a default, `workflow:*`, `workflow:*/<step>`,
   a whole category) never approves a step: it is parked and asked as without rules. A rule that
   approves opens no request; the ledger and the event say `who: "rule"` (`by: "system"`).
+- `notify` never approves a step, named or not: it is parked and asked as without rules, and
+  no notice is written.
 - `deny` rejects the step, broad or not: its reject branch runs and the note says which rule
   refused. No exception is offered for a step. One exception: a run with **no launching session**
   (a schedule, the command line) is read by the daemon against the rules of every layer, so a
@@ -670,9 +672,23 @@ change: a `deny` of `.agentproto/hooks.json` refuses the call (it no longer open
 a card).
 
 - **Verdicts.** `allow` lets the call through (one journal line naming the rule;
-  nothing is opened). `ask` opens one request for the call with the rule's
+  nothing is opened). `notify` lets the call through without a question, after a
+  notice is written for the person (see below). `ask` opens one request for the call with the rule's
   responders (`facts.responders`), under the call's own `operationId`: the action
-  gate's `ask` and the rule's `ask` land on one card. `deny` refuses.
+  gate's `ask` and the rule's `ask` land on one card. `deny` refuses. From the
+  strictest: `deny`, `ask`, `notify`, `allow`.
+- **`notify`.** The call goes through only once the notice is on disk. If it cannot
+  be written, the call becomes a question to the owner: it never goes through as
+  `allow`. It opens no request, signs nothing, and proves and approves nothing: an
+  app-call proof, a workflow approval step and `approval_consume` take no `notify`.
+  A content a human refused stays refused. A `notify` of the unsealed copy is
+  ignored and reported (`unsealed_notify_ignored`). Where an `allow` does not count (a
+  category that is only declared, a part of a command not read with certainty, the
+  own layer of an agent whose operator was not proved), a `notify` counts only when
+  it makes the result stricter. Notices are kept in `notices.json` in the approvals
+  directory: identical calls only are grouped, the last 500 are kept and the unread
+  ones dropped beyond that are counted. **Nothing shows them yet**: no inbox, page
+  or tool reads them, and no message is sent.
 - **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
   `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
   one can be asked for, `request`: the input to give `approval_request`
@@ -688,7 +704,7 @@ a card).
 - **Never the owner by default.** A call with no attested agent is an unknown agent
   (the strictest answer over all layers, the owner alone answers); it is never read
   as the owner.
-- **What does not change.** A written `allow` never loosens a refusal that
+- **What does not change.** A written `allow` or `notify` never loosens a refusal that
   already holds; `bypass` of `tools.modes` reads `allow` once a block exists, and a
   closer or more precise rule wins. A created tool (`created_tool_call`) is always
   asked: a rule may only refuse it. The tools that ask for, wait on and answer
@@ -703,7 +719,9 @@ a card).
   the harness by itself before the daemon looks, so a rule cannot apply and the
   session says so (`rules could not apply … does not hold its permission requests`);
   nothing is parked and nothing is called refused. On a held prompt a rule `allow`
-  approves it, a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps
+  approves it, a `notify` approves it the same way once its notice is written (when the
+  prompt offers no plain "allow once", or the tool's name is not proved, no notice is
+  written and the prompt stays held for the owner), a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps
   the prompt held and opens the request that goes with it (see below); the translation into
   each harness is not enforced yet. An exception is bound to the exact input of the call by its digest, never
   stored in clear: the same tool with other content is refused again. An error while
@@ -712,7 +730,7 @@ a card).
   daemon mounted for this session (the entry its launch, resume or restart wrote, on the daemon's own gateway and naming
   this session) and the way the harness spells that tool's name (verified for `claude-code`: `mcp__<server>__<tool>`).
   A server name a caller chose is no proof, and a harness whose form is not verified is never recognised. When a rule
-  written for the daemon's own target (`agentproto/<tool>`) allows, asks about or refuses such a tool, the harness's
+  written for the daemon's own target (`agentproto/<tool>`) allows (`allow` or `notify`), asks about or refuses such a tool, the harness's
   question is answered yes for that call and the call meets the daemon's rule at its own door, in the same session. Any
   doubt keeps both questions: no rules block, no rule naming the tool, a rule of hooks.json on the prompt, a tool that
   answers approvals, an unverified harness. A rule written for `harness:<harness>/mcp__agentproto__<tool>`, by name or by prefix, keeps its own
@@ -740,7 +758,7 @@ a card).
   read again: if its request opens, the request announces itself; if it cannot open, or no rule asks any more but the prompt stays
   held, the prompt is announced as it always was. Never two cards for one question, never none; a prompt answered while it waits is
   never announced.
-  No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny` or an `allow`, or when no rules block
+  No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny`, an `allow` or a `notify`, or when no rules block
   exists: those behave as before. `permission:<id>` keeps answering the prompt.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
   harden a rule, never loosen one. One rule covers every case: while a `gate` command runs, the prompt is marked
@@ -824,7 +842,7 @@ approval so the daemon does not ask a second time:
   (no driver process can have started). Once `runTool` is entered for a valid
   input, the approval is the call's: a driver that cannot be found or that
   fails keeps it held until it expires, and a later call opens a new card.
-- A `deny` is unchanged and is checked first; a rule that became `allow` lets
+- A `deny` is unchanged and is checked first; a rule that became `allow` or `notify` lets
   the call through and the approval stays unspent.
 
 ### Writing and reopening (`approval_rules_propose`, reopening a refusal)
@@ -851,8 +869,8 @@ approval so the daemon does not ask a second time:
   engine also remembers which proposals it opened, so one that survived a restart writes nothing and says
   `not_opened_by_daemon`: propose again.
 - **What the summary says.** Only a `deny` that is added, or a verdict raised in the same place, tightens. A new
-  `allow` or `ask` (an agent's `ask` under a common `deny` loosens it), a lowered verdict, or a removed `deny` or
-  `ask` loosens. A removed `allow`, or a changed `extends`, `approver` or `exception`, depends on the rest of the
+  `allow`, `notify` or `ask` (an agent's `ask` under a common `deny` loosens it), a lowered verdict, or a removed
+  `deny`, `ask` or `notify` loosens. A removed `allow`, or a changed `extends`, `approver` or `exception`, depends on the rest of the
   block and is listed apart, as such. The unsealed rules in the configuration that the yes replaces are listed too,
   and the request is bound to them: if that copy changes before the yes, nothing is written (`copy_changed`).
 - **What a yes writes.** The block comes from the pinned payload, never from the preview, and starts from the
@@ -877,7 +895,7 @@ approval so the daemon does not ask a second time:
 A launch is never refused for lacking the proof. The session starts, and the response carries a warning. Its identity then has three states:
 
 - **unidentified**: no operator. Unchanged.
-- **identified, not proved**: an operator was named without proof, or the row predates the proof (a row without the flag counts as not proved). The `ask` and `deny` rules written for that agent still apply. Its own `allow` rules, including its own `"*": allow`, are read as not written: the resolution goes on with the inherited rules and the defaults as if they did not exist, so it is never more closed than an agent with no operator, except by its own `ask` and `deny`. `permissions_explain` names the ignored rules (`ignoredOwnAllow`) and says why. It also holds no delegation, and as a delegate it cannot answer: the request stays open for the next responder.
+- **identified, not proved**: an operator was named without proof, or the row predates the proof (a row without the flag counts as not proved). The `ask` and `deny` rules written for that agent still apply. Its own `allow` rules, including its own `"*": allow`, are read as not written: the resolution goes on with the inherited rules and the defaults as if they did not exist, so it is never more closed than an agent with no operator, except by its own `ask` and `deny`. Its own `notify` rules are read the same way, unless reading them makes the result stricter. `permissions_explain` names the ignored rules (`ignoredOwnAllow`) and says why. It also holds no delegation, and as a delegate it cannot answer: the request stays open for the next responder.
 - **identified and proved**: the rules apply as written.
 
 A restart, resume or continue-fresh copies the flag from the row it replaces and never sets it, even when the caller carries the operator proof. Proving an operator takes a new launch that names it with the proof. Changing or clearing `operator` on a row without passing the flag resets it. `session_list` shows `operatorProved`, `permissions_explain` shows the identity and why it is unproved, and the daemon logs one line at startup with the number of rows whose operator was not proved.

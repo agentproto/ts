@@ -7,10 +7,10 @@
  * a change of responders, exception or `extends` is listed apart because it moves who answers, not what is answered.
  */
 
-import type { Verdict } from "../rules/types.js"
+import { letsThrough, VERDICT_RANK, type Verdict } from "../rules/types.js"
 
 /** A Map, not an object: a verdict such as "constructor" or "toString" read from an unvalidated copy finds nothing here. */
-const RANK: ReadonlyMap<string, number> = new Map([["allow", 0], ["ask", 1], ["deny", 2]])
+const RANK: ReadonlyMap<string, number> = new Map(Object.entries(VERDICT_RANK))
 
 interface Entry {
   /** How the owner reads the place of this rule: names and patterns come from the agent and are shown escaped. */
@@ -77,8 +77,8 @@ const word = (e: Entry | undefined): string => (e === undefined ? "no rule" : e.
 
 /**
  * The words of a change, with one rule: only a `deny` that is added, or a verdict raised in the same place, TIGHTENS.
- * Whatever can loosen is in `loosens`: a new `allow`, a new `ask` (an agent's `ask` under a common `deny` loosens it),
- * a verdict lowered, a `deny` or `ask` removed. What depends on the rest of the block goes to `other`, and the line
+ * Whatever can loosen is in `loosens`: a new `allow` or `notify`, a new `ask` (an agent's `ask` under a common `deny` loosens it),
+ * a verdict lowered, a `deny`, `ask` or `notify` removed. What depends on the rest of the block goes to `other`, and the line
  * says so: a removed `allow`, a changed `extends`, `approver`, `exception` or `"*"` that keeps its verdict.
  */
 export function diffRules(before: unknown, after: unknown): RulesDiff {
@@ -95,10 +95,10 @@ export function diffRules(before: unknown, after: unknown): RulesDiff {
     const line = was !== undefined && now !== undefined && was.verdict === now.verdict ? `${label}: ${word(now)}, but who answers or what it extends changes` : `${label}: ${word(was)} -> ${word(now)}`
     const depends = `${line} (depends on the rest of the block)`
     // A verdict nobody knows that becomes `allow` is a loosening: whatever it meant, it now lets the call through.
-    if (wasRank === undefined && was?.verdict !== undefined && nowRank === 0) diff.loosens.push(line)
+    if (wasRank === undefined && was?.verdict !== undefined && now?.verdict !== undefined && nowRank !== undefined && letsThrough(now.verdict as Verdict)) diff.loosens.push(line)
     else if (wasRank === undefined && nowRank === undefined) diff.other.push(depends)
-    else if (was === undefined && nowRank !== undefined) (nowRank === 2 ? diff.tightens : diff.loosens).push(line)
-    else if (now === undefined && wasRank !== undefined) (wasRank === 0 ? diff.other : diff.loosens).push(wasRank === 0 ? depends : line)
+    else if (was === undefined && nowRank !== undefined) (nowRank === VERDICT_RANK.deny ? diff.tightens : diff.loosens).push(line)
+    else if (now === undefined && wasRank !== undefined) (wasRank === VERDICT_RANK.allow ? diff.other : diff.loosens).push(wasRank === VERDICT_RANK.allow ? depends : line)
     else if (wasRank !== undefined && nowRank !== undefined && nowRank > wasRank) diff.tightens.push(line)
     else if (wasRank !== undefined && nowRank !== undefined && nowRank < wasRank) diff.loosens.push(line)
     else diff.other.push(depends)

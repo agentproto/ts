@@ -233,7 +233,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Slash commands, modes and posture, model and effort, mounted MCP servers (name, transport, ref only), resolved skills, permission-hold state and the derived `interception`. For a Claude Code or OpenCode session the rules touch, `nativeLines` too: the lines its harness was given at its last start, who holds its questions, `onlyIfAsked` and `linesStale`.",
         },
       ],
-      returns: "One object; credentials are never included. A session the rules touch also has `nativeLines`: the ask lines its harness was given, who holds its questions, `onlyIfAsked` (rules no line can make the harness ask about), `linesStale`, and for OpenCode an `adapter` block.",
+      returns: "One object; credentials are never included. A session the rules touch also has `nativeLines`: the ask lines its harness was given, who holds its questions, `onlyIfAsked` (rules no line can make the harness ask about), `linesStale` (a sealed `notify` rule is given as an ask line too, so the daemon sees the call and writes its notice; one a harness cannot ask about, or a session that cannot send its questions to the daemon, is listed with `notify: true` or reason `notify_not_applied`, and leaves no notice then), and for OpenCode an `adapter` block.",
       pitfalls: [
         "`id` is an alias for `sessionId`. `interception` states a declared capability: nothing is installed by reading it.",
         "`nativeLines` is kept in memory and absent for a session not started since the daemon booted or that no rule touches. `onlyIfAsked` is the state at the last start; `linesStale` is read from the rules now and says a rule changed since (a tightening is not applied by the harness before its next start).",

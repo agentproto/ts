@@ -1417,7 +1417,8 @@ daemon verified (a scope token or session credential, never an id the request
 only declared) whose own operator is proved and is the operator named. Any
 other launch starts all the same, records `operatorProved: false` and returns a
 warning. For such a session the `allow` rules written for its own agent are
-read as not written (its `ask` and `deny` still apply, and the inherited rules
+read as not written, and so are its `notify` rules unless they make the result
+stricter (its `ask` and `deny` still apply, and the inherited rules
 and defaults go on), it holds no delegation, and as a delegate it cannot
 answer: the request stays open for the next responder. A row written before
 the proof existed has no flag and counts as not proved. A restart, resume or

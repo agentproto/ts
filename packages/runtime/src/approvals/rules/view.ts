@@ -5,7 +5,7 @@
 
 import { canonicalOperatorRef } from "../../sessions/operator.js"
 import { createCallGate, type LoadedRules } from "../call-gate/gate.js"
-import type { GateCall, GateDecision } from "../call-gate/types.js"
+import type { AssessCall, GateAssessment, GateDecision } from "../call-gate/types.js"
 import { agentLayerKey } from "./parse.js"
 import type { SealRead } from "./seal.js"
 import type { AgentIdentity, ExceptionSpec, Layer, ParsedRules, Verdict, ResponderStep, RulesInput, RuleReport } from "./types.js"
@@ -95,6 +95,7 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
 const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }): Pick<HandWrittenRow, "effectKind" | "effect"> =>
   !r.understood ? { effectKind: "ignored", effect: "kept as written, not applied: its space is not known to this reader" }
   : r.verdict === "allow" ? { effectKind: "none", effect: "none: an unsealed `allow` never lets a call through" }
+  : r.verdict === "notify" ? { effectKind: "none", effect: "none: an unsealed `notify` is ignored, a session never writes itself one" }
   : r.target === "*" ? { effectKind: "none", effect: "none: a `*` of the unsealed copy is not read; only a rule that names the call applies" }
   : r.verdict === "ask" ? { effectKind: "ask", effect: "asks the owner for a call it names, when the sealed rules would let it through" }
   : { effectKind: "deny", effect: "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception" }
@@ -153,13 +154,14 @@ export interface AgentPreview {
 }
 
 export type PreviewDecision =
-  | { kind: "pass"; ruleIds: string[] }
+  /** `notice`: the call goes through and a notice is written (`notify`). */
+  | { kind: "pass"; ruleIds: string[]; notice?: true }
   | { kind: "refuse"; code: string; rule?: string; ruleIds: string[]; final: boolean; exception: "none" | string[] }
   | { kind: "ask"; responders: string[]; fromDefaults: boolean; reason: string; rule?: string }
   | { kind: "path" }
 
 export const ASSUMED = [
-  "the agent is read as launched with its operator PROVED: for a session whose operator was named without proof, its own `allow` would have no effect",
+  "the agent is read as launched with its operator PROVED: for a session whose operator was named without proof, its own `allow` would have no effect, and its own `notify` would count only where it makes the answer stricter",
   "the agent is read as launched by nobody, with no launcher's rule above it",
 ]
 export const NOT_FORESEEN = [
@@ -172,8 +174,8 @@ export const NOT_FORESEEN = [
 const stepsText = (steps: ReadonlyArray<{ who?: string; all?: string[] }>): string[] => steps.map(s => s.who ?? `all(${(s.all ?? []).join(", ")})`)
 
 /** How a decision of the gate reads, without the payload, the operation id or any value of the call. */
-export function previewDecisionOf(d: GateDecision): PreviewDecision {
-  if (d.kind === "pass") return { kind: "pass", ruleIds: d.ruleIds }
+export function previewDecisionOf(d: GateDecision | GateAssessment): PreviewDecision {
+  if (d.kind === "pass" || d.kind === "would-pass") return { kind: "pass", ruleIds: d.ruleIds, ...(d.verdict === "notify" ? { notice: true as const } : {}) }
   if (d.kind === "refuse") {
     const r = d.refusal
     return { kind: "refuse", code: r.code, ...(r.rule !== undefined ? { rule: r.rule } : {}), ruleIds: r.ruleIds, final: r.final, exception: r.exception }
@@ -193,7 +195,7 @@ export async function previewForAgent(opts: {
   operator: string
   /** What the gate reads now (`readRulesNow`): the rules, whether the seal is missing, or `unreadable`. */
   loaded: LoadedRules | "unreadable"
-  call: Omit<GateCall, "site" | "payload" | "peek">
+  call: Omit<AssessCall, "site" | "payload" | "peek">
 }): Promise<AgentPreview> {
   const agent: AgentIdentity = { operator: opts.operator }
   const gate = createCallGate({

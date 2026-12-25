@@ -7,7 +7,7 @@ import { createRulesClient, takeCode, type Problem } from "./rules-client.js"
 import { GRANT_NOTE, problemTextFor, renderPreview, renderRules } from "./rules-render.js"
 import { esc } from "./render.js"
 import { createDraftController } from "./draft-controller.js"
-import { cardForm, DRAFT_LIFE_NOTE, EMPTY_FORM, removalForm, SEND_NOTE, type FormValues } from "./draft-model.js"
+import { cardForm, DRAFT_LIFE_NOTE, EMPTY_FORM, notifyNoteFor, removalForm, SEND_NOTE, type FormValues } from "./draft-model.js"
 import { realDoc } from "./draft-dom.js"
 import { paintDraft } from "./draft-view.js"
 import type { Verdict } from "./draft-read.js"
@@ -51,15 +51,22 @@ function boot(): void {
     kind: field("draft-kind").value === "remove" ? "remove" : "set",
     layerKind: field("draft-layer-kind").value === "group" ? "group" : field("draft-layer-kind").value === "agent" ? "agent" : field("draft-layer-kind").value === "defaults" ? "defaults" : "",
     layerName: field("draft-layer-name").value, target: field("draft-target").value,
-    verdict: (["allow", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
+    verdict: (["allow", "notify", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
     responders: field("draft-responders").value, exception: field("draft-exception").value,
     previewAgent: field("draft-preview-agent").value, previewTarget: field("draft-preview-target").value,
   })
+  const noteNotify = (): void => {
+    const note = getEl("draft-notify-note")
+    note.textContent = notifyNoteFor(field("draft-verdict").value)
+    note.hidden = note.textContent === ""
+  }
+  field("draft-verdict").addEventListener("change", noteNotify)
   /** Fills the form (values only, never sent) so the operator reads it and prepares the draft. */
   function fillForm(f: FormValues): void {
     field("draft-kind").value = f.kind; field("draft-layer-kind").value = f.layerKind; field("draft-layer-name").value = f.layerName
     field("draft-target").value = f.target; field("draft-verdict").value = f.verdict; field("draft-responders").value = f.responders
     field("draft-exception").value = f.exception; field("draft-preview-agent").value = f.previewAgent; field("draft-preview-target").value = f.previewTarget
+    noteNotify()
   }
   fillForm(EMPTY_FORM)
   getEl("draft-form").addEventListener("submit", ev => { ev.preventDefault(); void draft.prepare(formValues()) })

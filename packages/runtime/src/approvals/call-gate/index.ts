@@ -3,6 +3,6 @@ export { createDaemonCallGate, readConfigStrict, type DaemonCallGateOptions } fr
 export { installCallGate, installedCallGate } from "./installed.js"
 export { CallGateRefusal, buildRefusal, refusalResult } from "./refusal.js"
 export { intakeOf, factsOf, logPass } from "./use.js"
-export type { GateCall, GateDecision, GateOpen, GateRefusal, GateSite } from "./types.js"
+export type { AssessCall, GateAssessment, GateCall, GateDecision, GateOpen, GateRefusal, GateSite } from "./types.js"
 export { isAnswerTool } from "./exempt.js"
 export { gateHarnessPrompt } from "./harness.js"

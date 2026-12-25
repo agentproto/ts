@@ -259,7 +259,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           if (reach === false) reach = undefined
           approver = await (opts.approverOfTarget ?? approverFromConfig)(input.target)
           // With `approvals.rules`, the responders are the rule's for this agent and this target. A refusal of the target never closes the request: it stays open for the exception.
-          const ruled = await installedCallGate()?.check({ site: "daemon", target: input.target, payload, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}) })
+          const ruled = await installedCallGate()?.check({ site: "daemon", target: input.target, payload, look: true, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}) })
           if (ruled?.kind === "ask") ruleResponders = ruled.open.facts.responders
         } else if (kind === undefined || title === undefined || input.preview === undefined) {
           throw new Error("kind, title and preview are required without a target")

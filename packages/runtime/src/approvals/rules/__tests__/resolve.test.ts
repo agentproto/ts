@@ -401,3 +401,25 @@ describe("where the winning rule comes from (typed origin)", () => {
     expect(run(none, { target: "app:a/b" }).origin).toEqual({ kind: "none", copy: "none" })
   })
 })
+
+describe("notify", () => {
+  const rule = (verdict: string) => ({ defaults: { rules: { [SEND]: verdict } } })
+
+  it("is read as a verdict, of a rule and of a star", () => {
+    expect(state({ defaults: { "*": "notify", rules: { [SEND]: { decision: "notify" } } } }).state).toBe("ok")
+    expect(run(sealedOnly({ defaults: { "*": "notify" } }), { target: SEND })).toMatchObject({ verdict: "notify", responders: [], rule: "defaults:*" })
+  })
+
+  it("loses to a deny and an ask over every layer, and wins over an allow", () => {
+    const unnamed = (a: string, b: string) => run(sealedOnly({ agents: { a: { rules: { [SEND]: a } }, b: { rules: { [SEND]: b } } } }), { target: SEND }, {}).verdict
+    expect([unnamed("notify", "deny"), unnamed("notify", "ask"), unnamed("notify", "allow")]).toEqual(["deny", "ask", "ask"])
+    expect(run(sealedOnly(rule("notify")), { target: SEND }, {}).verdict).toBe("notify")
+  })
+
+  it("is never given by a tool's declared default", () => {
+    for (const declaredDefault of ["auto", "always", "on-mutate"] as const) {
+      expect(run(none, { target: SEND, declaredDefault }).verdict).toBeUndefined()
+      expect(run(sealedOnly({ defaults: {} }), { target: SEND, declaredDefault }).verdict).not.toBe("notify")
+    }
+  })
+})
