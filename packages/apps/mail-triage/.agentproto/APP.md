@@ -11,7 +11,11 @@ description: >-
 agents:
   - id: '@agentproto/triager'
     path: .agentproto/agents/triager/AGENT.md
-workflows: []
+  - id: '@agentproto/reply-writer'
+    path: .agentproto/agents/reply-writer/AGENT.md
+workflows:
+  - id: draft-reply
+    path: .agentproto/workflows/draft-reply/WORKFLOW.md
 exposes:
   prefix: mailtriage
   tools:

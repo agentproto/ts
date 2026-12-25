@@ -19,7 +19,7 @@ describe("mail-triage app", () => {
     const data = app.data as { seed?: string; dictionary?: string } | undefined
     expect(data?.seed).toBe(".agentproto/seed")
     expect(data?.dictionary).toBe(".agentproto/DATA.md")
-    expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/triager"])
+    expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/triager", "@agentproto/reply-writer"])
   })
 
   it("bundles the rules and run tools with cli drivers that pass the data dir", async () => {
