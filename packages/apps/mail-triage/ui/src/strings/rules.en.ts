@@ -1,3 +1,17 @@
 export const rulesEn = {
   "page.rules.title": "Rules",
+  "rules.intro": "These are the exact searches each pass runs, in this order. This page only reads them.",
+  "rules.family.label": "Label",
+  "rules.family.query": "Search",
+  "rules.family.action": "Action",
+  "rules.family.cap": "Cap per pass",
+  "rules.family.week": "Filed over 7 days",
+  "rules.family.off": "Switched off",
+  "rules.family.noLabel": "No label",
+  "rules.never.title": "Never filed",
+  "rules.never.empty": "Nothing is protected by name.",
+  "rules.guard.title": "Guard",
+  "rules.guard.help": "Added to every search, so these mails are never swept up.",
+  "rules.error.title": "The rules could not be read",
+  "rules.error.body": "Check that the app is running, then try again.",
 } as const

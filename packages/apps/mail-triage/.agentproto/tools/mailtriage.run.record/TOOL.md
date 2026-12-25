@@ -59,6 +59,8 @@ inputs:
               from: { type: string }
               subject: { type: string }
               reason: { type: string }
+              received_at: { type: string, description: "ISO date the mail arrived" }
+              thread_id: { type: string, description: "id of the conversation, as the mailbox connector names it" }
         errors:
           type: array
           items:

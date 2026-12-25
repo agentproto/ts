@@ -85,6 +85,30 @@ export function closure(packages, roots) {
   return names
 }
 
+/** Every relative file a package.json declares as an entry point (`main`,
+ *  `module`, `types`, and each target nested in `exports`). */
+function entryPoints(pkg) {
+  const collect = (value) => {
+    if (typeof value === "string") return [value]
+    return value && typeof value === "object" ? Object.values(value).flatMap(collect) : []
+  }
+  const all = [pkg.main, pkg.module, pkg.types, pkg.exports].flatMap(collect)
+  return [...new Set(all.map((file) => file.replace(/^\.\//, "")))]
+}
+
+/** Why a package cannot be packed yet, or null when it can. An entry point
+ *  under `dist/` needs the build output; any other one (a package shipped as
+ *  sources) must exist as declared. `exists` takes a path relative to the
+ *  package; a wildcard target names no single file, so it is not checked. */
+export function missingEntry(pkg, exists) {
+  const entries = entryPoints(pkg)
+  if (entries.some((file) => file.startsWith("dist/")) && !exists("dist")) {
+    return "has no dist/ (run pnpm build first)"
+  }
+  const missing = entries.find((file) => !file.startsWith("dist/") && !file.includes("*") && !exists(file))
+  return missing ? `has no ${missing}, declared as an entry point` : null
+}
+
 export const adapterPackage = (slug) => `@agentproto/adapter-${slug}`
 
 /** Shell commands that install a bundle inside a box (each idempotent). */
@@ -114,8 +138,8 @@ export function buildBundle({ outDir, adapters, log = console.error }) {
   const versions = {}
   for (const name of names) {
     const { dir, pkg } = packages.get(name)
-    const main = pkg.exports || pkg.main
-    if (main && !existsSync(join(dir, "dist"))) throw new Error(`bundle: ${name} has no dist/ (run pnpm build first)`)
+    const problem = missingEntry(pkg, (file) => existsSync(join(dir, file)))
+    if (problem) throw new Error(`bundle: ${name} ${problem}`)
     execFileSync("pnpm", ["pack", "--pack-destination", pkgDir], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] })
     versions[name] = pkg.version
   }
