@@ -194,6 +194,9 @@ export async function resolveEnvProfiles(
 }
 
 const SECRET_NAME_RE = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i
+/** Is this environment variable named like one that holds a secret? */
+export const isSecretEnvName = (name: string): boolean => SECRET_NAME_RE.test(name)
+
 const MIN_REDACT_LEN = 4
 const LITERAL_REDACT_LEN = 16
 
@@ -203,7 +206,7 @@ const LITERAL_REDACT_LEN = 16
 export function secretishLiteralValues(env: Record<string, string> | undefined): string[] {
   const out: string[] = []
   for (const [name, value] of Object.entries(env ?? {})) {
-    if (value.length >= MIN_REDACT_LEN && (SECRET_NAME_RE.test(name) || value.length >= LITERAL_REDACT_LEN)) {
+    if (value.length >= MIN_REDACT_LEN && (isSecretEnvName(name) || value.length >= LITERAL_REDACT_LEN)) {
       out.push(value)
     }
   }
