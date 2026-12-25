@@ -341,7 +341,7 @@ import {
 import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
-import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
+import { createActionGate, createFileActionJournal, installActionGate, installedActionGate } from "./permissions/action-gate.js"
 export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
 export * from "./permissions/index.js"
 import { createImportedCallGuard, installDaemonCallGate } from "./permissions/imported-call-gate.js"
@@ -383,7 +383,7 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"
+import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"; import { createGuardedToolCall } from "./tools/guarded-call/guarded-call.js"; import { inProcessTools, type InProcessTools } from "./tools/guarded-call/in-process-tools.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -3728,12 +3728,15 @@ export async function createGateway(
   // the `model_roles` tool serves (active workspace + daemon config + defaults).
   const resolveModelRoleId = async (role: string): Promise<string | undefined> =>
     (await modelRoles({ roles: [role] })).roles[0]?.model
-  const dispatchToolBox: { fn?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>; hint?: (name: string) => Promise<boolean | undefined> } = {}
+  const inProcessBox: { tools?: InProcessTools } = {}
+  const notReady = (name: string): Error => new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
   const dispatchTool = async (name: string, inputs: Record<string, unknown>): Promise<unknown> => {
-    if (!dispatchToolBox.fn) throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
-    return dispatchToolBox.fn(name, inputs)
+    if (!inProcessBox.tools) throw notReady(name)
+    return inProcessBox.tools.call(name, inputs)
   }
-  const dispatchToolHint = (name: string): Promise<boolean | undefined> => dispatchToolBox.hint?.(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
+  const dispatchToolHint = (name: string): Promise<boolean | undefined> => inProcessBox.tools?.hint(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
+  // The call a session's cron job or a principal-bound caller makes: restrictions recorded on the session, then the call gate.
+  const guardedToolCall = createGuardedToolCall({ tools: { call: dispatchTool, hint: dispatchToolHint }, sessions, actionGate: () => installedActionGate() })
 
   // AIP-41 event routines: the registrar resolves them, the wiring converts
   // each one to a reaction binding and swaps the runner's live set on every
@@ -3763,10 +3766,10 @@ export async function createGateway(
     },
   })
 
-  // Same forward-reference trick as `dispatchToolBox` above, for `app_install`'s
+  // Same forward-reference trick as `inProcessBox` above, for `app_install`'s
   // WORKFLOW.md tool-step validation (app-tools.ts) — it needs the SET of
   // dispatchable tool ids, not a dispatcher. Wired to the real internal
-  // McpServer's `_registeredTools` keys alongside `dispatchToolBox.fn` below.
+  // McpServer's registered tool names (`inProcessTools`).
   const listToolIdsBox: { fn?: () => Promise<string[]> } = {}
   const invalidateInternalToolServerBox: { fn?: () => void } = {}
   const invalidateInternalToolServer = (): void => {
@@ -3789,6 +3792,7 @@ export async function createGateway(
     ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}),
     getAuthProfile,
     dispatchTool,
+    toolGuard: guardedToolCall,
     workspace,
     persist,
     waitingOnSources,
@@ -5768,32 +5772,16 @@ export async function createGateway(
   // Wire `dispatchTool` to a real in-process McpServer now that
   // `mcpServerFactory` exists. Lazily built + cached on first use (not
   // here) so a daemon that never fires a `kind:"tool"` cron/routine job
-  // pays nothing extra at boot — see `dispatchToolBox`'s declaration above.
+  // pays nothing extra at boot — see `inProcessBox`'s declaration above.
   let internalToolServerPromise: ReturnType<typeof mcpServerFactory> | undefined
   invalidateInternalToolServerBox.fn = () => {
     internalToolServerPromise = undefined
   }
-  // `_registeredTools` is undeclared on `McpServer`'s public type: reached into here to CALL a handler in-process (no transport) and to read the `readOnlyHint` a tool was registered with.
-  const registeredTools = async (): Promise<Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> | undefined> => {
+  inProcessBox.tools = inProcessTools(async () => {
     if (!internalToolServerPromise) internalToolServerPromise = import("./orchestration/run-launchers-context.js").then(m => m.outsideRunLaunchers(() => mcpServerFactory())) // built out of any run's context: it lives longer than the first step that asks
-    const internalServer = await internalToolServerPromise
-    return (internalServer as unknown as { _registeredTools?: Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> })._registeredTools
-  }
-  dispatchToolBox.fn = async (name, inputs) => {
-    const tool = (await registeredTools())?.[name]
-    if (!tool) {
-      throw new Error(`routine/cron tool dispatch: unknown daemon tool "${name}"`)
-    }
-    return tool.handler(inputs, {})
-  }
-  // The `readOnlyHint` a daemon tool was registered with: what `withToolDenyGate` reads at registration, for a call that does not go through `/mcp`.
-  dispatchToolBox.hint = async name => (await registeredTools())?.[name]?.annotations?.readOnlyHint
-  listToolIdsBox.fn = async () => {
-    if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
-    const internalServer = await internalToolServerPromise
-    const internal = internalServer as unknown as { _registeredTools?: Record<string, unknown> }
-    return Object.keys(internal._registeredTools ?? {})
-  }
+    return internalToolServerPromise
+  })
+  listToolIdsBox.fn = () => inProcessBox.tools!.names()
 
   // AIP-41 routine registrar's first pass — scans `.routines/*/ROUTINE.md`
   // and registers a live cron job for every enabled cron-scheduled routine.

@@ -516,14 +516,13 @@ describe("what a step's tool does next is judged for the same sessions", () => {
 
 describe("the call token of a step when a launcher goes away", () => {
   const probe = (file: string) => `const fs=require("fs");const t=process.env.AGENTPROTO_APP_CALL_TOKEN||"";fs.writeFileSync(${JSON.stringify(file)},JSON.stringify({token:t,session:process.env.AGENTPROTO_CALLER_SESSION_ID||""}));console.log(JSON.stringify({listed:true}))`
-  const stepWith = async (sessions: { get(id: string): unknown }, onNote?: () => void) => {
+  const stepWith = async (sessions: { get(id: string): unknown }) => {
     const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
     const dir = await buildApp({ id: "@test/crm", prefix: "crm", passEnv: ["AGENTPROTO_APP_CALL_TOKEN", "AGENTPROTO_CALLER_SESSION_ID"], script: probe(out) })
     const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
     const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
       launchers: [{ sessionId: "sess_l", proved: true }],
       sessions: sessions as never,
-      ...(onNote ? { note: onNote } : {}),
     })
     const execute = Object.values(reg!.candidates[0]!.execute)[0]!
     await execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never)
@@ -535,8 +534,8 @@ describe("the call token of a step when a launcher goes away", () => {
     expect(seen.token).not.toBe("")
     expect(seen.session).toBe("sess_l")
   })
-  it("a launcher gone before the step: no token and no stale session", async () => {
-    expect(await stepWith({ get: () => undefined })).toEqual({ token: "", session: "" })
+  it("a launcher gone before the step: the step is refused, as a daemon tool step is", async () => {
+    await expect(stepWith({ get: () => undefined })).rejects.toThrow(/no longer exists/)
   })
   it("a launcher revoked while the step waited: no token", async () => {
     const { revokeCallTokensOf } = await import("../approvals/app-calls/tokens.js")
@@ -562,6 +561,33 @@ describe("the call token of a step when a launcher goes away", () => {
     const t = mintCallToken({ appId: "@test/crm", toolId: "crm.list", sessionProved: true })
     const v = verifyCallToken(t.token)
     expect(v.ok && v.grant.sessionProved).toBe(false)
+  })
+})
+
+describe("a workflow started by a session whose tool lists exclude a bundled app tool", () => {
+  const stepFor = async (toolRestrictions: Record<string, unknown>) => {
+    const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm", script: `require("fs").writeFileSync(${JSON.stringify(out)},"ran");console.log(JSON.stringify({listed:true}))` })
+    const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
+    const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
+      launchers: [{ sessionId: "sess_narrow", proved: true }],
+      sessions: { get: (id: string) => (id === "sess_narrow" ? { id, toolRestrictions } : undefined) } as never,
+    })
+    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
+    return { step: () => execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never), ran }
+  }
+
+  it("cannot run that tool step: refused before the driver runs", async () => {
+    const { step, ran } = await stepFor({ allowTools: ["file_read"] })
+    await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_narrow\).*tool lists/)
+    expect(await ran()).toBe(false)
+  })
+
+  it("runs it when the lists leave the tool in", async () => {
+    const { step, ran } = await stepFor({ denyTools: ["file_read"] })
+    await step()
+    expect(await ran()).toBe(true)
   })
 })
 

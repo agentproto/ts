@@ -498,12 +498,13 @@ it is never read from the workflow's inputs or from an environment.
 - Every tool step is judged for each of them, when the step runs: their explicit refusals (the tool deny list of a session, and a
   written rule that names the tool) apply as if each of them called the tool itself. A refusal fails the step with a message that names
   the tool. A step is never allowed more than the sessions behind the run.
-- The surface lists of a session (`allowTools`, `denyTools`, a profile) do not refuse a step, because a session may be limited on
-  purpose to start a workflow whose steps use other tools. A step outside them is reported in the daemon log, and runs.
+- The tool lists recorded for a session (`allowTools`, `denyTools`, a profile) refuse a tool step (a daemon tool or a tool an app
+  bundles) outside them, as the same session calling the tool would be refused. An app tool is admitted when one of the names it is
+  reachable under is in the lists. A tool step of a run whose starting session is gone is refused, since its lists can no longer be read.
 - The explicit refusals of all the sessions are checked first; only then are the written rules asked, one question per session. A
   person may therefore be asked once for each session behind the run.
 - A session's refusals are the copy it carried at launch together with what it is refused now, while it still exists.
-- A session that is gone is judged once, as an unidentified caller; a session still there is asked once, in its own name, and the call is not asked again in the name of nobody.
+- A session that goes away once its tool step has passed the lists is judged once, as an unidentified caller; a session still there is asked once, in its own name, and the call is not asked again in the name of nobody.
 - What the tool then does is judged for the same sessions, because they follow the call: a step that starts or retries a workflow
   (the new run keeps the whole list), calls an imported tool, calls an app tool, or starts an agent session (it gets their explicit
   refusals). While a step runs, the request proof of whoever started the run is cut off, so a step never counts as the operator or as
@@ -511,8 +512,8 @@ it is never read from the workflow's inputs or from an environment.
   (then only that name counts); a tool with none is matched on the general door (`app_tool_call`), its target and its id, the same list
   everywhere. The refusals of each session are brought up to date each time a gate asks (the copy taken at launch plus what the session is refused now), so a refusal added while the step waits is seen by the call that follows. An imported tool is called with no session identity, as before; the sessions are
   only judged for it.
-- A session that is gone by the time the step runs keeps the refusals it carried; the written rules see an unidentified caller (the
-  rule that asks the owner applies), never the operator.
+- A session that goes away after its tool step has passed the lists, or before a call the step makes, keeps the refusals it carried;
+  the written rules see an unidentified caller (the rule that asks the owner applies), never the operator.
 - A retry or an automatic resume reads the list written with the run; a retry by another session adds that session after the others,
   so the step must be allowed to all of them. The session told of the run is the one that retried, as before.
 - A run no session started (a request over HTTP, a schedule, the CLI) is judged exactly as before.

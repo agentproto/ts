@@ -9,7 +9,7 @@ import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from 
 import type { GateCall } from "../approvals/call-gate/index.js"
 import { APP_CALLER_SESSION_ENV } from "../sessions/contract.js"
 import type { SessionsRegistry } from "../sessions/types.js"
-import { surfaceNote } from "../tools/launcher-gate.js"
+import { listsRefusal } from "../tools/launcher-gate.js"
 import { outsideRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { pageOnlyIdsAt } from "./page-only/index.js"
 import { reachableNames } from "./reachable-names.js"
@@ -32,8 +32,6 @@ export interface WorkflowToolDeps {
   /** The sessions that started the run: each tool step is judged for each of them. None: judged as it always was (no session). */
   launchers?: readonly RunLauncher[]
   sessions?: Pick<SessionsRegistry, "get">
-  /** Told of a step that is outside a launcher's surface lists (it still runs). */
-  note?: (line: string) => void
 }
 
 /**
@@ -104,9 +102,10 @@ export async function resolveAppToolsForWorkflow(
           const refused = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
           if (refused) throw new Error(`tool "${tool.id}" is refused to the session that started this run (${l.sessionId}): ${refused.reason}`)
         }
+        // The recorded tool lists of each starting session, as for a daemon tool step; a session that is gone refuses the step.
         if (approvalDeps.sessions !== undefined) {
-          const note = surfaceNote({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions, apps: () => appRegistry.listApps() })
-          if (note !== undefined) approvalDeps.note?.(note)
+          const listed = listsRefusal({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions, apps: () => appRegistry.listApps() })
+          if (listed !== undefined) throw new Error(listed)
         }
         // The call is made for the latest of them (the one that is told of the run); the others are asked the same questions.
         const callFor = launchers.at(-1)

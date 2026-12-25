@@ -1441,8 +1441,7 @@ export interface RegisterAppToolsOptions {
   resolveAgentAdapter?: AgentAdapterResolver
   /**
    * Every daemon tool id currently dispatchable in-process (the internal
-   * McpServer's `_registeredTools` keys — same reach-in `dispatchTool`
-   * uses). `app_install` cross-checks every WORKFLOW.md `tool` step's id
+   * registered tool names — `inProcessTools`). `app_install` cross-checks every WORKFLOW.md `tool` step's id
    * against this set, listing every unknown one at once instead of
    * failing one step at a time deep into a run.
    */

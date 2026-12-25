@@ -293,12 +293,12 @@ describe("the opt-in warning reads what the lists read", () => {
   })
 })
 
-describe("the note for a step outside a launcher's lists", () => {
+describe("a step outside a launcher's lists", () => {
   const launchers = [{ sessionId: "sl", proved: true }]
   const sessions = { get: (id: string) => (id === "sl" ? ({ id, toolRestrictions: { allowTools: ["acme.items.list"] } } as never) : undefined) }
   it("resolves a name written with dots like the mount does", async () => {
-    const { surfaceNote } = await import("../tools/launcher-gate.js")
-    expect(surfaceNote({ tool: "items.list", names: ["acme_items_list"], launchers, sessions, apps })).toBeUndefined()
-    expect(surfaceNote({ tool: "acme.report", names: ["acme_report"], launchers, sessions, apps })).toMatch(/outside the tool lists/)
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    expect(listsRefusal({ tool: "items.list", names: ["acme_items_list"], launchers, sessions, apps })).toBeUndefined()
+    expect(listsRefusal({ tool: "acme.report", names: ["acme_report"], launchers, sessions, apps })).toMatch(/outside the tool lists/)
   })
 })
