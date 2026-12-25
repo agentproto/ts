@@ -12963,6 +12963,32 @@
     }
   },
   {
+    "name": "app_install_plan",
+    "description": "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, optional ones, and every problem that makes the plan not installable.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "description": "The app to install, as a catalog lists it. Give this or `dir`.",
+          "type": "string"
+        },
+        "catalogUrl": {
+          "description": "With `appId`: the catalog to look in first (the entry's `catalogUrl` in `app_catalog`).",
+          "type": "string"
+        },
+        "dir": {
+          "description": "Absolute path of a local app directory to install. Give this or `appId`.",
+          "type": "string"
+        },
+        "refresh": {
+          "description": "Bypass the 5-minute in-memory catalog cache.",
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "app_resync",
     "description": "An app installed from a catalog (`source.catalogId`) follows that catalog's current entry: a newer release (different digest/commit, version not lower) is staged from the entry's own URL and verified against its digest. Re-check an app installed from git or a `.agentapp` against its source and reinstall it if the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. `.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall (data dir kept). Apps installed from a local `dir` have no source to resync.",
     "inputSchema": {
