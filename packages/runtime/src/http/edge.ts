@@ -29,7 +29,6 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
-import type { AppRegistry } from "../apps/registry.js"
 import { consumerAppOf } from "../tools/exposed-tools-policy.js"
 import { markRequestApp } from "../apps/device-grant/request-app.js"
 import { currentCallerProof } from "../operator-proof/context.js"
@@ -82,13 +81,13 @@ function related(a: string, b: string): boolean {
 }
 
 /** The input with the daemon's own reading of app ids (`resolveInstalledAppId`, as the routes use) and of which ids are apps. */
-export function isolationInputOf(registry: { getApp(id: string): unknown; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string }[] }, input: IsolationInput): IsolationInput {
+export function isolationInputOf(registry: { getApp(id: string): { appId?: string } | undefined; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string; agents?: readonly { path: string }[] }[] }, input: IsolationInput): IsolationInput {
   return {
     ...input,
     appOfRun: id => registry.getRun?.(id)?.appId,
     appsOfWorkflow: id => (registry.listApps?.() ?? []).filter(a => (a as { workflows?: readonly { id: string }[] }).workflows?.some(w => w.id === id)).map(a => a.appId),
     appsOfDir: dir => (registry.listApps?.() ?? []).filter(a => related(dir, a.dir)).map(a => a.appId),
-    agentApp: meta => consumerAppOf(registry as unknown as AppRegistry, meta)?.appId,
+    agentApp: meta => consumerAppOf(registry, meta)?.appId,
     canonical: id => resolveInstalledAppId(registry, id) ?? canonicalAppId(id),
     known: id => registry.getApp(id) !== undefined || resolveBuiltinPanelUi(id, "http://daemon.invalid") !== undefined,
   }

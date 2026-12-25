@@ -25,7 +25,7 @@ import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { installIsolation, installRoutines, installRunApps } from "../apps/isolated/reach.js"
 import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from "../http/edge.js"
-const isolatedInput = (reg: { getApp(id: string): unknown }, i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
+const isolatedInput = (reg: Parameters<typeof isolationInputOf>[0], i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
