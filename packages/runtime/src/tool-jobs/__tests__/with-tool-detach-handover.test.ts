@@ -15,7 +15,7 @@ import { z } from "zod"
 import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../../sessions/sessions.js"
 import { resolveDetach } from "../detach-config.js"
-import { createToolJobRegistry } from "../registry.js"
+import { createToolJobRegistry, type ToolJobRegistryImpl } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, type ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
@@ -29,8 +29,11 @@ function idleAgent(sessionId: string): AgentSessionLike {
 }
 
 let tmp: string
-afterEach(() => {
+const registries: ToolJobRegistryImpl[] = []
+// The registry writes its records in the background: wait for them to land before the directory is removed.
+afterEach(async () => {
   vi.useRealTimers()
+  await Promise.all(registries.splice(0).map(r => r.idle()))
   rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -40,6 +43,7 @@ async function setup(opts: { adapter?: WaitDetachAdapter } = {}) {
   const bus = createSessionEventBus()
   const sessions = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
   const registry = createToolJobRegistry({ dir })
+  registries.push(registry)
   const reports: ToolJob[] = []
   registry.onSettle(j => reports.push(j))
   // The daemon's wiring (`startToolJobs`): a superseded caller's jobs move to its successor.

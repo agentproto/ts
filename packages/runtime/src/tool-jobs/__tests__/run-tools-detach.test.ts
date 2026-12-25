@@ -18,7 +18,7 @@ import type { ConversationRun, ConversationRunner } from "../../conversations/co
 import { juryRunView, registerJuryTools } from "../../orchestration/jury-tools.js"
 import type { JuryRun, JuryRunner } from "../../orchestration/jury-runner.js"
 import { isBuiltinDetachTool, isDetachRunTool, resolveDetach } from "../detach-config.js"
-import { createToolJobRegistry } from "../registry.js"
+import { createToolJobRegistry, type ToolJobRegistryImpl } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import type { DetachSetting, ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
@@ -130,12 +130,14 @@ const kits: Kit[] = [
 ]
 
 const tempDirs: string[] = []
+const registries: ToolJobRegistryImpl[] = []
 
 async function harness(kit: Kit, settings: { hostDefault?: DetachSetting; wakeable?: boolean } = {}) {
   const raw = new McpServer({ name: "t", version: "0" })
   const dir = mkdtempSync(join(tmpdir(), "tj-"))
   tempDirs.push(dir)
   const registry = createToolJobRegistry({ dir })
+  registries.push(registry)
   const reports: ToolJob[] = []
   registry.onSettle(j => reports.push(j))
   const server = withToolDetach(raw, {
@@ -200,8 +202,10 @@ async function until(cond: () => boolean): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 })
-afterEach(() => {
+// The registry writes its records in the background: wait for them to land before the directory is removed.
+afterEach(async () => {
   vi.useRealTimers()
+  await Promise.all(registries.splice(0).map(r => r.idle()))
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 

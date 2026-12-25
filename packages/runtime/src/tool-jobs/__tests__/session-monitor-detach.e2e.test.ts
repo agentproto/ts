@@ -20,7 +20,7 @@ import { wireSessionFollow } from "../../orchestration/session-follow.js"
 import { wireRetirementCleanup } from "../../automation/retirement-cleanup.js"
 import { registerOrchestrationTools } from "../../orchestration/orchestration-tools.js"
 import { resolveDetach } from "../detach-config.js"
-import { createToolJobRegistry } from "../registry.js"
+import { createToolJobRegistry, type ToolJobRegistryImpl } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import { waitAdapterOf } from "../wait-adapters.js"
 import { withToolDetach } from "../with-tool-detach.js"
@@ -61,13 +61,16 @@ function scriptedAgent(sessionId: string) {
 describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
   let tmp: string
   let jobsDir: string
+  const registries: ToolJobRegistryImpl[] = []
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "monitor-e2e-"))
     jobsDir = join(tmp, "jobs")
   })
-  afterEach(() => {
+  // The registry writes its records in the background: wait for them to land before the directory is removed.
+  afterEach(async () => {
     vi.useRealTimers()
+    await Promise.all(registries.splice(0).map(r => r.idle()))
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -104,6 +107,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       log: () => {},
     })
     const jobs = createToolJobRegistry({ dir: jobsDir })
+    registries.push(jobs)
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
     // The daemon's wiring (`startToolJobs`): a superseded caller's jobs move to its successor.
