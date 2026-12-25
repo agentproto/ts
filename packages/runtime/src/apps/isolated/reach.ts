@@ -153,7 +153,7 @@ const fromWorkflowRun = (a: Record<string, unknown>): string[] => { if (runApp =
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
 const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
-export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean }
+export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean; /** The job as the scheduler holds it, for `jobOwnerUnknown`. */ jobOf(jobId: string): { createdBy?: { kind: string }; label?: string } | undefined }
 let routines: RoutineLookup | undefined
 /** How the daemon names the app a routine or a job was made for (the registrar's, never read from a name); returns a function that puts back what was there. */
 export function installRoutines(r: RoutineLookup | undefined): () => void { const before = routines; routines = r; return () => { if (routines === r) routines = before } }
@@ -162,18 +162,31 @@ export function installRoutines(r: RoutineLookup | undefined): () => void { cons
 // An id is also read for what it says: `<appId>/…` of an isolated app names that app. A source more only ever closes.
 const namedByRef = (ref: string): string[] => (isolationInvalid(installed) ? [""] : [...isolatedIdsOf(installed)].filter(id => ref.startsWith(`${id}/`)))
 /** Every app that may own a routine: what the registrar knows, and what the id itself says. */
-export const routineApps = (l: RoutineLookup, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
+export const routineApps = (l: Pick<RoutineLookup, "appsOfRoutine">, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
 /** The same for a job: its own record, and the routine its label names. */
-export const jobApps = (l: RoutineLookup, jobId: string): string[] => {
+export const jobApps = (l: Pick<RoutineLookup, "appsOfJob" | "routineOfJob">, jobId: string): string[] => {
   const ref = l.routineOfJob(jobId)
   return [...new Set([...l.appsOfJob(jobId), ...(ref !== undefined ? namedByRef(ref) : [])])]
 }
 // Not installed, or not settled: the owners are not known, and the doubt closes for every isolated app.
 const orEvery = (known: string[]): string[] => (routines === undefined || !routines.settled() ? [...new Set([...known, ...everyIsolated()])] : known)
 const fromRoutineRef = (a: Record<string, unknown>): string[] => { const ref = String(a.ref ?? ""); return orEvery(routines ? routineApps(routines, ref) : []) }
-const fromJobId = (a: Record<string, unknown>): string[] => { const id = String(a.jobId ?? ""); return orEvery(routines ? jobApps(routines, id) : []) }
+/**
+ * The one definition of "the job's owner is not known": no job record while the registrar has not finished its first pass; a job the system made whose label
+ * no longer reads `routine:` (renamed, so the registrar's link to its app is gone); a `routine:` job the registrar has not settled yet. The output read and the change are both judged on it.
+ */
+export const jobOwnerUnknown = (job: { createdBy?: { kind: string }; label?: string } | undefined, settled: boolean): boolean => {
+  if (job === undefined) return !settled
+  if (job.createdBy?.kind !== "system") return false
+  return job.label?.startsWith("routine:") ? !settled : true
+}
+const fromJobId = (a: Record<string, unknown>): string[] => {
+  const id = String(a.jobId ?? "")
+  const known = routines ? jobApps(routines, id) : []
+  return orEvery(routines !== undefined && known.length === 0 && jobOwnerUnknown(routines.jobOf(id), routines.settled()) ? [...known, ...everyIsolated()] : known)
+}
 // "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
-const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
+export const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
 const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
 const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
 

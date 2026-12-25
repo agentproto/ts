@@ -32,7 +32,7 @@ afterEach(() => { restore?.(); restore = undefined; for (const d of dirs.splice(
 /** Everything that closes on doubt, answered under one installed input and one routine lookup state. */
 function snapshot(input: IsolationInput, settled: boolean): string[] {
   const restoreIso = installIsolation(input)
-  const restoreRoutines = installRoutines({ appsOfRoutine: () => [], appsOfJob: () => [], routineOfJob: () => undefined, settled: () => settled })
+  const restoreRoutines = installRoutines({ appsOfRoutine: () => [], appsOfJob: () => [], routineOfJob: () => undefined, settled: () => settled, jobOf: () => undefined })
   const dir = mkdtempSync(join(tmpdir(), "panel-required-"))
   dirs.push(dir)
   const out: string[] = []

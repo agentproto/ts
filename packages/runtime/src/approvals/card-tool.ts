@@ -71,6 +71,9 @@ function cardDecideDriver(): DriverHandle {
       [CARD_DECIDE_TOOL_ID]: async ({ input, context }) => {
         const { engine } = context as CardDecideContext
         const { approvalId, decision, ticket } = input as CardDecideInput
+        // The ticket was minted for a reader who could see the request; whoever uses it now must still be able to. The request stays pending.
+        const asked = engine.get(approvalId)
+        if (asked !== undefined && isWithheldFor(asked, mayReadByReach)) throw new Error(APPROVAL_WITHHELD)
         try {
           const record = await engine.decideByChannel(
             approvalId,

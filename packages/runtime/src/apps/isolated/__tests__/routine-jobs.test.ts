@@ -2,6 +2,8 @@ import type { IncomingMessage } from "node:http"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { createCronScheduler } from "../../../automation/cron-scheduler.js"
@@ -14,6 +16,9 @@ import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import { routineJobGuards } from "../../../workflows/routine-job-app.js"
 import { appDoorRefusal, installIsolation, installRoutines, isolatedAppRefusal, runWithReach } from "../reach.js"
 import { readIsolationSetting } from "../settings.js"
+import { handleCron } from "../../../http/routes/cron.js"
+import { runWithProof } from "../../../operator-proof/context.js"
+import type { CallerProof } from "../../../operator-proof/caller.js"
 
 const RULES = "@acme/rules-desk"
 const OTHER = "@acme/other-desk"
@@ -56,13 +61,16 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: record, appRoutines: () => { if (!control.readable) throw new Error("apps not readable"); return [src(RULES)] }, appRoutineEnabled: () => control.enabled })
   const reg = registrar
   const restoreIso = restore
-  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled() })
+  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled(), jobOf: id => inner.get(id) })
   restore = () => { restoreRoutines(); restoreIso?.() }
   if (reconcile) await registrar.reconcile()
   const job = scheduler.list().find(j => j.label === `routine:${RULES}/nightly`)!
   return { scheduler, inner, events, registrar, job, seen, src, dir, file }
 }
-const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
+const noOrigin = { headers: {}, socket: { localPort: 4711 } } as unknown as IncomingMessage
+const operatorProof: CallerProof = { kind: "operator" }
+const asOperator = <T,>(fn: () => T): T => runWithReach(noOrigin, () => runWithProof({ current: () => operatorProof }, fn))
+const page = { headers: { origin: "http://other.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
 
 describe("a routine an app declares fires with no request, and acts for that app only while the job is the registrar's own", () => {
   it("an intact job reaches the isolated app, and a request-made fire of it does not", async () => {
@@ -260,6 +268,46 @@ describe("what is announced about such a job, and the window before the registra
       expect(JSON.stringify(events.filter(e => e.jobId === routine.id))).not.toMatch(/SECRET-OF-APP/)
       expect(JSON.stringify(events.filter(e => e.jobId === plain.id))).toMatch(/SECRET-OF-APP/)
     } finally { scheduler.shutdown() }
+  })
+  it("after the first pass, a system job that is no longer labelled as a routine has an owner nobody knows: its output is read by a proven operator with no Origin and by no one else, and an operator's job is left alone", async () => {
+    const { scheduler, inner } = await rig()
+    try {
+      const lost = await inner.create({ label: "renamed-by-hand", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      await inner.run(lost.id); await inner.run(plain.id)
+      const read = (id: string) => JSON.stringify([scheduler.get(id), scheduler.runs({ jobId: id })])
+      const asRequest = <T,>(r: IncomingMessage, proof: CallerProof, fn: () => T): T => runWithReach(r, () => runWithProof({ current: () => proof }, fn))
+      const operator: CallerProof = { kind: "operator" }
+      const anonymous: CallerProof = { kind: "anonymous" }
+      expect(asRequest(noOrigin, operator, () => read(lost.id))).toMatch(/SECRET-OF-APP/)
+      expect(asRequest(page, operator, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(asRequest(noOrigin, anonymous, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(runWithReach(page, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(asRequest(page, operator, () => read(plain.id))).toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+  it("a change to such a job is refused to a page by the tool and by PATCH and DELETE /cron/:id, and it stays as it was; an operator's job is changed", async () => {
+    const { scheduler, inner } = await rig()
+    const server = createServer((req, res) => {
+      const path = new URL(req.url ?? "/", "http://x").pathname
+      void runWithReach(req, () => runWithProof({ current: () => operatorProof }, () => handleCron(req, res, path, scheduler))).then(handled => { if (!handled) { res.writeHead(404); res.end() } })
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const lost = await inner.create({ label: "renamed-by-hand", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      for (const tool of ["cron_update", "cron_delete"]) {
+        expect(runWithReach(page, () => appDoorRefusal(tool, { jobId: lost.id })), tool).toBeDefined()
+        expect(runWithReach(page, () => appDoorRefusal(tool, { jobId: plain.id })), tool).toBeUndefined()
+        expect(asOperator(() => appDoorRefusal(tool, { jobId: lost.id })), tool).toBeUndefined()
+      }
+      const call = (method: string, id: string, origin?: string) => fetch(`${base}/cron/${id}`, { method, headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, ...(method === "PATCH" ? { body: JSON.stringify({ label: `routine:${RULES}/nightly` }) } : {}) })
+      expect((await call("PATCH", lost.id, "http://other.example")).status).toBe(403)
+      expect((await call("DELETE", lost.id, "http://other.example")).status).toBe(403)
+      expect(inner.get(lost.id)?.label).toBe("renamed-by-hand")
+      expect((await call("PATCH", plain.id, "http://other.example")).status).not.toBe(403)
+    } finally { scheduler.shutdown(); await new Promise<void>(resolve => server.close(() => resolve())) }
   })
   it("with no app isolated, the window holds nothing back", async () => {
     const { scheduler, inner } = await rig([], false)
