@@ -35,12 +35,11 @@ import { boxLoginDeclFor, type SpawnDefaultsConfig, type DefaultsAdapterAuthConf
 import { type BundleValidationMode, type BundlesFile } from "../bundles.js"
 import { type ImportedMcpsConfig } from "../mcp/imports.js"
 import { type ImportedSkillsConfig } from "../skill-imports.js"
-import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
-import { modelApplyMismatch, modelApplyWarning } from "../model-apply-mismatch.js"
+import { startedModelFields } from "./session-spawn/model-fallback.js"
 import { emitLaunchWarnings } from "./session-spawn/spawn-helpers.js"
 import { SANDBOX_BRANCH_PREFIX, type CheckpointRestoreSnapshot } from "../sandbox/workspace-remote.js"
 import { formatDeliveryNotice, resolveSandboxCheckpointConfig, type SandboxDeliveryRecord, type SandboxDeliveryTarget, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
-import { getAuthProfile, type CostBudget } from "@agentproto/auth"
+import { type CostBudget } from "@agentproto/auth"
 import type { Posture, RouteSpec, ContextProfile, EffortLevel } from "../config/session-config.js"
 import { type ContextContinuityPolicy, type ContextSettings } from "../lifecycle/context-continuity.js"
 import { resolvePosture } from "../canonical-posture.js"
@@ -1554,6 +1553,19 @@ async function spawnAgentSessionOnce(
             await localStartOptions(finalCwd, () => registry.pulseActivity(pendingDesc.id)),
           )
           if (resumed) Object.assign(pendingDesc, resumedLineageFields())
+          // The record was made before the harness answered: correct the model it names.
+          const started = await startedModelFields({
+            session: agentSession,
+            sentModel: pendingDesc.model,
+            modelIsDefault: launchConfig.modelIsDefault === true,
+            route: descriptorRoute,
+            accessProfileRef: accessProfileEcho?.profileRef,
+          })
+          if (started.warnings.length > 0) {
+            if (!started.fields.route) delete pendingDesc.route
+            Object.assign(pendingDesc, started.fields)
+            registry.emitHarnessWarning(pendingDesc.id, started.warnings, ctx.input.label)
+          }
           let asyncPrompt = ctx.effectivePrompt
           if (ctx.input.posture !== undefined) {
             const resolution = resolvePosture(ctx.input.posture, agentSession.availableModes ?? [])
@@ -2012,36 +2024,14 @@ async function spawnAgentSessionOnce(
     }
 
     const defaultModel = resolved?.defaultModel
-    // A connect-time model-apply rejection means the live session is NOT on the
-    // requested model. Record it on the descriptor (plus a visible warning) and
-    // prefer whatever model the adapter actually reports, instead of letting
-    // the descriptor and every usage_snapshot keep claiming the request.
-    const mismatch = modelApplyMismatch({
-      ...(agentSession.modelApplyRejection ? { rejection: agentSession.modelApplyRejection } : {}),
-      ...(agentSession.availableConfigOptions
-        ? { availableConfigOptions: agentSession.availableConfigOptions }
-        : {}),
+    const { fields: modelFields, warnings: mismatchWarnings } = await startedModelFields({
+      session: agentSession,
+      sentModel: ctx.input.model || defaultModel,
+      modelIsDefault: launchConfig.modelIsDefault === true,
+      route: descriptorRoute,
+      accessProfileRef: accessProfileEcho?.profileRef,
     })
-    const mismatchWarnings: string[] = mismatch ? [modelApplyWarning(mismatch)] : []
-    if (mismatch) spawnWarnings.push(...mismatchWarnings)
-    // The adapter-reported fallback can itself sit outside the attached
-    // profile's allow-list (the spawn gate validated the REQUESTED model). Do
-    // not silently bill past the contract: surface it as a warning.
-    if (mismatch?.reportedModel && accessProfileEcho) {
-      const profile = await getAuthProfile(accessProfileEcho.profileRef)
-      if (
-        profile &&
-        !profileAllowsModelId(profile, mismatch.reportedModel, {
-          ...(descriptorRoute?.gateway ? { route: descriptorRoute.gateway } : {}),
-        })
-      ) {
-        mismatchWarnings.push(
-          `[model] adapter is running "${mismatch.reportedModel}", which auth profile ` +
-            `"${profile.id}" does not allow; this session may bill outside the profile's curation.`,
-        )
-        spawnWarnings.push(mismatchWarnings.at(-1)!)
-      }
-    }
+    spawnWarnings.push(...mismatchWarnings)
     // The daemon-composed part of the initial prompt (role disposition +
     // lineage line + AGENTS.md + posture) sits AHEAD of the caller's own
     // `prompt`. Recover it now that `effectivePrompt` is final so it can be
@@ -2078,20 +2068,10 @@ async function spawnAgentSessionOnce(
       ...(resolved?.authDescriptor?.modelDerivedApiKey !== undefined
         ? { modelDerivedApiKey: resolved.authDescriptor.modelDerivedApiKey }
         : {}),
-      ...(mismatch
-        ? mismatch.reportedModel
-          ? { model: mismatch.reportedModel, activeModel: mismatch.reportedModel }
-          : {}
-        : ctx.input.model
-          ? { model: ctx.input.model }
-          : defaultModel
-            ? { model: defaultModel }
-            : {}),
-      ...(mismatch ? { modelApplyRejection: mismatch.rejection } : {}),
+      ...modelFields,
       ...(ctx.input.mode ? { mode: ctx.input.mode } : {}),
       ...(ctx.input.effort ? { effort: ctx.input.effort as EffortLevel } : {}),
       ...(ctx.input.posture !== undefined ? { posture: ctx.input.posture } : {}),
-      ...(descriptorRoute && !(mismatch && launchConfig.modelIsDefault) ? { route: descriptorRoute } : {}), // the route of a default that gave way is not the running model's
       ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
       ...(accessProfileEcho ? { accessProfile: accessProfileEcho } : {}),
       ...(accessSlotOf(accessProfileEcho, accessSlotByProfile, ctx.input.accessSlot)),

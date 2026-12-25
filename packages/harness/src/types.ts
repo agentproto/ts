@@ -1449,6 +1449,9 @@ export interface AgentCliStartOptions {
    * machine (no key for its provider), the session starts on the CLI's own
    * default instead of being refused, and `modelApplyRejection` says so. Leave
    * unset for a requested model, which must apply or refuse the start.
+   * Only for `models.apply: "config"`: a `/model` turn (`"command"`) answers in
+   * free text, which cannot tell "not served" from any other failure, nor say
+   * which model runs, so that path still refuses.
    */
   modelIsDefault?: boolean
   /**

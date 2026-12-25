@@ -1415,7 +1415,8 @@ export function createAgentCliRuntime(
       // the command-apply case today) the SAME guard as the config path
       // above applies: an unacknowledged/failed switch means the session is
       // on a model — and a bill — the operator didn't name, so refuse the
-      // spawn instead of continuing silently.
+      // spawn instead of continuing silently. `modelIsDefault` does not relax
+      // it here, see that option's doc.
       if (optModel && modelApply === "command") {
         // A failed switch is reported, never thrown; only the deadline throws,
         // and it is fatal for every adapter: a CLI that stopped answering here

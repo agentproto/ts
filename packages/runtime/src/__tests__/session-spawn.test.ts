@@ -5034,6 +5034,40 @@ describe("spawnAgentSession — async worktree provisioning (WP-F)", () => {
     expect(registry.get(result.descriptor.id)?.cwd).toBe(WORKTREE)
   })
 
+  it("a default the harness did not serve: the record made before the start is corrected, and warned about", async () => {
+    const DEFAULT = "anthropic/claude-sonnet-5-5"
+    storeKeys.value = {}
+    const resolveAgentAdapter = (async () => ({
+      startSession: async () => ({
+        ...fakeAgentSession(),
+        modelApplyRejection: { requested: DEFAULT, reason: `model not found: ${DEFAULT}` },
+        availableConfigOptions: [{ id: "model", currentValue: "opencode/big-pickle" }],
+      }),
+      commandPreview: "mock-adapter",
+      authDescriptor: { modelDerivedApiKey: true },
+      defaultModel: DEFAULT,
+      routeSelection: "derived-from-model",
+    })) as unknown as AgentAdapterResolver
+    const { registry, deps } = baseDeps({ resolveAgentAdapter })
+    const warn = vi.spyOn(registry, "emitHarnessWarning")
+    const { provisionWorktree, resolve } = deferredProvisioner()
+    const result = await spawnAgentSession(
+      { ...deps, provisionWorktree, resolveWorktreeIsolation: pinMode("on-request") },
+      { adapter: "opencode", cwd: ORIGINAL, worktree: { async: true } },
+    )
+    if (!result.ok) throw new Error("expected success")
+    const id = result.descriptor.id
+    expect(registry.get(id)?.model).toBe(DEFAULT)
+
+    resolve(isolated)
+    await vi.waitFor(() => expect(registry.get(id)?.status).toBe("running"))
+    const desc = registry.get(id)
+    expect(desc).toMatchObject({ model: "opencode/big-pickle", activeModel: "opencode/big-pickle" })
+    expect(desc?.modelApplyRejection?.requested).toBe(DEFAULT)
+    expect(desc?.route).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(id, [expect.stringContaining('running "opencode/big-pickle"')], undefined)
+  })
+
   // E75: executor PRs opened from daemon worktrees carried no provenance
   // footer. The async branch started the driver with no `env` at all, so
   // the child had neither its identity vars nor the `gh` provenance shim on

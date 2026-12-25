@@ -273,6 +273,22 @@ describe("derived-from-model spawn guard — apply:'command' (hermes-style)", ()
     warnSpy.mockRestore()
   })
 
+  it("refuses a default nobody asked for too: the reply cannot say the id is not served", async () => {
+    scriptedEvents = [
+      { kind: "text-delta", sessionId: "acp-sess-1", text: "Unknown model: bogus/model" },
+      { kind: "turn-end", sessionId: "acp-sess-1", reason: "completed" },
+    ] as import("../types.js").StreamEvent[]
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await expect(
+      createAgentCliRuntime(commandDerivedDef).start({
+        cwd: "/tmp",
+        config: { options: { model: "bogus/model" } },
+        modelIsDefault: true,
+      }),
+    ).rejects.toThrow(/refusing to start on the default model/)
+    warnSpy.mockRestore()
+  })
+
   it("starts normally when the /model switch is acknowledged", async () => {
     scriptedEvents = [
       {
