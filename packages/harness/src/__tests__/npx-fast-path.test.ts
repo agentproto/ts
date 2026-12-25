@@ -198,6 +198,14 @@ describe.skipIf(process.platform === "win32")("resolveInstalledLaunch", () => {
     expect(launch(["--with", "other@2.0.0", "-y", SPEC_ACME])?.args).toEqual(["--with", "other@2.0.0"])
   })
 
+  it("drops every consent flag, and never guesses between a package and an option's value", () => {
+    seedGlobal("a", NAME, "1.0.0", "cli")
+    expect(launch(["-y", "--yes=true", SPEC_ACME, "acp"])?.args).toEqual(["acp"])
+    expect(launch([SPEC_ACME, "acp"])?.args).toEqual(["acp"])
+    expect(() => launch(["--with", "other@2.0.0", SPEC_ACME])).toThrow(/package not found/)
+    expect(() => launch(["-y", "@acme/cli"])).toThrow(/package not found/)
+  })
+
   it("names the package it did not find", () => {
     expect(() => launch(["--profile", "work", "-y", SPEC_ACME])).toThrow(/installed @acme\/cli@1\.0\.0, which is not installed/)
   })

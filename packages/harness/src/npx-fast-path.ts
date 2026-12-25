@@ -56,17 +56,18 @@ function parseExactSpec(spec: string): { name: string; version: string } | undef
   return m ? { name: m[1]!, version: m[2]! } : undefined
 }
 
-/** Where the pinned package stands in an `npx` argv: the exact spec after
- *  `-y`, else the first one. An option's own value can come before it. */
+/** Where the pinned package stands in an `npx` argv: the exact spec right after
+ *  `-y`, else the first argument when it is one. Anywhere else it could be the
+ *  value of an option, so nothing is found rather than a wrong name. */
 function findPinnedSpec(args: readonly string[]): { index: number; name: string; version: string } | undefined {
   const specs = args.flatMap((arg, index) => {
     const pin = parseExactSpec(arg)
     return pin ? [{ index, ...pin }] : []
   })
-  return specs.find(s => isNpxYes(args[s.index - 1])) ?? specs[0]
+  return specs.find(s => isNpxYes(args[s.index - 1])) ?? specs.find(s => s.index === 0)
 }
 
-const isNpxYes = (arg: string | undefined): boolean => arg === "-y" || arg === "--yes"
+const isNpxYes = (arg: string | undefined): boolean => arg !== undefined && /^(-y|--yes(=.*)?)$/.test(arg)
 
 /** npm's own rule (`get-bin-from-manifest`): a lone bin wins, also under
  *  several names (`@opencode/cli`), and the first name is the one it runs;
@@ -209,11 +210,13 @@ export function resolveInstalledLaunch(
 ): InstalledLaunch | undefined {
   if (platform === "win32" || basename(bin) !== "npx") return undefined
   const at = findPinnedSpec(args)?.index
-  const spec = at === undefined ? args.find(a => !a.startsWith("-")) : args[at]
   const pin = findPinnedPackage(bin, args, env, home)
-  if (at === undefined || !pin?.installed) {
+  if (at === undefined) {
+    throw new Error(`agent-cli '${id}': package not found: an app's session runs an installed package, and this agent's \`npx\` command does not name one at an exact version.`)
+  }
+  if (!pin?.installed) {
     throw new Error(
-      `agent-cli '${id}': an app's session runs the installed ${spec ?? "package"}, which is not installed on this machine. ` +
+      `agent-cli '${id}': an app's session runs the installed ${args[at]}, which is not installed on this machine. ` +
         `Run \`agentproto install ${id}\`, then start the app again.`,
     )
   }
@@ -222,7 +225,7 @@ export function resolveInstalledLaunch(
     // The real script: a link next to it may not be visible in the confinement.
     bin: realpathSync(pin.installed.bin),
     // Only npx's own consent flag goes: what stands before the package is the adapter's.
-    args: [...args.slice(0, isNpxYes(args[at - 1]) ? at - 1 : at), ...args.slice(at + 1)],
+    args: [...args.slice(0, at).filter(a => !isNpxYes(a)), ...args.slice(at + 1)],
     // A linked checkout is not an installed package: its directory is not opened.
     readPaths: packageDir.endsWith(join(sep, "node_modules", pin.name)) ? [packageDir] : [],
   }

@@ -521,9 +521,12 @@ describe("agentproto install — version_check presence gating", () => {
       spawnDispatch({ code: 127, stdout: "" })
       const io = captureStdio()
 
-      expect(await runInstall(["agent"])).toBe(0)
+      // The steps run, and the command is still silent: that is a failure.
+      expect(await runInstall(["agent"])).toBe(1)
 
       expect(io.out.join("")).toContain("'agent' does not answer (check exited 127). Installing it again.")
+      expect(io.out.join("")).not.toContain("'agent' installed.")
+      expect(io.err.join("")).toContain("still does not answer")
       expect(io.out.join("")).not.toContain("already installed")
       expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(true)
       io.restore()
@@ -566,11 +569,11 @@ describe("agentproto install — version_check presence gating", () => {
         spawnDispatch({ code: 0, stdout: "2.6.7\n" })
         const io = captureStdio()
 
-        expect(await runInstall(["opencode"])).toBe(0)
+        // The mocked npm installs nothing: still out of reach is a failure.
+        expect(await runInstall(["opencode"])).toBe(installs ? 1 : 0)
 
         expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(installs)
         expect(io.out.join("").includes("not the npm package it runs, @opencode/cli@2.6.7")).toBe(installs)
-        // The mocked npm installs nothing, so the package is still out of reach: said, not hidden.
         expect(io.err.join("").includes("apps cannot start 'opencode'")).toBe(installs)
         io.restore()
       }

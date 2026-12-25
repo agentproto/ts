@@ -340,6 +340,9 @@ export async function runInstall(
   const pinnedPackage = () =>
     process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
   let alreadyInstalled = false
+  // Set when the steps ran but the agent still cannot start: the command then fails.
+  let incomplete = false
+  let wasSilent = false
   if (!values.force) {
     const checked = await runVersionCheck(adapter.handle.version_check)
     const pin = pinnedPackage()
@@ -351,6 +354,7 @@ export async function runInstall(
       process.stdout.write(
         `agentproto: ${pin.name}@${pin.version} is installed, but '${slug}' does not answer (${checked.message}). Installing it again.\n`
       )
+      wasSilent = true
     } else if (checked.ok || pin?.installed) {
       process.stdout.write(
         `agentproto: '${slug}' already installed (${pin?.installed ? `version ${pin.version}` : checked.message}). Pass --force to reinstall.\n`
@@ -406,8 +410,13 @@ export async function runInstall(
       )
       return 1
     }
-    process.stdout.write(`agentproto: '${slug}' installed.\n`)
     const pin = values["dry-run"] ? undefined : pinnedPackage()
+    const again = wasSilent && !values["dry-run"] ? await runVersionCheck(adapter.handle.version_check) : undefined
+    incomplete = (pin !== undefined && !pin.installed) || again?.ok === false
+    if (!incomplete) process.stdout.write(`agentproto: '${slug}' installed.\n`)
+    if (again?.ok === false) {
+      process.stderr.write(`agentproto install: '${slug}' was installed again but still does not answer (${again.message}).\n`)
+    }
     if (pin && !pin.installed) {
       process.stderr.write(
         `agentproto: ${pin.name}@${pin.version} is not in an npm directory on your PATH, so apps cannot start '${slug}'. ` +
@@ -437,7 +446,8 @@ export async function runInstall(
     if (setupCode !== 0) return setupCode
   }
 
-  return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  const finished = await finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  return finished === 0 && incomplete ? 1 : finished
 }
 
 /**
