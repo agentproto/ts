@@ -310,7 +310,7 @@ describe("provisionApp (a catalog read from an old copy)", () => {
       getApp: () => existing,
       listApps: () => (existing !== undefined ? [existing] : []),
       appsDir: "/nonexistent/apps",
-      readDirIdentity: async () => undefined,
+      readDirIdentity: async () => ({ id: "@acme/notes", version: "2.0.0" }),
       findCatalogOffers: async () => offers,
       checkDataLocation: async () => undefined,
       probeFolder: async () => "present",
@@ -550,7 +550,7 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
     expect(next.dir).not.toBe(rec.dir)
     expect(next.source).toMatchObject({ kind: "agentapp" })
     expect(compareManifests(dataBefore, (await manifestDir(rec.dataDir)).manifest)).toEqual({ added: [], removed: [], changed: [] })
-    expect(await readdir(join(root, "state", "apps"))).toContain("provision-notes")
+    expect(await readdir(join(root, "state", "apps"))).toContain("acme-provision-notes")
   })
 
   it("asks for exactly one source", async () => {
