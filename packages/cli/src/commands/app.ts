@@ -28,6 +28,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { describeApplyFailure, describeInstallPlan, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -81,6 +82,7 @@ Usage:
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
                          [--license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>]]
   agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
+                         [--yes] [--no-dependencies]
   agentproto app resync <appId>
   agentproto app catalog [--refresh] [--json]
   agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
@@ -210,6 +212,13 @@ license:
   Record the license of a paid app without installing it (experimental). It is
   kept in ~/.agentproto/entitlements and stays when the app is uninstalled. Run
   \`agentproto app license --help\` for the details.
+  An <appId> from a catalog whose app requires other apps first shows the
+  list of everything it would install (the apps it requires, in order, where
+  each comes from, what is already installed, what is optional) and asks
+  before installing it, all or nothing: if a step fails, the apps that
+  install added are removed again. --yes accepts the list without asking;
+  --no-dependencies installs the app alone, as before. An app with nothing
+  to add installs exactly as it always did.
 
 resync:
   Ask the running daemon to re-check an app installed from git or a
@@ -373,6 +382,8 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       license: { type: "string" },
       catalog: { type: "string" },
       "trust-publisher": { type: "string" },
+      yes: { type: "boolean" },
+      "no-dependencies": { type: "boolean" },
     },
   })
 
@@ -466,7 +477,11 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       )
       return 2
     }
-    return installFromCatalog(appDirArg, { allowBuild, dataDirArg })
+    return installFromCatalog(appDirArg, {
+      allowBuild,
+      dataDirArg,
+      dependencies: values["no-dependencies"] === true ? "none" : values.yes === true ? "yes" : "ask",
+    })
   }
   if (refArg !== undefined || subdirArg !== undefined || shaArg !== undefined || allowBuild) {
     process.stderr.write(`agentproto app install: --ref/--subdir/--sha/--allow-build only apply to git URLs.\n`)
@@ -914,6 +929,8 @@ async function callDaemonAppToolRaw(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
+  /** `false`: print nothing; an error answer comes back as `{ code: 1, texts: [<the raw error text>] }`. */
+  printErrors = true,
 ): Promise<{ code: number; texts: string[] }> {
   let content: { type: string; text?: string }[] = []
   let isError = false
@@ -928,13 +945,16 @@ async function callDaemonAppToolRaw(
     isError = res.isError === true
     content = res.content ?? []
   } catch (err) {
-    process.stderr.write(
-      `agentproto app ${verb}: could not reach the daemon (${err instanceof Error ? err.message : String(err)}). ` +
-        `Start it first.\n`,
-    )
+    if (printErrors) {
+      process.stderr.write(
+        `agentproto app ${verb}: could not reach the daemon (${err instanceof Error ? err.message : String(err)}). ` +
+          `Start it first.\n`,
+      )
+    }
     return { code: 1, texts: [] }
   }
   const texts = content.filter(c => c.type === "text" && typeof c.text === "string").map(c => c.text as string)
+  if (isError && !printErrors) return { code: 1, texts }
   if (isError) {
     let message = texts[0] ?? "daemon returned an error"
     try {
@@ -982,7 +1002,13 @@ function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; sources: 
  *  entry carries one (same as the store panel does). */
 export async function installFromCatalog(
   appId: string,
-  opts: { allowBuild: boolean; dataDirArg?: string; catalogUrl?: string },
+  opts: {
+    allowBuild: boolean
+    dataDirArg?: string
+    catalogUrl?: string
+    /** `ask` (show the plan, ask before installing what it adds), `yes` (show it, go on), `none` (the install it always was; the default). */
+    dependencies?: "ask" | "yes" | "none"
+  },
 ): Promise<number> {
   const { code, texts } = await callDaemonAppToolRaw("install", "app_catalog", {})
   if (code !== 0) return code
@@ -1038,6 +1064,10 @@ export async function installFromCatalog(
   }
   if (entry.catalogUrl !== undefined) payload.catalogUrl = entry.catalogUrl
   if (opts.dataDirArg !== undefined) payload.dataDir = opts.dataDirArg
+  if (opts.dependencies !== undefined && opts.dependencies !== "none") {
+    const done = await installWithPlan(appId, entry.catalogUrl, { ...opts, dependencies: opts.dependencies })
+    if (done !== undefined) return done
+  }
   return callDaemonAppTool("install", "app_install", payload)
 }
 
@@ -1066,6 +1096,49 @@ async function installWithLicense(request: LicenseRequest, dataDir: string | und
     catalogUrl: catalog.url,
     ...(dataDir !== undefined ? { dataDir } : {}),
   })
+}
+
+/**
+ * Ask the daemon what installing `appId` would install. Undefined when that is
+ * nothing beyond the app itself, or when the daemon cannot say (an older one,
+ * unreachable, no answer): the caller then installs as it always did.
+ * Otherwise show the plan and, once it is accepted, install exactly it.
+ */
+async function installWithPlan(
+  appId: string,
+  catalogUrl: string | undefined,
+  opts: { allowBuild: boolean; dataDirArg?: string; dependencies: "ask" | "yes" },
+): Promise<number | undefined> {
+  const asked = await callDaemonAppToolRaw("install", "app_install_plan", { appId, ...(catalogUrl !== undefined ? { catalogUrl } : {}) }, false)
+  const plan = asked.code === 0 ? parseInstallPlan(asked.texts[0]) : undefined
+  if (plan === undefined || !needsAgreement(plan)) return undefined
+  const out = (lines: string[]): void => void process.stderr.write(`${lines.join("\n")}\n`)
+  out(describeInstallPlan(plan))
+  if (!plan.installable || plan.planToken === undefined) return 1
+  if (opts.dataDirArg !== undefined) {
+    process.stderr.write(`agentproto app install: --data-dir cannot be combined with required apps; pass --no-dependencies to install this app alone.\n`)
+    return 1
+  }
+  if (opts.dependencies === "ask") {
+    if (process.stdin.isTTY !== true) {
+      process.stderr.write(`Not installed: pass --yes to accept this plan, or --no-dependencies to install this app alone.\n`)
+      return 1
+    }
+    const { createInterface } = await import("node:readline/promises")
+    const rl = createInterface({ input: process.stdin, output: process.stderr })
+    const answer = await rl.question("Install these apps? [y/N] ").finally(() => rl.close())
+    if (!/^y(es)?$/i.test(answer.trim())) {
+      process.stderr.write("Nothing was installed.\n")
+      return 1
+    }
+  }
+  const applied = await callDaemonAppToolRaw("install", "app_install_plan_apply", { planToken: plan.planToken, ...(opts.allowBuild ? { allowBuild: true } : {}) }, false)
+  if (applied.code !== 0) {
+    out(describeApplyFailure(applied.texts[0] ?? "the daemon returned an error"))
+    return 1
+  }
+  process.stdout.write(`${applied.texts.join("\n")}\n`)
+  return 0
 }
 
 /** `agentproto app catalog [--refresh] [--json]` — list the daemon's

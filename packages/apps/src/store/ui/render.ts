@@ -3,7 +3,7 @@
  * deps) so jsdom can execute the bundle and its tests can assert on the
  * exact emitted markup without a shadow DOM.
  */
-import type { AppSourceRow, CatalogRow, InstalledRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
+import type { AppSourceRow, CatalogRow, InstalledRow, InstallPlanRow, PlanApplyFailureRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
 
 export function esc(value: string): string {
   return value
@@ -574,4 +574,76 @@ export function renderDetail(snapshot: StoreSnapshot, view: ViewState): string {
   if (runs !== "") sections.push(runs)
   sections.push(renderCopyBlock(copyItems(entry, inst, appId)))
   return `<div class="store-detail" data-appid="${esc(appId)}">${back}${sections.join("")}</div>`
+}
+
+/**
+ * Whether the plan adds anything to the app asked for: another app to
+ * install, or a problem about another app. Otherwise the install keeps the
+ * flow it always had.
+ */
+export function planNeedsAgreement(plan: InstallPlanRow | undefined): plan is InstallPlanRow {
+  return plan !== undefined && Array.isArray(plan.steps) && (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root))
+}
+
+const stepLabel = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)
+
+/** The plan in plain text, the body of the one dialog that asks before anything is installed. */
+export function describePlan(plan: InstallPlanRow): string {
+  const lines: string[] = []
+  if (!plan.installable) {
+    lines.push(`${plan.root} cannot be installed yet:`)
+    for (const p of plan.problems ?? []) lines.push(`• ${p.message}`)
+    lines.push("", "Nothing was installed.")
+    return lines.join("\n")
+  }
+  const last = plan.steps[plan.steps.length - 1]
+  const others = plan.steps.slice(0, -1)
+  lines.push(`Install ${plan.steps.length} apps?`, "")
+  if (last !== undefined) {
+    lines.push(stepLabel(last))
+    if (last.origin !== undefined) lines.push(`From ${last.origin}`)
+  }
+  if (others.length > 0) {
+    lines.push("", "Will also install")
+    for (const s of others) {
+      const by = s.requiredBy !== undefined && s.requiredBy.length > 0 ? ` (needed by ${s.requiredBy.join(", ")})` : ""
+      lines.push(`• ${stepLabel(s)}${by}`)
+      if (s.origin !== undefined) lines.push(`  From ${s.origin}`)
+    }
+  }
+  if ((plan.alreadyInstalled ?? []).length > 0) {
+    lines.push("", "Already installed")
+    for (const a of plan.alreadyInstalled ?? []) lines.push(`• ${stepLabel(a)}`)
+  }
+  if ((plan.optional ?? []).length > 0) {
+    lines.push("", "Optional (not installed by this action)")
+    for (const o of plan.optional ?? []) lines.push(`• ${o.appId}${o.state !== undefined ? ` (${o.state.replace(/-/g, " ")})` : ""}`)
+  }
+  lines.push("", "If one of them fails, the ones already installed by this action are removed again.", "", "Confirm to proceed.")
+  return lines.join("\n")
+}
+
+/**
+ * A failed `app_install_plan_apply`, in plain sentences: what the daemon
+ * says, then what was left where it was and why. `message` is the error
+ * text the bridge rejects with, which is the daemon's JSON.
+ */
+export function describeApplyFailure(message: string): string {
+  let body: PlanApplyFailureRow
+  try {
+    const parsed = JSON.parse(message) as PlanApplyFailureRow | null
+    if (parsed === null || typeof parsed !== "object") return message
+    body = parsed
+  } catch {
+    return message
+  }
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+  const lines = [typeof body.error === "string" ? body.error.replace(/^app_install_plan_apply: /, "") : message]
+  const data = list(body.dataKept)
+  const code = list(body.codeKept)
+  const state = list(body.stateKept)
+  if (data.length > 0) lines.push(`Data folders left where they are, nothing of yours was deleted: ${data.join(", ")}.`)
+  if (code.length > 0) lines.push(`App folders that were already there and were left in place: ${code.join(", ")}.`)
+  if (state.length > 0) lines.push(`State folders left where they are: ${state.join(", ")}.`)
+  return lines.join("\n")
 }

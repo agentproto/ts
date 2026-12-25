@@ -2,14 +2,17 @@ import "./style.css"
 import {
   availableCount,
   buildInstallPayload,
+  describeApplyFailure,
+  describePlan,
   isAgentappUrl,
   isBuiltin,
   parseView,
+  planNeedsAgreement,
   render,
   renderCategoryChips,
   renderDetail,
 } from "./render.js"
-import type { CatalogRow, InstalledRow, StoreSnapshot, UpdateRow, InstallConfirmationRequest, ViewState } from "./types.js"
+import type { CatalogRow, InstalledRow, InstallPlanRow, StoreSnapshot, UpdateRow, InstallConfirmationRequest, ViewState } from "./types.js"
 
 function getEl(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -95,7 +98,37 @@ function armInstall(entry: CatalogRow): void {
     setStatus("Catalog entry has no remote source — cannot install.")
     return
   }
-  runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  // An app that requires others installs through the plan the daemon computed: one dialog lists
+  // everything, and the agreement installs exactly that list. An app that adds nothing, or a
+  // daemon without the plan tools, keeps the flow above.
+  callTool<Record<string, unknown>, InstallPlanRow>("app_install_plan", {
+    appId: entry.appId,
+    ...(entry.catalogUrl !== undefined ? { catalogUrl: entry.catalogUrl } : {}),
+  }).then(
+    plan => (planNeedsAgreement(plan) ? installPlan(plan) : usual()),
+    () => usual(),
+  )
+}
+
+function installPlan(plan: InstallPlanRow): void {
+  if (!plan.installable || plan.planToken === undefined) {
+    window.alert(describePlan(plan))
+    setStatus(`${plan.root} was not installed.`)
+    return
+  }
+  if (!window.confirm(describePlan(plan))) return
+  callTool<Record<string, unknown>, { installed?: { appId: string }[] }>("app_install_plan_apply", { planToken: plan.planToken })
+    .then(result => {
+      setStatus(`Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}`)
+      return refresh()
+    })
+    .catch((e: Error) => {
+      const text = describeApplyFailure(e.message)
+      setStatus(`Install failed: ${text.split("\n")[0]}`)
+      window.alert(text)
+      return refresh()
+    })
 }
 
 /**

@@ -134,3 +134,42 @@ export interface InstallConfirmationRequest {
   subdir?: string
   runsBuildCommand?: boolean
 }
+
+/** One app an install plan installs (`app_install_plan` steps). */
+export interface PlanStepRow {
+  appId: string
+  name?: string
+  version?: string
+  /** The catalog it comes from, or `local catalog file` / `local directory`. */
+  origin?: string
+  requiredBy?: string[]
+}
+
+export interface PlanProblemRow {
+  code: string
+  appId?: string
+  message: string
+  path?: string[]
+}
+
+/** `app_install_plan`: everything installing an app would install. */
+export interface InstallPlanRow {
+  root: string
+  /** Install order, the requested app last. */
+  steps: PlanStepRow[]
+  alreadyInstalled?: { appId: string; version?: string }[]
+  optional?: { appId: string; state?: string }[]
+  problems?: PlanProblemRow[]
+  installable: boolean
+  /** Single use, 5 minutes; only when the plan is installable. */
+  planToken?: string
+}
+
+/** What `app_install_plan_apply` answers when it fails (the error text is JSON). */
+export interface PlanApplyFailureRow {
+  error?: string
+  rolledBack?: string[]
+  dataKept?: string[]
+  codeKept?: string[]
+  stateKept?: string[]
+}
