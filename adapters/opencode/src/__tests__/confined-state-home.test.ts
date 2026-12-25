@@ -17,9 +17,9 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import { execSync, type ChildProcess } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { opencode } from "../index.js"
 
 const spawnCalls: Array<{ bin: string; args: string[]; env: Record<string, string> }> = []
@@ -98,6 +98,18 @@ function backendAvailable(): boolean {
   }
 }
 
+/** The pinned package as `npm i -g` leaves it: an app's session runs only that. */
+function installPinned(prefix: string): string {
+  const [, name, version] = /^(@?[^@]+)@(.+)$/.exec(opencode.bin_args![1]!)!
+  const pkg = join(prefix, "lib", "node_modules", name!)
+  mkdirSync(pkg, { recursive: true })
+  mkdirSync(join(prefix, "bin"))
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name, version, bin: { opencode: "cli.js" } }))
+  writeFileSync(join(pkg, "cli.js"), "")
+  symlinkSync(join(pkg, "cli.js"), join(prefix, "bin", "opencode"))
+  return join(prefix, "bin")
+}
+
 describe("opencode confined state home", () => {
   let prevStateHome: string | undefined
   let base: string
@@ -127,6 +139,7 @@ describe("opencode confined state home", () => {
       await runtime.start({
         cwd: app,
         configDir,
+        env: { PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
         fsZones: { readOnly: [], writable: [runWs] },
       })
 

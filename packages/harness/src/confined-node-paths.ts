@@ -29,6 +29,8 @@ export interface ConfinedNodeLaunch {
   path: string | undefined
   /** Closed subtrees: a grant that overlaps one is dropped. */
   hidden?: readonly string[]
+  /** What the caller opens again inside a closed subtree: a grant within one stays. */
+  reopened?: readonly string[]
   home?: string
   /** The node running this process. */
   execPath?: string
@@ -64,6 +66,20 @@ function onPath(name: string, path: string | undefined): string | undefined {
   return undefined
 }
 
+/** Drops every grant that overlaps a closed subtree: in both confinements a
+ *  grant by name wins over a hidden zone, so it would re-open it. A grant that
+ *  is inside what the caller itself opens again there re-opens nothing. */
+export function outsideHidden(
+  grants: readonly string[],
+  hidden: readonly string[] | undefined,
+  reopened: readonly string[] = [],
+): string[] {
+  const closed = (hidden ?? []).map(h => real(h) ?? h)
+  const open = reopened.map(r => real(r) ?? r)
+  return grants.filter(p =>
+    !closed.some(h => within(h, p) || (within(p, h) && !open.some(r => within(p, r) && within(r, h)))))
+}
+
 /**
  * Read-only grants for this launch, as real paths. Empty when nothing it runs
  * is in the home, and also when any computed path is the home, `~/.agentproto`
@@ -78,6 +94,8 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
   if (home === undefined) return []
   const linked = join(home, ".agentproto")
   const agentproto = real(linked) ?? linked
+  // A link to the home, or above it, would make every place under it look granted.
+  if (within(home, agentproto)) return []
   const execPath = launch.execPath ?? process.execPath
 
   const bin = isAbsolute(launch.bin) ? launch.bin : onPath(launch.bin, launch.path)
@@ -93,9 +111,9 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
     if (node === undefined || basename(node) !== "node" || !isFile(node)) continue
     grants.add(node)
     if (basename(dirname(node)) !== "bin") continue
-    const modules = real(join(dirname(dirname(node)), "lib", "node_modules"))
-    // A link that leads somewhere else is not a prefix's module directory.
-    if (modules?.endsWith(join(sep, "lib", "node_modules"))) grants.add(modules)
+    const modules = join(dirname(dirname(node)), "lib", "node_modules")
+    // A link that leads somewhere else is not this Node's module directory.
+    if (real(modules) === modules) grants.add(modules)
   }
 
   const npm = join(agentproto, "npm")
@@ -107,8 +125,7 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
 
   const inHome = [...grants].filter(p => within(p, home) || within(p, agentproto))
   if ([...grants].some(p => within(home, p) || within(agentproto, p))) return []
-  const hidden = (launch.hidden ?? []).map(h => real(h) ?? h)
-  const open = inHome.filter(p => !hidden.some(h => within(p, h) || within(h, p)))
+  const open = outsideHidden(inHome, launch.hidden, launch.reopened)
   if (agentproto === linked) return open
   return open.flatMap(p => (within(p, agentproto) ? [p, join(linked, relative(agentproto, p))] : [p]))
 }

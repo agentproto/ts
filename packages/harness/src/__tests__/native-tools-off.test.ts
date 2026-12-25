@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { PassThrough } from "node:stream"
 import type { ChildProcess } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -153,6 +153,27 @@ describe("refusals: nothing is started", () => {
     const message = await refusal(codex())
     expect(message).toContain("@acme/codex 2.0.1")
     expect(message).toContain("(2.0.0)")
+  })
+  it.runIf(process.platform !== "win32")("an app's session: judged on the installed copy, the one it runs, not on the one in npm's cache", async () => {
+    // `npm i -g` in a prefix of its own, with the dependency at `version`.
+    const installedPath = (version: string): string => {
+      const prefix = join(root, `prefix-${version}`)
+      const pkg = join(prefix, "lib", "node_modules", "@acme", "codex-acp")
+      writePackage(pkg, { version: "1.0.0", bin: "./cli.js" })
+      writeFileSync(join(pkg, "cli.js"), "")
+      writePackage(join(pkg, "node_modules", "@acme", "codex"), { version })
+      mkdirSync(join(prefix, "bin"))
+      symlinkSync("../lib/node_modules/@acme/codex-acp/cli.js", join(prefix, "bin", "codex-acp"))
+      return [join(prefix, "bin"), process.env.PATH].join(delimiter)
+    }
+    const app = (PATH: string): AgentCliStartOptions => ({ env: { PATH }, fsZones: { readOnly: [root], writable: [] } })
+    installCodex("2.0.0")
+    expect(await refusal(codex(), app(installedPath("2.0.1")))).toContain("@acme/codex 2.0.1")
+    // The other way round, this check lets it through.
+    rmSync(join(root, "npm"), { recursive: true })
+    installCodex("2.0.1")
+    const later = await start(codex(), app(installedPath("2.0.0"))).then(() => undefined, (e: Error & { code?: string }) => e.code)
+    expect(later).toBeUndefined()
   })
   it("an inline config that cannot be read", async () => {
     expect(await refusal(opencode(), { env: { OPENCODE_CONFIG_CONTENT: "{" } })).toContain("OPENCODE_CONFIG_CONTENT")

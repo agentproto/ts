@@ -277,6 +277,17 @@ describe("app_run on an agent that imposes nothing", () => {
     expect(ran.errors[0].error).toMatch(/app sessions do not run on harness "hermes".*Choose another agent/)
   })
 
+  it("the default agent without its installed package is skipped, and the result says how to install it", async () => {
+    const missing = "agent-cli 'claude-code': an app's session runs the installed @acme/agent@1.0.0, which is not installed on this machine. Run `agentproto install claude-code`, then start the app again."
+    const { ran, started } = await run({
+      deps: machine({ found: [CLAUDE_LOGIN, CODEX_LOGIN], presets: [preset("claude-code")] }),
+      installed: { "claude-code": missing, codex: true },
+    })
+    expect(started.at(-1)).toBe("codex")
+    expect(ran.harness).toBe("codex")
+    expect(ran.sessions[0].harnessReason).toContain("agentproto install claude-code")
+  })
+
   it("a default preset on a missing profile stops the run instead of using another account", async () => {
     await writeFile(
       join(homedir(), ".agentproto", "harness-presets.json"),
