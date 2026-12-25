@@ -64,6 +64,21 @@ function seedNpxCache(spec: string, name: string, version: string, bin: unknown)
   return binDir
 }
 
+/** Lay out `<prefix>/{bin,lib/node_modules}` the way `npm i -g` leaves it.
+ *  `owner` is the package the command links to, when not `name` itself. */
+function seedGlobal(prefix: string, name: string, version: string, bin: string, owner = name): string {
+  const root = join(cache, prefix)
+  for (const pkg of new Set([name, owner])) {
+    const pkgDir = join(root, "lib", "node_modules", pkg)
+    mkdirSync(join(pkgDir, "bin"), { recursive: true })
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: pkg, version, bin: { [bin]: "bin/run" } }))
+    writeFileSync(join(pkgDir, "bin", "run"), "")
+  }
+  mkdirSync(join(root, "bin"), { recursive: true })
+  symlinkSync(join("..", "lib", "node_modules", owner, "bin", "run"), join(root, "bin", bin))
+  return join(root, "bin")
+}
+
 beforeEach(() => {
   cache = mkdtempSync(join(tmpdir(), "npx-fast-path-"))
 })
@@ -124,6 +139,38 @@ describe("resolveNpxFastPath", () => {
   })
 })
 
+describe.skipIf(process.platform === "win32")("resolveNpxFastPath: package installed globally", () => {
+  const NAME = "@opencode/cli"
+  const ARGS = ["-y", `${NAME}@2.6.7`, "--log-level", "error", "acp"]
+  const resolve = (...dirs: string[]) =>
+    resolveNpxFastPath("npx", ARGS, { npm_config_cache: cache, PATH: dirs.join(delimiter) }, { platform: "linux" })
+
+  it("runs the installed command when it is the pinned version", () => {
+    const bin = seedGlobal("a", NAME, "2.6.7", "opencode")
+    expect(resolve("/nowhere/bin", bin)).toEqual({
+      bin: join(bin, "opencode"),
+      args: ["--log-level", "error", "acp"],
+    })
+  })
+
+  it("skips another version and keeps looking along PATH", () => {
+    const other = seedGlobal("a", NAME, "2.6.6", "opencode")
+    expect(resolve(other)).toBeUndefined()
+    const pinned = seedGlobal("b", NAME, "2.6.7", "opencode")
+    expect(resolve(other, pinned)?.bin).toBe(join(pinned, "opencode"))
+  })
+
+  it("does not run a command of the same name that belongs to another package", () => {
+    expect(resolve(seedGlobal("a", NAME, "2.6.7", "opencode", "opencode-ai"))).toBeUndefined()
+  })
+
+  it("prefers the npx cache when both hold the version", () => {
+    const bin = seedGlobal("a", NAME, "2.6.7", "opencode")
+    const cached = seedNpxCache(`${NAME}@2.6.7`, NAME, "2.6.7", { opencode: "cli.js" })
+    expect(resolve(bin)?.bin).toBe(join(cached, "opencode"))
+  })
+})
+
 describe.skipIf(process.platform === "win32")("start() — pinned npx adapter", () => {
   const def = {
     name: "claude-code",
@@ -145,6 +192,16 @@ describe.skipIf(process.platform === "win32")("start() — pinned npx adapter", 
     expect(spawnCalls[0]?.bin).toBe(join(binDir, "claude-agent-acp"))
     expect(spawnCalls[0]?.args).toEqual([])
     expect(spawnCalls[0]?.opts.env?.PATH?.split(delimiter)[0]).toBe(binDir)
+  })
+
+  it("execs the globally installed bin and leaves PATH in its order", async () => {
+    const bin = seedGlobal("a", PKG, "0.81.2", "claude-agent-acp")
+    vi.stubEnv("npm_config_cache", cache)
+    vi.stubEnv("PATH", ["/usr/bin", bin].join(delimiter))
+    await createAgentCliRuntime(def).start({ cwd: "/tmp" })
+    expect(spawnCalls[0]?.bin).toBe(join(bin, "claude-agent-acp"))
+    expect(spawnCalls[0]?.args).toEqual([])
+    expect(spawnCalls[0]?.opts.env?.PATH?.split(delimiter).slice(0, 2)).toEqual(["/usr/bin", bin])
   })
 
   it("still spawns npx when the pinned version isn't cached yet", async () => {

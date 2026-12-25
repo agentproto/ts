@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path"
 
 /**
  * Skip `npm exec` for an adapter launched as `npx -y <pkg>@<exact version>`
  * whose exact version already sits in npm's npx cache — exec the cached bin
- * directly instead.
+ * directly instead. Same when that exact version is installed globally
+ * (`npm i -g`, which is what `agentproto install` runs): `npx` does not reuse
+ * it and downloads a second copy, which can exhaust a small machine's memory
+ * and outlast the start timeout.
  *
  * Why (F34b, measured live 2026-09-26): before `npx` runs anything it does a
  * full arborist `loadActual()` of the project tree around the CHILD's cwd
@@ -20,19 +23,21 @@ import { basename, join } from "node:path"
  *
  * Only EXACT versions qualify: an unpinned spec (`-y opencode-ai`) relies on
  * npx's registry check to pick up new releases, and bypassing it would
- * silently freeze the version. Anything that doesn't resolve cleanly (cache
- * miss, version mismatch, ambiguous bin, Windows `.cmd` shims) returns
+ * silently freeze the version. Anything that doesn't resolve cleanly (not
+ * present, version mismatch, ambiguous bin, Windows `.cmd` shims) returns
  * `undefined` so the caller spawns `npx` exactly as before — the fast path
  * can only ever remove work, never change which version runs.
  */
 export interface NpxFastPath {
-  /** Absolute path of the cached bin to exec in place of `npx`. */
+  /** Absolute path of the cached or installed bin to exec in place of `npx`. */
   bin: string
   /** The argv after the package spec — what npx would have forwarded. */
   args: string[]
   /** `<cache>/_npx/<hash>/node_modules/.bin` — npx prepends it to the
-   *  child's PATH, so the fast path does too. */
-  binDir: string
+   *  child's PATH, so the fast path does too. Absent for a global install:
+   *  its directory is already on that PATH, and moving it to the front would
+   *  change which other commands the child finds first. */
+  binDir?: string
 }
 
 /** Same key libnpmexec uses for `<cache>/_npx/<hash>`: sha512 over the
@@ -62,6 +67,43 @@ function binNameFromManifest(name: string, bin: unknown): string | undefined {
   return names.includes(unscoped) ? unscoped : undefined
 }
 
+/** The bin of a package manifest at exactly the pinned version. */
+function pinnedBinName(
+  packageDir: string,
+  pin: { name: string; version: string },
+  readFile: (p: string) => string,
+): string | undefined {
+  try {
+    const pkg = JSON.parse(readFile(join(packageDir, "package.json"))) as { version?: unknown; bin?: unknown }
+    return pkg.version === pin.version ? binNameFromManifest(pin.name, pkg.bin) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The pinned package installed by `npm i -g` in a prefix on PATH:
+ *  `<prefix>/bin/<bin>` linking into `<prefix>/lib/node_modules/<pkg>`. The
+ *  link is checked: another package can own a command of the same name. */
+function globalInstallBin(
+  pin: { name: string; version: string },
+  path: string | undefined,
+  readFile: (p: string) => string,
+): string | undefined {
+  for (const dir of (path ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue
+    const packageDir = join(dirname(dir), "lib", "node_modules", pin.name)
+    const binName = pinnedBinName(packageDir, pin, readFile)
+    if (!binName) continue
+    const binPath = join(dir, binName)
+    try {
+      if (realpathSync(binPath).startsWith(realpathSync(packageDir) + sep)) return binPath
+    } catch {
+      // No such command in this prefix: try the next one.
+    }
+  }
+  return undefined
+}
+
 export function resolveNpxFastPath(
   bin: string,
   args: readonly string[],
@@ -86,19 +128,12 @@ export function resolveNpxFastPath(
   const cacheRoot =
     env["npm_config_cache"] ?? env["NPM_CONFIG_CACHE"] ?? join(deps?.home ?? homedir(), ".npm")
   const installDir = join(cacheRoot, "_npx", npxCacheKey([spec]))
-  try {
-    const pkg = JSON.parse(readFile(join(installDir, "node_modules", parsed.name, "package.json"))) as {
-      version?: unknown
-      bin?: unknown
-    }
-    if (pkg.version !== parsed.version) return undefined
-    const binName = binNameFromManifest(parsed.name, pkg.bin)
-    if (!binName) return undefined
+  const cachedName = pinnedBinName(join(installDir, "node_modules", parsed.name), parsed, readFile)
+  if (cachedName) {
     const binDir = join(installDir, "node_modules", ".bin")
-    const binPath = join(binDir, binName)
-    if (!exists(binPath)) return undefined
-    return { bin: binPath, args: rest, binDir }
-  } catch {
-    return undefined
+    const binPath = join(binDir, cachedName)
+    if (exists(binPath)) return { bin: binPath, args: rest, binDir }
   }
+  const installed = globalInstallBin(parsed, env["PATH"], readFile)
+  return installed ? { bin: installed, args: rest } : undefined
 }
