@@ -81,6 +81,23 @@ describe("host mode", () => {
     })
   })
 
+  it("rejects with a ToolError (and McpToolError) carrying the tool's code", async () => {
+    const detail = JSON.stringify({ error: { code: "clip_not_played", message: "Play it first" } })
+    stubHost({ callTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: detail }] }) })
+    const conn = await connectMcpApp()
+    const err = await conn.callTool("clip").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ToolError)
+    expect(err).toBeInstanceOf(McpToolError)
+    expect(err).toMatchObject({ name: "McpToolError", code: "clip_not_played", retryable: false, detail })
+    expect((err as ToolError).status).toBeUndefined()
+  })
+
+  it("gives a McpToolError the code tool_error when the detail has none", async () => {
+    stubHost({ callTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: "plain" }] }) })
+    const conn = await connectMcpApp()
+    await expect(conn.callTool("x")).rejects.toMatchObject({ code: "tool_error" })
+  })
+
   it("rejects with McpResultTruncatedError when the daemon sends its over-cap marker as an error", async () => {
     const marker = { truncated: true, totalBytes: 104_812, hint: "use limit/cursor/fields" }
     stubHost({

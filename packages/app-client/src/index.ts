@@ -74,21 +74,6 @@ import {
   type SendMessageOptions,
 } from "./message.js"
 
-export class McpToolError extends Error {
-  readonly toolName: string
-  readonly mode: McpConnectionMode
-  /** Concatenated text content of the error result, if any. */
-  readonly detail?: string
-
-  constructor(toolName: string, mode: McpConnectionMode, detail?: string) {
-    super(`MCP tool "${toolName}" failed in ${mode} mode${detail ? `: ${detail}` : ""}`)
-    this.name = "McpToolError"
-    this.toolName = toolName
-    this.mode = mode
-    this.detail = detail
-  }
-}
-
 /**
  * Whether a failed HTTP call is worth retrying: a server error (>= 500),
  * 401 (credentials may refresh), 408 (timeout) or 429 (rate limit). Other
@@ -119,6 +104,27 @@ export class ToolError extends Error {
     this.code = code
     this.retryable = retryable
     this.status = status
+  }
+}
+
+/** A failed `callTool`: a {@link ToolError} (so one `instanceof ToolError`
+ *  catches both entry points) that keeps the tool name, mode and raw detail.
+ *  `code` comes from a JSON `{error:{code}}` detail, else `"tool_error"`. */
+export class McpToolError extends ToolError {
+  readonly toolName: string
+  readonly mode: McpConnectionMode
+  /** Concatenated text content of the error result, if any. */
+  readonly detail?: string
+
+  constructor(toolName: string, mode: McpConnectionMode, detail?: string) {
+    super(
+      parseErrorText(detail).code,
+      `MCP tool "${toolName}" failed in ${mode} mode${detail ? `: ${detail}` : ""}`,
+    )
+    this.name = "McpToolError"
+    this.toolName = toolName
+    this.mode = mode
+    this.detail = detail
   }
 }
 
@@ -289,13 +295,13 @@ function firstTextBlock(content: unknown): string | undefined {
   return undefined
 }
 
-/** The {@link ToolError} for a failed result's text. The code is
- *  `error.code` when it is a string, else `"tool_error"`. The message is
- *  `error.message` (or `error` as a string, or `message`) when the text is
- *  JSON, falling back to the code when the JSON carries a code only, else
- *  the text itself, else `"Tool call failed"`. */
-function toolErrorFromText(text: string | undefined): ToolError {
-  if (!text) return new ToolError("tool_error", "Tool call failed")
+/** Code and message of a failed result's text. The code is `error.code` when
+ *  it is a string, else `"tool_error"`. The message is `error.message` (or
+ *  `error` as a string, or `message`) when the text is JSON, falling back to
+ *  the code when the JSON has an `error` object without a message, else the
+ *  text itself, else `"Tool call failed"`. */
+function parseErrorText(text: string | undefined): { code: string; message: string } {
+  if (!text) return { code: "tool_error", message: "Tool call failed" }
   try {
     const body: unknown = JSON.parse(text)
     if (isRecord(body)) {
@@ -303,15 +309,15 @@ function toolErrorFromText(text: string | undefined): ToolError {
       if (isRecord(error)) {
         const code = typeof error.code === "string" && error.code ? error.code : "tool_error"
         const message = typeof error.message === "string" && error.message ? error.message : code
-        return new ToolError(code, message)
+        return { code, message }
       }
-      if (typeof error === "string" && error) return new ToolError("tool_error", error)
-      if (typeof body.message === "string" && body.message) return new ToolError("tool_error", body.message)
+      if (typeof error === "string" && error) return { code: "tool_error", message: error }
+      if (typeof body.message === "string" && body.message) return { code: "tool_error", message: body.message }
     }
   } catch {
     // not JSON: the raw text is the message
   }
-  return new ToolError("tool_error", text)
+  return { code: "tool_error", message: text }
 }
 
 /**
@@ -350,7 +356,10 @@ export function parseToolResult(
   if (result.isError === true) {
     const marker = parseTruncatedMarker(text)
     if (marker) throw truncated(marker)
-    throw toolErrorFromText(text)
+    {
+      const { code, message } = parseErrorText(text)
+      throw new ToolError(code, message)
+    }
   }
   if (isRecord(result.structuredContent)) return result.structuredContent
   if (text === undefined) return result
