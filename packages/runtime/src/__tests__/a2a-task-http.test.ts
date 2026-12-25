@@ -1311,6 +1311,16 @@ describe("a2a-tasks mapping", () => {
     expect(mapRunState({ status: "failed", sessions: [{ descriptor: done }] })).toBe("TASK_STATE_FAILED")
   })
 
+  it("keeps working while the run itself is busy or waiting, whatever its sessions show", () => {
+    const sessions = [{ descriptor: { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 } }]
+    const state = (activity: { state: "busy" | "waiting" | "succeeded"; reason?: string }) =>
+      mapRunState({ status: "running", activity, sessions })
+    expect(state({ state: "waiting", reason: "subagent" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "waiting", reason: "workflow" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "busy", reason: "sequence" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "succeeded" })).toBe("TASK_STATE_COMPLETED")
+  })
+
   it("fails a still-running run once any session's turn ended in error", () => {
     const done = { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 }
     expect(

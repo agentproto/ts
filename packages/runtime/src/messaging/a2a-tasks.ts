@@ -16,7 +16,7 @@
 import { randomUUID } from "node:crypto"
 import { appendFile, mkdir, open, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { sessionActivity, type SessionActivityInput } from "../apps/run-activity.js"
+import { sessionActivity, type Activity, type SessionActivityInput } from "../apps/run-activity.js"
 
 /** A2A spec version the field names and error codes below follow. */
 export const A2A_PROTOCOL_VERSION = "1.0"
@@ -280,7 +280,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  *  with no descriptor (a slim `app_status` reply) keeps the
  *  submitted/working behaviour. An unrecognised status is treated as failed
  *  (1.0 has no `unknown` state). */
-export function mapRunState(run: { status?: string; sessions?: readonly unknown[] }): A2aTaskState {
+export function mapRunState(run: { status?: string; activity?: Activity; sessions?: readonly unknown[] }): A2aTaskState {
   switch (run.status) {
     case "succeeded":
       return "TASK_STATE_COMPLETED"
@@ -291,6 +291,8 @@ export function mapRunState(run: { status?: string; sessions?: readonly unknown[
     case "running": {
       const sessions = run.sessions ?? []
       if (sessions.length === 0) return "TASK_STATE_SUBMITTED"
+      // The run knows what no single descriptor shows: a sub-agent that is itself waiting, a workflow, a sequence.
+      if (run.activity?.state === "busy" || run.activity?.state === "waiting") return "TASK_STATE_WORKING"
       let failed = false
       for (const s of sessions) {
         if (!isPlainObject(s) || !isPlainObject(s.descriptor)) return "TASK_STATE_WORKING"
@@ -312,6 +314,8 @@ export interface A2aRunView {
   appRunId: string
   appId?: string
   status?: string
+  /** What the run is doing, as `app_status` reports it. */
+  activity?: Activity
   endedAt?: string
   error?: string
   sessions?: readonly A2aRunSession[]
