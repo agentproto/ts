@@ -49,6 +49,7 @@ import { fineStatusFor, presenceOf } from "@agentproto/runtime/session-status"
 import {
   pickTerminalSlug,
   resolveTerminalPreset,
+  startSlugFlag,
   type TerminalPresetCliValues,
 } from "../terminal-preset.js"
 import {
@@ -185,7 +186,7 @@ Usage:
                                       [--options-json <json|@file>]
                                       [--prompt <text>]
                                       [--agent <id-or-path>]
-                                      [--label <text>] [--title <text>]
+                                      [--label <text>] [--title <text>] [--slug <slug>]
                                       [--attach] [--json]
                                       [--orchestrator | --orchestrator-json <json>]
                                       [--mcp-servers-json <json|@file>]
@@ -1009,6 +1010,7 @@ async function runStart(args: readonly string[]): Promise<number> {
       agent: { type: "string" },
       label: { type: "string" },
       title: { type: "string" },
+      slug: { type: "string" },
       attach: { type: "boolean" },
       json: { type: "boolean" },
       "no-color": { type: "boolean" },
@@ -1411,6 +1413,14 @@ async function runStart(args: readonly string[]): Promise<number> {
     else body.agentId = ref
   }
   if (values.label) body.label = values.label
+  // Explicit slug: the addressable handle. A stopped holder's is reused, a live
+  // holder's makes this one `-2`, `-3` (the `sessions terminal` rule).
+  const startSlug = startSlugFlag(values.slug)
+  if (!startSlug.ok) {
+    process.stderr.write(`agentproto sessions start: ${startSlug.error}\n`)
+    return 2
+  }
+  if (startSlug.slug) body.slug = startSlug.slug
   // Explicit title (FIX C): overrides the first-sentence-of-prompt derivation
   // the daemon would otherwise apply. `label` still out-ranks it in the UI.
   if (values.title) body.title = values.title

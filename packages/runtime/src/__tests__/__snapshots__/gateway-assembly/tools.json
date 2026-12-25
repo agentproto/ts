@@ -6352,7 +6352,7 @@
   },
   {
     "name": "session_rename",
-    "description": "Set or clear a session's user-facing name — the label the sessions tree, transcript header, and tab show. `label` out-ranks `title` in that display chain, so a user rename should write `label` (the default a UI picks) to be sure it shows; `title` is the auto-derived first-sentence fallback. For EACH of `title`/`label`: a non-empty string sets it (trimmed + length-capped), an empty string clears it (reverting to the derived title / a friendly `adapter · id` fallback), and omitting it leaves that field untouched. `slug` is the session's addressable handle (what `sessionId | idOrName | slug` resolve elsewhere; here address the target with `sessionId` or `idOrName`): it is lowercased and hyphenated, and it is refused with `slug_taken` when a live session already holds it, never renamed to `-2`. Persists across daemon restarts. Does NOT rename the adapter-native session or touch the running agent.",
+    "description": "Set or clear a session's user-facing name — the label the sessions tree, transcript header, and tab show. `label` out-ranks `title` in that display chain, so a user rename should write `label` (the default a UI picks) to be sure it shows; `title` is the auto-derived first-sentence fallback. For EACH of `title`/`label`: a non-empty string sets it (trimmed + length-capped), an empty string clears it (reverting to the derived title / a friendly `adapter · id` fallback), and omitting it leaves that field untouched. `newSlug` sets the session's addressable handle (what `sessionId | idOrName | slug` resolve; here `slug` still only addresses the target): it is lowercased and hyphenated, and refused with `slug_taken` when another session, live or stopped, already holds it, never renamed to `-2`. Persists across daemon restarts. Does NOT rename the adapter-native session or touch the running agent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -6363,7 +6363,6 @@
           "type": "string"
         },
         "slug": {
-          "description": "The NEW addressable slug (not a way to address the session), slugified (lowercase letters, digits, `-`). Refused with `slug_taken` when a live session holds it. Omit to leave the slug untouched; it cannot be cleared.",
           "type": "string"
         },
         "label": {
@@ -6372,6 +6371,10 @@
         },
         "title": {
           "description": "New title (the auto-derived fallback slot). Empty string clears it, reverting to the first-sentence derivation. Omit to leave it untouched.",
+          "type": "string"
+        },
+        "newSlug": {
+          "description": "The NEW addressable slug, slugified (lowercase letters, digits, `-`). Refused with `slug_taken` when another session, live or stopped, holds it. Omit to leave the slug untouched; it cannot be cleared. `slug` stays an addressing key for the target session.",
           "type": "string"
         }
       },

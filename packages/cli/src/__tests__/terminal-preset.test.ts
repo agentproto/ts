@@ -10,6 +10,7 @@ import type { TerminalPreset } from "@agentproto/runtime/config"
 import {
   pickTerminalSlug,
   resolveTerminalPreset,
+  startSlugFlag,
   validateTerminalPreset,
 } from "../terminal-preset.js"
 
@@ -240,5 +241,18 @@ describe("pickTerminalSlug", () => {
   })
   it("returns no slug when neither is given", () => {
     expect(pickTerminalSlug({})).toEqual({ ok: true, slug: undefined })
+  })
+})
+
+describe("startSlugFlag", () => {
+  it("passes no slug through as none", () => {
+    expect(startSlugFlag(undefined)).toEqual({ ok: true, slug: undefined })
+  })
+  it("trims a slug", () => {
+    expect(startSlugFlag("  my-agent ")).toEqual({ ok: true, slug: "my-agent" })
+  })
+  it("refuses a blank slug", () => {
+    expect(startSlugFlag("   ").ok).toBe(false)
+    expect(startSlugFlag("").ok).toBe(false)
   })
 })

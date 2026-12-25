@@ -209,3 +209,16 @@ export function pickTerminalSlug(values: {
   }
   return { ok: true, slug: slug ?? name }
 }
+
+/**
+ * The slug a `sessions start --slug` call asks for: trimmed, and a blank value
+ * is an error (a spawn cannot be left to guess what an empty handle meant).
+ */
+export function startSlugFlag(
+  raw: string | undefined,
+): { ok: true; slug: string | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, slug: undefined }
+  const slug = raw.trim()
+  if (slug === "") return { ok: false, error: "--slug needs a value with at least one letter or digit." }
+  return { ok: true, slug }
+}

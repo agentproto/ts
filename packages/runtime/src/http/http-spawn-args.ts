@@ -307,6 +307,8 @@ export function buildSpawnSessionHttpArgs(
     ...agentStartParity,
     ...(typeof b.prompt === "string" ? { prompt: b.prompt } : {}),
     ...(typeof b.label === "string" ? { label: b.label } : {}),
+    // The addressable slug asked for (`--slug`): a non-blank string only.
+    ...(typeof b.slug === "string" && b.slug.trim() !== "" ? { slug: b.slug.trim() } : {}),
     // Explicit title override (SPEC-3 FIX C, `--title`) — wins over the
     // first-sentence derivation from the prompt (see session-spawn.ts).
     ...(typeof b.title === "string" ? { title: b.title } : {}),

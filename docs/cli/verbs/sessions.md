@@ -25,6 +25,7 @@ agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug>]
                                         [--prompt <text>] [--agent <id-or-path>]
                                         [--label <text>]
                                         [--title <text>]
+                                        [--slug <slug>]
                                         [--orchestrator | --orchestrator-json <json>]
                                         [--mcp-servers-json <json|@file>]
                                         [--sandbox <provider-or-json|@file>]
@@ -428,6 +429,7 @@ reattached later.
 | `--agent <id-or-path>` | Load an AIP-42 `AGENT.md` as this spawn's defaults (prompt/persona/model/skills/tools). An id resolves to `<cwd>/.agents/<id>/AGENT.md`; a value ending in `.md` or containing a `/` (but not an `@owner/…` id) is treated as an explicit `AGENT.md` path instead. HTTP twin: the `agent` body field on `POST /sessions/agent` (the MCP `agent_start` tool takes the same field); `agentId`/`agentPath` remain as legacy aliases. The CLI flag takes an id or a path only; a role name (`executor`, `supervisor`, a pack role) is passed through the `agent` body field of the HTTP route or the MCP tool. |
 | `--label <text>` | UI label for this session. |
 | `--title <text>` | Display title (auto-derived fallback) for this session. |
+| `--slug <slug>` | Addressable slug for this session (letters, digits, `-`, slugified). Same collision rule as `sessions terminal --slug`: a live session already holding it makes this one `-2`, `-3`, …; a stopped session's handle is reused. HTTP twin: the `slug` body field on `POST /sessions/agent`. To rename afterwards, use `session_rename` (`newSlug`) or `PATCH /sessions/:id` (`slug`); a rename never bends the slug and is refused when another session, live or stopped, holds it. |
 | `--orchestrator` | Make this child a scoped **orchestrator** — the daemon mounts a scoped sub-gateway into the session so it can spawn + supervise its own sub-agents. |
 | `--orchestrator-json <json>` | Object form of the above: `{"tools":[…],"maxDepth":N,"maxChildren":N}`. Wins over `--orchestrator` when both are passed. |
 | `--mcp-servers-json <json\|@file>` | Inject MCP servers (`AcpMcpServer[]`) into the session — inline JSON array, or `@path` to read it from a file. |

@@ -49,7 +49,7 @@ A per-boot bearer token is generated automatically and written into `<workspace>
 | Agent spawn       | `POST /sessions/agent`                   | Long-lived ACP agent (needs `resolveAgentAdapter`)    |
 | Interrupt turn    | `POST /sessions/:id/interrupt`           | Cancel the in-flight turn; session stays alive        |
 | Terminal input    | `POST /sessions/:id/terminal/input`      | Write raw input into a live PTY session               |
-| Rename session    | `PATCH /sessions/:id`                    | Set or clear the session's user-facing `title`/`label`|
+| Rename session    | `PATCH /sessions/:id`                    | Set or clear `title`/`label`; `slug` sets the new slug (409 `slug_taken` if held) |
 | **PTY spawn**     | **`POST /sessions/terminal`**            | Needs `spawnPty` factory                              |
 | **PTY attach**    | **`WS /sessions/:id/pty`**               | JSON frames `{kind:data|input|resize|exit|ping|pong}`; multi-subscriber, min-size resize, ring-buffer replay |
 | SSE attach        | `GET /sessions/:id/stream`               | Line-by-line text events                              |

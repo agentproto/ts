@@ -178,14 +178,18 @@ export function mintSlug(
   return `${base}-${n}`
 }
 
-/** An explicit slug write (`renameSession`) named a handle a live session holds.
- *  The write is refused, never bent into `-2`. */
+/** An explicit slug write (`renameSession`) named a handle another session
+ *  holds, live or stopped. The write is refused, never bent into `-2`. */
 export class SessionSlugTakenError extends Error {
   constructor(
     readonly slug: string,
     readonly heldBy: string,
+    readonly heldStatus: string,
   ) {
-    super(`slug "${slug}" is already used by the live session ${heldBy}; pick another slug or stop that session first`)
+    super(
+      `slug "${slug}" is already used by the ${heldStatus} session ${heldBy}; pick another slug` +
+        " (a stopped session keeps its slug, so it is still reachable by it)",
+    )
     this.name = "SessionSlugTakenError"
   }
 }

@@ -463,6 +463,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
    *  that actually depend on the composed disposition text. */
   prompt?: string | Record<string, unknown> | unknown[]
   label?: string
+  /** The addressable slug asked for (`sessions start --slug`); see `SpawnAgentInput.slug`. */
+  slug?: string
   /** Explicit session title (SPEC-3 FIX C, `agentproto sessions start
    *  --title`). When set, it wins over the first-sentence derivation from
    *  `prompt` — so a CLI-named session isn't limited to whatever its opening
@@ -2051,16 +2053,11 @@ async function spawnAgentSessionOnce(
       adapterConfigDir: sessionConfigDir,
       ...(worktreeAutoProvisioned ? { worktreeAutoProvisioned: true } : {}),
       ...(resolved?.resumable !== undefined ? { resumable: resolved.resumable } : {}),
-      ...(resolved?.nativeTerminalResume !== undefined
-        ? { nativeTerminalResume: resolved.nativeTerminalResume }
-        : {}),
-      ...(resolved?.nativeHooks !== undefined && resolved.nativeHooks.length > 0
-        ? { nativeHooks: resolved.nativeHooks }
-        : {}),
+      ...(resolved?.nativeTerminalResume !== undefined ? { nativeTerminalResume: resolved.nativeTerminalResume } : {}),
+      ...(resolved?.nativeHooks !== undefined && resolved.nativeHooks.length > 0 ? { nativeHooks: resolved.nativeHooks } : {}),
       harness: ctx.input.harness ?? ctx.input.adapter,
-      ...(resolved?.routeSelection !== undefined
-        ? { routeSelection: resolved.routeSelection }
-        : {}),
+      ...(resolved?.routeSelection !== undefined ? { routeSelection: resolved.routeSelection } : {}),
+      ...(ctx.input.slug ? { slug: ctx.input.slug } : {}),
       ...adapterProviderField(ctx.input.adapter, resolved?.authDescriptor?.provider, descriptorRoute?.gateway),
       ...(resolved?.authDescriptor?.modelDerivedApiKey !== undefined
         ? { modelDerivedApiKey: resolved.authDescriptor.modelDerivedApiKey }

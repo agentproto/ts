@@ -718,6 +718,11 @@ export interface SpawnAgentInput {
   agentSession: AgentSessionLike
   /** Adapter slug for the descriptor (display only). */
   adapterSlug: string
+  /** The addressable handle the spawner asks for (`sessions start --slug`).
+   *  Slugified; a stopped session holding it gives it up, a live one makes
+   *  this one `-2`, `-3`, … (the `spawnPty` rule). Omit to derive it from the
+   *  title, label or adapter. */
+  slug?: string
   /** Manifest-declared resume capability, recorded verbatim onto
    *  {@link SessionDescriptor.resumable} — see that field's doc. */
   resumable?: boolean

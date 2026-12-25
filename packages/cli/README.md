@@ -310,7 +310,7 @@ What `serve` exposes:
 | Send prompt       | `POST /sessions/:id/prompt`               | Message a running session — `?wait=false` to queue/fire-and-forget |
 | Interrupt turn    | `POST /sessions/:id/interrupt`            | Cancel the in-flight turn and leave the session alive |
 | Terminal input    | `POST /sessions/:id/terminal/input`       | Write raw input into a live PTY session               |
-| Rename session    | `PATCH /sessions/:id`                     | Set or clear the session's user-facing `title`/`label`|
+| Rename session    | `PATCH /sessions/:id`                     | Set or clear `title`/`label`; `slug` sets the new slug (409 `slug_taken` if held) |
 | **PTY spawn**     | **`POST /sessions/terminal`**             | Real PTY under node-pty (alt-screen, ANSI, raw input) |
 | **PTY attach**    | **`WS /sessions/:id/pty`**                | JSON-framed duplex; multi-subscriber                  |
 | SSE attach        | `GET /sessions/:id/stream`                | Line-by-line text events                              |

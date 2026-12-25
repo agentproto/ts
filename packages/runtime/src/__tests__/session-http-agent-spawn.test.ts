@@ -254,6 +254,13 @@ describe("POST /sessions/agent — orchestrator/mcpServers parity with agent_sta
     }
   })
 
+  it("buildSpawnSessionHttpArgs forwards a `slug` body field, trimmed, and drops a blank one", () => {
+    expect(buildSpawnSessionHttpArgs({ slug: "  my-agent " }, "mock").slug).toBe("my-agent")
+    expect(buildSpawnSessionHttpArgs({ slug: "   " }, "mock")).not.toHaveProperty("slug")
+    expect(buildSpawnSessionHttpArgs({ slug: 7 }, "mock")).not.toHaveProperty("slug")
+    expect(buildSpawnSessionHttpArgs({}, "mock")).not.toHaveProperty("slug")
+  })
+
   it("buildSpawnSessionHttpArgs forwards `hooks` (agent-level clerk hook) exactly like agent_start", () => {
     const hooks = {
       clerk: {

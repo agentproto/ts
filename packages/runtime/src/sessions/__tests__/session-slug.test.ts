@@ -18,6 +18,8 @@ import {
   type PtyFactory,
   type PtyProcess,
 } from "../sessions.js"
+import { SessionSlugTakenError } from "../ref.js"
+import { renameFailure } from "../slug-rename.js"
 
 const fakeAgent = (sessionId: string): AgentSessionLike => ({
   sessionId,
@@ -133,19 +135,75 @@ describe("session slug", () => {
     // An explicit rename onto a handle a live session holds is refused, never
     // bent into `-2` (the spawn paths still de-dup; a rename is a choice).
     const other = spawnAgent(reg, "other")
-    expect(() => reg.renameSession(other.id, { slug: "custom-handle" })).toThrow(/already used by the live session/)
+    expect(() => reg.renameSession(other.id, { slug: "custom-handle" })).toThrow(/already used by the running session/)
     expect(reg.get(other.id)?.slug).toBe("other")
     reg.shutdown()
   })
 
-  it("an explicit rename takes the handle from a dead holder", () => {
+  it("an explicit rename is refused for a STOPPED holder too, which keeps its slug", () => {
     const reg = createSessionsRegistry({ persistPath, persist: false, spawnPty: fakePtyFactory })
-    const dead = spawnPty(reg, "reuse-me")
+    const dead = spawnPty(reg, "keep-me")
     reg.kill(dead.id)
     const live = spawnAgent(reg, "live")
-    expect(reg.renameSession(live.id, { slug: "reuse-me" }).slug).toBe("reuse-me")
-    expect(reg.get(dead.id)?.slug).toBeUndefined()
+    let caught: unknown
+    try {
+      reg.renameSession(live.id, { slug: "keep-me" })
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(SessionSlugTakenError)
+    expect((caught as SessionSlugTakenError).heldBy).toBe(dead.id)
+    expect((caught as Error).message).toContain("killed session")
+    expect(reg.get(dead.id)?.slug).toBe("keep-me")
+    expect(reg.get(live.id)?.slug).not.toBe("keep-me")
     reg.shutdown()
+  })
+
+  describe("spawnAgent with an explicit slug", () => {
+    const spawnWith = (reg: ReturnType<typeof createSessionsRegistry>, slug: string, title = "t") =>
+      reg.spawnAgent({
+        workspaceSlug: "default",
+        cwd: "/tmp",
+        agentSession: fakeAgent(`acp-${Math.random().toString(36).slice(2)}`),
+        adapterSlug: "fake",
+        title,
+        slug,
+      })
+
+    it("takes the slug over the title, slugified", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      expect(spawnWith(reg, "My Worker", "some title").slug).toBe("my-worker")
+      reg.shutdown()
+    })
+
+    it("a live holder makes the new one `-2`, as for a terminal", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      expect(spawnWith(reg, "worker").slug).toBe("worker")
+      expect(spawnWith(reg, "worker").slug).toBe("worker-2")
+      reg.shutdown()
+    })
+
+    it("reuses the handle of a stopped holder, as for a terminal", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false, spawnPty: fakePtyFactory })
+      const dead = spawnPty(reg, "worker")
+      reg.kill(dead.id)
+      expect(spawnWith(reg, "worker").slug).toBe("worker")
+      expect(reg.get(dead.id)?.slug).toBeUndefined()
+      reg.shutdown()
+    })
+
+    it("without a slug the title still derives it", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const d = reg.spawnAgent({
+        workspaceSlug: "default",
+        cwd: "/tmp",
+        agentSession: fakeAgent("acp-x"),
+        adapterSlug: "fake",
+        title: "Derived Title",
+      })
+      expect(d.slug).toBe("derived-title")
+      reg.shutdown()
+    })
   })
 
   it("persists a slug override across a reload", () => {
@@ -230,5 +288,18 @@ describe("session slug", () => {
       expect(reg.findByIdOrName("old-handle")?.id).toBe("sess_legacy0001")
       reg.shutdown()
     })
+  })
+
+  it("renameFailure answers 409 slug_taken with the holder and its state, never a 500", () => {
+    const r = renameFailure(new SessionSlugTakenError("x", "sess_1", "killed"))
+    expect(r.status).toBe(409)
+    expect(r.body).toMatchObject({ error: "slug_taken", slug: "x", heldBy: "sess_1", heldStatus: "killed" })
+    expect(String(r.body.message)).toContain("killed session sess_1")
+  })
+
+  it("renameFailure keeps 400 for a slug with no letter or digit, 404 for an unknown session, 500 otherwise", () => {
+    expect(renameFailure(new Error('renameSession: slug "--" has no letter or digit')).status).toBe(400)
+    expect(renameFailure(new Error('renameSession: no session "z"')).status).toBe(404)
+    expect(renameFailure(new Error("boom")).status).toBe(500)
   })
 })
