@@ -17,7 +17,10 @@
  *
  * "Present" is proved by starting: an app's session is confined, and a harness
  * that works in a terminal can still fail to start there. A candidate that does
- * not start is skipped for the next one, before any prompt is sent.
+ * not start, or whose login no longer resolves, is skipped for the next one,
+ * before any prompt is sent. Any other refusal (a disabled profile behind a
+ * preset, a denied spawn) ends the run with its own message: moving on would
+ * bill an account the user did not pick.
  *
  * Credentials are only checked for presence here. What a candidate carries is
  * a reference (a profile id, a login source, a mode), never a token.
@@ -38,7 +41,19 @@ export interface PresentAgent {
   reason: string
   access?: { profileRef: string }
   auth?: DefaultsAdapterAuthConfig
+  /** From the user's preset, when `access` makes the spawn skip that preset. */
+  model?: string
+  turnRetry?: HarnessPreset["turnRetry"]
 }
+
+export type PresentAgentStart = { ok: true; sessionId: string } | { ok: false; code: string; message: string }
+
+/** Refusals that mean "this harness cannot run here", so the next one is tried. */
+const TRY_NEXT_CODES: ReadonlySet<string> = new Set([
+  "agent_spawn_failed",
+  "app_boundary_unenforceable",
+  "auth_source_unresolved",
+])
 
 /** The reads behind the choice; each defaults to the real store. */
 export interface PresentAgentDeps {
@@ -120,6 +135,9 @@ export async function listPresentAgents(deps: PresentAgentDeps = {}): Promise<Pr
         // A preset with a profile is applied by the spawn itself; one without
         // bills the harness's own login, which Claude Code has to be told about.
         ...own,
+        // Naming a profile makes the spawn skip the preset: carry its other settings.
+        ...(own?.access && preset.defaultModel !== undefined ? { model: preset.defaultModel } : {}),
+        ...(own?.access && preset.turnRetry !== undefined ? { turnRetry: preset.turnRetry } : {}),
         harness: preset.harnessSlug,
         reason: `your default preset "${preset.id}"${own ? ` (${own.reason})` : ""}`,
       }
@@ -164,7 +182,7 @@ export async function runOnPresentAgent(
   agentId: string,
   resolveAgentAdapter: AgentAdapterResolver,
   deps: PresentAgentDeps | undefined,
-  start: (agent: PresentAgent) => Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>,
+  start: (agent: PresentAgent) => Promise<PresentAgentStart>,
 ): Promise<PresentAgentRun> {
   const skipped: string[] = []
   for (const agent of await listPresentAgents(deps)) {
@@ -181,6 +199,9 @@ export async function runOnPresentAgent(
     if (started.ok) {
       const after = skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""
       return { ok: true, sessionId: started.sessionId, harness: agent.harness, reason: `${agent.reason}${after}` }
+    }
+    if (!TRY_NEXT_CODES.has(started.code)) {
+      return { ok: false, error: `${started.message} (${agent.harness} was chosen: ${agent.reason})` }
     }
     skipped.push(`${agent.harness}: did not start: ${started.message}`)
   }

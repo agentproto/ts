@@ -41,7 +41,7 @@ import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
-import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps } from "./present-agent.js"
+import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -3484,9 +3484,9 @@ export function registerAppTools(
         adapterSlug: string,
         harnessSlug: string,
         pick?: PresentAgent,
-      ): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => {
+      ): Promise<PresentAgentStart> => {
         const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await capsFor(adapterSlug), model, { importFiltersApplied: true })
-        const spawnModel = projected.model
+        const spawnModel = projected.model ?? pick?.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
         // adapter's text goes through `appendSystemPrompt` instead, so it
         // never duplicates here.
@@ -3523,7 +3523,7 @@ export function registerAppTools(
               : {}),
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
             ...(input.access ? { access: input.access } : pick?.access ? { access: pick.access } : {}),
-            ...(pick?.auth ? { auth: pick.auth } : {}),
+            ...(pick?.auth ? { auth: pick.auth } : {}), ...(pick?.turnRetry !== undefined ? { turnRetry: pick.turnRetry } : {}),
             ...(input.bundles !== undefined ? { bundles: input.bundles } : {}),
             appId: app.appId,
             // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
@@ -3548,7 +3548,7 @@ export function registerAppTools(
           }
           return { ok: true, sessionId: result.descriptor.id }
         }
-        return { ok: false, message: result.message }
+        return { ok: false, code: result.code, message: result.message }
       }
 
       const waitForTerminal = (sessionId: string, signal?: AbortSignal): Promise<void> =>
@@ -3667,7 +3667,7 @@ export function registerAppTools(
     "Status of an app_run: its sessions' live descriptors, plus any workflow runs " +
       "belonging to the app (any run of one of its bundled WORKFLOW.md files, " +
       "however it was started). COMPACT BY DEFAULT (AIP-58 §9): sessions carry a " +
-      "slim {agentId, sessionId, status} instead of the full session descriptor, " +
+      "slim {agentId, sessionId, status} (plus harness, harnessReason when the runtime chose it) instead of the full session descriptor, " +
       "and each workflowRuns entry omits step outputs / gate-report bodies — pass " +
       "`full: true` for everything. `dirMissing: true` is present when the app's " +
       "installed `dir` no longer exists on disk.",

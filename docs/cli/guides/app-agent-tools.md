@@ -259,12 +259,15 @@ daemon tries these in order and keeps the first that is installed and starts:
 2. Claude Code, then Codex, when you are signed in (its own login, an enabled
    auth profile, or `defaults.harnesses.<slug>.auth`);
 3. an API key alone: Claude Code (stored Anthropic key or profile), Codex
-   (OpenAI key), then the Claude Agent SDK (Anthropic key in the daemon's
-   environment).
+   (OpenAI key), then the Claude Agent SDK (Anthropic key, stored, in a profile
+   or in the daemon's environment). Claude Code does not use a key found only in
+   the environment.
 
 App sessions are confined, so a harness that works in your terminal may not
 start for an app. It is then skipped for the next one, before any prompt is
-sent. Each entry of `sessions[]` in the `app_run` and `app_status` results
+sent; so is a harness whose login no longer resolves. Any other refusal, such as
+a default preset whose profile is disabled, stops the run with its own message
+instead of moving to another account. Each entry of `sessions[]` in the `app_run` and `app_status` results
 carries the chosen `harness` and a `harnessReason`, which also names what was
 skipped. If nothing starts, the error says what to sign in to or store.
 Credentials are only checked for presence; no token is copied or logged.

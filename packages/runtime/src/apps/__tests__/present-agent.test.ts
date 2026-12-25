@@ -4,7 +4,7 @@
  * is imposed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -15,7 +15,7 @@ import { defineAgent } from "@agentproto/agent"
 import type { AuthProfile } from "@agentproto/auth"
 import { registerAppTools } from "../tools.js"
 import { initDataRoot } from "../data-markers.js"
-import { appRunChoosesHarness, listPresentAgents, type PresentAgentDeps } from "../present-agent.js"
+import { appRunChoosesHarness, listPresentAgents, runOnPresentAgent, type PresentAgentDeps } from "../present-agent.js"
 import type { DiscoveredCredential } from "../../accounts/credential-discovery.js"
 import type { HarnessPreset } from "../../harness-preset-store.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
@@ -106,6 +106,13 @@ describe("listPresentAgents", () => {
     expect(first).toEqual({ harness: "claude-code", reason: 'your default preset "claude-code-mine"' })
   })
 
+  it("a preset without a profile keeps its model and retry when a profile connects the harness", async () => {
+    const profile: AuthProfile = { id: "console", endpoint: "anthropic", method: "api-key", credentialRef: "x" }
+    const mine = preset("claude-code", { defaultModel: "claude-sonnet-5", turnRetry: { on: ["rate-limit"], maxRetries: 2 } })
+    const [first] = await listPresentAgents(machine({ profiles: [profile], presets: [mine] }))
+    expect(first).toMatchObject({ access: { profileRef: "console" }, model: "claude-sonnet-5", turnRetry: { maxRetries: 2 } })
+  })
+
   it("several default presets: fixed order, then file order", async () => {
     expect(await harnesses(machine({ presets: [preset("hermes"), preset("pi"), preset("codex"), preset("claude-code")] }))).toEqual([
       "claude-code", "codex", "hermes", "pi",
@@ -115,6 +122,31 @@ describe("listPresentAgents", () => {
   it("credentials the user configured are used as they are", async () => {
     const [first] = await listPresentAgents(machine({ configured: ["claude-code"], found: [CLAUDE_LOGIN] }))
     expect(first).toEqual({ harness: "claude-code", reason: "its credentials are set in defaults.harnesses.claude-code.auth" })
+  })
+})
+
+describe("runOnPresentAgent: which refusals move on", () => {
+  const deps = machine({ found: [CLAUDE_LOGIN, CODEX_LOGIN] })
+  const installed = (async () => ({ startSession: async () => { throw new Error("unused") } })) as AgentAdapterResolver
+  const attempt = async (code: string) => {
+    const tried: string[] = []
+    const ran = await runOnPresentAgent("a", installed, deps, async agent => {
+      tried.push(agent.harness)
+      return agent.harness === "codex" ? { ok: true, sessionId: "s" } : { ok: false, code, message: "refused: why" }
+    })
+    return { ran, tried }
+  }
+
+  it.each(["agent_spawn_failed", "app_boundary_unenforceable", "auth_source_unresolved"])("%s tries the next harness", async code => {
+    const { ran, tried } = await attempt(code)
+    expect(tried).toEqual(["claude-code", "codex"])
+    expect(ran).toMatchObject({ ok: true, harness: "codex" })
+  })
+
+  it("any other refusal stops, with its own message first", async () => {
+    const { ran, tried } = await attempt("harness_preset_profile_unavailable")
+    expect(tried).toEqual(["claude-code"])
+    expect(ran).toEqual({ ok: false, error: "refused: why (claude-code was chosen: signed in to Claude Code)" })
   })
 })
 
@@ -222,6 +254,19 @@ describe("app_run on an agent that imposes nothing", () => {
     expect(ran.harness).toBe("claude-code")
     expect(ran.sessions).toHaveLength(1)
     expect(ran.sessions[0].harnessReason).toMatch(/^signed in to Claude Code; skipped hermes: did not start: .*Operation not permitted/)
+  })
+
+  it("a default preset on a missing profile stops the run instead of using another account", async () => {
+    await writeFile(
+      join(homedir(), ".agentproto", "harness-presets.json"),
+      JSON.stringify({ version: 1, presets: [preset("codex", { profileRef: "gone" })] }),
+    )
+    const { ran, started } = await run({
+      deps: machine({ presets: [preset("codex", { profileRef: "gone" })], found: [CLAUDE_LOGIN] }),
+      installed: { codex: true, "claude-code": true },
+    })
+    expect(started).toEqual([])
+    expect(ran.errors[0].error).toMatch(/profile "gone" which is missing.*codex was chosen/)
   })
 
   it("nothing available: a failed run whose error says what to connect", async () => {

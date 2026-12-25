@@ -187,7 +187,7 @@ export const appToolDoc = defineToolFamilyDoc({
     app_status: {
       effect: "read",
       examples: [
-        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status}` per session plus the app's workflow runs." },
+        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status}` per session (with `harness` and `harnessReason` when the runtime chose the harness) plus the app's workflow runs." },
         { label: "Full descriptors", args: { appRunId: "run_example", full: true }, outcome: "Full session descriptors and workflow step outputs." },
       ],
       returns: "Per-session `status` and the run `status`; `sessionId` values feed the session tools.",
