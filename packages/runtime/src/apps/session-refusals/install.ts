@@ -10,6 +10,7 @@ export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get"
   installAppSessionSource({
     sessions,
     declaringApp: path => declaringAppOfWorkflowFile(appRegistry, path),
+    isInstalled: appId => appRegistry.listApps().some(a => a.appId === appId),
     maintenanceAppDir: () => {
       try {
         return resolveRepoMaintenanceApp().appDir

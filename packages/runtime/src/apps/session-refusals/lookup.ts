@@ -19,6 +19,8 @@ export interface AppSessionSource {
   readonly sessions: SessionRows
   /** The installed app that declares this workflow file in its manifest, or undefined. */
   readonly declaringApp: (workflowPath: string) => string | undefined
+  /** Whether the app is installed now. */
+  readonly isInstalled: (appId: string) => boolean
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */
   readonly maintenanceAppDir: () => string | undefined
 }

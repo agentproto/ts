@@ -85,7 +85,8 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
     case "workflow_run_file":
       return workflowFileRefusal(boundary, args, source)
     case "workflow_start":
-      return runRefusal(boundary, args)
+      // The agents of a run get their boundary from the installed app.
+      return source?.isInstalled(boundary.appId) ? runRefusal(boundary, args) : `app '${boundary.appId}' is not installed any more`
     case "app_run":
       return cwdRefusal(boundary, args)
     default:

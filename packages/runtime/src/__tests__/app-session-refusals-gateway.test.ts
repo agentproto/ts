@@ -181,6 +181,23 @@ describe("the session of an app on a real daemon", () => {
       return gateway.sessions.get(id!)
     }, { timeout: 10_000, interval: 100 })
     expect(boundaryFromMeta(child?.meta)?.appId).toBe(APP)
+
+    // The session that started it is erased, then the user retries the failed run: still held in the app's directories.
+    const stepOf = async (id: string) => (JSON.parse((await call("workflow_status", { runId: id, full: true })).text) as { status: string; stages: Array<{ steps: Array<{ sessionId?: string }> }> })
+    await vi.waitFor(async () => expect((await stepOf(runId)).status).toBe("failed"), { timeout: 10_000, interval: 100 })
+    gateway.sessions.kill(appSession)
+    expect(gateway.sessions.forgetSession(appSession)).toBe("forgotten")
+    expect(gateway.sessions.get(appSession)).toBeUndefined()
+    const retried = await call("workflow_retry", { runId })
+    expect(retried.isError, retried.text).toBe(false)
+    const retryId = (JSON.parse(retried.text) as { runId: string }).runId
+    // A run started inline does not record its `cwd`, so the retried step starts elsewhere: the app's boundary is what stops it.
+    const steps = () => stepOf(retryId).then(run => JSON.stringify(run.stages))
+    await vi.waitFor(async () => expect(await steps()).toContain(`outside the app boundary of '${APP}'`), { timeout: 10_000, interval: 100 })
+
+    // The app is gone: nothing gives its agents a boundary any more, so the run is not retried.
+    expect((await call("app_uninstall", { appId: APP })).isError).toBe(false)
+    expect((await call("workflow_retry", { runId })).text).toMatch(/not installed any more/)
   })
 
   it("cannot open a directory it does not see to a run of an app", async () => {

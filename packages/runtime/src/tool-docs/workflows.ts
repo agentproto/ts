@@ -162,7 +162,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Refused on a `done` or still running run: there is nothing to retry from.",
         "The new workspace is a copy of the old run's `scratch/` and `artifacts/`, so a fix made in the old workspace carries over.",
-        "A session of an app can only retry the runs of that app.",
+        "A session of an app can only retry the runs of that app, and a run whose app is no longer installed cannot be retried.",
       ],
       aip: [58],
     },

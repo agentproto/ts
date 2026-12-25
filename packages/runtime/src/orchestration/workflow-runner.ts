@@ -3394,11 +3394,11 @@ export function createWorkflowRunner(opts: {
       }
       if (orig.status !== "failed" && orig.status !== "cancelled") {
         const label = orig.status === "done" ? "succeeded" : orig.status
-        return {
-          ok: false,
-          error: "not_retryable",
-          message: `run "${originalRunId}" is ${label} — only a failed or cancelled run can be retried`,
-        }
+        return { ok: false, error: "not_retryable", message: `run "${originalRunId}" is ${label} — only a failed or cancelled run can be retried` }
+      }
+      // The agents of an app's run get their boundary from the installed app: without it they would have none.
+      if (orig.appId !== undefined && opts.appRegistry !== undefined && opts.appRegistry.getApp(orig.appId) === undefined) {
+        return { ok: false, error: "not_retryable", message: `run "${originalRunId}" belongs to app '${orig.appId}', which is not installed any more` }
       }
 
       // Rebuild the SAME runtime workflow the original run executed —

@@ -41,7 +41,7 @@ export function registerCronTools(
   const { cronScheduler, callerScope, credentialSessionId, registry } = opts
   /** Throws when the caller is the session of an app and the job is not one of that app. */
   const assertJobReachable = (jobId: string): void => {
-    const why = appJobRefusal(callerScope?.ownerSessionId ?? opts.callerSessionId, () => cronScheduler.get(jobId))
+    const why = appJobRefusal(callerScope?.ownerSessionId ?? opts.callerSessionId, () => cronScheduler.get(jobId), registry)
     if (why !== undefined) throw new Error(why)
   }
 

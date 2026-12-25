@@ -7,8 +7,10 @@ import { createCronScheduler } from "../../../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { stageSpawningCaller } from "../../../spawn/caller-context.js"
 import { boundaryMeta, buildAppBoundary } from "../../boundary.js"
-import { appCronRefusal } from "../cron.js"
-import { installAppSessionSource } from "../lookup.js"
+import { boundaryFromMeta } from "../../boundary.js"
+import { createSessionsRegistry } from "../../../sessions/sessions.js"
+import { appCronRefusal, appOfCreator } from "../cron.js"
+import { inheritedBoundary, installAppSessionSource } from "../lookup.js"
 import { appSessionRefusal } from "../refusal.js"
 
 let base = "", appDir = "", dataDir = ""
@@ -23,7 +25,7 @@ beforeEach(() => {
   rows.set("sess_app", { meta: meta("@acme/app", appDir) })
   rows.set("sess_other_app", { meta: meta("@acme/other", appDir) })
   rows.set("sess_plain", {})
-  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), maintenanceAppDir: () => join(base, "maintenance") })
+  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), isInstalled: () => true, maintenanceAppDir: () => join(base, "maintenance") })
 })
 afterEach(() => rmSync(base, { recursive: true, force: true }))
 
@@ -60,27 +62,74 @@ describe("appSessionRefusal", () => {
 })
 
 describe("the cron jobs of an app's session", () => {
-  const app = { kind: "session", sessionId: "sess_app" }
+  const by = (sessionId: string) => ({ kind: "session", sessionId, proof: "proven" }) as const
+  const command = { kind: "command", command: "node", args: ["-e", "0"] } as never
+  const schedule = "0 0 1 1 *"
+  let workspace = "", persistPath = "", seen: unknown[] = []
+  beforeEach(() => {
+    seen = []
+    workspace = join(base, "ws"); persistPath = join(base, "cron-jobs.json")
+    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
+  })
+  /** A daemon's scheduler: a new one on the same file is the daemon restarted. */
+  const scheduler = () => createCronScheduler({
+    sessionEvents: createSessionEventBus(), workspace, persistPath,
+    registry: { get: (id: string) => rows.get(id), recordCommand: () => {} } as never,
+    dispatchTool: async (_tool: string, inputs: Record<string, unknown>) => { seen.push({ cwd: inputs.cwd, appId: inheritedBoundary()?.appId }); return { content: [{ type: "text", text: "{}" }] } },
+  } as never)
+
   it("prompts only a session of its app, named by id", () => {
+    const app = appOfCreator(by("sess_app"), rows)
     expect(appCronRefusal(app, { kind: "prompt-session", sessionId: "sess_app" })).toBeUndefined()
     for (const target of [{ sessionId: "sess_other_app" }, { sessionId: "sess_plain" }, { agent: "some-label" }]) {
       expect(appCronRefusal(app, { kind: "prompt-session", ...target })).toMatch(/can only prompt/)
     }
-    expect(appCronRefusal({ kind: "operator" }, { kind: "command" })).toBeUndefined()
+    expect(appCronRefusal(appOfCreator({ kind: "operator" }, rows), { kind: "command" })).toBeUndefined()
   })
 
-  it("a command job written before is refused when it fires", async () => {
-    const workspace = join(base, "ws"); mkdirSync(join(workspace, ".agentproto"), { recursive: true })
-    writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
-    const scheduler = createCronScheduler({ sessionEvents: createSessionEventBus(), registry: { get: (id: string) => rows.get(id), recordCommand: () => {} } as never, workspace, persist: false } as never)
+  it("keep the app's boundary when the session's record is erased and the daemon restarts; a user's job keeps running", async () => {
+    const first = scheduler()
+    const agent = await first.create({ schedule, action: { kind: "agent", harness: "mock", prompt: "x" } as never, createdBy: by("sess_app") })
+    const users = await first.create({ schedule, action: command, createdBy: by("sess_plain") })
+    first.shutdown()
+    rows.clear()
+    const second = scheduler()
     try {
-      const action = { kind: "command", command: "node", args: ["-e", "0"] } as const
-      const job = await scheduler.create({ schedule: "0 0 1 1 *", action: { ...action, args: [...action.args] }, createdBy: { kind: "session", sessionId: "sess_plain", proof: "proven" } })
-      expect((await scheduler.run(job.id)).result?.ok).toBe(true)
-      rows.set("sess_plain", { meta: meta("@acme/app", appDir) })
-      const { result } = await scheduler.run(job.id)
-      expect(result?.ok).toBe(false)
-      expect(result?.summary).toMatch(/cannot run a command/)
-    } finally { scheduler.shutdown() }
+      await second.run(agent.id, { wait: false })
+      expect(seen).toEqual([{ cwd: appDir, appId: "@acme/app" }])
+      await expect(second.update(agent.id, { action: command })).rejects.toThrow(/cannot run a command/)
+      expect((await second.run(users.id)).result?.ok).toBe(true)
+    } finally { second.shutdown() }
+  })
+
+  it("a job made before the app was recorded: judged by its creator, refused when that creator is unknown", async () => {
+    const old = (id: string, sessionId: string) => ({ id, schedule, recurring: true, action: command, createdAt: "2026-01-01T00:00:00Z", active: true, finished: false, createdBy: by(sessionId) })
+    writeFileSync(persistPath, JSON.stringify([old("cron_app", "sess_app"), old("cron_user", "sess_plain"), old("cron_gone", "sess_gone"), { ...old("cron_operator", "x"), createdBy: { kind: "operator" } }]))
+    const s = scheduler()
+    try {
+      expect((await s.run("cron_app")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/cannot run a command/) })
+      expect((await s.run("cron_gone")).result).toMatchObject({ ok: false, summary: expect.stringMatching(/create the job again/) })
+      expect((await s.run("cron_user")).result?.ok).toBe(true)
+      expect((await s.run("cron_operator")).result?.ok).toBe(true)
+    } finally { s.shutdown() }
+  })
+})
+
+describe("the record of a session", () => {
+  it("is still found after an archive and a restart, and only an erase loses it", async () => {
+    const open = () => createSessionsRegistry({ persist: true, persistPath: join(base, "sessions.json"), transcriptDir: join(base, "transcripts") } as never)
+    const first = open()
+    const { id } = first.spawnAgent({ workspaceSlug: "default", cwd: appDir, adapterSlug: "mock", meta: meta("@acme/app", appDir), agentSession: { sessionId: "a", async *send() { return }, async cancel() {}, async close() {} } } as never)
+    first.kill(id)
+    first.archiveSession(id)
+    first.compactTerminalRows({ hotCap: 0, hotDays: 0 } as never)
+    expect(boundaryFromMeta(first.get(id)?.meta)?.appId).toBe("@acme/app")
+    await first.shutdown()
+    const second = open()
+    expect(boundaryFromMeta(second.get(id)?.meta)?.appId).toBe("@acme/app")
+    expect(second.forgetSession(id)).toBe("forgotten")
+    expect(second.get(id)).toBeUndefined()
+    await second.shutdown()
   })
 })
