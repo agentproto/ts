@@ -9,7 +9,7 @@
 
 import { renderMemoryEntry } from "./entry.js"
 import { isInForce } from "./lifecycle.js"
-import { compileRecallPattern } from "./recall-pattern.js"
+import { compileRecallPattern, prepareRecallText, type PreparedRecallText } from "./recall-pattern.js"
 import { recallIssues } from "./recall-validate.js"
 import type { MemoryDocument, MemoryRecall, RecallMoment } from "./types.js"
 
@@ -47,6 +47,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 export function selectForMoment(items: readonly MemoryDocument[], query: RecallQuery): RecallSelection {
   const skipped: RecallSkip[] = []
+  let prepared: PreparedRecallText | undefined
+  const text = () => (prepared ??= prepareRecallText(query.text))
   const ranked: { item: MemoryDocument; group: number; reminded: number; at: number }[] = []
   for (const item of items) {
     const id = item.id
@@ -72,7 +74,7 @@ export function selectForMoment(items: readonly MemoryDocument[], query: RecallQ
     }
     const recall = item.recall as MemoryRecall
     if (!recall.moments.includes(query.moment)) continue
-    if (recall.match && !recall.match.some((p) => compileRecallPattern(p).test(query.text))) continue
+    if (recall.match && !recall.match.some((p) => compileRecallPattern(p).test(text()))) continue
     // Shadow mode (the default) keeps the item out of the outgoing block.
     if (query.moment === "outgoing" && recall.check && (recall.check.mode ?? "shadow") === "shadow") continue
 
@@ -173,7 +175,8 @@ export function renderRecallBlock(
   limits: RecallLimits = RECALL_BLOCK_LIMITS,
 ): RecallBlock | null {
   if (items.length === 0) return null
-  const entries = items.map(renderMemoryEntry)
+  // An entry cannot close this block or open a look-alike of the host's own.
+  const entries = items.map((item) => renderMemoryEntry(item).replace(/<(\/?agentproto-)/gi, "&lt;$1"))
   const frameText = [OPEN, HEADING, CLOSE].join("\n")
   const frame = sizeOf(frameText)
   // The block's last line has no ending.

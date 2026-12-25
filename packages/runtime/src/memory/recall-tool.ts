@@ -53,11 +53,28 @@ export async function journalRecall(store: MemoryStore, events: readonly RecallE
   }
 }
 
+const REPORTED_MAX = 1000
+const reported = new Set<string>()
+
+/**
+ * Tell the host, once per item, revision and reason, that an item's `recall`
+ * is not in effect or cannot be shown (rule 39, section 9). No item content.
+ */
+async function reportToHost(store: MemoryStore, problems: readonly { id: string; reason: string }[]) {
+  for (const { id, reason } of problems) {
+    const revision = (await store.read(id).catch(() => null))?.revision
+    const key = JSON.stringify([storeRootOf(store), id, revision, reason])
+    if (reported.has(key)) continue
+    reported.add(key)
+    if (reported.size > REPORTED_MAX) reported.delete(reported.values().next().value as string)
+    console.warn(`[memory-recall] item ${id} (revision ${revision?.slice(0, 12) ?? "unknown"}): ${reason}`)
+  }
+}
+
 function anchorsOf(caller: MemoryCaller): SessionMemoryAnchors {
   if (caller.kind !== "session") return {}
   return {
     session: caller.id,
-    ...(caller.agent !== undefined ? { agent: caller.agent } : {}),
     ...(caller.anchors !== undefined ? { extra: caller.anchors } : {}),
   }
 }
@@ -110,6 +127,10 @@ export function registerMemoryRecallTool(
         reminded: id => counts[id]?.reminded ?? 0,
       })
       const block = renderRecallBlock(selected)
+      await reportToHost(store, [
+        ...skipped,
+        ...(block?.tooLarge ?? []).map(id => ({ id, reason: "too_large" })),
+      ])
       const at = new Date().toISOString()
       await journalRecall(
         store,

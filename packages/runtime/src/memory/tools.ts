@@ -67,8 +67,7 @@ export type MemoryCaller =
       id: string
       role?: string
       memoryDisabled?: true
-      /** The agent and anchors the spawn recorded, which scope `memory_recall`. */
-      agent?: string
+      /** The anchors the spawn recorded, which scope `memory_recall`. */
       anchors?: string[]
     }
 
@@ -86,7 +85,6 @@ export function resolveMemoryCaller(
     id: callerSessionId,
     ...(meta?.role ? { role: meta.role } : {}),
     ...(meta?.memory === "disabled" ? { memoryDisabled: true as const } : {}),
-    ...(meta?.agentSlug ? { agent: meta.agentSlug } : {}),
     ...(anchors && anchors.length > 0 ? { anchors } : {}),
   }
 }
@@ -226,6 +224,28 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
     if (!memoryCommitAllowed(deps.caller)) throw new CommitNotAllowedError(op, deps.caller)
   }
 
+  /** Stands for a revision the guard did not judge: the store never matches it. */
+  const UNJUDGED = "unjudged-revision"
+  /**
+   * Run a write with the caller's `ifRevision`, held to the revision the
+   * owner-recall guard read, so an item that changes in between is a conflict.
+   * A missing `ifRevision` stays missing: the store refuses it as before.
+   */
+  const atJudged = async <T>(
+    given: string | undefined,
+    seen: string | undefined,
+    write: (revision: { ifRevision?: string }) => Promise<T>,
+  ): Promise<T> => {
+    const ifRevision = given === undefined || given === seen ? given : UNJUDGED
+    try {
+      return await write(ifRevision !== undefined ? { ifRevision } : {})
+    } catch (err) {
+      if (err instanceof MemoryConflictError && err.expected === UNJUDGED) {
+        throw new MemoryConflictError(err.id, given, err.actual)
+      }
+      throw err
+    }
+  }
   /** The stored item a write is about to change, as far as the caller can see it. */
   const storedItem = async (id: unknown, scope: MemoryScope | undefined) =>
     typeof id === "string"
@@ -391,16 +411,21 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const mode = input.mode ?? "propose"
       if (mode === "commit") gate("memory_write commit")
       else writable("memory_write")
+      const stored = mode === "commit" ? await storedItem(input.item.id, scope) : undefined
       if (mode === "commit") {
-        const stored = await storedItem(input.item.id, scope)
         assertOwnerRecallWrite("memory_write commit", deps.caller, stored?.item, toDocument(input.item))
       }
-      const record = await deps.store().write(toDocument(input.item), {
-        mode,
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-        ...(mode === "commit" && input.fromProposal !== undefined ? { fromProposal: input.fromProposal } : {}),
-      })
+      const write = (revision: { ifRevision?: string }) =>
+        deps.store().write(toDocument(input.item), {
+          mode,
+          ...(scope !== undefined ? { scope } : {}),
+          ...revision,
+          ...(mode === "commit" && input.fromProposal !== undefined ? { fromProposal: input.fromProposal } : {}),
+        })
+      // A proposal changes no item, so there is nothing to hold it to.
+      const record = await (mode === "commit"
+        ? atJudged(input.ifRevision, stored?.revision, write)
+        : write(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}))
       return text({
         mode,
         ...(record.item.id !== undefined ? { id: record.item.id } : {}),
@@ -430,10 +455,12 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       gate("memory_supersede")
       const stored = await storedItem(input.id, scope)
       assertOwnerRecallWrite("memory_supersede", deps.caller, stored?.item, toDocument(input.next))
-      const { old, next } = await deps.store().supersede(input.id, toDocument(input.next), {
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-      })
+      const { old, next } = await atJudged(input.ifRevision, stored?.revision, revision =>
+        deps.store().supersede(input.id, toDocument(input.next), {
+          ...(scope !== undefined ? { scope } : {}),
+          ...revision,
+        }),
+      )
       await retired(input.id)
       return text({
         old: { id: old.item.id, status: memoryStatus(old.item), revision: old.revision },
@@ -460,10 +487,9 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       gate("memory_archive")
       const stored = await storedItem(input.id, scope)
       assertOwnerRecallWrite("memory_archive", deps.caller, stored?.item)
-      const record = await deps.store().archive(input.id, {
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-      })
+      const record = await atJudged(input.ifRevision, stored?.revision, revision =>
+        deps.store().archive(input.id, { ...(scope !== undefined ? { scope } : {}), ...revision }),
+      )
       // Archiving an archived item changes nothing, so it journals nothing.
       if (record.revision !== stored?.revision) await retired(input.id)
       return text({ id: record.item.id, status: memoryStatus(record.item), revision: record.revision })

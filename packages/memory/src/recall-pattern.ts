@@ -16,7 +16,7 @@
 
 const MAX_CODE_POINTS = 256
 const MAX_COUNT = 64
-const CACHE_SIZE = 256
+const CACHE_SIZE = 1024
 
 type Test = (cp: number) => boolean
 type Assertion = "start" | "end" | "boundary" | "not-boundary"
@@ -39,7 +39,22 @@ export interface RecallPattern {
   /** Number of automaton states. */
   readonly size: number
   /** Whether the pattern matches anywhere in the text (both put in NFC). */
-  test(text: string): boolean
+  test(text: string | PreparedRecallText): boolean
+}
+
+/** A text ready to be matched: prepare it once to test many patterns. */
+export interface PreparedRecallText {
+  /** Code points of the text in NFC. */
+  readonly points: Int32Array
+  /** 1 where the code point is a `\w` one. */
+  readonly word: Uint8Array
+}
+
+export function prepareRecallText(text: string): PreparedRecallText {
+  const points = Int32Array.from(codePoints(text.normalize("NFC")))
+  const word = new Uint8Array(points.length)
+  for (let i = 0; i < points.length; i++) word[i] = WORD(points[i] as number) ? 1 : 0
+  return { points, word }
 }
 
 /** Why a pattern is invalid. */
@@ -89,7 +104,7 @@ function build(source: string): RecallPattern {
   return {
     source,
     size: states.length,
-    test: (text) => run(states, start, codePoints(text.normalize("NFC"))),
+    test: (text) => run(states, start, typeof text === "string" ? prepareRecallText(text) : text),
   }
 }
 
@@ -99,11 +114,22 @@ const META = new Set("\\.*+?()[]{}|^$")
 const ESCAPABLE = new Set("\\.*+?()[]{}|^$/-")
 const CONTROLS: Readonly<Record<string, number>> = { t: 9, n: 10, r: 13 }
 
+/** Remember a test's answer for each ASCII code point. */
+function tabled(test: Test): Test {
+  const known = new Uint8Array(128)
+  return (cp) => {
+    if (cp >= 128) return test(cp)
+    let answer = known[cp] as number
+    if (answer === 0) known[cp] = answer = test(cp) ? 1 : 2
+    return answer === 1
+  }
+}
+
 const DIGIT: Test = (cp) => cp >= 48 && cp <= 57
 const WORD_RE = /^[\p{L}\p{M}\p{N}_]$/u
 const SPACE_RE = /^\p{White_Space}$/u
-const WORD: Test = (cp) => WORD_RE.test(String.fromCodePoint(cp))
-const SPACE: Test = (cp) => SPACE_RE.test(String.fromCodePoint(cp))
+const WORD: Test = tabled((cp) => WORD_RE.test(String.fromCodePoint(cp)))
+const SPACE: Test = tabled((cp) => SPACE_RE.test(String.fromCodePoint(cp)))
 const ANY: Test = (cp) => cp !== 0x0a && cp !== 0x0d && cp !== 0x2028 && cp !== 0x2029
 const SETS: Readonly<Record<string, Test>> = {
   d: DIGIT,
@@ -119,7 +145,7 @@ function rangesTest(ranges: readonly (readonly [number, number])[], insensitive:
   if (!insensitive) return (cp) => ranges.some(([lo, hi]) => cp >= lo && cp <= hi)
   const hex = (cp: number) => `\\u{${cp.toString(16)}}`
   const re = new RegExp(`^[${ranges.map(([lo, hi]) => `${hex(lo)}-${hex(hi)}`).join("")}]$`, "iu")
-  return (cp) => re.test(String.fromCodePoint(cp))
+  return tabled((cp) => re.test(String.fromCodePoint(cp)))
 }
 
 function parse(chars: readonly string[], insensitive: boolean): Node {
@@ -293,37 +319,43 @@ function codePoints(text: string): number[] {
 }
 
 /** Simulate every thread at once, starting a new one at each position. */
-function run(states: readonly State[], start: number, text: readonly number[]): boolean {
-  const seen = new Int32Array(states.length).fill(-1)
-  let pending: number[] = []
-  const word = (i: number) => i >= 0 && i < text.length && WORD(text[i] as number)
-  for (let at = 0; at <= text.length; at++) {
-    const stack = pending
-    stack.push(start)
-    const waiting: number[] = []
-    while (stack.length > 0) {
-      const id = stack.pop() as number
+function run(states: readonly State[], start: number, { points, word }: PreparedRecallText): boolean {
+  const size = states.length
+  // The last position each state was reached at.
+  const seen = new Int32Array(size).fill(-1)
+  // A state is pushed at most twice per position (both branches of a split).
+  const stack = new Int32Array(size * 2 + 1)
+  const waiting = new Int32Array(size)
+  let top = 0
+  for (let at = 0; at <= points.length; at++) {
+    stack[top++] = start
+    let count = 0
+    while (top > 0) {
+      const id = stack[--top] as number
       if (seen[id] === at) continue
       seen[id] = at
       const state = states[id] as State
-      if (state.t === "match") return true
-      if (state.t === "char") waiting.push(id)
-      else if (state.t === "split") stack.push(state.a, state.b)
+      if (state.t === "char") waiting[count++] = id
+      else if (state.t === "split") {
+        stack[top++] = state.a
+        stack[top++] = state.b
+      } else if (state.t === "match") return true
       else if (
         state.kind === "start"
           ? at === 0
           : state.kind === "end"
-            ? at === text.length
-            : (word(at - 1) !== word(at)) === (state.kind === "boundary")
+            ? at === points.length
+            : ((at > 0 && word[at - 1] === 1) !== (at < points.length && word[at] === 1)) ===
+              (state.kind === "boundary")
       ) {
-        stack.push(state.next)
+        stack[top++] = state.next
       }
     }
-    pending = []
-    if (at === text.length) break
-    for (const id of waiting) {
-      const state = states[id] as Extract<State, { t: "char" }>
-      if (state.test(text[at] as number)) pending.push(state.next)
+    if (at === points.length) break
+    const cp = points[at] as number
+    for (let i = 0; i < count; i++) {
+      const state = states[waiting[i] as number] as Extract<State, { t: "char" }>
+      if (state.test(cp)) stack[top++] = state.next
     }
   }
   return false

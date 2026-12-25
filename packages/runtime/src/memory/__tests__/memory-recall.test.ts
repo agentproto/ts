@@ -5,9 +5,10 @@
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -116,14 +117,34 @@ describe("memory_recall", () => {
     expect((await call("memory_recall", recall)).block).toContain("slug: mine")
   })
 
-  it("scopes by the anchors and agent the daemon recorded on the session", () => {
-    const meta = { agentSlug: "scout", memoryRecallAnchors: "agent:scout,project:acme" }
-    expect(resolveMemoryCaller("s", () => meta)).toEqual({
-      kind: "session",
-      id: "s",
-      agent: "scout",
-      anchors: ["agent:scout", "project:acme"],
-    })
+  it("scopes by the recorded anchors, never by the role name a session with no agent carries", async () => {
+    const role = (await commit("role-item", { tags: ["agent:executor"] })).item.id!
+    const mine = (await commit("project-item", { tags: ["project:acme"] })).item.id!
+    // What a spawn with no manifest records: agentSlug is the role name.
+    const caller = resolveMemoryCaller("s", () => ({
+      role: "executor",
+      agentSlug: "executor",
+      memoryRecallAnchors: "project:acme",
+    }))
+    const call = await harness(caller)
+    const result = await call("memory_recall", recall)
+    expect(result.items).toEqual([mine])
+    expect(result.items).not.toContain(role)
+  })
+
+  it("tells the host once per item, revision and reason, without item content", async () => {
+    const bad = await commit("big", { description: "secret words ".repeat(300) })
+    const id = bad.item.id!
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const call = await harness(OPERATOR)
+      await call("memory_recall", recall)
+      await call("memory_recall", recall)
+      const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(id))
+      expect(lines).toEqual([`[memory-recall] item ${id} (revision ${bad.revision.slice(0, 12)}): too_large`])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 
@@ -205,6 +226,39 @@ describe("writing an item with recall", () => {
     const { revision } = (await store.read("mem_hand"))!
     const call = await harness(SUPERVISOR)
     expect((await call("memory_archive", { id: "mem_hand", ifRevision: revision })).error).toBe("owner_recall")
+  })
+
+  it.each([
+    ["memory_archive", {}],
+    ["memory_supersede", { next: doc("next", { recall: undefined }) }],
+    ["memory_write", { mode: "commit" }],
+  ])("conflicts when the item gains recall between the guard and the %s", async (tool, args) => {
+    const plain = await commit("plain", { recall: undefined })
+    const id = plain.item.id!
+    const path = join(root, "items", "feedback", `${id}.md`)
+    // What the operator writes in between, and so the revision a session could name.
+    const changed = `---\nid: "${id}"\nname: "plain"\ntype: "feedback"\nrecall: { moments: ["spawn"] }\n---\n`
+    const revision = createHash("sha256").update(changed).digest("hex")
+    class Raced extends FilesMemoryStore {
+      override async read(itemId: string) {
+        const record = await super.read(itemId)
+        await writeFile(path, changed)
+        return record
+      }
+    }
+    store = new Raced({ root })
+    const call = await harness(SUPERVISOR)
+    const item = tool === "memory_write" ? { item: doc("plain", { id, recall: undefined }) } : { id }
+    const result = await call(tool, { ...args, ...item, ifRevision: revision })
+    expect(result).toMatchObject({ error: "conflict", expectedRevision: revision, actualRevision: revision })
+    expect((await new FilesMemoryStore({ root }).read(id))!.revision).toBe(revision)
+    expect(await new FilesMemoryStore({ root }).list()).toHaveLength(1)
+  })
+
+  it("still refuses a retirement with no ifRevision", async () => {
+    const plain = await commit("plain", { recall: undefined })
+    const call = await harness(SUPERVISOR)
+    expect((await call("memory_archive", { id: plain.item.id })).error).toBe("conflict")
   })
 
   it("is refused to a call the daemon dispatches in-process, which names no session", async () => {

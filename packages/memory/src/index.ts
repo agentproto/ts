@@ -23,7 +23,13 @@
 export const SPEC_NAME = "memory/v1" as const
 export const SPEC_VERSION = "1.0.0-alpha" as const
 
-export { compileRecallPattern, RecallPatternError, type RecallPattern } from "./recall-pattern.js"
+export {
+  compileRecallPattern,
+  prepareRecallText,
+  RecallPatternError,
+  type PreparedRecallText,
+  type RecallPattern,
+} from "./recall-pattern.js"
 export { recallIssues } from "./recall-validate.js"
 export {
   fitRecallEntries,
