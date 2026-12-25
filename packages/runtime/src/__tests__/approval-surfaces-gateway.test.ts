@@ -39,10 +39,10 @@ async function freePort(): Promise<number> {
   })
 }
 
-async function boot(approvals: ApprovalsConfig): Promise<GatewayHandle> {
+async function boot(approvals: ApprovalsConfig, extra: Record<string, unknown> = {}): Promise<GatewayHandle> {
   const configDir = join(home, ".agentproto")
   await mkdir(configDir, { recursive: true })
-  await writeFile(join(configDir, "config.json"), JSON.stringify({ approvals }))
+  await writeFile(join(configDir, "config.json"), JSON.stringify({ approvals, ...extra }))
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({ workspace: home, port: await freePort(), specs: [], boot: false, persist: false })
   return gateway
@@ -111,6 +111,21 @@ describe("configured approval surfaces at the gateway", { timeout: 60_000 }, () 
     expect(gw.approvalSurfaces.filter(surface => surface.channel === "telegram")).toEqual([
       { channel: "telegram", form: "webview", proof: "link_token" },
     ])
+  })
+
+  it("proposes a memory from the owner's reasoned refusal", async () => {
+    // The stored bot token is what makes the declared human provably able to answer; nothing here calls out.
+    const creds = join(home, ".agentproto", "telegram-bot-creds")
+    await mkdir(creds, { recursive: true })
+    await writeFile(join(creds, "default.json"), "{}")
+    const gw = await boot({ humanTelegramIds: ["4242"], uiBaseUrl: "https://ui.example" }, { memory: { captureRefusals: true } })
+    const record = gw.approvals.request(request, { operator: true })
+    await gw.approvals.decideByChannel(record.id, "deny", "telegram", { ...evidence, actorId: "4242", reason: "not today" })
+    const { memoryStoreAt } = await import("../memory/stores.js")
+    await vi.waitFor(async () => {
+      const proposed = await memoryStoreAt(join(home, ".agentproto", "memory")).list({ proposals: true })
+      expect(proposed.map(p => p.item.provenance?.ref)).toEqual([record.id])
+    })
   })
 
   it("keeps the legacy Telegram bridge route and requires tickets on the card channel", async () => {

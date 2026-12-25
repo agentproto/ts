@@ -480,6 +480,7 @@ read and written by the `memory_*` MCP tools and by the spawn digest.
 | Field  | Type     | Meaning |
 | ------ | -------- | ------- |
 | `root` | `string` | Root of the reference-layout store (`items/<type>/<id>.md`, `proposals/<id>.md`). Absolute, `~/`, or relative to the home directory. Absent means `~/.agentproto/memory`. Read at daemon boot. An agent whose AGENT.md `memory.store` names a files root (`./memory`, `/abs/path`, `~/x`) uses that store instead, resolved against the session's workspace; a bare store id is not resolved yet and falls back to this root with a spawn warning. |
+| `captureRefusals` | `boolean` | When the owner refuses an approval and gives a reason, write it to the memory store as a `feedback` proposal, in force only once committed. Only a refusal proved to be the owner's counts (not a delegate's, a rule's, or an unverified click). Default `false`. Read at each refusal. |
 
 ### `features: object`
 
