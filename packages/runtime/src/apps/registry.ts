@@ -236,6 +236,9 @@ export interface AppRun {
   readonly appRunId: string
   readonly appId: string
   readonly sessions: AppRunSession[]
+  /** The agents a background sequence was asked to run, in order. While it has
+   *  more entries than `sessions`, some agent has not been started. */
+  readonly sequence?: readonly string[]
   readonly startedAt: string
   /**
    * AIP-58 §2 state machine, applied to an app run: `running` is the stored
@@ -420,6 +423,7 @@ export interface AppRegistry {
   createRun(input: {
     appId: string
     sessions: readonly AppRunSession[]
+    sequence?: readonly string[]
     adapter?: string
     harness?: string
     model?: string
@@ -792,6 +796,7 @@ export function createAppRegistry(opts?: {
         appRunId: `apprun_${randomUUID()}`,
         appId: input.appId,
         sessions: [...input.sessions],
+        ...(input.sequence !== undefined ? { sequence: [...input.sequence] } : {}),
         startedAt: new Date().toISOString(),
         status: "running",
         ...(input.adapter !== undefined ? { adapter: input.adapter } : {}),
