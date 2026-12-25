@@ -253,7 +253,7 @@ describe("pass detail and undo", () => {
     const list = calls.find(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_list")
     expect(list?.args.alias).toBe("conn-a")
     expect(all(doc, "[data-family=promotions] [data-mail] [data-slot=mail-text]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
-    expect(all(doc, "[data-family=old] [data-mail]").length).toBe(1)
+    expect(all(doc, "[data-family=old] [data-mail] [data-slot=mail-text]").length).toBe(1)
   })
 
   it("shows the id of the session started at the pass's time, as text with no link, and Not measured otherwise", async () => {

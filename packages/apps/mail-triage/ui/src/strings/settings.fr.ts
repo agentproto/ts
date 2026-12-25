@@ -36,6 +36,6 @@ export const settingsFr: Record<keyof typeof settingsEn, string> = {
   "settings.unreachable.body": "Vérifiez la connexion dans votre hôte, puis réessayez.",
   "settings.section.app": "Agents et workflows",
   "settings.app.help": "Ce que l'app apporte, comment elle tourne, et ses dernières exécutions.",
-  "settings.app.agents": "Agents",
-  "settings.app.workflows": "Workflows",
+  "settings.app.agents": "Voir les agents",
+  "settings.app.workflows": "Voir les workflows",
 }
