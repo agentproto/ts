@@ -794,6 +794,7 @@ describe("store panel — installing an app that requires others", () => {
                 rolledBack: ["@acme/provider", "@acme/base"],
                 dataKept: ["/data/base"],
                 stateKept: ["/state/base"],
+                setAside: ["/apps/notes.old-1a2b3c4d"],
               }),
             },
           ],
@@ -808,6 +809,7 @@ describe("store panel — installing an app that requires others", () => {
     expect(text).toContain('step 3 of 3 ("@acme/greeter") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.')
     expect(text).toContain("Data folders left where they are, nothing of yours was deleted: /data/base.")
     expect(text).toContain("State folders left where they are: /state/base.")
+    expect(text).toContain("Folders of an earlier installation, set aside and still there: /apps/notes.old-1a2b3c4d.")
     expect(text).not.toContain("dataKept")
     expect(window.document.getElementById("statusbar")!.textContent).toContain("Install failed")
   })

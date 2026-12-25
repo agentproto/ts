@@ -106,6 +106,7 @@ export function describeApplyFailure(text: string): string[] {
     rollbackIncomplete?: unknown
     dataKept?: unknown
     stateKept?: unknown
+    setAside?: unknown
   }
   try {
     body = JSON.parse(text) as typeof body
@@ -122,7 +123,9 @@ export function describeApplyFailure(text: string): string[] {
   }
   const data = list(body.dataKept)
   const state = list(body.stateKept)
+  const aside = list(body.setAside)
   if (data.length > 0) lines.push(`Data folders left where they are, nothing of yours was deleted: ${data.join(", ")}.`)
   if (state.length > 0) lines.push(`State folders left where they are: ${state.join(", ")}.`)
+  if (aside.length > 0) lines.push(`Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.`)
   return lines
 }

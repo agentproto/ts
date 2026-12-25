@@ -175,4 +175,5 @@ export interface PlanApplyFailureRow {
   rollbackIncomplete?: { appId: string; reason: string }[]
   dataKept?: string[]
   stateKept?: string[]
+  setAside?: string[]
 }

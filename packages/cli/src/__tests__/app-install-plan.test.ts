@@ -77,11 +77,13 @@ describe("parseInstallPlan / describeApplyFailure", () => {
       rolledBack: ["@acme/provider", "@acme/base"],
       dataKept: ["/data/base"],
       stateKept: ["/state/base"],
+      setAside: ["/apps/notes.old-1a2b3c4d"],
     })
     expect(describeApplyFailure(text)).toEqual([
       'step 3 of 3 ("@acme/app") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.',
       "Data folders left where they are, nothing of yours was deleted: /data/base.",
       "State folders left where they are: /state/base.",
+      "Folders of an earlier installation, set aside and still there: /apps/notes.old-1a2b3c4d.",
     ])
     expect(describeApplyFailure("plain text")).toEqual(["plain text"])
   })
