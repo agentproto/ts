@@ -1,8 +1,12 @@
 import { generateKeyPairSync } from "node:crypto"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   AppCatalogEntrySchema,
   AppCatalogShowcaseSchema,
+  catalogCachePath,
   createRemoteCatalogClient,
   paidEntryProblems,
 } from "../catalog.js"
@@ -19,12 +23,12 @@ const source = {
 const paid = {
   appId: "@acme/app",
   source,
-  entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+  entitlement: { required: true as const, purchaseUrl: "https://shop.example.test/buy" },
   releasedAt: "2026-12-01",
 }
 const showcase = {
   appId: "@acme/app",
-  entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+  entitlement: { required: true as const, purchaseUrl: "https://shop.example.test/buy" },
   publisherCatalogUrl: "https://shop.example.test/catalog.json",
 }
 
@@ -68,6 +72,14 @@ describe("paid entries", () => {
     expect(paidEntryProblems(paid)).toEqual([])
     expect(paidEntryProblems({ appId: "@acme/free" })).toEqual([])
   })
+
+  it.each([["2026-02-30"], ["2026/12/01"], ["1 Dec 2026"], ["2026-13-01"]])("reports the unreadable release date %s", releasedAt => {
+    expect(paidEntryProblems({ ...paid, releasedAt })).toHaveLength(1)
+  })
+
+  it.each([["2026-12-01"], ["2026-12-01T10:00:00Z"], ["2026-12-01T10:00:00.250Z"]])("accepts the release date %s", releasedAt => {
+    expect(paidEntryProblems({ ...paid, releasedAt })).toEqual([])
+  })
 })
 
 describe("showcases", () => {
@@ -87,6 +99,11 @@ describe("showcases", () => {
     expect(AppCatalogShowcaseSchema.parse({ ...showcase, publisherCatalogUrl: "https://SHOP.example.test" }).publisherCatalogUrl).toBe(
       "https://shop.example.test/",
     )
+  })
+
+  it("checks a showcase's publisherUrl like the other addresses", () => {
+    expect(AppCatalogShowcaseSchema.safeParse({ ...showcase, publisherUrl: "https://a@evil.example/" }).success).toBe(false)
+    expect(AppCatalogShowcaseSchema.parse({ ...showcase, publisherUrl: "https://ACME.example.test" }).publisherUrl).toBe("https://acme.example.test/")
   })
 
   it("needs the publisher catalog address", () => {
@@ -166,10 +183,66 @@ describe("catalog keys", () => {
     expect(res.warnings[0]).toContain('"k1"')
   })
 
+  it("refuses a key written in non-canonical base64, so one key is never two", async () => {
+    const url = "https://a.example.test/apps.json"
+    const publicKey = spki()
+    const spaced = `${publicKey.slice(0, 20)}\n${publicKey.slice(20)}`
+    const res = await client({
+      [url]: { entries: [], keys: [{ keyId: "k1", publicKey }, { keyId: "k1", publicKey: spaced }] },
+    }).fetchSources([{ url }])
+    expect(res.bySource[0]?.keys).toEqual([{ keyId: "k1", publicKey }])
+    expect(res.warnings).toHaveLength(1)
+  })
+
+  it("returns fresh arrays for every result", async () => {
+    const res = await client({}).fetchSources([{ url: "https://a.example.test/x" }, { url: "https://b.example.test/x" }])
+    expect(res.bySource[0]?.keys).not.toBe(res.bySource[1]?.keys)
+    expect(res.bySource[0]?.showcases).not.toBe(res.bySource[1]?.showcases)
+  })
+
   it("a catalog without keys has none", async () => {
     const url = "https://a.example.test/apps.json"
     const res = await client({ [url]: { entries: [paid] } }).fetchSources([{ url }])
     expect(res.bySource[0]?.keys).toEqual([])
     expect(res.warnings).toEqual([])
+  })
+})
+
+describe("last good copy", () => {
+  const url = "https://a.example.test/apps.json"
+
+  it("serves keys, showcases and latestCoveredUrl from disk when the source is unreachable, and warns about a bad cached showcase", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "catalog-paid-"))
+    try {
+      const key = { keyId: "k1", publicKey: spki() }
+      const live = createRemoteCatalogClient({
+        cacheDir: dir,
+        fetchImpl: (async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ entries: [paid, showcase], keys: [key], latestCoveredUrl: "https://a.example.test/latest" }),
+        })) as unknown as typeof fetch,
+      })
+      await live.fetchSources([{ url }])
+      // Damage the cached showcase the way a bad disk or an older writer could.
+      const file = catalogCachePath(dir, url)
+      const cached = JSON.parse(await readFile(file, "utf8")) as { showcases: unknown[] }
+      cached.showcases.push({ appId: "@acme/broken" })
+      await writeFile(file, JSON.stringify(cached), "utf8")
+
+      const down = createRemoteCatalogClient({
+        cacheDir: dir,
+        fetchImpl: (async () => {
+          throw new Error("offline")
+        }) as unknown as typeof fetch,
+      })
+      const res = await down.fetchSources([{ url }])
+      const source = res.bySource[0]
+      expect(source).toMatchObject({ stale: true, ok: true, keys: [key], latestCoveredUrl: "https://a.example.test/latest" })
+      expect(source?.showcases).toEqual([showcase])
+      expect(res.warnings.some(w => w.includes("showcases[1] invalid"))).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -35,7 +35,7 @@
 
 import { canonicalAppId, isSameApp } from "@agentproto/apps"
 import { nodeCryptoProvider } from "@agentproto/secrets/pairing"
-import { httpsUrl, text, type EntitlementKey } from "./entitlement-keys.js"
+import { httpsUrl, parseReleaseDate, text, type EntitlementKey } from "./entitlement-keys.js"
 
 export type { EntitlementKey }
 
@@ -221,20 +221,6 @@ export async function verifyEntitlement(
   if (!entitlement) return refuse("malformed")
   if (!isSameApp(entitlement.appId, opts.appId)) return refuse("wrong-app")
   return { ok: true, entitlement }
-}
-
-const RELEASE_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{3})?Z)?$/
-
-/** A release date as `YYYY-MM-DD` (midnight UTC) or `YYYY-MM-DDTHH:MM:SS[.sss]Z`,
- *  `undefined` for anything else, impossible calendar dates included. */
-function parseReleaseDate(value: string): number | undefined {
-  const match = RELEASE_DATE.exec(value)
-  if (!match) return undefined
-  const [, time, millis] = match
-  const iso = time === undefined ? `${value}T00:00:00.000Z` : millis === undefined ? value.replace("Z", ".000Z") : value
-  const ms = Date.parse(iso)
-  // Date.parse rolls 02-30 over into March: the round trip refuses it.
-  return Number.isNaN(ms) || new Date(ms).toISOString() !== iso ? undefined : ms
 }
 
 /**

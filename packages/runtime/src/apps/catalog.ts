@@ -19,7 +19,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { httpsUrl as normalizeHttpsUrl, readEntitlementKeys, type EntitlementKey } from "./entitlement-keys.js"
+import { httpsUrl as normalizeHttpsUrl, parseReleaseDate, readEntitlementKeys, type EntitlementKey } from "./entitlement-keys.js"
 import type { AppSource } from "./registry.js"
 
 export type { AppSource, EntitlementKey }
@@ -263,10 +263,7 @@ export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object(
   icon: z.string().optional(),
   version: z.string().optional(),
   publisher: z.string().optional(),
-  publisherUrl: z
-    .string()
-    .regex(/^https:\/\/[^\s]+$/i, "publisherUrl must be an https URL")
-    .optional(),
+  publisherUrl: httpsUrlSchema("publisherUrl").optional(),
   tagline: z.string().min(1).optional(),
   longDescription: z.string().min(1).optional(),
   screenshots: screenshotsShape.optional(),
@@ -281,12 +278,16 @@ export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object(
 /**
  * Problems of a PAID installable entry that the shape-only schema lets
  * through (to be reported when an entry is produced or verified, never when a
- * daemon reads a catalog): a release date is needed, or no entitlement ever
- * covers the version.
+ * daemon reads a catalog): a release date is needed and must be readable, or no
+ * entitlement ever covers the version.
  */
 export function paidEntryProblems(entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string }): string[] {
-  return entry.entitlement !== undefined && entry.releasedAt === undefined
-    ? [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
+  if (entry.entitlement === undefined) return []
+  if (entry.releasedAt === undefined) {
+    return [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
+  }
+  return parseReleaseDate(entry.releasedAt) === undefined
+    ? [`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ, so no entitlement covers its version`]
     : []
 }
 
@@ -527,7 +528,7 @@ type SourceFetch = CatalogSourceResult & { warnings: string[] }
 
 type SourceExtras = Pick<CatalogSourceResult, "keys" | "showcases" | "latestCoveredUrl">
 
-const NO_EXTRAS: SourceExtras = { keys: [], showcases: [] }
+const noExtras = (): SourceExtras => ({ keys: [], showcases: [] })
 
 /** Validate the experimental members of one source's document. A malformed
  *  key, showcase or address is dropped with a warning; it never breaks the
@@ -538,10 +539,11 @@ async function readExtras(
 ): Promise<{ extras: SourceExtras; warnings: string[] }> {
   const warnings: string[] = []
   const showcases: AppCatalogShowcase[] = []
-  for (const s of raw.showcases) {
+  raw.showcases.forEach((s, i) => {
     const parsed = AppCatalogShowcaseSchema.safeParse(s)
     if (parsed.success) showcases.push(parsed.data)
-  }
+    else warnings.push(`catalog source ${url}: showcases[${i}] invalid (${parsed.error.issues[0]?.message ?? "schema mismatch"}); ignored`)
+  })
   const read = readEntitlementKeys(raw.keys)
   warnings.push(...read.warnings.map(w => `catalog source ${url}: ${w}; key ignored`))
   let latestCoveredUrl: string | undefined
@@ -565,7 +567,7 @@ export function createRemoteCatalogClient(
   const cacheDir = options.cacheDir
   const cache = new Map<string, { at: number; result: SourceFetch }>()
 
-  async function readDiskCache(url: string): Promise<{ entries: AppCatalogEntry[]; extras: SourceExtras; fetchedAt: string } | undefined> {
+  async function readDiskCache(url: string): Promise<{ entries: AppCatalogEntry[]; extras: SourceExtras; warnings: string[]; fetchedAt: string } | undefined> {
     if (cacheDir === undefined) return undefined
     try {
       const raw = JSON.parse(await readFile(catalogCachePath(cacheDir, url), "utf8")) as Partial<CatalogDiskCache>
@@ -576,8 +578,8 @@ export function createRemoteCatalogClient(
         if (parsed.success) entries.push(parsed.data)
       }
       // Re-read, not trusted: the cache file is only as good as the disk.
-      const { extras } = await readExtras(url, { showcases: raw.showcases ?? [], keys: raw.keys, latestCoveredUrl: raw.latestCoveredUrl })
-      return { entries, extras, fetchedAt: raw.fetchedAt }
+      const { extras, warnings } = await readExtras(url, { showcases: raw.showcases ?? [], keys: raw.keys, latestCoveredUrl: raw.latestCoveredUrl })
+      return { entries, extras, warnings, fetchedAt: raw.fetchedAt }
     } catch {
       return undefined
     }
@@ -608,14 +610,14 @@ export function createRemoteCatalogClient(
     const cached = await readDiskCache(url)
     const catalogUrl = normalizeHttpsUrl(url)
     if (cached === undefined) {
-      return { url, entries: [], ...NO_EXTRAS, ...(catalogUrl !== undefined ? { catalogUrl } : {}), warnings: [warning], stale: false, ok: false }
+      return { url, entries: [], ...noExtras(), ...(catalogUrl !== undefined ? { catalogUrl } : {}), warnings: [warning], stale: false, ok: false }
     }
     return {
       url,
       entries: cached.entries,
       ...cached.extras,
       ...(catalogUrl !== undefined ? { catalogUrl } : {}),
-      warnings: [`${warning}; using the copy cached at ${cached.fetchedAt}`],
+      warnings: [`${warning}; using the copy cached at ${cached.fetchedAt}`, ...cached.warnings],
       stale: true,
       fetchedAt: cached.fetchedAt,
       ok: true,

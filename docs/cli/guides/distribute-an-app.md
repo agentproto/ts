@@ -235,8 +235,10 @@ A catalog document can announce, besides `entries`:
   compared with the end of the entitlement's update window. The schema stays
   shape-only, so a paid entry without `releasedAt` still loads (an older reader
   must never drop an entry over a limit); but no entitlement covers a version
-  without a date, so the publishing tools treat a paid installable entry
-  without one as a mistake (`paidEntryProblems`).
+  without a date. The helper `paidEntryProblems` reports a paid entry whose
+  `releasedAt` is missing or not a readable date (same reading as the
+  entitlement's update window); no tool calls it yet, so today nothing flags
+  such an entry at publish time.
 - `latestCoveredUrl` (https) is where the catalog says to look for the latest
   version an entitlement covers.
 - **Showcase.** An entry may have no package: no `source`, but
@@ -253,8 +255,16 @@ never merged across sources. A `keyId` announced twice with different keys is
 dropped (all of its keys) with a warning; announced twice with the same key, it
 is kept once. When a source cannot be reached, its keys come from the last copy
 read (`stale: true`), so a key withdrawn since may still be listed there.
-`purchaseUrl` and `publisherCatalogUrl` are read in normalised form and refused
-when they carry credentials or a backslash.
+`purchaseUrl`, `publisherCatalogUrl` and a showcase's `publisherUrl` are read in
+normalised form and refused when they carry credentials or a backslash. A key
+must be written in canonical base64 (no whitespace); otherwise it is dropped
+with a warning.
+
+**Not carried through yet.** `agentproto catalog build --base` keeps only
+`entries` and `generatedAt` of an existing catalog, so it drops `keys` and
+`latestCoveredUrl`; and `app_catalog` does not return `entitlement`,
+`releasedAt`, showcases, keys or `latestCoveredUrl`. The reader above is the
+only part that exists.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
 this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`
