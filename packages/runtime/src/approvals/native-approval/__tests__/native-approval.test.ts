@@ -32,7 +32,8 @@ import { runWithProof } from "../../../operator-proof/context.js"
 import { parseRulesBlock } from "../../rules/parse.js"
 import { NATIVE_APPROVALS_ENV, nativeApprovalsReport, nativePayloadOf, resetNativeApprovalObservations, useNativeDeclarationsForTest } from "../index.js"
 
-const TOOL = "approval_probe"
+// Not an `approval_*` name: those are answer tools (`call-gate/exempt.ts`), never held.
+const TOOL = "native_probe"
 const TARGET = `agentproto/${TOOL}`
 const OWNER = { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" }
 const SESSION = "sess_a"
