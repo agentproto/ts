@@ -75,14 +75,14 @@ export const appToolDoc = defineToolFamilyDoc({
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
         "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
         "Whatever level of the data plan produced it, a `dataDir` inside a forbidden location is refused with the violated rule named: inside the app's code dir (a reinstall replaces that tree), inside a git working tree, or inside a temporary directory. An install recorded in a forbidden location before the control is not broken: it keeps running, flagged `data-location-unsafe` in `registryProblems` until it is relocated. Data markers: a first install into a MARKED root records the root's id on the app and writes `.agentproto-app-data.json` into its data dir; a reinstall onto the same data dir keeps both. A reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is first-initialized (a dir whose marker names this app under the new root is adopted, an empty one created, a foreign or non-empty markerless one refused with `APP_DATA_CONFLICT` and nothing installed). A data dir whose marker names a different root (or that holds files with no marker) is refused with `APP_DATA_CONFLICT`; an UNMARKED root only downgrades the install to an immediate `data-unavailable` registry issue naming `agentproto app data init-root` (the app runs, its data tools refuse with `APP_DATA_UNAVAILABLE` until the root is marked).",
-        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed.",
+        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed. A `ui.tools` entry that resolves to no tool (not a daemon tool, not one of the app's own tools, not a tool of a connected import) does not block the install: it comes back in `warnings` and in the daemon log, with a \"did you mean imported:<alias>/<tool>?\" when an import has a tool of that name. An entry that cannot be checked yet (an import not connected at install time) reads \"could not verify\" instead of unknown.",
       ],
       aip: [53],
     },
     app_resync: {
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
-      returns: "`changed`, and `from`/`to` pins after a reinstall.",
+      returns: "`changed`, and `from`/`to` pins after a reinstall, plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool).",
       pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`."],
     },
     app_updates: {
