@@ -50,7 +50,7 @@
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
-import { removedHarnessMessage } from "../harness-slug-hint.js"
+import { recordedAppHarnessMessage, removedHarnessMessage } from "../harness-slug-hint.js"
 import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection } from "../memory/digest.js"
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
@@ -1190,11 +1190,11 @@ async function restartAgentSessionOnce(
 
   const adapterSlug = prev.adapterSlug
   if (!adapterSlug) {
-    throw new SessionRestartError(
-      "adapter_not_found",
-      "restartAgentSession: internal error — agent resume strategy without adapterSlug",
-    )
+    throw new SessionRestartError("adapter_not_found", "restartAgentSession: internal error — agent resume strategy without adapterSlug")
   }
+  // Before the adapter, the session dir and the token of the restarted id.
+  const appHarness = recordedAppHarnessMessage(adapterSlug, prev.meta)
+  if (appHarness) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${appHarness}`, { reason: appHarness, status: 400 })
 
   const removed = removedHarnessMessage(adapterSlug)
   const resolved = removed ? null : await resolveAgentAdapter(adapterSlug)
