@@ -662,8 +662,9 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // App boundary: a child of an already-boundaried session inherits the
   // parent's boundary (an explicit `input.appBoundary` can never widen it).
   // Every identity signal is consulted — inheriting is only ever restrictive.
-  let appBoundary: AppBoundary | undefined
-  for (const candidate of [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
+  // The app recorded for a start with no caller (a cron job of an app's session) comes first: such a start may name any parent.
+  let appBoundary: AppBoundary | undefined = inheritedBoundary()
+  for (const candidate of appBoundary ? [] : [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
     if (!candidate) continue
     // A caller that is itself still starting has no row yet.
     const inherited = boundaryFromMeta(registry.get(candidate)?.meta) ?? appSessionOf(candidate)?.boundary
@@ -672,8 +673,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       break
     }
   }
-  // A start with no caller made for an app's session (its cron job) carries the boundary with it.
-  appBoundary = appBoundary ?? inheritedBoundary() ?? ctx.input.appBoundary
+  appBoundary = appBoundary ?? ctx.input.appBoundary
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {
       ok: false,

@@ -17,6 +17,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { ConversationError, type ConversationRequest } from "@agentproto/conversation"
+import { appOfCaller } from "../apps/session-refusals/refusal.js"
 import type { ConversationRun, ConversationRunner, NamedFloorRule } from "./conversation-runner.js"
 
 const jsonContent = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) }] })
@@ -61,6 +62,13 @@ export interface RegisterConversationToolsOptions {
 export function registerConversationTools(server: McpServer, opts: RegisterConversationToolsOptions): void {
   const { runner, callerSessionId } = opts
   const parent = callerSessionId ? { parentSessionId: callerSessionId } : {}
+  // The seats of a conversation have the rights of the app that started it: the session of an app only reaches its app's.
+  // One of no app, and one that does not exist, get the same answer.
+  const appRefusal = async (conversationId: string | undefined) => {
+    const app = appOfCaller(callerSessionId)?.appId
+    if (app === undefined || conversationId === undefined || (await runner.get(conversationId))?.appId === app) return undefined
+    return errorContent(`a session of app '${app}' only reaches the conversations of that app`, "app-session")
+  }
 
   server.tool(
     "conversation_open",
@@ -78,6 +86,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       maxRevisions: z.number().int().min(0).max(20).optional().describe("Most `revise` calls per turn (default 3; 0 turns revision off)."),
     },
     async (input) => {
+      const refused = await appRefusal(input.resume)
+      if (refused) return refused
       try {
         const run = await runner.open({
           ...(input.maxRevisions !== undefined ? { maxRevisionsPerTurn: input.maxRevisions } : {}),
@@ -128,6 +138,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       instruction: z.string().optional().describe("With `revise`: what the participant should change."),
     },
     async (input) => {
+      const refused = await appRefusal(input.conversationId)
+      if (refused) return refused
       try {
         return jsonContent(await runner.turn(input))
       } catch (err) {
@@ -142,6 +154,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       "sessions are killed and the full report (thread, cost per participant, dropped participants, stop reason) is returned.",
     { conversationId: z.string(), reason: z.string().optional().describe("Free text, kept in the run record (`closeReason`).") },
     async ({ conversationId, reason }) => {
+      const refused = await appRefusal(conversationId)
+      if (refused) return refused
       try {
         return jsonContent(conversationRunView(await runner.close(conversationId, reason)))
       } catch (err) {
@@ -167,6 +181,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       wait: z.boolean().optional().describe("Block until the conversation settles (default false)."),
     },
     async (input) => {
+      const refused = await appRefusal(input.resume)
+      if (refused) return refused
       try {
         const run = await runner.start({
           ...(input.request ? { request: input.request as unknown as ConversationRequest } : {}),
@@ -198,8 +214,11 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       limit: z.number().int().positive().max(200).optional().describe("Rows when listing (default 20)."),
     },
     async ({ conversationId, full, limit }) => {
+      const refused = await appRefusal(conversationId)
+      if (refused) return refused
       if (!conversationId) {
-        const runs = (await runner.list()).slice(0, limit ?? 20)
+        const app = appOfCaller(callerSessionId)?.appId
+        const runs = (await runner.list()).filter((r) => app === undefined || r.appId === app).slice(0, limit ?? 20)
         return jsonContent({ runs: runs.map((r) => conversationRunView(r, { full: false })) })
       }
       const run = await runner.get(conversationId)
@@ -214,6 +233,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
       "resumed later. The run ends `cancelled` (or `interrupted`).",
     { conversationId: z.string() },
     async ({ conversationId }) => {
+      const refused = await appRefusal(conversationId)
+      if (refused) return refused
       const before = await runner.get(conversationId)
       if (!before) return errorContent(`conversation '${conversationId}' not found`, "unknown-conversation")
       const wasLive = before.status === "running" || before.status === "open"

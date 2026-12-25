@@ -102,7 +102,7 @@ import { loadWorkspacesConfig, getActiveWorkspace } from "../config/workspaces-c
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/boundary.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
-import { withDeclaringApp } from "../apps/app-call-caller.js"
+import { withDeclaringApp } from "../apps/workflow-file-owner.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"

@@ -18,11 +18,13 @@ import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
 import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
+import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"
 import { REFUSED_TO_APP_SESSIONS } from "../apps/session-refusals/refusal.js"
 import { REFUSABLE_ACT_IDS } from "../operator-proof/acts.js"
 import { noteAnonymousOperatorChange } from "../operator-proof/policy.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { stageSpawningCaller } from "../spawn/caller-context.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 const APP = "@acme/app"
@@ -101,6 +103,13 @@ const connect = async (sessionId?: string, headers: Record<string, string> = {})
   return client
 }
 
+/** A session of another app, held in directories of its own. */
+async function sessionOfOtherApp(): Promise<string> {
+  const dir = await mkdtemp(join(home, "app-")), data = await mkdtemp(join(home, "data-"))
+  const meta = boundaryMeta(buildAppBoundary({ app: { appId: "@acme/other", dir, dataDir: data }, daemonWorkspace: workspace }))
+  return gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession: agentSession(), adapterSlug: "mock", meta }).id
+}
+
 async function toolNames(sessionId: string): Promise<string[]> {
   const client = await connect(sessionId)
   try {
@@ -152,6 +161,7 @@ describe("the session of an app on a real daemon", () => {
       inbound_watcher_start: { alias: "x", source: "x", promptTemplate: "x" }, tunnel_create: { targetPort: 1 },
       pair_confirm: { target: "x" }, join_token_create: { name: "x" }, device_offer: { apps: "*" }, app_link_mint: { appId: APP, telegramUserId: "1" },
       desktop_conversation_read: { app: "claude", id: "x" }, desktop_conversation_create: { app: "claude", cwd: outside, prompt: "x" }, desktop_conversation_ask: { app: "claude", id: "x", text: "x" },
+      decision_stage_escalate: { policy: "x", evidence: {}, classify: {}, rules: {} }, session_migrate: { sessionId: "sess_x" },
       create_driver: { params: {}, dir: outside }, load_driver: { path: join(outside, "x.md") }, list_driver: { dir: outside }, update_driver: { path: join(outside, "x.md"), patch: {} },
       resolve_driver: { block: { file: "x.md" } }, delete_driver: { path: join(outside, "x.md") },
     }
@@ -312,11 +322,12 @@ describe("the session of an app on a real daemon", () => {
       ["workflow_status", {}], ["run_events", {}], ["workflow_artifact_get", { key: "k" }], ["workflow_publish", { artifactKey: "k" }],
       ["workflow_escalation_resolve", { payload: {} }], ["workflow_retry", {}], ["workflow_cancel", {}],
     ]
-    for (const [tool, args] of tools) {
-      expect(refusedToApp(await call(tool, { runId: foreign, ...args }, appSession)), tool).toBe(true)
-      expect(refusedToApp(await call(tool, { runId: own, ...args }, appSession)), tool).toBe(false)
-      expect(refusedToApp(await call(tool, { runId: foreign, ...args }, plainSession)), tool).toBe(false)
-    }
+    // One connection for each session: a connection is what takes time here.
+    const refusals = async (runId: string, sessionId: string) => (await callAll(tools.map(([tool, args]) => [tool, { runId, ...args }]), sessionId)).map(([tool, r]) => [tool, refusedToApp(r)])
+    const every = (refused: boolean) => tools.map(([tool]) => [tool, refused])
+    expect(await refusals(foreign, appSession)).toEqual(every(true))
+    expect(await refusals(own, appSession)).toEqual(every(false))
+    expect(await refusals(foreign, plainSession)).toEqual(every(false))
   })
 
   it("an agent it starts while it is itself still starting is held in the same directories", async () => {
@@ -337,6 +348,85 @@ describe("the session of an app on a real daemon", () => {
     const row = gateway.sessions.get(sessionId!)
     expect(boundaryFromMeta(row?.meta)).toEqual(boundary)
     expect(row?.cwd).toBe(appDir)
+  })
+
+  it.each([
+    ["agent", (fields: Record<string, unknown>) => ({ kind: "agent", harness: "mock", prompt: "x", ...fields })],
+    ["agent_start", (fields: Record<string, unknown>) => ({ kind: "tool", tool: "agent_start", inputs: { harness: "mock", prompt: "x", cwd: appDir, ...fields } })],
+  ] as Array<[string, (fields: Record<string, unknown>) => Record<string, unknown>]>)("a cron job (%s) never gets the rights of another app", async (_form, action) => {
+    const otherSession = await sessionOfOtherApp()
+    const make = (fields: Record<string, unknown>, sessionId: string) => call("cron_create", { schedule: "0 0 1 1 *", action: action(fields) }, sessionId)
+    for (const parentSessionId of [otherSession, plainSession]) expect((await make({ parentSessionId }, appSession)).text).toMatch(/must be a session of app/)
+    const { jobId } = jsonOf<{ jobId: string }>(await make({ parentSessionId: appSession }, appSession))
+    // Changed later by the user, who may name any session: the job is still the app's.
+    expect((await call("cron_update", { jobId, action: action({ parentSessionId: otherSession }) })).text).toMatch(/must be a session of app/)
+    const { sessionId } = jsonOf<{ sessionId: string }>(await call("cron_run", { jobId, wait: false }, appSession))
+    expect(boundaryFromMeta(gateway.sessions.get(sessionId)?.meta)).toEqual(boundary)
+    // A session of no app is not judged.
+    expect((await make({ parentSessionId: plainSession }, plainSession)).isError).toBe(false)
+  })
+
+  it("the app recorded for a start comes before the parent the start names", async () => {
+    const otherSession = await sessionOfOtherApp()
+    const resolveAgentAdapter = async () => ({ startSession: async () => agentSession(), commandPreview: "mock", supportsFsZones: true })
+    for (const named of [{ parentSessionId: otherSession }, { autoParentSessionId: otherSession }, { parentSessionId: plainSession }]) {
+      const started = await withInheritedBoundary(boundary, () =>
+        spawnAgentSession({ registry: gateway.sessions, resolveAgentAdapter } as never, { adapter: "mock", harness: "mock", prompt: "x", cwd: appDir, dedupe: false, ...named } as never))
+      if (!started.ok) throw new Error(started.message)
+      expect(boundaryFromMeta(gateway.sessions.get(started.descriptor.id)?.meta), JSON.stringify(named)).toEqual(boundary)
+    }
+  })
+
+  it("names only sessions of its app when it starts an agent; another session names any", async () => {
+    const otherSession = await sessionOfOtherApp()
+    const start = { harness: "mock", prompt: "x", cwd: appDir }
+    const naming: Array<Record<string, unknown>> = [
+      { parentSessionId: otherSession }, { parentSessionId: plainSession }, { attach: { parent: otherSession } }, { succeeds: otherSession },
+      { resumeSessionId: otherSession }, { resumeSessionId: "acp_test" }, { resumeFrom: { sessionId: otherSession } }, { resumeFrom: { label: "x" } },
+    ]
+    const refused = await callAll(naming.map(fields => ["agent_start", { ...start, ...fields }]), appSession)
+    expect(refused.map(([, r]) => refusedToApp(r))).toEqual(naming.map(() => true))
+    const own = await call("agent_start", { ...start, parentSessionId: appSession }, appSession)
+    expect(own.isError, own.text).toBe(false)
+    const others = await callAll([["agent_start", { ...start, parentSessionId: otherSession }], ["session_migrate", { sessionId: appSession }]], plainSession)
+    expect(others.map(([, r]) => refusedToApp(r))).toEqual([false, false])
+  })
+
+  it("cannot attach the workflow it starts to a run of another app", async () => {
+    const other = await mkdtemp(join(home, "app-"))
+    await emitApp("@acme/other", other)
+    for (const dir of [appDir, other]) expect((await call("app_install", { dir })).isError).toBe(false)
+    const runOf = async (appId: string, sessionId: string) => jsonOf<{ appRunId: string }>(await call("app_run", { appId, prompt: "x", harness: "mock" }, sessionId)).appRunId
+    const foreign = await runOf("@acme/other", plainSession), own = await runOf(APP, appSession)
+    const inline = { workflowId: "own", stages: [{ steps: [{ label: "a", harness: "mock", prompt: "x" }] }], cwd: appDir }
+    const answers = await callAll([foreign, "apprun_none", own].map(appRunId => ["workflow_start", { ...inline, appRunId }]), appSession)
+    expect(answers.map(([, r]) => refusedToApp(r))).toEqual([true, true, false])
+    expect(answers[2]![1].isError).toBe(false)
+    expect((await call("workflow_start", { ...inline, appRunId: foreign }, plainSession)).isError).toBe(false)
+  })
+
+  it("reaches the conversations of its app only; another session reaches them all", async () => {
+    const request = { subject: { brief: "x", sensitivity: "public" }, participants: ["a", "b"].map(id => ({ id, instructions: "x", context: "x", harness: "mock", model: "mock-model", exposure: "third-party" })), stop: { maxTurns: 2, turnTimeoutMs: 1000, totalTimeoutMs: 1000 } }
+    const opened = async (sessionId: string) => jsonOf<{ conversationId: string }>(await call("conversation_open", { request }, sessionId)).conversationId
+    const own = await opened(appSession), foreign = await opened(plainSession)
+    const naming = (id: string): Array<[string, Record<string, unknown>]> => [
+      ["conversation_status", { conversationId: id }], ["conversation_turn", { conversationId: id, action: "hold", speaker: "a" }],
+      ["conversation_open", { resume: id }], ["conversation_run", { resume: id }], ["conversation_cancel", { conversationId: id }], ["conversation_close", { conversationId: id }],
+    ]
+    const refusals = async (id: string, sessionId: string) => (await callAll(naming(id), sessionId)).map(([, r]) => /only reaches the conversations of that app/.test(r.text))
+    const listed = async (sessionId: string) => jsonOf<{ runs: Array<{ conversationId: string }> }>(await call("conversation_status", { limit: 200 }, sessionId)).runs.map(r => r.conversationId)
+    expect(await listed(appSession)).toEqual([own])
+    expect(await listed(plainSession)).toEqual(expect.arrayContaining([own, foreign]))
+    expect(await refusals(foreign, appSession)).toEqual(naming(foreign).map(() => true))
+    expect(await refusals("conv-none", appSession)).toEqual(naming(foreign).map(() => true))
+    expect(await refusals(own, appSession)).toEqual(naming(own).map(() => false))
+    expect(await refusals(foreign, plainSession)).toEqual(naming(foreign).map(() => false))
+  })
+
+  it("cannot restart, continue or hand off a session of another app", async () => {
+    const otherSession = await sessionOfOtherApp()
+    const answers = await callAll(["session_restart", "session_continue_fresh", "session_handoff"].map(tool => [tool, { sessionId: otherSession }]), appSession)
+    for (const [tool, r] of answers) expect(r, tool).toMatchObject({ isError: true, text: expect.stringMatching(/may only be driven by its owner/) })
   })
 
   it("a run of a declared workflow file belongs to that app, even when another app has a workflow of the same id", async () => {

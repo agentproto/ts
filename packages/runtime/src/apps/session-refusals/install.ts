@@ -2,7 +2,7 @@
 
 import type { SessionsRegistry } from "../../sessions/types.js"
 import { resolveRepoMaintenanceApp } from "../../git/maintain-run-tool.js"
-import { declaringAppOfWorkflowFile } from "../app-call-caller.js"
+import { declaringAppOfWorkflowFile } from "../workflow-file-owner.js"
 import type { AppRegistry } from "../registry.js"
 import { appOfWorkflowRun } from "../isolated/reach.js"
 import { installAppSessionSource } from "./lookup.js"

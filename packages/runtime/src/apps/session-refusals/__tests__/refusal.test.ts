@@ -184,7 +184,7 @@ describe("the record of a session", () => {
 
 describe("the daemon's own directory outside the user's home", () => {
   afterEach(() => vi.unstubAllEnvs())
-  it("is hidden from an agent when it was given a place of its own; the harness handles a linked ~/.agentproto", () => {
+  it("is hidden from an agent and from a command when it was given a place of its own, and from a command when ~/.agentproto is a link", () => {
     const home = join(base, "home"), disk = join(base, "disk"), own = join(base, "own")
     for (const d of [home, disk, own]) mkdirSync(d)
     symlinkSync(disk, join(home, ".agentproto"))
@@ -192,7 +192,7 @@ describe("the daemon's own directory outside the user's home", () => {
     const zones = (daemonHome: string) => { vi.stubEnv("AGENTPROTO_HOME", daemonHome); return boundaryToSandboxZones(boundaryFromMeta(meta("@acme/app", appDir))!) }
     const usual = zones(join(home, ".agentproto"))
     expect(usual.hidden).not.toContain(disk)
-    // A command has no agent to find there: hidden in every case, once.
+    // The zones of an agent do not say it: its own program may be in that directory. A command has none there: hidden, once.
     expect(withDaemonHomeHidden(usual).hidden.filter(h => h === disk)).toEqual([disk])
     const separate = zones(own)
     expect(separate.hidden.filter(h => h === own)).toEqual([own])

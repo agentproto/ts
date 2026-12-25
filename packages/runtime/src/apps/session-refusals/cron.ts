@@ -6,6 +6,7 @@
 
 import { boundaryFromMeta, type AppBoundary } from "../boundary.js"
 import { appSessionOf } from "./lookup.js"
+import { agentStartRefusal } from "./refusal.js"
 
 type Creator = { kind: string; sessionId?: string } | undefined
 interface Action { kind: string; tool?: string; inputs?: Record<string, unknown>; sessionId?: string; agent?: string }
@@ -34,15 +35,22 @@ export function appOfJob(job: Job, rows: Rows): JobApp {
   return job.creatorApp !== undefined ? job.creatorApp : appOfCreator(job.createdBy, rows)
 }
 
+/** The same rule as for an agent the session starts itself; a job outlives the session, so it is judged for the app the job recorded. */
+function startRefusal(app: AppBoundary, who: string, fields: Record<string, unknown>): string | undefined {
+  const why = agentStartRefusal(app, fields)
+  return why === undefined ? undefined : `${who} cannot start this agent: ${why}`
+}
+
 /** Why this action is refused in a job of `app`, or undefined. Asked when the job is written and again each time it fires. */
 export function appCronRefusal(app: JobApp, action: Action): string | undefined {
   if (!app) return undefined
   const who = `a cron job made by a session of app '${app.appId}'`
   switch (action.kind) {
     case "agent":
-      return undefined
+      return startRefusal(app, who, { ...action })
     case "tool":
       if (action.tool === undefined || !JOB_TOOLS.has(action.tool)) return `${who} can only call ${[...JOB_TOOLS].join(", ")}`
+      if (action.tool === "agent_start") return startRefusal(app, who, action.inputs ?? {})
       return action.tool === "app_run" && action.inputs?.appId !== app.appId ? `${who} can only run that app` : undefined
     case "prompt-session":
       return action.sessionId !== undefined && appSessionOf(action.sessionId)?.boundary.appId === app.appId

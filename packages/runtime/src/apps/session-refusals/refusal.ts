@@ -26,7 +26,9 @@ const NEVER: Readonly<Record<string, string>> = {
   ...each(["review_run", "decision_run_review", "policy_attach", "policy_ack", "llm_endpoint_start", "terminal_start", "terminal_input"], "runs commands outside the app's directories"),
   created_tool_call: "runs a tool outside the app's directories",
   mcp_app_tool_call: "calls a server connected to another session",
-  inbound_watcher_start: "starts agents outside the app's directories",
+  ...each(["inbound_watcher_start", "decision_stage_escalate"], "starts agents outside the app's directories"),
+  session_migrate: "moves a session to another machine",
+  session_continue_interrupted: "prompts the sessions the last restart cut off, whoever they belong to",
   ...each(["remote_enable", "tunnel_create", "app_tunnel", "pair_offer", "pair_confirm", "join_token_create", "device_offer", "app_link_mint"], "opens the daemon to someone else"),
   desktop_conversation_list: "reads the desktop apps' conversations",
   desktop_conversation_read: "reads the desktop apps' conversations",
@@ -63,6 +65,29 @@ function pathRefusal(b: AppBoundary, input: Record<string, unknown>, field: stri
 /** A directory the session names for a run becomes readable to that run's sessions: it must already be readable to this one. */
 const cwdRefusal = (b: AppBoundary, input: Record<string, unknown>): string | undefined => pathRefusal(b, input, "cwd", "read")
 
+/** The fields of `agent_start` that name another session: the agent started is attached to it, replaces it or takes up its conversation. */
+const SESSION_FIELDS = ["parentSessionId", "autoParentSessionId", "parent", "succeeds", "resumeSessionId"] as const
+/** The fields of `agent_start` only the daemon itself may give. */
+const DAEMON_FIELDS = ["appBoundary", "remoteParent", "credentialRelay", "blindSecrets"] as const
+
+const record = (v: unknown): Record<string, unknown> => {
+  // Some clients send an object as its JSON text, which the tool accepts.
+  if (typeof v === "string") { try { return record(JSON.parse(v)) } catch { return {} } }
+  return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {}
+}
+
+/** An agent started by the session of an app may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
+export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
+  for (const field of DAEMON_FIELDS) if (input[field] !== undefined) return `\`${field}\` cannot be given by a session of app '${b.appId}'`
+  const resumeFrom = record(input.resumeFrom)
+  if (input.resumeFrom !== undefined && (resumeFrom.sessionId === undefined || resumeFrom.label !== undefined || resumeFrom.taskId !== undefined)) {
+    return `\`resumeFrom\` must name a session of app '${b.appId}' by its id`
+  }
+  const named: Array<[string, unknown]> = [...SESSION_FIELDS.map((f): [string, unknown] => [f, input[f]]), ["attach.parent", record(input.attach).parent], ["resumeFrom.sessionId", resumeFrom.sessionId]]
+  const foreign = named.find(([, id]) => id !== undefined && (typeof id !== "string" || appSessionOf(id.trim())?.boundary.appId !== b.appId))
+  return foreign === undefined ? undefined : `\`${foreign[0]}\` must be a session of app '${b.appId}'`
+}
+
 /** Only the runs of the session's own app. A run of no app, and one the daemon does not know, get the same answer. */
 function runToolRefusal(b: AppBoundary, tool: string, input: Record<string, unknown>, source: AppSessionSource | undefined): string | undefined {
   const runId = text(input.runId)
@@ -73,13 +98,15 @@ function runToolRefusal(b: AppBoundary, tool: string, input: Record<string, unkn
 }
 
 /** A run may only name its own app, and only be supervised by a session of that app. */
-function runRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
+function runRefusal(b: AppBoundary, input: Record<string, unknown>, source: AppSessionSource | undefined): string | undefined {
   const appId = text(input.appId)
   if (appId !== undefined && appId !== b.appId) return `a session of app '${b.appId}' cannot start a workflow as app '${appId}'`
   const supervisor = text(input.supervisorSessionId)
   if (supervisor !== undefined && appSessionOf(supervisor)?.boundary.appId !== b.appId) {
     return `\`supervisorSessionId\` must be a session of app '${b.appId}'`
   }
+  const appRunId = text(input.appRunId)
+  if (appRunId !== undefined && source?.appOfAppRun(appRunId) !== b.appId) return `\`appRunId\` must be a run of app '${b.appId}'`
   return cwdRefusal(b, input)
 }
 
@@ -93,7 +120,7 @@ function workflowFileRefusal(b: AppBoundary, input: Record<string, unknown>, sou
   if (source?.declaringApp(file) !== b.appId || b.writable.some(w => isPathWithin(real, canonicalizePath(w)))) {
     return `only a workflow that app '${b.appId}' declares in its manifest can be run by its sessions`
   }
-  return runRefusal(b, input)
+  return runRefusal(b, input, source)
 }
 
 function appRunToolRefusal(b: AppBoundary, input: Record<string, unknown>, source: AppSessionSource | undefined): string | undefined {
@@ -118,13 +145,15 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
   if (Object.hasOwn(NEVER, tool)) return `not available to a session of an app ('${boundary.appId}'): it ${NEVER[tool]}`
   if (DRIVER_TOOLS.has(tool)) return `not available to a session of an app ('${boundary.appId}'): it works on files outside the app`
   switch (tool) {
+    case "agent_start":
+      return agentStartRefusal(boundary, args)
     case "maintain_run":
       return isMaintenanceApp(boundary, source) ? undefined : `not available to a session of an app ('${boundary.appId}'): it works on repositories outside the app`
     case "workflow_run_file":
       return workflowFileRefusal(boundary, args, source)
     case "workflow_start":
       // The agents of a run get their boundary from the installed app.
-      return source?.isInstalled(boundary.appId) ? runRefusal(boundary, args) : `app '${boundary.appId}' is not installed any more`
+      return source?.isInstalled(boundary.appId) ? runRefusal(boundary, args, source) : `app '${boundary.appId}' is not installed any more`
     case "app_run":
       // Its agents get the rights of the app that is run.
       return args.appId === boundary.appId ? cwdRefusal(boundary, args) : `a session of app '${boundary.appId}' can only run that app`

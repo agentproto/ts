@@ -411,7 +411,7 @@ const existingOutsideHome = (paths: string[]): string[] => {
 
 /**
  * The daemon's own directory when it was given another place (`AGENTPROTO_HOME`) outside the user's home. Not `~/.agentproto`, even
- * when that is a link: the harness closes it itself for an agent, whose own CLI may be installed there and is opened by name.
+ * when that is a link: an agent's own CLI may be installed there, so hiding the whole of it here could stop the agent from starting.
  */
 function separateDaemonHome(): string[] {
   const usual = canonicalizePath(agentprotoHomeFor({}, homedir()))
