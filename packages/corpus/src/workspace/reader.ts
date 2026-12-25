@@ -12,7 +12,7 @@
  * editors (e.g. curator UI lint preview).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { createHash } from "node:crypto"
 import type { FsPort } from "../ports/fs.port.js"
 import type {
@@ -52,7 +52,7 @@ export class CorpusWorkspaceReader {
 
     for (const path of mdFiles) {
       const content = await this.opts.fs.readFile(path)
-      const parsed = matter(content)
+      const parsed = readFrontMatter(content)
       const file: ParsedFile = {
         // Workspace-relative path. The walk returns paths anchored at
         // the host's storage root (which already includes `root` for

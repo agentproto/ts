@@ -19,7 +19,7 @@
  *     non-effects check.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import type { z } from "zod"
 import type { Quorum, Severity } from "./types.js"
 import { parseGitPackRef, GitPackRefError } from "./git-pack-ref.js"
@@ -398,7 +398,7 @@ export function buildReviewManifest(fm: ReviewFrontmatter, body: string): Review
 
 /** Parse + validate a REVIEW.md source string. Throws {@link ReviewManifestError}. */
 export function parseReviewManifest(source: string): ReviewManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new ReviewManifestError("missing or empty frontmatter")
   }

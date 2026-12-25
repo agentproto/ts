@@ -13,7 +13,7 @@
  * schema (COMPANY.schema.json no longer defines it).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { canonicalizeCompany } from "../aliases.js"
 import { defineCompany } from "../define-company.js"
@@ -39,7 +39,7 @@ export interface CompanyManifest {
 }
 
 export function parseCompanyManifest(source: string): CompanyManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseCompanyManifest: missing or empty frontmatter")
   }

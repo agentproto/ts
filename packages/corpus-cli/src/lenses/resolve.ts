@@ -18,7 +18,7 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import { isRefinedKind, type Lens, type LensMode, type RefinedKind } from "@agentproto/corpus"
 import { BUILTIN_LENSES, builtinLensIds } from "./builtin.js"
@@ -50,7 +50,7 @@ const LENS_FRONTMATTER = z
  * value). Throws {@link LensError} when no prompt can be found.
  */
 export function parseLensDoc(raw: string, fallbackId: string): Lens {
-  const parsed = matter(raw)
+  const parsed = readFrontMatter(raw)
   const fm = LENS_FRONTMATTER.parse(parsed.data)
   const prompt = (parsed.content.trim() || fm.prompt?.trim()) ?? ""
   if (!prompt) {

@@ -12,7 +12,7 @@
 
 import { readFile } from "node:fs/promises"
 import { resolve as resolvePath, dirname } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 
 /** The canonical AIP-48 schema tag writers emit. Readers still accept the
@@ -79,14 +79,14 @@ export type LoadedManifest = {
 }
 
 export function parseManifest(source: string): MultiAgentRuntimeManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   return MultiAgentRuntimeManifestSchema.parse(parsed.data)
 }
 
 export async function loadManifest(path: string): Promise<LoadedManifest> {
   const abs = resolvePath(path)
   const raw = await readFile(abs, "utf8")
-  const parsed = matter(raw)
+  const parsed = readFrontMatter(raw)
   const manifest = MultiAgentRuntimeManifestSchema.parse(parsed.data)
   return {
     manifest,

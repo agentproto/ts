@@ -25,7 +25,7 @@
  */
 
 import { createDoctype } from "@agentproto/doctype"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { EMITTED_SPEC_NAME } from "../spec/names.js"
 import {
   policyFrontmatterSchema,
@@ -151,7 +151,7 @@ export interface PolicyManifest {
  * frontmatter.
  */
 export function parsePolicyManifest(source: string): PolicyManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parsePolicyManifest: missing or empty frontmatter")
   }

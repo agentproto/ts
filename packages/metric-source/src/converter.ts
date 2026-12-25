@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   collectionSpec,
   parseCollectionManifest,
@@ -155,7 +155,7 @@ export function sourceToManifests(
     idempotent: true,
     ...(Object.keys(requires).length > 0 ? { requires } : {}),
   })
-  const toolMd = matter.stringify(`# ${toolId}\n`, stripUndefinedDeep(toolFrontmatter) as Record<string, unknown>)
+  const toolMd = writeFrontMatter(`# ${toolId}\n`, stripUndefinedDeep(toolFrontmatter) as Record<string, unknown>)
 
   // 2. DRIVER.md (AIP-30) — single pivot for non-AIP fields under `metadata.metricSource`
   const driverMetadata: Record<string, unknown> = {}
@@ -228,7 +228,7 @@ export function sourceToManifests(
       },
     ],
   })
-  const driverMd = matter.stringify(
+  const driverMd = writeFrontMatter(
     `# ${driverId}\n`,
     stripUndefinedDeep(driverFrontmatter) as Record<string, unknown>,
   )
@@ -255,7 +255,7 @@ export function sourceToManifests(
     },
     enabled: true,
   }
-  const routineMd = matter.stringify(
+  const routineMd = writeFrontMatter(
     `# ${routineId}\n`,
     stripUndefinedDeep(routineFrontmatter) as Record<string, unknown>,
   )
@@ -264,7 +264,7 @@ export function sourceToManifests(
   let collectionMd: string | undefined
   if (opts.includeCollection) {
     const colFm = collectionSpec.toFrontmatter!(METRIC_SAMPLE_COLLECTION)
-    collectionMd = matter.stringify(
+    collectionMd = writeFrontMatter(
       "# metric-sample\n",
       stripUndefinedDeep(colFm) as Record<string, unknown>,
     )

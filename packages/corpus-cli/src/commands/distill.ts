@@ -79,7 +79,7 @@ const SOURCE_FRONTMATTER = z
 const ENTRY_SOURCES_FRONTMATTER = z
   .object({ sources: z.array(z.string()).optional().catch(undefined) })
   .loose()
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   DistillIndex,
   DistillRunner,
@@ -112,7 +112,7 @@ const DEFAULT_ENGINE = "anthropic-api"
 async function readEntryLayout(target: string): Promise<EntryLayout | undefined> {
   try {
     const raw = await readFile(join(target, "KNOWLEDGE.md"), "utf8")
-    const layout = (matter(raw).data as Record<string, unknown>)?.metadata
+    const layout = (readFrontMatter(raw).data as Record<string, unknown>)?.metadata
     const corpus = (layout as Record<string, unknown> | undefined)?.["corpus"] as
       | Record<string, unknown>
       | undefined
@@ -277,7 +277,7 @@ async function readSources(root: string): Promise<RawSource[]> {
     if (!e.isFile() || !e.name.endsWith(".md")) continue
     const path = join(e.parentPath, e.name)
     try {
-      const parsed = matter(await readFile(path, "utf-8"))
+      const parsed = readFrontMatter(await readFile(path, "utf-8"))
       const fm = SOURCE_FRONTMATTER.parse(parsed.data)
       if (!fm.id || !parsed.content.trim()) continue
       const body = parsed.content.trim()
@@ -312,7 +312,7 @@ async function scanDistilledSourceIds(root: string): Promise<Set<string>> {
     if (!e.isFile() || !e.name.endsWith(".md")) continue
     try {
       const fm = ENTRY_SOURCES_FRONTMATTER.parse(
-        matter(await readFile(join(e.parentPath, e.name), "utf-8")).data
+        readFrontMatter(await readFile(join(e.parentPath, e.name), "utf-8")).data
       )
       if (fm.sources) for (const s of fm.sources) seen.add(s)
     } catch {

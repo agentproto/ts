@@ -15,7 +15,7 @@
  * and are validated by the kind-specific runtime packages, not here.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import { defineDriver } from "../define-provider.js"
 import type { ToolImplementation } from "../implement-tool.js"
@@ -101,7 +101,7 @@ export interface DriverManifest {
  * Throws on missing frontmatter or schema-invalid frontmatter.
  */
 export function parseDriverManifest(source: string): DriverManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseDriverManifest: missing or empty frontmatter")
   }

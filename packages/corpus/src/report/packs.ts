@@ -14,7 +14,7 @@
  * by those numbers. Chapter routing = facet match + keyword needles + cap.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter, type FrontMatterFile } from "@agentproto/manifest/front-matter"
 import type { FsPort } from "../ports/fs.port.js"
 import type { ReportConfig } from "./types.js"
 import { bibliographySha } from "./bib-sha.js"
@@ -115,7 +115,7 @@ export async function buildPacks(
     }
     let fm: Record<string, unknown> = {}
     try {
-      fm = matter(raw).data as Record<string, unknown>
+      fm = readFrontMatter(raw).data as Record<string, unknown>
     } catch {
       fm = {}
     }
@@ -161,9 +161,9 @@ export async function buildPacks(
     } catch {
       continue
     }
-    let parsed: matter.GrayMatterFile<string>
+    let parsed: FrontMatterFile
     try {
-      parsed = matter(raw)
+      parsed = readFrontMatter(raw)
     } catch {
       continue
     }

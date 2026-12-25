@@ -8,7 +8,7 @@
  * invariants run uniformly.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { packFrontmatterSchema, type PackFrontmatter } from "../schema.js"
 import { definePack } from "../define-pack.js"
@@ -24,7 +24,7 @@ export interface PackManifest {
 }
 
 export function parsePackManifest(source: string): PackManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parsePackManifest: missing or empty frontmatter")
   }

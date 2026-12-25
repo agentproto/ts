@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { assemblyFrontmatterSchema, type AssemblyFrontmatter } from "../schema.js"
 import { defineAssembly } from "../define-assembly.js"
@@ -30,7 +30,7 @@ export interface AssemblyManifest {
 }
 
 export function parseAssemblyManifest(source: string): AssemblyManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseAssemblyManifest: missing or empty frontmatter")
   }

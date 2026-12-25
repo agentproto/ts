@@ -55,6 +55,7 @@
     "@agentproto/agencies": "workspace:*",
     "@agentproto/governance": "workspace:*",
     "@agentproto/governance-engine": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "gray-matter": "^4.0.3"
   },
   "devDependencies": {

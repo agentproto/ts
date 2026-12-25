@@ -13,7 +13,7 @@
  * would silently drift provenance; this doesn't.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { FsPort } from "../ports/fs.port.js"
 import type { DistillSource } from "./runner.js"
@@ -55,7 +55,7 @@ export async function readDistillSources(
     if (!rel.endsWith(".md")) continue
     const path = rel.startsWith("sources/") ? rel : `sources/${rel}`
     try {
-      const parsed = matter(await fs.readFile(path))
+      const parsed = readFrontMatter(await fs.readFile(path))
       const fm = SOURCE_FM.parse(parsed.data)
       const body = parsed.content.trim()
       if (!fm.id || !body) continue

@@ -5,7 +5,7 @@
  */
 
 import { createVerbs, type DoctypeSpec } from "@agentproto/manifest"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { defineOperator } from "./define-operator.js"
 import { parseOperatorManifest } from "./manifest/index.js"
 import { renderOperatorMd } from "./render.js"
@@ -22,7 +22,7 @@ export const operatorSpec: DoctypeSpec<OperatorDefinition, OperatorHandle> = {
     const m = parseOperatorManifest(source)
     // Validated above; the file's own fields come back, so an update does not
     // write schema defaults into a file that never carried them.
-    return { frontmatter: structuredClone(matter(source).data), body: m.body }
+    return { frontmatter: structuredClone(readFrontMatter(source).data), body: m.body }
   },
 }
 

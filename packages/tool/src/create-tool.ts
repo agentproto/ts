@@ -18,7 +18,7 @@
  */
 
 import { filterSerializable } from "@agentproto/doctype"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { defineTool } from "./define-tool.js"
@@ -66,7 +66,7 @@ export async function createTool<
     schema: "agentproto/tool/v1",
     ...toSnakeCaseKeys(params as unknown as Record<string, unknown>),
   }) as Record<string, unknown>
-  const rendered = matter.stringify(
+  const rendered = writeFrontMatter(
     opts.body ?? `# ${handle.name}\n\n${handle.description}\n`,
     frontmatter,
   )

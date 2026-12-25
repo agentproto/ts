@@ -8,7 +8,7 @@
  * primitives so the final bytes cannot drift between doctypes.
  */
 
-import matter from "gray-matter"
+import { writeFrontMatter } from "./front-matter.js"
 
 /** Frontmatter object + optional markdown body. */
 export interface ManifestRenderInput {
@@ -22,7 +22,7 @@ export interface ManifestRenderInput {
  * back from disk byte-identical (an update does not grow blank lines).
  */
 export function stringifyManifest({ data, body }: ManifestRenderInput): string {
-  return matter.stringify(`\n${(body ?? "").trim()}\n`, data)
+  return writeFrontMatter(`\n${(body ?? "").trim()}\n`, data)
 }
 
 export interface CanonicalFrontmatterOptions {

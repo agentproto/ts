@@ -22,7 +22,7 @@
  * Pure logic. Backing IEvaluator + writer/emitter come in as ports.
  */
 
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import type {
   EvalContextPort,
   EvalRubricPort,
@@ -236,7 +236,7 @@ export class PlaybookEvaluator {
         note: `n=${metrics.sampleSize} winRate=${metrics.winRateVsBaseline.toFixed(3)}`,
       })
     )
-    const content = matter.stringify(
+    const content = writeFrontMatter(
       playbook.body.startsWith("\n") ? playbook.body : "\n" + playbook.body,
       fm
     )

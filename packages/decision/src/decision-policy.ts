@@ -23,7 +23,7 @@
  */
 
 import { createHash } from "node:crypto"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import { stableStringify } from "./digest.js"
 import { whenSchema, type DecisionWhen } from "./when.js"
@@ -192,7 +192,7 @@ export function parseDecisionPolicy(markdown: string): DecisionPolicyParse {
   let frontmatter: unknown
   let body: string
   try {
-    const parsed = matter(markdown)
+    const parsed = readFrontMatter(markdown)
     frontmatter = parsed.data
     body = parsed.content.trim()
   } catch (e) {

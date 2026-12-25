@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { formatRoutineIssues, routineFrontmatterSchema, type RoutineFrontmatter } from "../schema.js"
 import { defineRoutine } from "../define-routine.js"
@@ -30,7 +30,7 @@ export interface RoutineManifest {
 }
 
 export function parseRoutineManifest(source: string): RoutineManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseRoutineManifest: missing or empty frontmatter")
   }

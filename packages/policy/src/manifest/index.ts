@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { policyFrontmatterSchema, type PolicyFrontmatter } from "../schema.js"
 import { definePolicy } from "../define-policy.js"
@@ -30,7 +30,7 @@ export interface PolicyManifest {
 }
 
 export function parsePolicyManifest(source: string): PolicyManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parsePolicyManifest: missing or empty frontmatter")
   }

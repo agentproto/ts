@@ -64,6 +64,7 @@
   "dependencies": {
     "@agentproto/collection": "workspace:*",
     "@agentproto/knowledge": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/operator": "workspace:*",
     "@agentproto/playbook": "workspace:*",
     "@agentproto/registry": "workspace:*",

@@ -10,7 +10,7 @@
  * traversal/activation behind the SAME signature — the binding contract is stable.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { FsPort } from "../ports/fs.port.js"
 import { isRefinedKind, type RefinedKind } from "../distill/types.js"
@@ -142,7 +142,7 @@ export async function resolveKnowledge(
     const path = `entries/${rel}`
     let parsed
     try {
-      parsed = matter(await fs.readFile(path))
+      parsed = readFrontMatter(await fs.readFile(path))
     } catch {
       continue
     }

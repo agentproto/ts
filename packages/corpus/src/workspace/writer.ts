@@ -22,7 +22,7 @@
  */
 
 import { createHash } from "node:crypto"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import type { FsPort, FsLockHandle } from "../ports/fs.port.js"
 
 export class CorpusVersionConflictError extends Error {
@@ -142,5 +142,5 @@ export class CorpusWorkspaceWriter {
 function serializeMarkdown(doc: MarkdownDoc): string {
   // gray-matter.stringify takes (content, data) — body first, then
   // frontmatter object.
-  return matter.stringify(doc.body.startsWith("\n") ? doc.body : "\n" + doc.body, doc.frontmatter)
+  return writeFrontMatter(doc.body.startsWith("\n") ? doc.body : "\n" + doc.body, doc.frontmatter)
 }

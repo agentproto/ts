@@ -7,7 +7,7 @@
  * vendored into this repo's own `specs/resources/` yet).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 
 const typeEntrySchema = z
@@ -40,7 +40,7 @@ export type TypesManifestFrontmatterInput = z.input<typeof typesManifestSchema>
 export type TypeEntry = z.infer<typeof typeEntrySchema>
 
 export function parseTypesManifest(source: string): TypesManifestFrontmatter {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   const result = typesManifestSchema.safeParse(parsed.data)
   if (!result.success) {
     throw new Error(
@@ -59,7 +59,7 @@ export function writeTypesManifest(def: TypesManifestFrontmatterInput, body = ""
   const parsed = typesManifestSchema.parse(def)
   // Writers emit the canonical tag; readers still accept the legacy
   // workspace-types/v1 alias in the schema enum above.
-  return matter.stringify(body, { ...parsed, schema: "workspace.types/v1" })
+  return writeFrontMatter(body, { ...parsed, schema: "workspace.types/v1" })
 }
 
 /** `type`'s resolved parent-chain floor, per the type's own `extends` chain. */

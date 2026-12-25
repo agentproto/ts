@@ -1,4 +1,4 @@
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z, type ZodType } from "zod"
 import { validateManifestIOBlocks } from "../json-schema.js"
 import { defineTool } from "../define-tool.js"
@@ -89,7 +89,7 @@ export interface ToolManifest {
  * Throws on missing frontmatter or schema-invalid frontmatter.
  */
 export function parseToolManifest(source: string): ToolManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseToolManifest: missing or empty frontmatter")
   }

@@ -10,7 +10,7 @@
  */
 
 import type { z } from "zod"
-import matter from "gray-matter"
+import { readFrontMatter, type FrontMatterFile } from "@agentproto/manifest/front-matter"
 
 import { agencyFrontmatterSchema, type Agency } from "../doctypes/agency.js"
 import {
@@ -81,9 +81,9 @@ function makeFrontmatterValidator<
   TDoc extends { frontmatter: TFm; body: string },
 >(schema: z.ZodType<TFm>): (markdown: string) => ValidationResult<TDoc> {
   return (markdown: string) => {
-    let parsed: ReturnType<typeof matter>
+    let parsed: FrontMatterFile
     try {
-      parsed = matter(markdown)
+      parsed = readFrontMatter(markdown)
     } catch (e) {
       return {
         ok: false,

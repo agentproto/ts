@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { skillFrontmatterSchema, type SkillFrontmatter } from "../schema.js"
 import { defineSkill } from "../define-skill.js"
@@ -30,7 +30,7 @@ export interface SkillManifest {
 }
 
 export function parseSkillManifest(source: string): SkillManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseSkillManifest: missing or empty frontmatter")
   }

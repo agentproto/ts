@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { roleFrontmatterSchema, type RoleFrontmatter } from "../frontmatter.js"
 import { defineRole } from "../define-role.js"
@@ -30,7 +30,7 @@ export interface RoleManifest {
 }
 
 export function parseRoleManifest(source: string): RoleManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseRoleManifest: missing or empty frontmatter")
   }

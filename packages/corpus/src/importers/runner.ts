@@ -11,7 +11,7 @@
  * Same fs+writer+emitter pattern as the rest of the corpus lifecycle.
  */
 
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { CorpusEventEmitter } from "../events/emitter.js"
 import { CorpusWorkspaceReader } from "../workspace/reader.js"
 import { CorpusWorkspaceWriter } from "../workspace/writer.js"
@@ -205,7 +205,7 @@ function serializeSource(
       },
     }
   }
-  return matter.stringify(
+  return writeFrontMatter(
     source.body.startsWith("\n") ? source.body : "\n" + source.body,
     fm
   )

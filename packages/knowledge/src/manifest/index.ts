@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { knowledgeFrontmatterSchema, type KnowledgeFrontmatter } from "../schema.js"
 import { defineKnowledge } from "../define-knowledge.js"
@@ -30,7 +30,7 @@ export interface KnowledgeManifest {
 }
 
 export function parseKnowledgeManifest(source: string): KnowledgeManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseKnowledgeManifest: missing or empty frontmatter")
   }

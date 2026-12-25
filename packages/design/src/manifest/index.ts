@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { designFrontmatterSchema, type DesignFrontmatter } from "../schema.js"
 import { defineDesign } from "../define-design.js"
@@ -30,7 +30,7 @@ export interface DesignManifest {
 }
 
 export function parseDesignManifest(source: string): DesignManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseDesignManifest: missing or empty frontmatter")
   }

@@ -310,7 +310,6 @@ write(
       dependencies: {
         "@agentproto/doctype": "workspace:*",
         "@agentproto/manifest": "workspace:*",
-        "gray-matter": "^4.0.3",
         zod: "^4.3.6",
       },
       devDependencies: {
@@ -361,7 +360,7 @@ export default createTsupConfig({
   format: ["esm"],
   splitting: true,
   dts: true,
-  external: ["zod", "gray-matter", "@agentproto/doctype", "@agentproto/manifest"],
+  external: ["zod", "@agentproto/doctype", "@agentproto/manifest"],
   noExternal: [],
 })
 `,
@@ -516,7 +515,7 @@ write(
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { ${CAMEL}FrontmatterSchema, type ${PASCAL}Frontmatter } from "../schema.js"
 import { ${DEFINE_FN} } from "../define-${SLUG}.js"
@@ -532,7 +531,7 @@ export interface ${PASCAL}Manifest {
 }
 
 export function parse${PASCAL}Manifest(source: string): ${PASCAL}Manifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parse${PASCAL}Manifest: missing or empty frontmatter")
   }

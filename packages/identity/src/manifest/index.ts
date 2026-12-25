@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { identityFrontmatterSchema, type IdentityFrontmatter } from "../schema.js"
 import { defineIdentity } from "../define-identity.js"
@@ -30,7 +30,7 @@ export interface IdentityManifest {
 }
 
 export function parseIdentityManifest(source: string): IdentityManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseIdentityManifest: missing or empty frontmatter")
   }

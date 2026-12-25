@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { storageFrontmatterSchema, type StorageFrontmatter } from "../schema.js"
 import { defineStorage } from "../define-storage.js"
@@ -30,7 +30,7 @@ export interface StorageManifest {
 }
 
 export function parseStorageManifest(source: string): StorageManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseStorageManifest: missing or empty frontmatter")
   }
