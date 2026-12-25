@@ -1,0 +1,27 @@
+import type { agentsEn } from "./agents.en.js"
+
+export const agentsFr: Record<keyof typeof agentsEn, string> = {
+  "page.agents.title": "Agents",
+  "agents.intro": "Les agents que l'app apporte, tels qu'elle les déclare. L'agent principal vient en tête : les demandes de modification lui sont adressées.",
+  "agents.main": "Agent principal",
+  "agents.model": "Modèle par défaut",
+  "agents.model.none": "Aucun déclaré",
+  "agents.boundaries": "Bornes",
+  "agents.tools": "Outils du démon qu'il peut appeler",
+  "agents.tools.none": "Aucun outil du démon",
+  "agents.workflows": "Workflows qu'il exécute",
+  "agents.back": "Retour à Plus",
+  "agents.rules.title": "Règles d'accord en vigueur",
+  "agents.rules.intro": "Ce que fait chaque outil de l'app quand il est appelé sur cet hôte. En lecture seule : ces règles se règlent dans l'hôte.",
+  "agents.rules.tool": "Outil",
+  "agents.rules.access": "Nature",
+  "agents.rules.inForce": "Règle en vigueur",
+  "agents.rules.mode.auto": "S'exécute sans demander",
+  "agents.rules.mode.approve": "Demande un accord d'abord",
+  "agents.rules.mode.bypass": "S'exécute sans demander, au-delà du contrôle des actions",
+  "agents.rules.source.host": "réglé sur cet hôte",
+  "agents.rules.source.tool": "déclaré par l'outil",
+  "agents.access.read": "Lit",
+  "agents.access.write": "Écrit",
+  "agents.access.approve": "Approuve",
+}

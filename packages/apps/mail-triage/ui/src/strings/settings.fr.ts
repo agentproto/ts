@@ -34,4 +34,8 @@ export const settingsFr: Record<keyof typeof settingsEn, string> = {
   "settings.noMailbox.body": "Ajoutez une boîte à la connexion dans votre hôte, puis réessayez.",
   "settings.unreachable.title": "La boîte ne répond pas",
   "settings.unreachable.body": "Vérifiez la connexion dans votre hôte, puis réessayez.",
+  "settings.section.app": "Agents et workflows",
+  "settings.app.help": "Ce que l'app apporte, comment elle tourne, et ses dernières exécutions.",
+  "settings.app.agents": "Agents",
+  "settings.app.workflows": "Workflows",
 }

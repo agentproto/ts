@@ -1,0 +1,185 @@
+/**
+ * Real-DOM coverage for the Agents and Workflows pages of Mail Triage: the
+ * built `ui.path` document runs in jsdom against a simulated host bridge. The
+ * agents, workflows and routines come from the generated manifest; the host
+ * answers (modes, runs, sessions) are invented test values.
+ */
+import { afterEach, describe, expect, it } from "vitest"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { all, base, closeWindows, fail, mount, ok, settle } from "./mail-triage-dom-helpers.js"
+
+const UI_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "mail-triage", "ui", "src")
+
+afterEach(() => closeWindows())
+
+const view = (doc: { querySelector(s: string): { textContent: string | null } | null }) => doc.querySelector("#view")?.textContent ?? ""
+
+describe("Settings links to Agents and Workflows", () => {
+  it("offers both pages from More", async () => {
+    const { doc } = mount(base(), "/more")
+    await settle()
+    expect(doc.querySelector("#view [data-slot=app-links] a[href='#/agents']")).not.toBeNull()
+    expect(doc.querySelector("#view [data-slot=app-links] a[href='#/workflows']")).not.toBeNull()
+  })
+})
+
+describe("Agents page", () => {
+  it("lists the manifest's agents, the main one first, with bounds, model and tools", async () => {
+    const { doc } = mount(base({ tool_modes_get: () => ok({ modes: {} }) }), "/agents")
+    await settle()
+    expect(doc.querySelector("h1")?.textContent).toBe("Agents")
+    const ids = all(doc, "#view [data-agent]").map(a => a.getAttribute("data-agent"))
+    expect(ids).toEqual(["@agentproto/assistant", "@agentproto/triager", "@agentproto/reply-writer"])
+    const main = doc.querySelector("#view [data-agent='@agentproto/assistant']")!
+    expect(main.getAttribute("data-main")).toBe("true")
+    expect(main.querySelector("[data-slot=main]")?.textContent).toBe("Main agent")
+    expect(all(doc, "#view [data-main]")).toHaveLength(1)
+    expect(main.querySelector("[data-slot=model]")?.textContent).toContain("role:review.small")
+    expect(main.querySelectorAll("[data-slot=boundaries] li").length).toBeGreaterThan(0)
+    expect(main.querySelector("[data-slot=tools]")?.textContent).toBe("mailtriage_rules_get")
+    expect(view(doc)).not.toContain("undefined")
+  })
+
+  it("shows the agreement rule in force per tool: the host's pin, else the tool's own class", async () => {
+    const pinned = { "app:@agentproto/mail-triage/mailtriage.settings.set": { mode: "approve", approver: "human" } }
+    const { doc, calls } = mount(base({ tool_modes_get: () => ok({ path: "/somewhere/config.json", modes: pinned }) }), "/agents")
+    await settle()
+    expect(calls.some(c => c.tool === "tool_modes_get")).toBe(true)
+    const rule = (id: string) => doc.querySelector(`#view [data-tool='${id}'] [data-slot=rule]`)
+    expect(rule("mailtriage.settings.set")?.querySelector("[data-mode]")?.getAttribute("data-mode")).toBe("approve")
+    expect(rule("mailtriage.settings.set")?.textContent).toContain("set on this host")
+    expect(rule("mailtriage.rules.get")?.querySelector("[data-mode]")?.getAttribute("data-mode")).toBe("auto")
+    expect(rule("mailtriage.rules.get")?.textContent).toContain("declared by the tool")
+    expect(view(doc)).not.toContain("config.json")
+  })
+
+  it("says Not measured for the rules, and still lists the agents, when the host refuses", async () => {
+    const { doc } = mount(base({ tool_modes_get: () => fail("refused") }), "/agents")
+    await settle()
+    expect(all(doc, "#view [data-agent]")).toHaveLength(3)
+    expect(all(doc, "#view [data-slot=rule] [data-measure=none]").length).toBeGreaterThan(0)
+  })
+
+  it("shows Not measured, never a blank page, when the bridge refuses every call", async () => {
+    const { doc } = mount({}, "/agents")
+    await settle()
+    expect(view(doc)).toContain("Not measured")
+  })
+})
+
+const runs = {
+  items: [
+    { runId: "run-old", workflowId: "@agentproto/mail-triage/draft-reply", status: "done", startedAt: "2026-12-20T08:00:00.000Z" },
+    { runId: "run-new", workflowId: "@agentproto/mail-triage/draft-reply", status: "failed", startedAt: "2026-12-21T08:00:00.000Z" },
+    { runId: "run-other", workflowId: "other-workflow", status: "done", startedAt: "2026-12-22T08:00:00.000Z" },
+  ],
+}
+const status = (args: Record<string, unknown>) => ok({ runId: args.runId, sessionId: args.runId === "run-new" ? "sess_new" : "sess_old" })
+
+describe("Workflows page", () => {
+  it("lists the manifest's workflows with their steps and agents", async () => {
+    const { doc } = mount(base({ workflow_list: () => ok({ items: [] }) }), "/workflows")
+    await settle()
+    expect(doc.querySelector("h1")?.textContent).toBe("Workflows")
+    const wf = doc.querySelector("#view [data-workflow=draft-reply]")!
+    expect(wf.querySelector("[data-step=draft]")?.textContent).toContain("@agentproto/reply-writer")
+    expect(wf.querySelector("[data-slot=runs-none]")?.textContent).toBe("No run yet")
+  })
+
+  it("shows the app's latest runs, newest first, each with the id of its session", async () => {
+    const { doc, calls } = mount(base({ workflow_list: () => ok(runs), workflow_status: status }), "/workflows")
+    await settle()
+    const lines = all(doc, "#view [data-workflow=draft-reply] [data-run]")
+    expect(lines.map(l => l.getAttribute("data-run"))).toEqual(["run-new", "run-old"])
+    expect(lines[0]!.querySelector("[data-slot=session] code")?.textContent).toBe("sess_new")
+    expect(lines[0]!.querySelector("[data-status]")?.textContent).toBe("Failed")
+    expect(doc.querySelector("#view [data-run=run-other]")).toBeNull()
+    expect(calls.filter(c => c.tool === "workflow_status").map(c => c.args.runId).sort()).toEqual(["run-new", "run-old"])
+    // The session is shown as its id, never a guessed address.
+    expect(doc.querySelector("#view [data-slot=session] a")).toBeNull()
+  })
+
+  it("says Not measured when the runs cannot be read, never an empty list", async () => {
+    const { doc } = mount(base({ workflow_list: () => fail("refused") }), "/workflows")
+    await settle()
+    expect(doc.querySelector("#view [data-workflow=draft-reply] [data-measure=none]")).not.toBeNull()
+    expect(doc.querySelector("#view [data-slot=runs-none]")).toBeNull()
+  })
+
+  it("says the app declares no routine, and offers no Run now, while it has none", async () => {
+    const { doc, calls } = mount(base({ workflow_list: () => ok({ items: [] }) }), "/workflows")
+    await settle()
+    expect(doc.querySelector("#view [data-slot=routines-none]")?.textContent).toBe("This app declares no routine.")
+    expect(doc.querySelector("#view [data-action=run-now]")).toBeNull()
+    expect(calls.map(c => c.tool)).not.toContain("routine_list")
+  })
+})
+
+describe("Workflows page renderer, with routines", () => {
+  const manifest = {
+    appId: "@agentproto/mail-triage",
+    version: "0.0.0",
+    main: "@agentproto/assistant",
+    agents: [],
+    workflows: [],
+    routines: [{ id: "morning", path: ".agentproto/routines/morning/ROUTINE.md" }, { id: "evening", path: ".agentproto/routines/evening/ROUTINE.md" }],
+    tools: [],
+  }
+  type Render = (m: unknown, s: unknown) => string
+  const render = async () => ((await import(/* @vite-ignore */ join(UI_SRC, "pages", "workflows.ts"))) as { renderWorkflows: Render }).renderWorkflows
+
+  it("shows each routine's schedule and state, with Run now only on a registered one", async () => {
+    const html = (await render())(manifest, {
+      runs: { kind: "ready", runs: {} },
+      routines: { kind: "ready", routines: [{ id: "morning", ref: "@agentproto/mail-triage/morning", enabled: true, schedule: "0 8 * * *" }, { id: "evening" }] },
+    })
+    expect(html).toContain("0 8 * * *")
+    expect(html).toContain('data-enabled="true"')
+    expect(html.match(/data-action="run-now"/g)).toHaveLength(1)
+    expect(html).toContain('data-routine="morning">Run now')
+    expect(html).toContain("Not registered on this host")
+  })
+
+  it("shows the session a Run now started, as its id", async () => {
+    const html = (await render())(manifest, {
+      runs: { kind: "ready", runs: {} },
+      routines: { kind: "ready", routines: [{ id: "morning", ref: "@agentproto/mail-triage/morning", enabled: false, schedule: "0 8 * * *" }] },
+      runNow: { routine: "morning", step: "started", runId: "run-1", session: "sess_run_1" },
+    })
+    expect(html).toContain("<code>sess_run_1</code>")
+  })
+
+  it("keeps the declared routines visible, not measured, when the host cannot list them", async () => {
+    const html = (await render())(manifest, { runs: { kind: "ready", runs: {} }, routines: { kind: "error" } })
+    expect(html).toContain('data-routine="morning"')
+    expect(html).toContain('data-measure="none"')
+    expect(html).not.toContain("run-now")
+  })
+})
+
+describe("automation helpers", () => {
+  const load = async () =>
+    (await import(/* @vite-ignore */ join(UI_SRC, "automation.ts"))) as {
+      runIdFromSummary(summary: string): string | undefined
+      isAppRoutine(entry: Record<string, unknown>, id: string): boolean
+      isWorkflow(workflowId: string, id: string): boolean
+    }
+
+  it("reads the run id a routine trigger's summary names", async () => {
+    const a = await load()
+    expect(a.runIdFromSummary(JSON.stringify({ runId: "run-9", status: "running" }))).toBe("run-9")
+    expect(a.runIdFromSummary('started: {"runId": "run-7"}')).toBe("run-7")
+    expect(a.runIdFromSummary("tool 'workflow_start' ok")).toBeUndefined()
+  })
+
+  it("matches only this app's routines and workflows", async () => {
+    const a = await load()
+    expect(a.isAppRoutine({ id: "@agentproto/mail-triage/morning" }, "morning")).toBe(true)
+    expect(a.isAppRoutine({ id: "morning", owner: "app:@agentproto/mail-triage" }, "morning")).toBe(true)
+    expect(a.isAppRoutine({ id: "morning", owner: "workspace" }, "morning")).toBe(false)
+    expect(a.isWorkflow("draft-reply", "draft-reply")).toBe(true)
+    expect(a.isWorkflow("@agentproto/mail-triage/draft-reply", "draft-reply")).toBe(true)
+    expect(a.isWorkflow("draft-reply-two", "draft-reply")).toBe(false)
+  })
+})

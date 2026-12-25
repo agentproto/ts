@@ -25,6 +25,8 @@ export const ROUTES: Route[] = [
 export const HIDDEN_ROUTES: Route[] = [
   { id: "thread", nav: "nav.inbox", title: "page.thread.title", icon: "" },
   { id: "search", nav: "nav.search", title: "page.search.title", icon: "" },
+  { id: "agents", nav: "nav.more", title: "page.agents.title", icon: "" },
+  { id: "workflows", nav: "nav.more", title: "page.workflows.title", icon: "" },
 ]
 
 export const DEFAULT_ROUTE = ROUTES[0]!.id

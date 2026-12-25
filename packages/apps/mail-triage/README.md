@@ -76,6 +76,13 @@ committed) on top of `@agentproto/app-shell`.
   `src/strings/<page>.en.ts` and `<page>.fr.ts`, English by default and French
   when the browser language is French.
 - The screen shows the rule in force for each tool, never a proposed level.
+- `src/manifest.gen.ts` is what the Agents and Workflows pages show: the
+  agents, workflows, routines and tools the app declares. It is generated
+  from APP.md and the files it names by `gen:mail-triage-manifest`, and
+  committed; a test fails when it no longer matches them. The first agent
+  APP.md lists is the main agent (`@agentproto/assistant`): "Request a change"
+  on a filed mail starts its session with the request, the mail and the rule,
+  through `app_run`. It reads the rules and changes nothing itself.
 
 ## Layout
 

@@ -251,7 +251,7 @@ describe("pass detail and undo", () => {
     await settle()
     const list = calls.find(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_list")
     expect(list?.args.alias).toBe("conn-a")
-    expect(all(doc, "[data-family=promotions] [data-mail]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
+    expect(all(doc, "[data-family=promotions] [data-mail] [data-slot=mail-text]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
     expect(all(doc, "[data-family=old] [data-mail]").length).toBe(1)
   })
 

@@ -1,0 +1,28 @@
+import type { workflowsEn } from "./workflows.en.js"
+
+export const workflowsFr: Record<keyof typeof workflowsEn, string> = {
+  "page.workflows.title": "Workflows",
+  "workflows.intro": "Les workflows et les routines que l'app déclare, avec leurs dernières exécutions sur cet hôte.",
+  "workflows.back": "Retour à Plus",
+  "workflows.section.workflows": "Workflows",
+  "workflows.steps": "Étapes",
+  "workflows.step.noAgent": "sans agent",
+  "workflows.runs": "Dernières exécutions",
+  "workflows.runs.none": "Aucune exécution pour l'instant",
+  "workflows.run.session": "Session",
+  "workflows.status.running": "En cours",
+  "workflows.status.done": "Terminée",
+  "workflows.status.failed": "En échec",
+  "workflows.status.cancelled": "Annulée",
+  "workflows.section.routines": "Routines",
+  "workflows.routines.none": "Cette app ne déclare aucune routine.",
+  "workflows.routine.schedule": "Horaire",
+  "workflows.routine.on": "Allumée",
+  "workflows.routine.off": "Éteinte",
+  "workflows.routine.notRegistered": "Pas enregistrée sur cet hôte",
+  "workflows.runNow": "Lancer maintenant",
+  "workflows.runNow.working": "Lancement",
+  "workflows.runNow.started": "Lancée",
+  "workflows.runNow.failed.title": "L'exécution n'a pas démarré",
+  "workflows.runNow.failed.body": "Vérifiez que l'app est installée et sa routine enregistrée, puis réessayez.",
+}
