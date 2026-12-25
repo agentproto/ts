@@ -234,14 +234,15 @@ A catalog document can announce, besides `entries`:
   warning; the catalog still loads.
 - `entitlement.required` marks an app that needs a signed entitlement;
   `purchaseUrl` (https) is where it is bought. `releasedAt`
-  (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`) is the release date of that version,
+  (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS[.sss]Z`, fractions of a second
+  accepted) is the release date of that version,
   compared with the end of the entitlement's update window. The schema stays
   shape-only, so a paid entry without `releasedAt` still loads (an older reader
   must never drop an entry over a limit); but no entitlement covers a version
   without a date. The helper `paidEntryProblems` reports a paid entry whose
   `releasedAt` is missing or not a readable date (same reading as the
-  entitlement's update window); no tool calls it yet, so today nothing flags
-  such an entry at publish time.
+  entitlement's update window); `app pack --entry` and `catalog verify` call it,
+  so such an entry is flagged when it is produced or verified.
 - `latestCoveredUrl` (https) is where the catalog says to look for the latest
   version an entitlement covers.
 - **Showcase.** An entry may have no package: no `source`, but
