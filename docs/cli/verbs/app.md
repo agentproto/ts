@@ -189,8 +189,11 @@ agentproto app install @agentproto/session-chat
 Ask the daemon to re-check a git / `.agentapp` install against its source
 (`git ls-remote` vs the pinned sha; re-download vs the pinned `sha256`).
 Prints `{ "changed": false }`, or reinstalls and prints
-`{ "changed": true, "from": …, "to": … }`. Apps installed from a local
-directory have no source and error.
+`{ "changed": true, "from": …, "to": … }`. An app installed from a local
+directory is re-installed from that same directory (data directory kept) and
+prints `{ "appId": …, "changed": …, "dir": … }`; an APP.md that now declares
+another id is refused. The daemon does the same at startup for a local
+install whose APP.md changed, unless that APP.md declares `ui.build`.
 
 ### `list`
 
