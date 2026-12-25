@@ -208,3 +208,5 @@ export { delegateRefusalCounts } from "../approvals/delegate-refusals.js"
 
 /** Caller-proof observation (operator credential); served on `GET /identity`. */
 export { configureClaimClassifier, countAcceptedUpgrade, markScopedRequest, withRequestProof, admitUpgrade, ensureOperatorCredential, reservedActsReport, reservedActsReportFresh } from "../operator-proof/index.js"
+/** The log of the calls of tools declared `approve` (`GET /identity` reads it next to the reserved acts). */
+export { nativeApprovalsReport } from "../approvals/native-approval/index.js"

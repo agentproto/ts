@@ -73,6 +73,9 @@ export interface RouteAwareLaunchConfig {
   options?: Record<string, boolean | number | string>
   /** Model id to pass to the wire, with route suffix / native vendor prefix stripped. */
   wireModel?: string
+  /** `wireModel` is the manifest's default and nothing in the spawn (model,
+   *  profile, route, policy) depends on it: see `startSession`'s field. */
+  modelIsDefault?: boolean
   /** The resolved base_url that routing applied (or attempted to), for descriptor echo. */
   resolvedBaseUrl?: string
 }

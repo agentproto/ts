@@ -445,11 +445,18 @@ describe("agents", () => {
     const checks = await agentsStep.detect(
       createFakeContext({
         exec: () => ({ code: 1, stdout: "", stderr: "" }),
-        sources: { resolveAdapterHandle: async () => { throw new Error("not found") } },
+        sources: { resolveAdapterHandle: async (slug) => {
+          throw new Error(slug === "hermes" ? "broken build" : `could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'`)
+        } },
       }),
     )
     expect(checks).toHaveLength(1)
-    expect(checks[0]).toMatchObject({ id: "agents.none", status: "missing", fix: "agentproto install claude-code" })
+    expect(checks[0]).toMatchObject({ id: "agents.none", status: "missing", fix: "agentproto install opencode" })
+    expect(checks[0]?.detail).toContain("agentproto install claude-code")
+    // Not installed (can be offered) is not the same as installed but broken.
+    const { notInstalled, unresolvable } = checks[0]?.data as { notInstalled: string[]; unresolvable: string[] }
+    expect(notInstalled).toEqual(expect.arrayContaining(["opencode", "claude-code", "codex"]))
+    expect(unresolvable).toEqual(["hermes"])
   })
 
   // The real claude-code/codex/mastracode shape: spawned via `npx -y <pkg>@pin`,
@@ -682,6 +689,7 @@ describe("auth", () => {
           listAuthProfiles: async () => [
             { ...base, id: "copied", credentialRef: "agentproto.auth.openrouter" },
             { ...base, id: "linked", credentialRef: "hermes-config:OPENROUTER_API_KEY" },
+            { ...base, id: "half", credentialRef: "hermes-config:OPENROUTER_API_KEY", replacedCopyRef: "agentproto.auth.openrouter" },
           ],
         },
       }),
@@ -691,6 +699,7 @@ describe("auth", () => {
       fix: "agentproto auth profile import hermes-config openrouter --id copied --replace-copy",
     })
     expect(checks.some((c) => c.id === "auth.copied.linked")).toBe(false)
+    expect(byId(checks, "auth.copied.half").detail).toContain("still to be removed")
   })
 
   it("discovery failure degrades to not checked", async () => {

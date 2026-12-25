@@ -23,6 +23,8 @@ export interface GateCall extends PolicyCall {
   hookDeny?: { rule: string }
   /** A rule may only tighten this call (a created tool is always asked): `deny` applies, `allow` and `ask` do not. */
   hardenOnly?: true
+  /** The tool is declared `access: "approve"`: a person is asked on every call. A rule may still refuse it; no rule and no default lets it through unasked. */
+  alwaysAsk?: true
   /** The verdict of a named policy, read when a tool declares `policy:<ref>`. */
   policyVerdict?: (ref: string) => Promise<Verdict | undefined>
   /** Only look at what the call would get: nothing is remembered, no approval is looked for or used, no request is offered. */

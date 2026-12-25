@@ -627,13 +627,13 @@ describe("app_* verbs", () => {
       await client.callTool({ name: "app_status", arguments: { appRunId: ran.appRunId } }),
     )
     expect(status.status).toBe("running")
-    expect(status.sessions).toEqual([{ agentId: "worker", sessionId, status: "running" }])
+    expect(status.sessions).toEqual([{ agentId: "worker", sessionId, status: "running", activity: expect.any(Object) }])
 
     const fullStatus = parseToolJson(
       await client.callTool({ name: "app_status", arguments: { appRunId: ran.appRunId, full: true } }),
     )
     expect(fullStatus.sessions).toEqual([
-      { agentId: "worker", sessionId, descriptor: expect.objectContaining({ id: sessionId }) },
+      { agentId: "worker", sessionId, descriptor: expect.objectContaining({ id: sessionId }), activity: expect.any(Object) },
     ])
 
     const stopped = parseToolJson(

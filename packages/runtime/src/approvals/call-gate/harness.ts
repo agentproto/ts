@@ -17,6 +17,7 @@ import { awaitHookGate } from "./hook-gate.js"
 import { installedHarnessRequests } from "../harness-requests/installed.js"
 import { daemonToolOf, installedDaemonMounts } from "./daemon-served.js"
 import { isAnswerTool } from "./exempt.js"
+import { nativeApprovalMode, needsNativeApproval } from "../native-approval/index.js"
 import { onlyAllowOnce } from "./option-effect.js"
 import { readingText } from "../reading-text.js"
 import { installedRefusalReminder } from "../refusal-reminder/installed.js"
@@ -207,7 +208,9 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
         ...(tool === "created_tool_call" ? { hardenOnly: true as const } : {}),
       })
       // A rule written and sealed names the daemon tool (`ask`, `deny`, or an `allow`): the daemon decides at the call. Nothing written: the harness's question stays.
-      const controlled = seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0))
+      // A tool declared `approve` under enforcement is always asked by the daemon at the call, whatever is written.
+      const declared = needsNativeApproval(tool) && nativeApprovalMode() === "enforce"
+      const controlled = declared || (seen.source === "sealed" && (seen.kind === "ask" || seen.kind === "refuse" || (seen.kind === "pass" && seen.ruleIds.length > 0)))
       if (!controlled || !io.parked() || onlyAllowOnce(p.options ?? []) === undefined) return false
       io.say(`[permission] ${p.toolName} is served by the daemon: its own rules decide at the call, so the harness's question is answered`)
       return await approveOnce()

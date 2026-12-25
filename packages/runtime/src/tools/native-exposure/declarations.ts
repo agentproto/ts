@@ -6,7 +6,11 @@ export type NativeToolSurface = "mcp" | "rest" | "cli"
 export interface NativeToolDeclaration {
   /** The MCP tool name, as registered by the daemon. */
   readonly name: string
-  /** Same meaning as an app's `exposes.tools[].access` (AIP-53). */
+  /**
+   * Same meaning as an app's `exposes.tools[].access` (AIP-53). `approve`: a person is asked on every call, on every entry
+   * (`/mcp`, `POST /tools`, `agentproto call`, a cron job, a workflow step), and the approval binds the call's arguments.
+   * Observed only until the daemon runs with `AGENTPROTO_NATIVE_APPROVALS=enforce` (`approvals/native-approval/mode.ts`).
+   */
   readonly access: AppExposedToolAccess
   /** Surfaces this tool will not have, each with the reason why. */
   readonly exceptions?: Partial<Record<NativeToolSurface, string>>

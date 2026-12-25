@@ -160,6 +160,33 @@ describe("sandbox spawn — posture forwarding", () => {
     if (result.ok) expect(result.warnings).not.toContain(boxWarning)
   })
 
+  const inBox = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac" }
+
+  it("a spawn that names no model takes the box's word for the one that runs", async () => {
+    const rejection = { requested: "a/default", reason: "model not found: a/default" }
+    const warning = '[model] requested "a/default" was not applied by the adapter (model not found: a/default); the session is running "b/free".'
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", modelApplyRejection: rejection, warnings: [warning] })
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    if (!result.ok) throw new Error(result.message)
+    expect(startMock.mock.calls[0]?.[0]).not.toHaveProperty("model")
+    // Once: the host words it from the rejection, the box's copy stays there.
+    expect(result.warnings).toEqual([warning])
+    expect(registry.get(result.descriptor.id)).toMatchObject({ model: "b/free", activeModel: "b/free", modelApplyRejection: rejection })
+  })
+
+  it("records the box's model when nothing gave way", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "a/default" })
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBe("a/default")
+    expect(result.warnings ?? []).toEqual([])
+  })
+
+  it("names no model when the box reported none (older box daemon)", async () => {
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    expect(result.ok && registry.get(result.descriptor.id)?.model).toBeUndefined()
+  })
+
   const asked = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac", model: "a/asked" }
   const modelApplyRejection = { requested: "a/asked", reason: "model not found: a/asked" }
 

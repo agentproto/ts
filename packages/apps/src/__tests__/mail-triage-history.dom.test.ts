@@ -124,7 +124,8 @@ function handlers(o: Opts = {}) {
     "mailtriage.rules.get": () => ok(RULES),
     "mailtriage.run.undo.record": () => ok({ id: "run-a", status: "undone" }),
     workflow_list: () => ok(o.workflows ?? []),
-    workflow_status: () => ok({ runId: "wf-1", sessionId: "sess-1" }),
+    // The real `workflow_status` shape: the session is on a step, never at the top.
+    workflow_status: () => ok({ runId: "wf-1", workflowId: "draft-reply", status: "done", startedAt: "2026-12-23T08:00:20.000Z", stages: [{ index: 0, status: "done", steps: [{ index: 0, label: "draft", status: "done", sessionId: "sess-1" }] }] }),
     mcp_imported_call: args => {
       const a = args.args as Record<string, unknown>
       if (args.toolName === "mailbox_list") return ok({ mailboxes: [mailbox("box-one", o.rights ?? FULL)] })
@@ -251,8 +252,8 @@ describe("pass detail and undo", () => {
     await settle()
     const list = calls.find(c => c.tool === "mcp_imported_call" && c.args.toolName === "mailbox_list")
     expect(list?.args.alias).toBe("conn-a")
-    expect(all(doc, "[data-family=promotions] [data-mail]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
-    expect(all(doc, "[data-family=old] [data-mail]").length).toBe(1)
+    expect(all(doc, "[data-family=promotions] [data-mail] [data-slot=mail-text]").map(m => m.textContent)).toEqual(["news@example.com Weekly digest", "deals@example.com Big sale"])
+    expect(all(doc, "[data-family=old] [data-mail] [data-slot=mail-text]").length).toBe(1)
   })
 
   it("shows the id of the session started at the pass's time, as text with no link, and Not measured otherwise", async () => {

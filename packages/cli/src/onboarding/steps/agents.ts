@@ -15,6 +15,7 @@
 
 import { join } from "node:path"
 import type { AgentCliHandle } from "@agentproto/harness"
+import { isMissingAdapterPackageError } from "../../registry/adapter-bootstrap.js"
 import { catalogByType } from "../../registry/catalog.js"
 import { interpretVersionCheck } from "../../commands/install.js"
 import { fetchHealth } from "../../commands/daemon.js"
@@ -35,7 +36,10 @@ type Handle = Pick<AgentCliHandle, "version_check" | "bin" | "bin_args">
 type Presence =
   | { slug: string; name: string; state: "usable"; status: "ok" | "warn"; detail: string; version: string | null; fix?: string }
   | { slug: string; name: string; state: "stalePath"; resolved: string }
-  | { slug: string; name: string; state: "absent" | "unresolvable" }
+  /** `noPackage`: the adapter itself is not installed, the normal state on a
+   *  new machine, which `agentproto install <slug>` handles. `unresolvable`:
+   *  it is there but does not load, which installing again cannot fix. */
+  | { slug: string; name: string; state: "absent" | "noPackage" | "unresolvable" }
 
 const SEMVER = /(\d+\.\d+\.\d+[^\s)]*)/
 
@@ -162,8 +166,8 @@ async function probeAdapter(ctx: StepContext, slug: string, name: string): Promi
   let handle: Handle
   try {
     handle = await ctx.sources.resolveAdapterHandle(slug)
-  } catch {
-    return { slug, name, state: "unresolvable" }
+  } catch (err) {
+    return { slug, name, state: isMissingAdapterPackageError(err, slug) ? "noPackage" : "unresolvable" }
   }
   // Runs inside the daemon from the adapter package itself: resolvable ⇒ spawnable.
   if (handle.bin === "in-process") {
@@ -214,7 +218,7 @@ export const agentsStep: OnboardingStep = {
       }
     }
 
-    const absent = results.filter((r) => r.state === "absent").map((r) => r.slug)
+    const notInstalled = results.filter((r) => r.state === "absent" || r.state === "noPackage").map((r) => r.slug)
     const unresolvable = results.filter((r) => r.state === "unresolvable").map((r) => r.slug)
 
     const checks: StepCheck[] = []
@@ -248,17 +252,19 @@ export const agentsStep: OnboardingStep = {
         id: "agents.none",
         title: "Agent harnesses",
         status: "missing",
-        detail: "no agent harness installed",
-        fix: "agentproto install claude-code",
-        data: { notInstalled: absent, unresolvable },
+        detail:
+          "none installed yet: OpenCode has free models and needs no account, " +
+          "Claude Code (`agentproto install claude-code`) uses your Claude login",
+        fix: "agentproto install opencode",
+        data: { notInstalled, unresolvable },
       })
-    } else if (absent.length > 0) {
+    } else if (notInstalled.length > 0) {
       checks.push({
         id: "agents.not-installed",
         title: "Not installed",
         status: "skipped",
-        detail: absent.join(", "),
-        data: { notInstalled: absent, unresolvable },
+        detail: notInstalled.join(", "),
+        data: { notInstalled, unresolvable },
       })
     }
     return checks
@@ -275,22 +281,19 @@ export const agentsStep: OnboardingStep = {
         (notInstalled.includes(e.slug) && !unresolvable.has(e.slug)),
     )
     if (candidates.length === 0) return []
-    const working = checks.some(
-      (c) => c.id !== "agents.none" && c.id !== "agents.not-installed" && (c.status === "ok" || c.status === "warn"),
-    )
-    const choices = candidates.map((e) => ({
-      value: e.slug,
-      label: e.name,
-      ...(e.hint ? { hint: e.hint } : {}),
-      default: (!working || claudeMissing) && e.slug === "claude-code",
-    }))
+    // Nothing pre-selected: an agent is installed only when it is picked, so
+    // `--yes` installs none.
+    const choices = candidates.map((e) => {
+      const hint = e.slug === "opencode" ? "free models, no account needed" : e.hint
+      return { value: e.slug, label: e.name, ...(hint ? { hint } : {}) }
+    })
     return [
       {
         id: "agents.install",
         title: windows && daemonRunning
           ? "Install agent harnesses (Claude Code setup restarts the daemon and stops running sessions)"
           : "Install agent harnesses",
-        default: choices.some((c) => c.default),
+        default: false,
         choices,
         streamsOutput: true,
         async apply(io, selected = []) {

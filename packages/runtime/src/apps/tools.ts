@@ -126,6 +126,7 @@ import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataDir, appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
+import { readRunActivity, trackSequence } from "./run-activity.js"
 import { isSessionTerminal, runSequentially, sequenceEnd, waitForSessionTerminal } from "./run-sequence.js"
 import { currentDetachContext } from "../tool-jobs/detach-context.js"
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
@@ -3571,6 +3572,7 @@ export function registerAppTools(
           const run = appRegistry.createRun({
             appId: app.appId,
             sessions,
+            sequence,
             ...reportedRunner(),
             ...(model !== undefined ? { model } : {}),
           })
@@ -3593,7 +3595,7 @@ export function registerAppTools(
               })
             }
           }
-          void continueSequence().catch(err => {
+          void trackSequence(run.appRunId, continueSequence()).catch(err => {
             console.error(
               `app_run: background sequence "${run.appRunId}" failed: ${err instanceof Error ? err.message : String(err)}`,
             )
@@ -3667,9 +3669,11 @@ export function registerAppTools(
     "Status of an app_run: its sessions' live descriptors, plus any workflow runs " +
       "belonging to the app (any run of one of its bundled WORKFLOW.md files, " +
       "however it was started). COMPACT BY DEFAULT (AIP-58 §9): sessions carry a " +
-      "slim {agentId, sessionId, status} (plus harness, harnessReason when the runtime chose it) instead of the full session descriptor, " +
+      "slim {agentId, sessionId, status, activity} (plus harness, harnessReason when the runtime chose it) instead of the full session descriptor, " +
       "and each workflowRuns entry omits step outputs / gate-report bodies — pass " +
-      "`full: true` for everything. `dirMissing: true` is present when the app's " +
+      "`full: true` for everything. To know whether the work is over read `activity.state` " +
+      "(busy | waiting | succeeded | error), not `status`: a session stays open after its turn, so `status` " +
+      "can stay `running`. `dirMissing: true` is present when the app's " +
       "installed `dir` no longer exists on disk.",
     { appRunId: z.string(), full: z.boolean().optional().describe("Include full session descriptors and workflow-run step outputs. Defaults to false (compact).") },
     async input => {
@@ -3677,29 +3681,24 @@ export function registerAppTools(
       if (!run) return errorResult(`app_status: no app run "${input.appRunId}".`)
       const app = appRegistry.getApp(run.appId)
       const descriptors = run.sessions.map(s => ({ ...s, descriptor: registry.get(s.sessionId) }))
-      const sessions = input.full === true
-        ? descriptors
-        : descriptors.map(({ descriptor, ...s }) => ({ ...s, status: descriptor?.status }))
       const allWorkflowRuns =
         workflowRunner && app
           ? workflowRunner.list().filter(r => app.workflows.some(w => w.id === r.workflowId))
           : []
-      // AIP-58 §2 terminal-state reconciliation (F8/F14): a concurrent run's
-      // STORED status is only ever flipped by `app_stop` or the liveness
-      // sweep (see `sweepAppRuns`), so a run whose sessions (and any
-      // workflow runs it owns) have all reached a terminal fate would
-      // otherwise report "running" forever. Reconcile lazily here (never
-      // persisted — the sweep is the sole writer) so a poll between sweep
-      // ticks still reads truthfully.
-      const ownWorkflowRunStatuses = allWorkflowRuns
-        .filter(r => r.appRunId === run.appRunId)
-        .map(r => r.status)
+      // AIP-58 §2 (F8/F14): the stored status is only flipped by `app_stop` or the
+      // sweep (`sweepAppRuns`). Reconcile here too, never persisted, so a poll
+      // between two sweep ticks still reads truthfully.
+      const ownWorkflowRuns = allWorkflowRuns.filter(r => r.appRunId === run.appRunId)
+      const activity = readRunActivity(run, registry, ownWorkflowRuns)
+      const sessions = descriptors.map(({ descriptor, ...s }, i) =>
+        ({ ...s, ...(input.full === true ? { descriptor } : { status: descriptor?.status }), activity: activity.sessions[i] }),
+      )
       const reconciled =
         run.status !== "running"
           ? { status: run.status }
           : reconcileAppRunStatus({
               sessions: descriptors.map(s => ({ status: s.descriptor?.status })),
-              workflowRunStatuses: ownWorkflowRunStatuses,
+              workflowRunStatuses: ownWorkflowRuns.map(r => r.status),
             })
       const reconciledStatus = reconciled.status
       const workflowRuns =
@@ -3776,6 +3775,7 @@ export function registerAppTools(
         appId: run.appId,
         ...(app?.source !== undefined ? { source: app.source } : {}),
         status: reconciledStatus,
+        activity: activity.run,
         startedAt: run.startedAt,
         ...(reconciledStatus !== "running" && run.endedAt
           ? { endedAt: run.endedAt }

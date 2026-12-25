@@ -63,6 +63,7 @@ export { KeychainStore } from "./store/keychain-store.js"
 export {
   HERMES_CONFIG_KEYS,
   hermesConfigRef,
+  hermesHomeDir,
   isLinkedCredentialRef,
   readYamlKeyValue,
 } from "./store/linked-ref.js"

@@ -1444,6 +1444,17 @@ export interface AgentCliStartOptions {
    */
   config?: RuntimeConfig
   /**
+   * `config.options.model` is the manifest's `models.default`, filled in by
+   * the host: nobody asked for it. When the CLI does not serve that id on this
+   * machine (no key for its provider), the session starts on the CLI's own
+   * default instead of being refused, and `modelApplyRejection` says so. Leave
+   * unset for a requested model, which must apply or refuse the start.
+   * Only for `models.apply: "config"`: a `/model` turn (`"command"`) answers in
+   * free text, which cannot tell "not served" from any other failure, nor say
+   * which model runs, so that path still refuses.
+   */
+  modelIsDefault?: boolean
+  /**
    * Identity context the host hands to the continuation strategy.
    * The pinned-session strategy uses this to derive its session-pin
    * key (per `manifest.continuation.pinned_session.key_scope`); other

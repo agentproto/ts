@@ -182,8 +182,10 @@ export async function deleteKeychainToken(
       account,
     ])
     return true
-  } catch {
-    // `security` exits non-zero when the item isn't found — treat as a no-op.
-    return false
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    if (code === 44) return false // errSecItemNotFound
+    // Anything else (locked, refused) left the entry in place: say so.
+    throw new Error(`agentproto auth: cannot delete from the macOS Keychain: ${String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`}`)
   }
 }

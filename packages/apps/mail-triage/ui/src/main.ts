@@ -5,10 +5,15 @@ import { findSession, loadHistory, loadMailboxes, loadRules, loadRun, loadSettin
 import { renderHistory, type HistoryState } from "./pages/history.js"
 import { renderInbox, type InboxState } from "./pages/inbox.js"
 import { renderRules, type RulesState } from "./pages/rules.js"
-import { renderRun, runIdFromHash, type RunState } from "./pages/run.js"
+import { renderRun, runIdFromHash, type RequestState, type RunState } from "./pages/run.js"
 import { renderSearch, type SearchState } from "./pages/search.js"
 import { renderSettings, type SettingsState } from "./pages/settings.js"
 import { renderThread, type ThreadState } from "./pages/thread.js"
+import { renderAgents, type ModesState } from "./pages/agents.js"
+import { renderWorkflows, type WorkflowsState } from "./pages/workflows.js"
+import { loadRoutines, loadToolModes, loadWorkflowRuns, runRoutineNow } from "./automation.js"
+import { MANIFEST } from "./manifest.gen.js"
+import { sendChangeRequest } from "./request-change.js"
 import { ROUTES, routeFromHash, routeParam } from "./routes.js"
 import { pickLocale, setLocale, t } from "./strings/index.js"
 import { renderBody, renderMailboxPicker, renderMailboxRights, type ScreenState } from "./view.js"
@@ -25,6 +30,8 @@ let threadState: ThreadState = { kind: "loading" }
 let searchState: SearchState = { kind: "idle" }
 let historyState: HistoryState = { kind: "loading" }
 let runState: RunState = { kind: "loading" }
+let modesState: ModesState = { kind: "loading" }
+let workflowsState: WorkflowsState = { runs: { kind: "loading" }, routines: { kind: "loading" } }
 
 /**
  * The global state comes first. A bridge failure replaces every page, so none
@@ -33,7 +40,8 @@ let runState: RunState = { kind: "loading" }
  * data). Settings is where a missing mailbox gets fixed, so it keeps its own
  * states. With a mailbox, "To answer" and "Rules" open on its rights. The
  * history and a pass's detail read the app's own data, so only a bridge
- * failure replaces them.
+ * failure replaces them. Agents and Workflows read the app's declarations
+ * and the host, never the mailbox: the same holds for them.
  */
 function renderPage(id: string): string {
   const broken = state.kind === "bridge-error"
@@ -42,6 +50,8 @@ function renderPage(id: string): string {
   if (broken) return renderBody(id, state)
   if (runIdFromHash(window.location.hash)) return renderRun(withRights(runState))
   if (id === "history") return renderHistory(historyState)
+  if (id === "agents") return renderAgents(MANIFEST, modesState)
+  if (id === "workflows") return renderWorkflows(MANIFEST, workflowsState)
   if (id === "inbox") return mailboxProblem ? renderBody(id, state) : `${renderMailboxRights(state)}${renderInbox(inboxState)}`
   if (id === "rules") return `${mailboxProblem ? renderBody(id, state) : renderMailboxRights(state)}${renderRules(rulesState)}`
   if (id === "thread" || id === "search") {
@@ -98,6 +108,8 @@ async function loadRoute(): Promise<void> {
   if (runId) return refreshRun(runId)
   const id = routeFromHash(window.location.hash).id
   if (id === "history") return refreshHistory()
+  if (id === "agents") return refreshAgents()
+  if (id === "workflows") return refreshWorkflows()
   if (id === "inbox") {
     inboxState = { kind: "loading" }
     paint()
@@ -149,6 +161,81 @@ async function refreshHistory(): Promise<void> {
   } catch {
     historyState = { kind: "error" }
   }
+  paint()
+}
+
+async function refreshAgents(): Promise<void> {
+  modesState = { kind: "loading" }
+  paint()
+  try {
+    modesState = { kind: "ready", modes: await loadToolModes(MANIFEST) }
+  } catch {
+    modesState = { kind: "error" }
+  }
+  paint()
+}
+
+async function refreshWorkflows(): Promise<void> {
+  workflowsState = { ...workflowsState, runs: { kind: "loading" }, routines: { kind: "loading" } }
+  paint()
+  const [runs, routines] = await Promise.allSettled([loadWorkflowRuns(MANIFEST), loadRoutines(MANIFEST.routines)])
+  workflowsState = {
+    ...workflowsState,
+    runs: runs.status === "fulfilled" ? { kind: "ready", runs: runs.value } : { kind: "error" },
+    routines: routines.status === "fulfilled" ? { kind: "ready", routines: routines.value } : { kind: "error" },
+  }
+  paint()
+}
+
+/** "Run now": fires the routine's target, then shows the session that runs it and the refreshed runs. */
+async function runNow(routineId: string): Promise<void> {
+  if (workflowsState.routines.kind !== "ready" || workflowsState.runNow?.step === "working") return
+  const ref = workflowsState.routines.routines.find(r => r.id === routineId)?.ref
+  if (!ref) return
+  workflowsState = { ...workflowsState, runNow: { routine: routineId, step: "working" } }
+  paint()
+  try {
+    const started = await runRoutineNow(ref)
+    workflowsState = { ...workflowsState, runNow: { routine: routineId, step: "started", ...started } }
+  } catch {
+    workflowsState = { ...workflowsState, runNow: { routine: routineId, step: "failed" } }
+    paint()
+    return
+  }
+  paint()
+  try {
+    workflowsState = { ...workflowsState, runs: { kind: "ready", runs: await loadWorkflowRuns(MANIFEST) } }
+  } catch {
+    workflowsState = { ...workflowsState, runs: { kind: "error" } }
+  }
+  paint()
+}
+
+/** Sends the change request open on the pass detail to the main agent. */
+async function sendRequest(text: string): Promise<void> {
+  if (runState.kind !== "ready" || !runState.request || runState.request.step === "sending" || runState.request.step === "sent") return
+  const { run } = runState
+  const { mail: mailId, family: familyId } = runState.request
+  const family = run.families.find(f => f.id === familyId)
+  const mail = family?.filed_mails.find(m => m.id === mailId)
+  if (!family || !mail || text.trim() === "") return
+  const label = run.undo_target?.families.find(f => f.id === familyId)?.label_name ?? null
+  runState = { ...runState, request: { mail: mailId, family: familyId, step: "sending", text } }
+  paint()
+  let next: RequestState
+  try {
+    const sent = await sendChangeRequest({
+      request: text,
+      mail,
+      rule: { id: family.id, action: family.action, label },
+      pass: { id: run.id, startedAt: run.started_at },
+    })
+    next = { mail: mailId, family: familyId, step: "sent", ...sent }
+  } catch {
+    next = { mail: mailId, family: familyId, step: "failed", text }
+  }
+  if (runState.kind !== "ready" || runState.run.id !== run.id) return
+  runState = { ...runState, request: next }
   paint()
 }
 
@@ -249,6 +336,16 @@ function bind(): void {
       paint()
     }
     if (el.dataset.action === "undo-confirm" && runState.kind === "ready" && runState.step === "confirm") void undo()
+    if (el.dataset.action === "request-change" && runState.kind === "ready" && el.dataset.mail && el.dataset.family) {
+      runState = { ...runState, request: { mail: el.dataset.mail, family: el.dataset.family, step: "editing", text: "" } }
+      paint()
+    }
+    if (el.dataset.action === "request-change-cancel" && runState.kind === "ready") {
+      const { request: _closed, ...rest } = runState
+      runState = rest
+      paint()
+    }
+    if (el.dataset.action === "run-now" && el.dataset.routine) void runNow(el.dataset.routine)
     if (el.dataset.action === "open-connections" || el.dataset.action === "open-mailbox") {
       event.preventDefault()
       const href = el.getAttribute("href")
@@ -258,6 +355,11 @@ function bind(): void {
 
   root.addEventListener("submit", event => {
     const form = event.target as HTMLFormElement
+    if (form.matches("[data-action=request-change-send]")) {
+      event.preventDefault()
+      void sendRequest((form.elements.namedItem("request") as HTMLTextAreaElement).value)
+      return
+    }
     if (!form.matches("[data-action=search]")) return
     event.preventDefault()
     void runSearch((form.elements.namedItem("q") as HTMLInputElement).value)

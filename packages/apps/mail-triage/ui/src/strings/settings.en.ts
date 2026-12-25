@@ -32,4 +32,8 @@ export const settingsEn = {
   "settings.noMailbox.body": "Add a mailbox to the connection in your host, then retry.",
   "settings.unreachable.title": "The mailbox does not answer",
   "settings.unreachable.body": "Check the connection in your host, then retry.",
+  "settings.section.app": "Agents and workflows",
+  "settings.app.help": "What the app brings, how it runs, and its latest runs.",
+  "settings.app.agents": "Agents",
+  "settings.app.workflows": "Workflows",
 } as const

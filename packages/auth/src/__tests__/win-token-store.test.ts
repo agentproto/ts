@@ -133,6 +133,11 @@ describe("dpapi round trip", () => {
     )
   })
 
+  it("a refused delete throws instead of passing for a missing entry", async () => {
+    const run = async () => { throw new Error("access denied") }
+    await expect(deleteDpapiToken("svc", "acct", { home: HOME, run })).rejects.toThrow(/cannot delete.*access denied/)
+  })
+
   it("dpapiDir honours the injected home", () => {
     expect(dpapiDir({ home: HOME })).toBe(`${HOME}/.agentproto/keychain-dpapi`)
   })

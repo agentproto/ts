@@ -3,7 +3,7 @@
  *
  * Probes the well-known local locations where the CLIs and gateways this host
  * knows about write their credentials (Claude Code's OAuth item, Codex
- * login file, `~/.hermes/config.yaml`, and the provider API-key env vars) and
+ * login file, the Hermes `config.yaml`, and the provider API-key env vars) and
  * reports what it FINDS — so onboarding can offer to import a credential the
  * user already has, instead of making them paste it again.
  *
@@ -42,12 +42,13 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute } from "node:path"
+import { isAbsolute, posix, win32 } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
   createAuthProfile,
   HERMES_CONFIG_KEYS,
   hermesConfigRef,
+  hermesHomeDir,
   linkAuthProfile,
   listAuthProfiles,
   readYamlKeyValue,
@@ -155,7 +156,7 @@ export function jsonFieldPresent(raw: string, path: string): boolean {
 }
 
 /**
- * Does `~/.hermes/config.yaml` carry a non-empty value for `key`? Presence
+ * Does the Hermes `config.yaml` carry a non-empty value for `key`? Presence
  * only — returns a boolean, NEVER the value (the discovery invariant).
  */
 export function yamlKeyPresent(raw: string, key: string): boolean {
@@ -178,8 +179,14 @@ const FILE_OAUTH_PROBES: ReadonlyArray<{
   { origin: "codex", endpoint: "openai", file: CODEX_DEFAULT_FILE, jsonPath: "tokens.access_token" },
 ]
 
-/** `~/.hermes/config.yaml` gateway keys — presence only. */
-const HERMES_FILE = "~/.hermes/config.yaml"
+/** The Hermes config, and how to show it: `~/…` (`~\\…` on Windows) under the
+ *  home directory. */
+function hermesConfigFile(d: ResolvedDeps): { path: string; shown: string } {
+  const { join, sep } = d.platform === "win32" ? win32 : posix
+  const path = join(hermesHomeDir(d), "config.yaml")
+  const home = join(d.homeDir, sep)
+  return { path, shown: path.startsWith(home) ? `~${sep}${path.slice(home.length)}` : path }
+}
 
 /** Provider API-key env vars — presence only. */
 const ENV_KEYS: ReadonlyArray<{ env: string; endpoint: string }> = [
@@ -351,11 +358,12 @@ function probeCodexHomes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
 }
 
 function probeHermes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
+  const { path, shown } = hermesConfigFile(d)
   let raw: string
   try {
-    raw = d.readFile(expandHome(d.homeDir, HERMES_FILE))
+    raw = d.readFile(path)
   } catch (err) {
-    if (!isMissingFile(err)) d.warn(`skipping ${HERMES_FILE}: ${errText(err)}`)
+    if (!isMissingFile(err)) d.warn(`skipping ${shown}: ${errText(err)}`)
     return
   }
   for (const { key, endpoint } of HERMES_CONFIG_KEYS) {
@@ -365,11 +373,11 @@ function probeHermes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
           endpoint,
           method: "api-key",
           origin: "hermes-config",
-          hint: `${key} in ${HERMES_FILE}`,
+          hint: `${key} in ${shown}`,
         })
       }
     } catch (err) {
-      d.warn(`skipping ${key} in ${HERMES_FILE}: ${errText(err)}`)
+      d.warn(`skipping ${key} in ${shown}: ${errText(err)}`)
     }
   }
 }
@@ -478,7 +486,7 @@ export function planCredentialImport(
     const entry = HERMES_CONFIG_KEYS.find((h) => h.endpoint === wanted)
     if (!entry) {
       throw new CredentialImportError(
-        `no known ~/.hermes/config.yaml key maps to endpoint "${wanted}"`,
+        `no known key of the Hermes config maps to endpoint "${wanted}"`,
       )
     }
     const located = { via: "hermes" as const, key: entry.key }
@@ -588,11 +596,12 @@ export async function importDiscoveredCredential(
       throw new CredentialImportError(`no profile "${id}" imported from ${args.origin} for ${plan.endpoint}`)
     }
     const d = resolveDeps(ioDeps)
+    const { path, shown } = hermesConfigFile(d)
     let value: string | undefined
     try {
-      value = readYamlKeyValue(d.readFile(expandHome(d.homeDir, HERMES_FILE)), plan.link.key)
+      value = readYamlKeyValue(d.readFile(path), plan.link.key)
     } catch (err) {
-      throw new CredentialImportError(`cannot read ${HERMES_FILE} to link ${plan.link.key}: ${errText(err)}`)
+      throw new CredentialImportError(`cannot read ${shown} to link ${plan.link.key}: ${errText(err)}`)
     }
     return linkAuthProfile(id, hermesConfigRef(plan.link.key), value, provisionDeps)
   }
@@ -645,7 +654,7 @@ export function registerCredentialDiscoveryTools(server: McpServer): void {
   server.tool(
     "auth_discover_credentials",
     "Read-only scan of the known local credential locations (Claude Code's " +
-      "Keychain/OAuth file, Codex login file, `~/.hermes/config.yaml`, " +
+      "Keychain/OAuth file, Codex login file, the Hermes `config.yaml`, " +
       "and the provider API-key env vars). Reports which credentials are " +
       "PRESENT and where they came from, so onboarding can offer to import one " +
       "you already have. Returns only non-secret provenance — `{ endpoint, " +
