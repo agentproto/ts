@@ -127,6 +127,7 @@ Without `BILLING_LIVE_TESTS=1` every scenario is skipped and the key is not look
 - Stripe's own delivery and signature to your endpoint.
 - The state of an object at the time of its event: it is read again, so it is the current one.
 - The hosted pages in a browser. A checkout session is completed through `/v1/payment_pages`, an **undocumented** endpoint that the open-source stripe-cli fixtures use; Stripe may change it, and the checkout scenarios then fail.
+- Custom domains: the checkout and portal scenarios expect `checkout.stripe.com` and `billing.stripe.com`, and fail on an account that uses its own.
 - A checkout in `subscription` mode (the subscriptions are created with the API, with the same metadata), buyer-chosen amounts, trials, promotion codes, automatic tax.
 - A reversed refund, a won dispute, and what your account does after Stripe's last retry (cancel, or keep the subscription `unpaid`).
 
