@@ -36,7 +36,7 @@
 
 import { readFile } from "node:fs/promises"
 import { dirname, isAbsolute, join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { agentFromManifest, parseAgentManifest } from "@agentproto/agent/manifest"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { parseWorkspaceManifest, workspaceFromManifest } from "@agentproto/workspace/manifest"
@@ -165,7 +165,7 @@ export async function resolveAppUIRoot(appDir: string): Promise<string | undefin
   } catch {
     return undefined
   }
-  const data = matter(source).data as Record<string, unknown>
+  const data = readFrontMatter(source).data as Record<string, unknown>
   const ui = data.ui
   if (ui === undefined) return undefined
   if (typeof ui !== "object" || ui === null || Array.isArray(ui)) {
@@ -239,7 +239,7 @@ export async function peekAppUi(appDir: string): Promise<AppUiPeek | undefined> 
   } catch {
     return undefined
   }
-  const data = matter(source).data as Record<string, unknown>
+  const data = readFrontMatter(source).data as Record<string, unknown>
   const ui = data.ui
   if (ui === undefined) return undefined
   if (typeof ui !== "object" || ui === null || Array.isArray(ui)) {
@@ -375,7 +375,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
     )
   }
 
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   const fm = parseAppFrontmatter(parsed.data, appPath)
   try {
     await validateDataBundle(dir, fm.data)

@@ -56,12 +56,12 @@
     "@agentproto/driver": "workspace:*",
     "@agentproto/driver-cli": "workspace:*",
     "@agentproto/driver-http": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/tool": "workspace:*",
     "@agentproto/workflow": "workspace:*",
     "@agentproto/workflow-loader": "workspace:*",
     "@agentproto/workspace": "workspace:*",
-    "ajv": "^8.20.0",
-    "gray-matter": "^4.0.3"
+    "ajv": "^8.20.0"
   },
   "peerDependencies": {
     "@mastra/core": ">=1.0.0"
@@ -70,6 +70,7 @@
     "@agentproto/tooling": "workspace:*",
     "@mastra/core": "1.86.0",
     "@types/node": "^25.9.12",
+    "gray-matter": "^4.0.3",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

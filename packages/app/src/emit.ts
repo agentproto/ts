@@ -33,7 +33,7 @@
 
 import { copyFile, cp, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { defineAgent, renderAgentMd, type AgentDefinition } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { WorkspaceHandle } from "@agentproto/workspace"
@@ -298,5 +298,5 @@ function hasRequirementDetail(e: AppRequirement): boolean {
 
 function toManifest(handle: object, body: string): string {
   const data: Record<string, unknown> = JSON.parse(JSON.stringify(handle))
-  return matter.stringify(`\n${body}\n`, data)
+  return writeFrontMatter(`\n${body}\n`, data)
 }

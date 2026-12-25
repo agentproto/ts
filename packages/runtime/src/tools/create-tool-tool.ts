@@ -57,7 +57,7 @@ import { constants as fsConstants, createReadStream, existsSync } from "node:fs"
 import { mkdir, mkdtemp, realpath, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, posix, relative } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import { AGENT_ID_PATTERN, loadAgent } from "@agentproto/agent"
 import { loadBundledTool, stripOwner, type LoadedBundledTool } from "@agentproto/app"
@@ -422,7 +422,7 @@ function renderDriver(
       throw new Error("create_tool: a kind:cli driver requires a non-empty `argv` array.")
     }
     const body = `# ${name} — CLI Driver\n\nRuns \`${bin} ${driver.argv.join(" ")}\` from the app root.\n`
-    return matter.stringify(`\n${body}\n`, {
+    return writeFrontMatter(`\n${body}\n`, {
       schema: "agentproto/driver/v1",
       id,
       name: `${name} — CLI Driver`,
@@ -442,7 +442,7 @@ function renderDriver(
   const baseUrl = driver.baseUrl?.trim()
   if (!baseUrl) throw new Error("create_tool: a kind:http driver requires a non-empty `baseUrl`.")
   const body = `# ${name} — HTTP Driver\n\nDispatches to \`${baseUrl}\`.\n`
-  return matter.stringify(`\n${body}\n`, {
+  return writeFrontMatter(`\n${body}\n`, {
     schema: "agentproto/driver/v1",
     id,
     name: `${name} — HTTP Driver`,
@@ -837,7 +837,7 @@ async function readBundleFiles(dir: string): Promise<Array<{ path: string; bytes
  *  the workspace, or any `..` path, is refused. `${input.x}` tokens are data,
  *  pinned by the approved `args`. Returns the absolute `bin` to hash, if any. */
 async function assertArgvInsideBundle(id: string, driverBytes: string, workspace: string): Promise<string | undefined> {
-  const fm = matter(driverBytes).data as {
+  const fm = readFrontMatter(driverBytes).data as {
     kind?: unknown
     metadata?: { cli?: { bin?: unknown; binArgs?: unknown; cwd?: unknown } }
     implements?: Array<{ metadata?: { cli?: { argv?: unknown } } }>
@@ -984,7 +984,7 @@ export async function describeCreatedToolApproval(
 function driverSummary(driverBytes: string): Record<string, unknown> {
   if (driverBytes === "") return {}
   try {
-    const fm = matter(driverBytes).data as {
+    const fm = readFrontMatter(driverBytes).data as {
       kind?: unknown
       metadata?: { cli?: { bin?: unknown }; http?: unknown }
       implements?: Array<{ metadata?: { cli?: { argv?: unknown } } }>

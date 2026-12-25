@@ -40,7 +40,7 @@
  */
 
 import { readFile } from "node:fs/promises"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
 import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
 import { declaredNativeTools } from "./tools/native-tools/declared.js"
@@ -88,7 +88,7 @@ export interface AgentProjectionInput {
  *  read counts as declared (an empty handle list then gives no daemon tool), never as "no list", and is reported. */
 export async function withToolsDeclared<T extends { path: string }>(loaded: T): Promise<T & { toolsDeclared: boolean; toolsUnverified?: true }> {
   try {
-    return { ...loaded, toolsDeclared: Object.hasOwn(matter(await readFile(loaded.path, "utf8")).data as object, "tools") }
+    return { ...loaded, toolsDeclared: Object.hasOwn(readFrontMatter(await readFile(loaded.path, "utf8")).data as object, "tools") }
   } catch {
     return { ...loaded, toolsDeclared: true, toolsUnverified: true }
   }

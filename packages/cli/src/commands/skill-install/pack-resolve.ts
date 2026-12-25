@@ -27,7 +27,7 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { pathExists } from "./shared.js"
 import { fetchPack, parsePackSpec } from "./fetch-pack.js"
 import type { SkillInfo } from "./types.js"
@@ -330,7 +330,7 @@ export async function listSkills(packDir: string): Promise<SkillInfo[]> {
 export async function parseSkillFrontmatter(skillDir: string): Promise<SkillInfo> {
   const mdPath = join(skillDir, "SKILL.md")
   const raw = await readFile(mdPath, "utf8")
-  const parsed = matter(raw)
+  const parsed = readFrontMatter(raw)
 
   if (Object.keys(parsed.data).length === 0) {
     throw new Error(`parseSkillFrontmatter: missing frontmatter in ${mdPath}`)

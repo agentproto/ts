@@ -25,7 +25,7 @@
  */
 
 import { declaredDataError } from "./data-bindings.js"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
 /** Default DATA.md path, relative to the app dir. Kept in the code dir so
  *  it stays versioned with the app. */
@@ -137,7 +137,7 @@ export function dataEnforcement(data: { readonly enforce?: AppDataEnforcement } 
 export function parseDataDictionary(source: string): ParseDataDictionaryResult {
   let frontmatter: unknown
   try {
-    frontmatter = matter(source).data
+    frontmatter = readFrontMatter(source).data
   } catch (err) {
     return { ok: false, error: `DATA.md frontmatter could not be parsed: ${err instanceof Error ? err.message : String(err)}` }
   }

@@ -1232,6 +1232,9 @@ importers:
       '@agentproto/driver-http':
         specifier: workspace:*
         version: link:../driver/http
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/tool':
         specifier: workspace:*
         version: link:../tool
@@ -1247,9 +1250,6 @@ importers:
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
-      gray-matter:
-        specifier: ^4.0.3
-        version: 4.0.3
     devDependencies:
       '@agentproto/tooling':
         specifier: workspace:*
@@ -1260,6 +1260,9 @@ importers:
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
+      gray-matter:
+        specifier: ^4.0.3
+        version: 4.0.3
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(patch_hash=eaa17720371a90f4627c5f8e72793b470a5d37dec6a5d2223380601a945aa843)(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
@@ -1968,6 +1971,9 @@ importers:
       '@agentproto/decision':
         specifier: workspace:*
         version: link:../decision
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/review':
         specifier: workspace:*
         version: link:../review
@@ -4745,9 +4751,6 @@ importers:
       defuddle:
         specifier: ^0.19.13
         version: 0.19.13
-      gray-matter:
-        specifier: ^4.0.3
-        version: 4.0.3
       ws:
         specifier: '>=8.21.0 <9'
         version: 8.23.1(bufferutil@4.2.0)
@@ -4779,6 +4782,9 @@ importers:
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
+      gray-matter:
+        specifier: ^4.0.3
+        version: 4.0.3
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(patch_hash=eaa17720371a90f4627c5f8e72793b470a5d37dec6a5d2223380601a945aa843)(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
