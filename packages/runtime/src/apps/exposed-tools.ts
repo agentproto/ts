@@ -15,6 +15,7 @@
  */
 
 import { isAppSessionCall, isolatedAppRefusal } from "./isolated/reach.js"
+import { isToolRegistered } from "../tools/guarded-call/in-process-tools.js"
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { appTarget } from "../permissions/target-id.js"
 import { rememberExposedTarget } from "../tool-jobs/exposed-targets.js"
@@ -109,9 +110,8 @@ function explainMissingTool(server: McpServer): void {
   const call: unknown = handlers instanceof Map ? handlers.get("tools/call") : undefined
   if (typeof call !== "function") return
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const known: unknown = Reflect.get(server, "_registeredTools")
-    // Kept any other way than as a plain object, the names cannot be read here: the SDK answers.
-    if (typeof known !== "object" || known === null || ![Object.prototype, null].includes(Object.getPrototypeOf(known)) || Object.hasOwn(known, request.params.name)) return call(request, extra)
+    // Registered, or the names cannot be read: the SDK answers.
+    if (isToolRegistered(server, request.params.name) !== false) return call(request, extra)
     const message = `${JSON.stringify(request.params.name.slice(0, 100))} is not available to this session. A tool of another app opens to an app's own agent when the app's manifest names it in \`requires.apps[].tools\` and the app is installed with it`
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "tool_not_available", message }) }] }
   })
