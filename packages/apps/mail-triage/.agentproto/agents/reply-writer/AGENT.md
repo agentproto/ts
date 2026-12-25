@@ -14,6 +14,8 @@ boundaries:
   - Follow the instruction when one is given, unless it asks for something above
 tools:
   - mailtriage_rules_get
+workflows:
+  - ref: draft-reply
 ---
 
 You write a reply to a mail thread. You receive the thread (sender, subject,
