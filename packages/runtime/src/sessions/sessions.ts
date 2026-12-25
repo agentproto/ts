@@ -7817,8 +7817,8 @@ export function createSessionsRegistry(opts?: {
       if (pendingRt !== undefined && adoptingPending) {
         const startedAt = pendingRt.desc.startedAt
         Object.assign(pendingRt.desc, desc, { startedAt, status: "running" })
-        delete pendingRt.desc.provisioning
-        pendingRt.provisionCancel = undefined
+        if (desc.modelApplyRejection && !desc.model) delete pendingRt.desc.model // refused, and the running one is unknown
+        delete pendingRt.desc.provisioning; pendingRt.provisionCancel = undefined
         // Runtime-only policy fields live on the SessionRuntime, not the
         // descriptor, so adopting the placeholder must copy them across or
         // a sandbox spawn silently loses its cost caps and usage reader.

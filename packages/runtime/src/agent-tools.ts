@@ -170,7 +170,7 @@ export function stripAnsi(s: string): string {
 // session routes).
 
 /** The compact `agent_start` answer, identity/routing + counters. */
-export interface AgentStartCompactDescriptor extends Pick<SessionDescriptor, "worktreePreparation"> {
+export interface AgentStartCompactDescriptor extends Pick<SessionDescriptor, "worktreePreparation" | "modelApplyRejection"> {
   id: string
   kind: SessionDescriptor["kind"]
   slug?: string
@@ -293,7 +293,7 @@ export const compactAgentStartDescriptor = (
   ...((desc.harness ?? desc.adapterSlug) ? { harness: desc.harness ?? desc.adapterSlug } : {}),
   ...(desc.adapterProvider ? { adapterProvider: desc.adapterProvider } : {}),
   ...(desc.model ? { model: desc.model } : {}),
-  ...(desc.activeModel ? { activeModel: desc.activeModel } : {}),
+  ...(desc.activeModel ? { activeModel: desc.activeModel } : {}), ...(desc.modelApplyRejection ? { modelApplyRejection: desc.modelApplyRejection } : {}),
   ...(desc.mode ? { mode: desc.mode } : {}),
   ...(desc.effort ? { effort: desc.effort } : {}),
   ...(desc.posture !== undefined ? { posture: desc.posture } : {}),

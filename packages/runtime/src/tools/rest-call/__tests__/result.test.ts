@@ -26,6 +26,7 @@ describe("resultOfMcp", () => {
   it("reads an error's code from JSON, from the `failed [code]` text form, else tool_failed", () => {
     expect(resultOfMcp(text({ error: "tool_denied", message: "no", rule: "r" }, true), { name: "t" })).toEqual({ kind: "error", error: "refused", code: "tool_denied", message: "no", details: { rule: "r" } })
     expect(resultOfMcp(text("config_set failed [stale_revision]: changed", true), { name: "config_set" })).toMatchObject({ error: "conflict", code: "stale_revision", message: "changed" })
+    expect(resultOfMcp(text("app_call failed [label-in-use]: taken", true), { name: "app_call" })).toMatchObject({ error: "conflict", code: "label-in-use", message: "taken" })
     expect(resultOfMcp(text("ENOENT: no such file", true), { name: "file_read" })).toMatchObject({ error: "failed", code: "tool_failed" })
   })
 })
@@ -44,6 +45,22 @@ describe("errorKindOf", () => {
     expect(refusals.map(errorKindOf)).toEqual(Array(refusals.length).fill("refused"))
     expect(["not-found", "invalid-reason", "label-in-use"].map(errorKindOf)).toEqual(["not_found", "invalid_input", "conflict"])
     expect(errorKindOf("workflow-failed")).toBe("failed")
+  })
+
+  it("gives each app_call code an explicit kind", () => {
+    const kinds = {
+      "caller-not-installed": "refused",
+      "not-declared": "refused",
+      "workflow-not-allowed": "refused",
+      "workflow-not-exposed": "refused",
+      "provider-not-installed": "not_found",
+      "version-mismatch": "conflict",
+      "data-unavailable": "failed",
+      "workflow-failed": "failed",
+      timeout: "failed",
+      "not-enabled": "failed",
+    }
+    expect(Object.fromEntries(Object.keys(kinds).map(code => [code, errorKindOf(code)]))).toEqual(kinds)
   })
 
   it("answers an app_call refusal (errorCode session-refused) 403, keeping the code as the tool spelled it", () => {
