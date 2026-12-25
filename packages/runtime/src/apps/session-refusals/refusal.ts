@@ -21,6 +21,8 @@ const NEVER: Readonly<Record<string, string>> = {
   ...each(["app_install", "app_apply", "app_resync"], "installs or updates an app on this machine"),
   ...each(["app_unapply", "app_uninstall", "app_data_purge", "app_data_relocate"], "removes an installed app, or moves or deletes its data"),
   ...each(["harness_install", "adapter_install"], "installs a program on this machine"),
+  ...each(["create", "delete", "import", "update", "set_enabled", "set_models", "refresh_models"].map(verb => `auth_profile_${verb}`), "changes the user's accounts"),
+  agent_set_posture: "changes what a session may do without asking the user",
   mcp_import: "connects a server for every session",
   skill_import: "copies a folder of this machine for every session",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
@@ -92,7 +94,7 @@ export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>
 
 /** A session tool limited to the app's own sessions: each session it names must be one, by its id. */
 function ownSessionRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
-  const field = ["sessionId", "idOrName", "slug"].find(f => input[f] !== undefined && appSessionOf(text(input[f])?.trim())?.boundary.appId !== b.appId)
+  const field = ["sessionId", "id", "idOrName", "slug"].find(f => input[f] !== undefined && appSessionOf(text(input[f])?.trim())?.boundary.appId !== b.appId)
   return field === undefined ? undefined : `\`${field}\` must be the id of a session of app '${b.appId}'`
 }
 
@@ -153,6 +155,9 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
   if (Object.hasOwn(NEVER, tool)) return `not available to a session of an app ('${boundary.appId}'): it ${NEVER[tool]}`
   if (DRIVER_TOOLS.has(tool)) return `not available to a session of an app ('${boundary.appId}'): it works on files outside the app`
   switch (tool) {
+    case "agent_set_model":
+    case "agent_set_effort":
+      return ownSessionRefusal(boundary, args)
     case "agent_start":
       return agentStartRefusal(boundary, args)
     case "maintain_run":

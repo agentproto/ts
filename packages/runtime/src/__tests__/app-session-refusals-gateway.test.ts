@@ -162,6 +162,8 @@ describe("the session of an app on a real daemon", () => {
       inbound_watcher_start: { alias: "x", source: "x", promptTemplate: "x" }, tunnel_create: { targetPort: 1 },
       pair_confirm: { target: "x" }, join_token_create: { name: "x" }, device_offer: { apps: "*" }, app_link_mint: { appId: APP, telegramUserId: "1" },
       desktop_conversation_read: { app: "claude", id: "x" }, desktop_conversation_create: { app: "claude", cwd: outside, prompt: "x" }, desktop_conversation_ask: { app: "claude", id: "x", text: "x" },
+      auth_profile_create: { id: "x", endpoint: "openrouter", method: "api-key", credential: "x" }, auth_profile_delete: { id: "x" }, auth_profile_import: { origin: "env", endpoint: "openrouter" }, auth_profile_update: { id: "x" },
+      auth_profile_set_enabled: { id: "x", enabled: false }, auth_profile_set_models: { id: "x", mode: "all" }, auth_profile_refresh_models: { id: "x" }, agent_set_posture: { sessionId: "sess_x", posture: "plan" },
       decision_stage_escalate: { policy: "x", evidence: {}, classify: {}, rules: {} }, session_migrate: { sessionId: "sess_x" },
       conversation_export: { sessionId: "sess_x", target: "claude-code" }, conversation_locate: { sessionId: "sess_x", target: "claude-code" },
       create_driver: { params: {}, dir: outside }, load_driver: { path: join(outside, "x.md") }, list_driver: { dir: outside }, update_driver: { path: join(outside, "x.md"), patch: {} },
@@ -447,6 +449,37 @@ describe("the session of an app on a real daemon", () => {
     expect(await refusals("conv-none", appSession)).toEqual(naming(foreign).map(() => true))
     expect(await refusals(own, appSession)).toEqual(naming(own).map(() => false))
     expect(await refusals(foreign, plainSession)).toEqual(naming(foreign).map(() => false))
+  })
+
+  it("cannot turn an account off; another session can", async () => {
+    const file = join(process.env.AGENTPROTO_HOME as string, "auth-profiles.json")
+    await writeFile(file, JSON.stringify({ version: 1, profiles: { witness: { id: "witness", vendor: "openrouter", method: "api-key", credentialRef: "none" } } }))
+    const disabled = async () => (JSON.parse(await readFile(file, "utf8")) as { profiles: { witness: { disabled?: boolean } } }).profiles.witness.disabled === true
+    try {
+      const refused = await call("auth_profile_set_enabled", { id: "witness", enabled: false }, appSession)
+      expect(await disabled(), refused.text).toBe(false)
+      expect(refusedToApp(refused)).toBe(true)
+      const served = await call("auth_profile_set_enabled", { id: "witness", enabled: false }, plainSession)
+      expect(await disabled(), served.text).toBe(true)
+    } finally { await rm(file, { force: true }) }
+  })
+
+  it("cannot change the posture of a session, nor the model or effort of one that is not its app's", async () => {
+    const modes: string[] = []
+    const withModes = (cwd: string, meta?: Record<string, string>) => gateway.sessions.spawnAgent({
+      workspaceSlug: "default", cwd, adapterSlug: "mock", ...(meta ? { meta } : {}),
+      agentSession: { ...agentSession(), availableModes: [{ id: "bypassPermissions", name: "Bypass" }], setSessionMode: async (mode: string) => { modes.push(mode); return { ok: true } } } as never,
+    }).id
+    const users = withModes(workspace), own = withModes(appDir, boundaryMeta(boundary))
+    const posture = { posture: "bypass" }
+    const refused = await callAll([users, own].map(sessionId => ["agent_set_posture", { sessionId, ...posture }]), appSession)
+    expect(modes, refused.map(([, r]) => r.text).join()).toEqual([])
+    expect(refused.map(([, r]) => refusedToApp(r))).toEqual([true, true])
+    await call("agent_set_posture", { sessionId: users, ...posture }, plainSession)
+    expect(modes).toEqual(["bypassPermissions"])
+    const both = (sessionId: string): Array<[string, Record<string, unknown>]> => [["agent_set_model", { sessionId, model: "m" }], ["agent_set_effort", { id: sessionId, effort: "low" }]]
+    expect((await callAll(both(users), appSession)).map(([, r]) => refusedToApp(r))).toEqual([true, true])
+    expect((await callAll(both(own), appSession)).map(([, r]) => refusedToApp(r))).toEqual([false, false])
   })
 
   it("cannot restart, continue or hand off a session of another app", async () => {
