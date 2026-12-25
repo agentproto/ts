@@ -103,6 +103,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
         "`pollIntervalMs` is 1000 to 60000 (default 5000). `harness` is required; `adapter` is a deprecated alias.",
         "Each contact spawns an agent that replies through `mcpServersForChild`; without agentpush mounted there, the agent cannot answer.",
         "`mode` defaults to `spawn`, unlike the endpoint default.",
+        "Not available to a session of an app.",
       ],
     },
     inbound_watcher_stop: {

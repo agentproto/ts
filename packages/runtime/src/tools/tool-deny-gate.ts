@@ -24,6 +24,7 @@ import { nativeTarget } from "../permissions/target-id.js"
 import { nativeApprovalMode, needsNativeApproval, nativePayloadOf, recordNativeApproval, type NativeApprovalEntry } from "../approvals/native-approval/index.js"
 import { grantsForCall, readInheritedNow, type InheritedRefusals } from "./inherit-deny.js"
 import { toolDenyRefusal, type ToolDenyRefusal } from "./tool-deny-refusal.js"
+import { APP_SESSION_RULE, appSessionRefusal } from "../apps/session-refusals/refusal.js"
 export { denyGrantsWithInherited, inheritedFor } from "./inherit-deny.js"
 
 export { toolDenyRefusal, type ToolDenyRefusal } from "./tool-deny-refusal.js"
@@ -67,6 +68,12 @@ export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {
     if (typeof a.annotations?.readOnlyHint === "boolean") return a.annotations.readOnlyHint
   }
   return undefined
+}
+
+/** What the session of an app may never ask, whatever its grants and the written rules say. */
+function refusedToAppSession(name: string, input: Record<string, unknown> | undefined, sessionId: string | undefined, carried: string | undefined): ToolDenyRefusal | undefined {
+  const reason = appSessionRefusal(sessionId, name, input, carried)
+  return reason === undefined ? undefined : { tool: `agentproto/${name}`, rule: APP_SESSION_RULE, reason }
 }
 
 /** What the gate said: a refusal to hand back as the call's answer, or undefined when the call may run. */
@@ -148,7 +155,7 @@ export async function nativeApprovalAnswer(input: {
 }
 
 /**
- * The one decision a call of a built-in tool meets for a session: its explicit refusals, the action gate when one is given, then the
+ * The one decision a call of a built-in tool meets for a session: its explicit refusals, what no session of an app may ask, the action gate when one is given, then the
  * written rules (asked and held when a rule says ask). Undefined means the call may run. The `/mcp` wrapper and a workflow's tool
  * step use this same function, so a step is judged exactly as the session calling the tool itself would be.
  */
@@ -160,6 +167,8 @@ export function gateDaemonCall(input: {
   sessionId: string | undefined
   /** The session the refusals were written for (differs from `sessionId` only when that session is gone). */
   grantsSessionId?: string | undefined
+  /** What a run kept of the app session that started it (`RunLauncher.appBoundary`), for when no gateway knows that session any more. */
+  appBoundary?: string | undefined
   actionGate?: ActionGate | undefined
   readOnlyHint?: boolean | undefined
   /** Which entry the call came through, for the log of declared approvals. */
@@ -168,7 +177,7 @@ export function gateDaemonCall(input: {
   nativeApproval?: boolean | undefined
 }): GateAnswer | Promise<GateAnswer> {
   const { name, grants, sessionId, actionGate, readOnlyHint } = input
-  const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId)
+  const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId) ?? refusedToAppSession(name, input.input, sessionId ?? input.grantsSessionId, input.appBoundary)
   const native = nativeStep(name, input.nativeApproval)
   const unidentified = sessionId === undefined ? input.grantsSessionId : undefined
   const noteNative = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, outcome, sessionId, unidentified, entry: input.entry })

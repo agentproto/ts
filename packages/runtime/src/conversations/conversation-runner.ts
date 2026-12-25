@@ -39,6 +39,7 @@ import {
   type ParticipantPort,
   type ParticipantReply,
 } from "@agentproto/conversation"
+import { appOfCaller } from "../apps/session-refusals/refusal.js"
 import type { SeatHost } from "./conversation-seat-host.js"
 import { createFileJournal } from "../orchestration/jury-runner.js"
 
@@ -57,6 +58,8 @@ export interface ConversationRun {
   startedAt: string
   finishedAt?: string
   batchId?: string
+  /** The app whose session started it (or resumed it last). */
+  appId?: string
   request: ConversationRequest
   floor?: NamedFloorRule
   /** The effective spending ceiling (after the batch ceiling). */
@@ -302,6 +305,7 @@ export function createConversationRunner(deps: ConversationRunnerDeps): Conversa
       status: mode === "run" ? "running" : "open",
       startedAt: new Date().toISOString(),
       ...(batchId ? { batchId } : {}),
+      ...appOfCaller(input.parentSessionId),
       request,
       ...(floor ? { floor } : {}),
       ...(maxSpendUsd !== undefined ? { maxSpendUsd } : {}),

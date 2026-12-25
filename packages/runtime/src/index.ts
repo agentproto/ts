@@ -386,6 +386,8 @@ import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
 import { denyGrantsWithInherited, gateServerFor, inheritedFor, withReservedActCounting } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"; import { createGuardedToolCall } from "./tools/guarded-call/guarded-call.js"; import { inProcessTools, type InProcessTools } from "./tools/guarded-call/in-process-tools.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
+import { appSessionOf } from "./apps/session-refusals/lookup.js"
+import { installAppSessionRefusals } from "./apps/session-refusals/install.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./git/provenance-reconciler.js"
@@ -3871,7 +3873,7 @@ export async function createGateway(
     persist,
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
-  appRegistryBox.registry = appRegistry; const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
+  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -4947,9 +4949,7 @@ export async function createGateway(
     // session descriptor. Recovered here from the trusted callerSessionId so
     // fs tools and command_execute confine an app-spawned session. Raw PTY
     // terminals run unconfined shells, so they are not mounted for it.
-    const boundary = callerSessionId
-      ? boundaryFromMeta(sessions.get(callerSessionId)?.meta)
-      : undefined
+    const boundary = appSessionOf(callerSessionId)?.boundary
     // AIP-34 node scope of THIS request's caller: no id is a host call, an id
     // the daemon does not know is refused by every scoped read below. Derived
     // from the session's own ground, never from server config.

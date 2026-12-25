@@ -74,7 +74,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
         "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool. A job created by a session runs as that session (a `kind:\"agent\"` action is judged as `agent_start`): it is refused at creation, and again at each fire, with the code `tool_refused_for_principal` when the session's recorded restrictions or refusals forbid the tool (or when the session no longer exists). An operator job is not restricted.",
         "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
-        "A `prompt-session` action needs exactly one of `sessionId` and `agent`.",
+        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
       ],
     },
     cron_update: {
@@ -100,6 +100,7 @@ export const cronToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`label`, `timezone` and `notify` accept `null` to clear them.",
         "A partial `action` is merged onto the stored one when its `kind` matches (nested objects are replaced whole); a different `kind` replaces the action.",
+        "A session of an app only reaches the jobs of that app.",
       ],
     },
     cron_delete: {
@@ -112,6 +113,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`ok` and `jobId`; an unknown id is an error.",
+      pitfalls: ["A session of an app only reaches the jobs of that app."],
     },
     cron_list: {
       effect: "read",
@@ -123,6 +125,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Rows and `nextCursor`; the action and `lastResult` need `full: true`.",
+      pitfalls: ["A session of an app only sees the jobs of that app."],
     },
     cron_get: {
       effect: "read",
@@ -135,7 +138,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The complete job record, `health`, `running` and `runningSessionId`.",
-      pitfalls: ["An unknown id is an error (`cron job not found`)."],
+      pitfalls: ["An unknown id is an error (`cron job not found`).", "A session of an app only reaches the jobs of that app."],
     },
     cron_run: {
       effect: "external",
@@ -158,6 +161,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "It really runs the action: a `command` or `agent` job does its work.",
         "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
         "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
+        "A session of an app only reaches the jobs of that app.",
       ],
     },
     cron_runs: {
@@ -170,6 +174,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Run records and `nextCursor`.",
+      pitfalls: ["A session of an app gives the `jobId` of a job of that app."],
     },
   },
 })

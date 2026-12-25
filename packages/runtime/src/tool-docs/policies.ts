@@ -73,6 +73,7 @@ export const policiesToolDoc = defineToolFamilyDoc({
         "Without `onFail` a failed gate blocks at once; with it the session is re-prompted up to `maxRetries` times (default 2, max 10) and must still be running.",
         "A gate absent means the policy passes immediately at turn end.",
         "`then: commit` stages only the literal `commit.paths` (never `-A`, never a glob), never pushes, and is refused from a child orchestrator scope.",
+        "Not available to a session of an app.",
       ],
     },
     policy_status: {
@@ -129,7 +130,7 @@ export const policiesToolDoc = defineToolFamilyDoc({
         when: "a `then: commit` policy has `commit.requireHumanAck` true (the default)",
         action: "A human reviews the prepared commit and approves it (`agentproto policy ack <policyId> --approve`) or rejects it.",
       },
-      pitfalls: ["It is a no-op on any policy not parked in awaiting-ack."],
+      pitfalls: ["It is a no-op on any policy not parked in awaiting-ack.", "Not available to a session of an app."],
     },
   },
 })

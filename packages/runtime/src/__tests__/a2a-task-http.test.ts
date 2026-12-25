@@ -1319,7 +1319,9 @@ describe("a2a-tasks mapping", () => {
   it("completes a still-running run once every session's turn is done", () => {
     const done = { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 }
     expect(mapRunState({ status: "running", sessions: [{ descriptor: done }] })).toBe("TASK_STATE_COMPLETED")
-    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited" } }] })).toBe("TASK_STATE_COMPLETED")
+    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited", turnsCompleted: 1 } }] })).toBe("TASK_STATE_COMPLETED")
+    // Ended with no finished turn: it did nothing, so the task failed.
+    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited" } }] })).toBe("TASK_STATE_FAILED")
     // Busy, waiting on input, or zero turns done → still working.
     expect(mapRunState({ status: "running", sessions: [{ descriptor: { ...done, busy: true } }] })).toBe("TASK_STATE_WORKING")
     expect(mapRunState({ status: "running", sessions: [{ descriptor: { ...done, awaitingInput: true } }] })).toBe("TASK_STATE_WORKING")

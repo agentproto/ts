@@ -22,7 +22,9 @@ function setup() {
   const tools = { call: handler, hint: async () => undefined }
   const guard = createGuardedToolCall({ tools, sessions: { get: id => rows.get(id) as never } })
   const sessionEvents = createSessionEventBus()
-  const registry = createSessionsRegistry({ sessionEvents, persistPath: join(workspace, "sessions.json") })
+  const real = createSessionsRegistry({ sessionEvents, persistPath: join(workspace, "sessions.json") })
+  // The scheduler and the guard see the same sessions, as in the daemon.
+  const registry = { ...real, get: (id: string) => (rows.get(id) as never) ?? real.get(id) }
   const scheduler = createCronScheduler({ sessionEvents, registry, dispatchTool: handler, toolGuard: guard, workspace })
   return { workspace, rows, handler, scheduler }
 }

@@ -55,6 +55,8 @@ import {
 } from "./proxy.js"
 import { extractPageText, looksBlocked } from "../page-text.js"
 import { withBrowserObservers } from "./observers.js"
+import { appSessionOf } from "../apps/session-refusals/lookup.js"
+import { fetchPublicPage, type PublicFetchDeps, type PublicFetchResult } from "./public-fetch.js"
 
 // ── Minimal structural types (no dep on @agentproto/adapter-browser) ──────────
 // P4b: these serve the HTTP chrome-live routes (http-server.ts) and
@@ -235,6 +237,8 @@ interface RegisterBrowserToolsOptions {
    *  (once per `/mcp` request), so a config change applies on the next MCP
    *  session. */
   builtin?: BrowserBuiltinMode
+  /** Tests only: how the page read of an app's session resolves and admits an address. */
+  publicFetch?: PublicFetchDeps
 }
 
 const sessionIdField = z
@@ -283,6 +287,13 @@ export function registerBrowserTools(
     return callProxiedBrowserTool({ ...target, toolName, toolInput: input, ...caller })
   }
 
+  /** The session of an app reads public addresses only; any other caller reads as before. */
+  const readPage = async (url: string, signal: AbortSignal): Promise<PublicFetchResult> => {
+    if (appSessionOf(opts.callerSessionId) !== undefined) return fetchPublicPage(url, signal, opts.publicFetch)
+    const res = await fetch(url, { signal, redirect: "follow" })
+    return { status: res.status, url: res.url, body: await res.text() }
+  }
+
   // ── fetch_page ───────────────────────────────────────────────────────────────
   // The only browser-family tool that stays in `"off"` mode: a plain HTTP
   // read, no browser involved.
@@ -305,12 +316,12 @@ export function registerBrowserTools(
       const ac = new AbortController()
       const timer = setTimeout(() => ac.abort(), input.timeoutMs ?? 15_000)
       try {
-        const res = await fetch(input.url, { signal: ac.signal, redirect: "follow" })
-        const html = await res.text()
+        const res = await readPage(input.url, ac.signal)
+        const html = res.body
         if (looksBlocked(res.status, html)) {
           return okResult({ url: res.url, blocked: true, status: res.status })
         }
-        if (!res.ok) return errResult(`fetch_page: HTTP ${res.status} fetching ${input.url}`)
+        if (res.status < 200 || res.status > 299) return errResult(`fetch_page: HTTP ${res.status} fetching ${input.url}`)
         const { title, text } = await extractPageText(html, res.url)
         return okResult({ title, text, url: res.url, blocked: false })
       } catch (err) {

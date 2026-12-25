@@ -13,6 +13,8 @@ import { sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { inheritedRefusalsOf } from "../sessions/inherited-refusals.js"
 import { mergedLauncher } from "../sessions/launcher-grants.js"
+import { appSessionOf } from "../apps/session-refusals/lookup.js"
+import { encodeAppBoundary } from "../apps/boundary.js"
 
 /** One session as the daemon knows it now. */
 export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: string): RunLauncher {
@@ -20,12 +22,14 @@ export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: s
   const grants = row?.toolDenyGrants
   const inherited = inheritedRefusalsOf(sessionId, id => registry.get(id))
   const denyTools = row?.toolRestrictions?.denyTools
+  const app = appSessionOf(sessionId)?.boundary
   return {
     sessionId,
     proved: sessionProvedForLaunch(sessionId),
     ...(grants !== undefined && grants.length > 0 ? { denyGrants: grants } : {}),
     ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}),
     ...(denyTools !== undefined && denyTools.length > 0 ? { denyTools: [...denyTools] } : {}),
+    ...(app !== undefined ? { appBoundary: encodeAppBoundary(app) } : {}),
   }
 }
 
