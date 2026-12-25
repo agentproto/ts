@@ -14,9 +14,9 @@
  */
 
 import { EventEmitter } from "node:events"
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { PassThrough } from "node:stream"
 import type { ChildProcess } from "node:child_process"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
@@ -49,7 +49,7 @@ vi.mock("node:child_process", async importOriginal => {
   return {
     ...actual,
     spawn: vi.fn((bin: string, args: string[], opts: { env: Record<string, string> }) => {
-      if (!args.includes(CODEX_MARKER)) return (actual.spawn as (...a: unknown[]) => ChildProcess)(bin, args, opts)
+      if (!args.some(a => a.includes(CODEX_MARKER))) return (actual.spawn as (...a: unknown[]) => ChildProcess)(bin, args, opts)
       codexSpawns.push({ bin, args, env: opts.env })
       return fakeChild()
     }),
@@ -75,7 +75,7 @@ const codexDefinition = (): AgentCliDefinition => ({
   description: "test double",
   version: "0.1.0",
   bin: "npx",
-  bin_args: ["-y", CODEX_MARKER],
+  bin_args: ["-y", `${CODEX_MARKER}@1.0.0`],
   install: [{ method: "npm", package: CODEX_MARKER }],
   version_check: { cmd: "npm view x", parse: "(\\d+)", range: ">=0.0.0" },
   sandbox: "./SANDBOX.md",
@@ -97,10 +97,19 @@ beforeEach(() => {
   codexSpawns.length = 0
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "app-boundary-codex-par-")))
   prevCodexHome = process.env.CODEX_HOME
+  // An app's session runs only the pinned package, as `npm i -g` leaves it.
+  const pkg = join(tmp, "npm", "lib", "node_modules", CODEX_MARKER)
+  mkdirSync(pkg, { recursive: true })
+  mkdirSync(join(tmp, "npm", "bin"))
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: CODEX_MARKER, version: "1.0.0", bin: { "codex-acp": "cli.js" } }))
+  writeFileSync(join(pkg, "cli.js"), "")
+  symlinkSync(join(pkg, "cli.js"), join(tmp, "npm", "bin", "codex-acp"))
+  vi.stubEnv("PATH", [join(tmp, "npm", "bin"), process.env.PATH].join(delimiter))
 })
 afterEach(() => {
   if (prevCodexHome === undefined) delete process.env.CODEX_HOME
   else process.env.CODEX_HOME = prevCodexHome
+  vi.unstubAllEnvs()
   rmSync(tmp, { recursive: true, force: true })
 })
 
