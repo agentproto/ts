@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest"
 import { preflightStep } from "./steps/preflight.js"
 import { workspaceStep } from "./steps/workspace.js"
 import { daemonStep } from "./steps/daemon.js"
+import { catalogByType } from "../registry/catalog.js"
 import { agentsStep } from "./steps/agents.js"
 import { authStep } from "./steps/auth.js"
 import { clientsStep } from "./steps/clients.js"
@@ -175,18 +176,33 @@ describe("agents", () => {
     },
   ]
 
-  it("no harness works ⇒ claude-code pre-selected", async () => {
-    const a = action(await planOf(agentsStep, notInstalled(false)), "agents.install")
-    expect(a.default).toBe(true)
-    expect(a.choices?.filter((c) => c.default).map((c) => c.value)).toEqual(["claude-code"])
-    // An unresolvable adapter can't be installed — not offered.
+  it.each([true, false])("offers what can be installed, nothing pre-selected (a harness works: %s)", async (working) => {
+    const a = action(await planOf(agentsStep, notInstalled(working)), "agents.install")
+    expect(a.default).toBe(false)
+    expect(a.choices?.some((c) => c.default)).toBe(false)
+    // An adapter that is there but does not load is not offered: installing it again can't fix it.
     expect(a.choices?.map((c) => c.value)).toEqual(["claude-code", "codex"])
   })
 
-  it("at least one works ⇒ nothing pre-selected", async () => {
-    const a = action(await planOf(agentsStep, notInstalled(true)), "agents.install")
+  it("new machine: every catalog agent is offered, and installs only what is picked", async () => {
+    const fresh = createFakeContext({
+      exec: () => ({ code: 1, stdout: "", stderr: "" }),
+      sources: {
+        resolveAdapterHandle: async (slug) => {
+          // The message `resolveAdapter` throws for a package that is not installed.
+          throw new Error(`agentproto: could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'.`)
+        },
+      },
+    })
+    const checks = await agentsStep.detect(fresh)
+    const a = action(await agentsStep.plan!(checks, fresh, new Map()), "agents.install")
+    expect(a.choices?.map((c) => c.value)).toEqual(catalogByType("agent-cli").map((e) => e.slug))
+    expect(a.choices?.find((c) => c.value === "opencode")?.hint).toContain("free models")
     expect(a.default).toBe(false)
-    expect(a.choices?.some((c) => c.default)).toBe(false)
+
+    const fake = createFakeSetup(fresh)
+    expect(await a.apply(fake.io, ["opencode"])).toMatchObject({ ok: true })
+    expect(fake.calls).toEqual(["install opencode"])
   })
 
   it("apply installs each selected slug and reports failures", async () => {
@@ -337,9 +353,9 @@ describe("first-run", () => {
     expect(await firstRunStep.noActionReason?.(checks, ctx, previous)).toBeNull()
   })
 
-  it("no harness installed at all ⇒ the reason names `agentproto install claude-code`", () => {
+  it("no harness installed at all ⇒ the reason names install commands", () => {
     const why = firstRunBlockedReason([{ id: "agents.none", title: "Agent harnesses", status: "missing" }])
-    expect(why).toContain("Install one: agentproto install claude-code")
+    expect(why).toMatch(/Install one: agentproto install opencode .*agentproto install claude-code/)
   })
 
   it("a passed run in the ledger ⇒ ok, not offered again", async () => {

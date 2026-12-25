@@ -14,7 +14,9 @@ it("offers the complete Claude Code setup even if the adapter cannot yet load", 
     ["daemon", [{ id: "daemon.health", title: "Daemon /health", status: "ok" }]],
   ]))
 
-  expect(action?.choices?.[0]).toMatchObject({ value: "claude-code", default: true })
+  expect(action?.default).toBe(false)
+  expect(action?.choices?.[0]).toMatchObject({ value: "claude-code" })
+  expect(action?.choices?.[0]?.default).toBeUndefined()
   expect(await action?.apply(setup.io, ["claude-code"])).toMatchObject({ ok: true })
   expect(setup.calls).toEqual([
     "install claude-code", "daemon restart",
