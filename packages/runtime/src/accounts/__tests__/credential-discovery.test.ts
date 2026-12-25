@@ -19,6 +19,7 @@ import { describe, it, expect } from "vitest"
 import { MemoryStore, type AuthProfile, type ProfileProvisionDeps } from "@agentproto/auth"
 import {
   discoverCredentials,
+  keychainItemPresent,
   importDiscoveredCredential,
   planCredentialImport,
   CredentialImportError,
@@ -55,9 +56,7 @@ function deps(over: Partial<CredentialDiscoveryDeps> = {}): {
       env: {},
       platform: "linux",
       readFile: fakeReadFile({}),
-      keychainLookup: () => {
-        throw new Error("no keychain in test")
-      },
+      keychainHas: () => false,
       warn: (m) => warnings.push(m),
       ...over,
     },
@@ -108,33 +107,23 @@ describe("discoverCredentials — env keys", () => {
 })
 
 describe("discoverCredentials — claude-code OAuth", () => {
-  it("reports the Keychain item first on darwin (credentials file not consulted)", () => {
-    const reads: string[] = []
-    const { deps: d } = deps({
-      platform: "darwin",
-      keychainLookup: () => JSON.stringify({ claudeAiOauth: { accessToken: "oauth-tok" } }),
-      readFile: (p) => {
-        reads.push(p)
-        const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException
-        err.code = "ENOENT"
-        throw err
+  it("reports a Keychain item on its own when there is no credentials file", () => {
+    const { deps: d, warnings } = deps({ platform: "darwin", keychainHas: () => true })
+    expect(discoverCredentials(d)).toEqual([
+      {
+        endpoint: "anthropic",
+        method: "oauth-bearer",
+        origin: "claude-code",
+        hint: 'Claude Code login in macOS Keychain ("Claude Code-credentials")',
       },
-    })
-    const found = discoverCredentials(d)
-    expect(found).toContainEqual(
-      expect.objectContaining({ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code" }),
-    )
-    // The Keychain hit short-circuits the claude-code probe — its file fallback
-    // is never read (other origins' files may still be probed).
-    expect(reads).not.toContain(`${HOME}/.claude/.credentials.json`)
+    ])
+    expect(warnings).toEqual([])
   })
 
   it("falls back to ~/.claude/.credentials.json when the Keychain item is absent", () => {
     const { deps: d, warnings } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("item not found") // a missing item, not a malformed source
-      },
+      keychainHas: () => false,
       readFile: fakeReadFile({
         [`${HOME}/.claude/.credentials.json`]: JSON.stringify({
           claudeAiOauth: { accessToken: "file-tok" },
@@ -202,15 +191,57 @@ describe("INVARIANT: malformed source is skipped and warned, never fatal", () =>
     expect(warnings).toEqual([])
   })
 
-  it("does not throw when the Keychain lookup itself errors on darwin", () => {
+  it("asks the Keychain for presence only, never for the value", () => {
+    const calls: string[][] = []
+    const exec = (file: string, args: string[]) => calls.push([file, ...args])
+    expect(keychainItemPresent("Some service", exec)).toBe(true)
+    expect(calls).toEqual([["security", "find-generic-password", "-s", "Some service"]])
+  })
+
+  it("reads a failing `security` call as an absent item", () => {
+    const exec = () => {
+      throw new Error("security failed")
+    }
+    expect(keychainItemPresent("Some service", exec)).toBe(false)
+  })
+
+  it.each(["keychainHas", "keychainLookup"] as const)("keeps scanning when an injected %s throws on darwin", (dep) => {
     const { deps: d } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("security: SecKeychainSearchCopyNext failed")
+      env: { OPENAI_API_KEY: "dummy-value" },
+      keychainHas: undefined,
+      [dep]: () => {
+        throw new Error("security failed")
       },
     })
-    expect(() => discoverCredentials(d)).not.toThrow()
-    expect(discoverCredentials(d)).toEqual([])
+    expect(discoverCredentials(d).map((c) => c.origin)).toEqual(["env"])
+  })
+
+  it("still accepts the deprecated keychainLookup, and lets keychainHas win", () => {
+    const found = (over: Partial<CredentialDiscoveryDeps>) =>
+      discoverCredentials(deps({ platform: "darwin", keychainHas: undefined, ...over }).deps).length
+    expect(found({ keychainLookup: () => "dummy-value" })).toBe(1)
+    expect(found({ keychainLookup: () => "" })).toBe(0)
+    let asked = false
+    const keychainLookup = () => {
+      asked = true
+      return "dummy-value"
+    }
+    expect(found({ keychainLookup, keychainHas: () => false })).toBe(0)
+    expect(asked).toBe(false)
+  })
+
+  it("names both places, in one entry, when the Keychain item and the file login exist", () => {
+    const { deps: d } = deps({
+      platform: "darwin",
+      keychainHas: () => true,
+      readFile: fakeReadFile({
+        [`${HOME}/.claude/.credentials.json`]: JSON.stringify({ claudeAiOauth: { accessToken: "dummy-value" } }),
+      }),
+    })
+    const found = discoverCredentials(d)
+    expect(found).toHaveLength(1)
+    expect(found[0]?.hint).toMatch(/Keychain .* and OAuth token in ~\/\.claude\/\.credentials\.json$/)
   })
 })
 
@@ -219,7 +250,6 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     // A unique sentinel per source. If ANY leaks into the output, the
     // stringified result will contain it.
     const SENTINELS = {
-      keychain: "SENTINEL-claude-keychain-VALUE",
       codex: "SENTINEL-codex-VALUE",
       hermesOr: "SENTINEL-hermes-openrouter-VALUE",
       hermesOa: "SENTINEL-hermes-openai-VALUE",
@@ -228,8 +258,7 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     const { deps: d } = deps({
       platform: "darwin",
       env: { OPENROUTER_API_KEY: SENTINELS.env },
-      keychainLookup: () =>
-        JSON.stringify({ claudeAiOauth: { accessToken: SENTINELS.keychain } }),
+      keychainHas: () => true,
       readFile: fakeReadFile({
         [`${HOME}/.codex/auth.json`]: JSON.stringify({ tokens: { access_token: SENTINELS.codex } }),
         [`${HOME}/.hermes/config.yaml`]:
