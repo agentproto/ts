@@ -547,6 +547,8 @@ export function spawnFailureStatus(code: string): number {
     code === "invalid_context_settings" ||
     code === "invalid_command_sandbox" ||
     code === "app_harness_unsupported" ||
+    code === "native_tools_unenforceable" ||
+    code === "agent_native_tools_invalid" ||
     code === "browser_unsupported" ||
     code === "worktree_requires_explicit_repo" ||
     code === "device_spawn_requires_repo_identity" ||

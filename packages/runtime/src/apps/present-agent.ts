@@ -55,6 +55,7 @@ const TRY_NEXT_CODES: ReadonlySet<string> = new Set([
   "app_boundary_unenforceable",
   APP_HARNESS_UNSUPPORTED,
   "auth_source_unresolved",
+  "native_tools_unenforceable",
 ])
 
 /** The reads behind the choice; each defaults to the real store. */

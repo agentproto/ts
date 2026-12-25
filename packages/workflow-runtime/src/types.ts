@@ -545,6 +545,11 @@ export interface AgentStep {
    *  to the host's `spawn`, which surfaces them as harness warnings on the
    *  session — never a silent drop. */
   agentWarnings?: readonly string[]
+  /** The resolved agent manifest gives the agent none of the harness's own
+   *  built-in tools (set by {@link CompileWorkflowOptions.agentRefs}
+   *  resolution). Forwarded to the host's `spawn`, which starts the harness
+   *  that way or fails the step. */
+  agentNativeTools?: "none"
 }
 
 /**
@@ -715,6 +720,8 @@ export interface AgentRefResolution {
   /** AGENT.md's declared `tools` (string ids only) — becomes the compiled
    *  step's {@link AgentStep.agentTools}. */
   tools?: readonly string[]
+  /** Becomes the compiled step's {@link AgentStep.agentNativeTools}. */
+  nativeTools?: "none"
   /** AGENT.md's declared `skills` (string ids only), for an adapter that can
    *  load them — the compiled step's `harness.skills` when the step pins
    *  none of its own. */
@@ -907,6 +914,8 @@ export interface AgentSessionHost {
       agentTools?: readonly string[]
       /** See {@link AgentStep.agentWarnings}. */
       agentWarnings?: readonly string[]
+      /** See {@link AgentStep.agentNativeTools}. */
+      agentNativeTools?: "none"
       /** Run-unique key of the spawning step when it runs inside a
        *  `map`/`pipeline` item: `stepId[<index>]`, the same key the run's step
        *  hooks report. Absent outside a fan-out (the key is then `stepId`). */

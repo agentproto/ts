@@ -54,6 +54,7 @@ import {
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
+import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
@@ -305,6 +306,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       route?: string
       agentTools?: readonly string[]
       agentWarnings?: readonly string[]
+      agentNativeTools?: "none"
       stepKey?: string
     },
   ): Promise<string> {
@@ -390,6 +392,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
           ...(turnRetryInput !== undefined ? { turnRetry: turnRetryInput } : {}),
           label: this.stepLabel(adapter, opts),
           origin: "workflow",
+          // The step's own agent decides, as on this machine: a workflow's steps are not limited by who launched it.
+          nativeTools: opts.agentNativeTools ?? "harness",
           ...(this.opts?.parentSessionId !== undefined
             ? { parentSessionId: this.opts.parentSessionId }
             : {}),
@@ -446,6 +450,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     if (appHarness) throw new Error(`agent step spawn refused (${APP_HARNESS_UNSUPPORTED}): ${appHarness}`)
     const resolved = await this.resolveAgentAdapter(adapter)
     if (!resolved) throw new Error(`adapter '${adapter}' not found`)
+    const toolRestrictions = sessionRestrictionsFor({ delegationDenied: false, allowTools: opts.agentTools, native: opts.agentNativeTools })
+    const nativeTools = nativeToolsStart(adapter, resolved, toolRestrictions)
     // Named billing profile (`AgentStep.access`): resolve it into the same
     // `ResolvedAuthSpec` `agent_start` uses, so a workflow reviewer pinned to
     // a profile bills THAT profile's credential instead of ambient auth. The
@@ -643,6 +649,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     const agentSession = await resolved.startSession({
       cwd,
       launchIdentity: launchId,
+      ...nativeTools,
       ...(fsZones ? { fsZones } : {}),
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
@@ -667,7 +674,6 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
       ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
     })
-    const toolRestrictions = sessionRestrictionsFor({ delegationDenied: false, allowTools: opts.agentTools })
     const desc = this.registry.spawnAgent({
       id: stepSessionId,
       workspaceSlug,

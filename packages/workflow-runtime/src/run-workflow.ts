@@ -819,6 +819,7 @@ async function spawnOrResolveSession(
         ...(route !== undefined ? { route } : {}),
         ...(step.agentTools !== undefined ? { agentTools: step.agentTools } : {}),
         ...(step.agentWarnings !== undefined ? { agentWarnings: step.agentWarnings } : {}),
+        ...(step.agentNativeTools !== undefined ? { agentNativeTools: step.agentNativeTools } : {}),
         ...(b.index !== undefined ? { stepKey: `${step.id}[${b.index}]` } : {}),
       })
     } catch (err) {

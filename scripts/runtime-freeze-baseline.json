@@ -13,7 +13,7 @@
     "packages/runtime/src/sandbox/agent-session-proxy.ts": 1686,
     "packages/runtime/src/sessions/descriptor.ts": 1642,
     "packages/runtime/src/orchestration/session-follow.ts": 1513,
-    "packages/runtime/src/lifecycle/restart-core.ts": 2997,
+    "packages/runtime/src/lifecycle/restart-core.ts": 2785,
     "packages/runtime/src/spawn/session-spawn.ts": 2346,
     "packages/runtime/src/sessions/sessions.ts": 11902,
     "packages/runtime/src/orchestration/supervisor.ts": 1747,

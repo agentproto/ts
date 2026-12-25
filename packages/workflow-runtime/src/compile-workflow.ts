@@ -1039,6 +1039,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
   let model: unknown = f<unknown>(step, "model")
   let agentTools: readonly string[] | undefined
   let agentWarnings: readonly string[] | undefined
+  let agentNativeTools: "none" | undefined
   let instructions: string | undefined
   let harness: AgentHarness | undefined = f<AgentHarness | undefined>(step, "harness")
 
@@ -1083,6 +1084,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     // The agent's declared tools travel with it whatever adapter runs it —
     // they scope the host's tool gateway, not an adapter option.
     agentTools = resolved.tools
+    agentNativeTools = resolved.nativeTools
     // The rest of the manifest, projected for an adapter that doesn't
     // consume it itself (`AgentRefResolution.instructions`): instructions
     // lead the step's prompt, skills fill `harness.skills` unless the step
@@ -1178,6 +1180,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     ...(harness !== undefined ? { harness } : {}),
     ...(agentTools !== undefined ? { agentTools } : {}),
     ...(agentWarnings !== undefined ? { agentWarnings } : {}),
+    ...(agentNativeTools !== undefined ? { agentNativeTools } : {}),
   })
 }
 

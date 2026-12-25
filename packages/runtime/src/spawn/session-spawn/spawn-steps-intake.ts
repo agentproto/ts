@@ -1203,6 +1203,8 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
         manifest = attempt
         break
       }
+      // Never another agent, or a bare role, in place of a card that restricts this one.
+      if (attempt.code === "agent_native_tools_invalid") return { ok: false, code: attempt.code, message: attempt.message }
       firstFailure ??= attempt
       if (index + 1 < candidatePaths.length) {
         spawnWarnings.push(
@@ -1263,6 +1265,7 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
         ...(ctx.input.options === undefined && d.options !== undefined ? { options: d.options } : {}),
         ...(ctx.input.skills === undefined && d.skills !== undefined ? { skills: d.skills } : {}),
         ...(ctx.input.allowTools === undefined && d.tools !== undefined ? { allowTools: d.tools } : {}),
+        ...(d.nativeTools !== undefined ? { nativeTools: d.nativeTools } : {}),
         ...(ctx.input.importToolFilters === undefined && d.importToolFilters !== undefined
           ? { importToolFilters: d.importToolFilters }
           : {}),

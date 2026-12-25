@@ -282,6 +282,18 @@ describe("decideRestartStrategy", () => {
     })
   })
 
+  it("a session without built-in tools never opens in the harness's own terminal interface", () => {
+    const prev = {
+      adapterSlug: "claude-code",
+      resumeMetadata: { claudeResumeId: "abc-123" },
+      nativeTerminalResume: true,
+      adapterSessionId: "acp-session-1",
+      toolRestrictions: { native: "none" as const },
+    }
+    expect(decideRestartStrategy(prev, { preferNativeTerminal: true })).toEqual({ kind: "agent", resumeSessionId: "acp-session-1" })
+    expect(describeResumePath(prev, { preferNativeTerminal: true })).not.toContain("claude --resume")
+  })
+
   it("preferNativeTerminal is irrelevant (and unnecessary) for a genuinely PTY-origin session", () => {
     const strategy = decideRestartStrategy(
       {

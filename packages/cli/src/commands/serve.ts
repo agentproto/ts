@@ -154,6 +154,7 @@ import {
   agentCliSupportsHostContextIsolation,
   createAgentCliRuntime,
   RuntimeConfigError,
+  nativeToolsOffProblem,
 } from "@agentproto/harness"
 import { readHermesUsage } from "@agentproto/adapter-hermes"
 import { readOpenCodeUsage } from "@agentproto/adapter-opencode"
@@ -716,6 +717,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         ...(adapter.handle.capabilities?.memory?.capture !== undefined
           ? { memoryCapture: adapter.handle.capabilities.memory.capture }
           : {}),
+        ...(nativeToolsOffProblem(adapter.handle) === undefined ? { nativeToolsOff: true as const } : {}),
         ...(adapter.handle.capabilities?.nativeToolSearch === true
           ? { nativeToolSearch: true }
           : {}),
