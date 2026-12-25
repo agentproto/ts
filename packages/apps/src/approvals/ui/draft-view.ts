@@ -1,6 +1,6 @@
 /**
  * Paints the draft and its request. DOM calls only, `createElement` and `textContent`: nothing received from the daemon is ever read as markup, so
- * there is no `innerHTML` here (a test reads this source and fails on one). The DOM is handed in as `Doc`, so the whole view has a test on a fake one.
+ * no markup is ever parsed here (a test reads this source and fails on any call that would). The DOM is handed in as `Doc`, so the whole view has a test on a fake one.
  */
 import type { Problem } from "./rules-client.js"
 import { problemTextFor } from "./rules-render.js"

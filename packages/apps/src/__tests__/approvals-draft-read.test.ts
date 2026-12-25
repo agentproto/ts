@@ -38,7 +38,9 @@ describe("a draft", () => {
   it("cleans every text: hidden characters and line breaks are gone, and a long entry ends with an ellipsis", () => {
     const d = readDraft(draftOf({ diff: { loosens: [`a\u202eb\nc ${"z".repeat(900)}`], tightens: [], other: [], wide: [] } }))!
     expect(d.diff.loosens[0]).not.toMatch(/[\u202e\n]/)
-    expect(d.diff.loosens[0]!.length).toBeLessThanOrEqual(SHOW.entry)
+    expect(d.diff.loosens[0]!.endsWith("…")).toBe(true)
+    // The ellipsis comes after the entry's own characters.
+    expect(d.diff.loosens[0]!.length).toBeLessThanOrEqual(SHOW.entry + 1)
   })
   it("reads only an ok answer", () => {
     expect(readDraftAnswer({ ok: true, draft: draftOf() })?.id).toBe("drf_1")
