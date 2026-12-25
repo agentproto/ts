@@ -226,6 +226,8 @@ adapter runs it (`packages/runtime/src/agent-projection.ts`):
 | `skills` (string ids) | the spawn's `skills` — session-skill delivery (claude-code, opencode) or the adapter's `skills` option (hermes) | warned as not delivered |
 | `model` | the spawn model (`app_run`'s `model` arg wins) | — |
 
+**Tool names written with dots.** An app's exposed tool is `<prefix>_<name>` (for example `ledger_list`), and a manifest may name it with dots (`ledger.list`, or `ledger.*` for a family). The daemon matches such a name, when the mount is built, to the exposed tool it stands for, with the same rule that spells the exposed names. In an allow list, exactly one match admits that tool; none, or several, admit no exposed tool and the daemon warns with the name. In a deny list every match is refused, so a refusal holds whichever way the name is written. A `*` entry written with dots stands for the exposed tools it covers, never for a daemon tool. The entry as written is kept too (it names only itself), a name with no dot or a `skill.<name>` entry is unchanged, and an empty list still admits nothing. The refusals an agent's `deny` entries produce are resolved the same way, so a refusal holds at the mount, on the app route and at the `app_tool_call` door. Opting in to a `write` or `approve` exposed tool is not changed: it takes the exact exposed name under `{ kind: mcp, server: agentproto, allow }`, so a dotted name never opens one.
+
 Structured `{ ref }` tool/skill entries have no id to pass on and are warned
 about. Nothing is dropped silently: every gap is a `session:harness-warning`
 on the session.

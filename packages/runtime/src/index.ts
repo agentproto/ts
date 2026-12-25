@@ -4928,7 +4928,7 @@ export async function createGateway(
     // mount, scoped to its AGENT.md `tools:` (sessions-registry-agent-host.ts
     // `agentStepMcpServers`). Only the named tools register at all.
     if (allowTools) {
-      server = withToolSubset(server, deferredActive ? deferredAllow(allowTools, alwaysOn) : allowTools, { prune: true })
+      server = withToolSubset(server, deferredActive ? deferredAllow(allowTools) : allowTools, { prune: true })
     }
     // App state ledger write gate (app-state.ts's access rule): a request
     // identified as coming from a daemon-spawned agent session
@@ -6134,7 +6134,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions),
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }),
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),

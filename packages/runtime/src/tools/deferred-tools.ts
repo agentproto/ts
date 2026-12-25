@@ -81,7 +81,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
-import { NO_TOOL, toolListsAdmit } from "./tool-subset.js"
+import { toolListsAdmit } from "./tool-subset.js"
 import { TOOL_CALL_LISTING, TOOL_CALL_NAME, unwrapToolCall } from "./tool-call-by-name.js"
 
 interface CatalogEntry {
@@ -101,14 +101,9 @@ export interface DeferredToolGatewayOptions {
   denyTools?: ReadonlySet<string> | undefined
 }
 
-/** Whether a request's allowlist needs `tool_search` / `tool_call`: no allowlist, or an allowed name `tools/list` hides (a `*` entry may name one). An empty list (or the one that stands for it) needs neither. */
-function metaOpen(allow: ReadonlySet<string> | undefined, alwaysOn: ReadonlySet<string>): boolean {
-  return allow === undefined || [...allow].some(n => n !== NO_TOOL && n !== TOOL_SEARCH_NAME && n !== TOOL_CALL_NAME && (n.endsWith("*") || !alwaysOn.has(n)))
-}
-
-/** `allow` plus `tool_search` when the deferred gateway must keep it, so an allowlist's pruning leaves it registered. */
-export function deferredAllow(allow: ReadonlySet<string>, alwaysOn: ReadonlySet<string>): ReadonlySet<string> {
-  return allow.size > 0 && metaOpen(allow, alwaysOn) ? new Set([...allow, TOOL_SEARCH_NAME]) : allow
+/** `allow` plus `tool_search`, so an allowlist's pruning leaves it registered: whether it is offered is decided per request, from the tools the list reaches. */
+export function deferredAllow(allow: ReadonlySet<string>): ReadonlySet<string> {
+  return allow.size > 0 ? new Set([...allow, TOOL_SEARCH_NAME]) : allow
 }
 
 /**
@@ -195,11 +190,13 @@ export function withDeferredTools(
   opts: DeferredToolGatewayOptions,
 ): McpServer {
   const alwaysOn = new Set([...opts.alwaysOn, TOOL_SEARCH_NAME])
-  const metaAllowed = metaOpen(opts.allowTools, alwaysOn)
-  /** Whether the request's lists let this name through, by the rule the eager gateway applies (a deny wins, a `*` entry is a prefix). `tool_search` / `tool_call` are also offered when {@link metaOpen}. */
   const lists = { allowTools: opts.allowTools, denyTools: opts.denyTools }
+  /** `tool_search` / `tool_call` are needed when no allowlist applies, or when the list reaches a tool the first listing hides (read at request time, from what is registered). */
+  const metaNeeded = (): boolean =>
+    opts.allowTools === undefined || [...registry.keys()].some(n => !alwaysOn.has(n) && toolListsAdmit(n, lists))
+  /** Whether the request's lists let this name through, by the rule the eager gateway applies (a deny wins, a `*` entry is a prefix); `tool_search` / `tool_call` also when {@link metaNeeded}. */
   const admits = (name: string): boolean =>
-    toolListsAdmit(name, lists) || ((name === TOOL_SEARCH_NAME || name === TOOL_CALL_NAME) && metaAllowed && !(opts.denyTools?.has(name) ?? false))
+    toolListsAdmit(name, lists) || ((name === TOOL_SEARCH_NAME || name === TOOL_CALL_NAME) && !(opts.denyTools?.has(name) ?? false) && metaNeeded())
   // Every tool that passes through the proxy, always-on or not — the
   // `tools/list` override reads the always-on subset of this; `tool_search`
   // reads everything else.
@@ -267,6 +264,7 @@ export function withDeferredTools(
         .describe("Cap on matches returned. Default 5."),
     },
     async input => {
+      if (!admits(TOOL_SEARCH_NAME)) return { isError: true, content: [{ type: "text" as const, text: "tool_search: not available to this session." }] }
       const max = input.maxResults ?? 5
       const candidates = Array.from(registry.entries()).filter(([name]) => !alwaysOn.has(name) && admits(name))
       let hits: Array<[string, CatalogEntry]>
