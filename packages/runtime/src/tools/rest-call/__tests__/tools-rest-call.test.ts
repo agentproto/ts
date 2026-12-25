@@ -334,8 +334,8 @@ describe("who may call, row by row", () => {
     expect(structured.body).toMatchObject({ error: "app_isolated", message: "the app is isolated" })
     const prose = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "app_call is not enabled: no resolver" }) }] }, { name: "t" }))
     expect(prose).toEqual({ status: 500, body: { error: "tool_failed", message: "app_call is not enabled: no resolver" } })
-    const coded = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the workflow is not declared", errorCode: "not-declared" }) }] }, { name: "t" }))
-    expect(coded).toEqual({ status: 500, body: { error: "not-declared", message: "the workflow is not declared" } })
+    const coded = restAnswerOf(resultOfMcp({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: "the workflow run failed", errorCode: "workflow-failed" }) }] }, { name: "t" }))
+    expect(coded).toEqual({ status: 500, body: { error: "workflow-failed", message: "the workflow run failed" } })
   })
 
   it("answers 400 for a tool name that is not valid percent-encoding", async () => {
