@@ -85,10 +85,10 @@ export interface CredentialDiscoveryDeps {
   /** Read a file's text. MUST throw a Node-style error with `.code === "ENOENT"`
    *  for a missing file (the default `readFileSync` does). Default: real fs. */
   readFile?: (path: string) => string
-  /** Look up a macOS Keychain generic-password by service, returning its raw
-   *  value; MUST throw when the item is absent. Default: `security find-generic-password`
-   *  on darwin, always-throws elsewhere. */
-  keychainLookup?: (service: string) => string
+  /** Does the macOS Keychain hold a generic-password item for this service?
+   *  Presence only, the value is never asked for. Default:
+   *  {@link keychainItemPresent} on darwin, always false elsewhere. */
+  keychainHas?: (service: string) => boolean
   /** Platform gate for the Keychain probe. Default: `process.platform`. */
   platform?: NodeJS.Platform
   /** Non-secret warning sink for a malformed/unreadable source. Default: no-op. */
@@ -103,7 +103,7 @@ interface ResolvedDeps {
   homeDir: string
   env: Record<string, string | undefined>
   readFile: (path: string) => string
-  keychainLookup: (service: string) => string
+  keychainHas: (service: string) => boolean
   platform: NodeJS.Platform
   warn: (message: string) => void
   codexHomes: readonly string[]
@@ -209,10 +209,21 @@ const ENV_KEYS: ReadonlyArray<{ env: string; endpoint: string }> = [
   { env: "XAI_API_KEY", endpoint: "xai" },
 ]
 
-function defaultKeychainLookup(service: string): string {
-  return execFileSync("security", ["find-generic-password", "-w", "-s", service], {
-    encoding: "utf8",
-  }).trim()
+/**
+ * Is there a Keychain item for `service`? Asks `security` without `-w`, so the
+ * secret is never extracted (and macOS never prompts for access to it), and
+ * drops its output: an absent item is the normal state on a fresh machine.
+ */
+export function keychainItemPresent(
+  service: string,
+  exec: (file: string, args: string[], opts: { stdio: "ignore" }) => unknown = execFileSync,
+): boolean {
+  try {
+    exec("security", ["find-generic-password", "-s", service], { stdio: "ignore" })
+    return true
+  } catch {
+    return false
+  }
 }
 
 function defaultReadFile(path: string): string {
@@ -225,13 +236,7 @@ function resolveDeps(deps: CredentialDiscoveryDeps): ResolvedDeps {
     homeDir: deps.homeDir ?? homedir(),
     env: deps.env ?? process.env,
     readFile: deps.readFile ?? defaultReadFile,
-    keychainLookup:
-      deps.keychainLookup ??
-      (platform === "darwin"
-        ? defaultKeychainLookup
-        : () => {
-            throw new Error("keychain is macOS-only")
-          }),
+    keychainHas: deps.keychainHas ?? (platform === "darwin" ? keychainItemPresent : () => false),
     platform,
     warn: deps.warn ?? (() => {}),
     codexHomes: deps.codexHomes ?? [],
@@ -261,23 +266,14 @@ export function discoverCredentials(
 function probeClaudeCode(d: ResolvedDeps, out: DiscoveredCredential[]): void {
   // Keychain first (macOS), then the file fallback — first hit wins, reported
   // once. Mirrors the recipe's ordered source chain.
-  if (d.platform === "darwin") {
-    try {
-      const raw = d.keychainLookup(CLAUDE_CODE_KEYCHAIN)
-      if (raw && jsonFieldPresent(raw, CLAUDE_CODE_JSON_PATH)) {
-        out.push({
-          endpoint: "anthropic",
-          method: "oauth-bearer",
-          origin: "claude-code",
-          hint: `Claude Code OAuth token in macOS Keychain ("${CLAUDE_CODE_KEYCHAIN}")`,
-        })
-        return
-      }
-    } catch (err) {
-      // A missing Keychain item throws too — that's a normal "not logged in",
-      // not a malformed source, so don't warn on it. Fall through to the file.
-      void err
-    }
+  if (d.platform === "darwin" && d.keychainHas(CLAUDE_CODE_KEYCHAIN)) {
+    out.push({
+      endpoint: "anthropic",
+      method: "oauth-bearer",
+      origin: "claude-code",
+      hint: `Claude Code login in macOS Keychain ("${CLAUDE_CODE_KEYCHAIN}")`,
+    })
+    return
   }
   try {
     const raw = d.readFile(expandHome(d.homeDir, CLAUDE_CODE_FILE))

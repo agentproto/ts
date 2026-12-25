@@ -33,8 +33,8 @@ agentproto doctor           # read-only check, with the command that fixes each 
 
 The wizard checks what `agentproto doctor` checks and offers only what is
 missing: it registers the current directory as a workspace, installs and
-starts the daemon as a login service, installs agent adapters, imports the
-logins it finds and can store an API key, registers the agentproto MCP
+starts the daemon as a login service, installs agent adapters, offers to import
+the logins it finds (none is selected in advance) and can store an API key, registers the agentproto MCP
 server with your coding clients, installs the skill pack, offers apps from
 the public catalog, and runs a short test session. Use `--skip daemon` if
 you do not want a login service. See

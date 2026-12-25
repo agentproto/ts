@@ -209,10 +209,12 @@ describe("auth", () => {
     },
   ]
 
-  it("discovered credentials: all pre-selected, imported in one pass", async () => {
+  it("discovered credentials: none pre-selected, the picked ones imported in one pass", async () => {
     const actions = await planOf(authStep, pending)
     const a = action(actions, "auth.import")
-    expect(a.choices?.every((c) => c.default)).toBe(true)
+    // `default: false` is also what keeps `--yes` from importing anything.
+    expect(a.default).toBe(false)
+    expect(a.choices?.map((c) => c.default)).toEqual([false])
     const fake = createFakeSetup(ctx)
     await a.apply(fake.io, ["codex openai"])
     expect(fake.calls).toEqual(["auth profile import codex openai"])

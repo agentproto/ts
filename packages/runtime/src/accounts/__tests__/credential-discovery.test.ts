@@ -19,6 +19,7 @@ import { describe, it, expect } from "vitest"
 import { MemoryStore, type AuthProfile, type ProfileProvisionDeps } from "@agentproto/auth"
 import {
   discoverCredentials,
+  keychainItemPresent,
   importDiscoveredCredential,
   planCredentialImport,
   CredentialImportError,
@@ -55,9 +56,7 @@ function deps(over: Partial<CredentialDiscoveryDeps> = {}): {
       env: {},
       platform: "linux",
       readFile: fakeReadFile({}),
-      keychainLookup: () => {
-        throw new Error("no keychain in test")
-      },
+      keychainHas: () => false,
       warn: (m) => warnings.push(m),
       ...over,
     },
@@ -112,7 +111,7 @@ describe("discoverCredentials — claude-code OAuth", () => {
     const reads: string[] = []
     const { deps: d } = deps({
       platform: "darwin",
-      keychainLookup: () => JSON.stringify({ claudeAiOauth: { accessToken: "oauth-tok" } }),
+      keychainHas: () => true,
       readFile: (p) => {
         reads.push(p)
         const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException
@@ -132,9 +131,7 @@ describe("discoverCredentials — claude-code OAuth", () => {
   it("falls back to ~/.claude/.credentials.json when the Keychain item is absent", () => {
     const { deps: d, warnings } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("item not found") // a missing item, not a malformed source
-      },
+      keychainHas: () => false,
       readFile: fakeReadFile({
         [`${HOME}/.claude/.credentials.json`]: JSON.stringify({
           claudeAiOauth: { accessToken: "file-tok" },
@@ -202,12 +199,20 @@ describe("INVARIANT: malformed source is skipped and warned, never fatal", () =>
     expect(warnings).toEqual([])
   })
 
+  it("asks the Keychain for presence only, never for the value", () => {
+    const calls: string[][] = []
+    const exec = (file: string, args: string[]) => calls.push([file, ...args])
+    expect(keychainItemPresent("Some service", exec)).toBe(true)
+    expect(calls).toEqual([["security", "find-generic-password", "-s", "Some service"]])
+  })
+
   it("does not throw when the Keychain lookup itself errors on darwin", () => {
     const { deps: d } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("security: SecKeychainSearchCopyNext failed")
-      },
+      keychainHas: (service) =>
+        keychainItemPresent(service, () => {
+          throw new Error("security failed")
+        }),
     })
     expect(() => discoverCredentials(d)).not.toThrow()
     expect(discoverCredentials(d)).toEqual([])
@@ -219,7 +224,6 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     // A unique sentinel per source. If ANY leaks into the output, the
     // stringified result will contain it.
     const SENTINELS = {
-      keychain: "SENTINEL-claude-keychain-VALUE",
       codex: "SENTINEL-codex-VALUE",
       hermesOr: "SENTINEL-hermes-openrouter-VALUE",
       hermesOa: "SENTINEL-hermes-openai-VALUE",
@@ -228,8 +232,7 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     const { deps: d } = deps({
       platform: "darwin",
       env: { OPENROUTER_API_KEY: SENTINELS.env },
-      keychainLookup: () =>
-        JSON.stringify({ claudeAiOauth: { accessToken: SENTINELS.keychain } }),
+      keychainHas: () => true,
       readFile: fakeReadFile({
         [`${HOME}/.codex/auth.json`]: JSON.stringify({ tokens: { access_token: SENTINELS.codex } }),
         [`${HOME}/.hermes/config.yaml`]:
