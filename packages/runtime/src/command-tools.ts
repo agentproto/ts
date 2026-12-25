@@ -72,6 +72,7 @@
  * the host FAIL the call closed rather than run it unconfined.
  */
 
+import { devNull } from "node:os"
 import { currentDetachContext } from "./tool-jobs/detach-context.js"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
@@ -825,7 +826,8 @@ export interface RunCommandInput {
    *  tool schema, so there's no forgery surface here yet — merged plainly. */
   env?: Record<string, string>
   /** The command runs for an app: it gets a closed list of the daemon's
-   *  variables (`appProcessEnv`), not all of them. */
+   *  variables (`appProcessEnv`), not all of them, and an empty global git
+   *  config: the user's is closed to it, and git refuses to run on a closed one. */
   forApp?: boolean
   /** Command guard shims to use instead of the installed ones (tests). */
   guardShimDir?: string
@@ -877,7 +879,7 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * ends in a readable refusal (exit 75), with time left to run when it does not.
  */
 async function commandEnv(input: RunCommandInput): Promise<NodeJS.ProcessEnv> {
-  const env = withSanePath({ ...(input.forApp ? appProcessEnv(process.env) : process.env), ...(input.env ?? {}) })
+  const env = withSanePath({ ...(input.forApp ? { ...appProcessEnv(process.env), GIT_CONFIG_GLOBAL: devNull } : process.env), ...(input.env ?? {}) })
   if (process.platform === "win32") return env // the shims are POSIX scripts
   const { PATH } = await withCommandGuardEnv(
     {},

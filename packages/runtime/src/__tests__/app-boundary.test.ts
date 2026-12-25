@@ -140,7 +140,7 @@ describe("boundaryRestartOptions", () => {
   it("refuses a restart that can no longer be enforced when the app requires it", () => {
     const b = makeBoundary({ enforce: "required" })
     expect(() => boundaryRestartOptions(b, { supportsFsZones: false })).toThrow(/app_boundary_unenforceable/)
-    expect(boundaryRestartOptions(makeBoundary(), { supportsFsZones: false })).toEqual({})
+    expect(boundaryRestartOptions(makeBoundary(), { supportsFsZones: false })).toEqual({ appSession: true })
   })
 })
 
@@ -301,6 +301,8 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
     const args = startSession.mock.calls[0]![0] as Record<string, unknown>
     expect(args.fsZones).toBeUndefined()
     expect(args.isolateHostContext).toBeUndefined()
+    // Still an app's session: the driver closes its environment.
+    expect(args.appSession).toBe(true)
     const w = warningsOf(events).join("\n")
     expect(w).toMatch(/NOT enforced on this session's native tools/)
     expect(w).toMatch(/cannot exclude the host repository's CLAUDE\.md\/AGENTS\.md/)

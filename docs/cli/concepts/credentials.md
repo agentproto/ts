@@ -134,11 +134,18 @@ launch itself sets.
 An agent session gets the credential of the account chosen for it. When none was
 chosen, it keeps one key if the daemon has it, the one of its model's provider:
 
-- a model written `provider/model` names it: `openrouter/...` keeps
+- the route the launch names, or the provider the CLI's model menu declares;
+- for a model that is not in the menu, its prefix: `openrouter/...` keeps
   `OPENROUTER_API_KEY`;
-- otherwise it is the CLI's own provider, else the provider of the CLI's default
-  model;
+- otherwise it is the CLI's own provider, else, for a name without a prefix, the
+  provider of the CLI's default model;
 - when none of these is known, no key is kept.
+
+This holds on every machine. Where the operating system offers no confinement
+(Windows, Linux without bubblewrap), an app's session can still read the user's
+files, a CLI's own settings and login included: only the variables are closed.
+
+`git` runs without the user's global settings in these commands.
 
 The rest of an app is not covered:
 

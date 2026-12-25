@@ -472,6 +472,7 @@ export function boundaryRestartOptions(
 ): {
   fsZones?: ReturnType<typeof boundaryToSandboxZones>
   isolateHostContext?: true
+  appSession: true
 } {
   const enforcement = assessBoundaryEnforcement({
     harnessSupportsFsZones: caps.supportsFsZones === true,
@@ -481,6 +482,7 @@ export function boundaryRestartOptions(
     throw new FsZoneError(`${APP_BOUNDARY_UNENFORCEABLE}: ${unenforceableMessage(b, enforcement.reasons)}`)
   }
   return {
+    appSession: true,
     ...(enforcement.enforced ? { fsZones: boundaryToSandboxZones(b) } : {}),
     ...(caps.supportsHostContextIsolation ? { isolateHostContext: true as const } : {}),
   }

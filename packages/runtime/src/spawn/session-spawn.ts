@@ -1221,7 +1221,7 @@ async function spawnAgentSessionOnce(
         // the async branch never carries one, but the zones still ride
         // through here so the two branches cannot diverge if that changes.
         ...(boundaryFsZones ? { fsZones: boundaryFsZones } : {}),
-        ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
+        ...(appBoundary ? { appSession: true } : {}), ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
         // Projected PreCompact hook (`defaults.nativeHooks`), local
         // claude-code only: this helper never serves a sandbox spawn, the
         // resolver still checks so the rule lives in one place.

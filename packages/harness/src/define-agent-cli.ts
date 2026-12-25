@@ -419,15 +419,16 @@ export function createAgentCliRuntime(
         !hasGatewayAuthToken &&
         (resolverCoupledGateway || !hasGatewayBaseUrl) &&
         (authSpec.enforce === "always" || authSpec.explicit === true)
-      if (opts?.fsZones) {
+      if (opts?.appSession || opts?.fsZones) {
         // An app's session gets a closed list of the daemon's variables. What
         // the launch adds below, and `opts.env`, come on top of it.
         const kept = appSessionEnv(definition, {
           env: ambientEnv,
           model: config?.options?.model,
+          routeKey: authSpec?.setEnv,
           accountChosen: engageAuth || authSpec?.explicit === true || hasGatewayAuthToken,
         })
-        for (const key of Object.keys(env)) if (!(key in kept) && !(key in composed.env)) delete env[key]
+        for (const key of Object.keys(env)) if (!Object.hasOwn(kept, key) && !Object.hasOwn(composed.env, key)) delete env[key]
       }
       if (authSpec && engageAuth) {
         // Scrub the conflicting credential(s)/toggles BEFORE setting this
@@ -543,9 +544,7 @@ export function createAgentCliRuntime(
       // Before anything reads the CLI's config files: from here on, an app's
       // session has its own (see `app-session-home.ts`).
       let appHome: AppSessionHome | undefined
-      const mayRead = appHomeDecl
-        ? insideRoots([cwd, ...opts!.fsZones!.readOnly, ...opts!.fsZones!.writable])
-        : undefined
+      const mayRead = opts?.fsZones ? insideRoots([cwd, ...opts.fsZones.readOnly, ...opts.fsZones.writable]) : undefined
       if (appHomeDecl && mayRead) {
         assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
         const made = prepareAppSessionHome(appHomeDecl, opts?.configDir)

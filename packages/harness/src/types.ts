@@ -1683,6 +1683,12 @@ export interface AgentCliStartOptions {
    */
   fsZones?: AgentCliFsZones
   /**
+   * The session belongs to an app: it gets a closed list of the host's
+   * variables (see `app-session-env.ts`). Set on every machine, also where no OS
+   * sandbox exists and `fsZones` is therefore absent; `fsZones` implies it.
+   */
+  appSession?: boolean
+  /**
    * Keep the host repo's instruction files out of the session's context.
    * claude-code: every ANCESTOR directory of `cwd` gets its CLAUDE.md /
    * CLAUDE.local.md / .claude/CLAUDE.md / .claude/rules/** added to the
