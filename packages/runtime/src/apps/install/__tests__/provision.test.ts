@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -297,6 +298,68 @@ describe("provisionApp (checks and replaced record)", () => {
   })
 })
 
+describe("provisionApp (a catalog read from an old copy)", () => {
+  const entry = (version: string, appId = "@acme/notes"): AppCatalogEntry =>
+    ({ appId, version, source: { kind: "agentapp", url: `https://example.test/${version}.agentapp`, sha256: "b".repeat(64), version } }) as AppCatalogEntry
+  const offer = (version: string, stale: boolean, catalogUrl = "https://catalog.example/a.json"): ProvisionCatalogOffer => ({ entry: entry(version), catalogUrl, ...(stale ? { stale: true } : {}) })
+
+  function setup(existing: InstalledApp | undefined, offers: ProvisionCatalogOffer[]) {
+    const staged: string[] = []
+    const installed: string[] = []
+    const deps: ProvisionDeps = {
+      getApp: () => existing,
+      listApps: () => (existing !== undefined ? [existing] : []),
+      appsDir: "/nonexistent/apps",
+      readDirIdentity: async () => undefined,
+      findCatalogOffers: async () => offers,
+      checkDataLocation: async () => undefined,
+      probeFolder: async () => "present",
+      installFromDir: async () => ({ ok: false, error: "unused" }),
+      stageEntry: async o => {
+        staged.push(o.entry.version ?? "?")
+        return { slug: "notes", tmpDir: "/nonexistent/apps/.tmp-notes", subdir: "", discard: async () => undefined }
+      },
+      installStaged: async (_s, o) => {
+        installed.push(o.entry.version ?? "?")
+        return { ok: true, record: record({ dir: "/nonexistent/apps/notes", version: o.entry.version }) }
+      },
+    }
+    return { deps, staged, installed }
+  }
+
+  it("an installed app is kept, with a reason, when its catalog can only be read from an old copy; nothing is staged or installed", async () => {
+    const existing = record({ dir: "/nonexistent/apps/notes", source: remote("https://catalog.example/a.json"), version: "1.0.0" })
+    const { deps, staged, installed } = setup(existing, [offer("2.0.0", true)])
+    const out = await provisionApp({ appId: "@acme/notes" }, deps)
+    expect(out).toMatchObject({ ok: true, action: "kept", reason: "catalog-stale", installedVersion: "1.0.0" })
+    if (out.ok) expect(out.message).toContain("could only be read from an old copy")
+    expect(staged).toEqual([])
+    expect(installed).toEqual([])
+  })
+
+  it("an app that is not installed is not installed from an old copy either", async () => {
+    const { deps, staged, installed } = setup(undefined, [offer("2.0.0", true)])
+    const out = await provisionApp({ appId: "@acme/notes", catalogUrl: "https://catalog.example/a.json" }, deps)
+    expect(out).toMatchObject({ ok: false })
+    if (!out.ok) expect(out.error).toContain("could only be read from an old copy")
+    expect(staged).toEqual([])
+    expect(installed).toEqual([])
+  })
+
+  it("a catalog that does not list the app at all still says so", async () => {
+    const { deps } = setup(undefined, [])
+    const out = await provisionApp({ appId: "@acme/notes" }, deps)
+    expect(out).toMatchObject({ ok: false, error: 'No catalog lists "@acme/notes".' })
+  })
+
+  it("a current entry is used and an old copy of another catalog is ignored", async () => {
+    const { deps, installed } = setup(undefined, [offer("9.0.0", true, "https://catalog.example/old.json"), offer("2.0.0", false)])
+    const out = await provisionApp({ appId: "@acme/notes" }, deps)
+    expect(out).toMatchObject({ ok: true, action: "installed" })
+    expect(installed).toEqual(["2.0.0"])
+  })
+})
+
 describe("probeFolder", () => {
   const err = (code: string) => Object.assign(new Error(code), { code })
   const dirStat = { isDirectory: () => true }
@@ -367,6 +430,9 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
   let client: Client
   let persistPath: string
   const dataDirs: string[] = []
+  // What the fake remote catalog answers: the entries, and whether they come from an old copy on disk.
+  const catalogState: { entries: AppCatalogEntry[]; stale: boolean } = { entries: [], stale: false }
+  const CATALOG = "https://catalog.example/app-catalog.json"
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "provision-int-"))
@@ -378,9 +444,18 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
       appRegistry: createAppRegistry({ persistPath }),
       appsDir: join(root, "state", "apps"),
       resolveAgentAdapter: async () => null,
-      loadCatalogConfig: async () => ({ catalog: { defaultSource: false } }),
+      loadCatalogConfig: async () => ({ catalog: { defaultSource: false, sources: [{ url: CATALOG }] } }),
       catalogCacheDir: join(root, "state", "cache", "catalog"),
-    } as Parameters<typeof registerAppTools>[1])
+      remoteCatalog: {
+        fetchSources: async (sources: readonly unknown[]) => ({
+          entries: [],
+          warnings: [],
+          bySource: sources.map(() => ({ ok: true, entries: catalogState.entries, stale: catalogState.stale })),
+        }),
+      },
+    } as unknown as Parameters<typeof registerAppTools>[1])
+    catalogState.entries = []
+    catalogState.stale = false
     const [ct, st] = InMemoryTransport.createLinkedPair()
     await server.connect(st)
     client = new Client({ name: "c", version: "0.0.0" })
@@ -481,5 +556,61 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
   it("asks for exactly one source", async () => {
     expect(isError(await call("app_provision", {}))).toBe(true)
     expect(isError(await call("app_provision", { dir: "/x", catalogUrl: "https://c.example/" }))).toBe(true)
+  })
+
+  /** A catalog entry for a packed bundle of APP at `version`, reachable as a file. */
+  async function publish(version: string): Promise<AppCatalogEntry> {
+    const src = join(root, `pub-${version}`)
+    await emit(src, version)
+    const out = join(root, `${APP.split("/")[1]}-${version}.agentapp`)
+    const { manifest } = await packApp({ appDir: src, out })
+    return { appId: APP, version, source: { kind: "agentapp", url: pathToFileURL(out).href, sha256: manifest.sha256, version } } as AppCatalogEntry
+  }
+
+  it("{appId, catalogUrl}: installs from the catalog, is unchanged until it lists a newer release, then updates; another catalog's entries are not read", async () => {
+    catalogState.entries = [await publish("1.0.0")]
+    const first = await call("app_provision", { appId: APP, catalogUrl: CATALOG })
+    expect(isError(first), JSON.stringify(parse(first))).toBe(false)
+    expect(parse(first)).toMatchObject({ appId: APP, action: "installed", offeredVersion: "1.0.0" })
+    const listed = parse(await call("app_list", { full: true }))
+    const item = (Array.isArray(listed) ? listed : listed.items).find((a: any) => a.appId === APP)
+    dataDirs.push(item.dataDir)
+    expect(item.source).toMatchObject({ kind: "agentapp", catalogId: { url: CATALOG } })
+    expect(parse(first).installedDir).toBe(item.dir)
+
+    const before = await readFile(persistPath)
+    expect(parse(await call("app_provision", { appId: APP, catalogUrl: CATALOG })).action).toBe("unchanged")
+    expect((await readFile(persistPath)).equals(before)).toBe(true)
+
+    const other = await call("app_provision", { appId: APP, catalogUrl: "https://elsewhere.example/c.json" })
+    expect(isError(other)).toBe(true)
+    expect(JSON.stringify(parse(other))).toContain("does not list")
+
+    catalogState.entries = [await publish("2.0.0")]
+    expect(parse(await call("app_provision", { appId: APP, catalogUrl: CATALOG }))).toMatchObject({ action: "updated", installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+  })
+
+  it("a catalog read from an old copy: an installed app is kept with a reason and the registry file does not change", async () => {
+    catalogState.entries = [await publish("1.0.0")]
+    expect(parse(await call("app_provision", { appId: APP })).action).toBe("installed")
+    const listed = parse(await call("app_list", { full: true }))
+    dataDirs.push((Array.isArray(listed) ? listed : listed.items).find((a: any) => a.appId === APP).dataDir)
+
+    catalogState.entries = [await publish("2.0.0")]
+    catalogState.stale = true
+    const before = await readFile(persistPath)
+    const kept = parse(await call("app_provision", { appId: APP }))
+    expect(kept).toMatchObject({ action: "kept", reason: "catalog-stale", installedVersion: "1.0.0" })
+    expect((await readFile(persistPath)).equals(before)).toBe(true)
+  })
+
+  it("a catalog read from an old copy never installs an app that is not installed", async () => {
+    catalogState.entries = [await publish("1.0.0")]
+    catalogState.stale = true
+    const before = parse(await call("app_list", { full: true }))
+    const res = await call("app_provision", { appId: APP })
+    expect(isError(res)).toBe(true)
+    expect(JSON.stringify(parse(res))).toContain("could only be read from an old copy")
+    expect(parse(await call("app_list", { full: true }))).toEqual(before)
   })
 })

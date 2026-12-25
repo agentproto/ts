@@ -24,7 +24,7 @@ export interface AppProvisionToolContext {
   readonly performInstall: typeof PerformInstall
   readonly resolveInstallDataDir: typeof ResolveInstallDataDir
   readonly installStaged: (staged: StagedApp, dataDir?: string, allowBuild?: boolean, catalogUrl?: string) => Promise<Awaited<ReturnType<typeof PerformInstall>>>
-  /** Every current catalog entry, with the catalog it comes from (stale ones are left out). */
+  /** Every catalog entry, with the catalog it comes from. One read from an old copy of its catalog is flagged `stale` and never installed from. */
   readonly catalogEntries: () => Promise<readonly ProvisionCatalogOffer[]>
   /** A check run before anything is written (a usage right, for instance). Absent: none. */
   readonly check?: ProvisionCheck
@@ -53,7 +53,12 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
       "If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. " +
       "Use `app_install` for an install the user asked for. " +
       "Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry; with `catalogUrl`, only that catalog is read). " +
-      "Returns `{appId, action, reason?, message?, installedVersion?, installedDir?, offeredVersion?}`, `installedDir` being the folder the installed app runs from, and `action` being `installed`, `updated`, `unchanged`, `kept` or `refused`. " +
+      "Returns `{appId, action, reason?, message?, refusal?, installedVersion?, installedDir?, offeredVersion?, replacedRecordPath?, warnings?, importBinding?}`: " +
+      "`installedDir` is the folder the installed app runs from, `action` is `installed`, `updated`, `unchanged`, `kept` or `refused`, " +
+      "`refusal` is a check's refusal as it gave it, `replacedRecordPath` is where the previous record was saved when its folder was gone, " +
+      "`warnings` are the install's own, and `importBinding` says which imports were bound. " +
+      "A catalog that could only be read from an old copy is never installed from: an installed app is `kept` (reason `catalog-stale`), a missing one is an error. " +
+      "A build runs only when updating a git app that was installed with its build agreed (as `app_resync` does); a new install never builds. " +
       "It never moves or deletes data and never retries by itself.",
     {
       dir: z.string().optional().describe("Absolute path of an app folder."),
@@ -91,7 +96,10 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
             },
             stageEntry: offer => stageEntry(offer.entry),
             installStaged: async (staged, offer) => {
-              const r = await ctx.installStaged(staged, undefined, false, offer.catalogUrl)
+              // The rule of `app_resync`: a git app keeps building only if it was installed with consent, recorded as `ui.build` on its record. A new install never builds.
+              const before = appRegistry.getApp(offer.entry.appId)
+              const build = before?.source?.kind === "git" && before.ui?.build !== undefined
+              const r = await ctx.installStaged(staged, undefined, build, offer.catalogUrl)
               return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
             },
             ...(ctx.check !== undefined ? { check: ctx.check } : {}),

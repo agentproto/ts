@@ -2683,7 +2683,7 @@ export function registerAppTools(
     loadLocalCatalog: () => loadAppCatalogFile(opts.catalogPath),
     preflightChecks: [], // where a check made before installing is registered
   })
-  registerAppProvisionTool(server, { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries.filter(r => !r.stale) })
+  registerAppProvisionTool(server, { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries })
 
   server.tool(
     "app_resync",

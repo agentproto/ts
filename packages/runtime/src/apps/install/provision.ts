@@ -20,6 +20,8 @@ export type ProvisionRequest =
 export interface ProvisionCatalogOffer {
   readonly entry: AppCatalogEntry
   readonly catalogUrl: string
+  /** Read from a copy kept on disk, because the catalog could not be reached. Never installed from. */
+  readonly stale?: boolean
 }
 
 /** What a check is asked about before anything is written. */
@@ -40,7 +42,7 @@ export interface ProvisionRefusal {
 export type ProvisionCheck = (candidate: ProvisionCandidate) => Promise<ProvisionRefusal | undefined>
 
 export type ProvisionAction = "installed" | "updated" | "unchanged" | "kept" | "refused"
-export type ProvisionKeptReason = "installed-by-hand" | "other-source" | "data-location" | "folder-unavailable" | "refused"
+export type ProvisionKeptReason = "installed-by-hand" | "other-source" | "data-location" | "folder-unavailable" | "catalog-stale" | "refused"
 
 export interface ProvisionResult {
   readonly appId: string
@@ -289,8 +291,25 @@ async function provisionCatalog<S extends ProvisionStaged>(request: { appId: str
   const existing = deps.getApp(request.appId)
   const recordedCatalog = existing?.source !== undefined && existing.source.kind !== "local" ? existing.source.catalogId : undefined
   // With no catalog named, the one the record came from is read first.
-  const offers = request.catalogUrl !== undefined ? found.filter(o => o.catalogUrl === request.catalogUrl) : found
+  const scoped = request.catalogUrl !== undefined ? found.filter(o => o.catalogUrl === request.catalogUrl) : found
+  // An old copy of a catalog tells what it listed, not what is current: nothing is installed or updated from it.
+  const offers = scoped.filter(o => o.stale !== true)
   const offer = offers.find(o => o.catalogUrl === recordedCatalog?.url) ?? offers[0]
+  if (offer === undefined && scoped.length > 0) {
+    const where = request.catalogUrl !== undefined ? `The catalog "${request.catalogUrl}"` : "The catalog"
+    if (existing === undefined) {
+      return { ok: false, error: `${where} could only be read from an old copy, so "${request.appId}" was not installed.` }
+    }
+    return {
+      ok: true,
+      appId: request.appId,
+      action: "kept",
+      reason: "catalog-stale",
+      message: `${where} could only be read from an old copy, so "${request.appId}" was left as it is.`,
+      ...(existing.version !== undefined ? { installedVersion: existing.version } : {}),
+      record: existing,
+    }
+  }
   if (offer === undefined) {
     return { ok: false, error: request.catalogUrl !== undefined ? `The catalog "${request.catalogUrl}" does not list "${request.appId}".` : `No catalog lists "${request.appId}".` }
   }

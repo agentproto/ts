@@ -20,6 +20,8 @@ describe("reservedActOf", () => {
     for (const t of ["agent_set_model", "agent_set_effort"]) expect(reservedActOf(t)).toBe("config_write")
     expect(reservedActOf("terminal_input")).toBe("session_drive")
     expect(reservedActOf("sandbox_exec")).toBe("host_exec_and_auth")
+    // An install on the host's own initiative is as reserved as the one a user asks for.
+    for (const t of ["app_install", "app_provision"]) expect(reservedActOf(t)).toBe("host_exec_and_auth")
     expect(reservedActOf("join_token_create")).toBe("host_exec_and_auth")
     for (const t of ["file_write", "file_delete", "device_revoke"]) expect(reservedActOf(t)).toBe("host_exec_and_auth")
     expect(reservedActOf("session_list")).toBeUndefined()
