@@ -68,6 +68,7 @@ import {
   type LineageHandoverOutcome,
 } from "./orchestration/lineage-handover.js"
 import { promptInputSchema } from "./spawn/field-schemas.js"
+import { answerParentlessReport } from "./automation/declared-failure.js"
 import { opaqueSchema } from "./tools/tool-schema-opaque.js"
 import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
@@ -1539,10 +1540,9 @@ export function registerAgentTools(
       }
       let parentId = self.parentSessionId
       if (!parentId || parentId === selfId) {
-        return fail(
-          "message_parent: this session has no recorded parent — it was " +
-            "spawned at the root, so there is no one to report up to."
-        )
+        const sched = await answerParentlessReport(registry, selfId, input)
+        if (sched) return sched.ok ? { content: [{ type: "text" as const, text: sched.text }] } : fail(sched.text)
+        return fail("message_parent: this session has no recorded parent — it was spawned at the root, so there is no one to report up to.")
       }
       let parent = registry.get(parentId)
       if (!parent) {

@@ -14,6 +14,17 @@ the operator allows it, otherwise delivered as `steer`. The result reports the
 tier actually applied. Errors if this session has no recorded parent or the
 parent is gone.
 
+A session started by a schedule (a cron job or a routine) has no parent. For
+it, `kind: "blocker"` declares that the run failed: the run is recorded as
+`errored` (`reason: "declared-failure"`, `ok: false`), counts toward the job's
+pause threshold, and the job's live owner, else its creator session, else the
+operator webhook is told once. The result's `delivered` says what really
+happened (`owner`, `creator`, `operator` or `none`); with `none` the failure is
+still recorded and shows in `cron_get` and `cron_runs` (and in `daemon_health` once the job pauses). Only
+the first declaration of a run is kept. Any other `kind` is delivered to a live
+owner or creator and refused when there is none. Only a session the scheduler
+itself launched can do this; the session's `origin` label is not trusted.
+
 Field detail cut from the schema lives here; each schema field description ends
 with a pointer like `Details: tool_help {name:"message_parent", topic:"interrupt"}`.
 

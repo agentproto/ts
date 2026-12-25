@@ -69,6 +69,14 @@ import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
 import { createSessionMessage } from "../messaging/session-message.js"
+import { isLiveSession } from "../orchestration/lineage-handover.js"
+import {
+  DECLARED_FAILURE_REASON,
+  attachDeclaredFailureHost,
+  operatorChannelReachable,
+  sanitizeDeclaration,
+  type DeclaredFailure,
+} from "./declared-failure.js"
 import {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
@@ -812,6 +820,33 @@ export function createCronScheduler(opts: {
   }
 
   /**
+   * Count one non-productive run against the job and auto-pause it at its
+   * threshold (`maxConsecutiveFailures`, default 2): the same accounting for a
+   * run that ended badly and for one that declared a failure afterwards.
+   */
+  const countFailure = (state: JobState, outcome: CronRunOutcome, endedAt: string): void => {
+    const { job } = state
+    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
+    job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
+    if (job.active && job.consecutiveFailures >= max) {
+      job.active = false
+      job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
+      state.cronInstance?.stop()
+      state.cronInstance = undefined
+      sessionEvents.emit({
+        type: "cron:unhealthy",
+        jobId: job.id,
+        label: job.label,
+        consecutiveFailures: job.consecutiveFailures,
+        lastOutcome: outcome,
+        reason: job.pausedReason,
+        ts: endedAt,
+      })
+      notifyAutoPause(job, job.pausedReason)
+    }
+  }
+
+  /**
    * Record a finished run in the ledger, emit its outcome event, and apply the
    * health check (consecutive-failure counter → auto-pause + `cron:unhealthy`).
    * One place for both the observed and unobserved paths.
@@ -859,35 +894,164 @@ export function createCronScheduler(opts: {
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
     } else if (!stopped) {
-      sessionEvents.emit({ type: "cron:failed", jobId: job.id, label: job.label, error: runError ?? summary, ts: endedAt })
+      sessionEvents.emit({
+        type: "cron:failed",
+        jobId: job.id,
+        label: job.label,
+        error: runError ?? summary,
+        ts: endedAt,
+        ...(obs.reason === DECLARED_FAILURE_REASON ? declaredEventFields(sessionId) : {}),
+      })
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome
 
-    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
     if (productive) {
       job.consecutiveFailures = 0
     } else if (!stopped) {
-      job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
-      if (job.active && job.consecutiveFailures >= max) {
-        job.active = false
-        job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
-        state.cronInstance?.stop()
-        state.cronInstance = undefined
-        sessionEvents.emit({
-          type: "cron:unhealthy",
-          jobId: job.id,
-          label: job.label,
-          consecutiveFailures: job.consecutiveFailures,
-          lastOutcome: outcome,
-          reason: job.pausedReason,
-          ts: endedAt,
-        })
-        notifyAutoPause(job, job.pausedReason)
-      }
+      countFailure(state, outcome, endedAt)
     }
     persistNow()
   }
+
+  // ── Declared failures ─────────────────────────────────────────────
+  // A session this scheduler launched can say its run failed (`message_parent`
+  // with kind "blocker"). Only a session the scheduler itself launched counts:
+  // the session's own `origin` label is a free field and is never trusted.
+
+  const MAX_TRACKED_SESSIONS = 2000
+  const MAX_FORWARDED_REPORTS = 5
+  const launchedBy = new Map<string, string>()
+  const declarations = new Map<string, DeclaredFailure>()
+  const declaring = new Map<string, Promise<DeclaredFailure>>()
+  const forwarded = new Map<string, number>()
+  const trim = <V,>(m: Map<string, V>): void => {
+    while (m.size > MAX_TRACKED_SESSIONS) m.delete(m.keys().next().value as string)
+  }
+
+  /** `cron:failed` extras for a run whose declaration only the operator channel can hear. */
+  const declaredEventFields = (sessionId: string | undefined): { declared?: true } => {
+    const d = sessionId ? declarations.get(sessionId) : undefined
+    return d && (d.delivered === "operator" || d.delivered === "none") ? { declared: true } : {}
+  }
+
+  /** A live owner first, then a live creator session. A dead one is skipped, not a dead end. */
+  const tellJobRecipient = async (
+    job: CronJob,
+    sessionId: string,
+    kind: "blocker" | "report" | "question" | "done" | "notice",
+    text: string,
+    correlationId: string,
+  ): Promise<{ delivered: "owner" | "creator"; recipient: string } | undefined> => {
+    const candidates: Array<["owner" | "creator", string | undefined]> = [
+      ["owner", job.ownedBy],
+      ["creator", job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined],
+    ]
+    const tried = new Set<string>()
+    for (const [role, to] of candidates) {
+      if (!to || tried.has(to)) continue
+      tried.add(to)
+      const desc = registry.get(to)
+      if (!desc || !isLiveSession(desc)) continue
+      try {
+        const msg = createSessionMessage({
+          to,
+          from: { relation: "system" },
+          kind,
+          urgency: "next-turn",
+          correlationId,
+          text: `Scheduled job ${job.label ?? job.id} (session ${sessionId}) ${kind === "blocker" ? "declared that its run failed" : `reported (${kind})`}: ${text}`,
+          data: { jobId: job.id, sessionId, ...(job.label ? { label: job.label } : {}) },
+        })
+        await registry.sendMessage(msg, { source: "cron", origin: job.id })
+        return { delivered: role, recipient: to }
+      } catch {
+        /* try the next recipient */
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * A declaration that comes after the run was recorded: the ledger row, the
+   * job's last result and its failure count follow it, once. While the run is
+   * still observed, the observer reads the declaration instead.
+   */
+  const amendFinishedRun = (state: JobState, sessionId: string, decl: DeclaredFailure): void => {
+    if (state.runningSessionId === sessionId) return
+    const history = runHistory.get(state.job.id)
+    const run = history?.find(r => r.sessionId === sessionId && r.ok)
+    if (!history || !run) return
+    run.ok = false
+    run.outcome = "errored"
+    run.reason = DECLARED_FAILURE_REASON
+    run.error = decl.text
+    run.result = `errored: session ${sessionId} ${decl.text}`
+    if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
+    if (history[history.length - 1] === run) {
+      state.job.lastResult = { ok: false, summary: run.result }
+      state.job.lastOutcome = "errored"
+      countFailure(state, "errored", decl.at)
+    }
+    sessionEvents.emit({
+      type: "cron:failed",
+      jobId: state.job.id,
+      label: state.job.label,
+      error: run.result,
+      ts: decl.at,
+      ...declaredEventFields(sessionId),
+    })
+    persistNow()
+  }
+
+  attachDeclaredFailureHost(registry, {
+    launched: sessionId => {
+      const jobId = launchedBy.get(sessionId)
+      return jobId !== undefined && jobs.has(jobId)
+    },
+    read: sessionId => declarations.get(sessionId),
+    async declare(sessionId, rawText) {
+      const jobId = launchedBy.get(sessionId)
+      const state = jobId ? jobs.get(jobId) : undefined
+      if (!state) return undefined
+      const earlier = declaring.get(sessionId)
+      if (earlier) return { ...(await earlier), first: false }
+      // Registered before the first await: a second declaration racing this
+      // one finds it and sends nothing.
+      const settle = (async (): Promise<DeclaredFailure> => {
+        const decl: DeclaredFailure = {
+          text: (await sanitizeDeclaration(rawText)) || "the run declared a failure",
+          at: new Date().toISOString(),
+          delivered: "none",
+          first: true,
+        }
+        declarations.set(sessionId, decl)
+        trim(declarations)
+        const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
+        if (sent) Object.assign(decl, sent)
+        else if (operatorChannelReachable()) decl.delivered = "operator"
+        amendFinishedRun(state, sessionId, decl)
+        return decl
+      })()
+      declaring.set(sessionId, settle)
+      trim(declaring)
+      return { ...(await settle) }
+    },
+    async forward(sessionId, rawText, kind) {
+      const jobId = launchedBy.get(sessionId)
+      const state = jobId ? jobs.get(jobId) : undefined
+      if (!state) return undefined
+      const sentSoFar = forwarded.get(sessionId) ?? 0
+      if (sentSoFar >= MAX_FORWARDED_REPORTS) return undefined
+      const k = (["report", "question", "done", "notice"] as const).find(x => x === kind) ?? "report"
+      const sent = await tellJobRecipient(state.job, sessionId, k, await sanitizeDeclaration(rawText), `cron-report:${state.job.id}:${sessionId}:${sentSoFar}`)
+      if (sent) {
+        forwarded.set(sessionId, sentSoFar + 1)
+        trim(forwarded)
+      }
+      return sent
+    },
+  })
 
   /**
    * Spawn phase of one run: takes the leases, executes the action, advances
@@ -917,6 +1081,10 @@ export function createCronScheduler(opts: {
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
+      if (result.sessionId && (result.observe ?? true)) {
+        launchedBy.set(result.sessionId, job.id)
+        trim(launchedBy)
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
       result = { ok: false, summary: error }

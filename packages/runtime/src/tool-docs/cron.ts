@@ -158,6 +158,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "It really runs the action: a `command` or `agent` job does its work.",
         "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
         "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
+        "A session the job launched can declare that its run failed with `message_parent` kind `blocker`. The run is then `errored` with `reason: \"declared-failure\"` and `ok: false`, counts toward `maxConsecutiveFailures`, and is never inferred from what the agent wrote. Only the first declaration of a run is kept and sent. The turn observer follows the first turn only: a declaration made later still corrects the run's ledger row, its last result and its failure count, and still tells the recipient. A job nobody can be told about keeps the declaration in `cron_get` and `cron_runs`.",
       ],
     },
     cron_runs: {
