@@ -19,8 +19,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { httpsUrl as normalizeHttpsUrl, readEntitlementKeys } from "./entitlement-keys.js"
-import type { EntitlementKey } from "./entitlement.js"
+import { httpsUrl as normalizeHttpsUrl, readEntitlementKeys, type EntitlementKey } from "./entitlement-keys.js"
 import type { AppSource } from "./registry.js"
 
 export type { AppSource, EntitlementKey }
@@ -228,8 +227,17 @@ const AppSourceSchema: z.ZodType<AppSource> = z.discriminatedUnion("kind", [
   }),
 ])
 
+/** An https address a screen will show or open: no credentials, no
+ *  backslash; read in its normalised form. */
 const httpsUrlSchema = (what: string) =>
-  z.string().regex(/^https:\/\/[^\s]+$/i, `${what} must be an https URL`)
+  z.string().transform((value, ctx) => {
+    const url = normalizeHttpsUrl(value)
+    if (url === undefined) {
+      ctx.addIssue({ code: "custom", message: `${what} must be an https URL` })
+      return z.NEVER
+    }
+    return url
+  })
 
 const paidShape = {
   entitlement: z.object({ required: z.literal(true), purchaseUrl: httpsUrlSchema("purchaseUrl") }).optional(),
@@ -255,7 +263,10 @@ export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object(
   icon: z.string().optional(),
   version: z.string().optional(),
   publisher: z.string().optional(),
-  publisherUrl: httpsUrlSchema("publisherUrl").optional(),
+  publisherUrl: z
+    .string()
+    .regex(/^https:\/\/[^\s]+$/i, "publisherUrl must be an https URL")
+    .optional(),
   tagline: z.string().min(1).optional(),
   longDescription: z.string().min(1).optional(),
   screenshots: screenshotsShape.optional(),

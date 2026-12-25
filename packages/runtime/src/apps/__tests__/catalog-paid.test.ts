@@ -46,8 +46,19 @@ describe("paid entries", () => {
     expect(AppCatalogEntrySchema.parse(free)).toEqual(free)
   })
 
-  it.each([["http://shop.example.test/buy"], ["not a url"]])("refuses the purchase address %s", purchaseUrl => {
+  it.each([
+    ["http://shop.example.test/buy"],
+    ["not a url"],
+    ["https://trusted.example@evil.example/"],
+    ["https://user:pw@shop.example.test/buy"],
+    ["https://shop.example.test\\evil.example/"],
+  ])("refuses the purchase address %s", purchaseUrl => {
     expect(AppCatalogEntrySchema.safeParse({ ...paid, entitlement: { required: true, purchaseUrl } }).success).toBe(false)
+  })
+
+  it("reads the purchase address in its normalised form", () => {
+    const parsed = AppCatalogEntrySchema.parse({ ...paid, entitlement: { required: true, purchaseUrl: "https://SHOP.Example.test" } })
+    expect(parsed.entitlement?.purchaseUrl).toBe("https://shop.example.test/")
   })
 
   it("keeps the schema shape-only for a paid entry without a release date, and reports it for verification", () => {
@@ -63,6 +74,19 @@ describe("showcases", () => {
   it("an entry schema without `source` rejects a showcase (what a daemon before this change does)", () => {
     expect(AppCatalogEntrySchema.safeParse(showcase).success).toBe(false)
     expect(AppCatalogShowcaseSchema.safeParse(showcase).success).toBe(true)
+  })
+
+  it.each([["https://trusted.example@evil.example/"], ["https://a.example.test\\b"], ["http://a.example.test/"]])(
+    "refuses the publisher catalog address %s",
+    publisherCatalogUrl => {
+      expect(AppCatalogShowcaseSchema.safeParse({ ...showcase, publisherCatalogUrl }).success).toBe(false)
+    },
+  )
+
+  it("reads the publisher catalog address in its normalised form", () => {
+    expect(AppCatalogShowcaseSchema.parse({ ...showcase, publisherCatalogUrl: "https://SHOP.example.test" }).publisherCatalogUrl).toBe(
+      "https://shop.example.test/",
+    )
   })
 
   it("needs the publisher catalog address", () => {
@@ -121,6 +145,25 @@ describe("catalog keys", () => {
     expect(res.bySource[0]?.keys).toEqual([good])
     expect(res.bySource[0]?.latestCoveredUrl).toBeUndefined()
     expect(res.warnings).toHaveLength(4)
+  })
+
+  it("keeps one key when a keyId is announced twice with the same key", async () => {
+    const url = "https://a.example.test/apps.json"
+    const key = { keyId: "k1", publicKey: spki() }
+    const res = await client({ [url]: { entries: [], keys: [key, { ...key }] } }).fetchSources([{ url }])
+    expect(res.bySource[0]?.keys).toEqual([key])
+    expect(res.warnings).toEqual([])
+  })
+
+  it("drops every key of a keyId announced with different keys, and warns", async () => {
+    const url = "https://a.example.test/apps.json"
+    const other = { keyId: "k2", publicKey: spki() }
+    const res = await client({
+      [url]: { entries: [], keys: [{ keyId: "k1", publicKey: spki() }, other, { keyId: "k1", publicKey: spki() }] },
+    }).fetchSources([{ url }])
+    expect(res.bySource[0]?.keys).toEqual([other])
+    expect(res.warnings).toHaveLength(1)
+    expect(res.warnings[0]).toContain('"k1"')
   })
 
   it("a catalog without keys has none", async () => {

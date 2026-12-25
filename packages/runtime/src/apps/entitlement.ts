@@ -35,19 +35,14 @@
 
 import { canonicalAppId, isSameApp } from "@agentproto/apps"
 import { nodeCryptoProvider } from "@agentproto/secrets/pairing"
-import { httpsUrl, text } from "./entitlement-keys.js"
+import { httpsUrl, text, type EntitlementKey } from "./entitlement-keys.js"
+
+export type { EntitlementKey }
 
 export const ENTITLEMENT_TOKEN_TYPE = "agentproto-entitlement+jwt"
 
 /** Longest token accepted, in characters. */
 export const ENTITLEMENT_MAX_CHARS = 8192
-
-export interface EntitlementKey {
-  /** Matched against the token's `kid` header. */
-  readonly keyId: string
-  /** Ed25519 public key, base64 of its SPKI DER encoding. */
-  readonly publicKey: string
-}
 
 export interface Entitlement {
   readonly licenseId: string

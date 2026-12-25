@@ -6,7 +6,14 @@
  */
 
 import { createPublicKey } from "node:crypto"
-import type { EntitlementKey } from "./entitlement.js"
+
+export interface EntitlementKey {
+  /** Matched against the token's `kid` header. */
+  readonly keyId: string
+  /** Ed25519 public key, base64 of its SPKI DER encoding. */
+  readonly publicKey: string
+}
+
 
 export function text(value: unknown, max = 256): string | undefined {
   return typeof value === "string" && value.length > 0 && value.length <= max && !/[\p{Cc}]/u.test(value)
@@ -58,5 +65,28 @@ export function readEntitlementKeys(raw: unknown): { keys: EntitlementKey[]; war
       keys.push({ keyId, publicKey })
     }
   }
-  return { keys, warnings }
+  return { keys: dropAmbiguous(keys, warnings), warnings }
+}
+
+/** One key per `keyId`: a repeated identical key is kept once; a `keyId`
+ *  announced with different keys is dropped entirely (`verifyEntitlement`
+ *  accepts a signature from ANY key of that id, so which one counts must not
+ *  depend on order). */
+function dropAmbiguous(keys: EntitlementKey[], warnings: string[]): EntitlementKey[] {
+  const byId = new Map<string, Set<string>>()
+  for (const k of keys) {
+    const set = byId.get(k.keyId) ?? new Set<string>()
+    set.add(k.publicKey)
+    byId.set(k.keyId, set)
+  }
+  const out: EntitlementKey[] = []
+  const done = new Set<string>()
+  for (const k of keys) {
+    if (done.has(k.keyId)) continue
+    done.add(k.keyId)
+    const distinct = byId.get(k.keyId)!
+    if (distinct.size === 1) out.push(k)
+    else warnings.push(`keys: keyId "${k.keyId}" is announced with ${distinct.size} different keys`)
+  }
+  return out
 }

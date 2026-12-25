@@ -249,7 +249,12 @@ A catalog document can announce, besides `entries`:
 publishes, and no others. `app_catalog`'s remote client returns them per
 source, next to that source's address (`bySource[].url` and its normalised
 form `catalogUrl`, the form an entitlement's `catalog` claim takes); they are
-never merged across sources.
+never merged across sources. A `keyId` announced twice with different keys is
+dropped (all of its keys) with a warning; announced twice with the same key, it
+is kept once. When a source cannot be reached, its keys come from the last copy
+read (`stale: true`), so a key withdrawn since may still be listed there.
+`purchaseUrl` and `publisherCatalogUrl` are read in normalised form and refused
+when they carry credentials or a backslash.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
 this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`
