@@ -102,6 +102,7 @@ import { loadWorkspacesConfig, getActiveWorkspace } from "../config/workspaces-c
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/boundary.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
+import { withDeclaringApp } from "../apps/app-call-caller.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
@@ -2944,7 +2945,8 @@ export function createWorkflowRunner(opts: {
       return run
     },
 
-    startFromFile: async (args) => {
+    startFromFile: async (given) => {
+      const args = withDeclaringApp(given, opts.appRegistry)
       if (!compileWorkflow) {
         throw new Error(
           "workflow file execution requires a compileWorkflow callback to be configured on the runner",
@@ -3004,13 +3006,11 @@ export function createWorkflowRunner(opts: {
       const runId = `wfrun_${randomUUID()}`
       // F25: resolved BEFORE the run record so `cwd` is recorded even when
       // defaulted (never a silent "/" — see resolveRunCwd).
-      const cwd = await resolveRunCwd(opts.appRegistry, handle.id, args.cwd)
+      const cwd = await resolveRunCwd(opts.appRegistry, handle.id, args.cwd ?? opts.appRegistry?.getApp(args.appId ?? "")?.dir)
       // App-attributed run with no caller cwd/workspace: its agent-step
       // sessions belong to the app's own workspace (`app-<slug>`), never
       // "default". Only an already-registered workspace is used.
-      const runAppId = resolveAppProvenance(opts.appRegistry, handle.id, {
-        ...(args.appId !== undefined ? { appId: args.appId } : {}),
-      }).appId
+      const runAppId = args.appId ?? resolveAppProvenance(opts.appRegistry, handle.id, {}).appId
       const workspaceSlug =
         args.workspaceSlug ??
         (args.cwd === undefined && runAppId !== undefined ? await ownedAppWorkspaceSlug(runAppId) : undefined)

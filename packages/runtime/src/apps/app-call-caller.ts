@@ -165,6 +165,16 @@ export function declaringAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listA
 }
 
 /**
+ * A run started from a file belongs to the app that declares that file, unless the caller named one. The file says it even when two
+ * apps declare a workflow of the same id, where the id alone names neither and the run's agents would be held to no app.
+ */
+export function withDeclaringApp<T extends { path: string; appId?: string }>(args: T, appRegistry: Pick<AppRegistry, "listApps"> | undefined): T {
+  if (args.appId !== undefined || appRegistry === undefined) return args
+  const appId = declaringAppOfWorkflowFile(appRegistry, args.path)
+  return appId === undefined ? args : { ...args, appId }
+}
+
+/**
  * What one `app_call` runs as: the calling app, and a function that runs the call with the session behind the token added to the
  * sessions behind the run (so the provider's tools are judged for it as if it called them, however deep the chain of apps goes).
  * The session's own explicit refusal of `app_call`, and the rules written for it, are judged first, as if it had called the tool.

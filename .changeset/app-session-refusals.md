@@ -13,6 +13,8 @@ A session of an app can no longer ask the daemon for what would act outside the 
 
 Reading other sessions is not covered by this change.
 
+A workflow run started from a file belongs to the app that declares that file, also when two installed apps have a workflow of the same id: its agents are then held in that app's directories, and its default `cwd` is the app's.
+
 An A2A task whose session ended without finishing a turn is now reported failed, not completed.
 
 The address check of outgoing webhooks now also recognizes an IPv4 address written as an IPv6 one in hexadecimal.

@@ -41,6 +41,14 @@ const agentSession = (): AgentSessionLike => ({
   async close() {},
 })
 
+const emitApp = async (id: string, dir: string): Promise<void> => {
+  await defineApp({
+    id, name: id,
+    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }, { ref: "own-forbidden" }] }), body: "Work." }],
+    workflows: ["host_load", "config_set"].map((tool, i) => defineWorkflow({ id: i === 0 ? "own" : "own-forbidden", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool, inputs: i === 0 ? {} : { key: "defaults.recap.enabled", value: true } }] })),
+  } as never).emit(dir)
+}
+
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "app-refusals-gw-"))
   vi.stubEnv("HOME", home)
@@ -62,11 +70,7 @@ beforeEach(async () => {
   const { initDataRoot } = await import("../apps/data-markers.js")
   initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
   appDir = await mkdtemp(join(home, "app-"))
-  await defineApp({
-    id: APP, name: APP,
-    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }, { ref: "own-forbidden" }] }), body: "Work." }],
-    workflows: ["host_load", "config_set"].map((tool, i) => defineWorkflow({ id: i === 0 ? "own" : "own-forbidden", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool, inputs: i === 0 ? {} : { key: "defaults.recap.enabled", value: true } }] })),
-  } as never).emit(appDir)
+  await emitApp(APP, appDir)
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
     workspace, specs: [], port: await freePort(), boot: false, persist: false, persistPath: join(home, "sessions.json"),
@@ -229,6 +233,17 @@ describe("the session of an app on a real daemon", () => {
     const row = gateway.sessions.get(sessionId!)
     expect(boundaryFromMeta(row?.meta)).toEqual(boundary)
     expect(row?.cwd).toBe(appDir)
+  })
+
+  it("a run of a declared workflow file belongs to that app, even when another app has a workflow of the same id", async () => {
+    const other = await mkdtemp(join(home, "app-"))
+    await emitApp("@acme/other", other)
+    for (const dir of [appDir, other]) expect((await call("app_install", { dir })).isError).toBe(false)
+    for (const [dir, appId] of [[appDir, APP], [other, "@acme/other"]] as const) {
+      // No session behind the call, as from a routine.
+      const { runId } = jsonOf<{ runId: string }>(await call("workflow_run_file", { path: await workflowPath(dir) }))
+      expect(jsonOf(await call("workflow_status", { runId, full: true }))).toMatchObject({ appId, cwd: dir })
+    }
   })
 
   it("runs a workflow its app declares, as its app, and no other file", async () => {
