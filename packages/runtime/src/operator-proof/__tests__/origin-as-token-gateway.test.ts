@@ -105,7 +105,9 @@ const OPERATOR = (base: string, s: (typeof SURFACES)[number]): Record<string, st
 const CREDENTIALS: readonly Credential[] = [
   { name: "the daemon token", headers: () => ({ authorization: `Bearer ${TOKEN}` }), absent: () => true, closed: () => true },
   { name: "an operator proof", headers: OPERATOR, absent: () => false, closed: () => true },
-  { name: "a session proof", headers: () => ({ [SESSION_TOKEN_HEADER]: mintSessionToken("s-origin-test") }), absent: () => false, closed: () => true },
+  { name: "a paired device proof", headers: (base, s) => operatorCredentialHeaders({ url: `${base}${s.path}`, method: s.method, ...(s.body !== undefined ? { body: s.body } : {}), env: {}, origin: "paired:01234567" }), absent: () => false, closed: () => true },
+  // Closing never opens a route a session has not today: a session proof alone is refused in both settings.
+  { name: "a session proof", headers: () => ({ [SESSION_TOKEN_HEADER]: mintSessionToken("s-origin-test") }), absent: () => false, closed: () => false },
   { name: "an Origin of the list", headers: () => ({ origin: "http://localhost:3000" }), absent: () => true, closed: () => false },
   { name: "a foreign Origin", headers: () => ({ origin: "http://evil.example" }), absent: () => false, closed: () => false },
   { name: "a same-origin read from a daemon page", headers: base => ({ "sec-fetch-site": "same-origin", referer: `${base}/apps/some-app/ui` }), absent: s => s === "protected read" || s === "terminal", closed: () => false },
@@ -130,6 +132,15 @@ describe("what stands in for the daemon token: credential x setting x surface", 
       }
     }
   }
+})
+
+describe("closing the setting never opens anything a credential did not have", () => {
+  it("for every credential but the operator and a paired device, accepted once closed implies accepted with the setting absent", () => {
+    for (const cred of CREDENTIALS) {
+      if (cred.name === "an operator proof" || cred.name === "a paired device proof") continue
+      for (const s of SURFACES) if (cred.closed(s.name)) expect(cred.absent(s.name), `${cred.name} / ${s.name}`).toBe(true)
+    }
+  })
 })
 
 describe("the setting itself and the counts", () => {

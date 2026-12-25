@@ -820,11 +820,6 @@ export async function startHttpServer(
     const facts = { origin: typeof origin === "string" && originAllowed(origin), widget: embedTokenTrusted(req), sameOrigin: sameOriginAppUiRead(req) }
     if (acceptedWithoutToken(req, facts)) return "ok"
 
-
-
-
-
-
     return header ? "bad" : "missing"
   }
 

@@ -5,7 +5,7 @@
  *
  * `"allow"` (the default, and what an absent key means): they may, as before.
  * `"refuse"`: `Origin` and `Sec-Fetch-Site`/`Referer` no longer replace the
- * token; a valid proof (operator, paired device, session) does. `Origin` keeps
+ * token; a valid operator proof or paired-device proof does (a session proof does not: closing never opens a route a session has not today). `Origin` keeps
  * its one other role, refusing a foreign page (`guardBrowserOrigin`, unchanged).
  * A widget token (`?et=`) is still accepted and is counted apart.
  *
@@ -172,7 +172,7 @@ export function acceptedBy(req: IncomingMessage, path: AcceptancePath): "ok" {
  *
  * Setting absent or `"allow"`: exactly the branches there were (an allowed
  * `Origin`, a widget token, a same-origin read), and a proof is not consulted.
- * `"refuse"`: a valid proof, else a widget token.
+ * `"refuse"`: a valid operator or paired-device proof, else a widget token.
  */
 export function acceptedWithoutToken(req: IncomingMessage, facts: AcceptanceFacts): "ok" | undefined {
   if (!originAsTokenClosed()) {
@@ -187,7 +187,8 @@ export function acceptedWithoutToken(req: IncomingMessage, facts: AcceptanceFact
   } catch {
     kind = undefined
   }
-  if (kind === "operator" || kind === "paired" || kind === "session") return acceptedBy(req, "proof")
+  // Only the operator and a paired device stand in for the token: a session, a scope, a claim or an app device never do.
+  if (kind === "operator" || kind === "paired") return acceptedBy(req, "proof")
   if (facts.widget) return acceptedBy(req, "widget")
   return undefined
 }
