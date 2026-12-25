@@ -1,12 +1,20 @@
 /**
- * A person's consent to run an agent routine, kept by the daemon (never in the
- * card: an `enabled: true` in a card is not consent).
+ * A person's consent to run an agent routine or an app routine, kept by the daemon (never in the
+ * routine's file: an `enabled: true` in a card is not consent).
  *
- * Consent is stored under the routine's full name (`agent:<cardKey>/<id>`) next
- * to a fingerprint of what the person agreed to: the schedule and the target
- * (not the description) and, for a workflow target, of the file it points to. A card that changes either no longer matches, so the
- * routine goes back off and the change is recorded as `revoked`. Consent for a
- * card that disappears is kept, so the same card coming back unchanged is on again.
+ * Consent is stored under the routine's full name (`agent:<cardKey>/<id>`, or the app routine's host id
+ * `<appId>/<id>`) next to a fingerprint of what the person agreed to: the schedule, the target and the
+ * trigger identity (not the description, not `enabled`) and, for a workflow target, the file it points to.
+ * A routine that changes any of them no longer matches, so it goes back off and the change is recorded as
+ * `revoked`. Consent for a card that disappears is kept, so the same card coming back unchanged is on again.
+ * An app routine is switched on with the app (`routineState`); here it only carries the fingerprint it was
+ * switched on for.
+ *
+ * Two limits of the `v2:` move, both known: a `v1:` consent is upgraded when its schedule, target and file still
+ * match, so an `identity` change made while a daemon of the `v1:` format was stopped is absorbed by the upgrade;
+ * and `identity` is fingerprinted, but the cron job still runs as the identity the host derives (the owning agent,
+ * or the system for an app routine) until the cron side reads `identity` too.
+ * A daemon downgraded to the `v1:` format reads every `v2:` consent as changed and switches those routines off.
  *
  * File shape: `{ consent: { [name]: { fingerprint, at } }, revoked: { [name]: { at, reason } } }`,
  * written atomically (temp file + rename), like the reconciler state.
@@ -16,6 +24,9 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { RoutineFrontmatter } from "@agentproto/routine"
+
+/** The fingerprint format written now. An older `v1:` consent (no identity) is upgraded in place when it still matches. */
+export const FINGERPRINT_VERSION = "v2"
 
 export interface AgentRoutineConsent {
   consent: Map<string, { fingerprint: string; at: string }>
@@ -46,8 +57,9 @@ export function workflowFileState(path: string): TargetFileState {
 }
 
 /**
- * Fingerprint of what a person consents to: `v1:<definition>:<file>`. The definition is the schedule and the
- * target as written (not the description). The file part covers what a workflow target points to (its real
+ * Fingerprint of what a person consents to: `v2:<definition>:<file>`. The definition is the schedule, the
+ * target as written and the trigger identity (the routine's `identity`, else the one the host derives),
+ * never the description or `enabled`. The file part covers what a workflow target points to (its real
  * path and content hash), so editing the workflow, or swapping a link, changes it. `-` means no file
  * (a tool or agent target: the target as written is all there is), `unresolved` that the target does not
  * resolve at the moment, `missing` that it resolves to a file that cannot be read.
@@ -56,10 +68,22 @@ export function fingerprintFilePart(file?: TargetFileState): string {
   return file === undefined ? "-" : typeof file === "string" ? file : sha(`${file.realpath}\n${file.sha256}`)
 }
 
-export function agentRoutineFingerprint(frontmatter: Pick<RoutineFrontmatter, "schedule" | "target">, file?: TargetFileState): string {
-  const part = fingerprintFilePart(file)
-  return `v1:${sha(JSON.stringify(stable({ schedule: frontmatter.schedule, target: frontmatter.target })))}:${part}`
+export function agentRoutineFingerprint(
+  frontmatter: Pick<RoutineFrontmatter, "schedule" | "target"> & { identity?: unknown },
+  file?: TargetFileState,
+  derivedIdentity?: unknown,
+): string {
+  const identity = frontmatter.identity ?? derivedIdentity ?? null
+  return `${FINGERPRINT_VERSION}:${sha(JSON.stringify(stable({ schedule: frontmatter.schedule, target: frontmatter.target, identity })))}:${fingerprintFilePart(file)}`
 }
+
+/** The `v1:` fingerprint of the same routine (schedule and target only): what a consent stored before `v2:` was bound to. */
+export function legacyRoutineFingerprint(frontmatter: Pick<RoutineFrontmatter, "schedule" | "target">, file?: TargetFileState): string {
+  return `v1:${sha(JSON.stringify(stable({ schedule: frontmatter.schedule, target: frontmatter.target })))}:${fingerprintFilePart(file)}`
+}
+
+/** True for a `v1:` fingerprint: a caller that read it before the upgrade to `v2:` holds a stale read. Anything else that differs is a plain mismatch. */
+export const isStaleFingerprintFormat = (fingerprint: string): boolean => fingerprint.startsWith("v1:")
 
 /**
  * `changed`: the person must consent again. `held`: only the target stopped resolving (an app lost a bundled
@@ -70,6 +94,17 @@ export function compareFingerprint(stored: string, current: string): "same" | "c
   const [sv, sd] = stored.split(":")
   const [cv, cd, cf] = current.split(":")
   return sv === cv && sd === cd && cf === "unresolved" ? "held" : "changed"
+}
+
+/**
+ * {@link compareFingerprint} for a stored consent of any format. A `v1:` consent is compared with the routine's
+ * `v1:` fingerprint now (`legacy`): when it still matches, the answer is `upgrade` (store `current` in its place,
+ * the routine stays on); any real change still answers `changed`.
+ */
+export function compareConsent(stored: string, current: string, legacy: string): "same" | "changed" | "held" | "upgrade" {
+  if (!stored.startsWith("v1:")) return compareFingerprint(stored, current)
+  const verdict = compareFingerprint(stored, legacy)
+  return verdict === "same" ? "upgrade" : verdict
 }
 
 export function loadAgentRoutineConsent(path: string | undefined): AgentRoutineConsent {
