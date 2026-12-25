@@ -22,6 +22,7 @@ export interface NativeToolDeclaration {
  * To declare a tool: add it here, then delete its name from that list.
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
+  { name: "app_install_plan", access: "read" },
   { name: "app_setup_run", access: "write" },
   { name: "app_setup_status", access: "read" },
   { name: "approval_rules_propose", access: "write" },

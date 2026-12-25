@@ -25,6 +25,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "app_data_list",
   "app_data_read",
   "app_external_list",
+  "app_install_plan",
   "app_list",
   "app_session_events",
   "app_session_tree",

@@ -90,6 +90,7 @@ registerReviewTools: review_run, review_status, review_cancel, review_ledger, re
 registerJuryTools: jury_run, jury_status, jury_cancel
 registerConversationTools: conversation_open, conversation_turn, conversation_close, conversation_run, conversation_status, conversation_cancel
 registerAppTools > registerAppInstallTool: app_install
+registerAppTools > registerInstallPlanTools: app_install_plan
 registerAppTools: app_resync, app_updates
 registerAppTools > registerBuiltinTool: app_list
 registerAppTools: app_run, app_status, app_stop, app_apply, app_unapply

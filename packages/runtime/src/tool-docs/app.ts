@@ -79,6 +79,19 @@ export const appToolDoc = defineToolFamilyDoc({
       ],
       aip: [53],
     },
+    app_install_plan: {
+      effect: "read",
+      examples: [
+        { label: "See what installing an app would install", args: { appId: APP_ID }, outcome: "Returns `{ root, steps, alreadyInstalled, optional, problems, installable }`: `steps` in install order (dependencies first, the app last), each with its version, pinned `source` and the catalog it comes from. Nothing is installed." },
+        { label: "Look in one catalog first", args: { appId: APP_ID, catalogUrl: "https://catalog.example/app-catalog.json" }, outcome: "A dependency missing from that catalog is looked up in the other catalogs, then in the local catalog file." },
+      ],
+      returns: "`planToken` (single-use, 5 minutes) when `installable` is true; `problems[]` with a `code` (`not-found`, `unreadable`, `refused`, `cycle`, `installed-version-mismatch`, `version-conflict`, `version-unknown`, `too-large`) and a `message`; `warnings` for a catalog source that could not be read.",
+      pitfalls: [
+        "An installed dependency is never updated or descended into; one outside the requested range is a problem, fixed with `app_resync`.",
+        "Optional dependencies are listed under `optional`, never installed by the plan.",
+        "A plan has at most 32 apps. An app given by free URL has no catalog entry, so its dependencies are not known: install it with `app_install`.",
+      ],
+    },
     app_resync: {
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
