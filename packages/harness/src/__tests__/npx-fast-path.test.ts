@@ -43,7 +43,7 @@ vi.mock("../protocol/acp-client.js", () => ({
 }))
 
 import { createAgentCliRuntime } from "../define-agent-cli.js"
-import { npxCacheKey, resolveNpxFastPath } from "../npx-fast-path.js"
+import { npxCacheKey, resolveInstalledLaunch, resolveNpxFastPath } from "../npx-fast-path.js"
 
 const PKG = "@agentclientprotocol/claude-agent-acp"
 const SPEC = `${PKG}@0.81.2`
@@ -180,6 +180,32 @@ describe.skipIf(process.platform === "win32")("a package that names one file twi
     rmSync(join(cache, "_npx"), { recursive: true })
     seedNpxCache(spec, "@acme/cli", "1.0.0", { tool: "cli.js", tool2: "other.js" })
     expect(resolve()).toBeUndefined()
+  })
+})
+
+describe.skipIf(process.platform === "win32")("resolveInstalledLaunch", () => {
+  const NAME = "@acme/cli"
+  const SPEC_ACME = `${NAME}@1.0.0`
+  const launch = (args: string[], bin = "npx", platform?: NodeJS.Platform) =>
+    resolveInstalledLaunch("acme", bin, args, { PATH: join(cache, "a", "bin") }, cache, platform)
+
+  it("keeps what the adapter puts before the package, without npx's consent flag", () => {
+    seedGlobal("a", NAME, "1.0.0", "cli")
+    expect(launch(["-y", SPEC_ACME, "acp"])?.args).toEqual(["acp"])
+    expect(launch(["--profile", "work", "-y", SPEC_ACME, "acp"])?.args).toEqual(["--profile", "work", "acp"])
+    expect(launch(["--plain", "--yes", SPEC_ACME, "-y"])?.args).toEqual(["--plain", "-y"])
+    // An option's value that reads like a package is not the one npx runs.
+    expect(launch(["--with", "other@2.0.0", "-y", SPEC_ACME])?.args).toEqual(["--with", "other@2.0.0"])
+  })
+
+  it("names the package it did not find", () => {
+    expect(() => launch(["--profile", "work", "-y", SPEC_ACME])).toThrow(/installed @acme\/cli@1\.0\.0, which is not installed/)
+  })
+
+  it("does not refuse a launch on Windows, whatever form npx has", () => {
+    for (const bin of ["npx", "npx.cmd", "C:\\Program Files\\nodejs\\npx.cmd", "/opt/node/bin/npx"]) {
+      expect(launch(["-y", SPEC_ACME], bin, "win32")).toBeUndefined()
+    }
   })
 })
 

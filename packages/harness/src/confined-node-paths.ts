@@ -64,6 +64,13 @@ function onPath(name: string, path: string | undefined): string | undefined {
   return undefined
 }
 
+/** Drops every grant that overlaps a closed subtree: in both confinements a
+ *  grant by name wins over a hidden zone, so it would re-open it. */
+export function outsideHidden(grants: readonly string[], hidden: readonly string[] | undefined): string[] {
+  const closed = (hidden ?? []).map(h => real(h) ?? h)
+  return grants.filter(p => !closed.some(h => within(p, h) || within(h, p)))
+}
+
 /**
  * Read-only grants for this launch, as real paths. Empty when nothing it runs
  * is in the home, and also when any computed path is the home, `~/.agentproto`
@@ -109,8 +116,7 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
 
   const inHome = [...grants].filter(p => within(p, home) || within(p, agentproto))
   if ([...grants].some(p => within(home, p) || within(agentproto, p))) return []
-  const hidden = (launch.hidden ?? []).map(h => real(h) ?? h)
-  const open = inHome.filter(p => !hidden.some(h => within(p, h) || within(h, p)))
+  const open = outsideHidden(inHome, launch.hidden)
   if (agentproto === linked) return open
   return open.flatMap(p => (within(p, agentproto) ? [p, join(linked, relative(agentproto, p))] : [p]))
 }

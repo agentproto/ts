@@ -56,6 +56,18 @@ function parseExactSpec(spec: string): { name: string; version: string } | undef
   return m ? { name: m[1]!, version: m[2]! } : undefined
 }
 
+/** Where the pinned package stands in an `npx` argv: the exact spec after
+ *  `-y`, else the first one. An option's own value can come before it. */
+function findPinnedSpec(args: readonly string[]): { index: number; name: string; version: string } | undefined {
+  const specs = args.flatMap((arg, index) => {
+    const pin = parseExactSpec(arg)
+    return pin ? [{ index, ...pin }] : []
+  })
+  return specs.find(s => isNpxYes(args[s.index - 1])) ?? specs[0]
+}
+
+const isNpxYes = (arg: string | undefined): boolean => arg === "-y" || arg === "--yes"
+
 /** npm's own rule (`get-bin-from-manifest`): a lone bin wins, also under
  *  several names (`@opencode/cli`), and the first name is the one it runs;
  *  otherwise the bin named after the unscoped package name; otherwise ambiguous. */
@@ -170,8 +182,9 @@ export function findPinnedPackage(
   home: string = homedir(),
 ): PinnedPackage | undefined {
   if (basename(bin) !== "npx") return undefined
-  const pin = parseExactSpec(args.find(a => !a.startsWith("-")) ?? "")
-  if (!pin) return undefined
+  const found = findPinnedSpec(args)
+  if (!found) return undefined
+  const pin = { name: found.name, version: found.version }
   // The bootstrap installer's npm prefix, in case the daemon started before it was on PATH.
   const path = [env["PATH"], join(home, ".agentproto", "npm", "bin")].filter(Boolean).join(delimiter)
   const installed = globalInstallBin(pin, path, p => readFileSync(p, "utf8"))
@@ -183,7 +196,8 @@ export function findPinnedPackage(
  * the pinned version installed globally. `npx` itself needs the operator's
  * shared npm cache, which such a session does not get, so a missing or stale
  * install is refused with the command that fixes it. Undefined for an adapter
- * that does not go through `npx`.
+ * that does not go through `npx`, and on Windows: no confinement exists there,
+ * and npm's global layout is another one.
  */
 export function resolveInstalledLaunch(
   id: string,
@@ -191,11 +205,13 @@ export function resolveInstalledLaunch(
   args: readonly string[],
   env: Record<string, string | undefined>,
   home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
 ): InstalledLaunch | undefined {
-  if (basename(bin) !== "npx") return undefined
-  const spec = args.find(a => !a.startsWith("-"))
+  if (platform === "win32" || basename(bin) !== "npx") return undefined
+  const at = findPinnedSpec(args)?.index
+  const spec = at === undefined ? args.find(a => !a.startsWith("-")) : args[at]
   const pin = findPinnedPackage(bin, args, env, home)
-  if (!pin?.installed) {
+  if (at === undefined || !pin?.installed) {
     throw new Error(
       `agent-cli '${id}': an app's session runs the installed ${spec ?? "package"}, which is not installed on this machine. ` +
         `Run \`agentproto install ${id}\`, then start the app again.`,
@@ -205,7 +221,8 @@ export function resolveInstalledLaunch(
   return {
     // The real script: a link next to it may not be visible in the confinement.
     bin: realpathSync(pin.installed.bin),
-    args: args.slice(args.indexOf(spec!) + 1),
+    // Only npx's own consent flag goes: what stands before the package is the adapter's.
+    args: [...args.slice(0, isNpxYes(args[at - 1]) ? at - 1 : at), ...args.slice(at + 1)],
     // A linked checkout is not an installed package: its directory is not opened.
     readPaths: packageDir.endsWith(join(sep, "node_modules", pin.name)) ? [packageDir] : [],
   }

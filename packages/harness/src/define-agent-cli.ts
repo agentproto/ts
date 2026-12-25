@@ -54,6 +54,7 @@ import {
 import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
+import { outsideHidden } from "./confined-node-paths.js"
 import { resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
 import {
@@ -986,7 +987,7 @@ export function createAgentCliRuntime(
       const extraReadPaths = [
         ...resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env),
         ...(opts?.additionalReadPaths ?? []),
-        ...(installed?.readPaths ?? []),
+        ...outsideHidden(installed?.readPaths ?? [], opts?.fsZones?.hidden),
       ]
       let confinedSpawn: boolean | undefined
       const willConfine = async (): Promise<boolean> =>

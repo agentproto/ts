@@ -127,13 +127,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId } }))
 })
 `
-  const start = (prefix: string, version = "1.0.0") =>
+  const start = (prefix: string, version = "1.0.0", hidden?: string[]) =>
     withHome(home, () =>
       createAgentCliRuntime({
         id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
         bin: "npx", bin_args: ["-y", `@acme/stand-in@${version}`], protocol: "acp", sandbox: "none",
       } as unknown as AgentCliDefinition).start({
-        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter) }, fsZones: { readOnly: [app], writable: [data] },
+        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter) }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
       }))
   const install = (prefix: string): void => {
     const pkg = join(prefix, "lib/node_modules/@acme/stand-in")
@@ -155,6 +155,16 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     } finally {
       await session.close()
     }
+  }, 60_000)
+
+  it("does not open an installed package that sits in a hidden zone", async ctx => {
+    if (!usable()) return ctx.skip()
+    const zone = join(home, "hidden-zone")
+    const prefix = join(zone, "npm")
+    install(prefix)
+    // The witness: the same package starts when its place is not hidden.
+    await (await start(prefix)).close()
+    await expect(start(prefix, "1.0.0", [zone])).rejects.toThrow()
   }, 60_000)
 
   it("finds the installer's prefix even when it is not on PATH", async ctx => {
