@@ -262,6 +262,12 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
     return createAgentCliRuntime({
       id, name: id, description: id, version: "1.0.0", bin: "npx", protocol: "acp", sandbox: "none",
       bin_args: ["-y", `${name}@${version}`, ...(id === "opencode" ? ["acp"] : [])],
+      ...(id === "opencode" ? {
+        stateHome: { env: "XDG_STATE_HOME", defaultDir: ".local/state" },
+        credentialDataHome: { env: "XDG_DATA_HOME" },
+        appSessionHome: { dirs: { XDG_CACHE_HOME: "cache", XDG_CONFIG_HOME: "config", XDG_DATA_HOME: "auth-data" } },
+        smallModel: { env: "OPENCODE_CONFIG_CONTENT", key: "small_model" },
+      } : {}),
       ...(id === "codex" ? { stateHome: { env: "CODEX_HOME", defaultDir: ".codex", share: ["auth.json"] } } : {}),
     } as unknown as AgentCliDefinition).start({
       cwd: app, configDir, posture: "bypass", env: { HOME: realHome, PATH, ...env }, fsZones: { readOnly: [app], writable: [data] },
@@ -277,20 +283,32 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
     })
   }, 90_000)
 
-  it("OpenCode opens a session and runs a shell command, once its own directories exist", async ctx => {
-    if (!usable()) return ctx.skip()
-    // It creates these at start, which a closed home does not allow on macOS.
-    const own = ["CACHE", "CONFIG", "DATA", "STATE"].map(k => [`XDG_${k}_HOME`, join(root, "session-opencode", k.toLowerCase())] as const)
-    for (const [, dir] of own) mkdirSync(dir, { recursive: true })
-    const proof = join(data, "opencode-shell-ran")
-    const model = await scriptedModel(`echo ran > '${proof}'`)
+  const files = (dir: string): string[] =>
+    existsSync(dir) ? (readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => !e.isDirectory()).map(e => join(e.parentPath, e.name)).sort()) : []
+
+  it.each([
+    ["where it never ran", false],
+    ["next to the user's own settings and login, which it does not see", true],
+  ])("OpenCode opens a session and runs a shell command %s", async (_, used) => {
+    if (!usable()) {
+      expect(REQUIRED).toBe(false)
+      return
+    }
+    // Broken on purpose: OpenCode stops on a config it reads and cannot parse.
+    const own = [".config/opencode/opencode.json", ".opencode/opencode.json", ".local/share/opencode/auth.json", ".cache/opencode/models.json"]
+    if (used) for (const f of own) put(join(realHome, f), "{ witness")
+    const dirs = [".config", ".opencode", ".local", ".cache"].map(d => join(realHome, d))
+    const before = dirs.flatMap(files)
+    const proof = join(data, `opencode-shell-ran-${used}`)
+    const look = own.map(f => `cat '${join(realHome, f)}' >> '${proof}' 2>/dev/null`).join("; ")
+    const model = await scriptedModel(`echo ran > '${proof}'; ${look}; true`)
     const config = {
       provider: { local: { npm: "@ai-sdk/openai-compatible", options: { baseURL: `${model.url}/v1`, apiKey: "not-a-key" }, models: { scripted: {} } } },
       model: "local/scripted", small_model: "local/scripted",
     }
     try {
       await withHome(realHome, async () => {
-        const session = await start("opencode", { OPENCODE_CONFIG_CONTENT: JSON.stringify(config), ...Object.fromEntries(own) })
+        const session = await start("opencode", { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) })
         const seen: unknown[] = []
         try {
           expect(session.sessionId).toBeTruthy()
@@ -300,9 +318,14 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
         }
         expect(existsSync(proof), JSON.stringify(seen).slice(0, 3000)).toBe(true)
       })
+      expect(readFileSync(proof, "utf8")).toBe("ran\n")
       expect(model.turns()).toBe(1)
+      expect(dirs.flatMap(files)).toEqual(before)
+      expect(files(join(root, "session-opencode", "auth-data", "opencode"))).not.toEqual([])
     } finally {
       model.server.close()
+      for (const d of dirs) rmSync(d, { recursive: true, force: true })
+      rmSync(join(root, "session-opencode"), { recursive: true, force: true })
     }
   }, 90_000)
 

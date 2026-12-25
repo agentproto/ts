@@ -24,6 +24,7 @@ import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { agentCliSupportsHostContextIsolation, hostContextExcludes } from "./host-context.js"
 import { resolveSmallModelEnv } from "./small-model.js"
+import { assertAppSessionCredential, insideRoots, prepareAppSessionHome, type AppSessionHome } from "./app-session-home.js"
 import {
   mergeOpencodePermission,
   OPENCODE_SPAWN_ENFORCED_POSTURES,
@@ -316,8 +317,12 @@ export function createAgentCliRuntime(
         opencodeBin ? { ...definition, bin_args: definition.bin_args!.slice(2) } : definition,
         config,
       )
+      const ambientEnv = filterStringEnv(process.env)
+      // An app's session does not follow the user's own settings of this CLI.
+      const appHomeDecl = opts?.fsZones ? definition.appSessionHome : undefined
+      for (const k of appHomeDecl?.unset ?? []) delete ambientEnv[k]
       const env: Record<string, string> = {
-        ...filterStringEnv(process.env),
+        ...ambientEnv,
         ...composed.env,
       }
       // Mode-declared env scrub (AgentCliMode.env_unset): delete AFTER the
@@ -515,7 +520,7 @@ export function createAgentCliRuntime(
         // data dir) overrides an env credential gets a login-less data dir
         // for exactly this credential-injecting spawn, so the credential it
         // was handed is the one that bills.
-        if (definition.credentialDataHome && authSpec.isolateDataHome !== false) {
+        if (definition.credentialDataHome && authSpec.isolateDataHome !== false && !appHomeDecl) {
           credentialDataDir = isolatedCredentialDataHome(opts?.configDir)
           env[definition.credentialDataHome.env] = credentialDataDir
         }
@@ -524,6 +529,18 @@ export function createAgentCliRuntime(
       }
 
       Object.assign(env, opts?.env ?? {})
+      // Before anything reads the CLI's config files: from here on, an app's
+      // session has its own (see `app-session-home.ts`).
+      let appHome: AppSessionHome | undefined
+      const mayRead = appHomeDecl
+        ? insideRoots([cwd, ...opts!.fsZones!.readOnly, ...opts!.fsZones!.writable])
+        : undefined
+      if (appHomeDecl && mayRead) {
+        assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
+        appHome = prepareAppSessionHome(appHomeDecl, opts?.configDir)
+        Object.assign(env, appHome.env)
+        credentialDataDir = definition.credentialDataHome && appHome.env[definition.credentialDataHome.env]
+      }
       // After every env layer, so an inline config any of them carries (lean
       // mode, a console-org block, the host's own) is merged into — and a
       // `small_model` it already sets wins. See `small-model.ts`.
@@ -532,6 +549,7 @@ export function createAgentCliRuntime(
         ...(config?.options ? { options: config.options } : {}),
         env,
         cwd,
+        ...(mayRead ? { mayRead } : {}),
       })
       if (smallModelEnv) Object.assign(env, smallModelEnv)
       // ── System-prompt channel (AgentCliDefinition.systemPrompt) ──────
@@ -706,7 +724,7 @@ export function createAgentCliRuntime(
       let nativeLinesReport: OpencodeAskReport | undefined
       const askKeys = definition.id === "opencode" ? opts?.nativeSettings?.permissions.ask : undefined
       if (askKeys && askKeys.length > 0) {
-        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env), opencodeBuiltinAgents(composed.binArgs, env))
+        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env, mayRead), opencodeBuiltinAgents(composed.binArgs, env))
         if (done.env !== undefined) env.OPENCODE_CONFIG_CONTENT = done.env
         nativeLinesReport = done.report
       }
@@ -972,6 +990,7 @@ export function createAgentCliRuntime(
       // own home instead of opening the operator's (see `state-home.ts`).
       const extraWritePaths = claudeConfigDir ? [claudeConfigDir] : []
       if (credentialDataDir) extraWritePaths.push(credentialDataDir)
+      if (appHome?.temporary) extraWritePaths.push(appHome.dir)
       if (sessionSkillsTargetDir) extraWritePaths.push(sessionSkillsTargetDir)
       if (nativeMemoryWritePath) extraWritePaths.push(nativeMemoryWritePath)
       // #3164: an app-boundary spawn denies all of $HOME, but every real
@@ -988,7 +1007,7 @@ export function createAgentCliRuntime(
       // OPENCODE_CONFIG_CONTENT set). Those are adapter-declared, READ-only
       // grants, never writes; mutable state belongs in `stateHome`.
       const extraReadPaths = [
-        ...resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env),
+        ...(appHome ? [] : resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env)),
         ...(opts?.additionalReadPaths ?? []),
         ...outsideHidden(installed?.readPaths ?? [], opts?.fsZones?.hidden),
       ]
@@ -1618,6 +1637,7 @@ export function createAgentCliRuntime(
             // After the tree: a client still attached could restart what this stops.
             await releaseStateHome()
             if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
+            if (appHome?.temporary) rmSync(appHome.dir, { recursive: true, force: true })
           }
         },
       }

@@ -1,0 +1,116 @@
+/** The directories a CLI owns in an app's session, and the refusal of one that has no key. */
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { assertAppSessionCredential, insideRoots, prepareAppSessionHome } from "../app-session-home.js"
+import { createAgentCliRuntime } from "../define-agent-cli.js"
+import { readOpencodeConfigs } from "../opencode-permission.js"
+import { SESSION_CACHE_MANIFEST } from "../session-cache-manifest.js"
+import { resolveSmallModelEnv } from "../small-model.js"
+import type { AgentCliDefinition, ResolvedAuthSpec } from "../types.js"
+
+let root: string
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "app-session-home-")))
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+const put = (file: string, content: string): string => {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, content)
+  return file
+}
+
+const userConfig = { globalFiles: ["opencode/opencode.json"], projectFiles: ["opencode.json"], dirFiles: [".opencode/opencode.json"] }
+const definition = {
+  id: "opencode", name: "opencode", description: "Stand-in.", version: "1.0.0", bin: "npx", bin_args: ["-y", "@acme/not-installed@1.0.0"],
+  protocol: "acp", sandbox: "none", options: [{ id: "model", type: "string", description: "Model." }],
+  models: { default: "anthropic/some-model", env: { anthropic: "ANTHROPIC_API_KEY", opencode: "OPENCODE_API_KEY" } },
+  smallModel: { env: "INLINE", key: "small_model", userConfig },
+  credentialDataHome: { env: "XDG_DATA_HOME" },
+  appSessionHome: { dirs: { XDG_CONFIG_HOME: "config", XDG_DATA_HOME: "auth-data" }, unset: ["INLINE"], disposable: ["cache"] },
+} as unknown as AgentCliDefinition
+
+describe("the session's own directories", () => {
+  it("are created in the session's directory, closed to other users, and the cache may be reclaimed", () => {
+    const home = prepareAppSessionHome({ dirs: { A: "config", B: "auth-data" }, disposable: ["cache"] }, join(root, "session"))
+    expect(home).toEqual({ dir: join(root, "session"), temporary: false, env: { A: join(root, "session/config"), B: join(root, "session/auth-data") } })
+    if (process.platform !== "win32") expect(statSync(home.env.A!).mode & 0o777).toBe(0o700)
+    expect(readFileSync(join(root, "session", SESSION_CACHE_MANIFEST), "utf8")).toContain("cache")
+  })
+
+  it("without a session's directory, are temporary", () => {
+    const home = prepareAppSessionHome({ dirs: { A: "config" } }, undefined)
+    expect(home.temporary).toBe(true)
+    rmSync(home.dir, { recursive: true })
+  })
+})
+
+describe("the user's config files", () => {
+  it("are not read for an app's session, even through a link, while the app's own are", () => {
+    const app = join(root, "home", "app")
+    put(join(app, ".opencode/opencode.json"), `{"share":"disabled"}`)
+    put(join(root, "home/opencode.json"), `{"small_model":"x/y"}`)
+    symlinkSync(join(root, "home/opencode.json"), join(app, "opencode.json"))
+    const env = { HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home/.config") }
+    put(join(root, "home/.config/opencode/opencode.json"), `{"small_model":"x/y"}`)
+    put(join(root, "home/.config/opencode/agent/mine.md"), "mine")
+    const mayRead = insideRoots([app])
+
+    expect(readOpencodeConfigs(userConfig, app, env, mayRead).map(c => c.file)).toEqual([join(app, ".opencode/opencode.json")])
+    expect(readOpencodeConfigs(userConfig, app, env).length).toBeGreaterThan(1)
+    const small = { model: "local/m", env, cwd: app }
+    expect(resolveSmallModelEnv(definition.smallModel, { ...small, mayRead })).toEqual({ INLINE: `{"small_model":"local/m"}` })
+    expect(resolveSmallModelEnv(definition.smallModel, small)).toBeUndefined()
+  })
+})
+
+describe("an app's session with no key of its own", () => {
+  const check = (over: { auth?: Partial<ResolvedAuthSpec>; model?: string; env?: Record<string, string> } = {}) => () =>
+    assertAppSessionCredential(definition, {
+      auth: over.auth as ResolvedAuthSpec | undefined, model: over.model, env: over.env ?? {}, cwd: root, mayRead: insideRoots([root]),
+    })
+  const command = (provider: string) => new RegExp(`agentproto auth provider set ${provider} <api-key> --harness opencode`)
+
+  it("is refused, with the command that adds a key", () => {
+    expect(check()).toThrow(command("anthropic"))
+    expect(check({ model: "opencode/big" })).toThrow(command("opencode"))
+    // Another provider's key does not run this model.
+    expect(check({ model: "opencode/big", env: { ANTHROPIC_API_KEY: "k" } })).toThrow(command("opencode"))
+  })
+
+  it("is refused when the account chosen is the CLI's own login, whatever the env holds", () => {
+    for (const auth of [{ externalCredential: true }, { loginFile: true }]) {
+      expect(check({ auth, model: "anthropic/m", env: { ANTHROPIC_API_KEY: "k" } })).toThrow(/auth\.mode api-key/)
+    }
+  })
+
+  it("starts with an injected key, the provider's key, a free model or a provider of its own", () => {
+    expect(check({ auth: { credential: "k" } })).not.toThrow()
+    expect(check({ model: "anthropic/m", env: { ANTHROPIC_API_KEY: "k" } })).not.toThrow()
+    expect(check({ env: { ANTHROPIC_API_KEY: "k" } })).not.toThrow()
+    expect(check({ model: "opencode/small-free" })).not.toThrow()
+    expect(check({ model: "local/m" })).not.toThrow()
+    expect(check({ env: { INLINE: `{"provider":{}}` } })).not.toThrow()
+    put(join(root, "opencode.json"), `{"provider":{}}`)
+    expect(check()).not.toThrow()
+  })
+
+  it("is refused before anything is prepared or started", async () => {
+    const before = process.env.INLINE
+    // The user's own inline settings, in the daemon's environment, do not count.
+    process.env.INLINE = `{"provider":{}}`
+    try {
+      const start = createAgentCliRuntime(definition).start({
+        cwd: root, configDir: join(root, "session"), config: { options: { model: "opencode/big" } }, env: { OPENCODE_API_KEY: "" },
+        fsZones: { readOnly: [root], writable: [] },
+      } as never)
+      await expect(start).rejects.toThrow(command("opencode"))
+      expect(() => statSync(join(root, "session"))).toThrow()
+    } finally {
+      if (before === undefined) delete process.env.INLINE
+      else process.env.INLINE = before
+    }
+  })
+})

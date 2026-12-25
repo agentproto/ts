@@ -196,6 +196,11 @@ const setupStepSchema = z.discriminatedUnion("kind", [
     .strict(),
 ])
 
+/** A path relative to the session's own directory, which it cannot leave. */
+const sessionRelativePath = z.string().min(1).refine(p => !p.startsWith("/") && !p.split("/").includes(".."), {
+  message: "paths are relative to the session's directory and stay inside it",
+})
+
 const authSchema = z.object({
   ref: z.string().optional(),
   state: z.object({
@@ -661,6 +666,11 @@ export const agentCliFrontmatterSchema = z
       disposable: z.array(z.string().min(1).refine(p => !p.startsWith("/") && !p.split("/").includes(".."), {
         message: "disposable paths are relative to the data home and stay inside it",
       })).optional(),
+    }).strict().optional(),
+    appSessionHome: z.object({
+      dirs: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), sessionRelativePath),
+      unset: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).optional(),
+      disposable: z.array(sessionRelativePath).optional(),
     }).strict().optional(),
     confinedReadPaths: z.array(z.string().min(1)).optional(),
     confinedWritePaths: z.array(z.string().min(1)).optional(),

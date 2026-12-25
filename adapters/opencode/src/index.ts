@@ -172,6 +172,15 @@ export const opencode: AgentCliHandle = defineHarness({
     env: "XDG_DATA_HOME",
     disposable: ["opencode/snapshot", "opencode/tool-output", "opencode/log"],
   },
+  // opencode creates its cache, config and data directories at start, which an
+  // app's session cannot do in the closed home. It gets its own ones, without
+  // the user's settings or login. `auth-data` is where the usage reader and the
+  // transcript exporter already look; the state directory is `stateHome` below.
+  appSessionHome: {
+    dirs: { XDG_CACHE_HOME: "cache", XDG_CONFIG_HOME: "config", XDG_DATA_HOME: CREDENTIAL_DATA_SUBDIR },
+    unset: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"],
+    disposable: ["cache"],
+  },
   // opencode keeps mutable runtime state (the lock/state store its MCP client
   // registers ACP-provided servers through, plus logs) in
   // `$XDG_STATE_HOME/opencode`. A confined spawn (workflow agent step under an

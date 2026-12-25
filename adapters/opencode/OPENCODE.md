@@ -215,6 +215,23 @@ adapter's two `authSubscription` surfaces remain opencode's own
 `opencode auth login` flows for Claude Pro/Max and ChatGPT, untouched by these
 routes.
 
+### In an app's session
+
+An app's session does not see the user's home. opencode gets its own cache,
+config, data and state directories inside the session's directory
+(`appSessionHome`), so it also starts on a machine where it never ran. The
+user's opencode settings and login are neither read nor copied.
+
+Such a session therefore needs an API key, a free Zen model, or a provider
+declared in the app's own `opencode.json`. With only a login made in opencode
+itself, it is refused before it starts:
+
+```bash
+agentproto auth provider set <provider> <api-key> --harness opencode
+```
+
+Sessions the user starts, confined or not, are unchanged.
+
 ### Console workspaces (orgs) as separate wallets
 
 opencode keeps one console login (an `account` row in
