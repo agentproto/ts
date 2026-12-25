@@ -44,7 +44,7 @@ describe.runIf(enabled)("the real key store", () => {
       `add-generic-password -s "${ref.path}" -w "second"`,
     ]) {
       await expect(runSecurityWrite(["-i"], `${line}\n`)).rejects.toThrow(/cannot write to the macOS Keychain/)
-      await expect(assertKeychainHolds(ref.path, ref.account, "second")).rejects.toThrow(/did not keep/)
+      await expect(assertKeychainHolds(ref.path, ref.account, "second")).rejects.toThrow(/did not give back/)
       expect((await store.read(ref))?.value).toBe("first")
     }
     await store.delete(ref)

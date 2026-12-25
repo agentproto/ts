@@ -115,7 +115,7 @@ export function runSecurityWrite(args: string[], input?: string): Promise<void> 
 export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
   const held = await readKeychainToken(service, account)
   if (held === token || held?.toLowerCase() === Buffer.from(token, "utf8").toString("hex")) return
-  throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
+  throw new Error("agentproto auth: the macOS Keychain did not give back the value that was written (is it locked?)")
 }
 
 /** Write a token to the platform key store (upsert). On macOS it goes to

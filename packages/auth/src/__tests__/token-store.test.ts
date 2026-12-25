@@ -138,7 +138,7 @@ describe("writeKeychainToken", () => {
     for (const held of ["", "previous-secret"]) {
       mockSecurity(held)
       const err = await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e)
-      expect(String(err)).toContain("did not keep the value")
+      expect(String(err)).toContain("did not give back the value")
       expect(String(err)).not.toMatch(/new-secret|previous-secret/)
     }
   })
