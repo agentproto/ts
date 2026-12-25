@@ -11,13 +11,14 @@
  *   - the scheduler registers a {@link DeclaredFailureHost} for its session
  *     registry (it alone knows which sessions it launched);
  *   - `message_parent` (agent side) asks the host for the declaration;
- *   - the turn observer reads the declaration and records the run as
- *     `errored` with {@link DECLARED_FAILURE_REASON}.
+ *   - the scheduler reads the declaration when the run's turn ends and records
+ *     the run as `errored` with {@link DECLARED_FAILURE_REASON}.
  *
  * A declaration is explicit (`kind: "blocker"` through `message_parent`),
  * never inferred from free text. The session's own `origin` label is NOT
  * trusted: `origin` is a free field of `agent_start`. The host only knows a
- * session as scheduled when the scheduler itself launched it.
+ * session as scheduled when this pass created it: a session `agent_start`
+ * handed back from a dedupe (`deduped: true`) belongs to another run.
  */
 
 import { redactUrls } from "../webhook-egress/delivery.js"
@@ -61,8 +62,6 @@ export interface DeclaredFailureHost {
   declare(sessionId: string, text: string): Promise<DeclaredFailure | undefined>
   /** Forward a non-failure report to the job's live owner or creator. `undefined`: nobody to tell. */
   forward(sessionId: string, text: string, kind: string): Promise<ForwardedReport | undefined>
-  /** The declaration of a launched session's run, when there is one. */
-  read(sessionId: string): DeclaredFailure | undefined
 }
 
 const hosts = new WeakMap<object, DeclaredFailureHost>()

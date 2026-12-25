@@ -664,7 +664,7 @@ export function createCronScheduler(opts: {
 
   const executeAction = async (
     job: CronJob,
-  ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean }> => {
+  ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }> => {
     const action = job.action
 
     if (action.kind === "command") {
@@ -741,13 +741,15 @@ export function createCronScheduler(opts: {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
       }
       let sessionId: string | undefined
+      let reused = false
       if (action.tool === "agent_start") {
         try {
-          const body = JSON.parse(summary) as { id?: unknown }
+          const body = JSON.parse(summary) as { id?: unknown; deduped?: unknown }
           if (typeof body.id === "string") sessionId = body.id
+          reused = body.deduped === true
         } catch { /* The tool result may be plain text. */ }
       }
-      return { ok: true, summary: `tool '${action.tool}': ${summary}`, sessionId }
+      return { ok: true, summary: `tool '${action.tool}': ${summary}`, sessionId, ...(reused ? { reused } : {}) }
     }
 
     // action.kind === "agent" — lowered to the real `agent_start` handler
@@ -769,15 +771,21 @@ export function createCronScheduler(opts: {
       throw new Error(`cron job '${job.id}': agent_start failed: ${summary}`)
     }
     let sessionId: string | undefined
+    // `deduped`: agent_start handed back a session that already existed (an
+    // idempotency key, the implicit dedupe, a worktree/label collision). This
+    // pass did not create it.
+    let reused = false
     try {
-      const body = JSON.parse(summary) as { id?: unknown }
+      const body = JSON.parse(summary) as { id?: unknown; deduped?: unknown }
       if (typeof body.id === "string") sessionId = body.id
+      reused = body.deduped === true
     } catch {
       // Non-JSON body — fall through to the raw summary.
     }
     return {
       ok: true,
       sessionId,
+      ...(reused ? { reused } : {}),
       summary: sessionId
         ? `spawned session ${sessionId} (harness=${action.harness ?? action.adapter ?? "preset"})`
         : `agent_start: ${summary}`,
@@ -894,14 +902,21 @@ export function createCronScheduler(opts: {
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
     } else if (!stopped) {
-      sessionEvents.emit({
-        type: "cron:failed",
-        jobId: job.id,
-        label: job.label,
-        error: runError ?? summary,
-        ts: endedAt,
-        ...(obs.reason === DECLARED_FAILURE_REASON ? declaredEventFields(sessionId) : {}),
-      })
+      const emitFailed = (): void =>
+        sessionEvents.emit({
+          type: "cron:failed",
+          jobId: job.id,
+          label: job.label,
+          error: runError ?? summary,
+          ts: endedAt,
+          ...(obs.reason === DECLARED_FAILURE_REASON ? declaredEventFields(sessionId) : {}),
+        })
+      // A declaration whose delivery is still being decided is announced once
+      // it is: `declared` (the operator webhook) must never go out while the
+      // owner is also being told.
+      const deciding = obs.reason === DECLARED_FAILURE_REASON && sessionId && !decided.has(sessionId) ? declaring.get(sessionId) : undefined
+      if (deciding) void deciding.then(emitFailed, emitFailed)
+      else emitFailed()
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome
@@ -921,7 +936,10 @@ export function createCronScheduler(opts: {
 
   const MAX_TRACKED_SESSIONS = 2000
   const MAX_FORWARDED_REPORTS = 5
-  const launchedBy = new Map<string, string>()
+  /** Sessions this scheduler created (not reused ones), with the pass that created them. */
+  const launchedBy = new Map<string, { jobId: string; startedAt: string }>()
+  /** Sessions whose declaration has its delivery decided. */
+  const decided = new Set<string>()
   const declarations = new Map<string, DeclaredFailure>()
   const declaring = new Map<string, Promise<DeclaredFailure>>()
   const forwarded = new Map<string, number>()
@@ -980,7 +998,7 @@ export function createCronScheduler(opts: {
   const amendFinishedRun = (state: JobState, sessionId: string, decl: DeclaredFailure): void => {
     if (state.runningSessionId === sessionId) return
     const history = runHistory.get(state.job.id)
-    const run = history?.find(r => r.sessionId === sessionId && r.ok)
+    const run = history?.find(r => r.sessionId === sessionId && r.startedAt === launchedBy.get(sessionId)?.startedAt && r.ok)
     if (!history || !run) return
     run.ok = false
     run.outcome = "errored"
@@ -1006,12 +1024,11 @@ export function createCronScheduler(opts: {
 
   attachDeclaredFailureHost(registry, {
     launched: sessionId => {
-      const jobId = launchedBy.get(sessionId)
+      const jobId = launchedBy.get(sessionId)?.jobId
       return jobId !== undefined && jobs.has(jobId)
     },
-    read: sessionId => declarations.get(sessionId),
     async declare(sessionId, rawText) {
-      const jobId = launchedBy.get(sessionId)
+      const jobId = launchedBy.get(sessionId)?.jobId
       const state = jobId ? jobs.get(jobId) : undefined
       if (!state) return undefined
       const earlier = declaring.get(sessionId)
@@ -1027,9 +1044,15 @@ export function createCronScheduler(opts: {
         }
         declarations.set(sessionId, decl)
         trim(declarations)
-        const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
-        if (sent) Object.assign(decl, sent)
-        else if (operatorChannelReachable()) decl.delivered = "operator"
+        try {
+          const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
+          if (sent) Object.assign(decl, sent)
+          else if (operatorChannelReachable()) decl.delivered = "operator"
+        } finally {
+          // From here the event may say who heard it (see `finalizeRun`).
+          decided.add(sessionId)
+          trim(decided)
+        }
         amendFinishedRun(state, sessionId, decl)
         return decl
       })()
@@ -1038,7 +1061,7 @@ export function createCronScheduler(opts: {
       return { ...(await settle) }
     },
     async forward(sessionId, rawText, kind) {
-      const jobId = launchedBy.get(sessionId)
+      const jobId = launchedBy.get(sessionId)?.jobId
       const state = jobId ? jobs.get(jobId) : undefined
       if (!state) return undefined
       const sentSoFar = forwarded.get(sessionId) ?? 0
@@ -1074,15 +1097,15 @@ export function createCronScheduler(opts: {
     job.lastRunAt = startedAt
     sessionEvents.emit({ type: "cron:fired", jobId: job.id, label: job.label, ts: startedAt })
 
-    let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean }
+    let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
     let error: string | undefined
     try {
       result = await executeAction(job)
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
-      if (result.sessionId && (result.observe ?? true)) {
-        launchedBy.set(result.sessionId, job.id)
+      if (result.sessionId && (result.observe ?? true) && !result.reused) {
+        launchedBy.set(result.sessionId, { jobId: job.id, startedAt })
         trim(launchedBy)
       }
     } catch (err) {
@@ -1128,6 +1151,14 @@ export function createCronScheduler(opts: {
           obs = { outcome: "errored", error: err instanceof Error ? err.message : String(err) }
         } finally {
           state.observing = false
+        }
+        // A session that declared its run failed (`message_parent`, kind
+        // "blocker") is an error whatever its turn looked like. Only a session
+        // this pass created can: one handed back by a dedupe belongs to
+        // another run. An operator stop stays a stop.
+        const declared = result.reused ? undefined : declarations.get(sessionId)
+        if (declared && obs.reason !== "stopped") {
+          obs = { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
         }
         finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error)
       })()

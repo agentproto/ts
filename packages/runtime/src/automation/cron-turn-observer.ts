@@ -26,7 +26,6 @@ import type { EventRing } from "../event-ring.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { CronTurnObservation, CronTurnObserver } from "./cron-scheduler.js"
-import { DECLARED_FAILURE_REASON, declaredFailureHostOf } from "./declared-failure.js"
 
 export function createSessionTurnObserver(deps: {
   registry: SessionsRegistry
@@ -35,7 +34,7 @@ export function createSessionTurnObserver(deps: {
 }): CronTurnObserver {
   const { registry, sessionEvents, eventRing } = deps
 
-  const observe: CronTurnObserver = async ({ sessionId, timeoutMs }): Promise<CronTurnObservation> => {
+  return async ({ sessionId, timeoutMs }): Promise<CronTurnObservation> => {
     const startedMs = Date.now()
     // `since: 0` lets the ring replay a turn-end that already fired before
     // this wait subscribed (a very fast first turn); the session id is brand
@@ -101,16 +100,5 @@ export function createSessionTurnObserver(deps: {
       return { outcome: "empty", ...tokenField, durationMs }
     }
     return { outcome: "produced", ...tokenField, durationMs }
-  }
-
-  // A run whose session declared a failure (`message_parent`, kind "blocker")
-  // is an error whatever the turn looked like: a clean turn end must not read
-  // as `produced`. An operator stop stays a stop. The text is the declaration
-  // itself, never a guess from the agent's output.
-  return async input => {
-    const obs = await observe(input)
-    const declared = declaredFailureHostOf(registry)?.read(input.sessionId)
-    if (!declared || obs.reason === "stopped") return obs
-    return { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
   }
 }

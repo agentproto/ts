@@ -16,17 +16,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createCronScheduler, type CronTurnObservation, type CronTurnObserver } from "../automation/cron-scheduler.js"
-import { createSessionTurnObserver } from "../automation/cron-turn-observer.js"
-import {
-  DECLARED_FAILURE_MAX_CHARS,
-  DECLARED_FAILURE_REASON,
-  attachDeclaredFailureHost,
-  declaredFailureHostOf,
-  sanitizeDeclaration,
-  setOperatorChannelProbe,
-} from "../automation/declared-failure.js"
+import { DECLARED_FAILURE_MAX_CHARS, sanitizeDeclaration, setOperatorChannelProbe } from "../automation/declared-failure.js"
 import { resolveCronRunOk } from "../automation/cron-run-triage.js"
-import { createEventRing } from "../event-ring.js"
 import { classifyFollowEvent, DEFAULT_FOLLOW_TRIAGE_RULES } from "../orchestration/follow-triage.js"
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type SessionDescriptor, type SessionsRegistry } from "../sessions/sessions.js"
@@ -85,7 +76,10 @@ describe("a scheduled session with no parent declares a failed run", () => {
     const registry = createSessionsRegistry({ persist: false, sessionEvents })
     const sent = vi.spyOn(registry, "sendMessage").mockResolvedValue({ queued: false, urgencyApplied: "next-turn" } as never)
     const spawned: string[] = []
+    const reuse: { id?: string } = {}
     const dispatchTool = vi.fn(async () => {
+      // `agent_start` handing back a session that already existed (`deduped`).
+      if (reuse.id) return { content: [{ type: "text", text: JSON.stringify({ id: reuse.id, deduped: true, dedupeSource: "explicit" }) }] }
       const d = spawnNode(registry, { origin: "cron:job" })
       spawned.push(d.id)
       return { content: [{ type: "text", text: JSON.stringify({ id: d.id }) }] }
@@ -98,7 +92,7 @@ describe("a scheduled session with no parent declares a failed run", () => {
       ...(observeTurn ? { observeTurn } : {}),
     })
     closers.push(() => scheduler.shutdown())
-    return { registry, scheduler, sessionEvents, events, sent, spawned }
+    return { registry, scheduler, sessionEvents, events, sent, spawned, reuse }
   }
 
   async function callParent(registry: SessionsRegistry, callerSessionId: string, args: Record<string, unknown>) {
@@ -117,15 +111,10 @@ describe("a scheduled session with no parent declares a failed run", () => {
 
   const agentAction = { kind: "agent", adapter: "mock", prompt: "work" } as const
 
-  /** First turn that waits for `gate`, then reads the declaration like the real observer does. */
-  function gatedObserver(registry: () => SessionsRegistry, gate: Promise<void>): CronTurnObserver {
-    return async ({ sessionId }): Promise<CronTurnObservation> => {
-      await gate
-      const declared = declaredFailureHostOf(registry())?.read(sessionId)
-      return declared
-        ? { outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
-        : { outcome: "produced", tokensOut: 5 }
-    }
+  /** A first turn that waits for `gate`, then ends cleanly like any other. */
+  const gatedObserver = (gate: Promise<void>): CronTurnObserver => async (): Promise<CronTurnObservation> => {
+    await gate
+    return { outcome: "produced", tokensOut: 5 }
   }
 
   function deferred() {
@@ -141,9 +130,7 @@ describe("a scheduled session with no parent declares a failed run", () => {
 
   it("records the run as errored, counts it, and tells the live owner once", async () => {
     const gate = deferred()
-    let reg!: SessionsRegistry
-    const w = world(gatedObserver(() => reg, gate.promise))
-    reg = w.registry
+    const w = world(gatedObserver(gate.promise))
     const owner = spawnNode(w.registry)
     const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id, maxConsecutiveFailures: 3 })
 
@@ -167,9 +154,7 @@ describe("a scheduled session with no parent declares a failed run", () => {
 
   it("keeps the first reason and sends nothing more when the agent declares twice", async () => {
     const gate = deferred()
-    let reg!: SessionsRegistry
-    const w = world(gatedObserver(() => reg, gate.promise))
-    reg = w.registry
+    const w = world(gatedObserver(gate.promise))
     const owner = spawnNode(w.registry)
     const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
     const { sessionId } = await w.scheduler.run(job.id, { wait: false })
@@ -308,6 +293,109 @@ describe("a scheduled session with no parent declares a failed run", () => {
     expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ ok: true })
   })
 
+  it("a session handed back by a dedupe is not one this pass launched (agent action)", async () => {
+    const w = world()
+    const owner = spawnNode(w.registry)
+    const other = spawnNode(w.registry) // already running, started by someone else
+    w.reuse.id = other.id
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+    expect(sessionId).toBe(other.id)
+
+    const reply = await callParent(w.registry, other.id, { message: "an ordinary blocker of its own", kind: "blocker" })
+    expect(isError(reply)).toBe(true)
+    expect(textOf(reply)).toContain("no recorded parent")
+    expect(toOwner(w.sent, owner.id)).toHaveLength(0)
+    expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ ok: true, outcome: "produced" })
+    expect(w.scheduler.get(job.id)?.consecutiveFailures ?? 0).toBe(0)
+  })
+
+  it("a session handed back by a dedupe is not launched by a tool action either", async () => {
+    const w = world()
+    const owner = spawnNode(w.registry)
+    const other = spawnNode(w.registry)
+    w.reuse.id = other.id
+    const job = await w.scheduler.create({
+      schedule: "0 0 1 1 *",
+      action: { kind: "tool", tool: "agent_start", inputs: { adapter: "mock", prompt: "work" } },
+      ownedBy: owner.id,
+    })
+    await w.scheduler.run(job.id, { wait: true })
+    const reply = await callParent(w.registry, other.id, { message: "not this job's", kind: "blocker" })
+    expect(isError(reply)).toBe(true)
+    expect(toOwner(w.sent, owner.id)).toHaveLength(0)
+  })
+
+  it("a second pass that gets the first pass's session back is not marked by the first pass's declaration", async () => {
+    const w = world()
+    const owner = spawnNode(w.registry)
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id, maxConsecutiveFailures: 5 })
+    const first = await w.scheduler.run(job.id, { wait: true })
+    await callParent(w.registry, first.sessionId!, { message: "pass one failed", kind: "blocker" })
+    w.reuse.id = first.sessionId! // pass two: agent_start dedupes onto the same session
+    const second = await w.scheduler.run(job.id, { wait: true })
+    expect(second.sessionId).toBe(first.sessionId)
+
+    // Two passes can share a start time to the millisecond: look at the set, not the order.
+    const runs = w.scheduler.runs({ jobId: job.id }).runs
+    expect(runs).toHaveLength(2)
+    expect(runs.filter(r => r.ok && r.outcome === "produced")).toHaveLength(1)
+    expect(runs.filter(r => !r.ok && r.reason === "declared-failure")).toHaveLength(1)
+  })
+
+  it("never tells the owner and the operator webhook both, whichever finishes first", async () => {
+    setOperatorChannelProbe(() => true)
+    // Order 1: the run is recorded while the owner's notice is still being sent.
+    const gate = deferred()
+    const w = world(gatedObserver(gate.promise))
+    const owner = spawnNode(w.registry)
+    const send = deferred()
+    w.sent.mockImplementationOnce(async () => {
+      await send.promise
+      return { queued: false, urgencyApplied: "next-turn" } as never
+    })
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: false })
+    const pending = callParent(w.registry, sessionId!, { message: "slow owner", kind: "blocker" })
+    await vi.waitFor(() => expect(w.sent).toHaveBeenCalledTimes(1))
+
+    gate.resolve()
+    await vi.waitFor(() => expect(w.scheduler.runs({ jobId: job.id }).runs).toHaveLength(1))
+    expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ ok: false, reason: "declared-failure" })
+    // The delivery is not decided yet: no failure event has gone out.
+    expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(0)
+
+    send.resolve()
+    expect(JSON.parse(textOf(await pending))).toMatchObject({ delivered: "owner" })
+    await vi.waitFor(() => expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(1))
+    expect(w.events.filter(e => e.type === "cron:failed")[0]).not.toHaveProperty("declared", true)
+
+    // Order 2: the declaration is decided before the run is recorded; nobody to tell.
+    const gate2 = deferred()
+    const w2 = world(gatedObserver(gate2.promise))
+    const job2 = await w2.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction })
+    const started = await w2.scheduler.run(job2.id, { wait: false })
+    expect(JSON.parse(textOf(await callParent(w2.registry, started.sessionId!, { message: "no owner", kind: "blocker" })))).toMatchObject({ delivered: "operator" })
+    gate2.resolve()
+    await vi.waitFor(() => expect(w2.events.filter(e => e.type === "cron:failed")).toHaveLength(1))
+    expect(w2.events.filter(e => e.type === "cron:failed")[0]).toMatchObject({ declared: true })
+  })
+
+  it("an operator stop stays a stop even if the session had declared a failure", async () => {
+    const gate = deferred()
+    const w = world(async () => {
+      await gate.promise
+      return { outcome: "errored", reason: "stopped", error: "stopped by the operator before completing a turn" }
+    })
+    const owner = spawnNode(w.registry)
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: false })
+    await callParent(w.registry, sessionId!, { message: "failing", kind: "blocker" })
+    gate.resolve()
+    await vi.waitFor(() => expect(w.scheduler.runs({ jobId: job.id }).runs).toHaveLength(1))
+    expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ reason: "stopped" })
+  })
+
   it("the cron-ok follow rule no longer drops a run that declared a failure", async () => {
     const w = world()
     const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction })
@@ -319,45 +407,6 @@ describe("a scheduled session with no parent declares a failed run", () => {
     expect(classify()).toEqual({ decision: "drop", rule: "cron-ok" })
     await callParent(w.registry, sessionId!, { message: "failed", kind: "blocker" })
     expect(classify()).toEqual({ decision: "wake", rule: "default" })
-  })
-})
-
-describe("the turn observer reads a declaration", () => {
-  function observed(descs: Record<string, Partial<SessionDescriptor>>, declared?: { text: string }) {
-    const registry = {
-      get: vi.fn((id: string) => descs[id]),
-      findByIdOrName: vi.fn((q: string) => descs[q]),
-      incWatchers: vi.fn(),
-      decWatchers: vi.fn(),
-      list: vi.fn(() => Object.values(descs)),
-    } as unknown as SessionsRegistry
-    attachDeclaredFailureHost(registry, {
-      launched: () => true,
-      read: () => (declared ? { text: declared.text, at: "t", delivered: "none", first: true } : undefined),
-      declare: async () => undefined,
-      forward: async () => undefined,
-    })
-    return createSessionTurnObserver({ registry, sessionEvents: createSessionEventBus(), eventRing: createEventRing() })
-  }
-  const done = { id: "s1", kind: "agent-cli", workspaceSlug: "t", command: "mock", pid: null, status: "running", startedAt: "t", turnsCompleted: 1, busy: false, tokensOut: 42 } as const
-
-  it("turns a clean turn into errored / declared-failure", async () => {
-    const obs = await observed({ s1: { ...done } }, { text: "service is down" })({ sessionId: "s1", jobId: "j", timeoutMs: 5000 })
-    expect(obs).toMatchObject({ outcome: "errored", reason: "declared-failure", error: "service is down", tokensOut: 42 })
-  })
-
-  it("leaves a turn with no declaration as produced", async () => {
-    const obs = await observed({ s1: { ...done } })({ sessionId: "s1", jobId: "j", timeoutMs: 5000 })
-    expect(obs.outcome).toBe("produced")
-  })
-
-  it("keeps an operator stop as a stop", async () => {
-    const obs = await observed({ s1: { ...done, status: "killed", turnsCompleted: 0, endedReason: "operator-stopped" } }, { text: "x" })({
-      sessionId: "s1",
-      jobId: "j",
-      timeoutMs: 5000,
-    })
-    expect(obs.reason).toBe("stopped")
   })
 })
 
