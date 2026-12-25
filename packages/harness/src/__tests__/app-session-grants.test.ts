@@ -124,17 +124,19 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   if (id === undefined) return
   const git = spawnSync("git", ["config", "--list"], { encoding: "utf8" })
   const seen = ["SSH_AUTH_SOCK", "ACME_API_KEY", "ACME_GIVEN"].filter(name => process.env[name] !== undefined)
+  const witness = process.env.ACME_WITNESS
+  if (witness) try { require("node:fs").readFileSync(witness); seen.push("read-witness") } catch { seen.push("closed-witness") }
   const sessionId = "git:" + git.status + ":" + git.stdout.includes("Witness") + ":" + seen
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId } }))
 })
 `
-  const start = (prefix: string, version = "1.0.0", hidden?: string[]) =>
-    withHome(home, () =>
+  const start = (prefix: string, version = "1.0.0", hidden?: string[], given: { home?: string; witness?: string } = {}) =>
+    withHome(given.home ?? home, () =>
       createAgentCliRuntime({
         id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
         bin: "npx", bin_args: ["-y", `@acme/stand-in@${version}`], protocol: "acp", sandbox: "none",
       } as unknown as AgentCliDefinition).start({
-        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x" }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
+        cwd: app, env: { HOME: given.home ?? home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x", ...(given.witness ? { ACME_WITNESS: given.witness } : {}) }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
       }))
   const install = (prefix: string): void => {
     const pkg = join(prefix, "lib/node_modules/@acme/stand-in")
@@ -175,6 +177,29 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     if (!usable()) return ctx.skip()
     install(join(home, ".agentproto", "npm"))
     const session = await start(join(root, "nowhere"))
+    await session.close()
+  }, 60_000)
+
+  it("starts from the installer's prefix through a link to another disk, and reads nothing else there", async ctx => {
+    if (!usable()) return ctx.skip()
+    const [linkedHome, disk] = [join(root, "linked-home"), join(root, "disk")]
+    mkdirSync(linkedHome)
+    install(join(disk, "npm"))
+    symlinkSync(disk, join(linkedHome, ".agentproto"))
+    for (const witness of [join(disk, "witness"), join(linkedHome, ".agentproto", "witness")]) {
+      put(witness, "witness")
+      const session = await start(join(root, "nowhere"), "1.0.0", undefined, { home: linkedHome, witness })
+      try {
+        expect(session.sessionId).toMatch(/ACME_GIVEN,closed-witness$/)
+      } finally {
+        await session.close()
+      }
+    }
+    // The control: an app that is given the place reads it.
+    const open = join(app, "witness")
+    put(open, "witness")
+    const session = await start(join(root, "nowhere"), "1.0.0", undefined, { home: linkedHome, witness: open })
+    expect(session.sessionId).toMatch(/read-witness$/)
     await session.close()
   }, 60_000)
 
