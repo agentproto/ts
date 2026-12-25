@@ -261,7 +261,9 @@ The macOS / linux script needs no Homebrew, no sudo and no package manager:
 - **CLI.** `npm i -g --prefix ~/.agentproto/npm @agentproto/cli` (override with
   `AGENTPROTO_CLI_SPEC=<@agentproto/cli@version|.tgz|url>`), linked into `~/.agentproto/bin`,
   which a marked block (`# >>> agentproto >>>`) adds to PATH in your shell
-  profiles. Open a new terminal afterwards.
+  profiles. Open a new terminal afterwards. When the script installed Node, its
+  npm also puts `npm i -g` packages in `~/.agentproto/npm`; your `~/.npmrc` is
+  not touched, and a `prefix` set there still wins.
 - **Daemon.** macOS: a launchd service (`agentproto daemon install`, running the
   prefix Node by absolute path, with the directory of `claude` on its PATH when
   found). Linux: `agentproto daemon start` (systemd `--user` if a session

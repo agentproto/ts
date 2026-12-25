@@ -50,6 +50,7 @@ import { runSetup } from "./setup.js"
 import { runInstallProfile } from "./install-profile.js"
 import { runInstallSkill } from "./install-skill.js"
 import { binOnPath } from "../registry/acp-generic.js"
+import { npmGlobalPrefixForCli } from "../util/npm-prefix.js"
 import { COMPANION_CLIS } from "../onboarding/steps/companion-clis.js"
 import {
   addAdapterToConfig,
@@ -126,22 +127,24 @@ export function unknownAdapterSlugMessage(slug: string): string {
   )
 }
 
-const CLAUDE_CODE_INSTALL_ARGS = ["install", "-g", "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code"]
-
 const HARNESS_LOGIN_COMMANDS: Readonly<Record<string, string>> = {
   "claude-code": "claude auth login",
   opencode: "opencode auth login",
+  codex: "codex login",
 }
 
-/** Print the follow-up commands for this harness. */
-export function installNextSteps(slug: string, missing?: { bin: string; install: string }): string {
+/** Print the follow-up commands for this harness. `installedIn`: `missing` was
+ *  just installed there, but this shell does not see that directory. */
+export function installNextSteps(slug: string, missing?: { bin: string; install: string }, installedIn?: string): string {
   const cmd = process.platform === "win32" ? "agentproto.cmd" : "agentproto"
   const login = HARNESS_LOGIN_COMMANDS[slug]
   const loginHint = login
     ? `  ${process.platform === "win32" ? `cmd /c ${login}` : login}   sign in to a provider\n` +
       (slug === "claude-code" ? `  ${cmd} config set defaults.harnesses.claude-code.auth.source ${CLAUDE_CODE_OAUTH_SOURCE}   use the Claude subscription\n` : "")
     : ""
-  const warn = missing
+  const warn = missing && installedIn
+    ? `agentproto: ⚠ \`${missing.bin}\` was installed in ${installedIn}, which is not on PATH in this terminal. Open a new one, or add that directory to PATH.\n`
+    : missing
     ? `agentproto: ⚠ \`${missing.bin}\` is not on PATH. The '${slug}' adapter needs it. Install it: ${missing.install}\n`
     : ""
   return warn + "Next:\n" + loginHint +
@@ -173,16 +176,20 @@ export async function loginClaudeSubscription(): Promise<number> {
 async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
   const companion = COMPANION_CLIS[slug]
   let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
-  if (slug === "claude-code" && missing) {
-    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${CLAUDE_CODE_INSTALL_ARGS.join(" ")}\n`)
+  let installedIn: string | undefined
+  if (missing) {
+    const argv = ["install", ...missing.install.split(" ").slice(2)] // "npm i <args>"
+    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${argv.join(" ")}\n`)
     if (dryRun) return 0
-    const code = await spawnNpmInherit(CLAUDE_CODE_INSTALL_ARGS)
+    const code = await spawnNpmInherit(argv)
     if (code !== 0) return code
+    const prefix = npmGlobalPrefixForCli()
     if (await binOnPath(missing.bin)) missing = undefined
+    else if (prefix) installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
   }
 
   if (showNext && !dryRun) {
-    process.stdout.write(installNextSteps(slug, missing))
+    process.stdout.write(installNextSteps(slug, missing, installedIn))
     const login = HARNESS_LOGIN_COMMANDS[slug]
     if (offerLogin && login && !missing && process.stdin.isTTY && process.stdout.isTTY) {
       const { confirm } = await import("@clack/prompts")

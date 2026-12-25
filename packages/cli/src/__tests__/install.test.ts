@@ -618,6 +618,41 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(io.out.join("")).toContain("auth.source claude-code-oauth")
   })
 
+  it("installs the missing Codex CLI too, and offers its sign-in command", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    spawnExits(0)
+    const io = captureStdio()
+
+    const code = await runInstall(["codex"])
+    io.restore()
+
+    expect(code).toBe(0)
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain("install -g @openai/codex")
+    expect(io.out.join("")).toContain("codex login")
+    expect(io.out.join("")).not.toContain("not on PATH")
+  })
+
+  it("leaves a Codex CLI that is already there alone, and installs nothing on --dry-run", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+    binOnPathMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const io = captureStdio()
+
+    await runInstall(["codex"])
+    await runInstall(["codex", "--dry-run"])
+    io.restore()
+
+    expect(spawnMock).not.toHaveBeenCalled()
+    expect(io.out.join("")).toContain("would run npm install -g @openai/codex")
+  })
+
+  it("installNextSteps: a CLI just installed outside this terminal's PATH is not called missing", () => {
+    const text = installNextSteps("codex", { bin: "codex", install: "npm i -g @openai/codex" }, "/p/bin")
+    expect(text).toContain("`codex` was installed in /p/bin")
+    expect(text).not.toContain("Install it:")
+  })
+
   it("installs the missing OpenCode CLI at the adapter's pinned version", async () => {
     const adapter = fakeHandle("opencode")
     resolveAdapterMock.mockResolvedValue({

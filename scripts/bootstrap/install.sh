@@ -12,7 +12,9 @@
 #      The tarball's SHA-256 is checked against SHASUMS256.txt of the SAME
 #      version, so this catches a corrupted or truncated download. It does NOT
 #      protect against a compromised nodejs.org (the checksum file comes from
-#      the same origin).
+#      the same origin). The npm of THAT Node installs global packages in
+#      ~/.agentproto/npm, whose bin is on PATH. Your ~/.npmrc is not touched,
+#      and a prefix set there still wins.
 #   2. CLI: npm i -g --prefix ~/.agentproto/npm @agentproto/cli (or
 #      $AGENTPROTO_CLI_SPEC: an npm spec such as @agentproto/cli@<version>, a .tgz path or a URL), linked into
 #      ~/.agentproto/bin, which a marked block puts on PATH in your shell
@@ -272,7 +274,18 @@ ensure_node() {
   fi
   node_ok || die "Node >= $MIN_NODE is still not usable after install." \
     "Install Node from https://nodejs.org/, then re-run this script."
+  set_npm_prefix
   info "Node $(node -v) ready"
+}
+
+# Left alone, the npm of our own Node puts `npm i -g` commands in
+# ~/.agentproto/node/bin: not on PATH, and deleted when Node is replaced. Point
+# it at the prefix the CLI uses, through npm's built-in config file, the one
+# meant for whoever ships npm. It lives in our copy of Node and goes with it.
+set_npm_prefix() {
+  local npm_dir="$AP/node/lib/node_modules/npm"
+  [ -d "$npm_dir" ] || return 0
+  printf 'prefix=${HOME}/.agentproto/npm\n' >"$npm_dir/npmrc"
 }
 
 # Version of the CLI already installed in the prefix ("" when none).
@@ -368,7 +381,7 @@ ensure_daemon() {
   else
     info "claude not found on this machine: install Claude Code first, then re-run this script (or: agentproto daemon install) so the daemon PATH includes it"
   fi
-  PATH="$AP/bin:$PATH"
+  PATH="$AP/bin:$AP/npm/bin:$PATH" # npm/bin: harness CLIs installed later (codex, claude)
   if [ -d "$AP/node/bin" ]; then PATH="$AP/node/bin:$PATH"; fi
   export PATH
   if [ "$OS_ID" = "macos" ]; then
@@ -474,7 +487,7 @@ main() {
     step_done
   fi
   bold ""
-  bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$PATH\"), then:"
+  bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$HOME/.agentproto/npm/bin:\$PATH\"), then:"
   bold "  agentproto onboard"
 }
 
