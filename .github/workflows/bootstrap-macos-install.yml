@@ -1,0 +1,188 @@
+name: Bootstrap installer (macOS)
+
+# Runs scripts/bootstrap/install.sh on a macOS runner with Homebrew and Node
+# taken off PATH: first install, second pass (idempotence), a first agent
+# session on a free model, then --uninstall. It prints the wall time of every
+# stage; the numbers are a lower bound for a real first-time machine (datacenter
+# network, warm runner image).
+#
+# It uses the runner's own HOME: the background service belongs to the macOS
+# user, so under a temporary HOME `daemon uninstall` refuses to remove it. The
+# runner is thrown away afterwards. Do not run these steps on your own Mac.
+#
+# No secret is involved: the session uses a model OpenCode serves for free,
+# without an account. That model is an outside service, so it is asked directly
+# first, without agentproto: an outage stops at that step, with its own message.
+#
+# A pull request tests its own install.sh with the CLI published on npm.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/bootstrap/**"
+      - ".github/workflows/bootstrap-macos-install.yml"
+  workflow_dispatch:
+    inputs:
+      cli_spec:
+        description: "AGENTPROTO_CLI_SPEC (version, .tgz path or URL); empty = @agentproto/cli from npm"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bootstrap-macos:
+    name: Bootstrap installer (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CLI_SPEC: ${{ inputs.cli_spec }}
+      MODEL: opencode/big-pickle
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare a clean environment
+        run: |
+          cat >"$RUNNER_TEMP/helpers.sh" <<'HELPERS'
+          set -uo pipefail
+          CLEAN_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+
+          run() { # <name> <args...>: install.sh under a clean env, timed
+            local name="$1"; shift
+            local t0=$SECONDS
+            env -i HOME="$HOME" PATH="$CLEAN_PATH" SHELL=/bin/zsh TERM=dumb \
+              ${CLI_SPEC:+"AGENTPROTO_CLI_SPEC=$CLI_SPEC"} \
+              bash "$GITHUB_WORKSPACE/scripts/bootstrap/install.sh" "$@" 2>&1 | tee "$RUNNER_TEMP/$name.log"
+            local code=${PIPESTATUS[0]}
+            stage "$name exit=$code" "$t0"
+            return "$code"
+          }
+          stage() { # <text> <start>: one line of the timing table
+            echo "STAGE $1 total=$((SECONDS - $2))s" | tee -a "$RUNNER_TEMP/stages.txt"
+          }
+          installed() { # <program> <args...>: as a new terminal would find it
+            env -i HOME="$HOME" SHELL=/bin/zsh TERM=dumb \
+              PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$CLEAN_PATH" "$@" </dev/null
+          }
+          model_answers() { # OpenCode alone, without agentproto; the sum is not in the prompt
+            local a=$((RANDOM % 400 + 100)) b=$((RANDOM % 400 + 100)) dir
+            dir="$(mktemp -d)"
+            # macOS has no `timeout`: perl sets the alarm, then becomes the program.
+            (cd "$dir" && installed perl -e 'alarm shift; exec @ARGV or exit 127' 60 \
+              opencode run --standalone --model "$MODEL" \
+              "What is $a + $b? Reply with the number only, digits only.") \
+              >"$RUNNER_TEMP/model.log" 2>"$RUNNER_TEMP/model.err"
+            local code=$?
+            cat "$RUNNER_TEMP/model.log" "$RUNNER_TEMP/model.err"
+            echo "OpenCode exit=$code, expected answer: $((a + b))"
+            grep -qw "$((a + b))" "$RUNNER_TEMP/model.log"
+          }
+          HELPERS
+          # Proof the environment is clean: neither brew nor node is reachable.
+          env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" bash -c '! command -v brew && ! command -v node && echo "clean PATH: no brew, no node"'
+
+      - name: First install, second pass
+        run: |
+          source "$RUNNER_TEMP/helpers.sh"
+          fail() { echo "::error title=Installer::$1"; FAILED=1; }
+          run first || fail "the first install failed"
+          run second || fail "the second pass failed"
+          if test -x "$HOME/.agentproto/node/bin/node"; then echo "prefix Node: $("$HOME/.agentproto/node/bin/node" -v)"; else fail "prefix Node missing"; fi
+          for f in .zshrc .zprofile; do
+            [ "$(grep -c '# >>> agentproto >>>' "$HOME/$f")" = 1 ] || fail "PATH block in $f is missing or duplicated"
+          done
+          grep -q "Daemon already healthy" "$RUNNER_TEMP/second.log" || fail "second pass did not leave the daemon alone"
+          grep -q "SHA-256 verified" "$RUNNER_TEMP/second.log" && fail "second pass downloaded Node again"
+          exit "${FAILED:-0}"
+
+      - name: Install OpenCode
+        run: |
+          source "$RUNNER_TEMP/helpers.sh"
+          t0=$SECONDS
+          installed agentproto install opencode || { echo "::error title=Installer::agentproto install opencode failed"; exit 1; }
+          installed opencode --version || { echo "::error title=Installer::opencode is not on the PATH of a new terminal"; exit 1; }
+          stage install-opencode "$t0"
+
+      - name: Free model answers (outside service)
+        run: |
+          source "$RUNNER_TEMP/helpers.sh"
+          t0=$SECONDS
+          model_answers || { echo "no answer, trying once more"; sleep 10; model_answers; } || {
+            echo "::error title=Outside service, not the installer::$MODEL did not answer OpenCode, asked without agentproto. The install steps passed; the first agent session was not tried. Run this job again later."
+            exit 1
+          }
+          stage free-model "$t0"
+
+      - name: First agent session
+        run: |
+          source "$RUNNER_TEMP/helpers.sh"
+          first_session() { # the answer is only in the project's README, not in the prompt
+            local word="quokka-$RANDOM$RANDOM" project id
+            project="$(mktemp -d)"
+            echo "The code word of this project is $word." >"$project/README.md"
+            installed agentproto sessions start opencode --cwd "$project" --model "$MODEL" \
+              --prompt "Read README.md and reply with the code word of this project." 2>&1 | tee "$RUNNER_TEMP/start.log"
+            id="$(grep -Eo 'sess_[0-9a-zA-Z]+' "$RUNNER_TEMP/start.log" | head -1)"
+            [ -n "$id" ] || { echo "no session was started"; return 1; }
+            installed agentproto sessions wait "$id" --until turn-end --since 0 --timeout 3m || true
+            installed agentproto sessions story "$id" --no-color || true
+            installed agentproto sessions story "$id" --json >"$RUNNER_TEMP/story.json"
+            # Only what the agent wrote counts: the word in a tool result just
+            # proves that the file was read.
+            "$HOME/.agentproto/node/bin/node" -e '
+              const [file, word] = process.argv.slice(1)
+              const { steps } = JSON.parse(require("fs").readFileSync(file, "utf8"))
+              const said = steps.filter(s => s.kind !== "user").flatMap(s => s.items.map(i => i.text ?? ""))
+              process.exit(said.some(t => t.includes(word)) ? 0 : 1)
+            ' "$RUNNER_TEMP/story.json" "$word" || { echo "the agent did not answer with the code word"; return 1; }
+          }
+          t0=$SECONDS
+          if first_session || { echo "first session failed, trying once more"; first_session; }; then
+            stage "first-session ok" "$t0"
+          elif model_answers; then
+            echo "::error title=First agent session::the session failed twice while $MODEL answers OpenCode directly: look at agentproto, not at the model."
+            exit 1
+          else
+            echo "::error title=Outside service, not the installer::$MODEL stopped answering during the session. The install steps passed. Run this job again later."
+            exit 1
+          fi
+
+      - name: Uninstall
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/helpers.sh"
+          fail() { echo "::error title=Uninstall::$1"; FAILED=1; }
+          run uninstall --uninstall || fail "the uninstall failed"
+          # The address the installer waited on, whatever port the daemon uses.
+          health="$(grep -Eo 'http://127\.0\.0\.1:[0-9]+/health' "$RUNNER_TEMP/first.log" | head -1 || true)"
+          if [ -n "$health" ]; then
+            for _ in $(seq 15); do # launchd may take a moment to stop it
+              curl -fsS --max-time 2 "$health" >/dev/null 2>&1 || break
+              sleep 1
+            done
+            curl -fsS --max-time 2 "$health" >/dev/null 2>&1 && fail "the daemon still answers after uninstall"
+          else
+            fail "no daemon address in the install log"
+          fi
+          test ! -e "$HOME/.agentproto/node" || fail "node/ survived uninstall"
+          test ! -e "$HOME/.agentproto/.installed-by-bootstrap" || fail "marker survived uninstall"
+          exit "${FAILED:-0}"
+
+      - name: Timings
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Bootstrap timings (macos-latest, no Homebrew)"
+            echo '```'
+            cat "$RUNNER_TEMP/stages.txt"
+            echo "--- per step ---"
+            for n in first second uninstall; do grep -H TIMING "$RUNNER_TEMP/$n.log" | sed "s#$RUNNER_TEMP/##" || true; done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
