@@ -135,6 +135,7 @@ GET|HEAD /mcp/*
 GET|OPTIONS /device/me
 GET|PATCH /^\/tasks\/([^/]+)$/
 GET|PATCH /config
+GET|POST /^\/apps\/(.+)\/setup\/steps\/([^/]+)$/
 GET|POST /^\/sessions\/([^/]+)\/artifacts$/
 GET|POST /approvals
 GET|POST /auth/profiles
@@ -168,6 +169,7 @@ POST /^\/approvals\/[^/]+\/cancel$/
 POST /^\/approvals\/[^/]+\/decision$/
 POST /^\/approvals\/[^/]+\/decision\/[^/]+$/
 POST /^\/approvals\/routing\/([^/]+)$/
+POST /^\/approvals\/rules\/request\/[^/]+\/decision$/
 POST /^\/apps\/(.+)\/link-auth$/
 POST /^\/apps\/(.+)\/operator-session$/
 POST /^\/apps\/(.+)\/tool-call$/

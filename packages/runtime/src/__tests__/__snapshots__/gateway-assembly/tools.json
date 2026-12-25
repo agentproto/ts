@@ -7139,7 +7139,7 @@
   },
   {
     "name": "auth_profile_import",
-    "description": "Import a credential DISCOVERED by `auth_discover_credentials` into a named auth profile (WS6). Materializes source-backed where possible (claude-code → the self-refreshing `claude-code-oauth` source; codex → its external file-based login source), else COPIES the located api-key (env / `~/.hermes/config.yaml`) into the keychain. The method is fixed by `origin` — a subscription bearer can never be stored as an api-key. Refuses unless the credential is STILL discovered right now. The secret is INPUT-only: the response carries non-secret metadata + a one-way `fingerprint` and the stamped `origin` (never the credential). Rejects a duplicate id.",
+    "description": "Import a credential DISCOVERED by `auth_discover_credentials` into a named auth profile (WS6). Materializes source-backed where possible (claude-code → the self-refreshing `claude-code-oauth` source; codex → its external file-based login source); a Hermes api-key is LINKED to the Hermes `config.yaml` and read from there at use, never copied; only an api-key from the environment is COPIED into the keychain. The method is fixed by `origin` — a subscription bearer can never be stored as an api-key. Refuses unless the credential is STILL discovered right now. The secret is INPUT-only: the response carries non-secret metadata (plus a one-way `fingerprint` for a copied key) and the stamped `origin` (never the credential). Rejects a duplicate id.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -9619,7 +9619,7 @@
   },
   {
     "name": "auth_discover_credentials",
-    "description": "Read-only scan of the known local credential locations (Claude Code's Keychain/OAuth file, Codex login file, `~/.hermes/config.yaml`, and the provider API-key env vars). Reports which credentials are PRESENT and where they came from, so onboarding can offer to import one you already have. Returns only non-secret provenance — `{ endpoint, method, origin, hint }` — and NEVER the credential value; the `hint` is a locator, not the secret. A malformed or unreadable source is skipped, never fatal; a missing file is a normal 'not found'.",
+    "description": "Read-only scan of the known local credential locations (Claude Code's Keychain/OAuth file, Codex login file, the Hermes `config.yaml`, and the provider API-key env vars). Reports which credentials are PRESENT and where they came from, so onboarding can offer to import one you already have. Returns only non-secret provenance — `{ endpoint, method, origin, hint }` — and NEVER the credential value; the `hint` is a locator, not the secret. A malformed or unreadable source is skipped, never fatal; a missing file is a normal 'not found'.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -12314,7 +12314,7 @@
   },
   {
     "name": "routine_list",
-    "description": "List all AIP-41 routine DEFINITIONS known from `.routines/*`, installed apps and agent cards (id, owner, source, schedule, enabled). `enabled` is the real state: an app or agent routine is off until a person turns it on (`routine_set_enabled`); an agent routine whose schedule, target or resolved workflow file (content or symlink) changed is off again and carries `consentRevoked`. See `workflow_list` / `activities_list` for run history. COMPACT BY DEFAULT: each entry is a slim projection (id/description/version/schedule/enabled/owner/source/consentRevoked/tags; for an agent routine also its `target` and `fingerprint`); pass `full: true` (or `compact: false`) for the complete frontmatter including target/retry/on_failure/metadata.",
+    "description": "List all AIP-41 routine DEFINITIONS known from `.routines/*`, installed apps and agent cards (id, owner, source, schedule, enabled). `enabled` is the real state: an app or agent routine is off until a person turns it on (`routine_set_enabled`); an agent or app routine whose schedule, target, identity or resolved workflow file (content or symlink) changed is off again and carries `consentRevoked`, and `enabled: false` in its file pauses it (consent kept, `pausedByFile: true`). See `workflow_list` / `activities_list` for run history. COMPACT BY DEFAULT: each entry is a slim projection (id/description/version/schedule/enabled/owner/source/consentRevoked/pausedByFile/tags; for an agent routine also its `target`, for an agent or app routine its `v2:` `fingerprint`); pass `full: true` (or `compact: false`) for the complete frontmatter including target/retry/on_failure/metadata.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12349,7 +12349,7 @@
   },
   {
     "name": "routine_trigger",
-    "description": "Fire an AIP-41 routine's target immediately, bypassing its schedule — for testing/debugging a `.routines/<id>/ROUTINE.md` manifest without waiting for its cron schedule. Works even when the routine is `enabled: false` or hasn't been registered as a live cron job yet. An agent card's routine (`agent:<cardKey>/<id>`) is the exception: it runs only once a person switched it on (`routine_set_enabled`) for its current schedule, target and resolved workflow file, otherwise it is refused.",
+    "description": "Fire an AIP-41 routine's target immediately, bypassing its schedule — for testing/debugging a `.routines/<id>/ROUTINE.md` manifest without waiting for its cron schedule. Works even when the routine is `enabled: false` or hasn't been registered as a live cron job yet. An agent card's routine (`agent:<cardKey>/<id>`) and an app's routine (`<appId>/<id>`) are the exception: they run only once a person switched them on (`routine_set_enabled`) for their current schedule, target, identity and resolved workflow file, otherwise they are refused.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12367,7 +12367,7 @@
   },
   {
     "name": "routine_set_enabled",
-    "description": "Turn an installed app's routine, or an agent card's routine, on or off. `ref` is the id listed by `routine_list`: `<appId>/<id>` or the FULL `agent:<cardKey>/<id>` name (taken whole, never split, so an id with `/` works). App and agent routines are registered disabled; enabling one schedules its cron job, disabling removes it. An app routine's choice is kept with the installed app. An agent routine's consent is kept by the daemon and bound to its schedule and target AND, for a workflow target, to the content of the workflow file it runs (a link swapped to another file counts): if any changes, the routine goes back off (see `consentRevoked` in `routine_list`) and must be switched on again; a changed description does not matter, and a card that disappears and comes back unchanged is on again. For an agent target, consent covers the target as written, not the files of another agent's card. Pass the `fingerprint` you saw in `routine_list` (with the target) to switch on exactly what you reviewed: a mismatch is refused. This tool is a reserved act (`host_exec_and_auth`): an operator that closed it refuses a caller without operator proof, as for `cron_create`. The cron job carries the owning agent as its creator. Switching off also works for a routine whose card is unreadable or gone (its cron job is removed, its consent cleared). Unknown fields are refused. For an app routine, changing a schedule recreates the cron job (history reset, pause lost); for an agent routine, a change of schedule, target or workflow file revokes consent and removes the cron job.",
+    "description": "Turn an installed app's routine, or an agent card's routine, on or off. `ref` is the id listed by `routine_list`: `<appId>/<id>` or the FULL `agent:<cardKey>/<id>` name (taken whole, never split, so an id with `/` works). App and agent routines are registered disabled; enabling one schedules its cron job, disabling removes it. An app routine's choice is kept with the installed app. An agent routine's consent is kept by the daemon and bound to its schedule, target and trigger identity AND, for a workflow target, to the content of the workflow file it runs (a link swapped to another file counts): if any changes, the routine goes back off (see `consentRevoked` in `routine_list`) and must be switched on again; a changed description does not matter, and a card that disappears and comes back unchanged is on again. For an agent target, consent covers the target as written, not the files of another agent's card. Pass the `fingerprint` you saw in `routine_list` (with the target) to switch on exactly what you reviewed: a mismatch is refused, and so is a `v1:` fingerprint read before the `v2:` format. An app routine switched on is bound the same way: an app update that changes it switches it back off. `enabled: false` in a routine's file pauses it without erasing the consent. This tool is a reserved act (`host_exec_and_auth`): an operator that closed it refuses a caller without operator proof, as for `cron_create`. The cron job carries the owning agent as its creator. Switching off also works for a routine whose card is unreadable or gone (its cron job is removed, its consent cleared). Unknown fields are refused. For an agent or app routine, a change of schedule, target, identity or workflow file revokes consent and removes the cron job.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12381,7 +12381,7 @@
           "description": "true to schedule it, false to remove its job."
         },
         "fingerprint": {
-          "description": "Agent routines: the `fingerprint` shown by `routine_list`; switching on is refused if it is no longer the current one.",
+          "description": "The `fingerprint` shown by `routine_list` (agent or app routine); switching on is refused if it is no longer the current one, or is a stale `v1:` one.",
           "type": "string",
           "minLength": 1
         }
@@ -13056,7 +13056,7 @@
           "type": "string"
         },
         "harness": {
-          "description": "Harness slug. Omitted: each agent resolves its own (AGENT.md `metadata.harness`, or the deprecated `metadata.adapter`, then the model prefix). Given: used for every agent and recorded on the run + each session.",
+          "description": "Harness slug. Omitted: each agent resolves its own (AGENT.md `metadata.harness`, or the deprecated `metadata.adapter`, then the model prefix; with `model: auto` and none of these, the first harness installed and signed in here, reported per session). Given: used for every agent and recorded on the run + each session.",
           "type": "string"
         },
         "adapter": {
@@ -13092,7 +13092,7 @@
   },
   {
     "name": "app_status",
-    "description": "Status of an app_run: its sessions' live descriptors, plus any workflow runs belonging to the app (any run of one of its bundled WORKFLOW.md files, however it was started). COMPACT BY DEFAULT (AIP-58 §9): sessions carry a slim {agentId, sessionId, status} instead of the full session descriptor, and each workflowRuns entry omits step outputs / gate-report bodies — pass `full: true` for everything. `dirMissing: true` is present when the app's installed `dir` no longer exists on disk.",
+    "description": "Status of an app_run: its sessions' live descriptors, plus any workflow runs belonging to the app (any run of one of its bundled WORKFLOW.md files, however it was started). COMPACT BY DEFAULT (AIP-58 §9): sessions carry a slim {agentId, sessionId, status, activity} (plus harness, harnessReason when the runtime chose it) instead of the full session descriptor, and each workflowRuns entry omits step outputs / gate-report bodies — pass `full: true` for everything. To know whether the work is over read `activity.state` (busy | waiting | succeeded | error), not `status`: a session stays open after its turn, so `status` can stay `running`. `dirMissing: true` is present when the app's installed `dir` no longer exists on disk.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13807,7 +13807,7 @@
   },
   {
     "name": "app_setup_run",
-    "description": "Run an installed app's setup steps (AIP-53 `setup[]`), one, some (`only`) or all, and record the outcome in the app's setup ledger. Answers are injected: `answers {<stepId>: value}` for a `prompt` or `choice`, `true` to confirm an `external` step; `yes` applies every default; `decline` declines optional steps; `force` re-runs recorded steps; `dryRun` records nothing. Handles `prompt` (no secret), `choice`, `external`, `check` and `auth-profile`; any other step kind fails with `setup_unsupported_step` and the other steps still run. A command-bearing step needs `allowSetupCmd`. Never returns or records a secret.",
+    "description": "Run an installed app's setup steps (AIP-53 `setup[]`), one, some (`only`) or all, and record the outcome in the app's setup ledger. Answers are injected: `answers {<stepId>: value}` for a `prompt` or `choice`, `true` to confirm an `external` step; `yes` applies every default; `decline` declines optional steps; `force` re-runs recorded steps; `dryRun` records nothing. Handles `prompt` (a secret is typed in a page the daemon serves, never passed here), `choice`, `external`, `check` and `auth-profile`; any other step kind fails with `setup_unsupported_step` and the other steps still run. A command-bearing step needs `allowSetupCmd`. Never returns or records a secret.",
     "inputSchema": {
       "type": "object",
       "properties": {
