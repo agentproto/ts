@@ -97,7 +97,8 @@ export function mergedLauncher(first: RunLauncher, second: RunLauncher): RunLaun
   const own = mergeDenyGrants(ownSnapshotOf(first), ownSnapshotOf(second))
   const inherited = mergeDenyGrants(inheritedSnapshotOf(first), inheritedSnapshotOf(second))
   const denyTools = mergeDenyTools(first.denyTools, second.denyTools)
-  return { sessionId: first.sessionId, proved: first.proved, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}) }
+  const appBoundary = first.appBoundary ?? second.appBoundary
+  return { sessionId: first.sessionId, proved: first.proved, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}), ...(appBoundary !== undefined ? { appBoundary } : {}) }
 }
 
 /**

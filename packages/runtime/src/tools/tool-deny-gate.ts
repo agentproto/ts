@@ -71,8 +71,8 @@ export function readOnlyHintOf(args: readonly unknown[]): boolean | undefined {
 }
 
 /** What the session of an app may never ask, whatever its grants and the written rules say. */
-function refusedToAppSession(name: string, input: Record<string, unknown> | undefined, sessionId: string | undefined): ToolDenyRefusal | undefined {
-  const reason = appSessionRefusal(sessionId, name, input)
+function refusedToAppSession(name: string, input: Record<string, unknown> | undefined, sessionId: string | undefined, carried: string | undefined): ToolDenyRefusal | undefined {
+  const reason = appSessionRefusal(sessionId, name, input, carried)
   return reason === undefined ? undefined : { tool: `agentproto/${name}`, rule: APP_SESSION_RULE, reason }
 }
 
@@ -167,6 +167,8 @@ export function gateDaemonCall(input: {
   sessionId: string | undefined
   /** The session the refusals were written for (differs from `sessionId` only when that session is gone). */
   grantsSessionId?: string | undefined
+  /** What a run kept of the app session that started it (`RunLauncher.appBoundary`), for when no gateway knows that session any more. */
+  appBoundary?: string | undefined
   actionGate?: ActionGate | undefined
   readOnlyHint?: boolean | undefined
   /** Which entry the call came through, for the log of declared approvals. */
@@ -175,7 +177,7 @@ export function gateDaemonCall(input: {
   nativeApproval?: boolean | undefined
 }): GateAnswer | Promise<GateAnswer> {
   const { name, grants, sessionId, actionGate, readOnlyHint } = input
-  const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId) ?? refusedToAppSession(name, input.input, sessionId ?? input.grantsSessionId)
+  const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId) ?? refusedToAppSession(name, input.input, sessionId ?? input.grantsSessionId, input.appBoundary)
   const native = nativeStep(name, input.nativeApproval)
   const unidentified = sessionId === undefined ? input.grantsSessionId : undefined
   const noteNative = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, outcome, sessionId, unidentified, entry: input.entry })

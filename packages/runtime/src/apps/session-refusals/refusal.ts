@@ -24,6 +24,8 @@ const NEVER: Readonly<Record<string, string>> = {
   skill_import: "copies a folder of this machine for every session",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
   ...each(["review_run", "decision_run_review", "policy_attach", "policy_ack", "llm_endpoint_start", "terminal_start", "terminal_input"], "runs commands outside the app's directories"),
+  created_tool_call: "runs a tool outside the app's directories",
+  mcp_app_tool_call: "calls a server connected to another session",
   inbound_watcher_start: "starts agents outside the app's directories",
   ...each(["remote_enable", "tunnel_create", "app_tunnel", "pair_offer", "pair_confirm", "join_token_create", "device_offer", "app_link_mint"], "opens the daemon to someone else"),
   desktop_conversation_list: "reads the desktop apps' conversations",
@@ -104,9 +106,12 @@ function isMaintenanceApp(b: AppBoundary, source: AppSessionSource | undefined):
   return dir !== undefined && canonicalizePath(b.root) === canonicalizePath(dir)
 }
 
-/** Why the session of an app may not make this call, or undefined: the call is allowed, or the session belongs to no app. */
-export function appSessionRefusal(sessionId: string | undefined, tool: string, input: Record<string, unknown> | undefined): string | undefined {
-  const session = appSessionOf(sessionId)
+/** The tools refused to every session of an app, for the test that calls each of them. */
+export const REFUSED_TO_APP_SESSIONS: readonly string[] = [...Object.keys(NEVER), ...DRIVER_TOOLS]
+
+/** Why the session of an app may not make this call (`carried`: see `appSessionOf`), or undefined: the call is allowed, or the session belongs to no app. */
+export function appSessionRefusal(sessionId: string | undefined, tool: string, input: Record<string, unknown> | undefined, carried?: string): string | undefined {
+  const session = appSessionOf(sessionId, carried)
   if (session === undefined) return undefined
   const { boundary, source } = session
   const args = input ?? {}

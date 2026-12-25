@@ -8,7 +8,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawningCallerContext } from "../../spawn/caller-context.js"
-import { boundaryFromMeta, type AppBoundary } from "../boundary.js"
+import { APP_BOUNDARY_META_KEY, boundaryFromMeta, type AppBoundary } from "../boundary.js"
 
 interface SessionRows {
   get(id: string): { readonly meta?: Readonly<Record<string, string>> | undefined } | undefined
@@ -50,8 +50,11 @@ function remember(source: AppSessionSource, sessionId: string, boundary: AppBoun
   seen.set(source, known)
 }
 
-/** The boundary of the app session `sessionId`, with the gateway that owns it; undefined for any other session. */
-export function appSessionOf(sessionId: string | undefined): { boundary: AppBoundary; source: AppSessionSource | undefined } | undefined {
+/**
+ * The boundary of the app session `sessionId`, with the gateway that owns it; undefined for any other session. `carried` is what a
+ * run kept of it, read when no gateway knows the session (its record was erased and the daemon restarted since).
+ */
+export function appSessionOf(sessionId: string | undefined, carried?: string): { boundary: AppBoundary; source: AppSessionSource | undefined } | undefined {
   if (sessionId === undefined) return undefined
   for (const ref of sources) {
     const source = ref.deref()
@@ -70,7 +73,8 @@ export function appSessionOf(sessionId: string | undefined): { boundary: AppBoun
     const boundary = source === undefined ? undefined : seen.get(source)?.get(sessionId)
     if (boundary !== undefined) return { boundary, source }
   }
-  return undefined
+  const kept = carried === undefined ? undefined : boundaryFromMeta({ [APP_BOUNDARY_META_KEY]: carried })
+  return kept === undefined ? undefined : { boundary: kept, source: sourceWith(kept.appId) }
 }
 
 /** The gateway where this app is installed: a session that is only starting is in no registry yet. */

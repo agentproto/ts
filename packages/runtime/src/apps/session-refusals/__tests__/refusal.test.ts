@@ -12,6 +12,9 @@ import { appCronRefusal, appOfCreator } from "../cron.js"
 import { inheritedBoundary, installAppSessionSource } from "../lookup.js"
 import { appSessionRefusal } from "../refusal.js"
 import { launcherRefusal } from "../../../tools/launcher-gate.js"
+import type { RunLauncher } from "@agentproto/run"
+import { launcherOf } from "../../../orchestration/run-launchers.js"
+import { mergedLauncher } from "../../../sessions/launcher-grants.js"
 
 let base = "", appDir = "", dataDir = ""
 const rows = new Map<string, { meta?: Record<string, string> }>()
@@ -60,6 +63,22 @@ describe("appSessionRefusal", () => {
     rows.clear()
     expect(await step("config_set", "sess_app")).toMatch(/not available to a session of an app/)
     expect(await step("config_set", "sess_plain")).toBeUndefined()
+  })
+
+  it("still judges them after the daemon restarted too, from what the run kept", async () => {
+    const launchers = JSON.parse(JSON.stringify(["sess_late", "sess_plain"].map(id => {
+      if (id === "sess_late") rows.set(id, { meta: meta("@acme/app", appDir) })
+      return launcherOf({ get: (x: string) => rows.get(x) } as never, id)
+    }))) as RunLauncher[]
+    // Another daemon: other sessions, and nothing judged there yet.
+    const fresh = new Map<string, { meta?: Record<string, string> }>()
+    const step = (l: RunLauncher, tool: string, args = {}) => launcherRefusal({ tool, args, launchers: [l], sessions: { get: (id: string) => fresh.get(id) } as never })
+    rows.clear()
+    installAppSessionSource({ sessions: rows, declaringApp: () => undefined, isInstalled: () => true, appOfRun: () => undefined, appOfAppRun: () => undefined, maintenanceAppDir: () => undefined })
+    expect(await step(launchers[0]!, "config_set")).toMatch(/not available to a session of an app/)
+    expect(await step(mergedLauncher({ sessionId: "sess_late", proved: true }, launchers[0]!), "config_set")).toMatch(/not available to a session of an app/)
+    expect(await step(launchers[0]!, "app_run", { appId: "@acme/other" })).toMatch(/can only run that app/)
+    expect(await step(launchers[1]!, "config_set")).toBeUndefined()
   })
 
   it("publishes an artifact only where the session can write", () => {

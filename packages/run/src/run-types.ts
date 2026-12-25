@@ -70,6 +70,8 @@ export interface RunLauncher {
   inheritedDenyGrants?: readonly object[]
   /** The tool names the session's recorded deny list (`denyTools`) held then: they keep refusing a step of a declared workflow if the session is gone later. */
   denyTools?: readonly string[]
+  /** For a session of an app: the app's directories it was held in, as its record had them. The steps stay judged for the app once that record is gone. */
+  appBoundary?: string
 }
 
 /** The app that called the run through `app_call`, as the daemon knew it when the run started. */

@@ -18,6 +18,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
 import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
+import { REFUSED_TO_APP_SESSIONS } from "../apps/session-refusals/refusal.js"
 import { stageSpawningCaller } from "../spawn/caller-context.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
@@ -71,24 +72,56 @@ beforeEach(async () => {
   initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
   appDir = await mkdtemp(join(home, "app-"))
   await emitApp(APP, appDir)
+  await open()
+}, 30_000)
+afterEach(async () => { await gateway?.stop() })
+
+async function open(extra: Record<string, unknown> = {}): Promise<void> {
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
     workspace, specs: [], port: await freePort(), boot: false, persist: false, persistPath: join(home, "sessions.json"),
     resolveAgentAdapter: async () => ({ startSession: async () => agentSession(), commandPreview: "mock", supportsFsZones: true }) as never,
+    ...extra,
   })
   boundary = buildAppBoundary({ app: { appId: APP, dir: appDir, dataDir }, daemonWorkspace: workspace })
   const spawn = (cwd: string, meta?: Record<string, string>) => gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd, agentSession: agentSession(), adapterSlug: "mock", ...(meta ? { meta } : {}) }).id
   appSession = spawn(appDir, boundaryMeta(boundary))
   plainSession = spawn(workspace)
-}, 30_000)
-afterEach(async () => { await gateway?.stop() })
+}
 
-async function call(name: string, args: Record<string, unknown>, sessionId?: string) {
+type Answer = { isError: boolean; text: string }
+const call = async (name: string, args: Record<string, unknown>, sessionId?: string): Promise<Answer> => (await callAll([[name, args]], sessionId))[0]![1]
+
+const connect = async (sessionId?: string): Promise<Client> => {
   const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${sessionId ? `?callerSessionId=${sessionId}` : ""}`)))
+  return client
+}
+
+async function toolNames(sessionId: string): Promise<string[]> {
+  const client = await connect(sessionId)
   try {
-    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
-    return { isError: r.isError === true, text: r.content.map(x => x.text).join("\n") }
+    const names: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = await client.listTools(cursor === undefined ? {} : { cursor })
+      names.push(...page.tools.map(t => t.name))
+      cursor = page.nextCursor
+    } while (cursor !== undefined)
+    return names
+  } finally { await client.close() }
+}
+
+/** Every call over one connection. */
+async function callAll(calls: Array<[string, Record<string, unknown>]>, sessionId?: string): Promise<Array<[string, Answer]>> {
+  const client = await connect(sessionId)
+  try {
+    const answers: Array<[string, Answer]> = []
+    for (const [name, args] of calls) {
+      const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+      answers.push([name, { isError: r.isError === true, text: r.content.map(x => x.text).join("\n") }])
+    }
+    return answers
   } finally { await client.close() }
 }
 const refusedToApp = (r: { isError: boolean; text: string }) => r.isError && /"rule":"app-session"/.test(r.text)
@@ -97,25 +130,63 @@ const workflowPath = async (dir: string, index = 0) =>
   join(dir, (matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }).workflows[index]!.path)
 
 describe("the session of an app on a real daemon", () => {
+  it("is refused every tool of the list, by the daemon itself, before the tool runs", async () => {
+    await gateway.stop()
+    // The tools a daemon only has with these options. The proxy's program does not exist: nothing is started.
+    vi.stubEnv("LLM_ENDPOINT_BIN", join(home, "no-such-program"))
+    const none = { shutdown: async () => {}, list: () => [] } as never
+    const { driverSpec } = await import("@agentproto/driver")
+    await open({ specs: [driverSpec], llmEndpoint: true, pairingRegistry: none, hostRegistry: none, joinTokens: none })
+    // Arguments each tool accepts, so that what answers is the refusal and not the check of the arguments.
+    const args: Record<string, Record<string, unknown>> = {
+      config_set: { key: "defaults.recap.enabled", value: true },
+      app_install: { dir: join(outside, "some-app") }, app_apply: { appId: APP }, app_resync: { appId: APP }, app_unapply: { appId: APP }, app_uninstall: { appId: APP },
+      app_data_purge: { path: join(outside, "some-data") }, app_data_relocate: { appId: APP },
+      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, skill_import: { path: join(outside, "some-skill") },
+      sandbox_exec: { provider: "none", command: "true" }, review_run: { cwd: join(outside, "some-repo") }, decision_run_review: { policy: "x", select: {}, cwd: outside },
+      policy_attach: { sessionId: "sess_x", then: "emit" }, policy_ack: { policyId: "x", approve: false }, terminal_start: { argv: ["true"] },
+      created_tool_call: { id: "x" }, mcp_app_tool_call: { sessionId: "sess_x", server: "x", tool: "x", originToolCallId: "x" },
+      inbound_watcher_start: { alias: "x", source: "x", promptTemplate: "x" }, tunnel_create: { targetPort: 1 },
+      pair_confirm: { target: "x" }, join_token_create: { name: "x" }, device_offer: { apps: "*" }, app_link_mint: { appId: APP, telegramUserId: "1" },
+      desktop_conversation_read: { app: "claude", id: "x" }, desktop_conversation_create: { app: "claude", cwd: outside, prompt: "x" }, desktop_conversation_ask: { app: "claude", id: "x", text: "x" },
+    }
+    // The driver tools have their own cases in `refusal.test.ts`.
+    const listed = REFUSED_TO_APP_SESSIONS.filter(tool => !tool.endsWith("_driver"))
+    // A tool that was renamed or removed must leave the list: each one exists for a session of no app.
+    const offered = await toolNames(plainSession)
+    expect(REFUSED_TO_APP_SESSIONS.filter(tool => !offered.includes(tool))).toEqual([])
+    const answers = await callAll(listed.map(tool => [tool, args[tool] ?? {}]), appSession)
+    // The terminals are not even offered to a session of an app.
+    const absent = (tool: string, r: Answer) => tool.startsWith("terminal_") && r.isError && r.text.includes(`Tool ${tool} not found`)
+    expect(answers.filter(([tool, r]) => !refusedToApp(r) && !absent(tool, r)).map(([tool, r]) => `${tool}: ${r.text.slice(0, 200)}`)).toEqual([])
+    expect(answers).toHaveLength(listed.length)
+  })
+
   it.each([
-    ["config_set", { key: "defaults.recap.enabled", value: true }],
-    ["app_install", { dir: "/tmp/some-app" }],
-    ["app_apply", { appId: APP, dir: "/tmp/some-app" }],
-    ["app_uninstall", { appId: "@acme/other" }],
-    ["app_data_purge", { path: "/tmp/some-data", confirm: true }],
-    ["skill_import", { path: "/tmp/some-skill" }],
-    ["review_run", { cwd: "/tmp/some-repo" }],
-    ["policy_attach", { sessionId: "sess_x", then: "emit" }],
-    ["mcp_import", { sourceMcpId: "x:y" }],
-    ["maintain_run", { repos: ["/tmp/some-repo"] }],
-    ["sandbox_exec", { provider: "none", command: "true" }],
-    ["desktop_conversation_list", {}],
-    ["desktop_conversation_read", { app: "claude", id: "x" }],
-    ["desktop_conversation_create", { app: "claude", cwd: "/tmp", prompt: "x" }],
-    ["desktop_conversation_ask", { app: "claude", id: "x", text: "x" }],
-  ] as Array<[string, Record<string, unknown>]>)("is refused %s", async (tool, args) => {
-    const r = await call(tool, args, appSession)
-    expect(refusedToApp(r), r.text).toBe(true)
+    ["app_install", { url: "http://127.0.0.1:1/some.agentapp" }],
+    ["mcp_app_tool_call", { sessionId: "sess_none", server: "x", tool: "x", originToolCallId: "x" }],
+  ] as Array<[string, Record<string, unknown>]>)("the page of an app that lists %s still calls it; a session of the same app does not", async (tool, args) => {
+    const ui = join(appDir, "ui.html")
+    await writeFile(ui, "<html></html>")
+    const manifest = join(appDir, ".agentproto", "APP.md")
+    const app = matter(await readFile(manifest, "utf8"))
+    await writeFile(manifest, matter.stringify(app.content, { ...app.data, ui: { path: "ui.html", tools: [tool] } }))
+    jsonOf(await call("app_install", { dir: appDir }))
+    const fromPage = async (input: Record<string, unknown>) => {
+      const res = await fetch(`${gateway.url}/apps/${encodeURIComponent(APP)}/tool-call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tool, args: input }) })
+      expect(res.status).toBe(200)
+      return res.text()
+    }
+    let answer = await fromPage(args)
+    // An install asked by a page is first shown, then confirmed.
+    const confirm = /confirm\\*":\s*\\*"([0-9a-f]{32})/.exec(answer)?.[1]
+    if (tool === "app_install") expect(confirm, answer).toBeDefined()
+    if (confirm !== undefined) answer = await fromPage({ ...args, confirm })
+    // The tool itself answered: it could not download the app, or knows no such session.
+    expect(answer).toMatch(tool === "app_install" ? /app_install: / : /isError/)
+    expect(answer).not.toMatch(/app-session|not available to a session of an app|allowlist|Input validation/)
+    expect(refusedToApp(await call(tool, args, appSession))).toBe(true)
+    expect((await call("app_tool_call", { appId: APP, tool, args: confirm === undefined ? args : { dir: "/nonexistent" } }, appSession)).text).toMatch(/not available to a session of an app/)
   })
 
   // Arguments that fail in the tool itself: the answer is the tool's own, not the refusal.
