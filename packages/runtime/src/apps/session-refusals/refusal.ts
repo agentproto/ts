@@ -9,6 +9,7 @@ import { canonicalizePath } from "@agentproto/command-sandbox"
 import { isAbsolute, resolve } from "node:path"
 import { isPathWithin, resolveBoundaryPath, type AppBoundary } from "../boundary.js"
 import { appSessionOf, type AppSessionSource } from "./lookup.js"
+import { SESSION_TOOL_CHOICES } from "./session-tools.js"
 
 export const APP_SESSION_RULE = "app-session"
 
@@ -30,6 +31,7 @@ const NEVER: Readonly<Record<string, string>> = {
   session_migrate: "moves a session to another machine",
   session_continue_interrupted: "prompts the sessions the last restart cut off, whoever they belong to",
   ...each(["remote_enable", "tunnel_create", "app_tunnel", "pair_offer", "pair_confirm", "join_token_create", "device_offer", "app_link_mint"], "opens the daemon to someone else"),
+  ...each(["conversation_export", "conversation_locate"], "reads the conversations of any session"),
   desktop_conversation_list: "reads the desktop apps' conversations",
   desktop_conversation_read: "reads the desktop apps' conversations",
   desktop_conversation_create: "writes in the desktop apps' conversations",
@@ -86,6 +88,12 @@ export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>
   const named: Array<[string, unknown]> = [...SESSION_FIELDS.map((f): [string, unknown] => [f, input[f]]), ["attach.parent", record(input.attach).parent], ["resumeFrom.sessionId", resumeFrom.sessionId]]
   const foreign = named.find(([, id]) => id !== undefined && (typeof id !== "string" || appSessionOf(id.trim())?.boundary.appId !== b.appId))
   return foreign === undefined ? undefined : `\`${foreign[0]}\` must be a session of app '${b.appId}'`
+}
+
+/** A session tool limited to the app's own sessions: each session it names must be one, by its id. */
+function ownSessionRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
+  const field = ["sessionId", "idOrName", "slug"].find(f => input[f] !== undefined && appSessionOf(text(input[f])?.trim())?.boundary.appId !== b.appId)
+  return field === undefined ? undefined : `\`${field}\` must be the id of a session of app '${b.appId}'`
 }
 
 /** Only the runs of the session's own app. A run of no app, and one the daemon does not know, get the same answer. */
@@ -158,6 +166,7 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
       // Its agents get the rights of the app that is run.
       return args.appId === boundary.appId ? cwdRefusal(boundary, args) : `a session of app '${boundary.appId}' can only run that app`
     default:
+      if (SESSION_TOOL_CHOICES[tool] === "own-session") return ownSessionRefusal(boundary, args)
       if (APP_RUN_TOOLS.has(tool)) return appRunToolRefusal(boundary, args, source)
       return RUN_TOOLS.has(tool) ? runToolRefusal(boundary, tool, args, source) : undefined
   }

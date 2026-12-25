@@ -20,6 +20,7 @@ import type { GatewayHandle } from "../index.js"
 import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
 import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"
 import { REFUSED_TO_APP_SESSIONS } from "../apps/session-refusals/refusal.js"
+import { SESSION_TOOL_CHOICES, SESSION_TOOL_FAMILIES } from "../apps/session-refusals/session-tools.js"
 import { REFUSABLE_ACT_IDS } from "../operator-proof/acts.js"
 import { noteAnonymousOperatorChange } from "../operator-proof/policy.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
@@ -162,6 +163,7 @@ describe("the session of an app on a real daemon", () => {
       pair_confirm: { target: "x" }, join_token_create: { name: "x" }, device_offer: { apps: "*" }, app_link_mint: { appId: APP, telegramUserId: "1" },
       desktop_conversation_read: { app: "claude", id: "x" }, desktop_conversation_create: { app: "claude", cwd: outside, prompt: "x" }, desktop_conversation_ask: { app: "claude", id: "x", text: "x" },
       decision_stage_escalate: { policy: "x", evidence: {}, classify: {}, rules: {} }, session_migrate: { sessionId: "sess_x" },
+      conversation_export: { sessionId: "sess_x", target: "claude-code" }, conversation_locate: { sessionId: "sess_x", target: "claude-code" },
       create_driver: { params: {}, dir: outside }, load_driver: { path: join(outside, "x.md") }, list_driver: { dir: outside }, update_driver: { path: join(outside, "x.md"), patch: {} },
       resolve_driver: { block: { file: "x.md" } }, delete_driver: { path: join(outside, "x.md") },
     }
@@ -173,6 +175,30 @@ describe("the session of an app on a real daemon", () => {
     const absent = (tool: string, r: Answer) => tool.startsWith("terminal_") && r.isError && r.text.includes(`Tool ${tool} not found`)
     expect(answers.filter(([tool, r]) => !refusedToApp(r) && !absent(tool, r)).map(([tool, r]) => `${tool}: ${r.text.slice(0, 200)}`)).toEqual([])
     expect(answers).toHaveLength(REFUSED_TO_APP_SESSIONS.length)
+  })
+
+  it("has a written choice for every session, conversation and transcript tool the daemon mounts", async () => {
+    const mounted = (await toolNames(plainSession)).filter(tool => SESSION_TOOL_FAMILIES.test(tool))
+    expect(mounted.filter(tool => !Object.hasOwn(SESSION_TOOL_CHOICES, tool)), "add a line in apps/session-refusals/session-tools.ts").toEqual([])
+    expect(Object.keys(SESSION_TOOL_CHOICES).filter(tool => !mounted.includes(tool)), "no such tool any more").toEqual([])
+    const chosen = Object.keys(SESSION_TOOL_CHOICES).filter(tool => SESSION_TOOL_CHOICES[tool] === "refused").sort()
+    expect(REFUSED_TO_APP_SESSIONS.filter(tool => SESSION_TOOL_FAMILIES.test(tool)).sort()).toEqual(chosen)
+  })
+
+  it("changes the sessions of its app only, named by their id; another session changes any", async () => {
+    const other = await sessionOfOtherApp()
+    const more: Record<string, Record<string, unknown>> = {
+      session_artifact_add: { key: "k", kind: "file", label: "l", sourceRef: "x", bytes: "eA==" }, session_artifact_pin: { key: "k", pinned: true }, session_mark_completed: { verdict: "done", summary: "x" },
+      session_queue_promote: { queueId: "x" }, session_rename: { label: "renamed" }, session_role_watch: { enabled: false }, session_set_pinned: { pinned: true },
+    }
+    const tools = Object.keys(SESSION_TOOL_CHOICES).filter(tool => SESSION_TOOL_CHOICES[tool] === "own-session")
+    const on = (target: Record<string, unknown>) => tools.map((tool): [string, Record<string, unknown>] => [tool, { ...more[tool], ...target }])
+    for (const target of [{ sessionId: other }, { idOrName: plainSession }, { slug: "some-name" }]) {
+      expect((await callAll(on(target), appSession)).filter(([, r]) => !refusedToApp(r)).map(([tool, r]) => `${tool}: ${r.text.slice(0, 200)}`)).toEqual([])
+    }
+    expect((await callAll(on({ sessionId: appSession }), appSession)).filter(([, r]) => refusedToApp(r)).map(([tool]) => tool)).toEqual([])
+    expect((await callAll(on({ sessionId: other }), plainSession)).filter(([, r]) => refusedToApp(r)).map(([tool]) => tool)).toEqual([])
+    expect((await call("session_rename", { sessionId: other, label: "renamed" }, plainSession)).isError).toBe(false)
   })
 
   it("cannot delete a driver file outside its app; another session can", async () => {

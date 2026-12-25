@@ -34,8 +34,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { canonicalizePath, resolveCommandSandbox, type SandboxMode } from "@agentproto/command-sandbox"
-import { homedir } from "node:os"
-import { agentprotoHome, agentprotoHomeFor } from "../agentproto-home.js"
+import { daemonHomeZones } from "./daemon-home-zones.js"
 import { findSecretsInTree, isSecretFileName } from "./read-grants.js"
 
 export const APP_BOUNDARY_META_KEY = "appBoundary"
@@ -396,35 +395,13 @@ export function boundaryToSandboxZones(b: AppBoundary): {
   hidden: string[]
   unreadable?: string[]
 } {
+  const daemonHome = daemonHomeZones()
   return {
-    readOnly: [...b.readOnly],
+    readOnly: [...b.readOnly, ...daemonHome.reopened],
     writable: [...b.writable],
-    hidden: [...b.hidden, ...separateDaemonHome()],
+    hidden: [...new Set([...b.hidden, ...daemonHome.hidden])],
     ...(b.unreadable?.length ? { unreadable: [...b.unreadable] } : {}),
   }
-}
-
-const existingOutsideHome = (paths: string[]): string[] => {
-  const home = canonicalizePath(homedir())
-  return [...new Set(paths.map(p => canonicalizePath(p)))].filter(p => !isPathWithin(p, home) && existsSync(p))
-}
-
-/**
- * The daemon's own directory when it was given another place (`AGENTPROTO_HOME`) outside the user's home. Not `~/.agentproto`, even
- * when that is a link: an agent's own CLI may be installed there, so hiding the whole of it here could stop the agent from starting.
- */
-function separateDaemonHome(): string[] {
-  const usual = canonicalizePath(agentprotoHomeFor({}, homedir()))
-  return existingOutsideHome([agentprotoHome()]).filter(p => p !== usual)
-}
-
-/**
- * The zones of a command, with the daemon's own directory hidden when it really lives outside the user's home (a link to another disk): the
- * sandbox closes the home, not what a link in it leads to. The app's own zones inside it are re-opened as usual.
- */
-export function withDaemonHomeHidden<Z extends { hidden: string[] }>(zones: Z): Z {
-  const outside = existingOutsideHome([agentprotoHome(), agentprotoHomeFor({}, homedir())]).filter(p => !zones.hidden.includes(p))
-  return outside.length === 0 ? zones : { ...zones, hidden: [...zones.hidden, ...outside] }
 }
 
 export interface BoundaryEnforcementInput {

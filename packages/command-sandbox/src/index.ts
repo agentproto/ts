@@ -648,10 +648,15 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
   ]
   for (const d of BWRAP_SYSTEM_DIRS) out.push("--ro-bind-try", d, d)
   const zones = policy.zones
+  // What is not bound is invisible, so `hidden` needs a mount only inside a
+  // system directory bound just above. First, so that every grant below wins.
+  for (const h of zones?.hidden ?? []) {
+    const p = canonicalizePath(h)
+    if (BWRAP_SYSTEM_DIRS.some(d => p.startsWith(`${canonicalizePath(d)}/`)) && existsSync(p)) out.push("--tmpfs", p)
+  }
   // Zoned: the workspace is read-only and each writable zone is bound
   // read-write AFTER it — a later mount over a subtree of an earlier one
   // wins, so a writable data dir inside a read-only app dir stays writable.
-  // `hidden` needs no mounts: anything not bound is invisible.
   out.push(zones ? "--ro-bind" : "--bind", ws, ws)
   for (const extra of policy.extraReadPaths) {
     const p = resolve(extra)

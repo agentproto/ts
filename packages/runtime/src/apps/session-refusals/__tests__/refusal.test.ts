@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCronScheduler } from "../../../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { stageSpawningCaller } from "../../../spawn/caller-context.js"
-import { boundaryFromMeta, boundaryMeta, boundaryToSandboxZones, buildAppBoundary, withDaemonHomeHidden } from "../../boundary.js"
+import { boundaryFromMeta, boundaryMeta, boundaryToSandboxZones, buildAppBoundary } from "../../boundary.js"
 import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import { appCronRefusal, appOfCreator } from "../cron.js"
 import { inheritedBoundary, installAppSessionSource } from "../lookup.js"
@@ -184,18 +184,36 @@ describe("the record of a session", () => {
 
 describe("the daemon's own directory outside the user's home", () => {
   afterEach(() => vi.unstubAllEnvs())
-  it("is hidden from an agent and from a command when it was given a place of its own, and from a command when ~/.agentproto is a link", () => {
-    const home = join(base, "home"), disk = join(base, "disk"), own = join(base, "own")
-    for (const d of [home, disk, own]) mkdirSync(d)
-    symlinkSync(disk, join(home, ".agentproto"))
+  let home = "", disk = "", other = ""
+  const zones = (daemonHome = join(home, ".agentproto")) => { vi.stubEnv("AGENTPROTO_HOME", daemonHome); return boundaryToSandboxZones(boundaryFromMeta(meta("@acme/app", appDir))!) }
+  beforeEach(() => {
+    home = join(base, "home"); disk = join(base, "disk"); other = join(base, "other")
+    for (const d of [home, disk, other]) mkdirSync(d)
     vi.stubEnv("HOME", home)
-    const zones = (daemonHome: string) => { vi.stubEnv("AGENTPROTO_HOME", daemonHome); return boundaryToSandboxZones(boundaryFromMeta(meta("@acme/app", appDir))!) }
-    const usual = zones(join(home, ".agentproto"))
-    expect(usual.hidden).not.toContain(disk)
-    // The zones of an agent do not say it: its own program may be in that directory. A command has none there: hidden, once.
-    expect(withDaemonHomeHidden(usual).hidden.filter(h => h === disk)).toEqual([disk])
-    const separate = zones(own)
-    expect(separate.hidden.filter(h => h === own)).toEqual([own])
-    expect(withDaemonHomeHidden(separate).hidden.filter(h => h === own || h === disk).sort()).toEqual([disk, own].sort())
+  })
+
+  it("is hidden when ~/.agentproto is a link, and when it was given a place of its own", () => {
+    symlinkSync(disk, join(home, ".agentproto"))
+    expect(zones().hidden.filter(h => h === disk)).toEqual([disk])
+    expect(zones(other).hidden.filter(h => h === other || h === disk).sort()).toEqual([disk, other].sort())
+  })
+
+  it("is hidden when only a directory in it is a link; a link in the home, or above it, hides nothing", () => {
+    mkdirSync(join(home, ".agentproto")); mkdirSync(join(home, "elsewhere"))
+    expect(zones().hidden).toEqual([])
+    symlinkSync(join(home, "elsewhere"), join(home, ".agentproto", "logs"))
+    symlinkSync(base, join(home, ".agentproto", "above"))
+    symlinkSync(join(base, "missing"), join(home, ".agentproto", "missing"))
+    expect(zones().hidden).toEqual([])
+    symlinkSync(disk, join(home, ".agentproto", "sessions"))
+    expect(zones()).toMatchObject({ hidden: [disk], readOnly: [appDir] })
+  })
+
+  it("re-opens the listed names only, and not one that leads to another place", () => {
+    symlinkSync(disk, join(home, ".agentproto"))
+    for (const d of ["npm/bin", "npm/etc", "shims", "command-guard", "sessions", "brand-new", "node/lib"]) mkdirSync(join(disk, d), { recursive: true })
+    for (const f of ["command-guard/mode", "command-guard/journal.jsonl", "config.json"]) writeFileSync(join(disk, f), "")
+    symlinkSync(join(disk, "sessions"), join(disk, "node", "lib", "node_modules"))
+    expect(zones().readOnly).toEqual([appDir, ...["npm/bin", "shims", "command-guard/mode"].map(p => join(disk, p))])
   })
 })
