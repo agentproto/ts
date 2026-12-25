@@ -132,6 +132,21 @@ describe("verifyEntitlement", () => {
     expect(await refusal(mint(), APP, [{ keyId: "acme-1", publicKey: "bm90IGEga2V5" }])).toBe("unknown-key")
   })
 
+  it.each([undefined, null, 42, {}])("refuses a listed key whose public key is %j", async publicKey => {
+    const key: EntitlementKey = JSON.parse(JSON.stringify({ keyId: "acme-1", publicKey }))
+    expect(await refusal(mint(), APP, [key])).toBe("unknown-key")
+  })
+
+  it.each([null, 42, {}])("refuses %j in place of a token", async value => {
+    const token: string = JSON.parse(JSON.stringify(value))
+    expect(await verify(token)).toMatchObject({ ok: false, reason: "malformed" })
+  })
+
+  it("returns the catalog address in its normal form", async () => {
+    const result = await verify(mint({ ...CLAIMS, catalog: "https://Apps.ACME.example:443/a/../catalog.json" }))
+    expect(result.ok && result.entitlement.catalogUrl).toBe("https://apps.acme.example/catalog.json")
+  })
+
   it("tries every listed key carrying the id", async () => {
     expect((await verify(mint(), APP, [stranger.key, publisher.key])).ok).toBe(true)
   })

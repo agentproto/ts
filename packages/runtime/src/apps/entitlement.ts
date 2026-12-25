@@ -23,10 +23,14 @@
  * versions it covers ({@link coversRelease}). `exp` and `nbf` are refused, so
  * that no issuer believes an entitlement can lapse.
  *
- * The caller supplies the publisher keys. Nothing here touches the network or
- * decides which publisher to trust, and a successful verification only says
- * that one of those keys signed the token: the caller must still check that
- * `catalog` is the publisher the keys came from.
+ * Nothing here touches the network or decides which publisher to trust: a
+ * successful verification only says that one of the supplied keys signed the
+ * token for that app. The caller's part of the contract:
+ *
+ *   - pass the keys of ONE publisher only, one it knows is entitled to
+ *     provide `opts.appId`;
+ *   - check that the entitlement's `catalogUrl` is the source those keys came
+ *     from.
  */
 
 import { canonicalAppId, isSameApp } from "@agentproto/apps"
@@ -121,7 +125,8 @@ function httpsUrl(value: unknown): string | undefined {
   if (raw === undefined || !raw.startsWith("https://") || /[\s\\]/.test(raw)) return undefined
   try {
     const url = new URL(raw)
-    return url.username === "" && url.password === "" ? raw : undefined
+    // The normalised form, so that what gets displayed is what gets contacted.
+    return url.username === "" && url.password === "" ? url.href : undefined
   } catch {
     return undefined
   }
@@ -169,8 +174,9 @@ async function verifyWith(
   signed: Buffer,
   signature: Buffer,
 ): Promise<boolean | undefined> {
-  const spki = Buffer.from(publicKey, "base64")
+  let spki: Buffer
   try {
+    spki = Buffer.from(publicKey, "base64")
     await nodeCryptoProvider.ed25519ValidatePublicKey(spki)
   } catch {
     return undefined
@@ -179,7 +185,9 @@ async function verifyWith(
 }
 
 /**
- * Verify `token` against the publisher's `keys`, for the app `appId`.
+ * Verify `token` against the publisher's `keys`, for the app `appId`. `keys`
+ * belong to a single publisher entitled to provide that app, and the caller
+ * still compares `catalogUrl` with their source.
  *
  * Never throws on a bad token. The claims are not even parsed until the
  * signature has verified; before that only the header is read, to refuse the
@@ -189,7 +197,7 @@ export async function verifyEntitlement(
   token: string,
   opts: { readonly appId: string; readonly keys: readonly EntitlementKey[] },
 ): Promise<EntitlementResult> {
-  if (token.length > ENTITLEMENT_MAX_CHARS) return refuse("malformed")
+  if (typeof token !== "string" || token.length > ENTITLEMENT_MAX_CHARS) return refuse("malformed")
   const [headerPart, payloadPart, signaturePart, ...rest] = token.split(".")
   if (
     headerPart === undefined ||
