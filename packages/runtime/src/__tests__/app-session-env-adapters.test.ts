@@ -37,11 +37,16 @@ describe("the key an app's session keeps", () => {
       // Without its route an id may be another entry's: there the launch says which key it is.
       for (const model of ids.has(bare) ? [id] : [id, bare]) {
         const got = kept(model)
-        const allowed = provider === definition.provider && Object.keys(keyOf).length <= 1 ? every : own ? [own] : []
+        const allowed = provider === definition.provider && Object.keys(keyOf).length <= 1 ? every : own ? [own, ...(provider === definition.provider ? [keyOf[definition.id]] : [])] : []
         if ((own !== undefined && !got.includes(own)) || got.some(k => !allowed.includes(k))) wrong.push({ model, provider, got })
       }
     }
     expect(wrong.slice(0, 5)).toEqual([])
+  })
+
+  it("keeps both names Codex reads its key under", async () => {
+    const env = { OPENAI_API_KEY: "k", CODEX_API_KEY: "k", OPENROUTER_API_KEY: "k" }
+    expect(Object.keys(appSessionEnv(await definitionOf("codex"), { env, model: undefined, accountChosen: false })).sort()).toEqual(["CODEX_API_KEY", "OPENAI_API_KEY"])
   })
 
   it("covers the adapters that serve several providers", () => {

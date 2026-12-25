@@ -141,6 +141,9 @@ chosen, it keeps one key if the daemon has it, the one of its model's provider:
   provider of the CLI's default model;
 - when none of these is known, no key is kept.
 
+Codex reads the same provider's key under two names: `CODEX_API_KEY` is kept
+with `OPENAI_API_KEY`.
+
 This holds on every machine. Where the operating system offers no confinement
 (Windows, Linux without bubblewrap), an app's session can still read the user's
 files, a CLI's own settings and login included: only the variables are closed.

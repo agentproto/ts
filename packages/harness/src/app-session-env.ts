@@ -44,7 +44,9 @@ function ambientKeyNames(definition: AgentCliDefinition, model: unknown, routeKe
     routeKey && Object.values(byProvider).includes(routeKey) ? routeKey
     : provider !== undefined && Object.hasOwn(byProvider, provider) ? byProvider[provider]
     : undefined
-  const keys = single ? (definition.auth?.state?.env ?? []) : own === undefined ? [] : [own]
+  // A key filed under the CLI's own name is a second name for its own provider's key.
+  const alias = provider !== undefined && provider === definition.provider && Object.hasOwn(byProvider, definition.id) ? byProvider[definition.id] : undefined
+  const keys = single ? (definition.auth?.state?.env ?? []) : [...new Set([own, alias].filter(k => k !== undefined))]
   const urls = keys.flatMap(k => /^(.+)_(?:API_KEY|AUTH_TOKEN)$/.exec(k)?.[1] ?? []).map(vendor => `${vendor}_BASE_URL`)
   return [...keys, ...urls]
 }
