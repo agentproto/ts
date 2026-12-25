@@ -68,6 +68,8 @@ import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
+import { createCronRetryRunner, normalizeCronRetry, retryOf, type CronRetry } from "./cron-retry.js"
+import { createCronNotices, normalizeCronNotifyTo } from "./cron-notice.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
 import {
@@ -123,49 +125,9 @@ export type {
 } from "./cron-action.js"
 
 export type { CronCreator }
+export type { CronRetry }
 
 // ── Public types ─────────────────────────────────────────────────────
-
-/**
- * In-run retry of a failed action. When a `tool` or `command` action throws
- * or reports a failure, it is run again up to `attempts` more times, waiting
- * `delayMs` before each one. The run is recorded once, with the last attempt's
- * outcome, so a transient failure that a retry clears never counts toward
- * `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions:
- * re-running those could start a second session.
- */
-export interface CronRetry {
-  attempts: number
-  delayMs: number
-}
-
-export function normalizeCronRetry(value: unknown): CronRetry | undefined {
-  if (value === undefined || value === null) return undefined
-  const v = value as Partial<CronRetry>
-  if (
-    typeof v !== "object" ||
-    !Number.isInteger(v.attempts) ||
-    (v.attempts as number) < 1 ||
-    (v.attempts as number) > 5 ||
-    typeof v.delayMs !== "number" ||
-    !Number.isFinite(v.delayMs) ||
-    v.delayMs < 0 ||
-    v.delayMs > 3_600_000
-  )
-    throw new Error("cron retry must be {attempts: integer 1-5, delayMs: 0-3600000}")
-  return { attempts: v.attempts as number, delayMs: v.delayMs }
-}
-
-/** `notifyTo`: a session id, or `label:<label>` (resolved at send time to the
- *  live session carrying that label). */
-export const CRON_NOTIFY_LABEL_PREFIX = "label:"
-
-export function normalizeCronNotifyTo(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== "string" || value.trim() === "" || value.trim() === CRON_NOTIFY_LABEL_PREFIX)
-    throw new Error('cron notifyTo must be a session id or "label:<label>"')
-  return value.trim()
-}
 
 export interface CronJob {
   id: string
@@ -740,35 +702,7 @@ export function createCronScheduler(opts: {
   const promptSession = createPromptSessionTarget({ registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl })
   const { promptTargetSessionId, liveSessionIdForLabel } = promptSession
 
-  /** `executeAction`, re-run per `job.retry` for a `tool` / `command` action
-   *  that throws. The lease (`state.running`) is held across the waits, so no
-   *  tick can start a second run meanwhile. */
-  const retryWaits = new Set<() => void>()
-  let retryClosed = false
-  const executeWithRetry = async (job: CronJob) => {
-    const retry =
-      job.action.kind === "tool" || job.action.kind === "command" ? job.retry : undefined
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await executeAction(job)
-      } catch (err) {
-        // Shut down before the wait is even registered: nothing would wake it.
-        if (!retry || attempt >= retry.attempts || retryClosed) throw err
-        await new Promise<void>(resolve => {
-          const done = (): void => {
-            clearTimeout(timer)
-            retryWaits.delete(done)
-            resolve()
-          }
-          const timer = setTimeout(done, retry.delayMs)
-          timer.unref?.()
-          retryWaits.add(done)
-        })
-        // Shut down during the wait: report the failure, do not run again.
-        if (retryClosed) throw err
-      }
-    }
-  }
+  const retries = createCronRetryRunner()
 
   const executeAction = async (
     job: CronJob,
@@ -904,74 +838,12 @@ export function createCronScheduler(opts: {
 
   // ── Fire a job ────────────────────────────────────────────────────
 
-  /** `notifyTo` resolved now: an id as is, `label:<l>` to the live session. */
-  const notifyToSession = (job: CronJob): string | undefined => {
-    if (!job.notifyTo) return undefined
-    return job.notifyTo.startsWith(CRON_NOTIFY_LABEL_PREFIX)
-      ? liveSessionIdForLabel(job.notifyTo.slice(CRON_NOTIFY_LABEL_PREFIX.length).trim())
-      : job.notifyTo
-  }
-
-  /** The session told about a job's health: its `notifyTo`, else its owner, else a session
-   *  creator, else the session a `prompt-session` action targets. A job with
-   *  none has nobody to tell. */
-  const jobAddressee = (job: CronJob): string | undefined =>
-    // An explicit `notifyTo` wins even when it resolves to nobody (a dead label): nothing is sent.
-    job.notifyTo
-      ? notifyToSession(job)
-      : (job.ownedBy ??
-        (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
-        promptTargetSessionId(job))
-
-  const sendJobNotice = (
-    job: CronJob,
-    correlationId: string,
-    text: string,
-    data: Record<string, unknown>,
-  ): void => {
-    const to = jobAddressee(job)
-    if (!to) return
-    try {
-      const msg = createSessionMessage({
-        to,
-        from: { relation: "system" },
-        kind: "notice",
-        urgency: "fyi",
-        correlationId,
-        text,
-        data: { jobId: job.id, ...(job.label ? { label: job.label } : {}), ...data },
-      })
-      void registry.sendMessage(msg, { source: "cron", origin: job.id }).catch(() => {})
-    } catch {
-      /* oversized data / bad message: best effort */
-    }
-  }
-
-  const notifyAutoPause = (job: CronJob, reason: string): void =>
-    sendJobNotice(
-      job,
-      `cron-paused:${job.id}`,
-      `Cron job ${job.label ?? job.id} was auto-paused and will not fire again until resumed (cron_update active:true): ${reason}`,
-      { pausedReason: reason },
-    )
-
-  /**
-   * `notify: "onFailure"` on a `tool` job: tell the owner or creator that a
-   * run failed (called once per run, so after the last retry), by the same
-   * path as {@link notifyAutoPause}. Without it a failing tool job is only
-   * visible in `cron_list` and the `cron:failed` event.
-   */
-  const notifyRunFailure = (job: CronJob, error: string): void => {
-    if (job.notify !== "onFailure" || job.action.kind !== "tool") return
-    // A job whose output belongs to an isolated app: say that it failed, not what the tool said.
-    const kept = opts.keepOutput?.(job.id) === true
-    sendJobNotice(
-      job,
-      `cron-failed:${job.id}`,
-      `Cron job ${job.label ?? job.id} failed${kept ? "; the text is kept with the app" : `: ${error}`}`,
-      kept ? {} : { error },
-    )
-  }
+  const { notifyAutoPause, notifyRunFailure } = createCronNotices({
+    registry,
+    promptTargetSessionId,
+    liveSessionIdForLabel,
+    ...(opts.keepOutput ? { keepOutput: opts.keepOutput } : {}),
+  })
 
   const countFailure = (state: JobState, outcome: CronRunOutcome, endedAt: string): void => {
     const { job } = state
@@ -1275,7 +1147,7 @@ export function createCronScheduler(opts: {
     let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
     let error: string | undefined
     try {
-      result = await executeWithRetry(job)
+      result = await retries.run(retryOf(job), () => executeAction(job))
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
@@ -1617,8 +1489,7 @@ export function createCronScheduler(opts: {
 
     shutdown() {
       clearInterval(tickTimer)
-      retryClosed = true
-      for (const wake of [...retryWaits]) wake()
+      retries.close()
       for (const state of jobs.values()) {
         state.cronInstance?.stop()
       }
