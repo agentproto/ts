@@ -11719,14 +11719,16 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
@@ -11737,6 +11739,12 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
           "type": "string",
           "minLength": 1
         },
@@ -12243,9 +12251,6 @@
           ]
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
@@ -12256,6 +12261,12 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
           "type": "string",
           "minLength": 1
         },
@@ -12279,36 +12290,40 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
   {
     "name": "cron_run",
-    "description": "Manually fire a cron job immediately, bypassing its schedule. Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; `wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the observation and the ledger write finish in the background. `fired` is false when a run is already in progress: no second run is started.",
+    "description": "Manually fire a cron job immediately, bypassing its schedule. Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; `wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the observation and the ledger write finish in the background. `fired` is false when a run is already in progress: no second run is started. A run that outlasts the call (45 s) goes on: the answer then carries `running: true` and no outcome. Do not fire it again; read it with `cron_runs`.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         },
         "wait": {
-          "description": "Wait for the run's outcome. Default true (carries `result`); false returns right after dispatch.",
+          "description": "Wait for the run's outcome, 45 s at most. Default true (carries `result`); false returns right after dispatch.",
           "type": "boolean"
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },

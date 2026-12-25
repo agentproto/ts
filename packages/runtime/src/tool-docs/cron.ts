@@ -16,7 +16,8 @@ export const cronToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `cron_create` with `schedule` and one `action`; keep the `jobId` and read `nextRunAt`.",
-    "Test it with `cron_run` (fires now, bypassing the schedule) and read the result.",
+    "Test it with `cron_run` (fires now, bypassing the schedule) and read the result. An answer with `running: true` means the run goes on: read it later with `cron_runs`, do not fire again.",
+    "Every tool that takes a `jobId` also accepts it as `id`, the field a `cron_list` row carries.",
     "Watch `cron_list` (`health`, `lastOk`) and `cron_runs` for the fire history; read one job's full record and live run state with `cron_get`.",
     "Change it with `cron_update` (set `active: false` to pause) or remove it with `cron_delete`.",
   ],
@@ -156,8 +157,9 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`fired` (false when a run is already in progress), `sessionId` when one was produced, and `result` (the job's last result) when `wait` is true (the default).",
+        "`fired` (false when a run is already in progress), `sessionId` when one was produced, and `result` (the job's last result) when `wait` is true (the default). While the run is in progress: `running: true` and a `hint`.",
       pitfalls: [
+        "The call blocks for 45 s at most, then answers `{ jobId, fired: true, running: true, hint }` without `result`; the run is not stopped. Poll `cron_get` until `running` is false, then read the outcome with `cron_runs`. With `fired: false`, `result` is the previous run's. A call that `tools.detach` turns into a tool job is not cut: its report carries the outcome.",
         "It really runs the action: a `command` or `agent` job does its work.",
         "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
         "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
