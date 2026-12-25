@@ -589,9 +589,8 @@ export async function c11TurnEnd(ctx) {
 /**
  * What a start answer says about a default model that gave way: which model was
  * declared, why it was not applied, which one runs. The cause is read from the
- * structured `modelApplyRejection` when the record has it; for a session in a
- * box the host relays the box's model and its "[model]" warning, nothing more.
- * Null without a warning that names both models. Pure.
+ * structured `modelApplyRejection` when the record has it, else from the
+ * warning. Null without a warning that names both models. Pure.
  */
 export function readFallback(descriptor) {
   for (const warning of Array.isArray(descriptor?.warnings) ? descriptor.warnings : []) {
@@ -603,29 +602,36 @@ export function readFallback(descriptor) {
   return null
 }
 
+/** How our adapters word "this model does not exist here", followed by the id:
+ *  opencode, then claude-agent-acp. Anchored, so another error that quotes one
+ *  of these does not count. */
+const MODEL_NOT_FOUND = [/^(?:invalid params: )?model not found: /i, /^invalid value for config option model: /i]
+
+/** Whether `reason` says that exactly `model` does not exist here. Pure. */
+export function isModelNotFound(reason, model) {
+  return MODEL_NOT_FOUND.some((wording) => wording.test(reason) && reason.replace(wording, "") === model)
+}
+
 /**
  * Judge a completed turn of a session started without a model. Two outcomes
  * pass: the declared default ran, or the harness's own model ran and the session
  * said so. The second one needs all of: a warning naming the declared and the
  * running model; the turn reported the model the session recorded; the declared
  * model does not exist here ("model not found", not a rate limit or a transport
- * error). Anything short of that is the silent vendor default. Ids and cause
- * are compared exactly, not with `sameModel`: "a/x" running as "b/x" is another
- * provider, and an unknown wording must be looked at before it is trusted. Pure.
+ * error). Anything short of that is the silent vendor default. Pure.
  */
 export function judgeDefaultTurn({ declared, reported, descriptor }) {
   if (!reported) return { error: `a model-less spawn completed a turn without reporting its model (declared default ${declared})` }
   if (sameModel(reported, declared)) return {}
   const fallback = readFallback(descriptor)
   const recorded = descriptor?.activeModel ?? descriptor?.model
-  const notServed = [`model not found: ${declared}`, `Invalid params: model not found: ${declared}`]
   const named =
     declared &&
     fallback?.named === declared &&
     fallback.requested === declared &&
-    fallback.running === recorded &&
-    reported === recorded &&
-    notServed.includes(fallback.reason)
+    sameModel(fallback.running, recorded) &&
+    sameModel(reported, recorded) &&
+    isModelNotFound(fallback.reason, declared)
   if (!named) return { error: `a model-less spawn ran ${reported}, not the declared default ${declared} (a silent vendor default)` }
   return { fallback: { declared, ran: reported, warning: fallback.warning } }
 }
