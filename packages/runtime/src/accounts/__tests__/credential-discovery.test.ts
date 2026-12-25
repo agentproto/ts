@@ -324,7 +324,6 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
       method: "api-key",
       endpoint: "openai",
       link: { via: "hermes", key: "OPENAI_API_KEY" },
-      copy: { via: "hermes", key: "OPENAI_API_KEY" }, // deprecated, for older callers
     })
   })
   it("rejects an unknown origin, a mismatched source endpoint, or an unmapped endpoint", () => {

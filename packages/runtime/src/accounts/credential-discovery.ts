@@ -435,14 +435,7 @@ const SOURCE_BACKED_ORIGINS: Record<string, { source: string; endpoint: string }
  *  or an api-key COPIED from the environment. */
 export type ImportMaterialization =
   | { method: "oauth-bearer"; endpoint: string; source: string }
-  | {
-      method: "api-key"
-      endpoint: string
-      link: { via: "hermes"; key: string }
-      /** @deprecated Read `link`: the key is not copied any more. Same content,
-       *  kept for callers written when it was. */
-      copy: { via: "hermes"; key: string }
-    }
+  | { method: "api-key"; endpoint: string; link: { via: "hermes"; key: string } }
   | { method: "api-key"; endpoint: string; copy: { via: "env"; key: string } }
 
 /**
@@ -481,8 +474,7 @@ export function planCredentialImport(
         `no known ~/.hermes/config.yaml key maps to endpoint "${wanted}"`,
       )
     }
-    const located = { via: "hermes" as const, key: entry.key }
-    return { method: "api-key", endpoint: wanted, link: located, copy: located }
+    return { method: "api-key", endpoint: wanted, link: { via: "hermes", key: entry.key } }
   }
   throw new CredentialImportError(`unknown credential origin "${origin}"`)
 }
