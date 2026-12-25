@@ -119,6 +119,7 @@ describe("agentproto sessions terminal — preset / argv behavior", () => {
     })
     expect(body.cwd).toBe(resolveExpected("~/projects/terra"))
     expect(body.workspaceSlug).toBe("terra")
+    expect(body.slug).toBe("terra-tui")
     expect(body.name).toBe("terra-tui")
     expect(body.label).toBe("Terra local TUI")
   })
@@ -152,6 +153,7 @@ describe("agentproto sessions terminal — preset / argv behavior", () => {
     const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
     expect(body.cwd).toBe(resolveExpected("/explicit"))
     expect(body.workspaceSlug).toBe("explicit-ws")
+    expect(body.slug).toBe("explicit-name")
     expect(body.name).toBe("explicit-name")
     expect(body.label).toBe("explicit-label")
   })

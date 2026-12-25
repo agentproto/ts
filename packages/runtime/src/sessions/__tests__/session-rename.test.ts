@@ -197,9 +197,11 @@ describe("renameSession", () => {
     it("sets the slugified handle exactly and leaves the display flag alone", () => {
       const reg = createSessionsRegistry({ persistPath, persist: false })
       const desc = spawn(reg)
+      const before = desc.renamedByUser
       const renamed = reg.renameSession(desc.id, { slug: "  My Handle 2 " })
       expect(renamed.slug).toBe("my-handle-2")
-      expect(renamed.renamedByUser).toBe(false)
+      // Nothing set the flag, so it is still whatever it was (absent), not forced to false.
+      expect(renamed.renamedByUser).toBe(before)
       expect(reg.findByIdOrName("my-handle-2")?.id).toBe(desc.id)
       reg.shutdown()
     })

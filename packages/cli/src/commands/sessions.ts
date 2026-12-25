@@ -2868,7 +2868,12 @@ async function runTerminal(args: readonly string[]): Promise<number> {
   }
   if (resolvedCwd) body.cwd = resolve(resolvedCwd)
   if (resolvedWorkspace) body.workspaceSlug = resolvedWorkspace
-  if (resolvedName) body.slug = resolvedName
+  // `slug` is the handle; `name` is sent too, as the daemon's older spelling of it: a daemon that
+  // predates `slug` reads only `name`, and `--name` must keep working against it.
+  if (resolvedName) {
+    body.slug = resolvedName
+    body.name = resolvedName
+  }
   if (resolvedLabel) body.label = resolvedLabel
   if (presetEnv) body.env = presetEnv
   if (resolvedAccess) body.accessProfile = resolvedAccess
