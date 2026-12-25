@@ -98,6 +98,9 @@ export interface InstalledApp {
   readonly description?: string
   readonly agents: readonly InstalledAppRef[]
   readonly workflows: readonly InstalledAppRef[]
+  /** The digest of each declared workflow as it loaded at install, by absolute path (`apps/install/workflow-digest.ts`): only a
+   *  workflow that still has it runs as one the app declares. Absent on records written before the field existed. */
+  readonly workflowDigests?: Readonly<Record<string, string>>
   /** Agent-declared (AIP-14) tool refs — the adapter's business, never
    *  validated at install time. Surfaced for visibility only. */
   readonly unvalidatedAgentTools: readonly string[]
