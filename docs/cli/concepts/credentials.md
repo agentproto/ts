@@ -144,17 +144,14 @@ chosen, it keeps one key if the daemon has it, the one of its model's provider:
 Codex reads the same provider's key under two names: `CODEX_API_KEY` is kept
 with `OPENAI_API_KEY`.
 
-This holds on every machine. Where the operating system offers no confinement
-(Windows, Linux without bubblewrap), an app's session can still read the user's
-files, a CLI's own settings and login included: only the variables are closed.
+This holds on every machine. Where the operating system offers no confinement,
+only the variables are limited: files are not closed.
 
 `git` runs without the user's global settings in these commands.
 
-The rest of an app is not covered:
-
-- a command step of its workflows (`kind: gate`) and its services receive the
-  daemon's environment;
-- a tool receives the variables its `TOOL.md` and `DRIVER.md` name.
+This list applies to the agent sessions of an app and to the commands they ask
+the daemon to run. It does not apply to the command steps of its workflows, its
+services or its tools.
 
 Sessions the user starts outside an app are unchanged.
 
