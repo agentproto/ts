@@ -193,7 +193,7 @@ export async function resolveEnvProfiles(
   return { ok: true, env, secretValues }
 }
 
-const SECRET_NAME_RE = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i
+const SECRET_NAME_RE = /(KEY|TOKEN|SECRET|PASS|_PWD|CREDENTIAL|AUTH)/i
 /** Is this environment variable named like one that holds a secret? */
 export const isSecretEnvName = (name: string): boolean => SECRET_NAME_RE.test(name)
 

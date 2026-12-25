@@ -13,6 +13,7 @@ import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import EventEmitter from "node:events"
+import { PassThrough } from "node:stream"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import {
@@ -29,7 +30,7 @@ import {
   assessRecordedServicePid,
   cleanupLegacyServicePidFile,
 } from "../apps/service-process.js"
-import { stderrTailLines } from "../apps/service-exit-report.js"
+import { stderrTailLines, trackServiceStderr } from "../apps/service-exit-report.js"
 import { SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, createSessionsRegistry } from "../sessions/sessions.js"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { AppService } from "@agentproto/app"
@@ -769,5 +770,38 @@ describe("the daemon log says why a service died", () => {
     expect(stderrTailLines("rest-of-a-token\nthe reason", {}, true)).toEqual(["the reason"])
     expect(stderrTailLines("cut\nMIIkeybody\n-----END PRIVATE KEY-----\nthe reason", {}, true)).toEqual(["[redacted]", "the reason"])
     expect(stderrTailLines("one endless line", {}, true)).toEqual([])
+  })
+
+  it("masks a password variable, and a long value under any name, but keeps paths readable", () => {
+    const env = { DB_PASS: "hunter2", MYSQL_PWD: "s3same", LICENSE: "abcd-efgh-ijkl-mnop", PWD: "/srv/apps/some-long-directory" }
+    const text = "pass hunter2\npwd s3same\nlicense abcd-efgh-ijkl-mnop\nat /srv/apps/some-long-directory/server.js:3"
+    expect(stderrTailLines(text, env)).toEqual([
+      "pass <redacted>",
+      "pwd <redacted>",
+      "license <redacted>",
+      "at /srv/apps/some-long-directory/server.js:3",
+    ])
+  })
+
+  it("masks what is left of a multi-line secret or of a private key after a cut", () => {
+    const env = { SIGNING_KEY: "first-part\nsecond-part\nthird-part" }
+    expect(stderrTailLines("cut\nsecond-part\nthird-part\nthe reason", env, true)).toEqual(["<redacted>", "<redacted>", "the reason"])
+    const body = `${"A1b/".repeat(16)}\n${"C2d+".repeat(16)}\nshortEnd==`
+    expect(stderrTailLines(`cut\n${body}\nthe reason`, {}, true)).toEqual(["[redacted]", "the reason"])
+    // Text between a cut key and a later whole one is kept.
+    const whole = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
+    expect(stderrTailLines(`cut\nabc\n-----END PRIVATE KEY-----\nthe reason\n${whole}`, {}, true)).toEqual(["[redacted]", "the reason", "[redacted]"])
+  })
+
+  it("stops following stderr once the report is written, even if the pipe stays open", async () => {
+    const child = fakeChild(FAKE_PID_BASE)
+    const stderr = new PassThrough()
+    ;(child as { stderr: unknown }).stderr = stderr
+    const before = ["data", "end", "close"].map(e => stderr.listenerCount(e))
+    const report = trackServiceStderr(child, {})
+    stderr.write("the reason\n")
+    const message = await new Promise<string>(resolve => report("exited", resolve))
+    expect(message).toContain("  | the reason")
+    expect(["data", "end", "close"].map(e => stderr.listenerCount(e))).toEqual(before)
   })
 })
