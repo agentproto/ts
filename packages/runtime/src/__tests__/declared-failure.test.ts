@@ -67,7 +67,7 @@ describe("a scheduled session with no parent declares a failed run", () => {
   })
 
   /** A real registry and scheduler; a scheduled spawn creates a parentless session. */
-  function world(observeTurn?: CronTurnObserver) {
+  function world(observeTurn?: CronTurnObserver, keepOutput?: (jobId: string) => boolean) {
     const workspace = mkdtempSync(join(tmpdir(), "declared-failure-"))
     dirs.push(workspace)
     const sessionEvents = createSessionEventBus()
@@ -90,6 +90,7 @@ describe("a scheduled session with no parent declares a failed run", () => {
       dispatchTool,
       workspace,
       ...(observeTurn ? { observeTurn } : {}),
+      ...(keepOutput ? { keepOutput } : {}),
     })
     closers.push(() => scheduler.shutdown())
     return { registry, scheduler, sessionEvents, events, sent, spawned, reuse }
@@ -474,6 +475,39 @@ describe("a scheduled session with no parent declares a failed run", () => {
     expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(before)
     expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ outcome: "timeout", declaredFailure: "down" })
     expect(w.scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+  })
+
+  it("a job whose output is an app's: the owner is told that the run failed, without the text (declaration and other kinds)", async () => {
+    const w = world(undefined, () => true)
+    const owner = spawnNode(w.registry)
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+    await callParent(w.registry, sessionId!, { message: "done: SECRET-OF-APP rows", kind: "done" })
+    await callParent(w.registry, sessionId!, { message: "failed because SECRET-OF-APP is down", kind: "blocker" })
+    const notices = toOwner(w.sent, owner.id)
+    expect(notices).toHaveLength(2)
+    for (const n of notices) expect(n.text).not.toContain("SECRET-OF-APP")
+    expect(notices[1]!.text).toContain("declared that its run failed")
+  })
+
+  it("the reply promises the operator only 'when the run is recorded, unless an operator stops it first'", async () => {
+    setOperatorChannelProbe(() => true)
+    const gate = deferred()
+    const w = world(async () => {
+      await gate.promise
+      return { outcome: "errored", reason: "stopped", error: "stopped by the operator before completing a turn" }
+    })
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: false })
+    const reply = JSON.parse(textOf(await callParent(w.registry, sessionId!, { message: "failing", kind: "blocker" })))
+    expect(reply.delivered).toBe("operator")
+    expect(reply.note).toMatch(/unless an operator stops the run first/)
+    gate.resolve()
+    await vi.waitFor(() => expect(w.scheduler.runs({ jobId: job.id }).runs).toHaveLength(1))
+    // The stop came first: no alert, no count.
+    expect(w.scheduler.runs({ jobId: job.id }).runs[0]).toMatchObject({ reason: "stopped" })
+    expect(w.events.filter(e => e.type === "cron:failed")).toHaveLength(0)
+    expect(w.scheduler.get(job.id)?.consecutiveFailures ?? 0).toBe(0)
   })
 
   it("an operator stop stays a stop even if the session had declared a failure", async () => {

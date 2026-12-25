@@ -55,6 +55,8 @@ export function routineJobGuards(registrar: () => RoutineRegistrar | undefined, 
   return {
     runForJob: <T>(job: CronJob, fn: () => Promise<T>): Promise<T> => runRoutineJob(job, fn, { actingApp: j => registrar()?.actingApp(j) }),
     announceOn: (bus: SessionEventBus): SessionEventBus => ({ ...bus, emit: ev => bus.emit(announcedEvent(ev, ownerOf)) }),
+    /** True when the job's output is an isolated app's (or may be): a notice about it carries no text the session wrote. */
+    kept: (jobId: string): boolean => ownerOf(jobId) !== undefined,
     /** For a caller of the scheduler's readers: true when the job's returned text is not for this caller. */
     hidden: (jobId: string): boolean => { const o = ownerOf(jobId); const apps = o === "unknown" ? everyIsolated() : o?.apps; return apps !== undefined && apps.some(a => isolatedAppRefusal(a) !== undefined) },
   }

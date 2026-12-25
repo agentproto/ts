@@ -20,8 +20,10 @@ it, `kind: "blocker"` declares that the run failed: the run is recorded as
 pause threshold, and the job's live owner, else its creator session, else the
 operator webhook is told once. The result's `delivered` says what really
 happened (`owner`, `creator`, `operator` or `none`); with `none` the failure is
-still recorded and shows in `cron_get` and `cron_runs` (and in `daemon_health` once the job pauses). Only
-the first declaration of a run is kept. Any other `kind` is delivered to a live
+still recorded and shows in `cron_get` and `cron_runs` (and in `daemon_health` once the job pauses). The reply
+does not promise more than is known when it is sent: the operator is told when the
+run is recorded, unless an operator stops the run first (a stop is not a failure).
+Only the first declaration of a run is kept. Any other `kind` is delivered to a live
 owner or creator and refused when there is none. Only a session the scheduler
 itself launched can do this; the session's `origin` label is not trusted.
 

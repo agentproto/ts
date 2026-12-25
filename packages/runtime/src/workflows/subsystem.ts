@@ -123,6 +123,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
   const guards = routineJobGuards(() => registrarRef, id => innerScheduler.get(id))
   const innerScheduler = createCronScheduler({
     runForJob: guards.runForJob,
+    keepOutput: guards.kept,
     sessionEvents: guards.announceOn(deps.sessionEvents),
     registry: deps.sessions,
     daemonMcpUrl: deps.daemonMcpUrl,

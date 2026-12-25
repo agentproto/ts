@@ -559,6 +559,12 @@ export function createCronScheduler(opts: {
   observeTurn?: CronTurnObserver
   /** Default bound (ms) on the turn observation. Defaults to 30 min. */
   observeTimeoutMs?: number
+  /**
+   * True when a job's output belongs to an isolated app: a notice to the
+   * job's owner or creator then says that the run failed and leaves out the
+   * text the session wrote, as the announced `cron:failed` event does.
+   */
+  keepOutput?: (jobId: string) => boolean
 }): CronScheduler {
   const { sessionEvents, registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl, dispatchTool, workspace } = opts
   const observeTurn = opts.observeTurn
@@ -979,7 +985,7 @@ export function createCronScheduler(opts: {
           kind,
           urgency: "next-turn",
           correlationId,
-          text: `Scheduled job ${job.label ?? job.id} (session ${sessionId}) ${kind === "blocker" ? "declared that its run failed" : `reported (${kind})`}: ${text}`,
+          text: `Scheduled job ${job.label ?? job.id} (session ${sessionId}) ${kind === "blocker" ? "declared that its run failed" : `reported (${kind})`}: ${opts.keepOutput?.(job.id) ? "the text is kept with the app" : text}`,
           data: { jobId: job.id, sessionId, ...(job.label ? { label: job.label } : {}) },
         })
         await registry.sendMessage(msg, { source: "cron", origin: job.id })
@@ -1014,7 +1020,6 @@ export function createCronScheduler(opts: {
     // Not recorded yet, already recorded from this declaration, or stopped.
     if (!run || run.reason === DECLARED_FAILURE_REASON || run.reason === "stopped") return
     const history = runHistory.get(state.job.id)!
-    run.declaredFailure = decl.text
     if (run.ok) {
       run.ok = false
       run.outcome = "errored"
@@ -1026,12 +1031,16 @@ export function createCronScheduler(opts: {
         state.job.lastOutcome = "errored"
         countFailure(state, "errored", decl.at)
       }
-    } else if (!declaredEventFields(sessionId).declared) {
-      // The run's own failure already went out and was counted. Someone
-      // who heard this declaration needs nothing more.
-      if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
-      persistNow()
-      return
+    } else {
+      // The run's own cause stays; the declaration sits next to it.
+      run.declaredFailure = decl.text
+      if (!declaredEventFields(sessionId).declared) {
+        // The run's own failure already went out and was counted. Someone
+        // who heard this declaration needs nothing more.
+        if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
+        persistNow()
+        return
+      }
     }
     if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
     sessionEvents.emit({

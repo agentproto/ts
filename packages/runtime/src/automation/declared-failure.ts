@@ -132,10 +132,10 @@ export async function answerParentlessReport(
       : !d.first
       ? "This run already declared a failure: the first declaration is kept and nothing new was sent."
       : d.delivered === "none"
-        ? "No one could be reached. The failure is recorded on this run and shows in cron_get and cron_runs."
+        ? "No one could be reached. The failure is recorded on this run when it ends, unless an operator stops it first, and shows in cron_get and cron_runs."
         : d.delivered === "operator"
-          ? "No live owner. The failure is handed to the operator webhook when the run is recorded."
-          : "The run is recorded as failed."
+          ? "No live owner. The operator webhook is told when the run is recorded, unless an operator stops the run first."
+          : "The owner was told. The run is recorded as failed when it ends, unless an operator stops it first."
     return {
       ok: true,
       text: JSON.stringify({
