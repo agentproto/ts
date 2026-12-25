@@ -11,7 +11,7 @@
  *
  * `CONFINED_START_REQUIRED=1` (CI) fails instead of skipping.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { execFile, execFileSync } from "node:child_process"
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
@@ -123,17 +123,20 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const { id, method } = JSON.parse(line)
   if (id === undefined) return
   const git = spawnSync("git", ["config", "--list"], { encoding: "utf8" })
-  const sessionId = "git:" + git.status + ":" + git.stdout.includes("Witness")
+  const seen = ["SSH_AUTH_SOCK", "ACME_API_KEY", "ACME_GIVEN"].filter(name => process.env[name] !== undefined)
+  const witness = process.env.ACME_WITNESS
+  if (witness) try { require("node:fs").readFileSync(witness); seen.push("read-witness") } catch { seen.push("closed-witness") }
+  const sessionId = "git:" + git.status + ":" + git.stdout.includes("Witness") + ":" + seen
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId } }))
 })
 `
-  const start = (prefix: string, version = "1.0.0", hidden?: string[]) =>
-    withHome(home, () =>
+  const start = (prefix: string, version = "1.0.0", hidden?: string[], given: { home?: string; witness?: string; reopened?: string[] } = {}) =>
+    withHome(given.home ?? home, () =>
       createAgentCliRuntime({
         id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
         bin: "npx", bin_args: ["-y", `@acme/stand-in@${version}`], protocol: "acp", sandbox: "none",
       } as unknown as AgentCliDefinition).start({
-        cwd: app, env: { HOME: home, PATH: [join(prefix, "bin"), PATH].join(delimiter) }, fsZones: { readOnly: [app], writable: [data], ...(hidden ? { hidden } : {}) },
+        cwd: app, env: { HOME: given.home ?? home, PATH: [join(prefix, "bin"), PATH].join(delimiter), ACME_GIVEN: "x", ...(given.witness ? { ACME_WITNESS: given.witness } : {}) }, fsZones: { readOnly: [app, ...(given.reopened ?? [])], writable: [data], ...(hidden ? { hidden } : {}) },
       }))
   const install = (prefix: string): void => {
     const pkg = join(prefix, "lib/node_modules/@acme/stand-in")
@@ -144,15 +147,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     symlinkSync("../lib/node_modules/@acme/stand-in/cli.js", join(prefix, "bin", "stand-in"))
   }
 
-  it("starts from any npm prefix in the home, and git runs without the operator's config", async ctx => {
+  it("starts from any npm prefix in the home, and git runs without the operator's config, nor the daemon's keys", async ctx => {
     if (!usable()) return ctx.skip()
+    vi.stubEnv("SSH_AUTH_SOCK", "/sock")
+    vi.stubEnv("ACME_API_KEY", "not-a-key")
     put(join(home, ".gitconfig"), "[user]\n\tname = Witness\n")
     const prefix = join(home, ".npm-global")
     install(prefix)
     const session = await start(prefix)
     try {
-      expect(session.sessionId).toBe("git:0:false")
+      expect(session.sessionId).toBe("git:0:false:ACME_GIVEN")
     } finally {
+      vi.unstubAllEnvs()
       await session.close()
     }
   }, 60_000)
@@ -171,6 +177,31 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     if (!usable()) return ctx.skip()
     install(join(home, ".agentproto", "npm"))
     const session = await start(join(root, "nowhere"))
+    await session.close()
+  }, 60_000)
+
+  it("starts from the installer's prefix through a link to another disk, and reads nothing else there", async ctx => {
+    if (!usable()) return ctx.skip()
+    const [linkedHome, disk] = [join(root, "linked-home"), join(root, "disk")]
+    mkdirSync(linkedHome)
+    install(join(disk, "npm"))
+    symlinkSync(disk, join(linkedHome, ".agentproto"))
+    // What the daemon passes for a directory of its own that is out of the home (`daemonHomeZones`, in the runtime).
+    const reopened = [join(disk, "npm", "bin"), join(disk, "npm", "lib", "node_modules")]
+    for (const witness of [join(disk, "witness"), join(linkedHome, ".agentproto", "witness")]) {
+      put(witness, "witness")
+      const session = await start(join(root, "nowhere"), "1.0.0", [disk], { home: linkedHome, witness, reopened })
+      try {
+        expect(session.sessionId).toMatch(/ACME_GIVEN,closed-witness$/)
+      } finally {
+        await session.close()
+      }
+    }
+    // The control: an app that is given the place reads it.
+    const open = join(app, "witness")
+    put(open, "witness")
+    const session = await start(join(root, "nowhere"), "1.0.0", [disk], { home: linkedHome, witness: open, reopened })
+    expect(session.sessionId).toMatch(/read-witness$/)
     await session.close()
   }, 60_000)
 

@@ -66,6 +66,11 @@ describe("serve.ts start options", () => {
     const off = buildRuntimeStartOptions({ cwd: "/w", commandSandbox: "workspace" }, {})
     expect("commandSandboxWrites" in off).toBe(false)
   })
+
+  it("forwards the app-session mark, zones or not", () => {
+    expect(buildRuntimeStartOptions({ cwd: "/w", appSession: true }, {})).toMatchObject({ appSession: true })
+    expect("appSession" in buildRuntimeStartOptions({ cwd: "/w" }, {})).toBe(false)
+  })
 })
 
 const canRun = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec") && existsSync("/var/tmp")

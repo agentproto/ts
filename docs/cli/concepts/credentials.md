@@ -123,6 +123,38 @@ header is merged on top of any static `headers` already on that entry.
 Full command reference:
 [`verbs/auth.md#cred`](../verbs/auth.md#cred--broker-credentials-for-child-mcp-auth-050).
 
+## What an app gets of the daemon's environment
+
+An app's agent session, and the commands it asks the daemon to run
+(`command_execute`), do not receive the daemon's whole environment. They get
+system and network variables (`PATH`, `HOME`, the locale, proxies,
+certificates), without the user's SSH agent (`SSH_AUTH_SOCK`), and what the
+launch itself sets.
+
+An agent session gets the credential of the account chosen for it. When none was
+chosen, it keeps one key if the daemon has it, the one of its model's provider:
+
+- the route the launch names, or the provider the CLI's model menu declares;
+- for a model that is not in the menu, its prefix: `openrouter/...` keeps
+  `OPENROUTER_API_KEY`;
+- otherwise it is the CLI's own provider, else, for a name without a prefix, the
+  provider of the CLI's default model;
+- when none of these is known, no key is kept.
+
+Codex reads the same provider's key under two names: `CODEX_API_KEY` is kept
+with `OPENAI_API_KEY`.
+
+This holds on every machine. Where the operating system offers no confinement,
+only the variables are limited: files are not closed.
+
+`git` runs without the user's global settings in these commands.
+
+This list applies to the agent sessions of an app and to the commands they ask
+the daemon to run. It does not apply to the command steps of its workflows, its
+services or its tools.
+
+Sessions the user starts outside an app are unchanged.
+
 ## App tool secrets (`requires.secrets`)
 
 An installed app names the secrets its bundled tools need under

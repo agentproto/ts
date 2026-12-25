@@ -164,6 +164,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  zones as `additionalDirectories`. Only passed to adapters whose
      *  resolver entry sets `supportsFsZones`. */
     fsZones?: { readOnly: string[]; writable: string[]; hidden?: string[]; unreadable?: string[]; localPorts?: number[] }
+    /** The session belongs to an app: the driver gives it a closed list of the
+     *  daemon's variables, whether or not `fsZones` could be enforced. */
+    appSession?: boolean
     /** Don't load the host repo's CLAUDE.md/AGENTS.md above the session cwd
      *  (claude-code: `claudeMdExcludes`). Only passed to adapters whose
      *  resolver entry sets `supportsHostContextIsolation`. */

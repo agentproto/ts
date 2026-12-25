@@ -178,6 +178,18 @@ describe("app boundary: claude-code isolated settings", () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it("does not start either when the address that goes with its provider's key is on this machine", async () => {
+    const definition = { ...claudeCodeLike(), provider: "anthropic", auth: { state: { env: ["ANTHROPIC_API_KEY"] } } } as unknown as AgentCliDefinition
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key")
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://user:secret@localhost:4000")
+    try {
+      const refused = await createAgentCliRuntime(defineHarness(definition)).start({ cwd: base, fsZones: { readOnly: [], writable: [], localPorts: [] } }).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*ANTHROPIC_BASE_URL/)
+      expect(refused).not.toMatch(/secret|localhost|4000/)
+      expect(spawnCalls).toEqual([])
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it.runIf(backendAvailable)(
     "fsZones registers writable zones as additionalDirectories and confines the child argv",
     async () => {

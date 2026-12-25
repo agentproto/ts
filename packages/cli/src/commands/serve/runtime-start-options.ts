@@ -17,7 +17,7 @@ export function buildRuntimeStartOptions(
     cwd, resumeSessionId, configDir, mcpServers, sessionSkills, onActivity,
     permissionHold, auth, posture, contextProfile, commandSandbox,
     commandSandboxWrites, commandSandboxUnreadable, additionalReadPaths, env, fsZones,
-    isolateHostContext, preCompactCommand, permissionAllow,
+    appSession, isolateHostContext, preCompactCommand, permissionAllow,
     appendSystemPrompt, memoryProjection, nativeSettings, rulesLook, modelIsDefault, nativeTools,
   } = input
   return {
@@ -51,6 +51,8 @@ export function buildRuntimeStartOptions(
     // App-boundary fs zones + isolated host context (the runtime only
     // passes these to adapters that advertise support below).
     ...(fsZones ? { fsZones } : {}),
+    // An app's session, enforceable zones or not: the driver closes its environment.
+    ...(appSession ? { appSession: true } : {}),
     ...(isolateHostContext ? { isolateHostContext: true } : {}),
     // Projected PreCompact hook (`defaults.nativeHooks`); the driver
     // writes it for claude-code only.

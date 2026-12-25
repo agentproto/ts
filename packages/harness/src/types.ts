@@ -991,6 +991,13 @@ export interface AgentCliDefinition {
    */
   stateHome?: AgentCliStateHome
   /**
+   * Settings this CLI reads from the host's environment and keeps in an app's
+   * session, which otherwise gets a closed list of system and network names, the
+   * chosen credential and what the launch sets (see `app-session-env.ts`). Never
+   * a secret.
+   */
+  appSessionEnv?: string[]
+  /**
    * READ-only paths the CLI needs when its spawn is OS-confined
    * (`fsZones` / `commandSandbox`). The confinement denies `$HOME`, so a CLI
    * that reads its own GLOBAL config at startup dies before the protocol
@@ -1675,6 +1682,12 @@ export interface AgentCliStartOptions {
    * writes the sandbox already allows.
    */
   fsZones?: AgentCliFsZones
+  /**
+   * The session belongs to an app: it gets a closed list of the host's
+   * variables (see `app-session-env.ts`). Set on every machine, also where no OS
+   * sandbox exists and `fsZones` is therefore absent; `fsZones` implies it.
+   */
+  appSession?: boolean
   /**
    * Keep the host repo's instruction files out of the session's context.
    * claude-code: every ANCESTOR directory of `cwd` gets its CLAUDE.md /

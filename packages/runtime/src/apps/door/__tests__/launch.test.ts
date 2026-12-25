@@ -38,11 +38,13 @@ it("localServices names the setting, never its value", () => {
   expect(found).toEqual(["HTTPS_PROXY", "base_url"])
 })
 
-it("localServices also looks at what the start inherits, unless the start replaces it", () => {
-  const inherited = { OLLAMA_HOST: "localhost", ANTHROPIC_BASE_URL: "http://localhost.:4000", PATH: "/usr/bin" }
+it("localServices looks at what an app's session inherits, unless the start replaces it, and at all the start gives", () => {
+  const inherited = { OLLAMA_HOST: "localhost", ANTHROPIC_BASE_URL: "http://localhost.:4000", HTTPS_PROXY: "http://127.0.0.1:1", https_proxy: "localhost:1", PATH: "/usr/bin" }
   const of = (env: Record<string, string>) => localServices({ cwd: "/", env } as unknown as StartOptions, inherited)
-  expect(of({})).toEqual(["OLLAMA_HOST", "ANTHROPIC_BASE_URL"])
-  expect(of({ OLLAMA_HOST: "https://models.acme.test", ANTHROPIC_BASE_URL: "https://api.acme.test" })).toEqual([])
+  expect(of({})).toEqual(["HTTPS_PROXY", "https_proxy"])
+  const elsewhere = { HTTPS_PROXY: "http://proxy.acme.test:1", https_proxy: "http://proxy.acme.test:1" }
+  expect(of(elsewhere)).toEqual([])
+  expect(of({ ...elsewhere, OLLAMA_HOST: "localhost", ANTHROPIC_BASE_URL: "http://localhost:4000" })).toEqual(["OLLAMA_HOST", "ANTHROPIC_BASE_URL"])
 })
 
 it("apps.door: only false or nothing is off", () => {
@@ -156,10 +158,16 @@ describe("the start of a session", () => {
     expect(started).toEqual([])
   })
 
-  it("does not start when the daemon's own environment names a service of this machine", async () => {
-    vi.stubEnv("OLLAMA_HOST", "localhost")
-    try { await expect(start()).rejects.toThrow(/OLLAMA_HOST/) } finally { vi.unstubAllEnvs() }
+  it.each(["HTTPS_PROXY", "https_proxy"])("does not start when the daemon's own %s, which the session inherits, is on this machine", async name => {
+    vi.stubEnv(name, "http://127.0.0.1:3128")
+    try { await expect(start()).rejects.toThrow(new RegExp(name)) } finally { vi.unstubAllEnvs() }
     expect(started).toEqual([])
+  })
+
+  it("starts when only a variable the session does not inherit names a service of this machine", async () => {
+    vi.stubEnv("OLLAMA_HOST", "localhost")
+    try { await start() } finally { vi.unstubAllEnvs() }
+    expect(started).toHaveLength(1)
   })
 
   it("closes the access when the program dies and nothing says so", async () => {
@@ -187,6 +195,7 @@ describe("the start of a session", () => {
     ["the harness has no zones", { fsZones: undefined }, entry, () => {}, /cannot be confined/],
     ["the harness does not close the machine", {}, { supportsFsZones: true }, () => {}, /does not run with this machine's own addresses closed/],
     ["its model is served on this machine", { env: { [SESSION_ID_ENV]: "sess_door", ANTHROPIC_BASE_URL: "http://127.0.0.1:4000" } }, entry, () => {}, /ANTHROPIC_BASE_URL/],
+    ["the start names a model server of this machine", { env: { [SESSION_ID_ENV]: "sess_door", OLLAMA_HOST: "localhost" } }, entry, () => {}, /OLLAMA_HOST/],
     ["its app is not known", { env: { [SESSION_ID_ENV]: "sess_unknown" } }, entry, () => {}, /not known/],
   ] as Array<[string, Partial<StartOptions>, object, () => void, RegExp]>)("does not start when %s", async (_why, over, adapter, prepare, message) => {
     prepare()

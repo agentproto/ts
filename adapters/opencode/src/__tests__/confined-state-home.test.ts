@@ -166,4 +166,25 @@ describe("opencode confined state home", () => {
       }
     },
   )
+
+  it.runIf(backendAvailable())("gets the key of its model's provider, and no other key of the daemon's", async () => {
+    const app = join(base, "app")
+    mkdirSync(app)
+    for (const name of ["OPENROUTER_API_KEY", "MISTRAL_API_KEY", "NPM_TOKEN"]) vi.stubEnv(name, "not-a-key")
+    try {
+      await createAgentCliRuntime(opencode).start({
+        cwd: app,
+        configDir: join(base, "adapter-config", "sess_2"),
+        config: { options: { model: "openrouter/acme/some-model" } },
+        env: { PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
+        fsZones: { readOnly: [app], writable: [] },
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    const { env } = spawnCalls[0]!
+    expect(env.OPENROUTER_API_KEY).toBe("not-a-key")
+    expect(env).not.toHaveProperty("MISTRAL_API_KEY")
+    expect(env).not.toHaveProperty("NPM_TOKEN")
+  })
 })

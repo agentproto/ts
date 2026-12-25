@@ -695,6 +695,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
         cwd,
         launchIdentity: launchId,
         ...nativeTools,
+        ...(boundary ? { appSession: true } : {}),
         ...(fsZones ? { fsZones } : {}),
         ...(isolateHostContext ? { isolateHostContext: true } : {}),
         configDir: adapterConfigDirFor(stepSessionId),

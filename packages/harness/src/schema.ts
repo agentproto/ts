@@ -667,6 +667,7 @@ export const agentCliFrontmatterSchema = z
         message: "disposable paths are relative to the data home and stay inside it",
       })).optional(),
     }).strict().optional(),
+    appSessionEnv: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).optional(),
     appSessionHome: z.object({
       dirs: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), sessionRelativePath),
       unset: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).optional(),

@@ -24,6 +24,7 @@ import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { agentCliSupportsHostContextIsolation, hostContextExcludes } from "./host-context.js"
 import { resolveSmallModelEnv } from "./small-model.js"
+import { appSessionEnv } from "./app-session-env.js"
 import { assertAppSessionCredential, insideRoots, prepareAppSessionHome, type AppSessionHome } from "./app-session-home.js"
 import {
   mergeOpencodePermission,
@@ -418,6 +419,17 @@ export function createAgentCliRuntime(
         !hasGatewayAuthToken &&
         (resolverCoupledGateway || !hasGatewayBaseUrl) &&
         (authSpec.enforce === "always" || authSpec.explicit === true)
+      if (opts?.appSession || opts?.fsZones) {
+        // An app's session gets a closed list of the daemon's variables. What
+        // the launch adds below, and `opts.env`, come on top of it.
+        const kept = appSessionEnv(definition, {
+          env: ambientEnv,
+          model: config?.options?.model,
+          routeKey: authSpec?.setEnv,
+          accountChosen: engageAuth || authSpec?.explicit === true || hasGatewayAuthToken,
+        })
+        for (const key of Object.keys(env)) if (!Object.hasOwn(kept, key) && !Object.hasOwn(composed.env, key)) delete env[key]
+      }
       if (authSpec && engageAuth) {
         // Scrub the conflicting credential(s)/toggles BEFORE setting this
         // mode's own credential. A key this spawn's own mode/option patch
@@ -532,9 +544,7 @@ export function createAgentCliRuntime(
       // Before anything reads the CLI's config files: from here on, an app's
       // session has its own (see `app-session-home.ts`).
       let appHome: AppSessionHome | undefined
-      const mayRead = appHomeDecl
-        ? insideRoots([cwd, ...opts!.fsZones!.readOnly, ...opts!.fsZones!.writable])
-        : undefined
+      const mayRead = opts?.fsZones ? insideRoots([cwd, ...opts.fsZones.readOnly, ...opts.fsZones.writable]) : undefined
       if (appHomeDecl && mayRead) {
         assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
         const made = prepareAppSessionHome(appHomeDecl, opts?.configDir)
@@ -738,9 +748,9 @@ export function createAgentCliRuntime(
       // An app's session only ever runs the installed package.
       const installed = opts?.fsZones ? resolveInstalledLaunch(definition.id, resolvedBin, composed.binArgs, env) : undefined
       const npxFast = installed ?? resolveNpxFastPath(resolvedBin, composed.binArgs, env)
-      // It does not read the operator's git config either, and git refuses to run
-      // when that file exists and is closed: give it an empty one.
-      if (opts?.fsZones && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
+      // It does not read the operator's git config either, confined or not, and git
+      // refuses to run when that file exists and is closed: give it an empty one.
+      if ((opts?.appSession || opts?.fsZones) && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
       if (npxFast && "binDir" in npxFast && npxFast.binDir) {
         // Runs AFTER ensureExecDirOnPath, so this only adds to its append —
         // matches what npx itself would have put first on the child's PATH.
