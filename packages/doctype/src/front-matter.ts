@@ -36,8 +36,10 @@ const YAML_LANGUAGE = /^ya?ml$/i
 
 /** The language a header names after its opening `---`, or "" for plain YAML or no header. */
 function headerLanguage(text: string): string {
-  if (!text.startsWith("---") || text.charAt(3) === "-") return ""
-  return matter.language(text).name
+  // gray-matter drops a leading byte order mark before it looks for the header.
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  if (!body.startsWith("---") || body.charAt(3) === "-") return ""
+  return matter.language(body).name
 }
 
 /** Read the front matter of `text` as YAML. Throws `FrontMatterLanguageError` for any other language. */
@@ -58,5 +60,9 @@ export function writeFrontMatter(body: string, data: Record<string, unknown>): s
 
 /** Parse a whole YAML document (not front matter), with the same YAML engine. */
 export function parseYamlDocument(text: string): unknown {
-  return (matter as unknown as { engines: { yaml: { parse: (s: string) => unknown } } }).engines.yaml.parse(text)
+  const engines: unknown = Reflect.get(matter, "engines")
+  const yaml: unknown = typeof engines === "object" && engines !== null ? Reflect.get(engines, "yaml") : undefined
+  const parse: unknown = typeof yaml === "object" && yaml !== null ? Reflect.get(yaml, "parse") : undefined
+  if (typeof parse !== "function") throw new Error("front matter: the YAML engine is not available")
+  return parse.call(yaml, text)
 }
