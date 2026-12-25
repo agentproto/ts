@@ -494,7 +494,7 @@
         "text": {
           "type": "string",
           "maxLength": 10000,
-          "description": "The text of the moment, at most 10000 characters. Empty for a spawn with no task."
+          "description": "The text of the moment, at most 10000 code points. Empty for a spawn with no task."
         }
       },
       "required": [

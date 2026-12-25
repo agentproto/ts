@@ -42,7 +42,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Only `feedback` items with a `recall` field and `evidence.trust: \"owner\"` that list the moment are shown, after scope; a `match` pattern must hit the text.",
         "It checks nothing and holds nothing back: an `outgoing` call only shows items, and every item with a `check` is left out, whatever its mode, since no check runs here (it is shown at its other moments).",
-        "`text` is at most 10,000 characters; a longer one is refused, never cut.",
+        "`text` is at most 10,000 code points; a longer one is refused, never cut.",
         "Each call that returns items appends one `served` line per item to `recall/journal.jsonl` at the store root: ids, times, moment and session, never any text.",
         "A session whose agent sets `memory.enabled: false` gets no block.",
       ],

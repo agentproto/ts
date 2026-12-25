@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
-import { FilesMemoryStore, readRecallEvents, type MemoryDocument } from "@agentproto/memory"
+import { FilesMemoryStore, readRecallEvents, renderRecallBlock, type MemoryDocument } from "@agentproto/memory"
 
 import { HOST_CALLER } from "../../permissions/caller-scope.js"
 import { inProcessTools } from "../../tools/guarded-call/in-process-tools.js"
@@ -161,19 +161,41 @@ describe("memory_recall", () => {
     }
   })
 
-  it("refuses a text over 10,000 characters instead of cutting it", async () => {
+  it("refuses a text over 10,000 code points instead of cutting it", async () => {
     const server = await build(OPERATOR)
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
     const client = new Client({ name: "test", version: "0.0.1" })
     await client.connect(clientTransport)
-    const send = async (length: number) =>
+    const send = async (length: number, char = "a") =>
       (await client.callTool({
         name: "memory_recall",
-        arguments: { moment: "owner-turn", text: "a".repeat(length) },
+        arguments: { moment: "owner-turn", text: char.repeat(length) },
       })) as { isError?: boolean }
-    expect((await send(10_000)).isError).toBeFalsy()
-    expect((await send(10_001)).isError).toBe(true)
+    // Outside the BMP one code point is two UTF-16 units.
+    for (const char of ["a", "\u{1F600}"]) {
+      expect((await send(10_000, char)).isError).toBeFalsy()
+      expect((await send(10_001, char)).isError).toBe(true)
+    }
+  })
+
+  it("does not report as too large an item the block holds", async () => {
+    // Long enough not to fit beside a count line, short enough to fit alone.
+    const sized = (n: number) => doc("fits", { id: "mem_fits", description: "x".repeat(n) })
+    const n = Array.from({ length: 700 }, (_, i) => 1400 + i).find((n) => {
+      const block = renderRecallBlock([sized(n)])
+      return block?.included.length === 1 && block.tooLarge.length === 1
+    })!
+    await store.write(sized(n), { mode: "commit" })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const call = await harness(OPERATOR)
+      const result = await call("memory_recall", recall)
+      expect(result).toMatchObject({ items: ["mem_fits"], tooLarge: ["mem_fits"] })
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes("mem_fits"))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it("tells the host once per item, revision and reason, without item content", async () => {

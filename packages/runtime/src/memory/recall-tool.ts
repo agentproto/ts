@@ -23,9 +23,10 @@ import { selectMemoryItems, type SessionMemoryAnchors } from "./digest.js"
 import type { MemoryCaller } from "./tools.js"
 
 /**
- * Characters of text one call takes; longer is refused, never cut. Matching is
- * synchronous: the most costly pattern of the dialect takes about 0.45 s on
- * this many, per pattern.
+ * Code points of text one call takes; longer is refused, never cut. Matching
+ * is synchronous and runs on the text in NFC, up to three times longer than
+ * what was sent: the most costly pattern measured then takes 1.7 to 2.6 s
+ * (about 0.45 s when NFC does not lengthen it). Patterns and items add up.
  */
 const MAX_TEXT_CHARS = 10_000
 
@@ -113,12 +114,18 @@ export function registerMemoryRecallTool(
     moment: z
       .enum(["owner-turn", "outgoing", "spawn"])
       .describe("owner-turn: a message from the owner; outgoing: a text about to be sent; spawn: a new task."),
+    // `.max()` counts UTF-16 units; `maxLength` in JSON Schema counts code points.
     text: z
       .string()
-      .max(MAX_TEXT_CHARS)
-      .describe(
-        `The text of the moment, at most ${MAX_TEXT_CHARS} characters. Empty for a spawn with no task.`,
-      ),
+      .refine(
+        // The unit count first, so an oversized text is never spread.
+        s => s.length <= 2 * MAX_TEXT_CHARS && [...s].length <= MAX_TEXT_CHARS,
+        `at most ${MAX_TEXT_CHARS} code points`,
+      )
+      .meta({
+        maxLength: MAX_TEXT_CHARS,
+        description: `The text of the moment, at most ${MAX_TEXT_CHARS} code points. Empty for a spawn with no task.`,
+      }),
   })
   type Input = z.infer<typeof schema>
   registerBuiltinTool<Input, McpTextResult>(server, {
@@ -160,7 +167,10 @@ export function registerMemoryRecallTool(
           id: f.id,
           reason: `check mode ${f.declared} is not carried out by this host, treated as ${f.applied}`,
         })),
-        ...(block?.tooLarge ?? []).map(id => ({ id, reason: "too_large" })),
+        // An item served this time is no problem to report, though the reply lists it.
+        ...(block?.tooLarge ?? [])
+          .filter(id => !block?.included.includes(id))
+          .map(id => ({ id, reason: "too_large" })),
       ])
       const at = new Date().toISOString()
       await journalRecall(
