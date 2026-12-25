@@ -22,7 +22,7 @@ import { join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 
 import { unpackApp } from "@agentproto/app"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   AppCatalogEntrySchema,
   catalogEntryReplaces,
@@ -414,7 +414,7 @@ async function verifyBundleOnDisk(
     )
 
     const appMdPath = join(dest, ".agentproto", "APP.md")
-    const front = matter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
+    const front = readFrontMatter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
     const id = typeof front.id === "string" ? front.id : undefined
     const version = typeof front.version === "string" ? front.version : undefined
     const ui = front.ui

@@ -27,7 +27,7 @@ import { spawn } from "node:child_process"
 import { isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { scaffoldApp } from "create-agentproto-app/scaffold"
 import {
   DEFAULT_DATA_DICTIONARY_PATH,
@@ -217,7 +217,7 @@ async function readFrontmatter(
   }
   let data: unknown
   try {
-    data = matter(raw).data
+    data = readFrontMatter(raw).data
   } catch {
     return undefined
   }
@@ -396,7 +396,7 @@ export async function collectAppFindings(appDir: string): Promise<{
     for (const ref of fm.workflows) {
       const wfPath = isAbsolute(ref.path) ? ref.path : join(appDir, ref.path)
       try {
-        const rawFrontmatter = matter(await readFile(wfPath, "utf8")).data
+        const rawFrontmatter = readFrontMatter(await readFile(wfPath, "utf8")).data
         const mixed = findMixedManifestForms(rawFrontmatter)
         if (mixed !== undefined) {
           findings.push({

@@ -31,7 +31,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
@@ -1301,7 +1301,7 @@ async function readAppRefs(
 ): Promise<{ agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
   const appPath = join(dir, ".agentproto", "APP.md")
   const source = await readFile(appPath, "utf8")
-  const { data } = matter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
+  const { data } = readFrontMatter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
   const toRefs = (v: unknown): InstalledAppRef[] =>
     Array.isArray(v)
       ? v
@@ -1848,7 +1848,7 @@ export async function performInstall(
     } catch {
       return { ok: false, error: `app_install: skill directory "${refs.skill.path}" is missing SKILL.md.` }
     }
-    const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+    const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
     if (typeof skillFm.name !== "string" || skillFm.name.trim() === "") {
       return { ok: false, error: `app_install: skill SKILL.md frontmatter must have a non-empty 'name' field.` }
     }
@@ -4305,7 +4305,7 @@ export function registerAppTools(
             `${err instanceof Error ? err.message : String(err)}`,
         )
       }
-      const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+      const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
       const name = typeof skillFm.name === "string" ? skillFm.name : installed.skill.title ?? "untitled"
       const description = typeof skillFm.description === "string" ? skillFm.description : installed.skill.description
 

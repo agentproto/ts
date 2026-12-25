@@ -24,7 +24,7 @@
  * override rule.)
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { readFile, realpath, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { loadAgent } from "@agentproto/agent"
@@ -138,7 +138,7 @@ async function resolveCardWorkflows(
         }
         let id: unknown
         try {
-          id = (matter(source).data as { id?: unknown }).id
+          id = (readFrontMatter(source).data as { id?: unknown }).id
         } catch (err) {
           throw new EntryError(`workflow file '${spec.file}' is not valid: ${msg(err)}`)
         }

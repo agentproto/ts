@@ -25,7 +25,7 @@
 import { createHash } from "node:crypto"
 import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { isReservedHostEnv, RESERVED_HOST_ENV } from "@agentproto/driver"
 import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
@@ -135,7 +135,7 @@ export async function readDeclaredAppSecrets(appDir: string): Promise<readonly s
   } catch {
     return []
   }
-  const requires = (matter(source).data as { requires?: unknown }).requires
+  const requires = (readFrontMatter(source).data as { requires?: unknown }).requires
   if (typeof requires !== "object" || requires === null || Array.isArray(requires)) return []
   const secrets = (requires as { secrets?: unknown }).secrets
   return Array.isArray(secrets) ? secrets.filter((s): s is string => typeof s === "string") : []

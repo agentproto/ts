@@ -21,7 +21,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { IncomingMessage } from "node:http"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { readFile } from "node:fs/promises"
 import { join as joinPath, resolve as resolvePath } from "node:path"
 
@@ -146,7 +146,7 @@ export function installRefusal(appId: string, dir: string, installedDir: string 
 /** The `id` the manifest of `dir` declares, read from its frontmatter with the parser the loader uses and without loading anything (nothing is built or written to do it). */
 async function manifestIdOf(dir: string): Promise<string | undefined> {
   try {
-    const id = (matter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
+    const id = (readFrontMatter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
     return typeof id === "string" && id !== "" ? id : undefined
   } catch { return undefined }
 }

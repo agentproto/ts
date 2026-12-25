@@ -29,7 +29,7 @@
  * stays up.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -92,7 +92,7 @@ export function startHeartbeat(opts: HeartbeatRunnerOptions): HeartbeatRunner {
     } catch {
       return null
     }
-    const parsed = matter(source)
+    const parsed = readFrontMatter(source)
     const fm = parsed.data as Record<string, unknown>
     const agent = typeof fm.agent === "string" ? fm.agent : null
     if (!agent) return null

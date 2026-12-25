@@ -30,7 +30,7 @@ import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   AgentAppPackError,
   assertNoPackDenyViolations,
@@ -1340,7 +1340,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
     let front: Record<string, unknown>
     try {
       const raw = await readFile(join(appDirAbs, ".agentproto", "APP.md"), "utf8")
-      front = matter(raw).data as Record<string, unknown>
+      front = readFrontMatter(raw).data as Record<string, unknown>
     } catch {
       process.stderr.write(`agentproto app pack: could not parse ${join(appDirAbs, ".agentproto", "APP.md")}.\n`)
       return 1
