@@ -20,6 +20,7 @@ import { registerWorkflowEscalationResolveTool, type AnswerToolsContext } from "
 import { legacyListEnvelope } from "../orchestration/legacy-list-envelope.js"
 import type { WorkflowRun, WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { MAX_READ_ARTIFACT_BYTES } from "../orchestration/workflow-runner.js"
+import { appOfCaller } from "../apps/session-refusals/refusal.js"
 import { hideIsolatedRuns } from "../apps/isolated/reach.js"
 
 /** COMPACT `workflow_list` row — the run summary; per-stage detail stays behind `full: true`. */
@@ -252,7 +253,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
           return { ...step, ...(slug !== undefined ? { adapter: slug } : {}) }
         }),
       }))
-      const run = await workflowRunner.start({ ...input, stages, ...(callerSessionId ? { callerSessionId } : {}) })
+      const run = await workflowRunner.start({ ...input, stages, ...appOfCaller(callerSessionId), ...(callerSessionId ? { callerSessionId } : {}) })
       return {
         content: [{
           type: "text",
@@ -308,6 +309,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
         const { concurrencyGroup, concurrencyLimit, ...startInput } = input
         const run = await workflowRunner.startFromFile({
           ...startInput,
+          ...appOfCaller(callerSessionId),
           ...(concurrencyGroup !== undefined
             ? { concurrency: { group: concurrencyGroup, limit: concurrencyLimit ?? 1 } }
             : {}),
@@ -517,6 +519,10 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       // try/catch is defense in depth for anything else, mirroring
       // `workflow_run_file`'s own handler above.
       try {
+        const own = appOfCaller(callerSessionId)
+        if (own !== undefined && workflowRunner.status(input.runId)?.appId !== own.appId) {
+          return { content: [{ type: "text", text: JSON.stringify({ error: "not_retryable", message: `a session of app '${own.appId}' can only retry the runs of that app` }) }], isError: true }
+        }
         const result = await workflowRunner.retry(input.runId, {
           ...(input.input !== undefined ? { input: input.input } : {}),
           ...(callerSessionId ? { callerSessionId } : {}),

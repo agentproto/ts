@@ -92,7 +92,7 @@ import type { GhRunner } from "./git/provenance-stamp.js"
 import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { commandGuardCallerEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
-import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./apps/boundary.js"
+import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath, withDaemonHomeHidden } from "./apps/boundary.js"
 import type { ToolCallRecord } from "./tools/tool-call-record.js"
 import {
   COMMAND_SANDBOX_MODE_ENV,
@@ -336,7 +336,7 @@ export function registerCommandTools(
           const wrapped = backend.wrap([command, ...(args ?? [])], {
             workspace: boundary.root,
             extraReadPaths: [],
-            zones: boundaryToSandboxZones(boundary),
+            zones: withDaemonHomeHidden(boundaryToSandboxZones(boundary)),
             network: sandboxCfg.network,
           })
           execCommand = wrapped[0] ?? command

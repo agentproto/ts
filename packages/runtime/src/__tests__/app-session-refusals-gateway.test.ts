@@ -1,0 +1,206 @@
+/**
+ * The real daemon: what the session of an app is refused over `/mcp`, and what stays as it was for any other session.
+ * Real `createGateway`, isolated HOME, a made-up app, a local witness server.
+ */
+
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer as createHttpServer, type Server } from "node:http"
+import { createServer, type AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import matter from "gray-matter"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { defineApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+import { defineWorkflow } from "@agentproto/workflow"
+
+import type { GatewayHandle } from "../index.js"
+import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
+
+const APP = "@acme/app"
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => { const port = (srv.address() as AddressInfo).port; srv.close(() => resolve(port)) })
+  })
+
+let home = "", workspace = "", appDir = "", dataDir = "", outside = ""
+let gateway: GatewayHandle
+let boundary: AppBoundary
+let appSession = "", plainSession = ""
+
+const agentSession = (): AgentSessionLike => ({
+  sessionId: "acp_test",
+  async *send() { yield { kind: "turn-end", reason: "completed" } as never },
+  async cancel() {},
+  async close() {},
+})
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "app-refusals-gw-"))
+  vi.stubEnv("HOME", home)
+  vi.stubEnv("AGENTPROTO_HOME", join(home, ".agentproto"))
+  await import("../index.js") // the first load of the daemon is slow: it is paid here, not by the first test
+}, 60_000)
+afterAll(async () => {
+  vi.unstubAllEnvs()
+  await rm(home, { recursive: true, force: true })
+})
+
+beforeEach(async () => {
+  workspace = await mkdtemp(join(home, "ws-"))
+  dataDir = await mkdtemp(join(home, "data-"))
+  outside = await mkdtemp(join(home, "outside-"))
+  await mkdir(join(workspace, ".agentproto"), { recursive: true })
+  await writeFile(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
+  for (const f of ["config.json", "apps.json"]) await rm(join(process.env.AGENTPROTO_HOME as string, f), { force: true })
+  const { initDataRoot } = await import("../apps/data-markers.js")
+  initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
+  appDir = await mkdtemp(join(home, "app-"))
+  await defineApp({
+    id: APP, name: APP,
+    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }] }), body: "Work." }],
+    workflows: [defineWorkflow({ id: "own", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "host_load" }] })],
+  } as never).emit(appDir)
+  const { createGateway } = await import("../index.js")
+  gateway = await createGateway({
+    workspace, specs: [], port: await freePort(), boot: false, persist: false, persistPath: join(home, "sessions.json"),
+    resolveAgentAdapter: async () => ({ startSession: async () => agentSession(), commandPreview: "mock", supportsFsZones: true }) as never,
+  })
+  boundary = buildAppBoundary({ app: { appId: APP, dir: appDir, dataDir }, daemonWorkspace: workspace })
+  const spawn = (cwd: string, meta?: Record<string, string>) => gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd, agentSession: agentSession(), adapterSlug: "mock", ...(meta ? { meta } : {}) }).id
+  appSession = spawn(appDir, boundaryMeta(boundary))
+  plainSession = spawn(workspace)
+}, 30_000)
+afterEach(async () => { await gateway?.stop() })
+
+async function call(name: string, args: Record<string, unknown>, sessionId?: string) {
+  const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${sessionId ? `?callerSessionId=${sessionId}` : ""}`)))
+  try {
+    const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+    return { isError: r.isError === true, text: r.content.map(x => x.text).join("\n") }
+  } finally { await client.close() }
+}
+const refusedToApp = (r: { isError: boolean; text: string }) => r.isError && /"rule":"app-session"/.test(r.text)
+const workflowPath = async (dir: string) =>
+  join(dir, (matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }).workflows[0]!.path)
+
+describe("the session of an app on a real daemon", () => {
+  it.each([
+    ["config_set", { key: "defaults.recap.enabled", value: true }],
+    ["app_install", { dir: "/tmp/some-app" }],
+    ["mcp_import", { sourceMcpId: "x:y" }],
+    ["maintain_run", { repos: ["/tmp/some-repo"] }],
+    ["sandbox_exec", { provider: "none", command: "true" }],
+    ["desktop_conversation_list", {}],
+    ["desktop_conversation_read", { app: "claude", id: "x" }],
+    ["desktop_conversation_create", { app: "claude", cwd: "/tmp", prompt: "x" }],
+    ["desktop_conversation_ask", { app: "claude", id: "x", text: "x" }],
+  ] as Array<[string, Record<string, unknown>]>)("is refused %s", async (tool, args) => {
+    const r = await call(tool, args, appSession)
+    expect(refusedToApp(r), r.text).toBe(true)
+  })
+
+  // Arguments that fail in the tool itself: the answer is the tool's own, not the refusal.
+  it.each([
+    ["config_set", { key: "no.such.key", value: true }],
+    ["app_install", { dir: "/nonexistent/app" }],
+    ["mcp_import", { sourceMcpId: "x:y" }],
+    ["maintain_run", {}],
+    ["sandbox_exec", { provider: "none", command: "true" }],
+    ["desktop_conversation_list", {}],
+    ["desktop_conversation_read", { app: "claude", id: "x" }],
+  ] as Array<[string, Record<string, unknown>]>)("leaves %s to a session of no app", async (tool, args) => {
+    const r = await call(tool, args, plainSession)
+    expect(r.text).not.toMatch(/app-session|Input validation error|tool_denied/)
+  })
+
+  it("cannot make a cron job that runs a command, nor turn one of its jobs into one; another session can", async () => {
+    const command = { kind: "command", command: "node", args: ["-e", "0"] }
+    const schedule = "0 0 1 1 *"
+    expect((await call("cron_create", { schedule, action: command }, appSession)).text).toMatch(/cannot run a command/)
+    const own = await call("cron_create", { schedule, action: { kind: "tool", tool: "app_run", inputs: { appId: APP } } }, appSession)
+    expect(own.isError, own.text).toBe(false)
+    const jobId = (JSON.parse(own.text) as { jobId: string }).jobId
+    expect((await call("cron_update", { jobId, action: command }, appSession)).text).toMatch(/cannot run a command/)
+    expect((await call("cron_create", { schedule, action: { kind: "tool", tool: "file_read", inputs: { path: "x" } } }, appSession)).text).toMatch(/can only call/)
+    expect((await call("cron_create", { schedule, action: { kind: "prompt-session", sessionId: plainSession, prompt: "x" } }, appSession)).text).toMatch(/can only prompt/)
+    const other = await call("cron_create", { schedule, action: command }, plainSession)
+    expect(other.isError, other.text).toBe(false)
+    const foreign = (JSON.parse(other.text) as { jobId: string }).jobId
+    for (const [tool, args] of [["cron_run", {}], ["cron_update", { active: false }], ["cron_delete", {}]] as const) {
+      expect((await call(tool, { jobId: foreign, ...args }, appSession)).text, tool).toMatch(/only act on the cron jobs of that app/)
+    }
+    expect((await call("cron_delete", { jobId }, appSession)).isError).toBe(false)
+  })
+
+  it("an agent its cron job starts is held in the same directories, and starts in the app", async () => {
+    const made = await call("cron_create", { schedule: "0 0 1 1 *", action: { kind: "agent", harness: "mock", prompt: "x" } }, appSession)
+    expect(made.isError, made.text).toBe(false)
+    const ran = await call("cron_run", { jobId: (JSON.parse(made.text) as { jobId: string }).jobId, wait: false }, appSession)
+    const { sessionId } = JSON.parse(ran.text) as { sessionId?: string }
+    expect(sessionId, ran.text).toBeDefined()
+    const row = gateway.sessions.get(sessionId!)
+    expect(boundaryFromMeta(row?.meta)).toEqual(boundary)
+    expect(row?.cwd).toBe(appDir)
+  })
+
+  it("runs a workflow its app declares, as its app, and no other file", async () => {
+    const installed = await call("app_install", { dir: appDir })
+    expect(installed.isError, installed.text).toBe(false)
+    const path = await workflowPath(appDir)
+    const written = join(dataDir, "WORKFLOW.md")
+    await writeFile(written, await readFile(path, "utf8"))
+    expect(refusedToApp(await call("workflow_run_file", { path: written }, appSession))).toBe(true)
+    expect(refusedToApp(await call("workflow_run_file", { path, appId: "@acme/other" }, appSession))).toBe(true)
+    expect(refusedToApp(await call("workflow_run_file", { path, cwd: outside }, appSession))).toBe(true)
+    const ran = await call("workflow_run_file", { path }, appSession)
+    expect(ran.isError, ran.text).toBe(false)
+    const status = await call("workflow_status", { runId: (JSON.parse(ran.text) as { runId: string }).runId, full: true })
+    expect(JSON.parse(status.text)).toMatchObject({ appId: APP })
+    expect((await call("workflow_run_file", { path: written }, plainSession)).text).not.toContain("app-session")
+  })
+
+  it("the agents of a workflow it writes inline are held in the app's directories", async () => {
+    expect((await call("app_install", { dir: appDir })).isError).toBe(false)
+    const stages = [{ steps: [{ label: "a", harness: "mock", prompt: "x" }] }]
+    expect(refusedToApp(await call("workflow_start", { workflowId: "w", stages, cwd: outside }, appSession))).toBe(true)
+    expect(refusedToApp(await call("workflow_start", { workflowId: "w", stages, supervisorSessionId: plainSession }, appSession))).toBe(true)
+    const started = await call("workflow_start", { workflowId: "w", stages, cwd: appDir }, appSession)
+    expect(started.isError, started.text).toBe(false)
+    const { runId } = JSON.parse(started.text) as { runId: string }
+    const child = await vi.waitFor(async () => {
+      const run = JSON.parse((await call("workflow_status", { runId, full: true })).text) as { stages: Array<{ steps: Array<{ sessionId?: string }> }> }
+      const id = run.stages[0]?.steps[0]?.sessionId
+      expect(id).toBeDefined()
+      return gateway.sessions.get(id!)
+    }, { timeout: 10_000, interval: 100 })
+    expect(boundaryFromMeta(child?.meta)?.appId).toBe(APP)
+  })
+
+  it("cannot open a directory it does not see to a run of an app", async () => {
+    expect(refusedToApp(await call("app_run", { appId: APP, cwd: outside }, appSession))).toBe(true)
+  })
+
+  it("reads no page of this machine, whatever the spelling; another session still does", async () => {
+    let hits = 0
+    const server: Server = createHttpServer((_q, s) => { hits++; s.setHeader("content-type", "text/html"); s.end("<html><title>local</title><body><p>witness text</p></body></html>") })
+    await new Promise<void>(r => server.listen(0, "127.0.0.1", r))
+    const port = (server.address() as AddressInfo).port
+    try {
+      for (const host of ["127.0.0.1", "localhost", "0.0.0.0", "2130706433", "[::1]", "[::ffff:127.0.0.1]"]) {
+        const r = await call("fetch_page", { url: `http://${host}:${port}/` }, appSession)
+        expect(r.isError, host).toBe(true)
+        expect(r.text, host).toMatch(/not a public address/)
+      }
+      expect(hits).toBe(0)
+      expect((await call("fetch_page", { url: `http://127.0.0.1:${port}/` }, plainSession)).text).toContain("witness text")
+      expect(hits).toBe(1)
+    } finally { server.close() }
+  })
+})

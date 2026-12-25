@@ -53,6 +53,8 @@ describe("is-publicly-routable-matrix", () => {
     "::ffff:127.0.0.1", // mapped loopback via the SAME v4 predicate
     "::ffff:10.0.0.1",
     "::ffff:192.168.1.1",
+    "::ffff:7f00:1", // the same addresses in the form a URL normalizes to
+    "::ffff:a00:1",
     "2001:db8::1", // doc range
   ]
   const publicV6: string[] = [

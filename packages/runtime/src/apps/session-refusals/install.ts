@@ -1,0 +1,21 @@
+/** Wires a gateway's sessions and installed apps to the refusals of an app's session (`refusal.ts`). */
+
+import type { SessionsRegistry } from "../../sessions/types.js"
+import { resolveRepoMaintenanceApp } from "../../git/maintain-run-tool.js"
+import { declaringAppOfWorkflowFile } from "../app-call-caller.js"
+import type { AppRegistry } from "../registry.js"
+import { installAppSessionSource } from "./lookup.js"
+
+export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps">): void {
+  installAppSessionSource({
+    sessions,
+    declaringApp: path => declaringAppOfWorkflowFile(appRegistry, path),
+    maintenanceAppDir: () => {
+      try {
+        return resolveRepoMaintenanceApp().appDir
+      } catch {
+        return undefined // the package is not there: no app to exempt
+      }
+    },
+  })
+}

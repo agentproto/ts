@@ -45,7 +45,7 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
-import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { assertAppJob, assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import { boundaryOfJob } from "../apps/session-refusals/cron.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
@@ -658,6 +658,9 @@ export function createCronScheduler(opts: {
     job: CronJob,
   ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean }> => {
     const action = job.action
+    // A job made by the session of an app: refused here too, whatever was written when it was made.
+    assertAppJob(action, job.createdBy)
+    const appBoundary = boundaryOfJob(job)
 
     if (action.kind === "command") {
       const allowlist = await loadAllowlist(workspace)
@@ -727,7 +730,7 @@ export function createCronScheduler(opts: {
       }
       assertCronActionAllowed(action)
       const fire = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), action.tool, action.inputs ?? {}) ?? dispatchTool(action.tool, action.inputs ?? {})
-      const result = await (opts.runForJob?.(job, fire) ?? fire())
+      const result = await withInheritedBoundary(action.tool === "agent_start" ? appBoundary : undefined, () => opts.runForJob?.(job, fire) ?? fire())
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
@@ -753,9 +756,9 @@ export function createCronScheduler(opts: {
     const { kind: _kind, ...fields } = action
     // Same default cwd the scheduler has always used, unless the job names
     // its own location (cwd, workspaceSlug, or a preset that may pin one).
-    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = workspace
+    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = appBoundary?.root ?? workspace
     const call = toAgentStartCall(fields, { origin: `cron:${job.id}`, context: `cron job '${job.id}'` })
-    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await (opts.runForJob?.(job, fireAgent) ?? fireAgent())
+    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await withInheritedBoundary(appBoundary, () => opts.runForJob?.(job, fireAgent) ?? fireAgent())
     const { ok, summary } = summarizeToolResult(result)
     if (!ok) {
       throw new Error(`cron job '${job.id}': agent_start failed: ${summary}`)

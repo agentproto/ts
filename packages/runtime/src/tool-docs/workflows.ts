@@ -82,6 +82,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         "A step needs `harness` (spawns a new session) or `sessionRef` (reuses an earlier step's session by its `label`); `sessionRef` is ignored when `harness` is set.",
         "`cacheable` steps replay their cached output only when the run carries a `cacheKey` and the step's inputs are unchanged; mark idempotent steps only.",
         "Without a `policy`, a step whose session asks for input is not answered by anyone: set `awaiting` to `auto-allow`, `escalate` or `fail`.",
+        "Started by a session of an app, the run belongs to that app and its agents are held in the app's directories.",
       ],
       aip: [58],
     },
@@ -95,7 +96,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`runId` and `status`, same as `workflow_start`.",
-      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`."],
+      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`.", "A session of an app can only run the workflows its app declares in its manifest."],
       aip: [15, 58],
     },
     workflow_list: {
@@ -161,6 +162,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Refused on a `done` or still running run: there is nothing to retry from.",
         "The new workspace is a copy of the old run's `scratch/` and `artifacts/`, so a fix made in the old workspace carries over.",
+        "A session of an app can only retry the runs of that app.",
       ],
       aip: [58],
     },

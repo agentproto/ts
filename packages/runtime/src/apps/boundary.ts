@@ -34,6 +34,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { canonicalizePath, resolveCommandSandbox, type SandboxMode } from "@agentproto/command-sandbox"
+import { homedir } from "node:os"
+import { agentprotoHome } from "../agentproto-home.js"
 import { findSecretsInTree, isSecretFileName } from "./read-grants.js"
 
 export const APP_BOUNDARY_META_KEY = "appBoundary"
@@ -400,6 +402,16 @@ export function boundaryToSandboxZones(b: AppBoundary): {
     hidden: [...b.hidden],
     ...(b.unreadable?.length ? { unreadable: [...b.unreadable] } : {}),
   }
+}
+
+/**
+ * The zones with the daemon's own directory hidden when it really lives outside the user's home (a link to another disk): the
+ * sandbox closes the home, not what a link in it leads to. The app's own zones inside it are re-opened as usual.
+ */
+export function withDaemonHomeHidden<Z extends { hidden: string[] }>(zones: Z): Z {
+  const home = canonicalizePath(homedir())
+  const outside = [...new Set([agentprotoHome(), join(homedir(), ".agentproto")].map(p => canonicalizePath(p)))].filter(p => !isPathWithin(p, home) && existsSync(p))
+  return outside.length === 0 ? zones : { ...zones, hidden: [...zones.hidden, ...outside] }
 }
 
 export interface BoundaryEnforcementInput {

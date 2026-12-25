@@ -28,6 +28,7 @@ import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-ide
 import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
+import { inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
@@ -670,7 +671,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       break
     }
   }
-  appBoundary = appBoundary ?? ctx.input.appBoundary
+  // A start with no caller made for an app's session (its cron job) carries the boundary with it.
+  appBoundary = appBoundary ?? inheritedBoundary() ?? ctx.input.appBoundary
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {
       ok: false,
