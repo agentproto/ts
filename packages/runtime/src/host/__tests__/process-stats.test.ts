@@ -9,6 +9,7 @@ import {
   parseEtime,
   parseMeminfoAvailable,
   parseProcStat,
+  parsePsEnvHints,
   parsePsTable,
   parseVmStatAvailable,
   psArgs,
@@ -98,6 +99,13 @@ describe("parseProcStat", () => {
   })
 })
 
+describe("parsePsEnvHints", () => {
+  it("keeps only the processes that carry a session marker", () => {
+    const out = "  12 node a.js HOME=/Users/me AGENTPROTO_SESSION_ID=sess_a PATH=/bin\n 13 node b.js HOME=/Users/me\ngarbage\n"
+    expect(parsePsEnvHints(out)).toEqual(new Map([[12, "sess_a"]]))
+  })
+})
+
 describe("isBuildToolCommand", () => {
   it.each([
     "/r/node_modules/.bin/vitest run",
@@ -107,6 +115,11 @@ describe("isBuildToolCommand", () => {
     "pnpm --filter x test",
     "npm run build:css",
     "npx vite --port 5173",
+    "node /r/node_modules/jest-worker/build/workers/processChild.js",
+    "node /r/node_modules/playwright-core/cli.js run-server",
+    "node /r/node_modules/typescript/lib/tsserver.js",
+    "node /usr/lib/node_modules/corepack/dist/corepack.js pnpm@10.1.0 install",
+    "corepack pnpm install",
   ])("accepts %s", args => expect(isBuildToolCommand(args)).toBe(true))
 
   it.each([
@@ -118,6 +131,8 @@ describe("isBuildToolCommand", () => {
     "python3 /home/u/next/sync.py",
     "tsx /srv/bot/index.ts",
     "npm start",
+    "corepack enable",
+    "corepack pnpm start",
     "npx some-mcp-server",
   ])("rejects %j", args => expect(isBuildToolCommand(args)).toBe(false))
 })

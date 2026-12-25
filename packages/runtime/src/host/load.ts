@@ -38,7 +38,9 @@ import {
   defaultEnvHintReader,
   isBuildToolCommand,
   normalizeCommand,
+  parsePsEnvHints,
   parseVmStatAvailable,
+  psEnvArgs,
   strayEnvCandidates,
   toStatsSessionInput,
   worktreeProvisions,
@@ -728,7 +730,9 @@ export function createDefaultHostProbes(): HostProbes {
       return out
     }
   }
-  if (platform !== "win32") probes.envHints = pids => defaultEnvHintReader(pids)
+  // Under the sample's own budget: a slow `ps -E` is killed and named in `partial`.
+  if (platform === "darwin") probes.envHints = async (pids, t) => parsePsEnvHints(await run("ps", psEnvArgs(pids), t))
+  else if (platform !== "win32") probes.envHints = pids => defaultEnvHintReader(pids)
   return probes
 }
 
