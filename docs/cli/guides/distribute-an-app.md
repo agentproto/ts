@@ -263,6 +263,17 @@ with a warning.
 
 **Publishing.** `agentproto app pack --release --entry --purchase-url <https-url> --released-at <date>` writes a paid entry (both options or neither; nothing is written otherwise); without them the entry is the free entry as before. `agentproto catalog build --base` carries the base's `keys`, `latestCoveredUrl` and showcases as written, and fails on a key it cannot read or that carries anything besides `keyId` and `publicKey` (a private key is never read or accepted). `catalog verify` downloads nothing for a showcase, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3 (1 stays "a check failed", 0 only when everything was checked); it sends no entitlement. `paidEntryProblems` is now called by `app pack --entry` and `catalog verify`.
 
+**Presenting an entitlement.** No command or tool uses this yet. The package of
+a paid entry is requested with `Authorization: Bearer <entitlement>`, over
+https, and only at the exact origin (host and port) of the catalog that issued
+it: serve the package from there, or answer with a redirect. A redirect to
+another https origin is followed without the entitlement, so sign that address
+if it must stay private. Answer 401 or 403 to refuse. The first time a
+publisher is met the user confirms the address of its catalog and its keys;
+a new or changed key counts only once the user confirms it, and a key you stop
+announcing stops counting. Keep the old key announced until the entitlements it
+signed have been replaced.
+
 **Not carried through yet.** `app_catalog` does not return `entitlement`, `releasedAt`, showcases, keys or `latestCoveredUrl`.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
