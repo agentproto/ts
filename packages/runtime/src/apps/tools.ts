@@ -127,7 +127,7 @@ import {
   loadAppCatalogFile, createRemoteCatalogClient, isCatalogUpdate, catalogEntryReplaces,
   type AppCatalogEntry, type RemoteCatalogClient,
 } from "./catalog.js"
-import { remoteEntryRow, showcaseListing, sourceAnnouncements } from "./catalog-listing.js"
+import { appendRemoteRows, showcaseListing, sourceAnnouncements } from "./catalog-listing.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "../first-party-catalog.js"
 import { loadConfig, type CatalogConfig } from "../config/config.js"
 import { builtinPanelCatalogEntries } from "./builtin-apps.js"
@@ -3899,8 +3899,7 @@ export function registerAppTools(
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
       "requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
-      "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
-      "content block, never as an error. Installed apps absent from the catalog are included " +
+      "first-party list). Experimental paid catalogs: a paid entry also carries `entitlement` and `releasedAt`; a row with `installable: false` and no `source` is a showcase (a listing with no package; `publisherCatalogUrl` says where the installable entry is), listed after every installable row and never to be installed; a `{ sources: [...] }` block, when a source announces public `keys` or a `latestCoveredUrl`, gives them next to that source's `catalogUrl`. A failing source is reported in a trailing `{ warnings: [...] }` content block (always the last), never as an error. Installed apps absent from the catalog are included " +
       "too, as are the always-on builtin panels (category `builtin`, `builtin: true`; " +
       "fallbacks `@agentproto/store` / `@agentproto/session-chat-widget` are hidden once " +
       "`@agentproto/app-store` / `@agentproto/session-chat` is installed).",
@@ -3943,11 +3942,7 @@ export function registerAppTools(
         catalog.sources,
       )
 
-      for (const ref of remoteEntries) {
-        if (seen.has(ref.entry.appId)) continue
-        seen.add(ref.entry.appId)
-        entries.push(remoteEntryRow(ref, installedById.get(ref.entry.appId)))
-      }
+      const replacedIds = appendRemoteRows(remoteEntries, seen, installedById, entries)
 
       for (const app of installedApps) {
         if (seen.has(app.appId)) continue
@@ -3971,19 +3966,20 @@ export function registerAppTools(
         ...showcaseListing(
           listing,
           new Set(entries.map(e => String(e.appId))),
-          new Set(remoteEntries.flatMap(r => catalogEntryReplaces(r.entry))),
+          replacedIds,
         ),
       )
 
       // Entries stay the first content block (a bare JSON array) so existing
-      // clients keep parsing; warnings ride in a second block only when present.
+      // clients keep parsing. Then, only when present and in this order, `{ sources }`
+      // and, last, `{ warnings }`.
       const result = textResult(entries) as { content: { type: "text"; text: string }[] }
-      if (remoteWarnings.length > 0) {
-        result.content.push({ type: "text", text: JSON.stringify({ warnings: remoteWarnings }) })
-      }
       const announcements = sourceAnnouncements(listing)
       if (announcements.length > 0) {
         result.content.push({ type: "text", text: JSON.stringify({ sources: announcements }) })
+      }
+      if (remoteWarnings.length > 0) {
+        result.content.push({ type: "text", text: JSON.stringify({ warnings: remoteWarnings }) })
       }
       return result
     },

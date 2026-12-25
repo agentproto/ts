@@ -813,6 +813,10 @@ interface CatalogRow {
   fallback?: boolean
   updateAvailable?: boolean
   installedVersion?: string
+  /** `false` on a showcase (a listing with no package): never installable. */
+  installable?: boolean
+  entitlement?: { required?: boolean; purchaseUrl?: string }
+  publisherCatalogUrl?: string
   source?: {
     kind?: string
     url?: string
@@ -821,6 +825,22 @@ interface CatalogRow {
     ref?: string
     subdir?: string
   }
+}
+
+/** An address worth printing: https, no whitespace or backslash. The daemon
+ *  already validated it; this keeps a hand-edited or foreign reply from
+ *  putting anything else in front of the user. */
+function shownAddress(value: unknown): string | undefined {
+  return typeof value === "string" && /^https:\/\/[^\s\\]+$/i.test(value) && !/^https:\/\/[^/]*@/i.test(value)
+    ? value
+    : undefined
+}
+
+/** Where to go for a showcase: its purchase and publisher catalog addresses. */
+function showcaseAddresses(entry: CatalogRow): string[] {
+  const buy = shownAddress(entry.entitlement?.purchaseUrl)
+  const catalog = shownAddress(entry.publisherCatalogUrl)
+  return [...(buy !== undefined ? [`buy it at ${buy}`] : []), ...(catalog !== undefined ? [`the publisher's catalog is ${catalog}`] : [])]
 }
 
 /** One daemon `app_*` tool call returning EVERY text content block —
@@ -906,6 +926,15 @@ export async function installFromCatalog(
     )
     return 1
   }
+  if (entry.installable === false) {
+    const where = showcaseAddresses(entry)
+    process.stderr.write(
+      `agentproto app install: '${appId}' is a listing with no package, not an installable entry` +
+        (where.length > 0 ? `: ${where.join("; ")}.` : ".") +
+        `\nInstall it from the publisher's catalog once you have its entitlement.\n`,
+    )
+    return 1
+  }
   const source = entry.source
   if (!source || typeof source !== "object" || source.kind !== "git" && source.kind !== "agentapp") {
     process.stderr.write(
@@ -977,7 +1006,8 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
   }
   const builtin = entries.filter((e) => e.builtin === true)
   const installed = entries.filter((e) => e.builtin !== true && e.installed === true)
-  const available = entries.filter((e) => e.builtin !== true && e.installed !== true)
+  const showcases = entries.filter((e) => e.builtin !== true && e.installable === false)
+  const available = entries.filter((e) => e.builtin !== true && e.installed !== true && e.installable !== false)
   const printGroup = (title: string, rows: CatalogRow[]): void => {
     if (rows.length === 0) return
     process.stdout.write(`${title}:\n`)
@@ -1001,6 +1031,12 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
   }
   printGroup("Installed", installed)
   printGroup("Available", available)
+  if (showcases.length > 0) {
+    process.stdout.write("Listings only (not installable from here):\n")
+    for (const entry of showcases) {
+      process.stdout.write([entry.appId, ...showcaseAddresses(entry)].join("  ") + "\n")
+    }
+  }
   printGroup("Builtin", builtin)
   return 0
 }

@@ -4249,6 +4249,18 @@ describe("app_catalog: paid catalogs (experimental)", () => {
     expect(rows[1].source).toBeUndefined()
   })
 
+  it("orders the blocks: rows, then sources, then warnings last", async () => {
+    const { generateKeyPairSync } = await import("node:crypto")
+    const key = { keyId: "a-1", publicKey: generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64") }
+    const a = await serve({ entries: [bundle("@acme/a")], keys: [key] })
+    const broken = await serve("not a catalog")
+    const res = await run([`${a}/c.json`, `${broken}/c.json`])
+    expect(res.content).toHaveLength(3)
+    expect(Array.isArray(JSON.parse(res.content[0]!.text))).toBe(true)
+    expect(JSON.parse(res.content[1]!.text).sources).toHaveLength(1)
+    expect(JSON.parse(res.content[2]!.text).warnings[0]).toContain(`${broken}/c.json`)
+  })
+
   it("renders keys once per source with its address, never on an entry or globally", async () => {
     const { generateKeyPairSync } = await import("node:crypto")
     const spki = () => generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64")

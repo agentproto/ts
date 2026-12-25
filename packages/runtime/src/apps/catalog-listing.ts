@@ -18,7 +18,7 @@
  * function returns nothing for it.
  */
 
-import { isCatalogUpdate, type AppCatalogEntry, type AppCatalogShowcase, type CatalogSourceResult } from "./catalog.js"
+import { catalogEntryReplaces, isCatalogUpdate, type AppCatalogEntry, type AppCatalogShowcase, type CatalogSourceResult } from "./catalog.js"
 import type { InstalledApp } from "./registry.js"
 
 /** What one source announced, in the order sources were queried. */
@@ -109,6 +109,28 @@ export function remoteEntryRow(
     hasArtifact: installed?.artifact !== undefined,
     hasSkill: installed?.skill !== undefined,
   }
+}
+
+/**
+ * Append the rows of the remote entries not yet listed (`seen` holds the app
+ * ids already listed and is updated), in source order. Returns the app ids
+ * superseded (`replaces`) by the entries that WERE listed: an entry skipped as
+ * a duplicate supersedes nothing.
+ */
+export function appendRemoteRows(
+  refs: readonly RemoteEntryRef[],
+  seen: Set<string>,
+  installedById: ReadonlyMap<string, InstalledApp>,
+  rows: Array<Record<string, unknown>>,
+): Set<string> {
+  const replaced = new Set<string>()
+  for (const ref of refs) {
+    if (seen.has(ref.entry.appId)) continue
+    seen.add(ref.entry.appId)
+    rows.push(remoteEntryRow(ref, installedById.get(ref.entry.appId)))
+    for (const id of catalogEntryReplaces(ref.entry)) replaced.add(id)
+  }
+  return replaced
 }
 
 /** `entitlement` and `releasedAt` of an entry, when it has them. */

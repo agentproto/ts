@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { AppCatalogEntry, AppCatalogShowcase } from "../catalog.js"
 import { isCatalogUpdate } from "../catalog.js"
 import {
+  appendRemoteRows,
   catalogSourceListings,
   paidFields,
   remoteEntryRow,
@@ -169,5 +170,33 @@ describe("catalogSourceListings / paidFields", () => {
 
   it("paidFields is empty for a free entry", () => {
     expect(paidFields({})).toEqual({})
+  })
+})
+
+describe("appendRemoteRows", () => {
+  const bundle = (appId: string, extra: Partial<AppCatalogEntry> = {}): AppCatalogEntry => ({
+    appId,
+    source: { kind: "agentapp", url: "https://e.test/a.agentapp", sha256: "a".repeat(64), version: "1.0.0" },
+    ...extra,
+  })
+  const ref = (entry: AppCatalogEntry) => ({ entry, origin: "config", catalogUrl: "https://c.test/x.json", stale: false })
+
+  it("collects `replaces` only from the entries it listed, not from a skipped duplicate", () => {
+    const rows: Array<Record<string, unknown>> = []
+    const seen = new Set<string>(["@acme/dup"])
+    const replaced = appendRemoteRows(
+      [ref(bundle("@acme/dup", { replaces: "@acme/old-dup" })), ref(bundle("@acme/new", { replaces: ["@acme/old-new"] }))],
+      seen,
+      new Map(),
+      rows,
+    )
+    expect(rows.map(r => r.appId)).toEqual(["@acme/new"])
+    expect([...replaced]).toEqual(["@acme/old-new"])
+  })
+
+  it("a showcase of an id superseded only by a skipped duplicate stays listed", () => {
+    const replaced = appendRemoteRows([ref(bundle("@acme/dup", { replaces: "@acme/old" }))], new Set(["@acme/dup"]), new Map(), [])
+    const rows = showcaseListing([source("https://a.test/c.json", { showcases: [showcase("@acme/old")] })], new Set(["@acme/dup"]), replaced)
+    expect(rows.map(r => r.appId)).toEqual(["@acme/old"])
   })
 })

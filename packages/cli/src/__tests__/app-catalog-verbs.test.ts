@@ -168,6 +168,40 @@ describe("app catalog", () => {
     expect(lines.find((l) => l.startsWith("@agentproto/sessions-panel"))).not.toContain("installed")
   })
 
+  it("lists a showcase apart from Available, with its addresses, never as installable", async () => {
+    h.responses.app_catalog = result([
+      [
+        CATALOG_ENTRIES[0],
+        {
+      appId: "@scope/pro",
+      installable: false,
+      installed: false,
+      origin: "config",
+      catalogUrl: "https://shop.example.test/catalog.json",
+      entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+      publisherCatalogUrl: "https://publisher.example.test/catalog.json",
+    },
+        {
+          appId: "@scope/hostile",
+          installable: false,
+          installed: false,
+          entitlement: { required: true, purchaseUrl: "https://a@evil.example/" },
+          publisherCatalogUrl: "javascript:alert(1)",
+        },
+      ],
+    ])
+    const { code, out } = await of((m) => m.runAppCatalog([]))
+    expect(code).toBe(0)
+    const available = out.slice(out.indexOf("Available:"), out.indexOf("Listings only"))
+    expect(available).toContain("@acme/greeter")
+    expect(available).not.toContain("@scope/pro")
+    const listed = out.slice(out.indexOf("Listings only"))
+    expect(listed).toContain("@scope/pro  buy it at https://shop.example.test/buy  the publisher's catalog is https://publisher.example.test/catalog.json")
+    // An address with credentials or another scheme is never printed.
+    expect(listed).not.toContain("evil.example")
+    expect(listed).not.toContain("javascript:")
+  })
+
   it("--refresh reaches the daemon as refresh: true", async () => {
     await of((m) => m.runAppCatalog(["--refresh"]))
     expect(h.calls[0]!.arguments).toEqual({ refresh: true })

@@ -35,6 +35,32 @@ export function chips(row: CatalogRow): string {
   return parts.join("")
 }
 
+/** An https address that is safe to open from the panel: no credentials, no
+ *  whitespace or backslash. Anything else is `undefined`, and no link is drawn. */
+export function safeHttpsUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^https:\/\/[^\s\\]+$/i.test(value)) return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" && url.username === "" && url.password === "" ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** A showcase has no package: no Install button, a link to buy it and to the
+ *  publisher's catalog instead (each only when its address is safe to open). */
+export function showcaseLinks(row: CatalogRow): string {
+  const link = (url: string | undefined, label: string): string =>
+    url === undefined ? "" : `<a class="sbtn store-showcase-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`
+  const links = link(safeHttpsUrl(row.entitlement?.purchaseUrl), "Buy") + link(safeHttpsUrl(row.publisherCatalogUrl), "Publisher catalog")
+  return `<span class="chip store-showcase-chip">listing only, not installable here</span>${links}`
+}
+
+/** The action of a catalog card: Install, or the showcase links. */
+export function installAction(row: CatalogRow): string {
+  return row.installable === false ? showcaseLinks(row) : installButton(row)
+}
+
 export function installButton(catalogRow: CatalogRow): string {
   return `<button class="sbtn store-install-btn" data-appid="${esc(catalogRow.appId)}" data-decision="install">Install</button>`
 }
@@ -145,7 +171,7 @@ function remoteCard(r: CatalogRow, cls: string): string {
       <div class="card-title">${appLink(r.appId, text(r.name, r.appId), "store-app-link")}</div>
       <div class="card-desc">${text(r.description, "")}</div>
       <div class="card-chips">${chips(r)}</div>
-      <div class="card-actions">${installButton(r)}</div>
+      <div class="card-actions">${installAction(r)}</div>
       </div></div>
     </div>`
 }
@@ -481,6 +507,7 @@ export function renderDetail(snapshot: StoreSnapshot, view: ViewState): string {
   if (!installed && !builtin && entry && entry.source) {
     actions.push(`<button class="sbtn primary store-install-btn" ${idAttr} data-decision="install">Install</button>`)
   }
+  if (!installed && !builtin && entry && entry.installable === false) actions.push(showcaseLinks(entry))
   if (installed && (isRemoteSource(inst?.source) || update)) {
     actions.push(`<button class="sbtn store-resync-btn" ${idAttr} data-decision="resync">Update</button>`)
   }

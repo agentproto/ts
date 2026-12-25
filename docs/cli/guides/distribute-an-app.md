@@ -276,7 +276,21 @@ a new or changed key counts only once the user confirms it, and a key you stop
 announcing stops counting. Keep the old key announced until the entitlements it
 signed have been replaced.
 
-**Not carried through yet.** `app_catalog` does not return `entitlement`, `releasedAt`, showcases, keys or `latestCoveredUrl`.
+**What `app_catalog` reports.** A paid installable entry carries `entitlement`
+(`required`, `purchaseUrl`) and `releasedAt`. A showcase is a row with
+`installable: false` and no `source`, listed after every installable row (local
+entries, remote entries, installed apps and builtin panels) whatever the order of
+the sources; it is left out when its app id is already listed, or superseded
+(`replaces`) by a row that is listed. It carries `publisherCatalogUrl` and
+`entitlement.purchaseUrl`, never offers an install, and `agentproto app install`
+answers it with those addresses; `agentproto app catalog` lists it apart, and the
+App Store panel shows links instead of an Install button. A source that announces
+`keys` or a `latestCoveredUrl` gets one entry in a `{ sources }` content block
+(`catalogUrl`, `entitlementCatalogUrl` in the form an entitlement's `catalog`
+claim takes, `keys`, `latestCoveredUrl`, `stale`), once per source and never
+repeated on a row. Content blocks come in a fixed order: the rows, then
+`{ sources }` when present, then `{ warnings }` when present, always last. With no
+paid field in any source, the output is what it always was.
 
 **Compatibility.** A free entry reads exactly as before. A daemon from before
 this change ignores `keys`, `latestCoveredUrl`, `entitlement` and `releasedAt`

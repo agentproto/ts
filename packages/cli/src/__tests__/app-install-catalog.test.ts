@@ -151,6 +151,24 @@ describe("app install @scope/name catalog resolution", () => {
     })
   })
 
+  it("a showcase is not installed: a clear message with its addresses, no app_install call", async () => {
+    catalogResponse({
+      appId: "@scope/pro",
+      installable: false,
+      installed: false,
+      origin: "config",
+      catalogUrl: "https://shop.example.test/catalog.json",
+      entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+      publisherCatalogUrl: "https://publisher.example.test/catalog.json",
+    })
+    const { code, err } = await of(() => appModule!.runAppInstall(["@scope/pro"]))
+    expect(code).toBe(1)
+    expect(err).toContain("is a listing with no package")
+    expect(err).toContain("https://shop.example.test/buy")
+    expect(err).toContain("https://publisher.example.test/catalog.json")
+    expect(h.calls.map(c => c.name)).toEqual(["app_catalog"])
+  })
+
   it("--allow-build reaches the daemon for a git entry", async () => {
     catalogResponse({
       appId: "@scope/name",

@@ -219,7 +219,7 @@ function deepLinkInstall(): void {
   const target = new URLSearchParams(window.location.search).get("install")
   if (!target) return
   deepLinked = true
-  const entry = snapshot.catalog.find(c => c.appId === target && !c.installed)
+  const entry = snapshot.catalog.find(c => c.appId === target && !c.installed && c.installable !== false)
   if (!entry) return
   // jsdom (the render smoke tests) has no scrollIntoView — the scroll is a
   // nicety, the confirmation dialog is the requirement.
