@@ -387,6 +387,39 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     expect(parse(ok).source.sha256).toBe(manifest.sha256)
   })
 
+  it("a bundle that is not the app or the version its catalog entry announces is refused", async () => {
+    const files = new Map<string, Buffer | string>()
+    const base = await serveFiles(files)
+    const catalogUrl = `${base}/catalog.json`
+    catalogConfig = { defaultSource: false, sources: [{ url: catalogUrl }] }
+    const v1 = await publishBundle(files, base, "1.0.0")
+    const v2 = await publishBundle(files, base, "2.0.0")
+    const doc = (appId: string, source: typeof v1) => JSON.stringify({ schema: "app-catalog/v1", entries: [{ appId, version: source.version, source }] })
+    const refresh = () => call("app_catalog", { refresh: true })
+    const install = (s: typeof v1) => call("app_install", { url: s.url, sha256: s.sha256, catalogUrl })
+
+    for (const wrong of [doc("@test/another-app", v1), doc("@test/remote-app", { ...v1, version: "1.0.1" })]) {
+      files.set("/catalog.json", wrong)
+      await refresh()
+      const res = await install(v1)
+      expect(isError(res)).toBe(true)
+      expect(errText(res)).toMatch(/the catalog announces .* but the package is "@test\/remote-app" 1\.0\.0\. Nothing was installed/)
+      expect(await appsDirEntries()).toEqual([])
+    }
+
+    files.set("/catalog.json", doc("@test/remote-app", v1))
+    await refresh()
+    const ok = await install(v1)
+    expect(isError(ok), errText(ok)).toBe(false)
+
+    // An update goes through the same check, and leaves the installed version.
+    files.set("/catalog.json", doc("@test/remote-app", { ...v2, version: "3.0.0" }))
+    const res = await call("app_resync", { appId: "@test/remote-app" })
+    expect(errText(res)).toContain("the catalog announces")
+    files.set("/catalog.json", doc("@test/remote-app", v2))
+    expect(parse(await call("app_resync", { appId: "@test/remote-app" }))).toMatchObject({ changed: true, from: v1.sha256, to: v2.sha256 })
+  })
+
   it("integrity: a wrong expected git sha is refused and leaves nothing behind", async () => {
     const remote = await makeGitRemote("pinned-app")
     const res = await call("app_install", { url: remote.url, sha: "f".repeat(40) })

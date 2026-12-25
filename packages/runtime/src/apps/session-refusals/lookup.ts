@@ -33,6 +33,8 @@ export interface AppSessionSource {
   readonly appOfAppRun: (appRunId: string) => string | undefined
   /** Whether the app is installed now. */
   readonly isInstalled: (appId: string) => boolean
+  /** Why this installed app needs a newer agentproto than the gateway's, or undefined. Absent: never. */
+  readonly hostProblem?: (appId: string) => string | undefined
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */
   readonly maintenanceAppDir: () => string | undefined
   /** Whether the gateway has `apps.door` on. Absent: off. */
@@ -129,6 +131,11 @@ function sourceWith(appId: string): AppSessionSource | undefined {
     if (source?.isInstalled(appId)) return source
   }
   return undefined
+}
+
+/** Why an app needs a newer agentproto than the gateway that holds `sessions`, or undefined. No other gateway is asked. */
+export function hostProblemOfApp(sessions: object, appId: string | undefined): string | undefined {
+  return appId === undefined ? undefined : kept.get(sessions)?.hostProblem?.(appId)
 }
 
 const inherited = new AsyncLocalStorage<AppBoundary>()

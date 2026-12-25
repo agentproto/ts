@@ -18,6 +18,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { z } from "zod"
 import { safeId, unpackApp } from "@agentproto/app"
+import { isSameApp } from "@agentproto/apps"
 import type { AppSource } from "./registry.js"
 
 export const DOWNLOAD_TIMEOUT_MS = 30_000
@@ -245,6 +246,27 @@ export async function downloadTo(url: string, destFile: string): Promise<void> {
   }
 }
 
+/** The app a catalog entry announces for a package. */
+export interface AnnouncedPackage {
+  readonly appId: string
+  readonly version: string
+}
+
+/**
+ * What the entry of `entries` that lists this very package (same address, same
+ * digest) announces, `undefined` when none does.
+ */
+export function announcedPackage(
+  entries: readonly { readonly appId: string; readonly source: AppSource }[],
+  pkg: { readonly url: string; readonly sha256?: string },
+): AnnouncedPackage | undefined {
+  for (const { appId, source } of entries) {
+    if (source.kind !== "agentapp" || source.url !== pkg.url) continue
+    if (source.sha256.toLowerCase() === pkg.sha256?.trim().toLowerCase()) return { appId, version: source.version }
+  }
+  return undefined
+}
+
 /**
  * Fetch (or read) a `.agentapp`, verify + unpack it into a temp sibling of
  * `<appsDir>/<safe-id>`. A digest mismatch (or any unpack refusal) throws and
@@ -255,6 +277,8 @@ export async function stageAgentApp(input: {
   url?: string
   file?: string
   expectedSha256?: string
+  /** Refuse a package that is not this app at this version. */
+  announced?: AnnouncedPackage
 }): Promise<StagedApp> {
   await mkdir(input.appsDir, { recursive: true })
   const scratch = await mkdtemp(join(tmpdir(), "agentapp-dl-"))
@@ -284,6 +308,13 @@ export async function stageAgentApp(input: {
       throw new Error(
         `.agentapp digest mismatch for ${url}: expected sha256 ${input.expectedSha256.trim()}, ` +
           `bundle declares ${manifest.sha256}. Nothing was installed.`,
+      )
+    }
+    const { announced } = input
+    if (announced !== undefined && (!isSameApp(manifest.id, announced.appId) || manifest.version !== announced.version)) {
+      throw new Error(
+        `the catalog announces "${announced.appId}" ${announced.version} for ${url}, ` +
+          `but the package is "${manifest.id}" ${manifest.version}. Nothing was installed.`,
       )
     }
     return {

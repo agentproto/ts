@@ -3,6 +3,8 @@ import { installedUiRecord } from "./install/installed-ui.js"
 import { registerAppInstallTool } from "./install/app-install-tool.js"
 import { errorResult, textResult } from "./install/tool-result.js"
 export { errorResult, textResult }
+import { createRemoteCatalogEntryLoader } from "./install/catalog-entries.js"
+import { registerInstallPlanTools } from "./install/plan-tools.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -123,7 +125,7 @@ import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.j
 import { appStateLedgerExists, appStateSnapshot } from "./state.js"
 import {
   loadAppCatalogFile, createRemoteCatalogClient, isCatalogUpdate, catalogEntryReplaces,
-  resolveCatalogSources, type AppCatalogEntry, type RemoteCatalogClient,
+  type AppCatalogEntry, type RemoteCatalogClient,
 } from "./catalog.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "../first-party-catalog.js"
 import { loadConfig, type CatalogConfig } from "../config/config.js"
@@ -2669,50 +2671,7 @@ export function registerAppTools(
     ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
   }); const importedTools = opts.listImportedTools ? importedToolLookup(opts.listImportedTools, opts.importStore) : undefined
 
-  interface RemoteCatalogEntryRef {
-    entry: AppCatalogEntry
-    origin: string
-    catalogUrl: string
-    stale: boolean
-  }
-
-  /** Every remote catalog entry (default source, then config/file sources),
-   *  in precedence order, tagged with where it came from. Never throws: a
-   *  failing source becomes a warning (and its disk-cached copy, or for the
-   *  default source the embedded first-party list). */
-  const loadRemoteCatalogEntries = async (
-    refresh: boolean,
-    fileSources: readonly { url: string }[] | undefined,
-  ): Promise<{ remoteEntries: RemoteCatalogEntryRef[]; warnings: string[] }> => {
-    let catalogConfig: { sources?: unknown; defaultSource?: unknown } | undefined
-    try {
-      catalogConfig = (await loadCatalogConfig()).catalog
-    } catch {
-      // unreadable config → default source + the catalog file's sources
-    }
-    const sources = resolveCatalogSources(fileSources, catalogConfig)
-    const remote =
-      sources.length > 0
-        ? await remoteCatalog.fetchSources(sources, { refresh })
-        : { entries: [], warnings: [], bySource: [] }
-    const remoteEntries: RemoteCatalogEntryRef[] = []
-    ;(remote.bySource ?? []).forEach((result, i) => {
-      const src = sources[i]
-      if (src === undefined) return
-      if (src.origin === "default" && !result.ok) {
-        // Default catalog unreachable and never cached: fall back to the
-        // embedded first-party list so the listing is never empty of them.
-        for (const entry of fallbackCatalogEntries) {
-          remoteEntries.push({ entry, origin: "embedded", catalogUrl: src.url, stale: true })
-        }
-        return
-      }
-      for (const entry of result.entries) {
-        remoteEntries.push({ entry, origin: src.origin, catalogUrl: src.url, stale: result.stale })
-      }
-    })
-    return { remoteEntries, warnings: remote.warnings }
-  }
+  const loadRemoteCatalogEntries = createRemoteCatalogEntryLoader({ remoteCatalog, loadCatalogConfig, fallbackCatalogEntries })
 
   const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
     appRegistry,
@@ -2724,8 +2683,14 @@ export function registerAppTools(
     bindImportsAfterInstall,
     workspacesConfigPath: opts.workspacesConfigPath,
     onAppsChanged: opts.onAppsChanged,
-    performInstall,
-    installPayload,
+    performInstall, installPayload,
+    catalogEntries: async url => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries.filter(r => r.catalogUrl === url).map(r => r.entry),
+  })
+  registerInstallPlanTools(server, {
+    appRegistry,
+    loadRemoteCatalogEntries,
+    loadLocalCatalog: () => loadAppCatalogFile(opts.catalogPath),
+    preflightChecks: [], // where a check made before installing is registered
   })
 
   server.tool(
@@ -2762,7 +2727,7 @@ export function registerAppTools(
             const es = tracked.entry.source
             let catalogStaged: StagedApp
             if (es.kind === "agentapp") {
-              catalogStaged = await stageAgentApp({ appsDir, url: es.url, expectedSha256: es.sha256 })
+              catalogStaged = await stageAgentApp({ appsDir, url: es.url, expectedSha256: es.sha256, announced: { appId: tracked.entry.appId, version: es.version } })
             } else if (es.kind === "git") {
               catalogStaged = await stageGitApp({
                 appsDir,

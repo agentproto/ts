@@ -1,0 +1,106 @@
+/**
+ * The notices a cron job sends about its own health: an auto-pause, and a
+ * failed `tool` run (`notify: "onFailure"`). Who is told is the job's
+ * `notifyTo`, else its owner, else a session creator, else the session a
+ * `prompt-session` action targets.
+ */
+
+import { createSessionMessage } from "../messaging/session-message.js"
+import type { SessionsRegistry } from "../sessions/contract.js"
+import type { CronJob } from "./cron-scheduler.js"
+
+/** `notifyTo`: a session id, or `label:<label>` (resolved at send time to the
+ *  live session carrying that label). */
+export const CRON_NOTIFY_LABEL_PREFIX = "label:"
+
+export function normalizeCronNotifyTo(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "string" || value.trim() === "" || value.trim() === CRON_NOTIFY_LABEL_PREFIX)
+    throw new Error('cron notifyTo must be a session id or "label:<label>"')
+  return value.trim()
+}
+
+export interface CronNoticeDeps {
+  registry: SessionsRegistry
+  /** The session a `prompt-session` action targets, if any. */
+  promptTargetSessionId: (job: CronJob) => string | undefined
+  /** The live session carrying a label, if any. */
+  liveSessionIdForLabel: (label: string) => string | undefined
+  /** True when a job's output belongs to an isolated app and must not be quoted. */
+  keepOutput?: (jobId: string) => boolean
+}
+
+export function createCronNotices(deps: CronNoticeDeps): {
+  notifyAutoPause: (job: CronJob, reason: string) => void
+  notifyRunFailure: (job: CronJob, error: string) => void
+} {
+  /** `notifyTo` resolved now: an id as is, `label:<l>` to the live session. */
+  const notifyToSession = (job: CronJob): string | undefined => {
+    if (!job.notifyTo) return undefined
+    return job.notifyTo.startsWith(CRON_NOTIFY_LABEL_PREFIX)
+      ? deps.liveSessionIdForLabel(job.notifyTo.slice(CRON_NOTIFY_LABEL_PREFIX.length).trim())
+      : job.notifyTo
+  }
+
+  /** The session told about a job's health. A job with none has nobody to tell. */
+  const jobAddressee = (job: CronJob): string | undefined =>
+    // An explicit `notifyTo` wins even when it resolves to nobody (a dead label): nothing is sent.
+    job.notifyTo
+      ? notifyToSession(job)
+      : (job.ownedBy ??
+        (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
+        deps.promptTargetSessionId(job))
+
+  /** `fyi` urgency: lands in the inbox without waking anything. Best effort, a
+   *  delivery failure never affects the run ledger. */
+  const sendJobNotice = (
+    job: CronJob,
+    correlationId: string,
+    text: string,
+    data: Record<string, unknown>,
+  ): void => {
+    const to = jobAddressee(job)
+    if (!to) return
+    try {
+      const msg = createSessionMessage({
+        to,
+        from: { relation: "system" },
+        kind: "notice",
+        urgency: "fyi",
+        correlationId,
+        text,
+        data: { jobId: job.id, ...(job.label ? { label: job.label } : {}), ...data },
+      })
+      void deps.registry.sendMessage(msg, { source: "cron", origin: job.id }).catch(() => {})
+    } catch {
+      /* oversized data / bad message: best effort */
+    }
+  }
+
+  return {
+    /** Tell the job's own session that it was auto-paused, once per pause. */
+    notifyAutoPause: (job, reason) =>
+      sendJobNotice(
+        job,
+        `cron-paused:${job.id}`,
+        `Cron job ${job.label ?? job.id} was auto-paused and will not fire again until resumed (cron_update active:true): ${reason}`,
+        { pausedReason: reason },
+      ),
+    /**
+     * `notify: "onFailure"` on a `tool` job: tell the owner or creator that a
+     * run failed (called once per run, so after the last retry). Without it a
+     * failing tool job is only visible in `cron_list` and the `cron:failed` event.
+     */
+    notifyRunFailure: (job, error) => {
+      if (job.notify !== "onFailure" || job.action.kind !== "tool") return
+      // A job whose output belongs to an isolated app: say that it failed, not what the tool said.
+      const kept = deps.keepOutput?.(job.id) === true
+      sendJobNotice(
+        job,
+        `cron-failed:${job.id}`,
+        `Cron job ${job.label ?? job.id} failed${kept ? "; the text is kept with the app" : `: ${error}`}`,
+        kept ? {} : { error },
+      )
+    },
+  }
+}

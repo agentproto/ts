@@ -66,10 +66,10 @@ export const appToolDoc = defineToolFamilyDoc({
         {
           label: "Install a packed bundle with its digest",
           args: { url: "https://example.com/code-team.agentapp", sha256: "0000000000000000000000000000000000000000000000000000000000000000" },
-          outcome: "Downloads the bundle and verifies its digest before installing anything.",
+          outcome: "Downloads the bundle and verifies its digest before installing anything. With `catalogUrl` and `sha256`, when that configured catalog has a bundle entry with this same `url` and digest, a bundle that is not the app and version of that entry is refused too. Without `sha256`, without such an entry, or with `file`, there is no such check.",
         },
       ],
-      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`; nothing installed is changed or removed.",
+      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`, and its sessions are not resumed, restarted or continued; nothing installed is changed or removed.",
       pitfalls: [
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
@@ -78,6 +78,19 @@ export const appToolDoc = defineToolFamilyDoc({
         "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed. A `ui.tools` entry that resolves to no tool (not a daemon tool, not one of the app's own tools, not a tool of a connected import) does not block the install: it comes back in `warnings` and in the daemon log, with a \"did you mean imported:<alias>/<tool>?\" when an import has a tool of that name. An entry that cannot be checked yet (an import not connected at install time) reads \"could not verify\" instead of unknown. Not available to a session of an app.",
       ],
       aip: [53],
+    },
+    app_install_plan: {
+      effect: "read",
+      examples: [
+        { label: "See what installing an app would install", args: { appId: APP_ID }, outcome: "Returns `{ root, steps, alreadyInstalled, optional, problems, installable }`: `steps` in install order (dependencies first, the app last), each with its version, pinned `source` and the catalog it comes from. Nothing is installed." },
+        { label: "Look in one catalog first", args: { appId: APP_ID, catalogUrl: "https://catalog.example/app-catalog.json" }, outcome: "A dependency missing from that catalog is looked up in the other catalogs, then in the local catalog file." },
+      ],
+      returns: "`problems[]` with a `code` (`not-found`, `unreadable`, `refused`, `cycle`, `installed-version-mismatch`, `version-conflict`, `version-unknown`, `too-large`) and a `message`; `warnings` for a catalog source that could not be read.",
+      pitfalls: [
+        "An installed dependency is never updated or descended into; one outside the requested range is a problem, fixed with `app_resync`.",
+        "Optional dependencies are listed under `optional`, never installed by the plan.",
+        "A plan has at most 32 apps. An app given by free URL has no catalog entry, so its dependencies are not known: install it with `app_install`.",
+      ],
     },
     app_resync: {
       effect: "write",

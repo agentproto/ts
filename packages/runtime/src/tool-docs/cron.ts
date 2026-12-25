@@ -99,7 +99,7 @@ export const cronToolDoc = defineToolFamilyDoc({
       ],
       returns: "The updated job record.",
       pitfalls: [
-        "`label`, `timezone` and `notify` accept `null` to clear them.",
+        "`label`, `timezone`, `notify`, `retry` and `notifyTo` accept `null` to clear them. `retry` {attempts 1-5, delayMs 0-3600000} re-runs a failed `tool` or `command` run, so use it only for a call that is safe to repeat; `notifyTo` (a session id or `label:<label>`) names who is told about a failure or an auto-pause.",
         "A partial `action` is merged onto the stored one when its `kind` matches (nested objects are replaced whole); a different `kind` replaces the action.",
         "A session of an app only reaches the jobs of that app.",
       ],

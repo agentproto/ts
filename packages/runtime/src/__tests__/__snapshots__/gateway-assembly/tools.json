@@ -11640,7 +11640,7 @@
           "description": "What to do when the job fires. 'command' runs an allowlisted shell command; 'agent' spawns a brand-new agent session and takes every agent_start field (access.profileRef, role, worktree, …; not `wait`); 'prompt-session' re-prompts an existing, already-running session in place (for durable check-in jobs) — targeted by `sessionId`, or by `agent` (the 'agent:<label>' spelling), which is resolved to the live session carrying that label AT FIRE TIME so the job survives the agent being relaunched under a new id; 'tool' calls a registered daemon MCP tool in-process (cron_* refused)."
         },
         "notify": {
-          "description": "How loudly a successful `kind:\"command\"` run is heard by followers. `always` (default) wakes them; `onFailure` lands the success in the inbox as fyi and only a non-zero exit wakes them.",
+          "description": "How loudly a successful `kind:\"command\"` run is heard by followers. On a `kind:\"tool\"` job, `onFailure` tells the owner or creator session when a run fails, after its last retry. `always` (default) wakes them; `onFailure` lands the success in the inbox as fyi and only a non-zero exit wakes them.",
           "type": "string",
           "enum": [
             "always",
@@ -11652,6 +11652,31 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "notifyTo": {
+          "description": "Who is told when a run fails (`notify: \"onFailure\"`, `tool` jobs) or the job auto-pauses, before its owner or creator: a session id, or `label:<label>` resolved at send time to the live session carrying that label.",
+          "type": "string",
+          "minLength": 1
+        },
+        "retry": {
+          "description": "Re-run a failed `tool` or `command` action in the same run: up to `attempts` more times (1-5), waiting `delayMs` before each. Recorded once, with the last attempt's outcome, so a transient failure that a retry clears does not count toward `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions.",
+          "type": "object",
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "delayMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600000
+            }
+          },
+          "required": [
+            "attempts",
+            "delayMs"
+          ]
         },
         "runTimeoutMs": {
           "description": "Bound (ms) on following a spawned session's first turn before recording `timeout`. Default 30 min.",
@@ -12226,6 +12251,45 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "notifyTo": {
+          "description": "Who is told when a run fails (`notify: \"onFailure\"`, `tool` jobs) or the job auto-pauses, before its owner or creator: a session id, or `label:<label>` resolved at send time to the live session carrying that label. `null` clears it.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retry": {
+          "description": "Re-run a failed `tool` or `command` action in the same run: up to `attempts` more times (1-5), waiting `delayMs` before each. Recorded once, with the last attempt's outcome, so a transient failure that a retry clears does not count toward `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions. `null` clears it.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                "delayMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600000
+                }
+              },
+              "required": [
+                "attempts",
+                "delayMs"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "runTimeoutMs": {
           "description": "Bound (ms) on following a spawned session's first turn before recording `timeout`.",
@@ -12978,6 +13042,32 @@
         "dataDir": {
           "description": "Where the app's durable data (`app_data_*`) lives. Absolute or `~`-relative; a relative path is taken relative to `dir`. Wins over every other source. The default chain: the operator's `apps.dataDirs.<appId>` config key, else the previously installed dataDir, else `<data root>/<encoded appId>` — the data root being `apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else `<daemon state dir>/app-data`.",
           "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "app_install_plan",
+    "description": "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, optional ones, and every problem that makes the plan not installable.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "description": "The app to install, as a catalog lists it. Give this or `dir`.",
+          "type": "string"
+        },
+        "catalogUrl": {
+          "description": "With `appId`: the catalog to look in first (the entry's `catalogUrl` in `app_catalog`).",
+          "type": "string"
+        },
+        "dir": {
+          "description": "Absolute path of a local app directory to install. Give this or `appId`.",
+          "type": "string"
+        },
+        "refresh": {
+          "description": "Bypass the 5-minute in-memory catalog cache.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"

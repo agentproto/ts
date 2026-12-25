@@ -1,5 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { cronJobHealth } from "../../automation/cron-scheduler.js"
+import { normalizeCronNotifyTo } from "../../automation/cron-notice.js"
+import { normalizeCronRetry } from "../../automation/cron-retry.js"
 import { appDoorRefusal } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
 
@@ -70,6 +72,15 @@ export async function handleCron(
       json(400, { error: "invalid_body", message: "catchUp must be a boolean" })
       return true
     }
+    let retry: { attempts: number; delayMs: number } | undefined
+    let notifyTo: string | undefined
+    try {
+      retry = normalizeCronRetry(b.retry)
+      notifyTo = normalizeCronNotifyTo(b.notifyTo)
+    } catch (err) {
+      json(400, { error: "invalid_body", message: err instanceof Error ? err.message : String(err) })
+      return true
+    }
     try {
       const job = await scheduler.create({
         label: typeof b.label === "string" ? b.label : undefined,
@@ -78,6 +89,8 @@ export async function handleCron(
         recurring: typeof b.recurring === "boolean" ? b.recurring : true,
         action: action as import("../../automation/cron-scheduler.js").CronAction,
         ...(typeof b.catchUp === "boolean" ? { catchUp: b.catchUp } : {}),
+        ...(retry ? { retry } : {}),
+        ...(notifyTo ? { notifyTo } : {}),
         ...(b.notify !== undefined
           ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),
@@ -160,7 +173,7 @@ export async function handleCron(
       return true
     }
     const b = body as Record<string, unknown>
-    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify", "catchUp"])
+    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify", "catchUp", "retry", "notifyTo"])
     if (Object.keys(b).some(key => !allowed.has(key)) ||
         (b.schedule !== undefined && (typeof b.schedule !== "string" || !b.schedule)) ||
         (b.label !== undefined && b.label !== null && typeof b.label !== "string") ||
@@ -171,6 +184,13 @@ export async function handleCron(
         (b.notify !== undefined && b.notify !== null && b.notify !== "always" && b.notify !== "onFailure") ||
         (b.action !== undefined && (!b.action || typeof b.action !== "object" || Array.isArray(b.action)))) {
       json(400, { error: "invalid_body" })
+      return true
+    }
+    try {
+      normalizeCronRetry(b.retry)
+      normalizeCronNotifyTo(b.notifyTo)
+    } catch (err) {
+      json(400, { error: "invalid_body", message: err instanceof Error ? err.message : String(err) })
       return true
     }
     try {

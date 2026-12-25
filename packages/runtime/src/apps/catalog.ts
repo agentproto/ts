@@ -20,6 +20,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { httpsUrl as normalizeHttpsUrl, parseReleaseDate, readEntitlementKeys, type EntitlementKey } from "./entitlement-keys.js"
+import { fetchHttpsAllTheWay } from "./https-only-fetch.js"
 import type { AppSource } from "./registry.js"
 
 export type { AppSource, EntitlementKey }
@@ -627,10 +628,11 @@ export function createRemoteCatalogClient(
   async function fetchOne(url: string): Promise<SourceFetch> {
     let body: unknown
     try {
-      const res = await fetchImpl(url, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      })
+      const res = await fetchHttpsAllTheWay(
+        url,
+        { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) },
+        fetchImpl,
+      )
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       body = await res.json()
     } catch (err) {

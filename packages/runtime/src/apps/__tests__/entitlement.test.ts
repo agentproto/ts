@@ -228,6 +228,67 @@ describe("verifyEntitlement", () => {
   })
 })
 
+describe("the `req` guard", () => {
+  const withClaims = (extra: Record<string, unknown>) => mint({ ...CLAIMS, ...extra })
+
+  it("reads a frozen token exactly as before (bytes fixed in this test)", async () => {
+    const frozen = {
+      keyId: "acme-frozen",
+      publicKey: "MCowBQYDK2VwAyEAYFjwOtbpBowaxNY93C0rY0y3ZJqjj0YM3P6JFL1zHFA=",
+    }
+    const token =
+      "eyJhbGciOiJFZERTQSIsInR5cCI6ImFnZW50cHJvdG8tZW50aXRsZW1lbnQrand0Iiwia2lkIjoiYWNtZS1mcm96ZW4ifQ.eyJqdGkiOiJsaWNfMDAwMSIsInN1YiI6ImJ1eWVyXzAwMDEiLCJpYXQiOjE3OTg3NjE2MDAsImFwcCI6IkBhY21lL3JlcG9ydHMiLCJlZGl0aW9uIjoicGVyc29uYWwiLCJzZWF0cyI6MywidXBkYXRlc1VudGlsIjoxODMwMjk3NTk5LCJjYXRhbG9nIjoiaHR0cHM6Ly9hcHBzLmFjbWUuZXhhbXBsZS9jYXRhbG9nLmpzb24ifQ.jckqc20njZUQsNYIeHMGdeeTQTV2vyoNrH9zFPOmLM2u7nL4yl7vGFR7mLmtP__uifzOw5ocfeCkLRT8YEDwBg"
+    const result = await verifyEntitlement(token, { appId: APP, keys: [frozen] })
+    expect(result).toMatchObject({ ok: true, entitlement: { licenseId: "lic_0001", seats: 3, edition: "personal", keyId: "acme-frozen" } })
+  })
+
+  it.each([
+    ["an empty list", { req: [] }],
+    ["a name repeated", { req: ["useUntil", "useUntil"] }],
+    ["a non-string name", { req: [7] }],
+    ["an empty name", { req: [""] }],
+    ["a string instead of a list", { req: "useUntil" }],
+    ["an object", { req: { useUntil: true } }],
+    ["null", { req: null }],
+    ["useUntil without req", { useUntil: 1_830_297_599 }],
+    ["device without req", { device: "dev_1" }],
+    ["useUntil not named in req", { useUntil: 1_830_297_599, req: ["device"] }],
+    ["device not named in req", { device: "dev_1", req: ["other"] }],
+  ])("refuses signed claims with %s as malformed", async (_label, extra) => {
+    expect(await refusal(withClaims(extra))).toBe("malformed")
+  })
+
+  it.each([
+    ["a known-in-future name", { req: ["useUntil"], useUntil: 1_830_297_599 }],
+    ["both names", { req: ["useUntil", "device"], useUntil: 1_830_297_599, device: "dev_1" }],
+    ["a name nobody knows", { req: ["somethingNew"] }],
+  ])("refuses a well formed `req` (%s) as unsupported, with the newer-agentproto message", async (_label, extra) => {
+    const result = await verify(withClaims(extra))
+    expect(result).toMatchObject({ ok: false, reason: "unsupported", message: "the entitlement needs a newer agentproto" })
+  })
+
+  it("verifies the signature before it says unsupported or malformed", async () => {
+    const [header, , signature] = mint().split(".")
+    for (const extra of [{ req: ["useUntil"], useUntil: 1 }, { req: [] }, { useUntil: 1 }]) {
+      expect(await refusal(`${header}.${b64({ ...CLAIMS, ...extra })}.${signature}`)).toBe("tampered")
+      expect(await refusal(withClaims(extra), APP, [stranger.key])).toBe("tampered")
+    }
+  })
+
+  it("keeps refusing an expiry and a not-before", async () => {
+    expect(await refusal(withClaims({ exp: 4_000_000_000, req: ["useUntil"], useUntil: 1 }))).toBe("malformed")
+    expect(await refusal(withClaims({ nbf: 1 }))).toBe("malformed")
+  })
+
+  it("says wrong-app before unsupported for another app's token", async () => {
+    expect(await refusal(withClaims({ req: ["somethingNew"] }), "@acme/other")).toBe("wrong-app")
+  })
+
+  it("leaves `kind` and `devices` alone: they change nothing yet", async () => {
+    expect((await verify(withClaims({ kind: "subscription", devices: 3 }))).ok).toBe(true)
+  })
+})
+
 describe("coversRelease", () => {
   const window = { updatesUntil: new Date("2027-12-31T23:59:59Z") }
 

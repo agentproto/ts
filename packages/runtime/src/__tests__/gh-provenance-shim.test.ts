@@ -167,6 +167,8 @@ describe("generated shim — behaviour against a fake gh", () => {
   let ghLog: string
 
   const PR_URL = "https://github.com/acme/widgets/pull/42"
+  const COMMENT_URL = "https://github.com/acme/widgets/pull/42#issuecomment-555"
+  const ISSUE_COMMENT_URL = "https://github.com/acme/widgets/issues/7#issuecomment-777"
 
   /** A `/bin/sh` fake `gh`: logs each arg on its own line + an invocation
    *  separator, prints a PR URL for `pr create`, echoes `$FAKE_GH_BODY` for
@@ -179,8 +181,24 @@ case "$1" in
     case "$2" in
       create) printf '%s\\n' "${PR_URL}"; exit "\${FAKE_GH_CREATE_EXIT:-0}";;
       view) printf '%s\\n' "\${FAKE_GH_BODY:-}"; exit 0;;
+      comment) printf '%s\\n' "${COMMENT_URL}"; exit "\${FAKE_GH_COMMENT_EXIT:-0}";;
     esac;;
-  api) exit 0;;
+  issue)
+    case "$2" in
+      comment) printf '%s\\n' "${ISSUE_COMMENT_URL}"; exit "\${FAKE_GH_COMMENT_EXIT:-0}";;
+    esac;;
+  api)
+    # A read of a comment answers {"body": $FAKE_GH_COMMENT_BODY} (or fails with
+    # $FAKE_GH_COMMENT_READ_FAIL); a PATCH is only logged.
+    for a in "$@"; do if [ "$a" = "PATCH" ]; then exit "\${FAKE_GH_PATCH_EXIT:-0}"; fi; done
+    if [ -n "$FAKE_GH_COMMENT_READ_FAIL" ]; then exit 1; fi
+    # Read with shell builtins only: the test PATH is the shim dir and this dir, so an external \`cat\` is not found.
+    if [ -n "$FAKE_GH_COMMENT_BODY_FILE" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$FAKE_GH_COMMENT_BODY_FILE"
+      exit 0
+    fi
+    printf '{"body": "%s"}\\n' "\${FAKE_GH_COMMENT_BODY:-}"
+    exit 0;;
 esac
 exit 0
 `
@@ -314,6 +332,108 @@ exit 0
   it("behaves as gh-absent (exit 127) when no real gh is on PATH", () => {
     const r = runShim(["pr", "create"], {}, shimDir)
     expect(r.status).toBe(127)
+  })
+
+  describe.each([
+    { name: "gh pr comment", args: ["pr", "comment", "42", "--body", "b"], url: COMMENT_URL, id: "555" },
+    { name: "gh issue comment", args: ["issue", "comment", "7", "--body", "b"], url: ISSUE_COMMENT_URL, id: "777" },
+  ])("$name", ({ args, url, id }) => {
+    const patched = () => log().includes("PATCH")
+
+    it("stamps the footer after the body the server holds, through its comment endpoint", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY: "Initial comment" })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain(url)
+      const l = log()
+      expect(l).toContain(`repos/acme/widgets/issues/comments/${id}`)
+      expect(l).toContain("PATCH")
+      expect(l).toContain("body=Initial comment\n\n---\n<sub>")
+      expect(l).toContain(MARKER)
+      expect(l).toContain("session `sess-1`")
+      expect(l).toContain("— comment")
+    })
+
+    // 65000 is GitHub's comment size limit.
+    it.each([20_000, 65_000])("keeps a long multi-line body of %i characters whole ahead of the footer", size => {
+      const body = JSON.stringify(`first line\n${"x".repeat(size)}\nlast line`)
+      const file = join(root, "comment.json")
+      writeFileSync(file, `{"body": ${body}}`)
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY_FILE: file })
+      expect(r.status).toBe(0)
+      const l = log()
+      expect(l).toContain("PATCH")
+      expect(l).toContain(`body=first line\n${"x".repeat(size)}\nlast line\n\n---\n<sub>`)
+    })
+
+    it("does not double-stamp a comment that already carries a rendered footer", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY: `Hi\\n\\n---\\n<sub>🤖 **${MARKER}** — PR</sub>` })
+      expect(r.status).toBe(0)
+      expect(patched()).toBe(false)
+    })
+
+    it("stamps nothing and keeps the exit code when the comment cannot be read", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_READ_FAIL: "1" })
+      expect(r.status).toBe(0)
+      expect(patched()).toBe(false)
+    })
+
+    it("keeps exit 0 and the URL when the footer write fails", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY: "Initial comment", FAKE_GH_PATCH_EXIT: "1" })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain(url)
+    })
+
+    it("writes nothing when the body read back is empty", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY: "" })
+      expect(r.status).toBe(0)
+      expect(patched()).toBe(false)
+    })
+
+    it("passes the exit code through and stamps nothing on a failed comment", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_EXIT: "3" })
+      expect(r.status).toBe(3)
+      expect(log()).not.toContain("api")
+    })
+
+    it("does not stamp a repo listed in the skip env, case-insensitively", () => {
+      const r = runShim(args, {
+        FAKE_GH_COMMENT_BODY: "Initial comment",
+        [SKIP_REPOS_ENV]: JSON.stringify(["ACME/Widgets"]),
+      })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain(url)
+      expect(log()).not.toContain("api")
+    })
+
+    it("writes no footer on a repo outside our owners", () => {
+      const r = runShim(args, {
+        FAKE_GH_COMMENT_BODY: "Initial comment",
+        [OWNERS_ENV]: JSON.stringify(["someone-else"]),
+      })
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+      expect(log()).not.toContain("sess-1")
+    })
+
+    it("stamps nothing when the shim only counts (provenance off)", () => {
+      const r = runShim(args, { FAKE_GH_COMMENT_BODY: "Initial comment", [GH_PROVENANCE_ENABLE_ENV]: "0" })
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+    })
+
+    it("passes `--edit-last` straight through, no read and no write", () => {
+      const r = runShim([...args, "--edit-last"], { FAKE_GH_COMMENT_BODY: "Edited" })
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+      expect(log()).toContain("--edit-last")
+    })
+
+    it("passes `--delete-last` straight through, no read and no write", () => {
+      const r = runShim([args[0]!, "comment", args[2]!, "--delete-last", "--yes"])
+      expect(r.status).toBe(0)
+      expect(log()).not.toContain("api")
+      expect(log()).toContain("--delete-last")
+    })
   })
 })
 

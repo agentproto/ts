@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { versionSatisfies, parseVersionRange } from "../version-range.js"
-import { normalizeManifestFields } from "../manifest-fields.js"
+import { normalizeManifestFields, parseRequiredApps } from "../manifest-fields.js"
 import { defineApp } from "../define-app.js"
 import { loadAppHandle } from "../load-app.js"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -148,5 +148,40 @@ describe("requires.apps entries", () => {
     expect(() => normalizeManifestFields({ requires: { apps: [], network: true } }, declared, fail)).toThrow(
       /'requires\.network' is not a supported requires field/,
     )
+  })
+})
+
+describe("parseRequiredApps follows the loader", () => {
+  const loader = (requires: unknown) => normalizeManifestFields({ requires }, declared, fail)
+  const same = (requires: unknown) => {
+    expect(() => parseRequiredApps(requires)).toThrow()
+    expect(() => loader(requires)).toThrow()
+    let a = ""
+    let b = ""
+    try { parseRequiredApps(requires) } catch (e) { a = (e as Error).message }
+    try { loader(requires) } catch (e) { b = (e as Error).message }
+    expect(a).toBe(b)
+  }
+
+  it("an absent value is no requirement, as in the loader", () => {
+    expect(parseRequiredApps(undefined)).toEqual([])
+    expect(() => loader(undefined)).not.toThrow()
+  })
+
+  it("null, a lone string and a number are refused with the loader's message", () => {
+    same(null)
+    same("@acme/shared")
+    same(3)
+  })
+
+  it("an object in a direct list is refused (a direct list holds strings only)", () => {
+    same([{ id: "@acme/shared" }])
+    same(["@acme/shared", { id: "@acme/other" }])
+  })
+
+  it("a direct list of strings and the { apps } object are read", () => {
+    expect(parseRequiredApps(["@acme/shared"]).map(e => e.id)).toEqual(["@acme/shared"])
+    expect(parseRequiredApps({ apps: [{ id: "@acme/shared", version: "^1", optional: true }] })).toEqual([{ id: "@acme/shared", version: "^1", optional: true }])
+    expect(parseRequiredApps({ browser: true }).length).toBe(0)
   })
 })
