@@ -74,14 +74,68 @@ import {
   type SendMessageOptions,
 } from "./message.js"
 
-export class McpToolError extends Error {
+/**
+ * Whether a failed HTTP call is worth retrying: a server error (>= 500),
+ * 401 (credentials may refresh), 408 (timeout) or 429 (rate limit). Other
+ * statuses mean the request itself is wrong, so repeating it cannot help.
+ */
+export function isRetryableStatus(status: number): boolean {
+  return status >= 500 || status === 401 || status === 408 || status === 429
+}
+
+/**
+ * The error a tool call raises, the same shape for every client. On the wire
+ * a tool error is `{ "error": { "code": string, "message": string } }`, in
+ * the JSON text of an `isError: true` result or in an HTTP error body, with an
+ * optional `retryable: true`. Daemon tools also send flat forms (`{error,
+ * message}`, `{error, code}`, `{error, errorCode}`), read the same way.
+ *
+ * This is the app-client's own class, not `@agentproto/tool`'s `ToolError`:
+ * that package brings `ajv`, `zod` and the manifest loaders, too heavy for a
+ * dependency-free browser client. The shape is compatible (`name`, string
+ * `code`, `retryable`), so its `isToolError` also accepts this one.
+ */
+export class ToolError extends Error {
+  /** The tool's `error.code` (e.g. `clip_not_played`), else `"tool_error"`. */
+  readonly code: string
+  /** Whether repeating the same call may succeed: the payload's
+   *  `error.retryable` when it is `true`, or, for an HTTP failure, whether
+   *  {@link isRetryableStatus} accepts the status. Otherwise `false`: the
+   *  daemon answered, so repeating the call will not help. */
+  readonly retryable: boolean
+  /** HTTP status of a failed REST/bridge call; `undefined` for an `isError`
+   *  result. */
+  readonly status?: number
+
+  constructor(code: string, message: string, retryable = false, status?: number) {
+    super(message)
+    this.name = "ToolError"
+    this.code = code
+    this.retryable = retryable
+    this.status = status
+  }
+}
+
+/** A failed `callTool`: a {@link ToolError} (so one `instanceof ToolError`
+ *  catches both entry points) that keeps the tool name, mode and raw detail.
+ *  `code` and `retryable` come from a JSON detail (see {@link ToolError}), else
+ *  `"tool_error"` and `false`; a bridge HTTP failure also sets `status`. */
+export class McpToolError extends ToolError {
   readonly toolName: string
   readonly mode: McpConnectionMode
   /** Concatenated text content of the error result, if any. */
   readonly detail?: string
 
-  constructor(toolName: string, mode: McpConnectionMode, detail?: string) {
-    super(`MCP tool "${toolName}" failed in ${mode} mode${detail ? `: ${detail}` : ""}`)
+  constructor(toolName: string, mode: McpConnectionMode, detail?: string, status?: number, payload?: string) {
+    // `payload` is the raw error body when `detail` is only its message, so
+    // the code and retryable of the body are not lost.
+    const parsed = parseErrorText(payload ?? detail)
+    super(
+      parsed.code,
+      `MCP tool "${toolName}" failed in ${mode} mode${detail ? `: ${detail}` : ""}`,
+      parsed.retryable || (status !== undefined && isRetryableStatus(status)),
+      status,
+    )
     this.name = "McpToolError"
     this.toolName = toolName
     this.mode = mode
@@ -256,32 +310,53 @@ function firstTextBlock(content: unknown): string | undefined {
   return undefined
 }
 
-/** Message of a failed result's text: `{error:{message}}`, `{error:"..."}` or
- *  `{message}` when the text is JSON, else the text itself. */
-function errorMessageFromText(text: string | undefined): string {
-  if (!text) return "Tool call failed"
+interface ParsedErrorText {
+  code: string
+  message: string
+  retryable: boolean
+}
+
+const nonEmptyString = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined)
+
+/** Code, message and retryable of a failed result's text. For a JSON object:
+ *  the nested `{error:{code,message,retryable}}`, or the flat forms the daemon
+ *  tools send: `{error, message}` (`error` is the code), `{error, code}` and
+ *  `{error, errorCode}` (`error` is the message), `{message}`. The code falls
+ *  back to `"tool_error"` and a nested message to the code. A text that is not
+ *  such an object is the message itself, else `"Tool call failed"`. */
+function parseErrorText(text: string | undefined): ParsedErrorText {
+  if (!text) return { code: "tool_error", message: "Tool call failed", retryable: false }
   try {
     const body: unknown = JSON.parse(text)
     if (isRecord(body)) {
       const { error } = body
-      if (isRecord(error) && typeof error.message === "string" && error.message) return error.message
-      if (typeof error === "string" && error) return error
-      if (typeof body.message === "string" && body.message) return body.message
+      if (isRecord(error)) {
+        const code = nonEmptyString(error.code) ?? "tool_error"
+        return { code, message: nonEmptyString(error.message) ?? code, retryable: error.retryable === true }
+      }
+      const message = nonEmptyString(body.message)
+      const flat = nonEmptyString(error)
+      const code = nonEmptyString(body.code) ?? nonEmptyString(body.errorCode) ?? (message && flat) ?? "tool_error"
+      const resolved = message ?? flat
+      if (resolved) return { code, message: resolved, retryable: body.retryable === true }
     }
   } catch {
     // not JSON: the raw text is the message
   }
-  return text
+  return { code: "tool_error", message: text, retryable: false }
 }
 
 /**
  * Turn an MCP `tools/call` result into the tool's value.
  *
  * 1. A value that is not an object (or is an array) is returned unchanged.
- * 2. `isError: true` throws an `Error`, checked before anything else. Its
- *    message comes from the first text block: the `error.message` (or
- *    `error`, or `message`) of that text when it is a JSON object, else the
- *    text itself, else `"Tool call failed"`.
+ * 2. `isError: true` throws a {@link ToolError} (`retryable` from the
+ *    payload, no `status`), checked before anything else. Its `code` and message come
+ *    from the first text block: `error.code` and `error.message` when that
+ *    text is a JSON object (an `error` string or a `message` also give the
+ *    message), else the text itself, else `"Tool call failed"`. The nested
+ *    `error` is read only for an `isError` result: a successful result that
+ *    carries `{error: ...}` is returned as data.
  * 3. A `structuredContent` object is returned as is; it wins over `content`.
  * 4. Otherwise the first text block (`type` `"text"` or absent) is
  *    `JSON.parse`d and the parsed value is unwrapped again, so an envelope
@@ -307,7 +382,10 @@ export function parseToolResult(
   if (result.isError === true) {
     const marker = parseTruncatedMarker(text)
     if (marker) throw truncated(marker)
-    throw new Error(errorMessageFromText(text))
+    {
+      const { code, message, retryable } = parseErrorText(text)
+      throw new ToolError(code, message, retryable)
+    }
   }
   if (isRecord(result.structuredContent)) return result.structuredContent
   if (text === undefined) return result
@@ -388,7 +466,7 @@ async function fetchBridgeEnvelope(
   }
 
   if (!res.ok) {
-    throw new McpToolError(name, "bridge", extractErrorMessage(body) ?? `HTTP ${res.status}`)
+    throw new McpToolError(name, "bridge", extractErrorMessage(body) ?? `HTTP ${res.status}`, res.status, JSON.stringify(body))
   }
   return { downgrade: false, envelope: body }
 }

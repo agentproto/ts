@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { connectMcpApp, McpResultTruncatedError, McpToolError, parseToolResult, type McpAppBridge } from "../index.js"
+import { connectMcpApp, McpResultTruncatedError, McpToolError, isRetryableStatus, parseToolResult, ToolError, type McpAppBridge } from "../index.js"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -79,6 +79,23 @@ describe("host mode", () => {
       mode: "host",
       detail: "line one\nline two",
     })
+  })
+
+  it("rejects with a ToolError (and McpToolError) carrying the tool's code", async () => {
+    const detail = JSON.stringify({ error: { code: "clip_not_played", message: "Play it first" } })
+    stubHost({ callTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: detail }] }) })
+    const conn = await connectMcpApp()
+    const err = await conn.callTool("clip").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ToolError)
+    expect(err).toBeInstanceOf(McpToolError)
+    expect(err).toMatchObject({ name: "McpToolError", code: "clip_not_played", retryable: false, detail })
+    expect((err as ToolError).status).toBeUndefined()
+  })
+
+  it("gives a McpToolError the code tool_error when the detail has none", async () => {
+    stubHost({ callTool: () => Promise.resolve({ isError: true, content: [{ type: "text", text: "plain" }] }) })
+    const conn = await connectMcpApp()
+    await expect(conn.callTool("x")).rejects.toMatchObject({ code: "tool_error" })
   })
 
   it("rejects with McpResultTruncatedError when the daemon sends its over-cap marker as an error", async () => {
@@ -248,6 +265,25 @@ describe("bridge → standalone downgrade", () => {
     expect(conn.mode).toBe("bridge")
   })
 
+  it("sets status and retryable on a 5xx bridge failure, not on a 4xx", async () => {
+    const fail = (status: number) =>
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "x", message: "down" }), { status }))
+    vi.stubGlobal("fetch", fail(502))
+    const err502 = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err502).toBeInstanceOf(ToolError)
+    expect(err502).toMatchObject({ status: 502, retryable: true, detail: "down" })
+    vi.stubGlobal("fetch", fail(400))
+    const err400 = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err400).toMatchObject({ status: 400, retryable: false })
+  })
+
+  it("keeps the code and payload retryable of a bridge failure body", async () => {
+    const body = { error: "rate_limited", message: "slow down", retryable: true }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 400 })))
+    const err = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: "rate_limited", retryable: true, status: 400, detail: "slow down" })
+  })
+
   it("openLink/onTeardown work without a host (no-op-safe), updateModelContext resolves with no host", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("refused")))
     const conn = await connectMcpApp()
@@ -382,6 +418,71 @@ describe("parseToolResult", () => {
   it("throws a generic message for an isError result without text", () => {
     expect(() => parseToolResult({ isError: true })).toThrow("Tool call failed")
     expect(() => parseToolResult({ isError: true, content: [text("")] })).toThrow("Tool call failed")
+  })
+
+  describe("ToolError", () => {
+    const fail = (t: string) => {
+      try {
+        parseToolResult({ isError: true, content: [text(t)] })
+      } catch (e) {
+        return e as ToolError
+      }
+      throw new Error("did not throw")
+    }
+
+    it("reads code and message from {error:{code,message}}", () => {
+      const err = fail(JSON.stringify({ error: { code: "clip_not_played", message: "Play it first" } }))
+      expect(err.code).toBe("clip_not_played")
+      expect(err.message).toBe("Play it first")
+    })
+
+    it("defaults the code to tool_error and the message to the code", () => {
+      expect(fail(JSON.stringify({ error: { message: "boom" } })).code).toBe("tool_error")
+      const err = fail(JSON.stringify({ error: { code: "only_code" } }))
+      expect(err.code).toBe("only_code")
+      expect(err.message).toBe("only_code")
+    })
+
+    it("uses tool_error for a text that is not a tool error object", () => {
+      const err = fail("plain failure")
+      expect(err.code).toBe("tool_error")
+      expect(err.message).toBe("plain failure")
+      expect(fail("").message).toBe("Tool call failed")
+    })
+
+    it("is a ToolError and an Error, not retryable, without status", () => {
+      const err = fail(JSON.stringify({ error: { code: "x", message: "y" } }))
+      expect(err).toBeInstanceOf(ToolError)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.name).toBe("ToolError")
+      expect(err.retryable).toBe(false)
+      expect(err.status).toBeUndefined()
+    })
+
+    it("forwards error.retryable from the payload", () => {
+      expect(fail(JSON.stringify({ error: { code: "rate_limited", message: "slow", retryable: true } })).retryable).toBe(true)
+      expect(fail(JSON.stringify({ error: { code: "x", message: "y", retryable: "yes" } })).retryable).toBe(false)
+    })
+
+    it("reads the flat daemon error shapes", () => {
+      const a = fail(JSON.stringify({ error: "approval_required", message: "Needs approval" }))
+      expect([a.code, a.message]).toEqual(["approval_required", "Needs approval"])
+      const b = fail(JSON.stringify({ error: "spawn failed", code: "exec_failed" }))
+      expect([b.code, b.message]).toEqual(["exec_failed", "spawn failed"])
+      const c = fail(JSON.stringify({ error: "not_found", errorCode: "not_found" }))
+      expect([c.code, c.message]).toEqual(["not_found", "not_found"])
+      expect(fail(JSON.stringify({ error: "plain" })).code).toBe("tool_error")
+    })
+
+    it("returns a successful result carrying {error} as data", () => {
+      const data = { error: { code: "x", message: "y" } }
+      expect(parseToolResult({ content: [text(JSON.stringify(data))] })).toEqual(data)
+    })
+  })
+
+  it("flags the statuses worth retrying", () => {
+    for (const s of [500, 502, 503, 401, 408, 429]) expect(isRetryableStatus(s)).toBe(true)
+    for (const s of [200, 400, 403, 404, 409, 422]) expect(isRetryableStatus(s)).toBe(false)
   })
 
   it("throws for an isError envelope wrapped inside a success", () => {
