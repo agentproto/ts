@@ -105,6 +105,46 @@ describe("approval decisions", () => {
     expect(asked).toBe(1)
   })
 
+  const cancels = ask({ timeout_ms: 5, on_timeout: "cancel" })
+  const child = { id: "child", description: "d", steps: [cancels] }
+  const nested: [string, StepLike][] = [
+    ["parallel", { id: "n", kind: "parallel", branches: [{ id: "x", steps: [cancels] }, { id: "y", steps: [work("y")] }] }],
+    ["loop", { id: "n", kind: "loop", while: "$input.items", max_iterations: 3, steps: [cancels] }],
+    ["subworkflow", { id: "n", kind: "subworkflow", workflow: "child" }],
+  ]
+  it.each(nested)("on_timeout: cancel ends the run from a %s, also inside a tolerant map", async (_kind, step) => {
+    const tolerant = { id: "each", kind: "map", over: "$input.items", onError: "collect", steps: [step] }
+    for (const first of [step, tolerant]) {
+      const ran: string[] = []
+      let asked = 0
+      const workflow = compileWorkflow({ id: "wf", description: "d", steps: [first, work("after")] } as never, {
+        tools: {}, candidates: [], workflows: { child } as never,
+      })
+      await expect(
+        runWorkflow({
+          workflow, input: { items: [1, 2] },
+          approve: async () => (asked++, LATE),
+          onStepComplete: (id) => void ran.push(id),
+        }),
+      ).rejects.toThrow(/run cancelled/)
+      expect(asked).toBe(1)
+      expect(ran).not.toContain("after")
+    }
+  })
+
+  it("on_timeout: cancel in finally: the other cleanup steps still run, then the run is not a success", async () => {
+    const ran: string[] = []
+    await expect(
+      runWorkflow({
+        workflow: compile([work("a")], { finally: [cancels, work("clean")] }),
+        input: {},
+        approve: async () => LATE,
+        onStepComplete: (id) => void ran.push(id),
+      }),
+    ).rejects.toThrow(/run cancelled/)
+    expect(ran).toEqual(["a", "clean"])
+  })
+
   it("tells the host that a timeout cancels the run", async () => {
     const seen: ApprovalRequest[] = []
     await run([ask({ timeout_ms: 5, on_timeout: "cancel" })], (req) => (seen.push(req), YES))
