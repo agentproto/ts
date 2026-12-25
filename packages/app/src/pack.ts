@@ -724,8 +724,9 @@ const samePath = (path: string): string => normalize(path).normalize("NFC")
 
 /**
  * Check that the tree extracted at `root` (its manifest.json aside) holds the
- * files `listed` and nothing else: the digest only covers those. An unlisted
- * macOS metadata file is deleted instead of refused.
+ * files `listed` and nothing else: the digest only covers those. A directory is
+ * never listed, so one that holds no listed file is refused (`packApp` makes
+ * none). An unlisted macOS metadata file is deleted instead of refused.
  */
 export async function assertOnlyListedFiles(root: string, listed: readonly string[]): Promise<void> {
   const expected = new Set(listed.map(samePath))
@@ -733,12 +734,15 @@ export async function assertOnlyListedFiles(root: string, listed: readonly strin
     throw new AgentAppPackError("malformed-manifest", "manifest.json lists the same file twice.")
   }
   const found = new Set<string>()
+  let strayDir: string | undefined
   async function walk(relDir: string): Promise<void> {
     for (const entry of await readdir(join(root, relDir), { withFileTypes: true })) {
       const rel = join(relDir, entry.name)
       if (rel === "manifest.json") continue
       if (entry.isDirectory()) {
+        const before = found.size
         await walk(rel)
+        if (found.size === before) strayDir ??= rel
         continue
       }
       if (!entry.isFile()) {
@@ -747,8 +751,11 @@ export async function assertOnlyListedFiles(root: string, listed: readonly strin
       const path = samePath(rel)
       if (!expected.has(path) && isMacMetadata(rel)) {
         await rm(join(root, rel))
-      } else if (!expected.has(path) || found.has(path)) {
+      } else if (!expected.has(path)) {
         throw new AgentAppPackError("unlisted-file", `the bundle holds a file its manifest.json does not list: ${JSON.stringify(rel)}.`)
+      } else if (found.has(path)) {
+        // Only on a file system that keeps both spellings of an accented name.
+        throw new AgentAppPackError("malformed-manifest", `the bundle holds two files with the same name, written differently: ${JSON.stringify(rel)}.`)
       } else {
         found.add(path)
       }
@@ -758,6 +765,10 @@ export async function assertOnlyListedFiles(root: string, listed: readonly strin
   const missing = listed.find((f) => !found.has(samePath(f)))
   if (missing !== undefined) {
     throw new AgentAppPackError("malformed-manifest", `manifest.json lists a file the bundle does not hold: ${JSON.stringify(missing)}.`)
+  }
+  // After the missing files: the lack of a listed file is what emptied its directory.
+  if (strayDir !== undefined) {
+    throw new AgentAppPackError("unlisted-file", `the bundle holds a directory with no file its manifest.json lists: ${JSON.stringify(strayDir)}.`)
   }
 }
 

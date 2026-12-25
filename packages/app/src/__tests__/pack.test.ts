@@ -329,6 +329,58 @@ describe("unpackApp: the archive holds what the manifest lists", () => {
     expect(await refusal(await altered((_dir, m) => void m.files.push("manifest.json")))).toBe("malformed-manifest")
   })
 
+  it("refuses a directory that holds no listed file", async () => {
+    for (const path of ["empty", "notes/empty", "empty/deeper", ".agentproto/tools"]) {
+      expect(await refusal(await altered(async dir => void (await mkdir(join(dir, path), { recursive: true }))))).toBe("unlisted-file")
+    }
+    // Nothing but macOS metadata in it: empty once that is deleted.
+    const root = await mktmp()
+    await writeFile(join(root, "a.md"), "x")
+    await mkdir(join(root, "empty"))
+    await writeFile(join(root, "empty", "._x"), "x")
+    await expect(assertOnlyListedFiles(root, ["a.md"])).rejects.toMatchObject({ code: "unlisted-file" })
+  })
+
+  it("packApp never ships an empty directory: an app that has some packs and opens", async () => {
+    for (const release of [false, true]) {
+      const root = await mktmp()
+      const appDir = await fixture(root)
+      await mkdir(join(appDir, "empty", "deeper"), { recursive: true })
+      await mkdir(join(appDir, ".agentproto", "tools"))
+      // Every file of this directory is left out of a release.
+      await mkdir(join(appDir, ".agentproto", "logs"))
+      await writeFile(join(appDir, ".agentproto", "logs", "run.log"), "log\n")
+      const { file } = await packApp({ appDir, out: join(root, "demo.agentapp"), release })
+      const { dir } = await unpackApp({ file, dest: join(root, "dest") })
+      expect(existsSync(join(dir, "empty"))).toBe(false)
+      expect(existsSync(join(dir, ".agentproto", "tools"))).toBe(false)
+      if (release) expect(existsSync(join(dir, ".agentproto", "logs"))).toBe(false)
+    }
+  })
+
+  const composed = "caf\u00e9.md"
+  const decomposed = "cafe\u0301.md"
+
+  it("refuses two listed paths that are one name written differently", async () => {
+    const bundle = await altered(async (dir, m) => {
+      await writeFile(join(dir, composed), "x")
+      m.files.push(composed, decomposed)
+    })
+    expect(await refusal(bundle)).toBe("malformed-manifest")
+  })
+
+  it("refuses two files that are one name written differently, as a duplicate and not as an unlisted file", async ctx => {
+    const root = await mktmp()
+    await writeFile(join(root, composed), "x")
+    await writeFile(join(root, decomposed), "y")
+    // macOS keeps a single file for both spellings: nothing to refuse there.
+    if ((await readdir(root)).length === 1) return ctx.skip()
+    await expect(assertOnlyListedFiles(root, [composed])).rejects.toMatchObject({
+      code: "malformed-manifest",
+      message: expect.stringContaining("two files with the same name"),
+    })
+  })
+
   it("deletes the macOS metadata files that are not listed", async () => {
     const root = await mktmp()
     const files = [".agentproto/APP.md", "notes/._kept", "manifest.json", "._notes", ".agentproto/._APP.md"]
