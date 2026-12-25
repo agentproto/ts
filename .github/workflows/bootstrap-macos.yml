@@ -30,6 +30,7 @@ on:
       - "packages/harness/src/command-sandbox-wrap.ts"
       - "packages/harness/src/confined-node-paths.ts"
       - "packages/harness/src/define-agent-cli.ts"
+      - "packages/harness/src/model-provider.ts"
       - "packages/harness/src/npx-fast-path.ts"
       - "packages/harness/src/protocol/print-arm.ts"
       - "packages/harness/src/__tests__/app-session-grants.test.ts"
