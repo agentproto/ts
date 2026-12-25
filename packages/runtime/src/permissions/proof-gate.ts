@@ -79,8 +79,8 @@ export function spawnGateCallerId(
  * label, a session the registry knows, or an id it does not. A known session
  * is `undelivered` only when it is alive AND no token could be given to it at
  * its last start: an adapter that takes none, a sandbox or remote placement, a
- * terminal or command row, or a start noted as handing none over (mode `off`, a
- * start path that never mints, a hand-over that kept nothing). Any other known
+ * terminal or command row, or a start noted as handing none over (mode `off`, no daemon
+ * address to mint for, the workflow step of an app, a hand-over that kept nothing). Any other known
  * session is `delivered`, a session that ended, was killed or lost its token
  * included: it had, or could have had, a token, and the caller did not present
  * it. Shared by the HTTP observer and the spawn proof gate so the two

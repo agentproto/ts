@@ -179,17 +179,12 @@ export function hasSessionCredential(sessionId: string): boolean {
 }
 
 /**
- * Sessions started with no token handed over (an adapter that takes none, a box, mode `off`, a start path that
- * never mints). Noted BEFORE the start, in memory only: a daemon restart stops these programs, and a resume goes
+ * Sessions started with no token handed over (an adapter that takes none, a box, mode `off`, no daemon address to
+ * mint for). Noted by the hand-over BEFORE the start, in memory only: a daemon restart stops these programs, and a resume goes
  * through the hand-over again. Cleared with the session's tokens, so a token handed over and then revoked leaves
  * no trace of "none was given".
  */
 const noTokenHandedOver = new Set<string>()
-
-/** Note that `sessionId` is being started without a token. Call before the start, after any revocation. */
-export function noteNoSessionToken(sessionId: string): void {
-  noTokenHandedOver.add(sessionId)
-}
 
 /** Whether `sessionId` was noted as started without a token and not revoked since. */
 export function sessionStartedWithoutToken(sessionId: string): boolean {

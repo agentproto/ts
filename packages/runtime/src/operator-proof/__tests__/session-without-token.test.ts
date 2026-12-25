@@ -139,26 +139,26 @@ describe("a claim without a token, act closed", () => {
 })
 
 /** A workflow step started by the real host, on the gateway's own registry, with an adapter that takes a token. */
-async function startWorkflowStep(g: GatewayHandle): Promise<string> {
+async function startWorkflowStep(g: GatewayHandle, adapter = "claude-code"): Promise<string> {
   const startSession = vi.fn(async () => fakeAgent("acp_step"))
   const resolve: AgentAdapterResolver = async () => ({ startSession, commandPreview: "mock-adapter" }) as never
   const host = new SessionsRegistryAgentHost(g.sessions, createSessionEventBus(), resolve)
-  return host.spawn("claude-code", { cwd: tmpdir(), stepId: "step" })
+  return host.spawn(adapter, { cwd: tmpdir(), stepId: "step" })
 }
 
 describe("a live session that was given no token", () => {
-  it("a workflow step is not refused on a closed act", async () => {
+  it("a workflow step on an adapter that takes none is not refused on a closed act", async () => {
     const g = await boot()
     await configure({ anonymousOperator: { refuse: ["permission_answer"] } })
-    const id = await startWorkflowStep(g)
+    const id = await startWorkflowStep(g, "codex")
     expect(g.sessions.get(id)?.status).toBe("running")
     expect(await closedActRefused(g, id)).toBe(false)
   })
 
-  it("a workflow step is not refused in enforce mode either", async () => {
+  it("a workflow step on an adapter that takes none is not refused in enforce mode either", async () => {
     const g = await boot()
     await configure({ sessionTokens: "enforce" })
-    const id = await startWorkflowStep(g)
+    const id = await startWorkflowStep(g, "codex")
     const res = await fetch(`${g.url}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", [CALLER_SESSION_ID_HEADER]: id },
@@ -179,7 +179,7 @@ describe("a live session that was given no token", () => {
   it("the same workflow step, once killed, is refused", async () => {
     const g = await boot()
     await configure({ anonymousOperator: { refuse: ["permission_answer"] } })
-    const id = await startWorkflowStep(g)
+    const id = await startWorkflowStep(g, "codex")
     await g.sessions.kill(id)
     expect(await closedActRefused(g, id)).toBe(true)
   })
