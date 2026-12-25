@@ -19,6 +19,9 @@ import { defineWorkflow } from "@agentproto/workflow"
 import type { GatewayHandle } from "../index.js"
 import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
 import { REFUSED_TO_APP_SESSIONS } from "../apps/session-refusals/refusal.js"
+import { REFUSABLE_ACT_IDS } from "../operator-proof/acts.js"
+import { noteAnonymousOperatorChange } from "../operator-proof/policy.js"
+import { mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { stageSpawningCaller } from "../spawn/caller-context.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
@@ -92,9 +95,9 @@ async function open(extra: Record<string, unknown> = {}): Promise<void> {
 type Answer = { isError: boolean; text: string }
 const call = async (name: string, args: Record<string, unknown>, sessionId?: string): Promise<Answer> => (await callAll([[name, args]], sessionId))[0]![1]
 
-const connect = async (sessionId?: string): Promise<Client> => {
+const connect = async (sessionId?: string, headers: Record<string, string> = {}): Promise<Client> => {
   const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${sessionId ? `?callerSessionId=${sessionId}` : ""}`)))
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp${sessionId ? `?callerSessionId=${sessionId}` : ""}`), { requestInit: { headers } }))
   return client
 }
 
@@ -113,8 +116,8 @@ async function toolNames(sessionId: string): Promise<string[]> {
 }
 
 /** Every call over one connection. */
-async function callAll(calls: Array<[string, Record<string, unknown>]>, sessionId?: string): Promise<Array<[string, Answer]>> {
-  const client = await connect(sessionId)
+async function callAll(calls: Array<[string, Record<string, unknown>]>, sessionId?: string, headers?: Record<string, string>): Promise<Array<[string, Answer]>> {
+  const client = await connect(sessionId, headers)
   try {
     const answers: Array<[string, Answer]> = []
     for (const [name, args] of calls) {
@@ -149,17 +152,47 @@ describe("the session of an app on a real daemon", () => {
       inbound_watcher_start: { alias: "x", source: "x", promptTemplate: "x" }, tunnel_create: { targetPort: 1 },
       pair_confirm: { target: "x" }, join_token_create: { name: "x" }, device_offer: { apps: "*" }, app_link_mint: { appId: APP, telegramUserId: "1" },
       desktop_conversation_read: { app: "claude", id: "x" }, desktop_conversation_create: { app: "claude", cwd: outside, prompt: "x" }, desktop_conversation_ask: { app: "claude", id: "x", text: "x" },
+      create_driver: { params: {}, dir: outside }, load_driver: { path: join(outside, "x.md") }, list_driver: { dir: outside }, update_driver: { path: join(outside, "x.md"), patch: {} },
+      resolve_driver: { block: { file: "x.md" } }, delete_driver: { path: join(outside, "x.md") },
     }
-    // The driver tools have their own cases in `refusal.test.ts`.
-    const listed = REFUSED_TO_APP_SESSIONS.filter(tool => !tool.endsWith("_driver"))
     // A tool that was renamed or removed must leave the list: each one exists for a session of no app.
     const offered = await toolNames(plainSession)
     expect(REFUSED_TO_APP_SESSIONS.filter(tool => !offered.includes(tool))).toEqual([])
-    const answers = await callAll(listed.map(tool => [tool, args[tool] ?? {}]), appSession)
+    const answers = await callAll(REFUSED_TO_APP_SESSIONS.map(tool => [tool, args[tool] ?? {}]), appSession)
     // The terminals are not even offered to a session of an app.
     const absent = (tool: string, r: Answer) => tool.startsWith("terminal_") && r.isError && r.text.includes(`Tool ${tool} not found`)
     expect(answers.filter(([tool, r]) => !refusedToApp(r) && !absent(tool, r)).map(([tool, r]) => `${tool}: ${r.text.slice(0, 200)}`)).toEqual([])
-    expect(answers).toHaveLength(listed.length)
+    expect(answers).toHaveLength(REFUSED_TO_APP_SESSIONS.length)
+  })
+
+  it("cannot delete a driver file outside its app; another session can", async () => {
+    await gateway.stop()
+    const { driverSpec } = await import("@agentproto/driver")
+    await open({ specs: [driverSpec] })
+    const file = join(outside, "witness.md")
+    await writeFile(file, "witness")
+    expect(refusedToApp(await call("delete_driver", { path: file }, appSession))).toBe(true)
+    expect(await readFile(file, "utf8")).toBe("witness")
+    expect((await call("delete_driver", { path: file }, plainSession)).isError).toBe(false)
+    await expect(readFile(file, "utf8")).rejects.toThrow()
+  })
+
+  it("is refused the same when the daemon also refuses callers without proof, and keeps the tools it has", async () => {
+    await writeFile(join(process.env.AGENTPROTO_HOME as string, "config.json"), JSON.stringify({ defaults: { identity: { anonymousOperator: { refuse: REFUSABLE_ACT_IDS } } } }))
+    noteAnonymousOperatorChange()
+    try {
+      // The setting is on: a caller with no session and no proof is refused by it, not by the app's rule.
+      expect((await call("daemon_health", {})).text).toMatch(/operator_proof_required/)
+      const token = { [SESSION_TOKEN_HEADER]: mintSessionToken(appSession) }
+      for (const headers of [{}, token]) {
+        const [[, refused], [, served]] = (await callAll([["config_set", { key: "defaults.recap.enabled", value: true }], ["daemon_health", {}]], appSession, headers)) as [[string, Answer], [string, Answer]]
+        expect(refusedToApp(refused), refused.text).toBe(true)
+        expect(served.isError, served.text).toBe(false)
+      }
+    } finally {
+      await rm(join(process.env.AGENTPROTO_HOME as string, "config.json"), { force: true })
+      noteAnonymousOperatorChange()
+    }
   })
 
   it.each([

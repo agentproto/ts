@@ -10,7 +10,7 @@ A session of an app can no longer ask the daemon for what would act outside the 
 - Cron jobs made by a session of an app cannot run a command, and the agents they start are held in the app's directories. They cannot start a workflow: such a job must be replaced by one that starts an agent. Such a session only sees, changes, fires or deletes its own app's jobs. This also applies to jobs that already exist. The app is recorded on the job, so it holds after the session's record is erased; a job made earlier by a session whose record is gone no longer runs and must be created again.
 - `app_run` only runs the session's own app, and `app_status` and `app_stop` only reach that app's runs. `app_run`, `workflow_start` and `workflow_run_file` accept only a `cwd` the session can read, and `workflow_publish` only a destination it can write.
 - `fetch_page` reads public addresses only for these sessions, redirects included.
-- The daemon's own directory is closed to these sessions and to their commands wherever it is, `AGENTPROTO_HOME` included.
+- The daemon's own directory is closed to the commands of these sessions wherever it is, and to their agents when `AGENTPROTO_HOME` sets it.
 - A workflow run records the app of the session that started it (`RunLauncher.appBoundary`), so its tool steps stay judged for that app for as long as the run lives.
 
 The page of an app still calls the tools its `ui.tools` lists.
