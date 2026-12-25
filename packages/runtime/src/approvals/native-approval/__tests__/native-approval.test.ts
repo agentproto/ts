@@ -6,7 +6,8 @@
  */
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { createServer, type AddressInfo } from "node:http"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,11 +23,13 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../../engine.js"
 import { WEB_CLICK_CHANNEL } from "../../registry.js"
 import { createCallGate, type CallGate, type LoadedRules } from "../../call-gate/gate.js"
 import { installCallGate } from "../../call-gate/installed.js"
-import { withNativeApprovalGate, withToolDenyGate } from "../../../tools/tool-deny-gate.js"
+import { gateServerFor } from "../../../tools/tool-deny-gate.js"
+import { withSessionRestrictions } from "../../../tools/session-restrictions/gateway.js"
 import { createGuardedToolCall, type ToolPrincipal } from "../../../tools/guarded-call/guarded-call.js"
 import { launcherRefusal } from "../../../tools/launcher-gate.js"
 import { serveTools, type ToolsRouteDeps } from "../../../tools/rest-call/route.js"
 import { runWithProof } from "../../../operator-proof/context.js"
+import { parseRulesBlock } from "../../rules/parse.js"
 import { NATIVE_APPROVALS_ENV, nativeApprovalsReport, nativePayloadOf, resetNativeApprovalObservations, useNativeDeclarationsForTest } from "../index.js"
 
 const TOOL = "approval_probe"
@@ -83,10 +86,19 @@ function register(server: McpServer): void {
 /** The answer of a call: undefined when the tool ran, else what refused it. */
 type Call = (args: Record<string, unknown>) => Promise<string | undefined>
 
-function viaMcp(wrap: (raw: McpServer) => McpServer): Call {
+/**
+ * The `/mcp` factory as the daemon serves it: `withSessionRestrictions` (gateway.ts) around a factory that gates its server
+ * with `gateServerFor`, the branch `mcpServerFactory` (index.ts) takes. Called with the arguments `http-server.ts` passes.
+ */
+const factory = withSessionRestrictions(async (_deny, callerSessionId, _origin, _deferred, _allow, _surface, credentialSessionId, _profile, _base, _token, _bare, entry) => {
+  const raw = new McpServer({ name: "t", version: "1" })
+  register(gateServerFor(raw, { callerSessionId, credentialSessionId, entry }))
+  return raw
+}, sessions)
+
+function viaMcp(caller: { callerSessionId?: string; credentialSessionId?: string }): Call {
   return async args => {
-    const raw = new McpServer({ name: "t", version: "1" })
-    register(wrap(raw))
+    const raw = await factory(undefined, caller.callerSessionId, undefined, undefined, undefined, undefined, caller.credentialSessionId, undefined, undefined, undefined, undefined, "mcp")
     const client = new Client({ name: "c", version: "1" })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await Promise.all([raw.connect(a), client.connect(b)])
@@ -107,11 +119,7 @@ function viaRest(opts: { claim?: string; operatorProof?: boolean }): Call {
       credentialSession: undefined,
       claimClass: () => "unknown",
       foreignCredential: undefined,
-      buildServer: async caller => {
-        const raw = new McpServer({ name: "t", version: "1" })
-        register(caller.callerSessionId !== undefined ? withToolDenyGate(raw, [], caller.callerSessionId, undefined, undefined, "rest") : withNativeApprovalGate(raw, "rest"))
-        return raw
-      },
+      buildServer: c => factory(undefined, c.callerSessionId, undefined, false, undefined, undefined, c.credentialSessionId, undefined, undefined, undefined, c.bareClaim, "rest"),
     }
     const http = createServer((req, res) => {
       const run = (): void => void serveTools(req, res, `/tools/${TOOL}`, deps)
@@ -156,8 +164,9 @@ function viaWorkflow(launchers: readonly RunLauncher[] | undefined): Call {
 interface Entry { entry: string; call: Call; /** The surfaces that answer the neutral result (`approval_required`). */ neutral: boolean }
 
 const ENTRIES: Entry[] = [
-  { entry: "mcp, session", call: viaMcp(raw => withToolDenyGate(raw, [], SESSION, undefined, undefined, "mcp")), neutral: true },
-  { entry: "mcp, no session", call: viaMcp(raw => withNativeApprovalGate(raw, "mcp")), neutral: true },
+  { entry: "mcp, session", call: viaMcp({ callerSessionId: SESSION }), neutral: true },
+  { entry: "mcp, no session", call: viaMcp({}), neutral: true },
+  { entry: "mcp, session proved by its token, none named", call: viaMcp({ credentialSessionId: SESSION }), neutral: true },
   { entry: "rest, claim", call: viaRest({ claim: SESSION }), neutral: true },
   { entry: "rest, no claim", call: viaRest({}), neutral: true },
   { entry: "cli (agentproto call: POST /tools with the operator proof)", call: viaRest({ operatorProof: true }), neutral: true },
@@ -184,11 +193,15 @@ describe("enforcement: a tool declared approve asks a person on every entry", ()
     vi.stubEnv(NATIVE_APPROVALS_ENV, "enforce")
   })
 
-  it.each(ENTRIES)("$entry: asks, runs once on yes", async ({ call }) => {
+  it.each(ENTRIES)("$entry: asks, runs once on yes", async ({ entry, call }) => {
     const args = { v: "one" }
     const done = call(args)
     const id = await pendingFor(args)
     expect(runs).toBe(0)
+    // A session the daemon can name is the requester; a call with none is the operator's.
+    const named = entry.startsWith("mcp, session") || entry.startsWith("rest, claim") || entry.includes("session creator") || entry.includes("launched by a session")
+    const by = engine.get(id)?.requestedBy as Record<string, unknown> | undefined
+    expect(by?.sessionId).toBe(named ? SESSION : undefined)
     await engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await expect(done).resolves.toBeUndefined()
     expect(runs).toBe(1)
@@ -219,7 +232,7 @@ describe("enforcement: a tool declared approve asks a person on every entry", ()
     // The yes cannot be used for another content.
     expect(() => gate.consume(record.id, SESSION, nativePayloadOf(TOOL, b))).toThrow()
 
-    const mcp = ENTRIES[0]!.call
+    const mcp = viaMcp({ callerSessionId: SESSION })
     const changed = mcp(b)
     // The changed call is not let through by the yes given to `a`: it asks again, for its own content.
     const asked = await pendingFor(b)
@@ -242,18 +255,31 @@ describe("enforcement: a tool declared approve asks a person on every entry", ()
 })
 
 describe("observation (the default): nothing blocks, the log says what would have asked", () => {
-  it.each(ENTRIES)("$entry: runs, opens no request, and is logged", async ({ call }) => {
+  it.each(ENTRIES)("$entry: runs, opens no request, and is counted", async ({ call }) => {
     expect(await call({ v: "seen" })).toBeUndefined()
     expect(runs).toBe(1)
     expect(engine.list({ status: "pending" })).toEqual([])
     const report = nativeApprovalsReport()
     expect(report.mode).toBe("observe")
     expect(report.switch).toContain(NATIVE_APPROVALS_ENV)
-    expect(report.byTool[TOOL]).toMatchObject({ would_ask: 1 })
-    const [last] = report.recent
-    expect(last).toMatchObject({ tool: TOOL, outcome: "would_ask" })
-    // A digest of the arguments, never the arguments.
+    expect(report.byTool[TOOL]).toMatchObject({ would_ask: 1, approved: 0, refused: 0 })
+    expect(Object.values(report.byTool[TOOL]!.byEntry).reduce((n, c) => n + (c?.would_ask ?? 0), 0)).toBe(1)
+    // `GET /identity` is open: counts only, never a session id nor anything about the arguments.
+    expect(JSON.stringify(report)).not.toContain(SESSION)
     expect(JSON.stringify(report)).not.toContain("seen")
+  })
+
+  it("a call a rule refuses is not counted as a question", async () => {
+    gate = createCallGate({
+      loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { [TARGET]: "deny" } } }), unsealed: { state: "absent" } }, sealMissing: false }),
+      chainOf: () => ({ agent: {}, launchers: [] }),
+      attestedOperatorOf: () => undefined,
+      findApprovalForCall: q => engine.findApprovalForCall(q),
+    })
+    installCallGate(gate)
+    expect(await viaMcp({ callerSessionId: SESSION })({ v: "x" })).toBeDefined()
+    expect(runs).toBe(0)
+    expect(nativeApprovalsReport().byTool[TOOL]).toBeUndefined()
   })
 
   it("a tool not declared approve is neither logged nor asked", async () => {
@@ -261,7 +287,7 @@ describe("observation (the default): nothing blocks, the log says what would hav
     vi.stubEnv(NATIVE_APPROVALS_ENV, "enforce")
     for (const { call } of ENTRIES) expect(await call({ v: "plain" })).toBeUndefined()
     expect(runs).toBe(ENTRIES.length)
-    expect(nativeApprovalsReport().recent).toEqual([])
+    expect(nativeApprovalsReport().byTool).toEqual({})
   })
 })
 
@@ -278,7 +304,8 @@ describe("creating a cron job does not ask: the run does", () => {
 describe("the daemon wires every entry", () => {
   const src = (file: string): string => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", file), "utf8")
   it("a server for an external caller with no session asks for a tool declared approve; the in-process one does not", () => {
-    expect(src("index.ts")).toMatch(/callerSessionId \? withToolDenyGate\([^\n]*, entry\) : entry !== undefined \? withNativeApprovalGate\(rawServer, entry\) : rawServer/)
+    expect(src("index.ts")).toMatch(/gateServerFor\(rawServer, \{ callerSessionId, credentialSessionId, entry,/)
+    expect(src("index.ts")).toMatch(/mcpServerFactory: withSessionRestrictions\(mcpServerFactory,/)
     const http = src("http/http-server.ts")
     expect(http).toMatch(/c\.bareClaim, "rest"\)/)
     expect(http).toMatch(/appCallTokenOf\(req\), undefined, "mcp",/)

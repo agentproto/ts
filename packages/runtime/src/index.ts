@@ -383,7 +383,7 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { denyGrantsWithInherited, inheritedFor, withNativeApprovalGate, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"; import { createGuardedToolCall } from "./tools/guarded-call/guarded-call.js"; import { inProcessTools, type InProcessTools } from "./tools/guarded-call/in-process-tools.js"
+import { denyGrantsWithInherited, gateServerFor, inheritedFor, withReservedActCounting } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"; import { createGuardedToolCall } from "./tools/guarded-call/guarded-call.js"; import { inProcessTools, type InProcessTools } from "./tools/guarded-call/in-process-tools.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -4849,7 +4849,7 @@ export async function createGateway(
     const callerDenyGrants = callerContext?.toolDenyGrants
     // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
     const callerMeta = bareClaim ? undefined : callerContext?.meta
-    const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate, inheritedFor(sessions, callerSessionId), entry) : entry !== undefined ? withNativeApprovalGate(rawServer, entry) : rawServer), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
+    const gatedServer = detachServer(withReservedActCounting(gateServerFor(rawServer, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined })), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,

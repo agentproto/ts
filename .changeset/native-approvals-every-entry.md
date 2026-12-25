@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 ---
 
 A native tool declared `access: "approve"` (`tools/native-exposure/declarations.ts`) now meets its approval on every entry: `/mcp` and `POST /tools` with or without a session (so `agentproto call` too), a cron job's `kind: "tool"` action and a workflow step, including a run nobody started. The approval pins the tool and its arguments: a yes given for other arguments is not used, and the call asks again.

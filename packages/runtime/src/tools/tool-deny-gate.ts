@@ -80,9 +80,13 @@ export function nativeApprovalRefused(name: string, reason: string): NonNullable
   }
 }
 
-/** What the declared approval of `name` does to this call: nothing (`none`), a line in the log (`observe`), or a person asked (`enforce`). */
+/**
+ * What the declared approval of `name` does to this call: nothing (`none`), a line in the log (`observe`), or a person asked (`enforce`).
+ * The tools that ask for, wait on and answer approvals (`call-gate/exempt.ts`) are never held, on any entry: declaring one `approve`
+ * would make answering an approval wait for another one.
+ */
 function nativeStep(name: string, askedHere: boolean | undefined): "none" | "observe" | "enforce" {
-  if (askedHere === false || !needsNativeApproval(name)) return "none"
+  if (askedHere === false || isAnswerTool(name) || !needsNativeApproval(name)) return "none"
   return nativeApprovalMode()
 }
 
@@ -103,7 +107,7 @@ export async function nativeApprovalAnswer(input: {
   const step = nativeStep(name, undefined)
   if (step === "none") return undefined
   const args = input.input
-  const note = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, args, outcome, sessionId, unidentified, entry })
+  const note = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, outcome, sessionId, unidentified, entry })
   if (step === "observe") {
     note("would_ask")
     return undefined
@@ -167,7 +171,7 @@ export function gateDaemonCall(input: {
   const refusal = toolDenyRefusal(grants, name, input.grantsSessionId ?? sessionId)
   const native = nativeStep(name, input.nativeApproval)
   const unidentified = sessionId === undefined ? input.grantsSessionId : undefined
-  const noteNative = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, args: input.input, outcome, sessionId, unidentified, entry: input.entry })
+  const noteNative = (outcome: "would_ask" | "approved" | "refused"): void => recordNativeApproval({ tool: name, outcome, sessionId, unidentified, entry: input.entry })
   const action = actionGate?.decide({
     site: "native",
     tool: `agentproto/${name}`,
@@ -186,8 +190,8 @@ export function gateDaemonCall(input: {
   const gate = installedCallGate()
   // An explicit refusal (AIP-38 grant, action-gate `deny`) keeps exactly its own answer, before any rule is read: nothing lifts it.
   if (refusal || action?.verdict === "deny") return own()
-  // Observation: the call runs as before, the log says it would have waited for a person.
-  if (native === "observe") noteNative("would_ask")
+  // Observation: the call runs as before; it is counted once the rules have settled, as what enforcement would have asked.
+  if (native === "observe" && gate === undefined) noteNative("would_ask")
   if (native === "enforce" && gate === undefined) {
     noteNative("refused")
     return nativeApprovalRefused(name, `agentproto/${name} needs an approval on every call but this daemon has no approval gate; nothing was run.`)
@@ -206,6 +210,8 @@ export function gateDaemonCall(input: {
     ...(args !== undefined ? { input: args } : {}),
   }
   return gate.check(call).then(async (g): Promise<GateAnswer> => {
+    // A call a rule refuses would be refused under enforcement too, without asking: it is not counted as a question.
+    if (native === "observe" && g.kind !== "refuse") noteNative("would_ask")
     if (g.kind === "refuse") {
       if (native === "enforce") noteNative("refused")
       return refusalResult(g.refusal)
@@ -286,11 +292,38 @@ export function withToolDenyGate(
  * not read for it, as before, but a tool declared `approve` still asks a person on each call (`nativeApprovalAnswer`):
  * no session is never a silent pass. Every other tool runs exactly as on the raw server.
  */
-export function withNativeApprovalGate(server: McpServer, entry: NativeApprovalEntry): McpServer {
+export function withNativeApprovalGate(
+  server: McpServer,
+  entry: NativeApprovalEntry,
+  /** The session a valid token proved when the request named none: the approval is asked in its name, not the operator's. */
+  sessionId?: string,
+): McpServer {
   return wrapHandlers(server, (name, _before, handler) => (...args: unknown[]): unknown => {
     if (!needsNativeApproval(name)) return handler(...args)
-    return nativeApprovalAnswer({ name, input: inputOf(args), entry }).then(a => (a === undefined ? handler(...args) : a))
+    return nativeApprovalAnswer({ name, input: inputOf(args), entry, sessionId }).then(a => (a === undefined ? handler(...args) : a))
   })
+}
+
+/**
+ * The gate the `/mcp` factory puts on the server it builds for one caller (index.ts): a named caller session gets the whole
+ * gate (`withToolDenyGate`); an external caller with no named session (`entry` set) gets the declared approvals, in the name
+ * of the session its token proved when there is one; the daemon's own in-process server (no `entry`) stays raw, its callers
+ * (cron, workflow steps) ask for themselves.
+ */
+export function gateServerFor(
+  raw: McpServer,
+  caller: {
+    callerSessionId?: string | undefined
+    credentialSessionId?: string | undefined
+    entry?: "mcp" | "rest" | undefined
+    grants?: readonly Grant[] | undefined
+    actionGate?: ActionGate | undefined
+    inherited?: InheritedRefusals | undefined
+  },
+): McpServer {
+  if (caller.callerSessionId !== undefined) return withToolDenyGate(raw, caller.grants ?? [], caller.callerSessionId, caller.actionGate, caller.inherited, caller.entry)
+  if (caller.entry === undefined) return raw
+  return withNativeApprovalGate(raw, caller.entry, caller.credentialSessionId)
 }
 
 type Handler = (...a: unknown[]) => unknown

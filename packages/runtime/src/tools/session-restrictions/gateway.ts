@@ -19,6 +19,8 @@ export type McpServerFactory<R> = (
   requestBaseUrl?: string,
   appCallToken?: string,
   bareClaim?: boolean,
+  /** The external entry (`/mcp` or `/tools`): forwarded as is, a sessionless caller meets the approval a tool declared `approve` asks for. */
+  entry?: "mcp" | "rest",
 ) => R
 
 /**
@@ -54,7 +56,7 @@ export function withSessionRestrictions<R>(
       },
     })
   }
-  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken, bareClaim) => {
+  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken, bareClaim, entry) => {
     const records = [...new Set([callerSessionId, credentialSessionId].filter((id): id is string => id !== undefined))]
       .map(recordedFor)
       .filter((r): r is SessionToolRestrictions => r !== undefined)
@@ -80,6 +82,7 @@ export function withSessionRestrictions<R>(
       requestBaseUrl,
       appCallToken,
       bareClaim,
+      entry,
     )
   }
 }
