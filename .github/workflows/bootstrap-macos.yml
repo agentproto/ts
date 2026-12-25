@@ -61,6 +61,10 @@ jobs:
       - run: pnpm --filter @agentproto/harness exec vitest run confined-node-home.test.ts
         env:
           CONFINED_START_REQUIRED: "1"
+      - run: pnpm --filter @agentproto/command-sandbox exec vitest run mac-open.test.ts
+        if: runner.os == 'macOS'
+        env:
+          CONFINED_START_REQUIRED: "1"
 
   bootstrap-macos:
     name: Bootstrap installer (macOS)

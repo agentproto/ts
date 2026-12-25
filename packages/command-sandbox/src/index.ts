@@ -427,6 +427,8 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
   for (const u of unreadablePaths(policy)) {
     parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(u)}"))`)
   }
+  // A session held in zones has no files or applications to open on the screen, nor applications to drive.
+  if (zones) parts.push("(deny lsopen)", "(deny appleevent-send)")
   if (policy.network === "deny") parts.push("(deny network*)")
   // The very last rules: nothing granted above can re-open them.
   parts.push(...seatbeltConfigProtection(policy.workspace))
