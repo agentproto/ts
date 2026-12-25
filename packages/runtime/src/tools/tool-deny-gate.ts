@@ -260,37 +260,24 @@ export function withToolDenyGate(
   /** The entry this server answers (`/mcp` or `/tools`), for the log of declared approvals. */
   entry?: NativeApprovalEntry,
 ): McpServer {
-  return new Proxy(server, {
-    get(target, prop, receiver) {
-      if (prop === "tool" || prop === "registerTool") {
-        return (name: string, ...rest: unknown[]): unknown => {
-          const last = rest.length - 1
-          const handler = rest[last]
-          const readOnlyHint = readOnlyHintOf(rest.slice(0, last))
-          if (typeof handler === "function") {
-            rest[last] = (...args: unknown[]): unknown => {
-              const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
-              const run = (): unknown => (handler as (...a: unknown[]) => unknown)(...args)
-              // A session that inherits nothing (the usual case) is judged exactly as before, with no await.
-              // What it inherits and the setting are read once for the call.
-              const held = inherited?.grants() ?? []
-              if (held.length > 0) {
-                return readInheritedNow(inherited, held).then(now => {
-                  const a = gateDaemonCall({ name, input, grants: grantsForCall({ own: grants, inherited: now, tool: name, sessionId: callerSessionId }), sessionId: callerSessionId, actionGate, readOnlyHint, entry })
-                  return Promise.resolve(a).then(r => (r === undefined ? run() : r))
-                })
-              }
-              const answer = gateDaemonCall({ name, input, grants, sessionId: callerSessionId, actionGate, readOnlyHint, entry })
-              if (answer instanceof Promise) return answer.then(a => (a === undefined ? run() : a))
-              return answer === undefined ? run() : answer
-            }
-          }
-          return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
-        }
+  return wrapHandlers(server, (name, before, handler) => {
+    const readOnlyHint = readOnlyHintOf(before)
+    return (...args: unknown[]): unknown => {
+      const input = inputOf(args)
+      const run = (): unknown => handler(...args)
+      // A session that inherits nothing (the usual case) is judged exactly as before, with no await.
+      // What it inherits and the setting are read once for the call.
+      const held = inherited?.grants() ?? []
+      if (held.length > 0) {
+        return readInheritedNow(inherited, held).then(now => {
+          const a = gateDaemonCall({ name, input, grants: grantsForCall({ own: grants, inherited: now, tool: name, sessionId: callerSessionId }), sessionId: callerSessionId, actionGate, readOnlyHint, entry })
+          return Promise.resolve(a).then(r => (r === undefined ? run() : r))
+        })
       }
-      const value = Reflect.get(target, prop, receiver)
-      return typeof value === "function" ? value.bind(target) : value
-    },
+      const answer = gateDaemonCall({ name, input, grants, sessionId: callerSessionId, actionGate, readOnlyHint, entry })
+      if (answer instanceof Promise) return answer.then(a => (a === undefined ? run() : a))
+      return answer === undefined ? run() : answer
+    }
   })
 }
 
@@ -300,20 +287,31 @@ export function withToolDenyGate(
  * no session is never a silent pass. Every other tool runs exactly as on the raw server.
  */
 export function withNativeApprovalGate(server: McpServer, entry: NativeApprovalEntry): McpServer {
+  return wrapHandlers(server, (name, _before, handler) => (...args: unknown[]): unknown => {
+    if (!needsNativeApproval(name)) return handler(...args)
+    return nativeApprovalAnswer({ name, input: inputOf(args), entry }).then(a => (a === undefined ? handler(...args) : a))
+  })
+}
+
+type Handler = (...a: unknown[]) => unknown
+
+/** The arguments object an MCP handler receives first, when it is one. */
+const inputOf = (args: readonly unknown[]): Record<string, unknown> | undefined =>
+  typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
+
+/**
+ * Wraps every handler registered through `server.tool()` / `registerTool()`: `wrap` gets the tool name, the registration
+ * arguments before the handler, and the handler, and returns the handler to register. Tools are still registered and listed;
+ * the registration's return value passes through untouched.
+ */
+function wrapHandlers(server: McpServer, wrap: (name: string, before: readonly unknown[], handler: Handler) => Handler): McpServer {
   return new Proxy(server, {
     get(target, prop, receiver) {
       if (prop === "tool" || prop === "registerTool") {
         return (name: string, ...rest: unknown[]): unknown => {
           const last = rest.length - 1
           const handler = rest[last]
-          if (typeof handler === "function") {
-            rest[last] = (...args: unknown[]): unknown => {
-              const run = (): unknown => (handler as (...a: unknown[]) => unknown)(...args)
-              if (!needsNativeApproval(name)) return run()
-              const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
-              return nativeApprovalAnswer({ name, input, entry }).then(a => (a === undefined ? run() : a))
-            }
-          }
+          if (typeof handler === "function") rest[last] = wrap(name, rest.slice(0, last), handler as Handler)
           return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
         }
       }
