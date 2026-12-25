@@ -51,17 +51,11 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
-  killServiceProcess,
-  startAppServiceProcess,
-  stopAppServiceSupervisor,
-  cleanupLegacyServicePidFile,
-  appServiceLogPath,
-  assessRecordedServicePid,
-  isAppServicePendingRestart,
-  isAppServiceSupervised,
+  killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
+  appServiceLogPath, assessRecordedServicePid, isAppServicePendingRestart, isAppServiceSupervised,
 } from "./service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./service-on-demand.js"
 import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
@@ -101,13 +95,8 @@ import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, page
 import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
-  appVersionProblem,
-  planExposedTools,
-  unexposedRequiredTools,
-  unmetRequires,
-  type ExposedToolCaller,
-  type ExposedToolsMode,
-  type UnmetRequirement,
+  appVersionProblem, planExposedTools, unexposedRequiredTools, unmetRequires,
+  type ExposedToolCaller, type ExposedToolsMode, type UnmetRequirement,
 } from "../tools/exposed-tools-policy.js"
 import {
   APP_INSTALL_EXCLUSIVE_ERROR,
@@ -437,6 +426,8 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
+  /** Why the app's own tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
+  hostProblem?: string | undefined
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // the hint of a daemon tool, beside `dispatchTool` (see DaemonToolHint)
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
    *  server (Bureau binds tab ownership to it). */
@@ -845,7 +836,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -916,7 +907,8 @@ export async function performAppToolCall(
   const linkScope: AppLinkScope | undefined = linkClaims
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
-  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir, installed)
+  const hostProblem = hostProblemOf(appRegistry, installed)
+  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, { ...deps, hostProblem }, installed.dir, linkScope, installed.dataDir, installed)
 }
 
 /**
@@ -976,6 +968,7 @@ async function dispatchExposedEntry(
   if (isPageOnly(installed, entry.id)) return { result: errorResult(pageOnlyRefusal(installed, entry.id, false) ?? "") } // never served as an exposed tool
   const args = input.args ?? {}
   try {
+    assertHostRecentEnough(appRegistry, installed)
     if (entry.id.startsWith("imported:")) {
       if (!deps.callImportedTool) return { result: notEnabled("exposed tool") }
       const rest = entry.id.slice("imported:".length)
@@ -1053,6 +1046,7 @@ export async function performBuiltinPanelToolCall(
  *   2. caller declares a dependency on `appId` (requires.apps) → `not-declared`
  *   3. workflow ∈ the caller's declared `workflows` for that dependency → `workflow-not-allowed`
  *   4. provider app installed           → `provider-not-installed`
+ *   4a. provider runs on this agentproto release (`requires.agentproto`) → `host-too-old`
  *   4b. provider's data/state roots are the ones the host knows → `data-unavailable` (AIP-53 markers)
  *   5. workflow ∈ provider `exposes.workflows` → `workflow-not-exposed`
  *   6. provider's installed version satisfies the declared `version` range, when both are present → `version-mismatch`
@@ -1064,6 +1058,7 @@ export type AppCallErrorCode =
   | "not-declared"
   | "workflow-not-allowed"
   | "provider-not-installed"
+  | "host-too-old"
   | "data-unavailable"
   | "workflow-not-exposed"
   | "version-mismatch"
@@ -1148,6 +1143,9 @@ export async function performAppCall(
       error: `app_call: provider app "${input.appId}" is not installed.`,
     }
   }
+  // 4a. The provider must run on this release of agentproto.
+  const hostProblem = hostProblemOf(appRegistry, provider)
+  if (hostProblem !== undefined) return { ok: false, errorCode: "host-too-old", error: `app_call: ${hostProblem}` }
   // 4b. AIP-53 availability guard: the workflow runs on the provider, so
   // the provider's data root and state root must be the ones the host
   // knows - a start through an unavailable root is refused and creates
@@ -1644,7 +1642,7 @@ export async function performInstall(
   // exactly the case a declared `ui.build` exists to recover from. Peek the
   // frontmatter first (no html read) and build BEFORE the real load, so a
   // missing-but-buildable bundle installs instead of failing.
-  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir); if (early) return { ok: false, error: `app_install: ${early}` }
+  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir) ?? await earlyMinimumReleaseProblem(dir, appRegistry); if (early) return { ok: false, error: `app_install: ${early}` }
   try {
     uiPeek = await peekAppUi(dir)
   } catch (err) {
@@ -1685,7 +1683,8 @@ export async function performInstall(
 
   if (!handle.id) return { ok: false, error: "the app has no `id` — set one in defineApp()/APP.md frontmatter to install it." }
   const takeover = installRefusal(handle.id, dir, appRegistry.getApp(handle.id)?.dir)
-  if (takeover) return { ok: false, error: `app_install: ${takeover}` }
+  const tooOld = takeover ?? minimumReleaseProblem({ appId: handle.id, minimum: handle.requirements.agentproto, release: appRegistry.hostRelease })
+  if (tooOld) return { ok: false, error: `app_install: ${tooOld}` }
 
   // AIP-53 `data.config`: the EXAMPLE belongs in code and must exist there;
   // the REAL file is resolved in the data dir (seeded below). Refuse the
@@ -1899,7 +1898,7 @@ export async function performInstall(
     agents: refs.agents,
     workflows: refs.workflows, ...(await declaredWorkflowDigests(refs.workflows)),
     unvalidatedAgentTools,
-    ...(handle.requires ? { requires: handle.requires } : {}),
+    ...(handle.requires ? { requires: handle.requires } : {}), ...(handle.requirements.agentproto !== undefined ? { requiresAgentproto: handle.requirements.agentproto } : {}),
     ...(handle.appRequirements.length > 0 ? { requiresApps: handle.appRequirements } : {}),
     ...(handle.exposes.agents.length > 0 ||
     handle.exposes.workflows.length > 0 ||
@@ -2402,6 +2401,7 @@ export function buildAppServiceEnsurer(
     // callers report the throw their own way (an install warns, the boot
     // re-ensure collects it per app, the periodic sweep retries when the
     // root comes back).
+    assertHostRecentEnough(deps.appRegistry, app)
     await assertAppStartable(deps.appRegistry, app)
     const workspaceSlug = await ensureAppWorkspace({
       appId: app.appId,
@@ -3335,7 +3335,7 @@ export function registerAppTools(
       // must be the ones the host knows - nothing is created on an
       // unavailable or unknown root.
       try {
-        await assertAppStartable(appRegistry, installed)
+        assertHostRecentEnough(appRegistry, installed); await assertAppStartable(appRegistry, installed)
       } catch (err) {
         return errorResult(`app_run: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -4041,7 +4041,7 @@ export function registerAppTools(
       "`callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session " +
       "behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to " +
       "the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / " +
-      "provider-not-installed / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
+      "provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
       "caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     {
       callerAppId: z.string().optional().describe("The installed consumer app making the call. Optional with a valid call token (header x-agentproto-app-call), which names the app itself; a different value is refused."),

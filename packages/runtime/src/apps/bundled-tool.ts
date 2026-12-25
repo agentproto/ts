@@ -31,7 +31,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
+  approvalContext?: { callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -39,6 +39,7 @@ export async function runBundledAppTool(
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
+  if (approvalContext?.hostProblem !== undefined) throw new Error(approvalContext.hostProblem)
   let approvalId: string | undefined
   let lifted: true | undefined
   let gateCall: GateCall | undefined

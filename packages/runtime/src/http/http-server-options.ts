@@ -744,7 +744,7 @@ export interface RuntimeHttpServerOptions {
      *  runtime judgement ("workspace" | "published" | "unknown"). Version
      *  alone can't distinguish a workspace dist from the published tarball
      *  of the same release; this can. */
-    build?: { sha?: string; builtAt?: string; source?: string }
+    build?: { sha?: string; builtAt?: string; source?: string; release?: string }
     /** Effective `daemon.resumeSessionsOnBoot` knob (§5, PR-4). Kept in sync
      *  with the `daemon_health` MCP tool's field of the same name. */
     resumeSessionsOnBoot?: boolean

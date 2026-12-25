@@ -979,6 +979,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         build: {
           sha: __CLI_BUILD_SHA__,
           builtAt: __CLI_BUILT_AT__,
+          ...(__CLI_RELEASE__ ? { release: __CLI_RELEASE__ } : {}),
           source: cliInstallSource(resolveCliEntry(process.argv[1])),
         },
         // BOOT.md is silly for a tunnel daemon — skip it.

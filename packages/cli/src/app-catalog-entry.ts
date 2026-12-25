@@ -31,6 +31,8 @@ export interface CatalogEntryInput {
   placement?: AppCatalogEntry["placement"]
   version: string
   publisher?: string
+  /** The app's `requires.agentproto`. */
+  minAgentprotoVersion?: string
   /** URL of the published `.agentapp` (GitHub Releases by default). */
   url: string
   /** Aggregate SHA-256 of the bundle, as verified by `unpackApp` /
@@ -62,6 +64,7 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
     ...(input.placement !== undefined ? { placement: input.placement } : {}),
     ...(input.publisher !== undefined ? { publisher: input.publisher } : {}),
     license: { kind: "free" },
+    ...(input.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: input.minAgentprotoVersion } : {}),
     ...(input.listing ?? {}),
     ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
     source: {

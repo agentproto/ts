@@ -55,6 +55,7 @@ describe("errorKindOf", () => {
       "workflow-not-exposed": "refused",
       "provider-not-installed": "not_found",
       "version-mismatch": "conflict",
+      "host-too-old": "conflict",
       "data-unavailable": "failed",
       "workflow-failed": "failed",
       timeout: "failed",

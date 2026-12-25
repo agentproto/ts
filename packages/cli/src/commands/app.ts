@@ -41,6 +41,7 @@ import {
   readDenyRules,
   unpackApp,
   type PackDenyRules,
+  isRelease,
 } from "@agentproto/app"
 import { ensureAppUiBuilt } from "@agentproto/runtime/app-ui-build"
 import { pathExists } from "./skill-install/shared.js"
@@ -55,6 +56,7 @@ import { runAppBuild } from "../app-build.js"
 import { runAppDev } from "../app-dev.js"
 import { runAppInit, runAppValidate } from "./app-init.js"
 import { runAppSetupCommand } from "./app-setup.js"
+import { hostRelease } from "../util/host-release.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
@@ -464,7 +466,9 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
+  const release = hostRelease()
   const result = await installAppDirOffline(appDir, {
+    ...(release !== undefined ? { hostRelease: release } : {}),
     ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
     ...(repoint ? { repoint: true } : {}),
   })
@@ -1329,6 +1333,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
     category?: string
     icon?: string
     placement?: string
+    minAgentprotoVersion?: string
   } | undefined
   let listing: StoreListing | undefined
   if (withEntry) {
@@ -1352,12 +1357,20 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       )
       return 1
     }
+    const minimum = (front.requires as { agentproto?: unknown } | null | undefined)?.agentproto
+    if (minimum !== undefined && !(typeof minimum === "string" && isRelease(minimum))) {
+      process.stderr.write(
+        `agentproto app pack: 'requires.agentproto' in APP.md must be a quoted release such as "2.1.0", got ${JSON.stringify(minimum)}.\n`,
+      )
+      return 1
+    }
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
       ...(typeof front.category === "string" && front.category.trim() !== "" ? { category: front.category.trim() } : {}),
       ...(typeof front.icon === "string" && front.icon.trim() !== "" ? { icon: front.icon.trim() } : {}),
       ...(typeof front.placement === "string" && front.placement.trim() !== "" ? { placement: front.placement.trim() } : {}),
+      ...(typeof minimum === "string" ? { minAgentprotoVersion: minimum } : {}),
     }
     if (entryMeta.version === undefined) {
       process.stderr.write(
@@ -1433,6 +1446,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
           ? { placement: entryMeta.placement as "local" | "box" | "any" | "split" }
           : {}),
         version,
+        ...(entryMeta?.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: entryMeta.minAgentprotoVersion } : {}),
         ...(typeof values.publisher === "string" && values.publisher !== "" ? { publisher: values.publisher } : {}),
         url: assetUrl,
         sha256: manifest.sha256,

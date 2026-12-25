@@ -221,7 +221,7 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
-import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"
+import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"; import { hostReleaseOf } from "./apps/install/minimum-release.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
 import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "./sessions/attested-identity.js"
@@ -2017,7 +2017,7 @@ export interface CreateGatewayOptions {
     builtAt?: string
     /** "workspace" (a checkout's dist), "published" (npm/npx install), or
      *  "unknown". */
-    source?: string
+    source?: string; /** For a build made from a checkout with unreleased changes: the release they will become, used only for an app's `requires.agentproto`. */ release?: string
   }
   /**
    * Run BOOT.md once at startup. Pass `false` to disable. Defaults to
@@ -3870,7 +3870,7 @@ export async function createGateway(
   // share the one instance — same persistence defaults as before this WP.
   const appStateRoot = configuredAppStateRoot()
   const appRegistry = createAppRegistry({
-    persist,
+    persist, ...hostReleaseOf(opts),
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
   appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)

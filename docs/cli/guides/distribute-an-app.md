@@ -92,6 +92,7 @@ id: weather-app
 name: Weather App
 placement: box        # local | box | any | split
 requires:
+  agentproto: "2.1.0" # the oldest agentproto release the app runs on
   browser: false      # needs the user's real browser
   fs: false           # needs the local filesystem beyond app data
   gpu: false
@@ -109,6 +110,16 @@ accepts:
   `box` (a sandbox box), `any`, or `split`.
 - `requires` is the capability contract a host checks before offering the
   app to a user.
+- `requires.agentproto` is a minimum, not a range: that release and every later
+  one. An older agentproto refuses to install the app, to update to that version
+  of it, or to run it, and says which release is needed; an app that is already
+  installed stays, with its data. Its workflows do not start either, from a
+  routine, a cron job or a retry included, and its own tools do not run. Its page
+  still opens and reads its data. Releases that predate this key refuse the
+  install too, but name the key instead: say on your page which release the app
+  needs. `app pack --entry` copies it to the entry's `minAgentprotoVersion`. A
+  daemon built from a checkout counts as the release its pending changes will
+  become, shown by `agentproto --version` and `agentproto daemon status`.
 - `exposes` is the A2A-visible surface — ids must exist among the app's
   declared agents/workflows.
 

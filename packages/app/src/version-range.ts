@@ -74,3 +74,15 @@ export function versionSatisfies(version: string, range: string): boolean {
   }
   return v[0] === r.version[0] && (!r.minorGiven || v[1] === r.version[1])
 }
+
+const RELEASE_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/
+
+/** A full `major.minor.patch` release, no suffix, no range. */
+export function isRelease(v: string): boolean {
+  return RELEASE_RE.test(v)
+}
+
+/** `version` is `minimum` or any later one, a later major included. Throws on a malformed version. */
+export function versionAtLeast(version: string, minimum: string): boolean {
+  return compare(parseVersion(version), parseVersion(minimum)) >= 0
+}
