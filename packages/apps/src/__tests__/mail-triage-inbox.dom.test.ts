@@ -58,7 +58,11 @@ describe("to-answer page", () => {
   })
 
   it("shows an error with a retry when the list cannot be read", async () => {
-    const handlers = { ...withWaiting([]), app_data_read: () => ({ content: [{ type: "text", text: "boom" }], isError: true }) }
+    const read = withWaiting([]).app_data_read
+    const handlers = {
+      ...withWaiting([]),
+      app_data_read: (args: Record<string, unknown>) => (args.path === "waiting.json" ? { content: [{ type: "text", text: "boom" }], isError: true } : read(args)),
+    }
     const { doc } = mount(handlers, "/inbox")
     await settle()
     expect(doc.querySelector("[data-state='inbox.error.title']")).not.toBeNull()
@@ -102,9 +106,9 @@ describe("thread page", () => {
     const read = calls.find(c => c.tool === "mcp_imported_call" && (c.args as { toolName?: string }).toolName === "mailbox_get_thread")!
     expect(read.args).toMatchObject({ alias: "conn-a", args: { mailbox: "box-two", thread_id: "t-1" } })
     expect(doc.querySelector("[data-slot=thread]")?.textContent).toContain("Noon works?")
-    const link = doc.querySelector("[data-action=open-mailbox]")!
+    const link = doc.querySelector("#view [data-action=open-mailbox]")!
     expect(link.getAttribute("href")).toBe("https://mail.example.com/u/1/#thread/t-1")
-    click("[data-action=open-mailbox]")
+    click("#view [data-action=open-mailbox]")
     expect(opened).toEqual(["https://mail.example.com/u/1/#thread/t-1"])
   })
 
@@ -112,7 +116,7 @@ describe("thread page", () => {
     const boxes = [mailbox("box-one", { webUrl: "https://mail.example.com/u/0" }), mailbox("box-two", { webUrl: "https://mail.example.com/u/1" })]
     const { doc } = mount(handlers(boxes, {}, { mailbox: "box-two" }), "/thread/t-1")
     await settle()
-    expect(doc.querySelector("[data-action=open-mailbox]")?.getAttribute("href")).toBe("https://mail.example.com/u/1")
+    expect(doc.querySelector("#view [data-action=open-mailbox]")?.getAttribute("href")).toBe("https://mail.example.com/u/1")
   })
 
   it("shows no link, and never guesses one, when the connector gives no web address", async () => {

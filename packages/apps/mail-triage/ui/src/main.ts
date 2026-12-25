@@ -9,7 +9,7 @@ import { renderSettings, type SettingsState } from "./pages/settings.js"
 import { renderThread, type ThreadState } from "./pages/thread.js"
 import { ROUTES, routeFromHash, routeParam } from "./routes.js"
 import { pickLocale, setLocale, t } from "./strings/index.js"
-import { renderBody, renderMailboxPicker, type ScreenState } from "./view.js"
+import { renderBody, renderMailboxPicker, renderMailboxRights, type ScreenState } from "./view.js"
 
 const KIT_KEY = "mail-triage-kit"
 let root: HTMLElement
@@ -27,15 +27,15 @@ let searchState: SearchState = { kind: "idle" }
  * stays on a skeleton. A missing or silent mailbox replaces "To answer" (it
  * depends on the mailbox) and tops "Rules" as a banner (it reads the app's own
  * data). Settings is where a missing mailbox gets fixed, so it keeps its own
- * states.
+ * states. With a mailbox, "To answer" and "Rules" open on its rights.
  */
 function renderPage(id: string): string {
   const broken = state.kind === "bridge-error"
   const mailboxProblem = state.kind === "no-mailbox" || state.kind === "unreachable"
   if (id === "more") return broken ? renderBody(id, state) : renderSettings(settingsState)
   if (broken) return renderBody(id, state)
-  if (id === "inbox") return mailboxProblem ? renderBody(id, state) : renderInbox(inboxState)
-  if (id === "rules") return `${mailboxProblem ? renderBody(id, state) : ""}${renderRules(rulesState)}`
+  if (id === "inbox") return mailboxProblem ? renderBody(id, state) : `${renderMailboxRights(state)}${renderInbox(inboxState)}`
+  if (id === "rules") return `${mailboxProblem ? renderBody(id, state) : renderMailboxRights(state)}${renderRules(rulesState)}`
   if (id === "thread" || id === "search") {
     if (state.kind !== "ready") return renderBody(id, state)
     return id === "thread" ? renderThread(threadState) : renderSearch(searchState)

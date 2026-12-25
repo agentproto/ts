@@ -64,6 +64,15 @@ export function renderMailboxPicker(state: ScreenState): string {
   return `${escapeHtml(t("mailbox.label"))} ${picker}${open}`
 }
 
+/** What the chosen mailbox allows, with the missing-sort-right notice first. Empty until a mailbox is ready. */
+export function renderMailboxRights(state: ScreenState): string {
+  if (state.kind !== "ready") return ""
+  const gate = state.current.rights.triage
+    ? ""
+    : issue("warn", "state.noRight.title", "state.noRight.body", connectionsLink(state.connectionsUrl, "state.noRight.action"))
+  return `${gate}${renderRights(state.current.rights)}`
+}
+
 /** Body of a page: the shell's state, or the empty slot the page fills later. */
 export function renderBody(pageId: string, state: ScreenState): string {
   switch (state.kind) {
@@ -75,11 +84,7 @@ export function renderBody(pageId: string, state: ScreenState): string {
       return issue("calm", "state.noMailbox.title", "state.noMailbox.body", connectionsLink(state.connectionsUrl, "state.noMailbox.action"))
     case "unreachable":
       return issue("warn", "state.unreachable.title", "state.unreachable.body", retryButton())
-    case "ready": {
-      const gate = state.current.rights.triage
-        ? ""
-        : issue("warn", "state.noRight.title", "state.noRight.body", connectionsLink(state.connectionsUrl, "state.noRight.action"))
-      return `${gate}${renderRights(state.current.rights)}<section class="as-section" data-slot="${escapeHtml(pageId)}">${notMeasured()}</section>`
-    }
+    case "ready":
+      return `${renderMailboxRights(state)}<section class="as-section" data-slot="${escapeHtml(pageId)}">${notMeasured()}</section>`
   }
 }
