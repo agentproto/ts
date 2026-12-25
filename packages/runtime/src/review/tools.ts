@@ -414,9 +414,10 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
     "review_status",
     "Poll a review started with `review_run` (`wait: false`). While running, reports the " +
       "lanes settled so far; once done, the verdict and full attestation. Falls back to the " +
-      "ledger for a run that finished before a daemon restart.",
+      "ledger for a run that finished before a daemon restart. Also takes a review loop id " +
+      "(`review_run` with `loop`), which reports the loop's status, phase and rounds.",
     {
-      runId: z.string().describe("Run id returned by `review_run`."),
+      runId: z.string().describe("Run id returned by `review_run`, a loop id, or the run id of a loop round."),
     },
     async ({ runId }) => {
       if (runId.startsWith(REVIEW_LOOP_ID_PREFIX)) {
@@ -435,13 +436,17 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
     "review_cancel",
     "Cancel a running review. Lanes not yet started are skipped; running command lanes are " +
       "killed and running reviewer sessions are killed through the session lifecycle. The " +
-      "run ends `cancelled` and writes NO verdict to the ledger.",
+      "run ends `cancelled` and writes NO verdict to the ledger. A review loop id, or the run id " +
+      "of any round of a running loop, cancels the whole loop.",
     {
-      runId: z.string().describe("Run id to cancel."),
+      runId: z.string().describe("Run id, review loop id or loop round run id to cancel."),
     },
     async ({ runId }) => {
       // A loop id, or the id of a round of a running loop, cancels the loop.
       const loop = loops?.get(runId) ?? loops?.findByRound(runId)
+      if (!loop && runId.startsWith(REVIEW_LOOP_ID_PREFIX)) {
+        return errorContent(`review loop '${runId}' ${LOST_LOOP}`)
+      }
       if (loop && (loop.status === "running" || loop.loopId === runId)) {
         const refusal = loops!.cancelRefusal(loop.loopId, callerSessionId)
         if (refusal) return errorContent(`review_cancel failed: ${refusal}`)

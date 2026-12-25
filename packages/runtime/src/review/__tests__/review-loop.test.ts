@@ -623,6 +623,28 @@ describe("review loop — cancel", () => {
     expect((await t.status(id)).status).toBe("cancelled")
   })
 
+  it("by the runId of a finished round cancels the loop that is still running", async () => {
+    const t = await boot([BLOCK])
+    author.steps.push(author.hold)
+    const id = await t.start()
+    await until(() => author.prompts.length === 1)
+    const roundId = (await t.status(id)).loop.rounds[0].runId
+    expect((await t.status(roundId)).status).toBe("done")
+
+    expect((await t.call("review_cancel", { runId: roundId })).body.cancelled).toBe(true)
+    expect((await t.status(id)).status).toBe("cancelled")
+  })
+
+  it("on an ended loop, and on its finished round, cancels nothing and keeps the verdict", async () => {
+    const t = await boot([PASS])
+    const { runId: id, loop } = (await t.run()).body
+    const roundId = loop.rounds[0].runId
+
+    expect((await t.call("review_cancel", { runId: id })).body).toMatchObject({ cancelled: false, status: "done" })
+    expect((await t.call("review_cancel", { runId: roundId })).body).toMatchObject({ cancelled: false, status: "done" })
+    expect(await t.status(id)).toMatchObject({ status: "done", verdict: "pass", loop: { stopReason: "pass" } })
+  })
+
   it("while waiting for the author: no request, the author is not killed", async () => {
     const t = await boot([BLOCK])
     author.steps.push(author.hold)
@@ -820,6 +842,9 @@ describe("review loop — failures of the loop itself", () => {
 
     expect(res.isError).toBe(true)
     expect(res.text).toContain("does not survive a restart")
+    const cancel = await restarted.call("review_cancel", { runId: id })
+    expect(cancel.isError).toBe(true)
+    expect(cancel.text).toBe(res.text)
     await t.call("review_cancel", { runId: id })
   })
 })

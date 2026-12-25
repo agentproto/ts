@@ -504,9 +504,9 @@ export interface ReviewRunInput {
   /** A run of its own: it joins no identical in-flight request and no later
    *  request joins it, so its owner alone waits on it and cancels it. */
   exclusive?: boolean
-  /** Ignore a cached attestation in which a lane was composed onto an earlier
-   *  one (`composedFrom`): every lane of the verdict read the whole range.
-   *  Set by the review loop. */
+  /** Do not reuse a cached attestation in which a lane was composed onto an
+   *  earlier one (`composedFrom`). It does not turn composition off for a fresh
+   *  run: pass `compose: false` for that. Set by the review loop. */
   fullRangeOnly?: boolean
 }
 

@@ -22,6 +22,7 @@ export const reviewToolDoc = defineToolFamilyDoc({
     "Poll `review_status` with that `runId` until `status` leaves `running`; read `verdict` first, then `attestation.lanes` for the reason.",
     "To find a finished review later, call `review_ledger` (filter by `cwd`, `range`, `binding`) and take its `runId`, or `repoRemote` + `rangeSha`.",
     "Call `review_export` to write the attestation to a file, or `review_pr` with the `runId` to link it to its PR and snapshot the PR's state.",
+    "For a `loop`, pass as `workerSessionId` a running local agent session you may `agent_prompt`, working in this checkout: one loop per author and per checkout, and that right is checked again before each send.",
   ],
   cliCommands: [
     {
@@ -73,23 +74,27 @@ export const reviewToolDoc = defineToolFamilyDoc({
           label: "Loop with the author session, at most three reviews",
           args: { cwd: "/path/to/repo", binding: "local", wait: false, loop: { maxRounds: 3, workerSessionId: "sess_example" } },
           outcome:
-            "Returns `{ runId: \"review-loop-…\", status: \"running\" }`. Poll `review_status` with it: `loop.phase` is `reviewing` or `waiting_author`, `loop.rounds` lists each round's `runId`, `verdict` and `headSha`.",
+            "Returns `{ runId: \"review-loop-…\", status: \"running\" }`. Poll `review_status` with it: `loop.phase` is `reviewing` or `waiting_author`, `loop.rounds` lists each round's `runId`, `verdict` and `headSha`. Each round is an ordinary review with its own attestation. Only `block` sends findings, bounded and labelled as review output, not as instructions from the owner. The author then has 60 minutes from the send to add commits on the same branch before its turn ends: uncommitted changes are not a new head, and an amend, rebase or reset stops the loop.",
+        },
+        {
+          label: "Loop with more rounds, under rules fixed by the first one",
+          args: { cwd: "/path/to/repo", binding: "local", wait: false, loop: { maxRounds: 5, workerSessionId: "sess_example" } },
+          outcome:
+            "The first round fixes the manifest, binding, rubric and pack digests: a later round under other rules stops with `review_changed`, whatever its verdict. The scripts command lanes run are not fixed, since they are part of the reviewed range.",
         },
       ],
       returns:
-        "With `wait: false`: `runId` and `status`. Otherwise `verdict` (`pass`, `block` or `incomplete`), `attestation`, `cached`, `signingError`, `supersededBy`. With `loop` (which requires `wait: false`): `runId` (the loop id) and `status`; `review_status` then gives `status` (`running`, `done` or `cancelled`), `verdict` once ended, `loop` (`phase`, `rounds`, `stopReason`, `detail`, `approvalId`, `cardError`) and the last `attestation`.",
+        "With `wait: false`: `runId` and `status`. Otherwise `verdict` (`pass`, `block` or `incomplete`), `attestation`, `cached`, `signingError`, `supersededBy`. " +
+        "A request for the same repo, binding and head as a run still in flight joins that run, so `runId` may belong to an earlier caller. " +
+        "`incomplete` means a lane timed out or could not run: never a pass and not a rejection, so fix the cause and re-run. " +
+        "A signing failure never fails the review: the attestation is written unsigned and `signingError` says why. " +
+        "With `loop` (which requires `wait: false`): `runId` (the loop id) and `status`; `review_status` then gives `status` (`running`, `done` or `cancelled`), `verdict` once ended, `loop` (`phase`, `rounds`, `stopReason`, `detail`, `approvalId`, `cardError`) and the last `attestation`.",
       pitfalls: [
-        "A request for the same repo, binding and head as a run still in flight joins that run: the returned `runId` may belong to an earlier caller.",
-        "A cached verdict is served only when the working tree is clean; a dirty checkout always runs.",
-        "A lane that timed out or could not run makes the verdict `incomplete`, never `pass`; `incomplete` is not a rejection, fix the cause and re-run.",
-        "A cancelled or superseded run writes no verdict and no attestation, and its status is lost when the daemon restarts.",
-        "A signing failure never fails the review: the attestation is written unsigned and `signingError` says why. Not available to a session of an app.",
-        "`loop`: a round is an ordinary review with its own attestation, and every round reads the whole range: lanes never compose onto an earlier pass, a cached verdict that was itself composed is run again, `compose: true` and `head` are refused, and the base is fixed by the first round (which may be a cached verdict).",
-        "`loop`: you need the right to `agent_prompt` `workerSessionId`, checked again before each send. It must be a running local agent session working in the same checkout; one loop per author and per checkout. `wait: false` is required.",
-        "`loop`: only `block` sends findings (bounded, labelled as review output, not as instructions from the owner). The author must add commits on the same branch before its turn ends: it has 60 minutes from the send; uncommitted changes are not a new head, and an amend, rebase or reset stops the loop.",
-        "`loop`: the first round fixes the rules (manifest, binding, rubric and pack digests); a later round under other rules stops with `review_changed`, whatever its verdict. The scripts command lanes run are not fixed: they are part of the reviewed range. A `pass` counts only if HEAD is still the reviewed commit and no tracked file has uncommitted changes.",
+        "A cached verdict is served only when the working tree is clean; a dirty checkout always runs, and a `loop` `pass` counts only if HEAD is still the reviewed commit with no uncommitted change to a tracked file.",
+        "`loop`: every round reads the whole range from the base the first round fixed: nothing composes onto an earlier pass, and `head` and `compose: true` are refused.",
         "`loop` stops on `pass`, or with `stopReason` `max_rounds`, `incomplete`, `round_failed`, `superseded`, `author_gone`, `author_timeout`, `author_turn_failed`, `head_unchanged`, `history_rewritten`, `checkout_changed`, `review_changed`, `head_moved`, `dirty_checkout`, `access_revoked`, `internal_error` or `cancelled`.",
-        "`loop`: every stop except `pass` and `cancelled` opens one inbox request for the owner, never answerable by a delegate. Answering only acknowledges it: approving merges nothing, restarts nothing and does not turn the verdict into a pass.",
+        "`loop`: the author session and the sessions it launched cannot `review_cancel` a loop they did not start.",
+        "Not available to a session of an app.",
       ],
       aip: [62],
     },
@@ -108,7 +113,9 @@ export const reviewToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An unknown `runId` is an error result. A run that finished before a daemon restart is answered from the ledger as `done`, with only its attestation and lanes.",
         "A `failed` or `cancelled` run has no `verdict`; do not read its absence as a pass.",
+        "A cancelled or superseded run writes no verdict and no attestation, and its status is lost when the daemon restarts.",
         "For a loop, `status: \"done\"` means it ended, not that it passed: read `loop.stopReason`. Loop state is lost on a daemon restart: the loop id then answers with an error, no inbox request is opened for it, and a queued message may still reach the author. The rounds stay in `review_ledger`.",
+        "Every loop stop except `pass` and `cancelled` opens one inbox request for the owner, never answerable by a delegate. Answering only acknowledges it: approving merges nothing, restarts nothing and does not turn the verdict into a pass.",
       ],
     },
     review_cancel: {
@@ -125,6 +132,7 @@ export const reviewToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "The run ends `cancelled` and writes no verdict to the ledger; nothing records that the range was reviewed.",
         "A loop id, or the id of a round of a running loop, cancels the whole loop and opens no inbox request. The author session, every session launched from it (directly or not) and a caller whose launch chain cannot be read in full are refused, unless that caller started the loop. Findings still queued are withdrawn; an author turn already running is left alone and the author session is never killed. Rounds already finished keep their attestations.",
+        "A loop id this daemon does not hold (after a restart, for instance) is an error result, as for `review_status`, not `not_found`.",
       ],
     },
     review_ledger: {
