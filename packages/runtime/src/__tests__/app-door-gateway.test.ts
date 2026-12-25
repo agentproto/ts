@@ -31,6 +31,8 @@ vi.mock("@agentproto/command-sandbox", async original => {
 
 // Real daemons, several calls each: the usual 5 s is too close on a loaded machine.
 vi.setConfig({ testTimeout: 20_000 })
+// The same goes for what is waited for: the usual limit is 1 s.
+const waitFor = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 15_000 })
 
 const APP = "@acme/app", OTHER = "@acme/other"
 const freePort = (): Promise<number> =>
@@ -122,7 +124,7 @@ const operator = async (name: string, args: Record<string, unknown>): Promise<An
 const runApp = async (prompt = "Work."): Promise<StartOptions> => {
   const before = starts.length
   await operator("app_run", { appId: APP, prompt })
-  await vi.waitFor(() => expect(starts.length).toBeGreaterThan(before))
+  await waitFor(() => expect(starts.length).toBeGreaterThan(before))
   return starts.at(-1)!
 }
 const sessionIdOf = (o: StartOptions): string => o.env!.AGENTPROTO_SESSION_ID!
@@ -218,14 +220,14 @@ describe("the session of an app, with apps.door on", () => {
     expect(again.fsZones!.localPorts).toHaveLength(1)
     expect(await asAgent(again, async c => (await c.listTools()).tools.length)).toBe(APP_SESSION_TOOLS.size)
     await withClient(`${gateway.url}/mcp?callerSessionId=${sessionIdOf(again)}`, {}, c => callWith(c, "agent_start", { adapter: "mock", prompt: "x" }))
-    await vi.waitFor(() => expect(starts.length).toBe(3))
+    await waitFor(() => expect(starts.length).toBe(3))
     expect(starts[2]!.fsZones!.localPorts).toHaveLength(1)
     const { workflows } = matter(await readFile(join(appDir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }
     // The step keeps its access while it works, and loses it with its session.
     let finish = (): void => {}
     working = new Promise(resolve => { finish = resolve })
     await operator("workflow_run_file", { path: join(appDir, workflows[0]!.path) })
-    await vi.waitFor(() => expect(starts.length).toBe(4))
+    await waitFor(() => expect(starts.length).toBe(4))
     const step = starts[3]!
     // Its access is its only way in: at the daemon's usual address it is not one of the sessions excused for having no token.
     const { sessionStartedWithoutToken } = await import("../sessions/credentials.js")
@@ -233,13 +235,13 @@ describe("the session of an app, with apps.door on", () => {
     expect(step.fsZones!.localPorts).toHaveLength(1)
     expect(await asAgent(step, async c => (await c.listTools()).tools.length)).toBe(APP_SESSION_TOOLS.size)
     finish()
-    await vi.waitFor(async () => { await expect(asAgent(step, c => c.listTools())).rejects.toThrow() })
+    await waitFor(async () => { await expect(asAgent(step, c => c.listTools())).rejects.toThrow() })
   })
 
   it("loses its access when it ends, and when the daemon stops", async () => {
     const o = await runApp()
     await operator("agent_kill", { sessionId: sessionIdOf(o) })
-    await vi.waitFor(async () => { await expect(asAgent(o, c => c.listTools())).rejects.toThrow() })
+    await waitFor(async () => { await expect(asAgent(o, c => c.listTools())).rejects.toThrow() })
     const next = await runApp("Work again.")
     expect(await asAgent(next, async c => (await c.listTools()).tools.length)).toBe(APP_SESSION_TOOLS.size)
     await gateway.stop()
@@ -248,7 +250,7 @@ describe("the session of an app, with apps.door on", () => {
 
   it("leaves a session of no app as it was", async () => {
     await operator("agent_start", { adapter: "mock", prompt: "x", cwd: workspace })
-    await vi.waitFor(() => expect(starts.length).toBe(1))
+    await waitFor(() => expect(starts.length).toBe(1))
     expect(starts[0]!.fsZones).toBeUndefined()
     expect(starts[0]!.mcpServers![0]!.ref).toContain(gateway.url)
   })
@@ -279,17 +281,17 @@ describe.each([[true], [false]])("an agent of an app that runs without the harne
   it("is started that way when it is run, restarted, and in the step of a workflow", async () => {
     working = new Promise(() => {}) // the sessions stay, so that they can be looked at
     await operator("app_run", { appId: BARE, prompt: "Work." })
-    await vi.waitFor(() => expect(starts.length).toBe(1))
+    await waitFor(() => expect(starts.length).toBe(1))
     await operator("session_restart", { sessionId: sessionIdOf(starts[0]!) })
-    await vi.waitFor(() => expect(starts.length).toBe(2))
+    await waitFor(() => expect(starts.length).toBe(2))
     await runStep()
-    await vi.waitFor(() => expect(starts.length).toBe(3))
+    await waitFor(() => expect(starts.length).toBe(3))
     for (const [i, o] of starts.entries()) {
       expect(nativeToolsOf(o), String(i)).toBe("none")
       expect(o.fsZones!.localPorts?.length, String(i)).toBe(door ? 1 : undefined)
     }
     for (const o of [starts[1]!, starts[2]!]) {
-      await vi.waitFor(() => expect(gateway.sessions.get(sessionIdOf(o))?.toolRestrictions).toEqual({ allowTools: ["file_read"], native: "none" }))
+      await waitFor(() => expect(gateway.sessions.get(sessionIdOf(o))?.toolRestrictions).toEqual({ allowTools: ["file_read"], native: "none" }))
       if (door) expect(await asAgent(o, async c => (await c.listTools()).tools.map(t => t.name))).toEqual(["file_read"])
     }
   })
@@ -300,7 +302,7 @@ describe.each([[true], [false]])("an agent of an app that runs without the harne
       expect((await callWith(c, "app_run", { appId: BARE, prompt: "Work." })).text).toMatch(/without built-in tools/)
     })
     await runStep()
-    await vi.waitFor(async () => expect((await operator("workflow_list", {})).text).toMatch(/"status": *"failed"/))
+    await waitFor(async () => expect((await operator("workflow_list", {})).text).toMatch(/"status": *"failed"/))
     expect(starts).toEqual([])
   })
 })

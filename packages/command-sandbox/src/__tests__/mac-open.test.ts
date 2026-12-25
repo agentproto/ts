@@ -64,11 +64,11 @@ describe.runIf(runs)("an app session cannot ask macOS to open files or applicati
   }, 60_000)
 
   it("nor to send a message to an application", () => {
-    // Asks the system what the profile allows; nothing is sent.
+    // Asks the system what the profile allows; nothing is sent. Six programs are started, several seconds on a slow machine.
     const ask = "import ctypes,os,sys;print(ctypes.CDLL('/usr/lib/libSystem.dylib').sandbox_check(os.getpid(),sys.argv[1].encode(),0))"
     for (const ports of [undefined, [4000]]) {
       const answer = (op: string) => confined(["/usr/bin/python3", "-c", ask, op], ports).stdout.trim()
       expect([answer("lsopen"), answer("appleevent-send"), answer("process-fork")], String(ports)).toEqual(["1", "1", "0"])
     }
-  })
+  }, 60_000)
 })
