@@ -51,7 +51,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
@@ -1153,7 +1153,7 @@ export async function performAppCall(
   // knows - a start through an unavailable root is refused and creates
   // nothing (APP_DATA_UNAVAILABLE / APP_DATA_MISSING / APP_DATA_CONFLICT).
   try {
-    await assertAppStartable(appRegistry, provider)
+    assertHostRecentEnough(appRegistry, provider); await assertAppStartable(appRegistry, provider)
   } catch (err) {
     return {
       ok: false,
@@ -1685,7 +1685,7 @@ export async function performInstall(
 
   if (!handle.id) return { ok: false, error: "the app has no `id` — set one in defineApp()/APP.md frontmatter to install it." }
   const takeover = installRefusal(handle.id, dir, appRegistry.getApp(handle.id)?.dir)
-  if (takeover) return { ok: false, error: `app_install: ${takeover}` }
+  const tooOld = takeover ?? minimumReleaseProblem({ appId: handle.id, minimum: handle.requirements.agentproto, release: appRegistry.hostRelease }); if (tooOld) return { ok: false, error: `app_install: ${tooOld}` }
 
   // AIP-53 `data.config`: the EXAMPLE belongs in code and must exist there;
   // the REAL file is resolved in the data dir (seeded below). Refuse the
@@ -1899,7 +1899,7 @@ export async function performInstall(
     agents: refs.agents,
     workflows: refs.workflows, ...(await declaredWorkflowDigests(refs.workflows)),
     unvalidatedAgentTools,
-    ...(handle.requires ? { requires: handle.requires } : {}),
+    ...(handle.requires ? { requires: handle.requires } : {}), ...(handle.requirements.agentproto !== undefined ? { requiresAgentproto: handle.requirements.agentproto } : {}),
     ...(handle.appRequirements.length > 0 ? { requiresApps: handle.appRequirements } : {}),
     ...(handle.exposes.agents.length > 0 ||
     handle.exposes.workflows.length > 0 ||
@@ -2402,7 +2402,7 @@ export function buildAppServiceEnsurer(
     // callers report the throw their own way (an install warns, the boot
     // re-ensure collects it per app, the periodic sweep retries when the
     // root comes back).
-    await assertAppStartable(deps.appRegistry, app)
+    assertHostRecentEnough(deps.appRegistry, app); await assertAppStartable(deps.appRegistry, app)
     const workspaceSlug = await ensureAppWorkspace({
       appId: app.appId,
       dir,
@@ -3335,7 +3335,7 @@ export function registerAppTools(
       // must be the ones the host knows - nothing is created on an
       // unavailable or unknown root.
       try {
-        await assertAppStartable(appRegistry, installed)
+        assertHostRecentEnough(appRegistry, installed); await assertAppStartable(appRegistry, installed)
       } catch (err) {
         return errorResult(`app_run: ${err instanceof Error ? err.message : String(err)}`)
       }

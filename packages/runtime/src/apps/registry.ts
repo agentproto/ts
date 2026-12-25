@@ -114,6 +114,9 @@ export interface InstalledApp {
    *  Absent on records written before the field existed; those keep working
    *  via `requires` alone (dependency checks) but declare no call surface. */
   readonly requiresApps?: readonly AppRequirement[]
+  /** `requires.agentproto`: the oldest agentproto release the app runs on
+   *  (`apps/install/minimum-release.ts`). Absent = no minimum. */
+  readonly requiresAgentproto?: string
   /** The app's `exposes` block — the surface OTHER apps may consume:
    *  `workflows` ids are what a consumer's `requires.apps[].workflows` may
    *  name and what `app_call` checks against. Absent = exposes nothing. */
@@ -338,6 +341,10 @@ export interface AppRegistryRepair {
 }
 
 export interface AppRegistry {
+  /** The agentproto release this host counts as when an app declares a
+   *  minimum. For a build made from a checkout, the release it is about to
+   *  become. Absent = unknown: an app that declares a minimum is refused. */
+  readonly hostRelease?: string
   /** Records that loaded partial or malformed, plus installed apps whose
    *  `dir` is gone (see {@link AppRegistryIssue}). */
   listIssues(): AppRegistryIssue[]
@@ -563,6 +570,8 @@ export function createAppRegistry(opts?: {
    *  non-persisting (test) registry: `stateDir` stays unset so ledgers
    *  keep falling back under the app's dataDir. */
   stateRoot?: string
+  /** See {@link AppRegistry.hostRelease}. */
+  hostRelease?: string
 }): AppRegistry {
   const persistPath = opts?.persistPath ?? DEFAULT_PERSIST_PATH()
   const shouldPersist = opts?.persist ?? opts?.persistPath !== undefined
@@ -623,6 +632,7 @@ export function createAppRegistry(opts?: {
   const dataAvailabilityIssues: AppRegistryIssue[] = []
 
   return {
+    ...(opts?.hostRelease !== undefined ? { hostRelease: opts.hostRelease } : {}),
     listIssues() {
       const dirMissing: AppRegistryIssue[] = state.apps
         .filter(a => !existsSync(a.dir))

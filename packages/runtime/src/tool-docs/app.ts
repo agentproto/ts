@@ -69,7 +69,7 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Downloads the bundle and verifies its digest before installing anything.",
         },
       ],
-      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing).",
+      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`; nothing installed is changed or removed.",
       pitfalls: [
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",

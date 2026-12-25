@@ -382,7 +382,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (verbIdx === -1) {
     if (argv.includes("--version") || argv.includes("-v")) {
       const build = __CLI_BUILD_SHA__
-        ? ` (${__CLI_BUILD_SHA__}, built ${__CLI_BUILT_AT__})`
+        ? ` (${__CLI_BUILD_SHA__}, built ${__CLI_BUILT_AT__}${__CLI_RELEASE__ ? `, counts as ${__CLI_RELEASE__}` : ""})`
         : ""
       process.stdout.write(`agentproto ${__CLI_VERSION__}${build}\n`)
       // Freshness is strictly opt-in (--check-updates): --version runs in

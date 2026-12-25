@@ -770,7 +770,7 @@ export interface DaemonHealthInfo {
   url: string
   version?: string | null
   /** Build identity of the running binary — see the runtime's meta.build. */
-  build?: { sha?: string; builtAt?: string; source?: string } | null
+  build?: { sha?: string; builtAt?: string; source?: string; release?: string } | null
   pid?: number
   node?: string
   entry?: string | null
@@ -917,6 +917,7 @@ export function renderBuild(build: DaemonHealthInfo["build"]): string {
     build.source,
     build.sha || undefined,
     build.builtAt ? `built ${build.builtAt}` : undefined,
+    build.release ? `counts as ${build.release}` : undefined,
   ].filter((p): p is string => typeof p === "string" && p.length > 0)
   return parts.length > 0 ? ` (${parts.join(", ")})` : ""
 }

@@ -96,7 +96,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`runId` and `status`, same as `workflow_start`.",
-      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`.", "A session of an app can only run the workflows its app declares in its manifest."],
+      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`.", "A session of an app can only run the workflows its app declares in its manifest. A workflow of an app whose `requires.agentproto` is newer than this daemon is refused."],
       aip: [15, 58],
     },
     workflow_list: {
@@ -162,7 +162,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Refused on a `done` or still running run: there is nothing to retry from.",
         "The new workspace is a copy of the old run's `scratch/` and `artifacts/`, so a fix made in the old workspace carries over.",
-        "A session of an app only reaches the runs of that app, and a run whose app is no longer installed cannot be retried.",
+        "A session of an app only reaches the runs of that app, and a run whose app is no longer installed, or needs a newer agentproto (`requires.agentproto`), cannot be retried.",
       ],
       aip: [58],
     },

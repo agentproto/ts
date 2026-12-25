@@ -116,7 +116,7 @@ export {
   dataDirEnvWarning,
 } from "./data-dir-env-usage.js"
 export type { DataDirEnvUsage } from "./data-dir-env-usage.js"
-export { versionSatisfies } from "./version-range.js"
+export { isRelease, versionAtLeast, versionSatisfies } from "./version-range.js"
 export type {
   AppDefinition,
   AppExposedTool,

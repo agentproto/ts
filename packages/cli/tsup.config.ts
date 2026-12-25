@@ -1,9 +1,11 @@
 import { execSync } from "node:child_process"
 import { copyFile, cp } from "node:fs/promises"
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { createTsupConfig } from "@agentproto/tooling/tsup/base"
+import { pendingRelease } from "./scripts/pending-release.mjs"
 
-const { version } = JSON.parse(
+const { name, version } = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf8")
 )
 
@@ -24,12 +26,15 @@ const gitSha = (() => {
   }
 })()
 const builtAt = new Date().toISOString()
+// Read by the check of an app's `requires.agentproto`, and shown next to the version.
+const release = pendingRelease({ dir: fileURLToPath(new URL("../../.changeset", import.meta.url)), name, version }) ?? ""
 
 export default createTsupConfig({
   define: {
     __CLI_VERSION__: JSON.stringify(version),
     __CLI_BUILD_SHA__: JSON.stringify(gitSha),
     __CLI_BUILT_AT__: JSON.stringify(builtAt),
+    __CLI_RELEASE__: JSON.stringify(release),
   },
   banner: `/**
  * @agentproto/cli v${version}

@@ -102,7 +102,7 @@ import { loadWorkspacesConfig, getActiveWorkspace } from "../config/workspaces-c
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/boundary.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
-import { withDeclaringApp } from "../apps/workflow-file-owner.js"
+import { withDeclaringApp } from "../apps/workflow-file-owner.js"; import { assertAppsRecentEnough, retryAppProblem } from "../apps/install/minimum-release.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
@@ -2161,7 +2161,7 @@ export function createWorkflowRunner(opts: {
    * ledger (`<stateDir>/events.jsonl`, `by: "runner"`). Omitted ⇒ no
    * ledger writes, behaviour unchanged.
    */
-  appRegistry?: Pick<AppRegistry, "getApp" | "listApps">
+  appRegistry?: Pick<AppRegistry, "getApp" | "listApps" | "hostRelease">
   /** Stable id for THIS process/instance, stamped onto every lease this
    *  runner takes out (`WorkflowRun.lease.ownerId`). Defaults to a fresh
    *  `randomUUID()` per runner — override only to simulate a specific owner
@@ -2823,6 +2823,7 @@ export function createWorkflowRunner(opts: {
 
   const runner: WorkflowRunner = {
     start: async (input) => {
+      assertAppsRecentEnough(opts.appRegistry, input.appId) // the named app only: these stages are the caller's, a shared workflow id proves nothing
       const runId = `wfrun_${randomUUID()}`
       // AIP-58 §4 — allocated BEFORE the run record so `workspace` is
       // recorded even though execution hasn't started yet (mirrors F25's
@@ -2946,7 +2947,7 @@ export function createWorkflowRunner(opts: {
     },
 
     startFromFile: async (given) => {
-      const args = withDeclaringApp(given, opts.appRegistry)
+      const args = withDeclaringApp(given, opts.appRegistry); assertAppsRecentEnough(opts.appRegistry, args.appId, args.path)
       if (!compileWorkflow) {
         throw new Error(
           "workflow file execution requires a compileWorkflow callback to be configured on the runner",
@@ -3397,9 +3398,8 @@ export function createWorkflowRunner(opts: {
         return { ok: false, error: "not_retryable", message: `run "${originalRunId}" is ${label} — only a failed or cancelled run can be retried` }
       }
       // The agents of an app's run get their boundary from the installed app: without it they would have none.
-      if (orig.appId !== undefined && opts.appRegistry !== undefined && opts.appRegistry.getApp(orig.appId) === undefined) {
-        return { ok: false, error: "not_retryable", message: `run "${originalRunId}" belongs to app '${orig.appId}', which is not installed any more` }
-      }
+      const appProblem = retryAppProblem(opts.appRegistry, orig)
+      if (appProblem !== undefined) return { ok: false, error: "not_retryable", message: `run "${originalRunId}" ${appProblem}` }
 
       // Rebuild the SAME runtime workflow the original run executed —
       // either a recompiled WORKFLOW.md (`startFromFile`) or a re-translated

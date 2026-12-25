@@ -58,6 +58,11 @@ describe("buildCatalogEntry", () => {
     expect(AppCatalogEntrySchema.safeParse({ ...entry, replaces: "" }).success).toBe(false)
   })
 
+  it("carries the app's minimum agentproto release", () => {
+    expect(buildCatalogEntry({ ...base, minAgentprotoVersion: "2.1.0" }).minAgentprotoVersion).toBe("2.1.0")
+    expect(buildCatalogEntry(base)).not.toHaveProperty("minAgentprotoVersion")
+  })
+
   it("builds a schema-valid bundle entry with a free license", () => {
     const entry = buildCatalogEntry(base)
     expect(AppCatalogEntrySchema.parse(entry)).toEqual(entry)

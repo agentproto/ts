@@ -16,7 +16,7 @@ export const defaultAppsJsonPath = (): string => join(agentprotoHome(), "apps.js
 
 export async function installAppDirOffline(
   dir: string,
-  opts?: { dataDir?: string; persistPath?: string; repoint?: boolean },
+  opts?: { dataDir?: string; persistPath?: string; repoint?: boolean; /** The release of the program that installs, for an app that declares a minimum. */ hostRelease?: string },
 ): Promise<{ ok: true; record: InstalledApp } | { ok: false; error: string }> {
   // Same config the daemon boots with, so an offline install resolves the
   // data plan exactly as `app_install {dir}` would: `apps.dataRoot` /
@@ -32,6 +32,7 @@ export async function installAppDirOffline(
     persist: true,
     persistPath: opts?.persistPath ?? defaultAppsJsonPath(),
     ...(stateRoot !== undefined ? { stateRoot } : {}),
+    ...(opts?.hostRelease !== undefined ? { hostRelease: opts.hostRelease } : {}),
   })
   return performInstall(dir, registry, async () => [], undefined, {
     skipDaemonChecks: true,
