@@ -2,7 +2,8 @@
  * MCP tools for the review primitive (`@agentproto/review`):
  *
  *   review_run     run a REVIEW.md binding over a git range → attestation
- *                  (ledger hit ⇒ the cached verdict, `cached: true`)
+ *                  (ledger hit ⇒ the cached verdict, `cached: true`); with
+ *                  `loop`, a bounded review/correction loop (`loop.ts`)
  *   review_status  poll a run started with `wait: false`
  *   review_cancel  cancel a running review (lane sessions are killed)
  *   review_ledger  list recorded attestations
@@ -26,6 +27,14 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { ledgerKeyOf, rangeSha as computeRangeSha, type Attestation, type ReviewPrRef } from "@agentproto/review"
+import {
+  createReviewLoops,
+  REVIEW_LOOP_ID_PREFIX,
+  REVIEW_LOOP_MAX_ROUNDS,
+  type ReviewLoop,
+  type ReviewLoopDeps,
+  type ReviewLoops,
+} from "./loop.js"
 import { withPr, withPrStatus, type LedgerAnnotations, type LedgerEntry, type ReviewLedger } from "./ledger.js"
 import {
   execGh,
@@ -67,6 +76,41 @@ function runView(run: ReviewRun): Record<string, unknown> {
     ...(run.attestation ? { attestation: run.attestation } : {}),
     ...(run.ledgerPath ? { ledgerPath: run.ledgerPath } : {}),
   }
+}
+
+/** The reply shape for a loop: `runId` is the loop id, `loop` its state. */
+function loopView(loop: ReviewLoop): Record<string, unknown> {
+  const { loopId, status, attestation, ...state } = loop
+  // No verdict while the loop runs, and never `pass` unless it ended on one.
+  const verdict =
+    status !== "running" && attestation && (attestation.verdict !== "pass" || state.stopReason === "pass")
+      ? attestation.verdict
+      : undefined
+  return {
+    runId: loopId,
+    status,
+    ...(verdict ? { verdict } : {}),
+    loop: state,
+    ...(attestation ? { attestation } : {}),
+  }
+}
+
+const LOST_LOOP =
+  "is not held by this daemon. Loop state lives in memory and does not survive a restart: no inbox request was or " +
+  "will be opened for it, findings already queued to the author may still be delivered, and the rounds' " +
+  "attestations are in `review_ledger`."
+
+/** One loop registry per runner: the MCP server is rebuilt per connection,
+ *  the loops must outlive it. */
+const loopRegistries = new WeakMap<ReviewRunner, ReviewLoops>()
+
+function loopsFor(runner: ReviewRunner, deps: Omit<ReviewLoopDeps, "runner">): ReviewLoops {
+  let loops = loopRegistries.get(runner)
+  if (!loops) {
+    loops = createReviewLoops({ ...deps, runner })
+    loopRegistries.set(runner, loops)
+  }
+  return loops
 }
 
 /** Compact `review_ledger` row. `pr`: the annotation link, else the one
@@ -246,11 +290,14 @@ export interface RegisterReviewToolsOptions {
    *  id only), so a caller without sessions-registry access still works,
    *  just without the subtree expansion. */
   resolveSubtree?: (sessionId: string) => readonly string[]
+  /** What `review_run({loop})` needs beyond the runner. Omitted ⇒ `loop` is refused. */
+  loop?: Omit<ReviewLoopDeps, "runner">
 }
 
 export function registerReviewTools(server: McpServer, opts: RegisterReviewToolsOptions): void {
   const { runner, callerSessionId, resolveSubtree } = opts
   const gh = opts.gh ?? execGh
+  const loops = opts.loop ? loopsFor(runner, opts.loop) : undefined
 
   // ── review_run ────────────────────────────────────────────────
   server.tool(
@@ -263,7 +310,9 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
       "never a pass). The attestation is written to the daemon's review ledger keyed by " +
       "(repoRemote, manifestSha, binding, rangeSha); a prior clean pass/block for the same key " +
       "is returned with `cached: true` unless `nocache`. Blocks until done by default; pass " +
-      "`wait: false` for a runId to poll with `review_status`.",
+      "`wait: false` for a runId to poll with `review_status`. With `loop`, a `block` sends the " +
+      "findings to the author session and reviews its new commits, round after round, each round " +
+      "reading the whole range.",
     {
       cwd: z.string().describe("Any directory inside the git repo to review."),
       manifestPath: z
@@ -301,10 +350,23 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
             "line of work: the same checkout, or the same branch with an ancestor head. Sibling/stacked branches are " +
             "left alone. Cancelled runs write no verdict. Default false — gates that re-run on every push should pass true.",
         ),
+      loop: z
+        .object({
+          maxRounds: z.number().int().min(1).max(REVIEW_LOOP_MAX_ROUNDS).describe("Most reviews the loop runs."),
+          workerSessionId: z
+            .string()
+            .describe("The author session: you must be allowed to `agent_prompt` it, and it must work in this checkout."),
+        })
+        .strict()
+        .optional()
+        .describe(
+          "Loop until `pass`: on `block`, send the findings to the author and review its new head. Every round reads " +
+            "the whole range. Any other stop opens one inbox request. Not with `head` or `compose: true`.",
+        ),
     },
     async (input) => {
       try {
-        const run = runner.start({
+        const request = {
           cwd: input.cwd,
           ...(input.manifestPath !== undefined ? { manifestPath: input.manifestPath } : {}),
           ...(input.binding !== undefined ? { binding: input.binding } : {}),
@@ -316,7 +378,22 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
           ...(input.requesterSessionId !== undefined ? { requesterSessionId: input.requesterSessionId } : {}),
           ...(input.pr ? { pr: input.pr as ReviewPrRef } : {}),
           ...(input.supersede ? { supersede: true } : {}),
-        })
+        }
+        if (input.loop) {
+          if (!loops) return errorContent("review_run: `loop` is not available on this daemon")
+          const started = await loops.start({
+            run: request,
+            maxRounds: input.loop.maxRounds,
+            workerSessionId: input.loop.workerSessionId,
+            ...(callerSessionId ? { callerSessionId } : {}),
+            wait: input.wait !== false,
+          })
+          if (!started.ok) return errorContent(`review_run failed: ${started.message}`)
+          const { loopId } = started.loop
+          if (input.wait === false) return jsonContent({ runId: loopId, status: started.loop.status })
+          return jsonContent(loopView((await loops.wait(loopId)) ?? started.loop))
+        }
+        const run = runner.start(request)
         if (input.wait === false) return jsonContent({ runId: run.runId, status: run.status })
         const finished = (await runner.wait(run.runId)) ?? run
         const view = runView(finished)
@@ -337,9 +414,14 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
       runId: z.string().describe("Run id returned by `review_run`."),
     },
     async ({ runId }) => {
+      if (runId.startsWith(REVIEW_LOOP_ID_PREFIX)) {
+        const loop = loops?.get(runId)
+        return loop ? jsonContent(loopView(loop)) : errorContent(`review loop '${runId}' ${LOST_LOOP}`)
+      }
       const run = await runner.status(runId)
       if (!run) return errorContent(`review run '${runId}' not found`)
-      return jsonContent(runView(run))
+      const loopId = loops?.findByRound(runId)?.loopId
+      return jsonContent({ ...runView(run), ...(loopId ? { loopId } : {}) })
     },
   )
 
@@ -353,6 +435,13 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
       runId: z.string().describe("Run id to cancel."),
     },
     async ({ runId }) => {
+      // A loop id, or the id of a round of a running loop, cancels the loop.
+      const loop = loops?.get(runId) ?? loops?.findByRound(runId)
+      if (loop && (loop.status === "running" || loop.loopId === runId)) {
+        const cancelled = loops!.cancel(loop.loopId)
+        await loops!.wait(loop.loopId)
+        return jsonContent({ runId, cancelled, status: loop.status })
+      }
       const cancelled = runner.cancel(runId)
       const run = await runner.status(runId)
       return jsonContent({ runId, cancelled, status: run?.status ?? "not_found" })

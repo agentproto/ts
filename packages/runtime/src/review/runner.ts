@@ -501,6 +501,9 @@ export interface ReviewRunInput {
    *  ancestor of this one; a detached HEAD only matches its own checkout.
    *  Gates should pass `true`; the default is `false`. */
   supersede?: boolean
+  /** A run of its own: it joins no identical in-flight request and no later
+   *  request joins it, so its owner alone waits on it and cancels it. */
+  exclusive?: boolean
 }
 
 export type ReviewRunStatus = "running" | "done" | "failed" | "cancelled"
@@ -839,7 +842,7 @@ export function createReviewRunner(opts: CreateReviewRunnerOptions): ReviewRunne
     status,
     start(input) {
       const key = requestKey(input)
-      const existing = inflight.get(key)
+      const existing = input.exclusive ? undefined : inflight.get(key)
       if (existing) {
         const live = runs.get(existing)
         // Join only while the in-flight run is still about the head this
@@ -860,7 +863,7 @@ export function createReviewRunner(opts: CreateReviewRunnerOptions): ReviewRunne
           : {}),
       }
       const abort = new AbortController()
-      inflight.set(key, run.runId)
+      if (!input.exclusive) inflight.set(key, run.runId)
       const done = execute(run, input, abort.signal)
         .then(() => {
           run.status = abort.signal.aborted ? "cancelled" : "done"

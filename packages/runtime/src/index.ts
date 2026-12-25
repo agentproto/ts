@@ -5349,7 +5349,7 @@ export async function createGateway(
     // ledger/export over the gateway-singleton runner + ledger above. The
     // calling session (if any) parents the agent lanes' reviewer sessions.
     registerReviewTools(server, {
-      runner: reviewRunner,
+      runner: reviewRunner, loop: { registry: sessions, sessionEvents, approvals: approvalsEngine },
       ...(callerSessionId ? { callerSessionId } : {}),
       // `review_ledger({requesterSessionId, subtree: true})` — expand to the
       // requester's whole subtree via the same BFS session_tree/session_list
