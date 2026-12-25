@@ -205,7 +205,9 @@ describe("who asked, read from the record", () => {
   it("nothing recorded reads as absent", () => {
     expect(readApproval({ ...base })!.requester).toBeUndefined()
     expect(readApproval({ ...base, requestedBy: "x" })!.requester).toBeUndefined()
-    expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toBeUndefined()
+  })
+  it("a record that names a requester this page cannot read is unrecognised, never the operator", () => {
+    expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toEqual({ kind: "unrecognised" })
   })
 })
 

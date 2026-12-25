@@ -25,7 +25,7 @@ import { edgeVetted } from "../edge.js"
 const ROUTE = /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/
 const BODY_LIMIT = 8 * 1024
 /** The routes through which a page acts with the app's tools or links: closed to a device token, valid or not, for now. */
-const ACTING_ROUTE = /^\/apps\/.+\/(tool-call|link-auth|external-blob)(\/|$)/
+const ACTING_ROUTE = /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 
 const send = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })

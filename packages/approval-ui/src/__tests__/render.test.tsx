@@ -301,7 +301,7 @@ describe("who asked", () => {
     expect(asked()).toBe("The operator (local request)")
   })
   it("unknown when the record does not say", () => {
-    render(<ApprovalCard approval={item()} />)
+    render(<ApprovalCard approval={item({ requester: undefined })} />)
     expect(asked()).toBe("unknown")
   })
   it("a session the sender named is shown as named, not as an identity", () => {
