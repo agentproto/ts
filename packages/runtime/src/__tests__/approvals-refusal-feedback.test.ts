@@ -61,6 +61,10 @@ afterEach(async () => {
 const open = (over: Record<string, unknown> = {}, sessionId = "sess_req") =>
   engine.request({ kind: "send", title: "Send the invoice", preview: {}, payload: { n: Math.random() }, ...over }, { sessionId }).id
 
+/** A request the operator opened on behalf of a session. */
+const openFor = (originSessionId: string) =>
+  engine.request({ kind: "send", title: "Send the invoice", preview: {}, payload: { n: Math.random() }, originSessionId }, { operator: true }).id
+
 const evidence = (reason: string | undefined, actorId: string | undefined = OWNER) => ({
   ipAddress: "127.0.0.1",
   userAgent: "test",
@@ -137,6 +141,15 @@ describe("a refusal the owner gave a reason for", () => {
     expect(await refsOf()).toEqual([id])
   })
 
+  it("opened by the operator for an active session, takes neither that session's store nor its agent", async () => {
+    const root = join(dir, "agent-store")
+    rows.set("sess_origin", { cwd: dir, meta: { agentId: "bookkeeper", memoryStoreRoot: root } })
+    boot()
+    await refuse(openFor("sess_origin"), "not this one")
+    expect((await proposals()).map(p => p.tags)).toEqual([["global"]])
+    expect(await proposals(root)).toEqual([])
+  })
+
   it("counts when the owner refuses during a group step they belong to", async () => {
     boot()
     const id = open({ facts: { responders: [{ all: ["owner", "operator://editor"] }, { who: "owner" }] } })
@@ -205,6 +218,13 @@ describe("nothing is proposed", () => {
     rows.set("sess_off", { cwd: dir, meta: { memory: "disabled" } })
     boot()
     await refuse(open({}, "sess_off"), "no")
+    await onlyControl()
+  })
+
+  it("for a request opened by the operator for a session with memory.enabled: false", async () => {
+    rows.set("sess_off", { cwd: dir, meta: { memory: "disabled" } })
+    boot()
+    await refuse(openFor("sess_off"), "no")
     await onlyControl()
   })
 

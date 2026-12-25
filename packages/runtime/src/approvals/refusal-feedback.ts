@@ -65,9 +65,11 @@ export function wireRefusalFeedback(opts: RefusalFeedbackOptions): RefusalFeedba
     if ((await loadConfig()).memory?.captureRefusals !== true) return
     const requester = "sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined
     const meta = requester === undefined ? undefined : opts.sessions.get(requester)?.meta
-    if (meta?.memory === "disabled") return
-    // A session the request was only opened FOR (`originSessionId`, a claim) narrows the scope, never picks a store or a tag.
-    const scope = memoryScopeOf(callerScopes.resolve(requester ?? record.originSessionId, opts.sessions))
+    // A session the request was only opened FOR (`originSessionId`, a claim) restricts, never picks a store or a tag:
+    // its `memory.enabled: false` stops the write, and its node scope applies.
+    const concerned = requester ?? record.originSessionId
+    if (concerned !== undefined && opts.sessions.get(concerned)?.meta?.memory === "disabled") return
+    const scope = memoryScopeOf(callerScopes.resolve(concerned, opts.sessions))
     // The agent the daemon bound at spawn (`meta.agentId`, the id `agent:` anchors match). Inside a node tree `global`
     // would widen the item to the whole tree: there the store's own default (the session's node) applies.
     const tags = meta?.agentId ? [`agent:${meta.agentId}`] : scope && scope.nodes.length > 0 ? [] : ["global"]
