@@ -226,6 +226,10 @@ export interface InstalledApp {
 export interface AppRunSession {
   readonly agentId: string
   readonly sessionId: string
+  /** Set when the app imposed no harness: the one the runtime chose for this
+   *  session, and why (`present-agent.ts`). */
+  readonly harness?: string
+  readonly harnessReason?: string
 }
 
 export interface AppRun {
