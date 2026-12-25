@@ -54,6 +54,9 @@ const retrySchema = z.object({
 const RETRY_DESCRIBE =
   "Re-run a failed `tool` or `command` action in the same run: up to `attempts` more times (1-5), waiting `delayMs` before each. Recorded once, with the last attempt's outcome, so a transient failure that a retry clears does not count toward `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions."
 
+const NOTIFY_TO_DESCRIBE =
+  "Who is told when a run fails (`notify: \"onFailure\"`, `tool` jobs) or the job auto-pauses, before its owner or creator: a session id, or `label:<label>` resolved at send time to the live session carrying that label."
+
 const CRON_RUN_WAIT_MS = 45_000
 
 const RUN_IN_PROGRESS_HINT =
@@ -140,6 +143,7 @@ export function registerCronTools(
       maxConsecutiveFailures: z.number().int().min(1).optional().describe(
         "Health threshold: pause the job after this many consecutive non-productive runs. Default 2.",
       ),
+      notifyTo: z.string().min(1).optional().describe(NOTIFY_TO_DESCRIBE),
       retry: retrySchema.optional().describe(RETRY_DESCRIBE),
       runTimeoutMs: z.number().int().positive().optional().describe(
         "Bound (ms) on following a spawned session's first turn before recording `timeout`. Default 30 min.",
@@ -181,6 +185,7 @@ export function registerCronTools(
           ...(input.maxConsecutiveFailures !== undefined
             ? { maxConsecutiveFailures: input.maxConsecutiveFailures }
             : {}),
+          ...(input.notifyTo !== undefined ? { notifyTo: input.notifyTo } : {}),
           ...(input.retry !== undefined ? { retry: input.retry } : {}),
           ...(input.runTimeoutMs !== undefined ? { runTimeoutMs: input.runTimeoutMs } : {}),
           ...(input.catchUp !== undefined ? { catchUp: input.catchUp } : {}),
@@ -347,6 +352,7 @@ export function registerCronTools(
       maxConsecutiveFailures: z.number().int().min(1).optional().describe(
         "Health threshold: pause after this many consecutive non-productive runs. Default 2.",
       ),
+      notifyTo: z.string().min(1).nullable().optional().describe(NOTIFY_TO_DESCRIBE + " `null` clears it."),
       retry: retrySchema.nullable().optional().describe(RETRY_DESCRIBE + " `null` clears it."),
       runTimeoutMs: z.number().int().positive().optional().describe(
         "Bound (ms) on following a spawned session's first turn before recording `timeout`.",

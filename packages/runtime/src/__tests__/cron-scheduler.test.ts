@@ -1530,6 +1530,53 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("notifyTo label:<l> reaches the live session carrying that label, and an id is used as is", async () => {
+    const sendMessage = vi.fn(async () => ({}))
+    const sessions = [
+      { id: "sess_old", label: "brain", status: "exited", startedAt: "2026-01-01T00:00:00Z" },
+      { id: "sess_live", label: "brain", status: "running", startedAt: "2026-02-01T00:00:00Z" },
+    ]
+    const registry = {
+      get: vi.fn((id: string) => sessions.find(s => s.id === id)),
+      list: vi.fn(() => sessions),
+      sendPrompt: vi.fn(),
+      spawnAgent: vi.fn(),
+      sendMessage,
+    } as unknown as SessionsRegistry
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }), { registry })
+    try {
+      dispatchTool.mockRejectedValue(new Error("boom"))
+      const byLabel = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "label:brain",
+      })
+      await scheduler.run(byLabel.id)
+      const byId = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "sess_explicit",
+      })
+      await scheduler.run(byId.id)
+      const gone = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        notify: "onFailure",
+        notifyTo: "label:nobody",
+      })
+      await scheduler.run(gone.id)
+      const to = sendMessage.mock.calls.map(c => (c[0] as unknown as { to: string }).to)
+      expect(to).toEqual(["sess_live", "sess_explicit"])
+      await expect(
+        scheduler.create({ schedule: "0 0 1 1 *", action: { kind: "tool", tool: "x", inputs: {} }, notifyTo: "label:" }),
+      ).rejects.toThrow(/notifyTo/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("resets the failure counter on a produced run", async () => {
     let call = 0
     const observeTurn = vi.fn(async () =>

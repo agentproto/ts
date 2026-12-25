@@ -1,5 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
-import { cronJobHealth, normalizeCronRetry } from "../../automation/cron-scheduler.js"
+import { cronJobHealth, normalizeCronNotifyTo, normalizeCronRetry } from "../../automation/cron-scheduler.js"
 import { appDoorRefusal } from "../../apps/isolated/reach.js"
 import { readJsonBody } from "../http-request-body.js"
 
@@ -71,8 +71,10 @@ export async function handleCron(
       return true
     }
     let retry: { attempts: number; delayMs: number } | undefined
+    let notifyTo: string | undefined
     try {
       retry = normalizeCronRetry(b.retry)
+      notifyTo = normalizeCronNotifyTo(b.notifyTo)
     } catch (err) {
       json(400, { error: "invalid_body", message: err instanceof Error ? err.message : String(err) })
       return true
@@ -86,6 +88,7 @@ export async function handleCron(
         action: action as import("../../automation/cron-scheduler.js").CronAction,
         ...(typeof b.catchUp === "boolean" ? { catchUp: b.catchUp } : {}),
         ...(retry ? { retry } : {}),
+        ...(notifyTo ? { notifyTo } : {}),
         ...(b.notify !== undefined
           ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),

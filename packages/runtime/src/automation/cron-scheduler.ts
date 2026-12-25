@@ -156,6 +156,17 @@ export function normalizeCronRetry(value: unknown): CronRetry | undefined {
   return { attempts: v.attempts as number, delayMs: v.delayMs }
 }
 
+/** `notifyTo`: a session id, or `label:<label>` (resolved at send time to the
+ *  live session carrying that label). */
+export const CRON_NOTIFY_LABEL_PREFIX = "label:"
+
+export function normalizeCronNotifyTo(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "string" || value.trim() === "" || value.trim() === CRON_NOTIFY_LABEL_PREFIX)
+    throw new Error('cron notifyTo must be a session id or "label:<label>"')
+  return value.trim()
+}
+
 export interface CronJob {
   id: string
   label?: string
@@ -171,6 +182,11 @@ export interface CronJob {
    *  job's owner or creator when a `kind:"tool"` run fails (after its last
    *  retry), see {@link notifyRunFailure}. */
   notify?: CronNotify
+  /** Who is told about this job's health (failed run, auto-pause) before its
+   *  owner or creator: a session id, or `label:<label>` resolved at send time
+   *  to the live session carrying that label. Lets an operator or service job
+   *  reach someone. */
+  notifyTo?: string
   createdAt: string
   /** When false, the job will not fire. */
   active: boolean
@@ -258,6 +274,8 @@ export interface CronUpdate {
   action?: CronActionPatch
   /** Set/replace; `null` clears it (back to `always`). */
   notify?: CronNotify | null
+  /** Set/replace; `null` clears it. */
+  notifyTo?: string | null
   maxConsecutiveFailures?: number
   /** Set/replace; `null` clears it. */
   retry?: CronRetry | null
@@ -308,6 +326,7 @@ export interface CronScheduler {
     action: CronAction
     /** Omitted means `always`. See {@link CronJob.notify}. */
     notify?: CronNotify
+    notifyTo?: string
     maxConsecutiveFailures?: number
     retry?: CronRetry
     runTimeoutMs?: number
@@ -708,7 +727,7 @@ export function createCronScheduler(opts: {
 
   // `prompt-session` target resolution + delivery (cron/prompt-session-target.ts).
   const promptSession = createPromptSessionTarget({ registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl })
-  const { promptTargetSessionId } = promptSession
+  const { promptTargetSessionId, liveSessionIdForLabel } = promptSession
 
   /** `executeAction`, re-run per `job.retry` for a `tool` / `command` action
    *  that throws. The lease (`state.running`) is held across the waits, so no
@@ -860,10 +879,19 @@ export function createCronScheduler(opts: {
 
   // ── Fire a job ────────────────────────────────────────────────────
 
-  /** The session told about a job's health: its owner, else a session
-   *  creator, else the session a `prompt-session` action targets. An operator
-   *  or service job with none has nobody to tell. */
+  /** `notifyTo` resolved now: an id as is, `label:<l>` to the live session. */
+  const notifyToSession = (job: CronJob): string | undefined => {
+    if (!job.notifyTo) return undefined
+    return job.notifyTo.startsWith(CRON_NOTIFY_LABEL_PREFIX)
+      ? liveSessionIdForLabel(job.notifyTo.slice(CRON_NOTIFY_LABEL_PREFIX.length).trim())
+      : job.notifyTo
+  }
+
+  /** The session told about a job's health: its `notifyTo`, else its owner, else a session
+   *  creator, else the session a `prompt-session` action targets. A job with
+   *  none has nobody to tell. */
   const jobAddressee = (job: CronJob): string | undefined =>
+    notifyToSession(job) ??
     job.ownedBy ??
     (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
     promptTargetSessionId(job)
@@ -1328,10 +1356,11 @@ export function createCronScheduler(opts: {
   // ── Public interface ──────────────────────────────────────────────
 
   return {
-    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, maxConsecutiveFailures, retry: rawRetry, runTimeoutMs, catchUp, ownedBy, expiresAt, createdBy }) {
+    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, notifyTo: rawNotifyTo, maxConsecutiveFailures, retry: rawRetry, runTimeoutMs, catchUp, ownedBy, expiresAt, createdBy }) {
       assertCronActionAllowed(rawAction)
       const notify = normalizeCronNotify(rawNotify)
       const retry = normalizeCronRetry(rawRetry)
+      const notifyTo = normalizeCronNotifyTo(rawNotifyTo)
       // Normalizes the `agent:<label>` spelling into the action's `agent`
       // field, refuses an action that names two (or zero) targets, and
       // requires every field the action's kind needs (the HTTP create route
@@ -1365,6 +1394,7 @@ export function createCronScheduler(opts: {
         recurring,
         action,
         ...(notify ? { notify } : {}),
+        ...(notifyTo ? { notifyTo } : {}),
         createdAt: createdAt.toISOString(),
         active: true,
         finished: false,
@@ -1455,6 +1485,7 @@ export function createCronScheduler(opts: {
       job.recurring = patch.recurring ?? job.recurring
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label
       if (patch.maxConsecutiveFailures !== undefined) job.maxConsecutiveFailures = patch.maxConsecutiveFailures
+      if (patch.notifyTo !== undefined) job.notifyTo = normalizeCronNotifyTo(patch.notifyTo)
       if (patch.retry !== undefined) job.retry = normalizeCronRetry(patch.retry)
       if (patch.runTimeoutMs !== undefined) job.runTimeoutMs = patch.runTimeoutMs
       if (patch.catchUp !== undefined) job.catchUp = patch.catchUp

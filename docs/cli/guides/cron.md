@@ -118,8 +118,11 @@ clears it) or `POST /cron`. Ignored for `agent` and `prompt-session` jobs.
 
 `notify: onFailure` on a `tool` job sends an `fyi` notice to the job's owner or
 creator session (the same path as the auto-pause notice) when a run fails, once
-per run, after its last retry. A job created by an operator or a service has no
-session to tell: it stays visible in `cron list` and the `cron:failed` event.
+per run, after its last retry. `notifyTo` names the addressee explicitly and wins over them: a session id, or
+`label:<label>`, resolved when the notice is sent to the live session carrying
+that label (nothing is sent if none is alive). Without `notifyTo`, a job
+created by an operator or a service has no session to tell: it stays visible in
+`cron list` and the `cron:failed` event.
 
 ## What it doesn't do
 

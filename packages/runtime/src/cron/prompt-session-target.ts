@@ -346,5 +346,16 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
     }
   }
 
-  return { resolveLabelTarget, run, promptTargetSessionId }
+  /** The newest live session carrying `label` (or a live successor of a
+   *  retired one); nothing is restarted or resumed. */
+  const liveSessionIdForLabel = (label: string): string | undefined => {
+    try {
+      const target = resolveLabelTarget(label, "notifyTo")
+      return target.kind === "restart" || target.kind === "resume" ? undefined : target.desc.id
+    } catch {
+      return undefined
+    }
+  }
+
+  return { resolveLabelTarget, run, promptTargetSessionId, liveSessionIdForLabel }
 }
