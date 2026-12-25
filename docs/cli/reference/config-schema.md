@@ -309,8 +309,8 @@ another session than the caller claim (`identity_mismatch`), and a claim
 without token naming a session other than a live one that could not be given a
 token (`identity_unverified`). An anonymous caller, an external identifier
 (`?host=`), and a claim naming a live session on an adapter or placement that
-gets no token (codex, opencode, a sandboxed session, one spawned while `"off"`,
-a workflow step) are never refused: enforcement never outruns delivery (rule 8). The default stays
+gets no token (codex, opencode, a sandboxed session, one spawned while `"off"`, the workflow step of an app)
+are never refused: enforcement never outruns delivery (rule 8). The default stays
 `"shadow"`. Before turning it on, read `GET /identity`: `claimOnlyByClass.delivered`
 counts the requests enforce would refuse as claim-only, `counters.mismatch` and
 `counters.invalid_token` the others, and `enforces` lists the surfaces and

@@ -5,7 +5,6 @@ import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   clearSessionCredentials,
   mintSessionToken,
-  noteNoSessionToken,
   forgetNoTokenNotesOnExit,
   noteSessionTokenHandOver,
   revokeSessionTokens,
@@ -148,14 +147,14 @@ describe("claimClassOf", () => {
         mintSessionToken("sess_1")
         noteSessionTokenHandOver("sess_1", true)
       }
-      if (row.fact === "none") noteNoSessionToken("sess_1")
+      if (row.fact === "none") noteSessionTokenHandOver("sess_1", false)
       if (row.fact === "revoked") revokeSessionTokens("sess_1")
       expect(claimClassOf("sess_1", descriptor(row.entry))).toBe(row.want)
     })
   }
 
   it("a revocation clears the note: a start that was given none, then a token that was revoked, reads as handed", () => {
-    noteNoSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", false)
     revokeSessionTokens("sess_1")
     expect(sessionStartedWithoutToken("sess_1")).toBe(false)
   })
@@ -179,7 +178,7 @@ describe("the note of a start that handed no token, at the end of a session", ()
   it("is dropped once the session has left running", () => {
     const { status, exit, stop } = setup()
     status.set("sess_1", "running")
-    noteNoSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", false)
     exit("sess_1", "exited")
     expect(sessionStartedWithoutToken("sess_1")).toBe(false)
     stop()
@@ -187,11 +186,11 @@ describe("the note of a start that handed no token, at the end of a session", ()
 
   it("is kept for a row that is alive again by the time the exit is seen, and a new start notes it again", () => {
     const { status, exit, stop } = setup()
-    noteNoSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", false)
     exit("sess_1", "exited")
     expect(sessionStartedWithoutToken("sess_1")).toBe(false)
     // resumed under the same id: the start notes it again
-    noteNoSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", false)
     status.set("sess_1", "running")
     // a late exit event of the earlier run, seen while the row is running again
     exit("sess_1", "running")
@@ -202,7 +201,7 @@ describe("the note of a start that handed no token, at the end of a session", ()
   it("stops listening once unsubscribed", () => {
     const { exit, stop } = setup()
     stop()
-    noteNoSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", false)
     exit("sess_1", "exited")
     expect(sessionStartedWithoutToken("sess_1")).toBe(true)
   })
