@@ -26,7 +26,7 @@ import { plausibleProof } from "./proof.js"
 import { runWithReach } from "../apps/isolated/reach.js"
 import { observeReservedAct } from "./reserved-acts.js"
 import { admitBodyForProof, admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
-import { originAsTokenClosed } from "./origin-acceptance.js"
+import { configureProofKindOf, originAsTokenClosed } from "./origin-acceptance.js"
 import { refuseIf } from "./decision.js"
 import { refusedActs } from "./policy.js"
 import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
@@ -145,6 +145,8 @@ const handles = new WeakMap<IncomingMessage, ProofHandle>()
 export function callerProofOfRequest(req: IncomingMessage): CallerProof {
   return (handles.get(req) ?? proofHandle(req)).current()
 }
+
+configureProofKindOf(req => callerProofOfRequest(req).kind)
 
 let warnedCounting = false
 

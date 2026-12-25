@@ -22,7 +22,6 @@ import { join } from "node:path"
 
 import { routeTemplate } from "../http/request-timing.js"
 import { agentprotoHome } from "../agentproto-home.js"
-import { callerProofOfRequest } from "./request.js"
 import { onIdentitySettingChange, readIdentityStrictSync } from "./policy.js"
 
 export type OriginAsTokenSetting = "allow" | "refuse"
@@ -167,6 +166,12 @@ export function acceptedBy(req: IncomingMessage, path: AcceptancePath): "ok" {
   return "ok"
 }
 
+/** The caller proof of a request, given by `request.ts` when it loads (it imports this module, so this one cannot import it). None given: no proof stands in for the token. */
+let proofKindOf: ((req: IncomingMessage) => string) | undefined
+export function configureProofKindOf(fn: (req: IncomingMessage) => string): void {
+  proofKindOf = fn
+}
+
 /**
  * The path a call with no daemon token is accepted by, or undefined.
  *
@@ -183,7 +188,7 @@ export function acceptedWithoutToken(req: IncomingMessage, facts: AcceptanceFact
   }
   let kind: string | undefined
   try {
-    kind = callerProofOfRequest(req).kind
+    kind = proofKindOf?.(req)
   } catch {
     kind = undefined
   }
