@@ -17,6 +17,11 @@ export interface PlanProblemView {
   message: string
   path?: string[]
 }
+/** The daemon does not know the tool: it is older than this CLI. Any other error is not that. */
+export function isUnknownPlanTool(text: string): boolean {
+  return text.includes("Tool app_install_plan not found")
+}
+
 export interface InstallPlanView {
   root: string
   steps: PlanStepView[]
@@ -57,6 +62,7 @@ export function describeInstallPlan(plan: InstallPlanView): string[] {
   if (!plan.installable) {
     lines.push(`"${plan.root}" cannot be installed yet:`)
     for (const p of problems) lines.push(`  - ${p.message}`)
+    for (const w of plan.warnings ?? []) lines.push(`Warning: ${w}`)
     lines.push("Nothing was installed.")
     return lines
   }
@@ -97,6 +103,7 @@ export function describeInstallPlan(plan: InstallPlanView): string[] {
 export function describeApplyFailure(text: string): string[] {
   let body: {
     error?: unknown
+    rollbackIncomplete?: unknown
     dataKept?: unknown
     codeKept?: unknown
     stateKept?: unknown
@@ -109,6 +116,11 @@ export function describeApplyFailure(text: string): string[] {
   if (body === null || typeof body !== "object") return [text]
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
   const lines = [typeof body.error === "string" ? body.error.replace(/^app_install_plan_apply: /, "") : text]
+  // The daemon's own sentence already says it ("Could not remove: ..."); say it again only when it did not.
+  const stuck = Array.isArray(body.rollbackIncomplete) ? (body.rollbackIncomplete as { appId?: unknown; reason?: unknown }[]) : []
+  if (stuck.length > 0 && !lines[0]!.includes("Could not remove")) {
+    lines.push(`These apps could not be removed again and are still installed: ${stuck.map(r => `${String(r.appId)} (${String(r.reason)})`).join("; ")}.`)
+  }
   const data = list(body.dataKept)
   const code = list(body.codeKept)
   const state = list(body.stateKept)

@@ -108,6 +108,8 @@ function catalogResponse(entry: Record<string, unknown> | null) {
   const entryBlocks: unknown[] = [entry ? [entry] : []]
   h.responses.app_catalog = result(entryBlocks)
   h.responses.app_install = result([{ appId: "@scope/name", dir: "/state/apps/name" }])
+  // A daemon older than the plan tools: the SDK answers that it does not know the tool.
+  h.responses.app_install_plan = new Error("MCP error -32602: Tool app_install_plan not found")
 }
 
 describe("app install @scope/name catalog resolution", () => {
@@ -344,5 +346,43 @@ describe("app install @scope/name catalog resolution", () => {
     expect(code).toBe(1)
     expect(err).toContain('No catalog lists "@scope/base"')
     expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan"])
+  })
+
+  it("a daemon that does not know the plan tool gets the install it always got", async () => {
+    catalogResponse(ENTRY)
+    const { code, err } = await of(() => appModule!.runAppInstall(["@scope/name"]))
+    expect(code).toBe(0)
+    expect(err).toBe("")
+    expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan", "app_install"])
+  })
+
+  it("any other failure to get the plan is shown and installs nothing", async () => {
+    for (const failure of [new Error("connect ECONNRESET"), result([{ error: "app_install_plan: catalog unreachable" }], true)]) {
+      h.calls.length = 0
+      catalogResponse(ENTRY)
+      h.responses.app_install_plan = failure
+      const { code, err } = await of(() => appModule!.runAppInstall(["@scope/name", "--yes"]))
+      expect(code).toBe(1)
+      expect(err).toContain("could not read the install plan")
+      expect(err).toContain("Nothing was installed.")
+      expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan"])
+    }
+  })
+
+  it("an answer that is not a plan is shown as unreadable and installs nothing", async () => {
+    catalogResponse(ENTRY)
+    h.responses.app_install_plan = result(["not a plan"])
+    const { code, err } = await of(() => appModule!.runAppInstall(["@scope/name", "--yes"]))
+    expect(code).toBe(1)
+    expect(err).toContain("could not be read")
+    expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan"])
+  })
+
+  it("the warnings of the plan are shown with it", async () => {
+    catalogResponse(ENTRY)
+    h.responses.app_install_plan = result([{ ...PLAN, warnings: ["catalog https://other.example/c.json could not be read"] }])
+    h.responses.app_install_plan_apply = result([{ installed: [], skipped: [] }])
+    const { err } = await of(() => appModule!.runAppInstall(["@scope/name", "--yes"]))
+    expect(err).toContain("Warning: catalog https://other.example/c.json could not be read")
   })
 })

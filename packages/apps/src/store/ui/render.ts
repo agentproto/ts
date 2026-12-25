@@ -587,12 +587,24 @@ export function planNeedsAgreement(plan: InstallPlanRow | undefined): plan is In
 
 const stepLabel = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)
 
+/** An answer that is an install plan (the shape the panel reads), not anything else. */
+export function isInstallPlan(value: unknown): value is InstallPlanRow {
+  const v = value as Partial<InstallPlanRow> | null
+  return v !== null && typeof v === "object" && typeof v.root === "string" && Array.isArray(v.steps) && typeof v.installable === "boolean"
+}
+
+/** The daemon does not know the tool: it is older than this panel. Any other error is not that. */
+export function isUnknownPlanTool(err: unknown): boolean {
+  return err instanceof Error && err.message.includes("Tool app_install_plan not found")
+}
+
 /** The plan in plain text, the body of the one dialog that asks before anything is installed. */
 export function describePlan(plan: InstallPlanRow): string {
   const lines: string[] = []
   if (!plan.installable) {
     lines.push(`${plan.root} cannot be installed yet:`)
     for (const p of plan.problems ?? []) lines.push(`• ${p.message}`)
+    for (const w of plan.warnings ?? []) lines.push(`Warning: ${w}`)
     lines.push("", "Nothing was installed.")
     return lines.join("\n")
   }
@@ -619,6 +631,7 @@ export function describePlan(plan: InstallPlanRow): string {
     lines.push("", "Optional (not installed by this action)")
     for (const o of plan.optional ?? []) lines.push(`• ${o.appId}${o.state !== undefined ? ` (${o.state.replace(/-/g, " ")})` : ""}`)
   }
+  for (const w of plan.warnings ?? []) lines.push(`Warning: ${w}`)
   lines.push("", "If one of them fails, the ones already installed by this action are removed again.", "", "Confirm to proceed.")
   return lines.join("\n")
 }
@@ -639,6 +652,11 @@ export function describeApplyFailure(message: string): string {
   }
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
   const lines = [typeof body.error === "string" ? body.error.replace(/^app_install_plan_apply: /, "") : message]
+  // The daemon's own sentence already says it ("Could not remove: ..."); say it again only when it did not.
+  const stuck = Array.isArray(body.rollbackIncomplete) ? body.rollbackIncomplete : []
+  if (stuck.length > 0 && !lines[0]!.includes("Could not remove")) {
+    lines.push(`These apps could not be removed again and are still installed: ${stuck.map(r => `${r.appId} (${r.reason})`).join("; ")}.`)
+  }
   const data = list(body.dataKept)
   const code = list(body.codeKept)
   const state = list(body.stateKept)

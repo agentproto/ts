@@ -163,12 +163,16 @@ export interface InstallPlanRow {
   installable: boolean
   /** Single use, 5 minutes; only when the plan is installable. */
   planToken?: string
+  /** A catalog source that could not be read, and the like. */
+  warnings?: string[]
 }
 
 /** What `app_install_plan_apply` answers when it fails (the error text is JSON). */
 export interface PlanApplyFailureRow {
   error?: string
   rolledBack?: string[]
+  /** Apps a removal could not take out again: they are still installed. */
+  rollbackIncomplete?: { appId: string; reason: string }[]
   dataKept?: string[]
   codeKept?: string[]
   stateKept?: string[]

@@ -6,6 +6,8 @@ import {
   describePlan,
   isAgentappUrl,
   isBuiltin,
+  isInstallPlan,
+  isUnknownPlanTool,
   parseView,
   planNeedsAgreement,
   render,
@@ -102,12 +104,19 @@ function armInstall(entry: CatalogRow): void {
   // An app that requires others installs through the plan the daemon computed: one dialog lists
   // everything, and the agreement installs exactly that list. An app that adds nothing, or a
   // daemon without the plan tools, keeps the flow above.
-  callTool<Record<string, unknown>, InstallPlanRow>("app_install_plan", {
+  const unreadable = (why: string): void => {
+    setStatus(`Install plan failed: ${why}`)
+    window.alert(`The install plan could not be read: ${why}\n\nNothing was installed.`)
+  }
+  callTool<Record<string, unknown>, unknown>("app_install_plan", {
     appId: entry.appId,
     ...(entry.catalogUrl !== undefined ? { catalogUrl: entry.catalogUrl } : {}),
   }).then(
-    plan => (planNeedsAgreement(plan) ? installPlan(plan) : usual()),
-    () => usual(),
+    plan => {
+      if (!isInstallPlan(plan)) return unreadable("the daemon's answer is not a plan.")
+      return planNeedsAgreement(plan) ? installPlan(plan) : usual()
+    },
+    (err: unknown) => (isUnknownPlanTool(err) ? usual() : unreadable(err instanceof Error ? err.message : String(err))),
   )
 }
 

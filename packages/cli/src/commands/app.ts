@@ -28,7 +28,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { describeApplyFailure, describeInstallPlan, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
+import { describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -951,7 +951,7 @@ async function callDaemonAppToolRaw(
           `Start it first.\n`,
       )
     }
-    return { code: 1, texts: [] }
+    return { code: 1, texts: printErrors ? [] : [err instanceof Error ? err.message : String(err)] }
   }
   const texts = content.filter(c => c.type === "text" && typeof c.text === "string").map(c => c.text as string)
   if (isError && !printErrors) return { code: 1, texts }
@@ -1098,11 +1098,23 @@ async function installWithLicense(request: LicenseRequest, dataDir: string | und
   })
 }
 
+function errorTextOf(text: string | undefined): string {
+  if (text === undefined) return "no answer"
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown }
+    if (typeof parsed.error === "string") return parsed.error
+  } catch {
+    // not JSON
+  }
+  return text
+}
+
 /**
  * Ask the daemon what installing `appId` would install. Undefined when that is
- * nothing beyond the app itself, or when the daemon cannot say (an older one,
- * unreachable, no answer): the caller then installs as it always did.
- * Otherwise show the plan and, once it is accepted, install exactly it.
+ * nothing beyond the app itself, or when the daemon does not know the tool (an
+ * older one): the caller then installs as it always did. Any other failure to
+ * get the plan is reported and installs nothing. Otherwise show the plan and,
+ * once it is accepted, install exactly it.
  */
 async function installWithPlan(
   appId: string,
@@ -1110,8 +1122,17 @@ async function installWithPlan(
   opts: { allowBuild: boolean; dataDirArg?: string; dependencies: "ask" | "yes" },
 ): Promise<number | undefined> {
   const asked = await callDaemonAppToolRaw("install", "app_install_plan", { appId, ...(catalogUrl !== undefined ? { catalogUrl } : {}) }, false)
-  const plan = asked.code === 0 ? parseInstallPlan(asked.texts[0]) : undefined
-  if (plan === undefined || !needsAgreement(plan)) return undefined
+  if (asked.code !== 0 && asked.texts.some(isUnknownPlanTool)) return undefined // a daemon older than this CLI
+  if (asked.code !== 0) {
+    process.stderr.write(`agentproto app install: could not read the install plan: ${errorTextOf(asked.texts[0])}\nNothing was installed.\n`)
+    return 1
+  }
+  const plan = parseInstallPlan(asked.texts[0])
+  if (plan === undefined) {
+    process.stderr.write(`agentproto app install: the daemon's answer to the install plan could not be read.\nNothing was installed.\n`)
+    return 1
+  }
+  if (!needsAgreement(plan)) return undefined
   const out = (lines: string[]): void => void process.stderr.write(`${lines.join("\n")}\n`)
   out(describeInstallPlan(plan))
   if (!plan.installable || plan.planToken === undefined) return 1

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { describeApplyFailure, describeInstallPlan, needsAgreement, parseInstallPlan, type InstallPlanView } from "../app-install-plan.js"
+import { describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan, type InstallPlanView } from "../app-install-plan.js"
 
 const chain: InstallPlanView = {
   root: "@acme/app",
@@ -86,5 +86,32 @@ describe("parseInstallPlan / describeApplyFailure", () => {
       "State folders left where they are: /state/base.",
     ])
     expect(describeApplyFailure("plain text")).toEqual(["plain text"])
+  })
+})
+
+describe("warnings, a stuck removal, the unknown tool", () => {
+  it("warnings follow the plan, installable or not", () => {
+    expect(describeInstallPlan({ ...chain, warnings: ["a source could not be read"] })).toContain("Warning: a source could not be read")
+    const blocked: InstallPlanView = { root: "@acme/a", installable: false, steps: [], problems: [{ code: "not-found", message: "x" }], warnings: ["w"] }
+    expect(describeInstallPlan(blocked)).toEqual(['"@acme/a" cannot be installed yet:', "  - x", "Warning: w", "Nothing was installed."])
+  })
+
+  it("a removal that could not be done is said, once", () => {
+    const stuck = [{ appId: "@acme/provider", reason: "applied to a scope" }]
+    // The daemon's sentence already names it: nothing is added.
+    const said = JSON.stringify({ error: "app_install_plan_apply: step 2 of 2 failed: boom. Could not remove: @acme/provider (applied to a scope).", rollbackIncomplete: stuck })
+    expect(describeApplyFailure(said)).toEqual(["step 2 of 2 failed: boom. Could not remove: @acme/provider (applied to a scope)."])
+    // It did not: the sentence is added.
+    const unsaid = JSON.stringify({ error: "app_install_plan_apply: step 2 of 2 failed: boom.", rollbackIncomplete: stuck })
+    expect(describeApplyFailure(unsaid)).toEqual([
+      "step 2 of 2 failed: boom.",
+      "These apps could not be removed again and are still installed: @acme/provider (applied to a scope).",
+    ])
+  })
+
+  it("only the SDK's unknown-tool answer counts as an older daemon", () => {
+    expect(isUnknownPlanTool("MCP error -32602: Tool app_install_plan not found")).toBe(true)
+    expect(isUnknownPlanTool("app_install_plan: catalog unreachable")).toBe(false)
+    expect(isUnknownPlanTool("connect ECONNRESET")).toBe(false)
   })
 })
