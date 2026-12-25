@@ -18,8 +18,11 @@ function harness(existing: Set<string>) {
   }
   const advance = (ms: number) => {
     now += ms
-    for (const t of timers.filter(t => t.at <= now)) {
-      timers.splice(timers.indexOf(t), 1)
+    // Like a real clock: a timer cleared by an earlier callback of the same step does not run.
+    for (const t of timers.filter(t => t.at <= now).sort((a, b) => a.at - b.at)) {
+      const i = timers.indexOf(t)
+      if (i < 0) continue
+      timers.splice(i, 1)
       t.fn()
     }
   }
@@ -149,6 +152,34 @@ describe("card watcher", () => {
     expect(h.reconcile).not.toHaveBeenCalled()
     h.advance(500)
     expect(h.reconcile).toHaveBeenCalledTimes(1)
+  })
+
+  it("after a burst fires, a quiet period adds nothing and a new write starts a new burst", () => {
+    const h = harness(new Set(["/ws/.agents/coach"]))
+    h.watcher.sync(["/ws/.agents/coach/AGENT.md"])
+    const w = h.watches.get("/ws/.agents/coach")!
+    w.onChange("AGENT.md")
+    h.advance(400)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+    h.advance(5000)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+    w.onChange("AGENT.md")
+    h.advance(399)
+    expect(h.reconcile).toHaveBeenCalledTimes(1)
+    h.advance(1)
+    expect(h.reconcile).toHaveBeenCalledTimes(2)
+    h.advance(5000)
+    expect(h.reconcile).toHaveBeenCalledTimes(2)
+  })
+
+  it("a cleared cap timer that the clock still runs does not reconcile again", () => {
+    const pending: Array<() => void> = []
+    const reconcile = vi.fn(async () => undefined)
+    const clock = { setTimeout: (fn: () => void) => (pending.push(fn), pending.length), clearTimeout: () => undefined }
+    const watcher = createCardWatcher({ workspace: "/ws", reconcile, clock, exists: () => false, warn: vi.fn() })
+    watcher.trigger()
+    for (const fn of pending.splice(0)) fn()
+    expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
   it("a routine file directly in .agents keeps every entry accepted", () => {

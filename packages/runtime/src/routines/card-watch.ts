@@ -127,7 +127,13 @@ export function createCardWatcher(opts: {
     capTimer = undefined
   }
 
-  const fire = (): void => {
+  // Each burst gets a token: whichever of its two timers fires first ends the burst,
+  // and the other one is a no-op even if the clock still runs it after `clearTimeout`.
+  let burst = 0
+
+  const fire = (token: number): void => {
+    if (token !== burst) return
+    burst++
     clearTimers()
     if (closed) return
     void opts.reconcile().catch(err => warn(`[card-watch] reconcile failed: ${err instanceof Error ? err.message : String(err)}`))
@@ -135,9 +141,10 @@ export function createCardWatcher(opts: {
 
   const trigger = (): void => {
     if (closed) return
+    const token = burst
     if (timer !== undefined) clock.clearTimeout(timer)
-    timer = clock.setTimeout(fire, delay)
-    if (capTimer === undefined) capTimer = clock.setTimeout(fire, maxWait)
+    timer = clock.setTimeout(() => fire(token), delay)
+    if (capTimer === undefined) capTimer = clock.setTimeout(() => fire(token), maxWait)
   }
 
   return {
@@ -187,6 +194,7 @@ export function createCardWatcher(opts: {
     },
     close() {
       closed = true
+      burst++
       clearTimers()
       for (const dir of [...handles.keys()]) drop(dir)
     },
