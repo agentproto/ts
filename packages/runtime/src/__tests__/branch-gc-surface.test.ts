@@ -21,6 +21,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { startHttpServer, type RuntimeHttpServerHandle } from "../http/http-server.js"
 import { registerSessionTools } from "../session-tools.js"
+import { branchGcJobs } from "../session-tools/helpers.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
@@ -415,6 +416,11 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
     await client.connect(clientTransport)
     return client
   }
+  // A run saves its result file after the tool has replied: let those writes land before removing the directory.
+  const removeJobsDir = async (dir: string): Promise<void> => {
+    await branchGcJobs.idle()
+    await rm(dir, { recursive: true, force: true })
+  }
   const text = (r: unknown): string => (r as { content: Array<{ text: string }> }).content[0]!.text
   const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError === true
 
@@ -520,7 +526,7 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
       expect(full).toEqual(big)
     } finally {
       await client.close()
-      await rm(jobsDir, { recursive: true, force: true })
+      await removeJobsDir(jobsDir)
     }
   })
 
@@ -978,7 +984,7 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
       expect(full.page).toEqual({ section: "outcomes", total: 1, returned: 1 })
     } finally {
       await client.close()
-      await rm(jobsDir, { recursive: true, force: true })
+      await removeJobsDir(jobsDir)
     }
   })
 
@@ -991,7 +997,7 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
       expect(text(r)).toContain("not found (no running job and no result file at")
     } finally {
       await client.close()
-      await rm(jobsDir, { recursive: true, force: true })
+      await removeJobsDir(jobsDir)
     }
   })
 
