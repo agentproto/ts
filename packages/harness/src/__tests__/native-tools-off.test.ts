@@ -51,6 +51,7 @@ vi.mock("@agentproto/acp/client", () => ({
 }))
 
 const { defineHarness, createAgentCliRuntime } = await import("../define-agent-cli.js")
+const { nativeToolsOffProblem } = await import("../native-tools-off.js")
 const { npxCacheKey } = await import("../npx-fast-path.js")
 import type { AgentCliDefinition, AgentCliNativeToolsOff, AgentCliStartOptions } from "../types.js"
 
@@ -137,7 +138,12 @@ describe("refusals: nothing is started", () => {
     vi.stubEnv("ACME_CLAUDE_BIN", "/opt/claude")
     expect(await refusal(claude())).toContain("Unset ACME_CLAUDE_BIN")
   })
-  it("a dependency whose version is not known yet: says to install", async () => {
+  it("Codex on Windows: says so, not to install it", () => {
+    expect(nativeToolsOffProblem(codex(), "win32")).toBe("codex cannot run without its built-in tools on Windows for now.")
+    expect(nativeToolsOffProblem(codex(), "linux")).toBeUndefined()
+    for (const harness of [claude(), opencode()]) expect(nativeToolsOffProblem(harness, "win32")).toBeUndefined()
+  })
+  it.runIf(process.platform !== "win32")("a dependency whose version is not known yet: says to install", async () => {
     expect(await refusal(codex())).toContain("Run `agentproto install codex`")
   })
   it.runIf(process.platform !== "win32")("a dependency that resolved to another version: names both", async () => {
@@ -193,12 +199,14 @@ describe("opencode", () => {
   it("overrides an agent's own block and keeps a stricter rule on the session's servers", async () => {
     const prior = {
       model: "acme/m",
+      mcp: { other: { type: "remote", url: "http://127.0.0.1:1/mcp" } },
       permission: { bash: "allow", acme_tools_send: "ask" },
       default_agent: "mine",
       agent: { mine: { prompt: "p", permission: { "*": "allow", acme_tools_drop: "deny" } } },
     }
     await start(opencode(), { mcpServers, env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(prior) } })
     expect(config().model).toBe("acme/m")
+    expect(config().mcp).toBeUndefined()
     expect(config().default_agent).toBe("build")
     expect(config().permission).toEqual({ "*": "deny", "acme_tools_*": "allow", acme_tools_send: "ask" })
     expect(config().agent.mine).toEqual({

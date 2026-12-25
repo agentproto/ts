@@ -1,7 +1,7 @@
 /**
  * `start({ nativeTools: "none" })`: run a harness without any of its own
- * built-in tools (shell, file access, web, sub-agents). The session keeps only
- * the MCP servers it was started with.
+ * built-in tools (shell, file access, web, sub-agents). The session can only
+ * call the MCP servers it was started with.
  *
  * Each harness has its own way to do it, named by the manifest's
  * `capabilities.nativeToolsOff.via` and applied here. Not every one is a
@@ -40,13 +40,17 @@ function splitSpec(spec: string | undefined): { name: string; version: string } 
  * Why this manifest cannot run without built-in tools, or undefined when it
  * can. Reads the manifest only: what is installed is checked at the start.
  */
-export function nativeToolsOffProblem(definition: Pick<AgentCliDefinition, "id" | "name" | "bin" | "bin_args" | "capabilities">): string | undefined {
+export function nativeToolsOffProblem(definition: Pick<AgentCliDefinition, "id" | "name" | "bin" | "bin_args" | "capabilities">, platform: NodeJS.Platform = process.platform): string | undefined {
   const label = definition.name ?? definition.id
   const support = definition.capabilities?.nativeToolsOff
   if (!support) return `${label} cannot run without its built-in tools.`
   const pin = definition.bin === "npx" && definition.bin_args?.[0] === "-y" ? splitSpec(definition.bin_args[1]) : undefined
   if (!pin || support.provenOn[pin.name] !== pin.version) {
     return `${label} cannot run without its built-in tools in this version.`
+  }
+  // The version of a dependency is read where npm installed the package, which is not looked up on Windows.
+  if (platform === "win32" && Object.keys(support.provenOn).length > 1) {
+    return `${label} cannot run without its built-in tools on Windows for now.`
   }
   return undefined
 }
@@ -195,8 +199,10 @@ const opencodeToolPrefix = (server: string): string => `${server.replace(/[^a-zA
 /**
  * OpenCode: everything is denied except the tools of the session's own MCP
  * servers, for the general rules and for each agent's own (an agent's rules
- * come after the general ones). The project's OpenCode config is not read. A
- * stricter rule already set for one of those servers' tools stays.
+ * come after the general ones). The project's OpenCode config is not read, and
+ * the inline config loses its own servers; one from the user's global config
+ * may still start, with every tool denied. A stricter rule already set for one
+ * of the session's servers' tools stays.
  */
 export function opencodeWithoutNativeTools(env: Record<string, string>, servers: readonly string[]): void {
   let prior: unknown = {}
@@ -210,6 +216,7 @@ export function opencodeWithoutNativeTools(env: Record<string, string>, servers:
       `This agent runs without built-in tools, and ${OPENCODE_CONFIG_ENV} holds a value OpenCode cannot read. Fix or unset ${OPENCODE_CONFIG_ENV}, then try again.`,
     )
   }
+  const { mcp: _servers, ...kept } = prior
   const prefixes = servers.map(opencodeToolPrefix)
   const block = (existing: unknown): Table => ({
     "*": "deny",
@@ -223,7 +230,7 @@ export function opencodeWithoutNativeTools(env: Record<string, string>, servers:
   const agents = isTable(prior.agent) ? prior.agent : {}
   const general = block(prior.permission)
   env[OPENCODE_CONFIG_ENV] = JSON.stringify({
-    ...prior,
+    ...kept,
     permission: general,
     default_agent: "build",
     agent: {

@@ -259,7 +259,8 @@ metadata:
 - `none` is the only value, and it needs a `tools` list in the same card
   (`tools: []` is one). Anything else is refused when the agent starts.
 - The daemon either starts the harness that way or refuses with
-  `native_tools_unenforceable`; it never starts it with its tools on. This holds
+  `native_tools_unenforceable` (status 400 over HTTP); it never starts it with its
+  tools on. This holds
   for `app_run`, `agent_start`, workflow steps and scheduled starts, and stays
   with the session when it is restarted, resumed, continued or handed off. A
   session it opens with `agent_start` is held to the same setting.
@@ -269,7 +270,9 @@ metadata:
 - It works on this machine only, not in a sandbox or a cloud agent.
 - The harness also leaves aside configuration that could bring tools back: Codex
   starts from its own fresh `config.toml` instead of yours, and OpenCode ignores
-  the project's `opencode.json`.
+  the project's `opencode.json` and the servers of `OPENCODE_CONFIG_CONTENT`. A
+  server from your global OpenCode config may still start, but the agent cannot
+  call its tools.
 
 ## Letting the machine choose the harness
 

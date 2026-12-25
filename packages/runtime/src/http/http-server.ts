@@ -74,6 +74,7 @@ import {
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../git/gc-jobs.js"
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
+import { promptRefusal } from "./prompt-refusal.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
@@ -6859,12 +6860,9 @@ code { color: #9ad; }
         json(200, { ok: true, id })
       }
     } catch (err) {
-      if (err instanceof SessionRetiredError) {
-        json(409, retiredErrorWire(err))
-        return true
-      }
-      if (err instanceof SessionNotAliveError) {
-        json(409, { error: "session_not_alive", status: err.status })
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       const msg = err instanceof Error ? err.message : String(err)
@@ -7135,12 +7133,9 @@ code { color: #9ad; }
       })
     } catch (err) {
       writeLedger("dropped")
-      if (err instanceof SessionRetiredError) {
-        json(409, retiredErrorWire(err))
-        return true
-      }
-      if (err instanceof SessionNotAliveError) {
-        json(409, { error: "session_not_alive", status: err.status })
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       json(500, { error: "send_message_failed", message: err instanceof Error ? err.message : String(err) })
@@ -8505,6 +8500,11 @@ code { color: #9ad; }
       }
       if (err instanceof SessionNotAliveError) {
         json(409, { error: "session_not_alive", message: `session "${id}" not alive` })
+        return true
+      }
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       const message = err instanceof Error ? err.message : String(err)

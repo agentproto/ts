@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { defineAgent } from "@agentproto/agent"
 import { defineApp } from "@agentproto/app"
+import { NativeToolsUnenforceableError } from "@agentproto/harness"
 import { defineWorkflow } from "@agentproto/workflow"
 import type { GatewayHandle } from "../../../index.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
@@ -42,6 +43,9 @@ let gateway: GatewayHandle
 let starts: Start[]
 /** Harnesses whose turns end on a rate limit. */
 let limited: Set<string>
+/** The harness itself refuses at the start, as it does for a program the user substituted. */
+let substituted: boolean
+const UNSET = "Unset ACME_CLAUDE_BIN and restart agentproto"
 
 /** Two harnesses that can run without their tools, and two that cannot. */
 const resolveAgentAdapter = async (slug: string) => {
@@ -50,6 +54,7 @@ const resolveAgentAdapter = async (slug: string) => {
     commandPreview: `${slug} (test double)`,
     ...(["claude-code", "codex"].includes(slug) ? { nativeToolsOff: true as const } : {}),
     async startSession(opts: Omit<Start, "harness">): Promise<AgentSessionLike> {
+      if (substituted) throw new NativeToolsUnenforceableError(UNSET)
       starts.push({ harness: slug, nativeTools: opts.nativeTools, ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}), ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}) })
       const events: AgentStreamEvent[] = limited.has(slug)
         ? [{ kind: "error", error: { message: "rate limit reached (429)" } }, { kind: "turn-end", reason: "error" }]
@@ -142,6 +147,7 @@ beforeEach(async () => {
   await mkdir(join(home, ".agentproto"), { recursive: true })
   starts = []
   limited = new Set()
+  substituted = false
 })
 afterEach(async () => {
   await gateway?.stop().catch(() => {})
@@ -281,6 +287,42 @@ describe("an agent whose card gives it no built-in tool", () => {
     expect(only("claude-code").resumeSessionId).toBe("acp-sess_ok")
     await expect(gateway.sessions.sendPrompt("sess_no", "go on")).rejects.toThrow(REFUSED)
     expect(starts).toHaveLength(1)
+  })
+})
+
+describe("a refusal by the harness itself, at the start", () => {
+  const CODE = "native_tools_unenforceable"
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${gateway.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${gateway.token}` }, body: JSON.stringify(body) })
+    return { status: res.status, body: (await res.json()) as any }
+  }
+
+  it("a launch says what to do, with its own code and status 400 over HTTP", async () => {
+    await boot()
+    const agentPath = await installApp()
+    substituted = true
+    const spawned = await post("/sessions/agent", { harness: "claude-code", agentPath, cwd: workspace })
+    expect(spawned).toMatchObject({ status: 400, body: { error: CODE, message: expect.stringContaining(UNSET) } })
+    for (const refused of [
+      await call("agent_start", { harness: "claude-code", agentPath, cwd: workspace }),
+      await call("app_run", { appId: APP, cwd: workspace }),
+    ].map(r => r.text)) expect(refused).toContain(UNSET)
+  })
+
+  it("so do a restart and a prompt that has to resume the session", async () => {
+    const row = (id: string) => ({
+      id, kind: "agent-cli", workspaceSlug: "default", command: "claude-code (agent)", pid: null, status: "running",
+      startedAt: "2026-07-23T00:00:00Z", busy: false, adapterSlug: "claude-code", harness: "claude-code", adapterSessionId: `acp-${id}`, cwd: workspace,
+      toolRestrictions: { allowTools: ["daemon_health"], native: "none" },
+    })
+    await boot(["a", "b", "c", "d", "e"].map(n => row(`sess_${n}`)))
+    substituted = true
+    expect(await post("/sessions/sess_a/restart", {})).toMatchObject({ status: 400, body: { error: { code: CODE, reason: UNSET }, message: UNSET } })
+    expect((await call("session_restart", { sessionId: "sess_b" })).body).toMatchObject({ ok: false, status: 400, error: { code: CODE } })
+    const prompted = { status: 400, body: { error: CODE, message: UNSET } }
+    expect(await post("/sessions/sess_c/prompt", { prompt: "go on" })).toMatchObject(prompted)
+    expect(await post("/sessions/sess_d/prompt?wait=false", { prompt: "go on" })).toMatchObject(prompted)
+    expect((await call("agent_prompt", { sessionId: "sess_e", prompt: "go on" })).body).toMatchObject({ ok: false, ...prompted.body })
   })
 })
 

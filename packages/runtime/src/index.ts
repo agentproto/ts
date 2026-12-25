@@ -165,10 +165,7 @@ import {
   runEagerResumePass,
   type EagerResumeSummary,
 } from "./lifecycle/eager-resume.js"
-import {
-  runSandboxReattachPass,
-  type SandboxReattachSummary,
-} from "./sandbox/reattach.js"
+import { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox/reattach.js"
 import { bootResumeConcurrency, bootSandboxReattachTimeoutMs } from "./lifecycle/boot-env.js"
 import {
   runContinueOnBootPass,
@@ -221,7 +218,8 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
-import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"; import { hostReleaseOf } from "./apps/install/minimum-release.js"; import { nativeToolsStart, rethrowNativeToolsRefusal } from "./tools/native-tools/enforce.js"
+import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"; import { hostReleaseOf } from "./apps/install/minimum-release.js"
+import { nativeToolsStart, rethrowNativeToolsRefusal } from "./tools/native-tools/enforce.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
 import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "./sessions/attested-identity.js"
@@ -3464,7 +3462,9 @@ export async function createGateway(
                 }),
               }))
             } catch (err) {
-              revokeSessionTokens(descriptor.id); rethrowNativeToolsRefusal(err) // a start that failed leaves no token and no file
+              // A start that failed leaves no token and no file.
+              revokeSessionTokens(descriptor.id)
+              rethrowNativeToolsRefusal(err)
               console.warn(
                 `[agentproto] resumeAgent('${adapterSlug}', ${resumeSessionId}) failed: ${
                   err instanceof Error ? err.message : String(err)

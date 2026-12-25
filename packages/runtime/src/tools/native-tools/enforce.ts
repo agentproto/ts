@@ -59,7 +59,17 @@ export function nativeToolsForLaunch(
   return from.some(row => row?.toolRestrictions?.native === "none") ? "none" : undefined
 }
 
+/** The refusal itself, from here or from the harness's own start. */
+export function isNativeToolsRefusal(err: unknown): err is NativeToolsUnenforceableError {
+  return err instanceof NativeToolsUnenforceableError
+}
+
+/** What a caller reads when a prompt had to start the session again and could not. HTTP status 400. */
+export function nativeToolsRefusalBody(err: unknown): { error: typeof NATIVE_TOOLS_UNENFORCEABLE; message: string } | undefined {
+  return isNativeToolsRefusal(err) ? { error: err.code, message: err.message } : undefined
+}
+
 /** In a resume's `catch`, where other failures only leave the session stopped: the caller must read this refusal, it says what to do. */
 export function rethrowNativeToolsRefusal(err: unknown): void {
-  if (err instanceof NativeToolsUnenforceableError) throw err
+  if (isNativeToolsRefusal(err)) throw err
 }

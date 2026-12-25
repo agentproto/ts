@@ -11,7 +11,7 @@ describe("codex without built-in tools", () => {
     const at = pin.lastIndexOf("@")
     expect(provenOn[pin.slice(0, at)]).toBe(pin.slice(at + 1))
     expect(codex.install).toContainEqual({ method: "npm", package: pin, global: true })
-    expect(nativeToolsOffProblem(codex)).toBeUndefined()
+    expect(nativeToolsOffProblem(codex, "linux")).toBeUndefined()
   })
 
   it("names the Codex version too, which the wrapper leaves open", () => {

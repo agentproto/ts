@@ -47,7 +47,8 @@ import {
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
-import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"; import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
+import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
+import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
 import {
@@ -73,10 +74,7 @@ import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
 import { AutonomousReopenHold } from "./autonomous-reopen-hold.js"
-import {
-  regenerateActivitySummary,
-  type SessionActivitySummary,
-} from "./activity.js"
+import { regenerateActivitySummary, type SessionActivitySummary } from "./activity.js"
 import type {
   AuthMethod,
   ContextProfile,
@@ -4495,7 +4493,9 @@ export function createSessionsRegistry(opts?: {
         const msg = err instanceof Error ? err.message : String(err)
         appendLine(rt, `[error] resume failed: ${msg}`, "stderr")
         recordFailedResume(rt)
-        if (rt.desc.status !== "running") rollbackScopes?.(); rethrowNativeToolsRefusal(err) // "not alive" would hide what to do
+        if (rt.desc.status !== "running") rollbackScopes?.()
+        // "not alive" would hide what to do.
+        rethrowNativeToolsRefusal(err)
       }
     })()
     try {
