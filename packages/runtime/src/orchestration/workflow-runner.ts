@@ -2823,7 +2823,7 @@ export function createWorkflowRunner(opts: {
 
   const runner: WorkflowRunner = {
     start: async (input) => {
-      assertAppsRecentEnough(opts.appRegistry, input.appId) // the named app only: these stages are the caller's, a shared workflow id proves nothing
+      assertAppsRecentEnough(opts.appRegistry, resolveAppProvenance(opts.appRegistry, input.workflowId, input).appId)
       const runId = `wfrun_${randomUUID()}`
       // AIP-58 §4 — allocated BEFORE the run record so `workspace` is
       // recorded even though execution hasn't started yet (mirrors F25's

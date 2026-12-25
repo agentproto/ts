@@ -1,8 +1,10 @@
 /** `requires.agentproto` through a real daemon, started as an older or a newer release over the same home. */
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import matter from "gray-matter"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -68,6 +70,17 @@ async function emitApp(version: string, agentproto?: string): Promise<string> {
     // Started without `q`, a run is recorded as failed, so it can be retried.
     workflows: [defineWorkflow({ id: "filing", name: "Filing", description: "Files things.", version: "0.1.0", inputs: { type: "object", properties: { q: { type: "string" } }, required: ["q"] }, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "app_list", inputs: {} }] })],
   }).emit(dir)
+  return dir
+}
+
+const write = async (dir: string, path: string, data: Record<string, unknown>) => {
+  await mkdir(join(dir, ".agentproto", path, ".."), { recursive: true })
+  await writeFile(join(dir, ".agentproto", path), matter.stringify("", data), "utf8")
+}
+/** Add `fields` to the app's APP.md. */
+async function extend(dir: string, fields: Record<string, unknown>): Promise<string> {
+  const { data } = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8"))
+  await write(dir, "APP.md", { ...data, ...fields })
   return dir
 }
 
@@ -145,6 +158,7 @@ describe("an app that needs a newer agentproto", () => {
       await call("workflow_run_file", { path }),
       await call("workflow_run_file", { path, appId: "@acme/other" }),
       await call("workflow_retry", { runId }),
+      await call("workflow_start", { workflowId: "filing", stages: [{ steps: [{ label: "x", harness: "claude-code", prompt: "x" }] }] }),
       await call("cron_run", { jobId }),
     ]) expect(refused.text).toMatch(TOO_OLD)
     expect((await call("workflow_list", {})).text).toBe(before)
@@ -152,6 +166,46 @@ describe("an app that needs a newer agentproto", () => {
     await boot("2.1.0")
     const again = await call("workflow_retry", { runId, input: { q: "now" } })
     expect(again.isError, again.text).toBe(false)
+  })
+
+  it("after going back, its own tools do not run, exposed or from its page, and its page still reads its data", async () => {
+    await boot("2.1.0")
+    const dir = await emitApp("1.0.0", "2.1.0")
+    await write(dir, "tools/scan/TOOL.md", { schema: "agentproto/tool/v1", id: "scan", name: "scan", description: "Scans.", version: "1.0.0", inputs: { type: "object", properties: {} }, outputs: { type: "object", properties: {} } })
+    await write(dir, "drivers/scan-cli/DRIVER.md", {
+      schema: "agentproto/driver/v1", id: "scan-cli", name: "scan driver", description: "node.", version: "1.0.0", kind: "cli",
+      implements: [{ tool: "scan", version: "*", metadata: { cli: { argv: ["-e", "console.log(JSON.stringify({ scanned: true }))"], outputFormat: "json" } } }],
+      metadata: { cli: { bin: process.execPath } },
+    })
+    await mkdir(join(dir, ".agentproto", "ui"), { recursive: true })
+    await writeFile(join(dir, ".agentproto", "ui", "index.html"), "<title>Clerk</title>")
+    await extend(dir, {
+      ui: { path: ".agentproto/ui/index.html", tools: ["scan", "app_data_read"] },
+      exposes: { workflows: ["filing"], prefix: "clerk", tools: [{ id: "scan", access: "read", description: "Scans." }] },
+    })
+    const installed = await call("app_install", { dir })
+    expect(installed.isError, installed.text).toBe(false)
+    expect((await call("app_data_write", { appId: APP, path: "note.txt", content: "kept" })).isError).toBe(false)
+    const caller = await extend(await emitApp("1.0.0"), { id: "@acme/caller", requires: { apps: [{ id: APP, workflows: ["filing"] }] } })
+    expect((await call("app_install", { dir: caller })).isError).toBe(false)
+
+    const fromPage = (tool: string, args = {}) => call("app_tool_call", { appId: APP, tool, args })
+    const both = async () => [await call("clerk_scan", {}), await fromPage("scan")].map(r => r.text)
+    for (const text of await both()) expect(text).toContain("scanned")
+
+    await boot("2.0.0")
+    for (const text of await both()) expect(text).toMatch(TOO_OLD)
+    expect((await fromPage("app_data_read", { appId: APP, path: "note.txt" })).text).toContain("kept")
+    const called = await call("app_call", { callerAppId: "@acme/caller", appId: APP, workflow: "filing", input: { q: "now" } })
+    expect(called.text).toMatch(TOO_OLD)
+    expect(called.text).toContain("host-too-old")
+  })
+
+  it("does not run the app's build command before refusing the install", async () => {
+    await boot("2.0.0")
+    const dir = await extend(await emitApp("1.0.0", "2.1.0"), { ui: { path: "out/index.html", build: { command: "mkdir -p out && echo built > out/index.html" } } })
+    expect((await call("app_install", { dir })).text).toMatch(TOO_OLD)
+    expect(existsSync(join(dir, "out"))).toBe(false)
   })
 
   it("a build made from a checkout counts as the release it will become, and says so", async () => {

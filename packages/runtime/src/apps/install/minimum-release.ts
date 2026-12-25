@@ -1,12 +1,16 @@
 /**
  * `requires.agentproto` (AIP-53): the oldest agentproto release an app runs on.
  * Checked at install and update (`performInstall`) and before the app is
- * started (`app_run`, `app_call`, its services, and any run of its workflows,
- * whoever starts it: a tool call, a routine, a cron job, a retry). A refusal leaves everything
+ * started (`app_run`, `app_call`, its services, its own and exposed tools, and any
+ * run of its workflows, whoever starts it: a tool call, a routine, a cron job, a
+ * retry). The daemon tools of its page keep working. A refusal leaves everything
  * as it was: an app installed before the host went back to an older release
  * stays installed, with its data, and starts again once the host is updated.
  */
-import { versionAtLeast } from "@agentproto/app"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import matter from "gray-matter"
+import { isRelease, versionAtLeast } from "@agentproto/app"
 import type { AppRegistry } from "../registry.js"
 import { ownerAppOfWorkflowFile } from "../workflow-file-owner.js"
 
@@ -35,12 +39,32 @@ export function minimumReleaseProblem(input: {
   return `app "${appId}" needs agentproto ${minimum} or later, and this one is ${release}. Update agentproto, restart it, then try again.`
 }
 
-/** Throws {@link minimumReleaseProblem} for an installed app about to be started. */
-export function assertHostRecentEnough(
+/**
+ * The install refusal, from the manifest alone: before the app's own UI build command runs. A manifest that cannot be read, or a
+ * value that is not a release, is left to the load that follows, which refuses it with its own message.
+ */
+export async function earlyMinimumReleaseProblem(dir: string, registry: { readonly hostRelease?: string }): Promise<string | undefined> {
+  try {
+    const front = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown; requires?: { agentproto?: unknown } | null }
+    const minimum = front.requires?.agentproto
+    if (typeof front.id !== "string" || typeof minimum !== "string" || !isRelease(minimum)) return undefined
+    return minimumReleaseProblem({ appId: front.id, minimum, release: registry.hostRelease })
+  } catch {
+    return undefined
+  }
+}
+
+/** {@link minimumReleaseProblem} for an installed app. */
+export function hostProblemOf(
   registry: { readonly hostRelease?: string },
   app: { readonly appId: string; readonly requiresAgentproto?: string },
-): void {
-  const problem = minimumReleaseProblem({ appId: app.appId, minimum: app.requiresAgentproto, release: registry.hostRelease })
+): string | undefined {
+  return minimumReleaseProblem({ appId: app.appId, minimum: app.requiresAgentproto, release: registry.hostRelease })
+}
+
+/** Throws {@link hostProblemOf} for an installed app about to be started. */
+export function assertHostRecentEnough(...args: Parameters<typeof hostProblemOf>): void {
+  const problem = hostProblemOf(...args)
   if (problem !== undefined) throw new Error(problem)
 }
 

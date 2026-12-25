@@ -218,7 +218,7 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
         },
       ],
-      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, `data-unavailable`, `data-missing`, ...).",
+      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `host-too-old` (the provider needs a newer agentproto), `timeout`, `data-unavailable`, `data-missing`, ...).",
       pitfalls: [
         "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
         "The calling app is proved by the call token the daemon gave the app's tool (send it in the `x-agentproto-app-call` header of the `/mcp` request; `callerAppId` is then optional and a different value is refused), or by the workflow the call comes from. A token that is not valid is refused, never read as no token. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`.",

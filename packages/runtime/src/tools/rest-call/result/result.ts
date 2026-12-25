@@ -65,6 +65,7 @@ const REFUSAL_CODES = new Set([
 const KIND_OF_CODE: ReadonlyMap<string, ToolErrorKind> = new Map([
   ["provider_not_installed", "not_found"],
   ["version_mismatch", "conflict"],
+  ["host_too_old", "conflict"],
 ])
 
 /**

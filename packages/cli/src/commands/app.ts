@@ -41,6 +41,7 @@ import {
   readDenyRules,
   unpackApp,
   type PackDenyRules,
+  isRelease,
 } from "@agentproto/app"
 import { ensureAppUiBuilt } from "@agentproto/runtime/app-ui-build"
 import { pathExists } from "./skill-install/shared.js"
@@ -1357,6 +1358,12 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       return 1
     }
     const minimum = (front.requires as { agentproto?: unknown } | null | undefined)?.agentproto
+    if (minimum !== undefined && !(typeof minimum === "string" && isRelease(minimum))) {
+      process.stderr.write(
+        `agentproto app pack: 'requires.agentproto' in APP.md must be a quoted release such as "2.1.0", got ${JSON.stringify(minimum)}.\n`,
+      )
+      return 1
+    }
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
