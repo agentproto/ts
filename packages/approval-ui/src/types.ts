@@ -28,6 +28,8 @@ export interface ApprovalItem {
   title: string
   /** The daemon's derived type. Any string: a future category is shown as it is. */
   category?: string
+  /** The kind the request was opened with, as the daemon stored it (`rules_change` for a change to the rules). Any string. */
+  kind?: string
   categoryVerified: boolean
   /** The derived state. Any string. The only thing the controls read: a record without a view has no known state, so no decision button. */
   state?: string

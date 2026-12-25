@@ -48,7 +48,9 @@ export function renderRule(r: RuleLine): string {
   if (r.timeoutMs !== undefined) rows.push(["Times out after", `${Math.round(r.timeoutMs / 1000)} s`])
   const flags = [...(r.legacy ? ["read from an older setting, not written as a rule"] : []), ...(!r.understood ? ["not understood: kept as written, never applied"] : [])]
   if (flags.length > 0) rows.push(["Note", flags.join("; ")])
-  return `<article class="entry rule" data-rule="${esc(r.id)}"><h3>${esc(r.target)}</h3><span class="tag verdict-${esc(r.verdict)}">${esc(r.verdict)}</span>${dl(rows)}</article>`
+  // A rule written as a rule (not read from an older setting) can be removed: this prepares a draft to read, and removes nothing.
+  const removal = r.understood && !r.legacy ? `<button type="button" class="tbtn prepare-removal" data-layer-kind="${esc(r.layerKind)}" data-layer="${esc(r.layer)}" data-target="${esc(r.target)}">Prepare the removal</button>` : ""
+  return `<article class="entry rule" data-rule="${esc(r.id)}"><h3>${esc(r.target)}</h3><span class="tag verdict-${esc(r.verdict)}">${esc(r.verdict)}</span>${dl(rows)}${removal}</article>`
 }
 
 export function renderLayer(l: LayerLine): string {
