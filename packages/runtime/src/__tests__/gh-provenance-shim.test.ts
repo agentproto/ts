@@ -192,7 +192,11 @@ case "$1" in
     # $FAKE_GH_COMMENT_READ_FAIL); a PATCH is only logged.
     for a in "$@"; do if [ "$a" = "PATCH" ]; then exit "\${FAKE_GH_PATCH_EXIT:-0}"; fi; done
     if [ -n "$FAKE_GH_COMMENT_READ_FAIL" ]; then exit 1; fi
-    if [ -n "$FAKE_GH_COMMENT_BODY_FILE" ]; then cat "$FAKE_GH_COMMENT_BODY_FILE"; exit 0; fi
+    # Read with shell builtins only: the test PATH is the shim dir and this dir, so an external \`cat\` is not found.
+    if [ -n "$FAKE_GH_COMMENT_BODY_FILE" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$FAKE_GH_COMMENT_BODY_FILE"
+      exit 0
+    fi
     printf '{"body": "%s"}\\n' "\${FAKE_GH_COMMENT_BODY:-}"
     exit 0;;
 esac
@@ -349,14 +353,16 @@ exit 0
       expect(l).toContain("— comment")
     })
 
-    it("keeps a long multi-line body whole ahead of the footer", () => {
-      const body = JSON.stringify(`first line\n${"x".repeat(20000)}\nlast line`)
+    // 65000 is GitHub's comment size limit.
+    it.each([20_000, 65_000])("keeps a long multi-line body of %i characters whole ahead of the footer", size => {
+      const body = JSON.stringify(`first line\n${"x".repeat(size)}\nlast line`)
       const file = join(root, "comment.json")
       writeFileSync(file, `{"body": ${body}}`)
       const r = runShim(args, { FAKE_GH_COMMENT_BODY_FILE: file })
       expect(r.status).toBe(0)
       const l = log()
-      expect(l).toContain(`body=first line\n${"x".repeat(20000)}\nlast line\n\n---\n<sub>`)
+      expect(l).toContain("PATCH")
+      expect(l).toContain(`body=first line\n${"x".repeat(size)}\nlast line\n\n---\n<sub>`)
     })
 
     it("does not double-stamp a comment that already carries a rendered footer", () => {
