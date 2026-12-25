@@ -375,8 +375,8 @@ describe("catalog verify: paid entries and showcases (experimental)", () => {
     const file = await writeEntry(root, "wrong.json", { ...entry, source: { ...(entry.source as object), archiveSha256: "0".repeat(64) } })
     const res = await runVerify([file, "--offline-file", `verify-app=${bundle}`])
     expect(res.code).toBe(1)
-    expect(res.stdout).toContain("[FAIL] archive-sha256")
-    expect(res.stdout).not.toContain("app-validate")
+    expect(res.stderr).toContain("[FAIL] archive-sha256")
+    expect(res.stdout + res.stderr).not.toContain("app-validate")
   })
 
   it("flags a paid entry without source.archiveSha256", async () => {
