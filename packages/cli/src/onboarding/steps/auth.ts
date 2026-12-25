@@ -4,6 +4,7 @@
  * endpoints and presence are ever reported — never a secret value.
  */
 
+import { isLinkedCredentialRef } from "@agentproto/auth"
 import { PROVIDER_ENV_VARS } from "@agentproto/runtime/providers-store"
 import { CLAUDE_CODE_OAUTH_SOURCE } from "../../reauth/claude-code.js"
 import type { OnboardingStep, SetupAction, StepCheck } from "../types.js"
@@ -42,6 +43,18 @@ export const authStep: OnboardingStep = {
             data: { count: profiles.length, enabled: enabled.map((p) => p.id) },
           },
     )
+
+    // Profiles imported before Hermes keys were linked still hold their own copy.
+    for (const p of profiles) {
+      if (p.origin !== "hermes-config" || p.credentialRef === undefined || isLinkedCredentialRef(p.credentialRef)) continue
+      checks.push({
+        id: `auth.copied.${p.id}`,
+        title: `Copied key: ${p.id}`,
+        status: "warn",
+        detail: "holds its own copy of a key from the Hermes config; it can be read from there instead",
+        fix: `agentproto auth profile import hermes-config ${p.endpoint} --id ${p.id} --replace-copy`,
+      })
+    }
 
     if (ctx.platform === "win32") {
       const config = await ctx.sources.loadConfig().catch(() => null)
@@ -132,12 +145,13 @@ export const authStep: OnboardingStep = {
         id: "auth.import",
         title:
           "Found logins from tools already installed here (claude-code, codex, …). Import them as agentproto credentials so spawned agents can bill through them?",
-        default: true,
+        // Nothing is imported unless the user picks it, and never under --yes.
+        default: false,
         choices: pending.map((p) => ({
           value: `${p.origin} ${p.endpoint}`,
           label: `${p.endpoint} from ${p.origin}`,
           ...(p.method ? { hint: p.method } : {}),
-          default: true,
+          default: false,
         })),
         async apply(io, selected = []) {
           const failed: string[] = []

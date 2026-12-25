@@ -160,6 +160,36 @@ describe("sandbox spawn — posture forwarding", () => {
     if (result.ok) expect(result.warnings).not.toContain(boxWarning)
   })
 
+  const asked = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac", model: "a/asked" }
+  const modelApplyRejection = { requested: "a/asked", reason: "model not found: a/asked" }
+
+  it("records the model the box runs when the one it was sent did not apply", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", modelApplyRejection })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)).toMatchObject({ model: "b/free", activeModel: "b/free" })
+    expect(registry.get(result.descriptor.id)?.modelApplyRejection).toEqual(modelApplyRejection)
+    expect(result.warnings).toEqual([
+      '[model] requested "a/asked" was not applied by the adapter (model not found: a/asked); the session is running "b/free".',
+    ])
+  })
+
+  it("does not keep the refused model when the box cannot name the one it runs", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", modelApplyRejection })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBeUndefined()
+    expect(result.warnings?.[0]).toContain("the session is running the adapter's default model")
+  })
+
+  it("leaves the model alone when the box reports no rejection, whatever model it names", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "asked", activeModel: "asked" })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBe("a/asked")
+    expect(result.warnings ?? []).toEqual([])
+  })
+
   it("stays advisory when the box reports nothing (older box daemon)", async () => {
     const result = await spawnAgentSession(makeDeps(registry), {
       adapter: "opencode",

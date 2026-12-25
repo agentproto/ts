@@ -134,7 +134,7 @@ mkdir -p "$DIST" "$DIST_BAD" "$ROOT/build"
 : >"$DIST_BAD/SHASUMS256.txt"
 for plat in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
   d="$ROOT/build/node-v$PIN-$plat"
-  mkdir -p "$d/bin"
+  mkdir -p "$d/bin" "$d/lib/node_modules/npm"
   printf '#!/usr/bin/env bash\n[ "${1:-}" = "-v" ] && echo "v%s"\nexit 0\n' "$PIN" >"$d/bin/node"
   write_npm "$d/bin/npm"
   cp "$d/bin/npm" "$d/bin/npx"
@@ -265,13 +265,18 @@ for combo in "Linux x86_64 linux-x64" "Linux aarch64 linux-arm64" "Darwin arm64 
   assert_exists "$SCEN/home/.agentproto/node/bin/node" "no node ($3): Node in ~/.agentproto/node"
   assert_in "$SCEN/home/.agentproto/node/VERSION" "$PIN" "no node ($3): VERSION recorded"
   assert_exists "$SCEN/home/.agentproto/bin/node" "no node ($3): node linked in ~/.agentproto/bin"
+  assert_in "$SCEN/home/.agentproto/node/lib/node_modules/npm/npmrc" 'prefix=${HOME}/.agentproto/npm' "no node ($3): npm i -g goes to ~/.agentproto/npm"
+  assert_absent "$SCEN/home/.npmrc" "no node ($3): the user's ~/.npmrc is not created"
+  assert_in "$SCEN/agentproto.log" "$SCEN/home/.agentproto/npm/bin" "no node ($3): ~/.agentproto/npm/bin is on the daemon PATH"
 done
 # second pass over a tarball install: not downloaded again
 new_scenario "tarball-darwin-arm64"
+rm "$SCEN/home/.agentproto/node/lib/node_modules/npm/npmrc" # as left by an earlier version of the script
 FAKE_OS=Darwin FAKE_ARCH=arm64 run_install "$SCEN"
 assert_exit 0 "tarball install, second pass: exits 0"
 assert_not_in "$SCEN/curl.log" ".tar.gz" "tarball install, second pass: Node not downloaded again"
 assert_in "$SCEN/out.log" "already installed — keeping it" "tarball install, second pass: existing prefix Node kept"
+assert_exists "$SCEN/home/.agentproto/node/lib/node_modules/npm/npmrc" "tarball install, second pass: an earlier install gets the npm prefix"
 
 # --- 4. wrong checksum: stop, install nothing ------------------------------------
 new_scenario "bad-sha"
@@ -380,6 +385,33 @@ printf '{}\n' >"$SCEN/home/.agentproto/config.json"
 SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
 assert_exit 0 "uninstall --purge-data: exits 0"
 assert_absent "$SCEN/home/.agentproto" "uninstall --purge-data: ~/.agentproto deleted"
+
+new_scenario "purge-after-uninstall"
+SYS_NODE=22.0.0 run_install "$SCEN"
+mkdir -p "$SCEN/home/.agentproto/keychain-file"
+printf '{"v":"fake-value"}\n' >"$SCEN/home/.agentproto/keychain-file/slot.json"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall, then purge: data kept by the first run"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+assert_exit 0 "uninstall twice: exits 0"
+assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall twice: data still kept"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_exit 0 "uninstall, then purge: exits 0"
+assert_absent "$SCEN/home/.agentproto" "uninstall, then purge: ~/.agentproto deleted"
+
+new_scenario "purge-after-other-install"
+SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+mkdir -p "$SCEN/home/.agentproto/bin"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_fail "purge after another install: refused"
+assert_exists "$SCEN/home/.agentproto" "purge after another install: nothing deleted"
+
+new_scenario "purge-no-marker"
+mkdir -p "$SCEN/home/.agentproto"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_exists "$SCEN/home/.agentproto" "purge without any marker: nothing deleted"
+
 new_scenario "purge-alone"
 SYS_NODE=22.0.0 run_install "$SCEN" --purge-data
 assert_fail "--purge-data without --uninstall: refused"

@@ -22,6 +22,7 @@ import type { Posture, RouteSpec } from "../../config/session-config.js"
 import { join } from "node:path"
 import { createSandboxAgentSessionHost, isSandboxBootCancelledError, isSandboxEgressAllCoolingError, isSandboxBoxGoneError, renamedSandboxKeyError, resolveLifecyclePolicy, SandboxHostBootFailedError, type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
 import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../../sandbox/agent-session-proxy.js"
+import { boxModelApplyRejection } from "../../model-apply-mismatch.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
 import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
 import { isZeroCostModel } from "../../model-list-store.js"
@@ -1026,6 +1027,7 @@ export async function bootSandboxAgentSession(opts: {
   }
   let boxResumeVia: string | undefined
   let boxSpawnEnforcedPostures: string[] | undefined
+  let modelApplyRejection: AgentSessionLike["modelApplyRejection"]
   if (bootCancelled()) {
     revokeRelayGrant()
     return cancelBoot()
@@ -1090,6 +1092,9 @@ export async function bootSandboxAgentSession(opts: {
       return cancelBoot()
     }
     boxSpawnEnforcedPostures = boxSpawnEnforcedPosturesOf(remoteDesc)
+    // The box runs another model than the one it was sent: the caller records it
+    // and warns, exactly as for a local session (`modelApplyMismatch`).
+    modelApplyRejection = boxModelApplyRejection(remoteDesc)
     // The box resolves its own harness. Relay that harness's deprecation
     // while keeping warnings about the host's internal request in the box.
     const remoteWarnings = (remoteDesc as { warnings?: unknown }).warnings
@@ -1236,7 +1241,7 @@ export async function bootSandboxAgentSession(opts: {
 
   return {
     ok: true,
-    agentSession: createSandboxAgentSessionProxy({
+    agentSession: Object.assign(createSandboxAgentSessionProxy({
       host,
       remoteSessionId,
       lifecyclePolicy,
@@ -1295,7 +1300,7 @@ export async function bootSandboxAgentSession(opts: {
       // A device target is another daemon reached over the E2E bridge, not
       // a box whose `/health` this host can probe directly.
       ...(deviceTarget === undefined ? { watchdog: {} } : {}),
-    }),
+    }), modelApplyRejection ? { modelApplyRejection } : {}),
     commandPreview: `sandbox:${actualProvider} → ${opts.adapter}`,
     sandboxId: host.sandboxId,
     cwd: resolvedCwd,

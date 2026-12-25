@@ -12,7 +12,9 @@
 #      The tarball's SHA-256 is checked against SHASUMS256.txt of the SAME
 #      version, so this catches a corrupted or truncated download. It does NOT
 #      protect against a compromised nodejs.org (the checksum file comes from
-#      the same origin).
+#      the same origin). The npm of THAT Node installs global packages in
+#      ~/.agentproto/npm, whose bin is on PATH. Your ~/.npmrc is not touched,
+#      and a prefix set there still wins.
 #   2. CLI: npm i -g --prefix ~/.agentproto/npm @agentproto/cli (or
 #      $AGENTPROTO_CLI_SPEC: an npm spec such as @agentproto/cli@<version>, a .tgz path or a URL), linked into
 #      ~/.agentproto/bin, which a marked block puts on PATH in your shell
@@ -38,7 +40,8 @@
 #                       and the PATH block; only if this script installed them
 #                       (marker ~/.agentproto/.installed-by-bootstrap)
 #   --purge-data        with --uninstall: ALSO delete all of ~/.agentproto
-#                       (config, logs, data). Never done otherwise.
+#                       (config, logs, data, keys stored there). Never done
+#                       otherwise. Also works after an earlier plain --uninstall.
 #   -h, --help          this text
 #
 # Environment: AGENTPROTO_CLI_SPEC (package spec to install instead of
@@ -177,8 +180,32 @@ wait_health() {
 }
 
 # --- uninstall ----------------------------------------------------------------
+purge_data() {
+  step purge "Deleting ALL agentproto data (--purge-data): config, logs, state, stored keys" "rm -rf ~/.agentproto"
+  case "$AP" in
+    "" | "/" | "$HOME") die "Refusing to purge '$AP'." "Remove the directory by hand." ;;
+  esac
+  rm -rf "$AP"
+  info "Keys kept in the OS key store (macOS Keychain, libsecret) are not in this directory: remove their 'agentproto' entries there."
+}
+
 do_uninstall() {
   bold "agentproto bootstrap — uninstall"
+  if [ ! -f "$MARKER" ] && [ -f "$KEPT_MARKER" ]; then
+    # A previous --uninstall removed the runtime and kept the data.
+    if [ "$PURGE" = 0 ]; then
+      info "Already uninstalled. Your data is still in $AP: add --purge-data to delete it."
+      return 0
+    fi
+    if command_exists agentproto || [ -e "$AP/node" ] || [ -e "$AP/npm" ] || [ -e "$AP/bin" ]; then
+      die "agentproto was installed again by other means, so its data is not deleted." \
+        "Uninstall that copy first, then re-run with --uninstall --purge-data."
+    fi
+    purge_data
+    step_done
+    bold "agentproto data removed."
+    return 0
+  fi
   if [ ! -f "$MARKER" ]; then
     info "No $MARKER: this machine was not set up by the bootstrap script, so nothing is removed."
     info "(Nothing under ~/.agentproto is ever deleted without that marker.)"
@@ -201,13 +228,10 @@ do_uninstall() {
   )
   rm -f "$MARKER" "$AP/.cli-spec-sha256"
   if [ "$PURGE" = 1 ]; then
-    step purge "Deleting ALL agentproto data (--purge-data): config, logs, state" "rm -rf ~/.agentproto"
-    case "$AP" in
-      "" | "/" | "$HOME") die "Refusing to purge '$AP'." "Remove the directory by hand." ;;
-    esac
-    rm -rf "$AP"
+    purge_data
   else
-    info "Kept $AP (config, data, logs). Add --purge-data to delete it too."
+    : >"$KEPT_MARKER"
+    info "Kept $AP (config, data, logs, stored keys). Re-run with --uninstall --purge-data to delete it too."
   fi
   step_done
   bold "agentproto removed."
@@ -272,7 +296,18 @@ ensure_node() {
   fi
   node_ok || die "Node >= $MIN_NODE is still not usable after install." \
     "Install Node from https://nodejs.org/, then re-run this script."
+  set_npm_prefix
   info "Node $(node -v) ready"
+}
+
+# Left alone, the npm of our own Node puts `npm i -g` commands in
+# ~/.agentproto/node/bin: not on PATH, and deleted when Node is replaced. Point
+# it at the prefix the CLI uses, through npm's built-in config file, the one
+# meant for whoever ships npm. It lives in our copy of Node and goes with it.
+set_npm_prefix() {
+  local npm_dir="$AP/node/lib/node_modules/npm"
+  [ -d "$npm_dir" ] || return 0
+  printf 'prefix=${HOME}/.agentproto/npm\n' >"$npm_dir/npmrc"
 }
 
 # Version of the CLI already installed in the prefix ("" when none).
@@ -332,6 +367,7 @@ install_cli() {
   "$AP/bin/agentproto" --version || die "agentproto --version failed after install." \
     "Reinstall by hand: npm i -g --prefix \"\$HOME/.agentproto/npm\" $spec"
   : >"$MARKER"
+  rm -f "$KEPT_MARKER"
 }
 
 setup_path() {
@@ -368,7 +404,7 @@ ensure_daemon() {
   else
     info "claude not found on this machine: install Claude Code first, then re-run this script (or: agentproto daemon install) so the daemon PATH includes it"
   fi
-  PATH="$AP/bin:$PATH"
+  PATH="$AP/bin:$AP/npm/bin:$PATH" # npm/bin: harness CLIs installed later (codex, claude)
   if [ -d "$AP/node/bin" ]; then PATH="$AP/node/bin:$PATH"; fi
   export PATH
   if [ "$OS_ID" = "macos" ]; then
@@ -434,6 +470,7 @@ main() {
   [ -n "${HOME:-}" ] || die "HOME is not set." "Run the script from a normal user shell."
   AP="$HOME/.agentproto"
   MARKER="$AP/.installed-by-bootstrap"
+  KEPT_MARKER="$AP/.data-kept-by-bootstrap"
   trap 'step_done; [ -n "${TMP_DIR:-}" ] && rm -rf "$TMP_DIR"; true' EXIT
 
   local os arch
@@ -474,7 +511,7 @@ main() {
     step_done
   fi
   bold ""
-  bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$PATH\"), then:"
+  bold "Done. Open a new terminal (or: export PATH=\"\$HOME/.agentproto/bin:\$HOME/.agentproto/npm/bin:\$PATH\"), then:"
   bold "  agentproto onboard"
 }
 

@@ -32,6 +32,10 @@ export interface WorkflowToolDeps {
   /** The sessions that started the run: each tool step is judged for each of them. None: judged as it always was (no session). */
   launchers?: readonly RunLauncher[]
   sessions?: Pick<SessionsRegistry, "get">
+  /** The run's workflow is one an installed app declares: the launchers' allow lists and profiles do not refuse its steps. */
+  declared?: boolean
+  /** Told of a declared workflow's step outside a launcher's allow list or profile (it still runs). */
+  note?: (line: string) => void
 }
 
 /**
@@ -104,7 +108,7 @@ export async function resolveAppToolsForWorkflow(
         }
         // The recorded tool lists of each starting session, as for a daemon tool step; a session that is gone refuses the step.
         if (approvalDeps.sessions !== undefined) {
-          const listed = listsRefusal({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions })
+          const listed = listsRefusal({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions, apps: () => appRegistry.listApps(), declared: approvalDeps.declared, note: approvalDeps.note })
           if (listed !== undefined) throw new Error(listed)
         }
         // The call is made for the latest of them (the one that is told of the run); the others are asked the same questions.

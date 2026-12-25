@@ -350,3 +350,58 @@ describe("a step of a workflow that calls app_call", () => {
     expect(await recorded(join(home, "rec-step.json"))).toMatchObject({ app: CONSUMER, proved: "0" })
   })
 })
+
+describe("an app's own agent, limited by its allow list, starting its app's workflows through app_call", () => {
+  const SELF = "@t/self"
+  /** One app: `inner` has one tool step (`innerTool`), `outer` has one step that is an `app_call` of `inner` on the same app. */
+  async function buildSelf(out: string, innerTool: string): Promise<string> {
+    const dir = await mkdtemp(join(home, "app-"))
+    await defineApp({
+      id: SELF, name: SELF, agents: [agent(["outer", "inner"])],
+      exposes: { agents: [], workflows: ["outer", "inner"] },
+      requires: { apps: [{ id: SELF, workflows: ["outer", "inner"] }] },
+      workflows: [
+        defineWorkflow({ id: "inner", name: "Inner", description: "Inner.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: innerTool }] }),
+        defineWorkflow({ id: "outer", name: "Outer", description: "Outer.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "app_call", inputs: { appId: SELF, workflow: "inner" } }] }),
+      ],
+    } as never).emit(dir)
+    await writeManifest(dir, "tools", "record", "TOOL.md", {
+      schema: "agentproto/tool/v1", id: "record", name: "Record", description: "Records.", version: "1.0.0", approval: "auto",
+      inputs: { type: "object", properties: {} }, outputs: { type: "object", properties: {} },
+    })
+    await writeManifest(dir, "drivers", "record-cli", "DRIVER.md", {
+      schema: "agentproto/driver/v1", id: "record-cli", name: "Record driver", description: "Records.", version: "1.0.0", kind: "cli",
+      implements: [{ tool: "record", version: "*", metadata: { cli: { argv: ["-e", `require("fs").writeFileSync(${JSON.stringify(out)}, "{}"); console.log("{}")`], outputFormat: "json" } } }],
+      metadata: { cli: { bin: process.execPath } },
+    })
+    return dir
+  }
+  /** The app's own agent: it may call `app_call`, the step tools are left out of its allow list on purpose. */
+  const appAgent = (extra: Record<string, unknown> = {}) => gateway.sessions.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: agentSession(), adapterSlug: "mock", toolRestrictions: { allowTools: ["app_call"] }, ...extra }).id
+  const appCallAs = (sessionId: string, workflow: string) =>
+    call("app_call", { appId: SELF, workflow }, { [APP_CALL_TOKEN_HEADER]: mintCallToken({ appId: SELF, toolId: "app_call", sessionId, sessionProved: true }).token }, `?callerSessionId=${sessionId}`)
+
+  it("runs the step of the workflow app_call starts, a tool outside the agent's allow list", async () => {
+    const out = join(home, "rec-self-direct.json")
+    expect((await call("app_install", { dir: await buildSelf(out, "record") })).isError).toBe(false)
+    const res = await appCallAs(appAgent(), "inner")
+    expect(res.isError, res.text).toBe(false)
+    expect(existsSync(out)).toBe(true)
+  })
+
+  it("nested: a step of one workflow app_calls another of the same app, and both steps run", async () => {
+    const out = join(home, "rec-self-nested.json")
+    expect((await call("app_install", { dir: await buildSelf(out, "record") })).isError).toBe(false)
+    const res = await appCallAs(appAgent(), "outer")
+    expect(res.isError, res.text).toBe(false)
+    expect(existsSync(out)).toBe(true)
+  })
+
+  it("nested: an explicit refusal of agent_start still refuses the step inside the inner workflow", async () => {
+    expect((await call("app_install", { dir: await buildSelf(join(home, "rec-self-deny.json"), "agent_start") })).isError).toBe(false)
+    const res = await appCallAs(appAgent({ toolDenyGrants: [deny("agent_start")] }), "outer")
+    expect(res.isError, res.text).toBe(true)
+    expect(res.text).toContain("agent_start")
+    expect(res.text).toContain("refused to the session that started this run")
+  })
+})

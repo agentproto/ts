@@ -16,6 +16,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
+import type { AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
@@ -83,7 +84,7 @@ async function writeManifest(dir: string, kind: "tools" | "drivers", id: string,
 }
 
 /** An installable app exposing `<prefix>_list` (read) and `<prefix>_leads_upsert` (write), each backed by a node driver. */
-async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; script?: string }): Promise<string> {
+async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; script?: string; /** The tool of the workflow's step; defaults to the app's own list tool. */ stepTool?: string }): Promise<string> {
   const dir = await mkdtemp(join(home, "app-"))
   const listId = `${opts.prefix}.list`
   const upsertId = `${opts.prefix}.leads.upsert`
@@ -110,7 +111,7 @@ async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; 
         version: "0.1.0",
         inputs: {},
         outputs: {},
-        steps: [{ id: "s", kind: "tool", tool: listId }],
+        steps: [{ id: "s", kind: "tool", tool: opts.stepTool ?? listId }],
       }),
     ],
   }).emit(dir)
@@ -161,6 +162,13 @@ async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; 
     })
   }
   return dir
+}
+
+/** The `crm.list` step of a registry built from `buildApp`: the app bundles two tools, and the order its drivers load in is not fixed. */
+function listExecute(reg: AppToolRegistry | undefined): AppToolRegistry["candidates"][number]["execute"][string] {
+  const found = reg?.candidates.flatMap(c => Object.entries(c.execute)).find(([id]) => id.endsWith(".list"))
+  if (found === undefined) throw new Error("no .list tool in the registry")
+  return found[1]
 }
 
 async function withClient<T>(callerId: string | undefined, fn: (c: Client) => Promise<T>): Promise<T> {
@@ -524,7 +532,7 @@ describe("the call token of a step when a launcher goes away", () => {
       launchers: [{ sessionId: "sess_l", proved: true }],
       sessions: sessions as never,
     })
-    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const execute = listExecute(reg)
     await execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never)
     return JSON.parse(await readFile(out, "utf8")) as { token: string; session: string }
   }
@@ -565,15 +573,16 @@ describe("the call token of a step when a launcher goes away", () => {
 })
 
 describe("a workflow started by a session whose tool lists exclude a bundled app tool", () => {
-  const stepFor = async (toolRestrictions: Record<string, unknown>) => {
+  const stepFor = async (toolRestrictions: Record<string, unknown>, declared?: boolean) => {
     const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
     const dir = await buildApp({ id: "@test/crm", prefix: "crm", script: `require("fs").writeFileSync(${JSON.stringify(out)},"ran");console.log(JSON.stringify({listed:true}))` })
     const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
     const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
       launchers: [{ sessionId: "sess_narrow", proved: true }],
       sessions: { get: (id: string) => (id === "sess_narrow" ? { id, toolRestrictions } : undefined) } as never,
+      ...(declared === undefined ? {} : { declared }),
     })
-    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const execute = listExecute(reg)
     const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
     return { step: () => execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never), ran }
   }
@@ -588,6 +597,194 @@ describe("a workflow started by a session whose tool lists exclude a bundled app
     const { step, ran } = await stepFor({ denyTools: ["file_read"] })
     await step()
     expect(await ran()).toBe(true)
+  })
+
+  it("cannot run it when the deny list names the tool under any one of its names, in a declared workflow or an ad-hoc one", async () => {
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    const names = reachableNames(undefined, "crm.list", "@test/crm")
+    expect(names).toHaveLength(3)
+    for (const name of names) {
+      for (const declared of [true, false]) {
+        const { step, ran } = await stepFor({ denyTools: [name] }, declared)
+        await expect(step(), `${name} declared=${declared}`).rejects.toThrow(/refused to the session that started this run \(sess_narrow\)/)
+        expect(await ran(), `${name} declared=${declared}`).toBe(false)
+      }
+    }
+  })
+})
+
+describe("an app's own agent, limited by its allow list, launching the workflows its app declares", () => {
+  const declaredPath = async (dir: string) => join(dir, (matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { workflows: Array<{ path: string }> }).workflows[0]!.path)
+  const adHoc = async (tool: string, dir?: string) => {
+    const at = dir ?? (await mkdtemp(join(home, "wf-")))
+    const path = join(at, "WORKFLOW.md")
+    await mkdir(at, { recursive: true })
+    await writeFile(path, `---\nname: Probe\nid: probe-${Math.random().toString(36).slice(2)}\ndescription: One tool step.\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: s\n    kind: tool\n    tool: ${tool}\n---\n`, "utf8")
+    return path
+  }
+  // The agent may launch workflows; the step tools are left out of its allow list on purpose.
+  const narrow = () => spawnCaller({ toolRestrictions: { allowTools: ["workflow_run_file"] } })
+
+  it("runs the step of a declared workflow on a bundled app tool outside its allow list", async () => {
+    const app = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(app)).isError).toBe(false)
+    const run = await runAndWait(narrow(), await declaredPath(app))
+    expect(run.status, run.text).toBe("done")
+  })
+
+  it("runs the step of a declared workflow on a daemon tool outside its allow list, and reports it", async () => {
+    const daemon = await buildApp({ id: "@test/health", prefix: "health", stepTool: "daemon_health" })
+    expect((await install(daemon)).isError).toBe(false)
+    const caller = narrow()
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const run = await runAndWait(caller, await declaredPath(daemon))
+      expect(run.status, run.text).toBe("done")
+      expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes("daemon_health") && l.includes(caller))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("refuses the same tool in a workflow the session supplied: a file of its own, or one written into the app's directory", async () => {
+    const app = await buildApp({ id: "@test/crm", prefix: "crm" })
+    expect((await install(app)).isError).toBe(false)
+    const caller = narrow()
+    for (const path of [await adHoc("daemon_health"), await adHoc("daemon_health", join(app, ".agentproto", "workflows", "extra")), await adHoc("crm.list", join(app, ".agentproto", "workflows", "extra2"))]) {
+      const run = await runAndWait(caller, path)
+      expect(run.status, path).toBe("failed")
+      expect(run.text).toContain("refused to the session that started this run")
+    }
+  })
+
+  it("refuses the step of a declared workflow rewritten in place since the app was installed, until the app is reinstalled", async () => {
+    const app = await buildApp({ id: "@test/rewritten", prefix: "rw" })
+    expect((await install(app)).isError).toBe(false)
+    const path = await declaredPath(app)
+    const original = await readFile(path, "utf8")
+    expect(original).toContain("tool: rw.list")
+    const caller = narrow()
+    // Same path, another step: the file now runs a daemon tool the session's allow list leaves out.
+    await writeFile(path, original.replace("tool: rw.list", "tool: daemon_health"), "utf8")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const run = await runAndWait(caller, path)
+      expect(run.status, run.text).toBe("failed")
+      expect(run.text).toContain("refused to the session that started this run")
+      expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes("differs from the workflow \"@test/rewritten\" declared"))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+    // The file as it was installed runs again; a reinstall sanctions the change.
+    await writeFile(path, original, "utf8")
+    expect((await runAndWait(caller, path)).status).toBe("done")
+    await writeFile(path, original.replace("tool: rw.list", "tool: daemon_health"), "utf8")
+    expect((await install(app)).isError).toBe(false)
+    const after = await runAndWait(caller, path)
+    expect(after.status, after.text).toBe("done")
+  })
+
+  it("an install record without the digest of a workflow gives it no allowance", async () => {
+    const { isWorkflowAsInstalled, workflowDigest } = await import("../apps/install/workflow-digest.js")
+    const { loadWorkflowHandle } = await import("@agentproto/workflow-loader")
+    const app = await buildApp({ id: "@test/legacy", prefix: "lg" })
+    const path = await declaredPath(app)
+    const handle = await loadWorkflowHandle(path)
+    const workflows = [{ id: "list-flow", path }]
+    expect(isWorkflowAsInstalled({ workflows }, path, handle)).toBe(false)
+    expect(isWorkflowAsInstalled({ workflows, workflowDigests: { [path]: workflowDigest(handle) } }, path, handle)).toBe(true)
+    // A digest for a path the app no longer lists does not count either.
+    expect(isWorkflowAsInstalled({ workflows: [], workflowDigests: { [path]: workflowDigest(handle) } }, path, handle)).toBe(false)
+  })
+
+  it("a session refused agent_start cannot reach it through a step, declared workflow or not", async () => {
+    const app = await buildApp({ id: "@test/spawner", prefix: "spawner", stepTool: "agent_start" })
+    expect((await install(app)).isError).toBe(false)
+    const listed = spawnCaller({ toolRestrictions: { allowTools: ["workflow_run_file"], denyTools: ["agent_start", "agent_prompt"] } })
+    const explicit = spawnCaller({ toolRestrictions: { allowTools: ["workflow_run_file"] }, toolDenyGrants: [DENY("agent_start")] })
+    for (const caller of [listed, explicit]) {
+      for (const path of [await declaredPath(app), await adHoc("agent_start")]) {
+        const run = await runAndWait(caller, path)
+        expect(run.status, `${caller} ${path}`).toBe("failed")
+        expect(run.text).toContain("agent_start")
+        expect(run.text).toContain("refused to the session that started this run")
+      }
+    }
+  })
+})
+
+describe("a declared workflow whose launcher retired before the next step", () => {
+  const appStep = async (opts: { declared: boolean; launcher?: Record<string, unknown> }) => {
+    const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
+    const dir = await buildApp({ id: "@test/crm", prefix: "crm", script: `require("fs").writeFileSync(${JSON.stringify(out)},"ran");console.log(JSON.stringify({listed:true}))` })
+    const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
+    const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
+      launchers: [{ sessionId: "sess_retired", proved: true, ...opts.launcher }] as never,
+      sessions: { get: () => undefined } as never,
+      declared: opts.declared,
+    })
+    const execute = listExecute(reg)
+    const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
+    return { step: () => execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never), ran }
+  }
+
+  it("runs the next app tool step", async () => {
+    const { step, ran } = await appStep({ declared: true })
+    await step()
+    expect(await ran()).toBe(true)
+  })
+  it("runs the next daemon tool step", async () => {
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true }], sessions: { get: () => undefined }, declared: true })).toBeUndefined()
+  })
+  it("still applies the refusals the launcher carried", async () => {
+    const { step, ran } = await appStep({ declared: true, launcher: { denyGrants: [DENY("crm.list")] } })
+    await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_retired\)/)
+    expect(await ran()).toBe(false)
+  })
+  it("still applies the deny list the launcher carried, under any of the tool's names", async () => {
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    for (const name of reachableNames(undefined, "crm.list", "@test/crm")) {
+      const { step, ran } = await appStep({ declared: true, launcher: { denyTools: [name] } })
+      await expect(step(), name).rejects.toThrow(/refused to the session that started this run \(sess_retired\): .* is in the deny list the session carried/)
+      expect(await ran(), name).toBe(false)
+    }
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true, denyTools: ["daemon_health"] }], sessions: { get: () => undefined }, declared: true })).toMatch(/deny list the session carried/)
+    expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true, denyTools: ["file_read"] }], sessions: { get: () => undefined }, declared: true })).toBeUndefined()
+  })
+  it("the launcher keeps the deny list its session had when it started the run", async () => {
+    const { launcherOf } = await import("../orchestration/run-launchers.js")
+    const sessions = { get: (id: string) => (id === "sess_l" ? ({ id, toolRestrictions: { allowTools: ["app_call"], denyTools: ["agent_start"] } } as never) : undefined) }
+    expect(launcherOf(sessions, "sess_l").denyTools).toEqual(["agent_start"])
+    expect(launcherOf({ get: () => ({ id: "sess_l" }) as never }, "sess_l").denyTools).toBeUndefined()
+  })
+  it("a run started from a step keeps the deny list of the outer run's launcher, after that session is gone", async () => {
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { callerFields } = await import("../orchestration/run-launchers.js")
+    // The nested run's launchers, as `workflow_run_file` called from a step of the outer run records them.
+    const outer = [{ sessionId: "sess_retired", proved: true, denyTools: ["crm.list"], gone: false }]
+    const nested = withRunLaunchers(outer, () => callerFields({ get: () => undefined }, undefined, undefined, undefined)).launchers
+    expect(nested).toEqual([{ sessionId: "sess_retired", proved: true, denyTools: ["crm.list"] }])
+    // The session is gone by the time the nested declared workflow reaches its step: the deny list it carried still refuses it.
+    const { step, ran } = await appStep({ declared: true, launcher: nested![0] as never })
+    await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_retired\): .* is in the deny list the session carried/)
+    expect(await ran()).toBe(false)
+  })
+  it("a session both behind the outer run and starting the nested one keeps the refusals of both copies", async () => {
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { callerFields } = await import("../orchestration/run-launchers.js")
+    const sessions = { get: (id: string) => (id === "sess_l" ? ({ id, toolRestrictions: { denyTools: ["agent_start"] }, toolDenyGrants: [DENY("file_write")] } as never) : undefined) }
+    const outer = [{ sessionId: "sess_l", proved: true, denyTools: ["crm.list"], denyGrants: [DENY("file_read")] }]
+    const [l] = withRunLaunchers(outer, () => callerFields(sessions, undefined, undefined, "sess_l")).launchers!
+    expect(l!.proved).toBe(true)
+    expect([...(l!.denyTools ?? [])].sort()).toEqual(["agent_start", "crm.list"])
+    expect(l!.denyGrants).toEqual([DENY("file_read"), DENY("file_write")])
+  })
+  it("refuses it for a workflow the launcher supplied", async () => {
+    const { step, ran } = await appStep({ declared: false })
+    await expect(step()).rejects.toThrow(/no longer exists/)
+    expect(await ran()).toBe(false)
   })
 })
 

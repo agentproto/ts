@@ -12,16 +12,20 @@ import type { RunLauncher, WorkflowRun } from "@agentproto/run"
 import { sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { inheritedRefusalsOf } from "../sessions/inherited-refusals.js"
+import { mergedLauncher } from "../sessions/launcher-grants.js"
 
 /** One session as the daemon knows it now. */
 export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: string): RunLauncher {
-  const grants = registry.get(sessionId)?.toolDenyGrants
+  const row = registry.get(sessionId)
+  const grants = row?.toolDenyGrants
   const inherited = inheritedRefusalsOf(sessionId, id => registry.get(id))
+  const denyTools = row?.toolRestrictions?.denyTools
   return {
     sessionId,
     proved: sessionProvedForLaunch(sessionId),
     ...(grants !== undefined && grants.length > 0 ? { denyGrants: grants } : {}),
     ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}),
+    ...(denyTools !== undefined && denyTools.length > 0 ? { denyTools: [...denyTools] } : {}),
   }
 }
 
@@ -38,9 +42,16 @@ export function callerFields(
   callerApp?: WorkflowRun["callerApp"],
 ): { callerSessionId?: string; launchers?: RunLauncher[]; callerApp?: WorkflowRun["callerApp"] } {
   const list = [...(prior ?? (priorCaller !== undefined ? [launcherOf(registry, priorCaller)] : []))]
-  // A run opened from inside a step of another run acts for every session behind that run too.
-  for (const l of currentRunLaunchers() ?? []) if (!list.some(x => x.sessionId === l.sessionId)) list.push({ sessionId: l.sessionId, proved: l.proved, ...(l.denyGrants !== undefined ? { denyGrants: l.denyGrants } : {}), ...(l.inheritedDenyGrants !== undefined ? { inheritedDenyGrants: l.inheritedDenyGrants } : {}) })
-  if (newCaller !== undefined && !list.some(l => l.sessionId === newCaller)) list.push(launcherOf(registry, newCaller))
+  // A session already listed keeps every refusal of both copies (`mergedLauncher`), so a fresher snapshot is never dropped.
+  const add = (l: RunLauncher): void => {
+    const i = list.findIndex(x => x.sessionId === l.sessionId)
+    if (i === -1) list.push(l)
+    else list[i] = mergedLauncher(list[i]!, l)
+  }
+  // A run opened from inside a step of another run acts for every session behind that run too, with all it carried (only the
+  // context's `gone` flag is left out: it is a fact of the moment, not of the launcher).
+  for (const { gone: _gone, ...l } of currentRunLaunchers() ?? []) add(l)
+  if (newCaller !== undefined) add(launcherOf(registry, newCaller))
   const caller = newCaller ?? priorCaller
   return { ...(caller !== undefined ? { callerSessionId: caller } : {}), ...(list.length > 0 ? { launchers: list } : {}), ...(callerApp !== undefined ? { callerApp } : {}) }
 }

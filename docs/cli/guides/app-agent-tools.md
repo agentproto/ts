@@ -237,6 +237,47 @@ declares `metadata.agentManifestOption` (the id of the option that takes the
 path). An option merely *named* `agent` is not enough — antigravity's `agent`
 is an `agy` agent name, and gets the projection like any other harness.
 
+## Letting the machine choose the harness
+
+An app meant for other people's machines should not name a harness, a model or
+an account. AIP-42 requires `model`, so write `model: auto` and leave
+`metadata.harness` out:
+
+```yaml
+---
+schema: agent/v1
+id: auditor
+description: Audits a site.
+model: auto
+---
+```
+
+When `app_run` is also called without `harness`, `model` or `access`, the
+daemon tries these in order and keeps the first that is installed and starts:
+
+1. the harnesses you gave a default preset (`harness_preset_set_default`);
+2. Claude Code, then Codex, when you are signed in (its own login, an enabled
+   auth profile, or `defaults.harnesses.<slug>.auth`);
+3. an API key alone: Claude Code (stored Anthropic key or profile), Codex
+   (OpenAI key), then the Claude Agent SDK (Anthropic key, stored, in a profile
+   or in the daemon's environment). Claude Code does not use a key found only in
+   the environment.
+
+App sessions are confined, so a harness that works in your terminal may not
+start for an app. It is then skipped for the next one, before any prompt is
+sent; so is a harness whose login no longer resolves. Any other refusal, such as
+a default preset whose profile is disabled, stops the run with its own message
+instead of moving to another account. Each entry of `sessions[]` in the `app_run` and `app_status` results
+carries the chosen `harness` and a `harnessReason`, which also names what was
+skipped. If nothing starts, the error says what to sign in to or store.
+Credentials are only checked for presence; no token is copied or logged.
+
+Naming any harness, model or account, in the AGENT.md or in the call, turns
+this off and keeps the resolution described above. An adapter that reads the
+AGENT.md itself (`mastra-agent`) is never chosen, because it needs a real model
+there. Workflow steps do not choose a harness yet: a step or its agent must
+still name one.
+
 ## See also
 
 - [`create-agentproto-app`](./create-agentproto-app.md) — scaffolding a new
