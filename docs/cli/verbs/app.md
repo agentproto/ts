@@ -7,6 +7,9 @@ agentproto app list
 agentproto app data init-root <path>
 agentproto app tunnel <dir> [--session <id>] [--hostname <fqdn>] [--name <name>] [--public] [--json]
 agentproto app catalog [--refresh] [--json]
+agentproto app setup  <appId> [--only <id>] [--force] [--dry-run] [--yes]
+                       [--answer <id>=<v>] [--decline <id>]
+                       [--allow-setup-cmd]
 agentproto app secret set  <appId> <NAME> [--from-file <path>] [--replace]
 agentproto app secret rm   <appId> <NAME>
 agentproto app secret list <appId> [--json]
@@ -234,6 +237,26 @@ catalog source it came from, followed by any source warnings (unreachable
 source, stale cache). Builtin panels print `builtin` instead of an install
 state. `--refresh` bypasses the daemon's 5-minute cache of remote sources.
 Needs the daemon.
+
+### `setup <appId> [options]`
+
+Run an installed app's AIP-53 `setup[]` steps through the running daemon
+(`app_setup_run`). It never prompts; answers are flags. Handled step kinds are
+`prompt` (not a secret), `choice`, `external`, `check` and `auth-profile`; any
+other kind fails with `setup_unsupported_step` while the other steps still run.
+A `check` is evaluated on every pass and is never recorded as done. Needs the
+daemon. Exit codes: `0` when the app is `ready`, `1` when setup is still
+`required` or the call failed, `2` for a usage error.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--only <id>` (repeatable) | none | Run only the named step ids, in declared order. |
+| `--force` | `false` | Re-run steps already recorded; ignores `skip_if` and probes. |
+| `--dry-run` | `false` | Report what would run; record nothing. |
+| `--yes` | `false` | Apply every default; never grants command consent. |
+| `--answer <id>=<v>` (repeatable) | none | Answer a prompt or choice step. The value is sent as text; a boolean prompt reads `true`/`false`, and `true` confirms an external step. |
+| `--decline <id>` (repeatable) | none | Decline an optional step. |
+| `--allow-setup-cmd` | `false` | Consent to app-supplied commands (`check.cmd`, `skip_if.cmd`). |
 
 ### `secret set|rm|list <appId> [<NAME>]`
 

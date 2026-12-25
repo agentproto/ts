@@ -196,6 +196,17 @@ platform rather than silently running unconfined. `AGENTPROTO_ADAPTER_COMMAND_SA
 is the env-var escape hatch for the adapter-spawn axis (mirroring
 `AGENTPROTO_COMMAND_SANDBOX_MODE` for `command_execute`).
 
+**`SandboxZones` and `localPorts`.** A programmatic `SandboxPolicy` with `zones`
+closes every write outside its `writable` paths and can also set `localPorts`:
+this machine's own addresses are then closed to the confined program and the
+commands it runs, except those TCP ports and Unix sockets under the writable
+zones and `extraWritePaths`. The internet stays open, and a server the program
+starts itself is closed to it too. `localPorts` is macOS Seatbelt only; a
+backend without `closesThisMachine` (bubblewrap) refuses the policy. On macOS,
+any zoned policy also denies `lsopen` and `appleevent-send`, so the confined
+session cannot ask the system to open a file, page or application or send
+AppleScript messages to another application.
+
 The file is write-protected from inside any confinement (`workspace` or
 `strict`, both axes), with no option to turn that off: a confined process
 cannot modify, create, delete, rename, chmod or hard-link

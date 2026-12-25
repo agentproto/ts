@@ -92,13 +92,15 @@ is idle, or that renewal fails, it runs a final checkpoint while the box's
 filesystem can still be reached. A detached box (host-daemon restart)
 follows its own rule: it is asked for 1 h from the moment of detach.
 
-## Lifecycle: pause is the default teardown
+## Lifecycle: kill is the default teardown
 
-Closing a session PAUSES its box by default (`pause({ keepMemory: true })`)
-rather than killing it — any closed box stays reattachable via
-`sandbox.reuse` / `agentproto sandbox attach`. A paused box still dies at its
-own `timeoutMs` (45 min by default), so paused boxes don't accumulate
-indefinitely; declare `lifecycle.destroy_on` for a hard kill on close.
+Closing a session KILLS its box by default. Pause is an explicit opt-in:
+`lifecycle.pause_after_idle` pauses it on the declared idle schedule, and a
+`reuse` boot pauses it on close so it stays reattachable via `sandbox.reuse` /
+`agentproto sandbox attach`. A paused box still dies at its own `timeoutMs`
+(45 min by default), so paused boxes don't accumulate indefinitely;
+`lifecycle.destroy_on` always kills, even over `reuse` or
+`pause_after_idle`.
 
 ## License
 

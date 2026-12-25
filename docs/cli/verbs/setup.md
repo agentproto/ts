@@ -132,7 +132,8 @@ adapter manifest declares under `setup[]`). Same engine
 `agentproto install` invokes automatically after a successful install
 — this verb is for re-running setup on an already-installed adapter
 (adding a new step, fixing a broken one, re-running after
-`--skip-setup`).
+`--skip-setup`). For an installed app's `setup[]` steps, see
+[`agentproto app setup`](./app.md).
 
 ## Step kinds
 

@@ -41,6 +41,12 @@ agentproto config set daemon.port 18791
     "@vendor/corpus-presets"
   ],
 
+  // Per-app session access. `apps.door` is operator-only: hand-edit this
+  // file and restart the daemon. See "apps.door" below.
+  "apps": {
+    "door": false
+  },
+
   // Daemon-mode options. Read by `agentproto daemon` and
   // `agentproto serve` when launched without explicit flags.
   "daemon": {
@@ -234,6 +240,21 @@ Only consumed by the `corpus` binary (`@agentproto/corpus-cli`). Each
 listed package must declare `package.json#agentproto-corpus-preset`
 listing its starter presets. `corpus init <slug>` resolves against the
 merged set. `corpus init --list` enumerates everything visible.
+
+### `apps.door: boolean`
+
+Operator-only and applied when the daemon restarts: hand-edit this file, then
+restart the daemon. When true, each session of an app gets a fresh local address
+and secret for its own start, a short list of tools only for its own app, and
+the other network addresses of this machine are closed to the session and the
+commands it runs. A session that cannot be started this way (no sandbox, a
+harness that cannot be confined, or a proxy or model served on this machine) is
+refused with the reason. With it on, the daemon does no pull request, workflow
+run or git status lookup for such a session. Absent or `false` (default):
+nothing changes. Any other value is read as `true`, with a warning in the
+daemon log. Not settable through `config_set`. Other operator `apps.*` keys are
+documented with the pages they affect, such as [`agentproto app`](../verbs/app.md)
+and [`agentproto mcp-app`](../verbs/mcp-app.md).
 
 ### `daemon: object`
 

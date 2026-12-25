@@ -563,13 +563,13 @@ an isolated cloud sandbox instead of the local machine, via a pluggable
 `@agentproto/sandbox-e2b`). The daemon boots the box, starts its own
 sub-daemon inside it, and proxies the session's turns back over that box's
 MCP endpoint (`SandboxAgentSessionProxy`) — from the outside it behaves like
-any other session. Closing the session **pauses** the box by default
-(AIP-36 lifecycle) — it stays reattachable via `agentproto sandbox attach`
-or `sandbox.reuse`. When other sessions are still attached to the same
-shared box, closing one session only **detaches** it: the box keeps
-running for the survivors, and only the last session to close tears it
-down. An explicit `lifecycle.destroy_on` declaration kills
-the box instead.
+any other session. Closing the session **kills** the box by default (AIP-36
+lifecycle). A `reuse` boot or a spec with `lifecycle.pause_after_idle` pauses
+it instead, so it stays reattachable via `agentproto sandbox attach` or
+`sandbox.reuse`; `lifecycle.destroy_on` always kills. When other sessions are
+still attached to the same shared box, closing one session only **detaches**
+it: the box keeps running for the survivors, and only the last session to
+close tears it down.
 
 Reachable via the `--sandbox` flag (CLI), the MCP `agent_start` tool's
 `sandbox` field, or `POST /sessions/agent`. Companion MCP tools:

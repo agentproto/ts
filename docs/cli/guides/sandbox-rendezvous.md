@@ -73,9 +73,9 @@ AIP-36 spec. The daemon:
    `agent_output` / `agent_kill` behave exactly as for a local spawn, and
    the transcript stays readable here even after the box is torn down.
 
-The daemon **owns the box's lifecycle**: by default, closing a
-`reuse`-eligible session *pauses* the box (not kills it) so it's reusable
-later; set `lifecycle.destroy_on` if you want it destroyed instead. This is
+The daemon **owns the box's lifecycle**: by default, closing a session kills
+its box. A `reuse` boot or a spec with `lifecycle.pause_after_idle` pauses it
+instead, so it's reusable later; `lifecycle.destroy_on` always kills. This is
 the right model when an agentproto session is going to *drive* the box for
 one conversation.
 

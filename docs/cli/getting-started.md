@@ -44,9 +44,10 @@ agentproto sessions                # the id of your session
 agentproto sessions story <id>     # what the agent did and answered
 ```
 
-`--model` picks a free one: the adapter's own default is an Anthropic model,
-which needs a key. `opencode models` lists what is available; the free ones
-start with `opencode/`, and most end in `-free`. The list changes over time.
+`--model` picks a free one. Without it, OpenCode starts on its own default,
+and the session and a warning name the model that runs. `opencode models` lists
+what is available; the free ones start with `opencode/`, and most end in
+`-free`. The list changes over time.
 OpenCode hosts these models, so your prompt and the files the agent reads are
 sent there. Read its terms before you use them on private code.
 
