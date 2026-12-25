@@ -225,3 +225,21 @@ test('an app the source does not have, and a missing bundle, are errors', async 
   await rm(join(f.bundles, 'notes-2.0.0.agentapp'))
   await assert.rejects(runTrial({ ...opts(f), apps: ['@acme/notes'], work: join(f.root, 'work2') }, fakeEngine()), /No \.agentapp for "@acme\/notes"/)
 })
+
+test('other AGENTPROTO_* variables are removed while the engine runs and put back afterwards', async () => {
+  const f = await fakeSource('inherited-env')
+  const seen = []
+  process.env.AGENTPROTO_SESSION_TOKEN = 'token-from-caller'
+  process.env.AGENTPROTO_DAEMON_URL = 'http://127.0.0.1:1/'
+  try {
+    const { ok } = await runTrial(opts(f), fakeEngine({ seen }), () => {})
+    assert.equal(ok, true)
+    assert.equal(seen[0].AGENTPROTO_SESSION_TOKEN, undefined)
+    assert.equal(seen[0].AGENTPROTO_DAEMON_URL, undefined)
+    assert.equal(process.env.AGENTPROTO_SESSION_TOKEN, 'token-from-caller')
+    assert.equal(process.env.AGENTPROTO_DAEMON_URL, 'http://127.0.0.1:1/')
+  } finally {
+    delete process.env.AGENTPROTO_SESSION_TOKEN
+    delete process.env.AGENTPROTO_DAEMON_URL
+  }
+})

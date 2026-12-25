@@ -7,6 +7,9 @@
  *   node scripts/apps/provision-trial.mjs --from <daemon dir> --apps <id,id,...> \
  *     --bundles <folder of .agentapp> --work <work folder> [--runtime <folder>]
  *
+ * A local gateway runs inside this process for the length of the trial. Play
+ * it on a fake install first, never on a real one before that.
+ *
  * The source folder is only read. The records, data and state of the named
  * apps are copied into `--work`, and every path that names data in the copy is
  * rewritten to point there. Before the runtime is loaded, the agentproto home
@@ -272,7 +275,15 @@ export async function runTrial(opts, openEngine, log = () => {}) {
   const user = join(work, "user")
   await mkdir(user, { recursive: true })
   const env = { AGENTPROTO_HOME: home, AGENTPROTO_APP_DATA_ROOT: join(home, "app-data"), HOME: user, USERPROFILE: user }
+  // Any other AGENTPROTO_* variable inherited from the caller (a daemon session's token, its address)
+  // is removed for the run, so nothing reaches a real daemon; all are put back at the end.
   const saved = {}
+  for (const k of Object.keys(process.env)) {
+    if (k.startsWith("AGENTPROTO_") && !(k in env)) {
+      saved[k] = process.env[k]
+      delete process.env[k]
+    }
+  }
   for (const [k, v] of Object.entries(env)) {
     saved[k] = process.env[k]
     process.env[k] = v
