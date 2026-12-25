@@ -34,6 +34,7 @@ import { antigravitySurfaceProfile } from "../../antigravity-surface.js"
 import { sessionTokenModeOf } from "../../config/identity-defaults.js"
 import { type SandboxOrchestratorForward, narrowSandboxOrchestratorForward } from "./spawn-helpers.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
+import { conversationOwner, isResumableRow } from "./resume-cwd.js"
 import type { SpawnContext } from "./spawn-context.js"
 
 export async function resolveSpawnRoleAndGates(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
@@ -630,7 +631,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
     if (!id) return undefined
     const row = registry.get(id)
     if (row) {
-      if (!row.adapterSessionId || row.adapterSlug !== ctx.input.adapter) return undefined
+      if (!isResumableRow(row, ctx.input.adapter)) return undefined
       // AIP-66 cloud re-attach: the cloud adapter resumes the VENDOR's own
       // session id (`session/load` adopts it), which the runtime persisted
       // onto `meta.cloud.sessionId` once learned. Prefer it over the ACP uuid
@@ -665,11 +666,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
       })
       if (conversationId) return { adapterSessionId: conversationId, configDir: restoredDir }
     }
-    const owner = registry
-      .list()
-      .filter(d => d.adapterSessionId === id && d.adapterSlug === ctx.input.adapter)
-      .sort((x, y) => (x.startedAt ?? "").localeCompare(y.startedAt ?? ""))
-      .at(-1)
+    const owner = conversationOwner(registry, id, ctx.input.adapter)
     return {
       adapterSessionId: id,
       ...(owner?.adapterConfigDir ? { configDir: owner.adapterConfigDir } : {}),

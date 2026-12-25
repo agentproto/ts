@@ -51,6 +51,7 @@ describe("spawnFailureStatus", () => {
     ["placement_invalid", 400],
     ["operator_unresolvable", 400],
     ["resume_conversation_unavailable", 400],
+    ["resume_cwd_missing", 400],
     ["something_else", 500],
   ])("%s → %i", (code, status) => {
     expect(spawnFailureStatus(code)).toBe(status)

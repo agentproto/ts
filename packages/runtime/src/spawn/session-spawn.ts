@@ -913,7 +913,7 @@ export type SpawnAgentSessionResult =
         | "device_bridge_workspace_unknown"
         | "worktree_async_wait_conflict"
         | "turn_retry_rotate_invalid"
-        | "cloud_spawn_refused" | "resume_conversation_unavailable"
+        | "cloud_spawn_refused" | "resume_conversation_unavailable" | "resume_cwd_missing"
         | "no_agent_ref"
         | "agent_manifest_unresolved"
         | "agent_manifest_unreadable"

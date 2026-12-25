@@ -38,6 +38,9 @@ an absolute path. Omit to use the `cwd` field or the active workspace.
 Absolute path to spawn the agent in. Wins over `workspaceSlug` when both are
 set — except for a `sandbox` spawn that also names a `workspaceSlug` (below).
 
+**With `resumeSessionId`**, an omitted `cwd` means the folder of the session being
+resumed, ahead of `workspaceSlug`; see `resumeSessionId` for the exceptions.
+
 **With `sandbox` + `workspaceSlug`** the workspace's remote is ALWAYS cloned into
 the box (checkout under the box home, `wt/<slug>` work branch, git credential
 helper + `GIT_TOKEN`/`GH_TOKEN`, delivery/checkpoints), whether or not `cwd` is
@@ -1606,3 +1609,24 @@ crossed a device pairing. Do not set it from a tool call.
 
 DAEMON-INTERNAL. Reattach to a prior adapter conversation instead of starting
 blank. Not for tool callers; the restart/resume paths set it.
+
+The folder is chosen in this order: an explicit `cwd` (or one set by a session
+preset), then the folder of the resumed session, then the usual fallback
+(`workspaceSlug`, the parent's folder, the active workspace). When the resumed
+session's folder is gone or cannot be read, the call fails with
+`resume_cwd_missing`, naming the session and the folder: restore it, or pass
+`cwd`.
+
+The resumed session's folder is not used, and the usual fallback applies, when:
+
+- the target is a `sandbox` (a `device:<fp>` included), or the resumed session ran
+  in a sandbox;
+- `cloud` is combined with `workspaceSlug`: the slug selects the remote to clone;
+- the id matches no session on this daemon, or names a session of another adapter
+  or one with no recorded conversation (nothing is resumed then).
+
+A worktree is never cut from a folder the caller did not name: with `worktree`, or
+under the `worktrees.isolation: "always"` policy, a root resume with neither `cwd`
+nor `workspaceSlug` fails with `worktree_requires_explicit_repo`. Pass `cwd` to
+choose the repo. With `workspaceSlug` alone, the worktree is cut from the resumed
+session's folder.
