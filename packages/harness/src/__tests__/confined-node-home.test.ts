@@ -308,4 +308,30 @@ describe("a confined agent on a Node in the home, for real", () => {
       }
     })
   }, 60_000)
+
+  // `via` of Claude Code, OpenCode and Codex. Codex also reads the version of a dependency of the installed package.
+  for (const via of ["claude-options", "opencode-config", "codex-config"] as const) it(`without built-in tools (${via}): the installed version is read, and it starts`, async ctx => {
+    if (!usable()) return ctx.skip()
+    const dep = join(npm, "lib/node_modules/stand-in-agent/node_modules/dep/package.json")
+    const start = () => createAgentCliRuntime({
+      id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
+      bin: "npx", bin_args: ["-y", "stand-in-agent@1.0.0", "acp"], protocol: "acp", sandbox: "none",
+      ...(via === "codex-config" ? { stateHome: { env: "CODEX_HOME", defaultDir: ".codex", share: [], seed: { "config.toml": "" } } } : {}),
+      capabilities: { nativeToolsOff: { via, provenOn: { "stand-in-agent": "1.0.0", ...(via === "codex-config" ? { dep: "2.0.0" } : {}) } } },
+    } as unknown as AgentCliDefinition).start({
+      cwd: app, env: { HOME: home, PATH: childPath }, fsZones: { readOnly: [app], writable: [] }, nativeTools: "none",
+    })
+    await inHome(async () => {
+      put(dep, `{"name":"dep","version":"2.0.0"}`)
+      const session = await start()
+      try {
+        expect(session.sessionId).toBe("stand-in")
+      } finally {
+        await session.close()
+      }
+      if (via !== "codex-config") return
+      put(dep, `{"name":"dep","version":"2.0.1"}`)
+      await expect(start()).rejects.toThrow(/dep 2\.0\.1/)
+    })
+  }, 60_000)
 })

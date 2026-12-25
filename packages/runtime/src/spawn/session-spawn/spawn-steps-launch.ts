@@ -33,6 +33,7 @@ import type { MemoryScope } from "@agentproto/memory"
 import { memoryProjectionEnabled, memoryStoreAt as defaultMemoryStoreAt, resolveMemoryStoreRoot } from "../../memory/stores.js"
 import { DEFAULT_MEMORY_DIGEST_MAX_CHARS, buildMemoryDigest, buildNativeMemoryProjection, decideMemoryInject, sessionAnchorTags, type NativeMemoryProjection } from "../../memory/digest.js"
 import { sessionMemoryScope } from "../../permissions/caller-scope.js"
+import { nativeToolsRefusal } from "../../tools/native-tools/enforce.js"
 import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome } from "./spawn-helpers.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
@@ -192,6 +193,13 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   const resolved =
     ctx.input.sandbox === undefined || resolveHostAuth ? await resolveAgentAdapter(ctx.input.adapter) : null
   ctx.resolved = resolved
+  const nativeRefusal = nativeToolsRefusal({
+    slug: ctx.input.harness ?? ctx.input.adapter,
+    harness: resolved,
+    restrictions: ctx.toolRestrictions,
+    elsewhere: ctx.input.sandbox !== undefined || ctx.cloudResolved !== undefined,
+  })
+  if (nativeRefusal) return nativeRefusal
   // Non-imported ids are warnings, never throws (mirrors `mountImports`), and
   // the adapter-facing `spawnDefaults.skills` stays unchanged either way.
   // Sandboxed spawns resolve no host adapter (null) and so skip delivery.

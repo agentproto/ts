@@ -55,7 +55,7 @@ import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection }
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/boundary.js"
-import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
+import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"; import { nativeToolsRefusal, nativeToolsStart } from "../tools/native-tools/enforce.js"
 import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
@@ -1201,7 +1201,7 @@ async function restartAgentSessionOnce(
   if (removed || (!resolved && sandboxId === undefined)) {
     const message = `restartAgentSession: ${removed ?? `adapter '${adapterSlug}' not found.`}`
     throw new SessionRestartError("adapter_not_found", message, removed ? { reason: removed } : {})
-  }
+  }; const nativeRefusal = nativeToolsRefusal({ slug: adapterSlug, harness: resolved, restrictions: prev.toolRestrictions }); if (nativeRefusal) throw new SessionRestartError("unsupported_strategy", nativeRefusal.message, { reason: nativeRefusal.message, status: 400 })
 
   let cwd = prev.cwd
   if (!cwd) console.warn(`[restartAgentSession] no cwd on prior descriptor ${prev.id} — falling back to daemon's cwd ${process.cwd()}`)
@@ -1643,7 +1643,7 @@ async function restartAgentSessionOnce(
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
       configDir: restartConfigDir,
-      launchIdentity: launchIdentityOf(prev),
+      launchIdentity: launchIdentityOf(prev), ...nativeToolsStart(adapterSlug, resolved, prev.toolRestrictions),
       ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
       ...(effEffort ? { effort: effEffort } : {}),
       ...(effPosture !== undefined ? { posture: effPosture } : {}),

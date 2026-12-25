@@ -61,7 +61,7 @@ import { isOnDemandService, onDemandServiceState, startOnDemandService } from ".
 import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
 import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
-import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
+import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"; import { declaredNativeTools } from "../tools/native-tools/declared.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
@@ -320,7 +320,7 @@ export async function resolveAgentRefsForWorkflow(
       adapter,
       ...(projected.options !== undefined ? { options: projected.options } : {}),
       ...(projected.model !== undefined ? { model: projected.model } : {}),
-      ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
+      ...(projected.tools !== undefined ? { tools: projected.tools } : {}), ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.instructions !== undefined ? { instructions: projected.instructions } : {}),
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
@@ -366,7 +366,7 @@ export async function loadAgentPromptDefaults(
   agentPath: string,
   resolveRole?: ModelRoleResolver,
 ): Promise<LoadedAgentManifest> {
-  const { handle, body } = await loadAgent(agentPath)
+  const { handle, body } = await loadAgent(agentPath); declaredNativeTools(handle, (await withToolsDeclared({ path: agentPath })).toolsDeclared) // a wrong value is a broken card
   const model = await resolveAgentModelRef(typeof handle.model === "string" ? handle.model : undefined, resolveRole)
   return {
     path: agentPath,
@@ -3517,7 +3517,7 @@ export function registerAppTools(
             ...(spawnPrompt ? { prompt: spawnPrompt } : {}),
             ...(projected.options ? { options: projected.options } : {}),
             ...(projected.skills ? { skills: projected.skills } : {}),
-            ...(projected.tools ? { allowTools: projected.tools } : {}),
+            ...(projected.tools ? { allowTools: projected.tools } : {}), ...(projected.nativeTools ? { nativeTools: projected.nativeTools } : {}),
             ...(Object.keys(importFilters).length > 0 ? { importToolFilters: importFilters } : {}),
             ...(projected.systemPrompt !== undefined
               ? { appendSystemPrompt: projected.systemPrompt }

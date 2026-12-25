@@ -35,6 +35,7 @@ import { listHarnessPresets, type HarnessPreset } from "../harness-preset-store.
 import { APP_HARNESS_UNSUPPORTED } from "../harness-slug-hint.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { isHostChosenModel } from "./host-chosen-model.js"
+import { NATIVE_TOOLS_UNENFORCEABLE } from "@agentproto/harness"
 
 export interface PresentAgent {
   harness: string
@@ -55,6 +56,7 @@ const TRY_NEXT_CODES: ReadonlySet<string> = new Set([
   "app_boundary_unenforceable",
   APP_HARNESS_UNSUPPORTED,
   "auth_source_unresolved",
+  NATIVE_TOOLS_UNENFORCEABLE,
 ])
 
 /** The reads behind the choice; each defaults to the real store. */

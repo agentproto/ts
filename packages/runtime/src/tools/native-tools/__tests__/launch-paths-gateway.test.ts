@@ -1,0 +1,302 @@
+/**
+ * An agent whose card says `nativeTools: none`, on every path that starts it,
+ * through a real daemon: each start either tells the harness to run without
+ * its built-in tools or is refused. Only the harness itself is a double; it
+ * records what it was asked.
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createServer, type AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { defineAgent } from "@agentproto/agent"
+import { defineApp } from "@agentproto/app"
+import { defineWorkflow } from "@agentproto/workflow"
+import type { GatewayHandle } from "../../../index.js"
+import { createSessionEventBus } from "../../../sessions/event-bus.js"
+import { SessionsRegistryAgentHost } from "../../../sessions/registry-agent-host.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../../../sessions/sessions.js"
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
+const APP = "@acme/clerk"
+const REFUSED = /runs without built-in tools, and (hermes|acme-code) cannot be started that way/
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo
+      srv.close(() => resolve(port))
+    })
+  })
+
+interface Start { harness: string; nativeTools?: unknown; mcpServers?: { name: string }[]; resumeSessionId?: string }
+
+let home: string
+let workspace: string
+let gateway: GatewayHandle
+let starts: Start[]
+/** Harnesses whose turns end on a rate limit. */
+let limited: Set<string>
+
+/** Two harnesses that can run without their tools, and two that cannot. */
+const resolveAgentAdapter = async (slug: string) => {
+  if (!["claude-code", "codex", "hermes", "acme-code"].includes(slug)) return null
+  return {
+    commandPreview: `${slug} (test double)`,
+    ...(["claude-code", "codex"].includes(slug) ? { nativeToolsOff: true as const } : {}),
+    async startSession(opts: Omit<Start, "harness">): Promise<AgentSessionLike> {
+      starts.push({ harness: slug, nativeTools: opts.nativeTools, ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}), ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}) })
+      const events: AgentStreamEvent[] = limited.has(slug)
+        ? [{ kind: "error", error: { message: "rate limit reached (429)" } }, { kind: "turn-end", reason: "error" }]
+        : [{ kind: "text-delta", text: "done" } as AgentStreamEvent, { kind: "turn-end", reason: "completed" }]
+      return {
+        sessionId: `acp-${starts.length}`,
+        async *send() {
+          yield* events
+        },
+        async cancel() {},
+        async close() {},
+      } as AgentSessionLike
+    },
+  }
+}
+
+async function boot(sessions: unknown[] = []): Promise<void> {
+  const persistPath = join(home, "sessions.json")
+  await writeFile(persistPath, JSON.stringify({ savedAt: "2026-07-23T00:00:00Z", sessions }))
+  const { initDataRoot } = await import("../../../apps/data-markers.js")
+  initDataRoot(join(home, ".agentproto", "app-data"))
+  const { createGateway } = await import("../../../index.js")
+  gateway = await createGateway({
+    workspace, specs: [], port: await freePort(), boot: false, persist: true, persistPath, resolveAgentAdapter: resolveAgentAdapter as never,
+  })
+}
+
+async function call(name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; body: any }> {
+  const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp`)))
+  try {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean }
+    const text = r.content.map(c => c.text).join("\n")
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch {
+      // A plain sentence.
+    }
+    return { isError: r.isError === true, text, body }
+  } finally {
+    await client.close()
+  }
+}
+
+/** The app, emitted and installed: one agent without built-in tools and one workflow that uses it. Returns its AGENT.md. */
+async function installApp(agentproto: Record<string, unknown> = { nativeTools: "none" }, tools: string[] | undefined = ["daemon_health"]) {
+  const dir = await mkdtemp(join(home, "app-"))
+  await defineApp({
+    id: APP,
+    name: "Clerk",
+    agents: [
+      {
+        agent: defineAgent({
+          schema: "agent/v1", id: "clerk", description: "Files things.", model: "claude-sonnet-5", workflows: [{ ref: "file-it" }],
+          ...(tools ? { tools } : {}), metadata: { harness: "claude-code", agentproto },
+        }),
+        body: "File things.",
+      },
+    ],
+    workflows: [
+      defineWorkflow({
+        id: "file-it", name: "File it", description: "Files.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "draft", kind: "agent", agent: { ref: "clerk" }, prompt: "File it." } as never],
+      }),
+    ],
+  }).emit(dir)
+  const installed = await call("app_install", { dir })
+  expect(installed.isError, installed.text).toBe(false)
+  return join(dir, ".agentproto", "agents", "clerk", "AGENT.md")
+}
+
+const startAgent = async (agentPath: string, extra: Record<string, unknown> = {}) => {
+  const started = await call("agent_start", { harness: "claude-code", agentPath, cwd: workspace, ...extra })
+  expect(started.isError, started.text).toBe(false)
+  return started.body.id as string
+}
+const recorded = (id: string) => gateway.sessions.get(id)?.toolRestrictions?.native
+const only = (harness: string) => {
+  expect(starts.map(s => [s.harness, s.nativeTools])).toEqual([[harness, "none"]])
+  return starts[0]!
+}
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "native-tools-paths-"))
+  workspace = join(home, "ws")
+  await mkdir(workspace)
+  vi.stubEnv("HOME", home)
+  vi.stubEnv("AGENTPROTO_HOME", join(home, ".agentproto"))
+  await mkdir(join(home, ".agentproto"), { recursive: true })
+  starts = []
+  limited = new Set()
+})
+afterEach(async () => {
+  await gateway?.stop().catch(() => {})
+  vi.unstubAllEnvs()
+  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
+
+describe("an agent whose card gives it no built-in tool", () => {
+  it("app_run: applied, recorded, and still offered its daemon tools; refused on a harness that cannot", async () => {
+    await boot()
+    await installApp()
+    const run = await call("app_run", { appId: APP, cwd: workspace })
+    expect(run.isError, run.text).toBe(false)
+    expect(only("claude-code").mcpServers?.map(s => s.name)).toContain("agentproto")
+    expect(recorded(run.body.sessions[0].sessionId)).toBe("none")
+
+    starts = []
+    const refused = await call("app_run", { appId: APP, cwd: workspace, harness: "hermes" })
+    expect(refused.text).toMatch(REFUSED)
+    expect(starts).toEqual([])
+  })
+
+  it("workflow agent step: applied and recorded; the step fails on a harness that cannot", async () => {
+    await boot()
+    const agentPath = await installApp()
+    const run = await call("workflow_run_file", { path: join(agentPath, "..", "..", "..", "workflows", "file-it", "WORKFLOW.md") })
+    expect(run.isError, run.text).toBe(false)
+    await vi.waitFor(() => expect(starts.length).toBeGreaterThan(0), 20_000)
+    only("claude-code")
+    await vi.waitFor(() => {
+      // A finished step's session is archived at once.
+      const step = gateway.sessions.list({ includeArchived: true }).find(s => s.origin === "workflow")
+      expect(step?.toolRestrictions).toEqual({ allowTools: ["daemon_health"], native: "none" })
+    }, 20_000)
+
+    starts = []
+    const host = new SessionsRegistryAgentHost(gateway.sessions, createSessionEventBus(), resolveAgentAdapter as never, { cwd: workspace })
+    await expect(host.spawn("hermes", { stepId: "draft", agentNativeTools: "none" })).rejects.toThrow(REFUSED)
+    await expect(host.spawn("claude-code", { stepId: "draft", agentNativeTools: "none", sandbox: "e2b" })).rejects.toThrow(/only works on this machine/)
+    expect(starts).toEqual([])
+  })
+
+  it("agent_start with the agent: applied; refused on a harness that cannot, and in a sandbox", async () => {
+    await boot()
+    const agentPath = await installApp()
+    const id = await startAgent(agentPath)
+    only("claude-code")
+    expect(recorded(id)).toBe("none")
+
+    starts = []
+    const refused = await call("agent_start", { harness: "hermes", agentPath, cwd: workspace })
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(REFUSED) })
+    const boxed = await call("agent_start", { harness: "claude-code", agentPath, cwd: workspace, sandbox: "e2b" })
+    expect(boxed).toMatchObject({ isError: true, text: expect.stringMatching(/only works on this machine/) })
+    expect(starts).toEqual([])
+  })
+
+  it("a session it starts itself has none either", async () => {
+    await boot()
+    const parentSessionId = await startAgent(await installApp())
+    starts = []
+    const child = await call("agent_start", { harness: "claude-code", cwd: workspace, parentSessionId, attach: true })
+    expect(child.isError, child.text).toBe(false)
+    only("claude-code")
+    expect((await call("agent_start", { harness: "hermes", cwd: workspace, parentSessionId, attach: true })).text).toMatch(REFUSED)
+  })
+
+  it("scheduled task: applied; the run fails on a harness that cannot", async () => {
+    await boot()
+    const agentPath = await installApp()
+    const schedule = async (harness: string) => {
+      const job = await call("cron_create", {
+        name: `nightly-${harness}`, schedule: "0 3 * * *", action: { kind: "agent", harness, agentPath, cwd: workspace, prompt: "File it." },
+      })
+      expect(job.isError, job.text).toBe(false)
+      return call("cron_run", { jobId: job.body.jobId ?? job.body.id ?? job.body.job?.id })
+    }
+    await schedule("claude-code")
+    await vi.waitFor(() => expect(starts.length).toBe(1), 20_000)
+    only("claude-code")
+    starts = []
+    expect((await schedule("hermes")).text).toMatch(REFUSED)
+    expect(starts).toEqual([])
+  })
+
+  it("session_restart: applied again", async () => {
+    await boot()
+    const id = await startAgent(await installApp())
+    starts = []
+    const restarted = await call("session_restart", { sessionId: id })
+    expect(restarted.isError, restarted.text).toBe(false)
+    only("claude-code")
+    expect(recorded(restarted.body.id ?? restarted.body.sessionId)).toBe("none")
+  })
+
+  it("session_continue_fresh: applied to the new session", async () => {
+    await boot()
+    const id = await startAgent(await installApp())
+    starts = []
+    const fresh = await call("session_continue_fresh", { sessionId: id, askSource: false })
+    expect(fresh.isError, fresh.text).toBe(false)
+    only("claude-code")
+    expect(recorded(gateway.sessions.get(id)!.continuedTo!)).toBe("none")
+  })
+
+  it("session_handoff: applied on the new harness, refused when it cannot", async () => {
+    await boot()
+    const id = await startAgent(await installApp())
+    starts = []
+    expect((await call("session_handoff", { sessionId: id, harness: "hermes", askSource: false })).text).toMatch(REFUSED)
+    expect(starts).toEqual([])
+    const handed = await call("session_handoff", { sessionId: id, harness: "codex", askSource: false })
+    expect(handed.isError, handed.text).toBe(false)
+    only("codex")
+  })
+
+  it("automatic fallback: skips the harness that cannot, applied on the next one", async () => {
+    await boot()
+    limited.add("claude-code")
+    await startAgent(await installApp(), {
+      prompt: "File it.",
+      turnRetry: { on: ["rate-limit"], maxRetries: 1, baseDelayMs: 5, factor: 1, maxDelayMs: 5, fallback: [{ harness: "hermes" }, { harness: "codex" }] },
+    })
+    await vi.waitFor(() => expect(starts.map(s => s.harness)).toContain("codex"), 30_000)
+    expect(starts.map(s => s.nativeTools)).toEqual(starts.map(() => "none"))
+    expect(starts.map(s => s.harness)).not.toContain("hermes")
+  })
+
+  it("a prompt to a session stopped with the daemon: applied to the resume, refused when the harness no longer can", async () => {
+    const row = (id: string, adapterSlug: string) => ({
+      id, kind: "agent-cli", workspaceSlug: "default", command: `${adapterSlug} (agent)`, pid: null, status: "running",
+      startedAt: "2026-07-23T00:00:00Z", busy: false, adapterSlug, harness: adapterSlug, adapterSessionId: `acp-${id}`, cwd: workspace,
+      toolRestrictions: { allowTools: ["daemon_health"], native: "none" },
+    })
+    await boot([row("sess_ok", "claude-code"), row("sess_no", "acme-code")])
+    await gateway.sessions.sendPrompt("sess_ok", "go on")
+    expect(only("claude-code").resumeSessionId).toBe("acp-sess_ok")
+    await expect(gateway.sessions.sendPrompt("sess_no", "go on")).rejects.toThrow(REFUSED)
+    expect(starts).toHaveLength(1)
+  })
+})
+
+describe("cards the daemon does not take", () => {
+  it("another value, or no `tools` list: refused with the fix, never started with everything on", async () => {
+    await boot()
+    const wrongValue = await installApp({ nativeTools: "off" })
+    expect((await call("agent_start", { harness: "claude-code", agentPath: wrongValue, cwd: workspace })).text).toMatch(/must be \\?"none\\?"/)
+    expect((await call("app_run", { appId: APP, cwd: workspace })).text).toMatch(/must be/)
+    expect(starts).toEqual([])
+  })
+
+  it("an agent that declares nothing keeps the harness's tools", async () => {
+    await boot()
+    const id = await startAgent(await installApp({}))
+    expect(starts.map(s => s.nativeTools)).toEqual([undefined])
+    expect(recorded(id)).toBeUndefined()
+  })
+})

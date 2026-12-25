@@ -250,6 +250,7 @@ export type {
   MemoryProjectionCapability,
   AgentCliMemoryProjection,
   AgentCliInstallMethod,
+  AgentCliNativeToolsOff,
   AgentCliVersionCheck,
   AgentCliUpgrade,
   AgentCliAuth,
@@ -286,4 +287,5 @@ export type {
   SessionMode,
 } from "./types.js"
 export { GUARDED_SESSION_ENV } from "./codex-shell-path.js"
+export { NATIVE_TOOLS_UNENFORCEABLE, NativeToolsUnenforceableError, nativeToolsOffProblem } from "./native-tools-off.js"
 export { opencodePermissionFamily } from "./opencode-permission.js"

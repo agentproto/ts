@@ -137,7 +137,7 @@ describe("runOnPresentAgent: which refusals move on", () => {
     return { ran, tried }
   }
 
-  it.each(["agent_spawn_failed", "app_boundary_unenforceable", "app_harness_unsupported", "auth_source_unresolved"])("%s tries the next harness", async code => {
+  it.each(["agent_spawn_failed", "app_boundary_unenforceable", "app_harness_unsupported", "auth_source_unresolved", "native_tools_unenforceable"])("%s tries the next harness", async code => {
     const { ran, tried } = await attempt(code)
     expect(tried).toEqual(["claude-code", "codex"])
     expect(ran).toMatchObject({ ok: true, harness: "codex" })

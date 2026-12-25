@@ -222,7 +222,7 @@ adapter runs it (`packages/runtime/src/agent-projection.ts`):
 | AGENT.md field | Becomes | When the harness can't take it |
 | --- | --- | --- |
 | body + `persona` (inline) + `boundaries` + `traits` | one instructions text (the same rendering mastra-agent uses) — on the adapter's system-prompt channel when its manifest declares one: claude-code via ACP `_meta.systemPrompt.append`, opencode via an `instructions` file, codex via `developer_instructions` in `CODEX_CONFIG`, pi via `--append-system-prompt` (an argv value, so the text is visible in the process list), hermes via the bundled agentproto plugin while that plugin is installed + enabled (`agentproto adapters hermes-plugin install --enable`, ≤ 7500 chars — re-checked on every spawn, so installing takes effect without a daemon restart) | every adapter with no declared channel — and hermes without its plugin, or with text over its 7500-char limit — the text rides the first prompt's prefix and a `session:harness-warning` says so (the hermes warning names the install command / the limit) — same for a sandbox spawn, whose box starts its own adapter build |
-| `tools` (string ids) | the daemon gateway mount, scoped with `?allowTools=` (deferred loading off) — mounted for ANY adapter. A `tools` key is a declaration whatever its value. A list that admits no daemon tool (`tools: []`, `allow: []` on the daemon server, every listed name denied, or only entries with no gateway name) gives the session no daemon tool and no gateway mount, with a warning. A list that names only another MCP server leaves the default gateway, and no `tools` key leaves it too | the harness's own native tools stay available (warned); no daemon `/mcp` URL or a caller-supplied `mcpServers` ⇒ warned as not applied |
+| `tools` (string ids) | the daemon gateway mount, scoped with `?allowTools=` (deferred loading off) — mounted for ANY adapter. A `tools` key is a declaration whatever its value. A list that admits no daemon tool (`tools: []`, `allow: []` on the daemon server, every listed name denied, or only entries with no gateway name) gives the session no daemon tool and no gateway mount, with a warning. A list that names only another MCP server leaves the default gateway, and no `tools` key leaves it too | the harness's own native tools stay available (warned) unless the card [turns them off](#an-agent-without-built-in-tools); no daemon `/mcp` URL or a caller-supplied `mcpServers` ⇒ warned as not applied |
 | `skills` (string ids) | the spawn's `skills` — session-skill delivery (claude-code, opencode) or the adapter's `skills` option (hermes) | warned as not delivered |
 | `model` | the spawn model (`app_run`'s `model` arg wins) | — |
 
@@ -236,6 +236,40 @@ The daemon hands the AGENT.md **path** only to an adapter whose manifest
 declares `metadata.agentManifestOption` (the id of the option that takes the
 path). An option merely *named* `agent` is not enough — antigravity's `agent`
 is an `agy` agent name, and gets the projection like any other harness.
+
+## An agent without built-in tools
+
+A coding agent comes with tools of its own (shell, file edits, web access),
+which the `tools` list does not cover. An agent that only needs daemon tools can
+drop them all:
+
+```yaml
+---
+schema: agent/v1
+id: clerk
+description: Files the inbox.
+model: auto
+tools: [app_data_read, app_data_write]
+metadata:
+  agentproto:
+    nativeTools: none
+---
+```
+
+- `none` is the only value, and it needs a `tools` list in the same card
+  (`tools: []` is one). Anything else is refused when the agent starts.
+- The daemon either starts the harness that way or refuses with
+  `native_tools_unenforceable`; it never starts it with its tools on. This holds
+  for `app_run`, `agent_start`, workflow steps and scheduled starts, and stays
+  with the session when it is restarted, resumed, continued or handed off. A
+  session it opens with `agent_start` is held to the same setting.
+- Claude Code, Codex and OpenCode support it, each on the exact version its
+  adapter pins, and Codex not on Windows for now. With `model: auto`, a harness
+  that cannot do it is skipped for the next one.
+- It works on this machine only, not in a sandbox or a cloud agent.
+- The harness also leaves aside configuration that could bring tools back: Codex
+  starts from its own fresh `config.toml` instead of yours, and OpenCode ignores
+  the project's `opencode.json`.
 
 ## Letting the machine choose the harness
 

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import type { Readable } from "node:stream"
@@ -41,6 +41,15 @@ import {
   readNativeMemorySnapshot,
   writeNativeMemorySnapshot,
 } from "./native-memory.js"
+import {
+  assertNativeToolsOff,
+  claudeWithoutNativeTools,
+  codexHomeWithoutNativeTools,
+  codexWithoutNativeTools,
+  isOpencodeAgentWithoutNativeTools,
+  opencodeWithoutNativeTools,
+  withNativeToolsOffHint,
+} from "./native-tools-off.js"
 import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
@@ -51,6 +60,7 @@ import {
   createArmSessionControls,
   parseStderrStreamError,
   promptTurn,
+  type ArmSessionControls,
 } from "./session-controls.js"
 import type {
   AgentCliClient,
@@ -317,6 +327,16 @@ export function createAgentCliRuntime(
       // opts.env is applied after so an operator who explicitly forwards a
       // scrubbed key takes responsibility for it (operator intent wins).
       for (const k of composed.envUnset) delete env[k]
+
+      // `nativeTools: "none"`: refused here, before anything is created, when this exact harness cannot do it.
+      const nativeToolsOff = opts?.nativeTools === "none"
+      if (nativeToolsOff) {
+        const probe: Record<string, string> = { ...env, ...opts?.env }
+        ensureExecDirOnPath(probe)
+        const installedBin = resolveNpxFastPath(resolvedBin, composed.binArgs, probe)?.bin
+        assertNativeToolsOff(definition, { env: { ...process.env, ...probe }, ...(installedBin ? { installedBin } : {}) })
+      }
+      const nativeToolsOffVia = nativeToolsOff ? definition.capabilities?.nativeToolsOff?.via : undefined
 
       // Deterministic billing-auth (AgentCliStartOptions.auth). MECHANICAL:
       // the runtime resolver already decided the provider, mode, env var to
@@ -685,6 +705,8 @@ export function createAgentCliRuntime(
         if (done.env !== undefined) env.OPENCODE_CONFIG_CONTENT = done.env
         nativeLinesReport = done.report
       }
+      // The last layer of all: nothing written above can give a built-in tool back.
+      if (nativeToolsOffVia === "opencode-config") opencodeWithoutNativeTools(env, (opts?.mcpServers ?? []).map(s => s.name))
       // After ALL env layers (ambient, mode/option patches, billing-auth,
       // opts.env) so the append lands on the final PATH — see the helper's
       // doc for why even an absolute-path npx needs this.
@@ -997,7 +1019,10 @@ export function createAgentCliRuntime(
           extraWritePaths.push(p)
         }
       }
-      const stateHome = definition.stateHome
+      const stateHome =
+        nativeToolsOffVia === "codex-config"
+          ? codexHomeWithoutNativeTools(definition.stateHome ?? { env: "CODEX_HOME", defaultDir: ".codex" })
+          : definition.stateHome
       let started = false
       let releaseStateHome = async (): Promise<void> => {}
       if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
@@ -1045,6 +1070,9 @@ export function createAgentCliRuntime(
       // config file it reads is the one this spawn will use.
       const codexConfig = definition.id === "codex" ? codexGuardedPathConfig(opts?.env, env) : undefined
       if (codexConfig !== undefined) env[CODEX_CONFIG_ENV] = codexConfig
+      // Codex knows its workspace by its real path: a link to it reads as another directory.
+      const sessionCwd = nativeToolsOffVia === "codex-config" ? realpathSync(cwd) : cwd
+      if (nativeToolsOffVia === "codex-config") codexWithoutNativeTools(env, sessionCwd)
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
       // build a fresh one per session. Link those caches back to the
@@ -1245,7 +1273,7 @@ export function createAgentCliRuntime(
       const arm = await buildProtocolArm(
         definition,
         child,
-        cwd,
+        sessionCwd,
         // The canonical posture is resolved to `permissionMode` above; a
         // `plan` posture must pick the plan-aware permission handler exactly
         // like the legacy `config.mode: "plan"` does. Without this the arm
@@ -1354,7 +1382,7 @@ export function createAgentCliRuntime(
       try {
         await startBudget.within(
           arm.connect({
-            cwd,
+            cwd: sessionCwd,
             env,
             abortSignal: abortController.signal,
             ...(opts?.resumeSessionId
@@ -1373,7 +1401,11 @@ export function createAgentCliRuntime(
             ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
             ...(opts?.permissionHold ? { permissionHold: true } : {}),
             ...(opts?.nativeSettings && definition.id !== "opencode" ? { nativeSettings: opts.nativeSettings } : {}),
-            ...(opts?.isolateHostContext && agentCliSupportsHostContextIsolation(definition.id) ? { sessionMeta: withAppSettingSources } : {}),
+            // Both can apply to one session: each adds its own options and keeps the other's.
+            sessionMeta: meta => {
+              const scoped = opts?.isolateHostContext && agentCliSupportsHostContextIsolation(definition.id) ? withAppSettingSources(meta) : meta
+              return nativeToolsOffVia === "claude-options" ? claudeWithoutNativeTools(scoped) : scoped
+            },
           }),
           "the protocol handshake",
         )
@@ -1383,7 +1415,8 @@ export function createAgentCliRuntime(
         // step names the real cause instead of only the transport's "ACP
         // connection closed".
         await abandonStart()
-        throw spawnErrorWithStderr(err, stderrBuf, definition.id)
+        const startError = spawnErrorWithStderr(err, stderrBuf, definition.id)
+        throw nativeToolsOff ? withNativeToolsOffHint(startError, definition) : startError
       }
 
       // Derived-from-model guard: when the ACP server REJECTED the
@@ -1474,7 +1507,7 @@ export function createAgentCliRuntime(
         // all pure arm delegation — shared with every host that builds
         // its own session over another transport. See session-controls.ts.
         // Snapshotted after `arm.connect()` above resolved.
-        ...createArmSessionControls(arm, definition),
+        ...withOwnAgentsOnly(createArmSessionControls(arm, definition), nativeToolsOffVia === "opencode-config"),
         ...(spawnEnforcedPostures(definition).length > 0
           ? { spawnEnforcedPostures: spawnEnforcedPostures(definition) }
           : {}),
@@ -1582,6 +1615,19 @@ export function createAgentCliRuntime(
       }
       return runtime.start(opts)
     },
+  }
+}
+
+/** An OpenCode session without built-in tools stays on the agents whose rules it wrote. */
+function withOwnAgentsOnly(controls: ArmSessionControls, only: boolean): ArmSessionControls {
+  if (!only) return controls
+  return {
+    ...controls,
+    availableModes: controls.availableModes.filter(mode => isOpencodeAgentWithoutNativeTools(mode.id)),
+    setSessionMode: async modeId =>
+      isOpencodeAgentWithoutNativeTools(modeId)
+        ? controls.setSessionMode(modeId)
+        : { applied: false, reason: `this session runs without built-in tools: only "build" and "plan" are available, not "${modeId}"` },
   }
 }
 

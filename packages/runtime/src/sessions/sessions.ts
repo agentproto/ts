@@ -47,7 +47,7 @@ import {
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
-import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
+import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"; import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
 import {
@@ -4495,7 +4495,7 @@ export function createSessionsRegistry(opts?: {
         const msg = err instanceof Error ? err.message : String(err)
         appendLine(rt, `[error] resume failed: ${msg}`, "stderr")
         recordFailedResume(rt)
-        if (rt.desc.status !== "running") rollbackScopes?.()
+        if (rt.desc.status !== "running") rollbackScopes?.(); rethrowNativeToolsRefusal(err) // "not alive" would hide what to do
       }
     })()
     try {

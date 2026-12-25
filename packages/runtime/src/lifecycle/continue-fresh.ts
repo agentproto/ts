@@ -44,6 +44,7 @@ import { replayableSpawnFields } from "../handoff/spawn-request.js"
 import { handoverLineage } from "../orchestration/lineage-handover.js"
 import { carryAgentIdentityMeta } from "../spawn/caller-context.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
+import { nativeToolsRefusal } from "../tools/native-tools/enforce.js"
 
 export interface ContinueAgentSessionFreshResult {
   ok: true
@@ -469,6 +470,17 @@ async function continueAgentSessionFreshOnce(
   if (!policy) {
     throw new Error(`Session ${prev.id} has no resolved context continuity policy`)
   }
+  if (prev.toolRestrictions?.native) {
+    // Decided by the spawn below too; here, before a checkpoint is written.
+    const slug = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+    const refusal = nativeToolsRefusal({
+      slug,
+      harness: await resolveAgentAdapter(slug),
+      restrictions: prev.toolRestrictions,
+      elsewhere: opts.spawn?.sandbox !== undefined || opts.spawn?.cloud !== undefined,
+    })
+    if (refusal) throw new ContinueFreshSpawnError(refusal.code, refusal.message)
+  }
 
   // Refused before the source is asked for its notes and a checkpoint is written.
   const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
@@ -525,8 +537,9 @@ async function continueAgentSessionFreshOnce(
   // gateway's tools, same as `session_restart` (spawning-caller-context.ts).
   const carriedIdentity = bindingOverridden ? undefined : carryAgentIdentityMeta(prev.meta)
 
-  // The source harness's own MCP config does not follow a harness change.
-  const native = adapterChanged
+  // The source harness's own MCP config does not follow a harness change. A
+  // session without built-in tools never had it: nothing to carry.
+  const native = adapterChanged && prev.toolRestrictions?.native === undefined
     ? await carryNativeMcp({
         fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
         toHarness: adapter,
@@ -610,6 +623,8 @@ async function continueAgentSessionFreshOnce(
     // carried mounts already hold it in their URL. The role's denials and the profile are decided again.
     ...(prev.toolRestrictions?.allowTools ? { carriedAllowTools: [...prev.toolRestrictions.allowTools] } : {}),
     ...opts.spawn,
+    // Whatever the request says: a continuation never gets the built-in tools back.
+    ...(prev.toolRestrictions?.native ? { nativeTools: prev.toolRestrictions.native } : {}),
   }
 
   const result: SpawnAgentSessionResult = await spawnAgentSession(deps, spawnInput)
@@ -739,6 +754,8 @@ export async function validateHandoffSpawnEligibility(
   if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   const resolved = await deps.resolveAgentAdapter(opts.harness)
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
+  const native = nativeToolsRefusal({ slug: opts.harness, harness: resolved, restrictions: prev.toolRestrictions })
+  if (native) return native
 
   // No named wallet (explicit or carried): the successor spawns on ambient /
   // default auth — nothing for THIS gate to validate, same as the real run.

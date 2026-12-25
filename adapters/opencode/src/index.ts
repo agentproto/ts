@@ -348,6 +348,13 @@ export const opencode: AgentCliHandle = defineHarness({
     // `session_command_self` allow-list (see harness types). The daemon also
     // requires the command to be in the session's live `availableCommands`.
     selfCommands: ["compact"],
+    // It can run without built-in tools. Proven on this exact version: changing the pin above means
+    // proving it again before changing it here.
+    nativeToolsOff: {
+      via: "opencode-config",
+      provenOn: { "@opencode/cli": "2.6.7" },
+      binaryEnv: ["AGENTPROTO_OPENCODE_BIN"],
+    },
     streaming: true,
     tool_calls: true,
     sub_agents: false,

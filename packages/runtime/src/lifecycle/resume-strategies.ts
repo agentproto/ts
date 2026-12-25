@@ -39,6 +39,7 @@ import { dirname } from "node:path"
 
 import { CONVERSATION_STORES } from "../conversations/conversation-store.js"
 import type { ConversationStore } from "../conversations/conversation-store.js"
+import type { SessionToolRestrictions } from "../tools/session-restrictions/types.js"
 
 /** Where on disk the resume id ends up on the session descriptor. */
 export type ResumeMetadataKey =
@@ -193,6 +194,9 @@ export interface RestartCandidate {
    * that fallback. ACP resumability (`resumable`) does not imply a TUI resume.
    */
   nativeTerminalResume?: boolean
+  /** A session without the harness's built-in tools never restarts in the
+   *  harness's own terminal interface, which would have them. */
+  toolRestrictions?: Pick<SessionToolRestrictions, "native">
 }
 
 export interface FsProbeCandidate extends RestartCandidate {
@@ -263,7 +267,7 @@ export function decideRestartStrategy(
   // `nativeTerminalResume` alone is a CAPABILITY declaration ("this adapter
   // supports native resume for a real terminal"), not license to mode-switch
   // a headless session into an unattended one.
-  const mayPreferNative = prev.pty === true || opts.preferNativeTerminal === true
+  const mayPreferNative = prev.pty === true || (opts.preferNativeTerminal === true && prev.toolRestrictions?.native === undefined)
   // PTYs created before their store gained attachArgv lack the persisted
   // capability flag. Their native ID plus today's verified strategy is enough
   // to continue the same provider conversation; an explicit false still wins.
@@ -520,7 +524,7 @@ export function describeResumePath(
   prev: RestartCandidate,
   opts: DecideRestartStrategyOptions = {},
 ): string {
-  const mayPreferNative = prev.pty === true || opts.preferNativeTerminal === true
+  const mayPreferNative = prev.pty === true || (opts.preferNativeTerminal === true && prev.toolRestrictions?.native === undefined)
   const hasNativeCapability = prev.nativeTerminalResume === true ||
     (prev.pty === true && prev.nativeTerminalResume === undefined)
   if (prev.adapterSlug && hasNativeCapability && mayPreferNative) {

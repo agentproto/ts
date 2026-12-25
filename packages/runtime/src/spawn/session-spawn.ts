@@ -22,7 +22,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
 import { trackWorktreeProvision } from "../host/process-stats.js"
-import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, sandboxEcho, type AgentSessionLike, type CommandSandboxEcho, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"
+import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, sandboxEcho, type AgentSessionLike, type CommandSandboxEcho, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"; import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 import { CLOUD_SESSION_META_FILE_ENV, cloudMetaOf, cloudSessionMetaFilePath, encodeCloudSessionMeta, watchCloudSessionMeta, type CloudSessionMeta } from "@agentproto/cloud-agent"
 import { RESUME_CONNECTION_LOST_RE, RESUME_ID_REJECTED_RE } from "../lifecycle/resume-strategies.js"
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "../lifecycle/turn-retry-policy.js"
@@ -416,7 +416,7 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
     toolDenyGrants?: readonly Grant[]
   }
   /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
-  carriedAllowTools?: readonly string[]
+  carriedAllowTools?: readonly string[]; /** `none`: without the harness's built-in tools, or refused; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */ nativeTools?: "none" | "harness"
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
    *  `ws://operators/<slug>`. Validated for form here (the daemon has no
    *  operator resolver) and recorded on the descriptor in its compact form.
@@ -924,7 +924,7 @@ export type SpawnAgentSessionResult =
         | "auth_profile_denied"
         | "stdio_mount_denied"
         | "identity_unverified"
-        | "identity_mismatch"
+        | "identity_mismatch" | "native_tools_unenforceable" | "agent_native_tools_invalid"
       message: string
       details?: Record<string, unknown>
     }
@@ -1195,7 +1195,7 @@ async function spawnAgentSessionOnce(
       const { mcpServers: adapterMcpServers, env: tokenEnv } = adapterMcpServersForStart(startConfigDir, startCwd)
       return {
         cwd: startCwd,
-        launchIdentity: ctx.launchIdentity,
+        launchIdentity: ctx.launchIdentity, ...nativeToolsStart(ctx.input.adapter, resolved!, ctx.toolRestrictions),
         ...(resumeTarget ? { resumeSessionId: resumeTarget.adapterSessionId } : {}),
         // Persistent isolated-config dir, keyed by this session's id —
         // recorded on the descriptor so restart/lazy-resume can hand the

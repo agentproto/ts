@@ -468,6 +468,11 @@ export interface AgentCliCapabilities {
    */
   nativeToolSearch?: boolean
   /**
+   * The harness can run with none of its own built-in tools, see
+   * {@link AgentCliStartOptions.nativeTools}. Absent ⇒ such a start is refused.
+   */
+  nativeToolsOff?: AgentCliNativeToolsOff
+  /**
    * The harness can call an MCP tool that was never present in its last
    * `tools/list`, once it has learned the tool's name/schema through the
    * daemon's `tool_search` (or its own equivalent search-then-call loop).
@@ -1184,8 +1189,8 @@ export interface AgentCliConnectOptions {
    * unchanged. Arms that have no such channel ignore it.
    */
   nativeSettings?: NativeSettings
-  /** Last word on the `_meta` of `session/new` and `session/load`. ACP only; other arms ignore it. */
-  sessionMeta?: (meta: Record<string, unknown> | undefined) => Record<string, unknown>
+  /** Last word on the `_meta` of `session/new` and `session/load`; `undefined` sends none. ACP only; other arms ignore it. */
+  sessionMeta?: (meta: Record<string, unknown> | undefined) => Record<string, unknown> | undefined
   /**
    * Turn-idle watchdog, forwarded verbatim to the ACP arm's
    * `createAcpClient({ turnIdleTimeoutMs })` (see
@@ -1543,6 +1548,13 @@ export interface AgentCliStartOptions {
    * says `true` for a question that only its own native line raised and that no rule speaks about. A look that throws keeps the request held.
    */
   holdRelease?: RulesLook
+  /**
+   * `"none"`: the harness runs without any of its own built-in tools (shell,
+   * files, web, sub-agents) and keeps only `mcpServers`. Applied on a new and on
+   * a resumed session. A harness that cannot do it for sure rejects with
+   * `NativeToolsUnenforceableError` before anything is started.
+   */
+  nativeTools?: "none"
   /** Native permission lines for this session, see `AgentCliConnectOptions.nativeSettings`. */
   nativeSettings?: NativeSettings
   /**
@@ -1731,6 +1743,21 @@ export interface AgentCliSessionSkill {
   alias: string
   /** Absolute path to the skill folder (must contain `SKILL.md`). */
   path: string
+}
+
+/** See `AgentCliCapabilities.nativeToolsOff`. */
+export interface AgentCliNativeToolsOff {
+  /** How it is done for this harness (`native-tools-off.ts`). */
+  via: "claude-options" | "codex-config" | "opencode-config"
+  /**
+   * npm package → the exact version it was proven on. Holds the package
+   * `bin_args` pins, and any dependency whose version npm chooses. A start on
+   * another version is refused, so a version bump has to prove it again before
+   * it changes this record: never edit it together with a pin alone.
+   */
+  provenOn: Readonly<Record<string, string>>
+  /** Env vars that substitute the harness's program. One that is set ⇒ refused. */
+  binaryEnv?: readonly string[]
 }
 
 /** See {@link AgentCliDefinition.stateHome}. */

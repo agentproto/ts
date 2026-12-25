@@ -1,5 +1,6 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
 import { sessionRestrictionsFor } from "../../tools/session-restrictions/record.js"
+import { nativeToolsForLaunch } from "../../tools/native-tools/enforce.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, mountImports, importFiltersSkipReason, importMountsForToolFilters } from "../session-spawn/mcp-mounts.js"
 import { harnessDeprecationPrefix } from "../session-spawn/sandbox.js"
 import { existsSync } from "node:fs"
@@ -775,6 +776,10 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
     delegationDenied,
     allowTools: (allowToolsNotApplied ? undefined : allowTools) ?? ctx.input.carriedAllowTools,
     profile: toolProfile,
+    native: nativeToolsForLaunch(ctx.input.nativeTools, [
+      ctx.resumeSource,
+      ...[ctx.parentSessionId, ctx.launchedBySessionId].map(id => (id === undefined ? undefined : ctx.registry.get(id))),
+    ]),
   })
   if (
     !ctx.mcpServers &&

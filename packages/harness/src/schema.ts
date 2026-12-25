@@ -412,6 +412,15 @@ const capabilitiesSchema = z.object({
    * daemon's `tool_search`. Defaults to false (conservative).
    */
   nativeToolSearch: z.boolean().optional(),
+  /** Harness can run with none of its own built-in tools, on these exact package versions only. */
+  nativeToolsOff: z
+    .object({
+      via: z.enum(["claude-options", "codex-config", "opencode-config"]),
+      provenOn: z.record(z.string().min(1), z.string().regex(/^\d+\.\d+\.\d+(-[\w.-]+)?$/)),
+      binaryEnv: z.array(z.string().min(1)).optional(),
+    })
+    .strict()
+    .optional(),
   /**
    * Harness can call an MCP tool that was never present in its last
    * `tools/list`, after discovering it through the daemon's `tool_search`
