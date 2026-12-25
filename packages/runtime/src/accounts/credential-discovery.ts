@@ -16,7 +16,10 @@
  *     non-secret `hint` locator ("OPENROUTER_API_KEY in ~/.hermes/config.yaml").
  *     This mirrors `verifyLocalLoginPresent`'s discard-the-value discipline in
  *     `claude-code-oauth-source.ts`, taken one step further: we never hold the
- *     plaintext at all.
+ *     plaintext at all. One probe is weaker: the macOS Keychain one checks that
+ *     the item EXISTS, not what it holds, because checking the content would
+ *     mean extracting the secret. An empty or stale item is therefore reported
+ *     as found, and the session start is what fails if it holds no usable login.
  *
  *  2. NEVER throw on a malformed/unreadable source. A single corrupt file must
  *     not sink the whole scan — each probe is wrapped so a parse error / bad
@@ -89,6 +92,10 @@ export interface CredentialDiscoveryDeps {
    *  Presence only, the value is never asked for. Default:
    *  {@link keychainItemPresent} on darwin, always false elsewhere. */
   keychainHas?: (service: string) => boolean
+  /** Returns the raw value of a Keychain item, throws when it is absent. Used
+   *  only when `keychainHas` is not given: a non-empty value means present.
+   *  @deprecated Use {@link keychainHas}, which never handles the secret. */
+  keychainLookup?: (service: string) => string
   /** Platform gate for the Keychain probe. Default: `process.platform`. */
   platform?: NodeJS.Platform
   /** Non-secret warning sink for a malformed/unreadable source. Default: no-op. */
@@ -232,11 +239,18 @@ function defaultReadFile(path: string): string {
 
 function resolveDeps(deps: CredentialDiscoveryDeps): ResolvedDeps {
   const platform = deps.platform ?? process.platform
+  const { keychainLookup } = deps
   return {
     homeDir: deps.homeDir ?? homedir(),
     env: deps.env ?? process.env,
     readFile: deps.readFile ?? defaultReadFile,
-    keychainHas: deps.keychainHas ?? (platform === "darwin" ? keychainItemPresent : () => false),
+    keychainHas:
+      deps.keychainHas ??
+      (keychainLookup
+        ? (service) => keychainLookup(service).length > 0
+        : platform === "darwin"
+          ? keychainItemPresent
+          : () => false),
     platform,
     warn: deps.warn ?? (() => {}),
     codexHomes: deps.codexHomes ?? [],
@@ -264,31 +278,42 @@ export function discoverCredentials(
 }
 
 function probeClaudeCode(d: ResolvedDeps, out: DiscoveredCredential[]): void {
-  // Keychain first (macOS), then the file fallback — first hit wins, reported
-  // once. Mirrors the recipe's ordered source chain.
-  if (d.platform === "darwin" && d.keychainHas(CLAUDE_CODE_KEYCHAIN)) {
-    out.push({
-      endpoint: "anthropic",
-      method: "oauth-bearer",
-      origin: "claude-code",
-      hint: `Claude Code login in macOS Keychain ("${CLAUDE_CODE_KEYCHAIN}")`,
-    })
-    return
+  // One login, reported once, naming every place it was found: Keychain first
+  // (macOS), then the file, the order of the recipe's source chain. The file is
+  // probed even after a Keychain hit, since that hit says nothing of the content.
+  const places: string[] = []
+  if (keychainHasItem(d, CLAUDE_CODE_KEYCHAIN)) {
+    places.push(`login in macOS Keychain ("${CLAUDE_CODE_KEYCHAIN}")`)
   }
+  if (claudeCodeFileHasToken(d)) places.push(`OAuth token in ${CLAUDE_CODE_FILE}`)
+  if (places.length === 0) return
+  out.push({
+    endpoint: "anthropic",
+    method: "oauth-bearer",
+    origin: "claude-code",
+    hint: `Claude Code ${places.join(" and ")}`,
+  })
+}
+
+/** An error counts as "absent": the default probe never throws, an injected one
+ *  may, and one failing source must not sink the scan. */
+function keychainHasItem(d: ResolvedDeps, service: string): boolean {
+  if (d.platform !== "darwin") return false
   try {
-    const raw = d.readFile(expandHome(d.homeDir, CLAUDE_CODE_FILE))
-    if (jsonFieldPresent(raw, CLAUDE_CODE_JSON_PATH)) {
-      out.push({
-        endpoint: "anthropic",
-        method: "oauth-bearer",
-        origin: "claude-code",
-        hint: `Claude Code OAuth token in ${CLAUDE_CODE_FILE}`,
-      })
-    }
+    return d.keychainHas(service)
+  } catch {
+    return false
+  }
+}
+
+function claudeCodeFileHasToken(d: ResolvedDeps): boolean {
+  try {
+    return jsonFieldPresent(d.readFile(expandHome(d.homeDir, CLAUDE_CODE_FILE)), CLAUDE_CODE_JSON_PATH)
   } catch (err) {
     if (!isMissingFile(err)) {
       d.warn(`skipping ${CLAUDE_CODE_FILE}: ${errText(err)}`)
     }
+    return false
   }
 }
 

@@ -107,25 +107,17 @@ describe("discoverCredentials — env keys", () => {
 })
 
 describe("discoverCredentials — claude-code OAuth", () => {
-  it("reports the Keychain item first on darwin (credentials file not consulted)", () => {
-    const reads: string[] = []
-    const { deps: d } = deps({
-      platform: "darwin",
-      keychainHas: () => true,
-      readFile: (p) => {
-        reads.push(p)
-        const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException
-        err.code = "ENOENT"
-        throw err
+  it("reports a Keychain item on its own when there is no credentials file", () => {
+    const { deps: d, warnings } = deps({ platform: "darwin", keychainHas: () => true })
+    expect(discoverCredentials(d)).toEqual([
+      {
+        endpoint: "anthropic",
+        method: "oauth-bearer",
+        origin: "claude-code",
+        hint: 'Claude Code login in macOS Keychain ("Claude Code-credentials")',
       },
-    })
-    const found = discoverCredentials(d)
-    expect(found).toContainEqual(
-      expect.objectContaining({ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code" }),
-    )
-    // The Keychain hit short-circuits the claude-code probe — its file fallback
-    // is never read (other origins' files may still be probed).
-    expect(reads).not.toContain(`${HOME}/.claude/.credentials.json`)
+    ])
+    expect(warnings).toEqual([])
   })
 
   it("falls back to ~/.claude/.credentials.json when the Keychain item is absent", () => {
@@ -206,16 +198,50 @@ describe("INVARIANT: malformed source is skipped and warned, never fatal", () =>
     expect(calls).toEqual([["security", "find-generic-password", "-s", "Some service"]])
   })
 
-  it("does not throw when the Keychain lookup itself errors on darwin", () => {
+  it("reads a failing `security` call as an absent item", () => {
+    const exec = () => {
+      throw new Error("security failed")
+    }
+    expect(keychainItemPresent("Some service", exec)).toBe(false)
+  })
+
+  it.each(["keychainHas", "keychainLookup"] as const)("keeps scanning when an injected %s throws on darwin", (dep) => {
     const { deps: d } = deps({
       platform: "darwin",
-      keychainHas: (service) =>
-        keychainItemPresent(service, () => {
-          throw new Error("security failed")
-        }),
+      env: { OPENAI_API_KEY: "dummy-value" },
+      keychainHas: undefined,
+      [dep]: () => {
+        throw new Error("security failed")
+      },
     })
-    expect(() => discoverCredentials(d)).not.toThrow()
-    expect(discoverCredentials(d)).toEqual([])
+    expect(discoverCredentials(d).map((c) => c.origin)).toEqual(["env"])
+  })
+
+  it("still accepts the deprecated keychainLookup, and lets keychainHas win", () => {
+    const found = (over: Partial<CredentialDiscoveryDeps>) =>
+      discoverCredentials(deps({ platform: "darwin", keychainHas: undefined, ...over }).deps).length
+    expect(found({ keychainLookup: () => "dummy-value" })).toBe(1)
+    expect(found({ keychainLookup: () => "" })).toBe(0)
+    let asked = false
+    const keychainLookup = () => {
+      asked = true
+      return "dummy-value"
+    }
+    expect(found({ keychainLookup, keychainHas: () => false })).toBe(0)
+    expect(asked).toBe(false)
+  })
+
+  it("names both places, in one entry, when the Keychain item and the file login exist", () => {
+    const { deps: d } = deps({
+      platform: "darwin",
+      keychainHas: () => true,
+      readFile: fakeReadFile({
+        [`${HOME}/.claude/.credentials.json`]: JSON.stringify({ claudeAiOauth: { accessToken: "dummy-value" } }),
+      }),
+    })
+    const found = discoverCredentials(d)
+    expect(found).toHaveLength(1)
+    expect(found[0]?.hint).toMatch(/Keychain .* and OAuth token in ~\/\.claude\/\.credentials\.json$/)
   })
 })
 
