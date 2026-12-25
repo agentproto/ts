@@ -259,8 +259,9 @@ A catalog document can announce, besides `entries`:
   not 64 hex characters makes the entry invalid, never "unchecked".
 - Optional, inside `entitlement`: `editions` (a non-empty list of distinct
   edition names this listing sells; absent means any), `fix: true` (this
-  version repairs a version that was sold, so it is covered by any entitlement
-  that was not withdrawn, whatever its `updatesUntil`), `model` (`purchase` or
+  version repairs a version that was sold: it lifts the end of the update
+  window (`updatesUntil`) and nothing else; the end of use, the device, the
+  edition and a withdrawal are still checked), `model` (`purchase` or
   `subscription`) and `trialUrl` (https). `model` and `trialUrl` are for
   display only; what an entitlement allows comes from its own claims. An entry
   with any of them wrong (an empty list, a repeated name, `fix: false`, an

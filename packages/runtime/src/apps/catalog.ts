@@ -98,8 +98,9 @@ export interface AppCatalogEntitlement {
   /** Editions this listing sells; an entitlement for another edition does not
    *  open it. Absent: any edition. */
   editions?: string[]
-  /** `true`: this version repairs a version that was sold, so any entitlement
-   *  that was not withdrawn covers it, whatever its `updatesUntil`. */
+  /** `true`: this version repairs a version that was sold. It lifts the end of
+   *  the update window (`updatesUntil`) and nothing else: the end of use, the
+   *  device, the edition and a withdrawal are still checked. */
   fix?: true
   /** Display only: how the app is sold. The entitlement's own claims decide
    *  what is allowed, never this. */
