@@ -93,6 +93,10 @@ function sourceFiles(dir: string): string[] {
 }
 
 /**
+ * Maintenance point: a route module outside `http/` whose file name has no
+ * `http` or `route` must be added to ROUTE_HANDLERS, or its routes are left
+ * out of the snapshot without failing the test.
+ *
  * The modules that serve routes: everything under `http/`, the modules named
  * for it elsewhere (`approvals/http.ts`, `messaging/a2a-card-http.ts`,
  * `approvals/inbox/route.ts`…), and the route handlers that carry no such name.
@@ -103,16 +107,20 @@ const ROUTE_HANDLERS = ["browser/session-browsers.ts", "review/session-prs.ts", 
 const isRouteModule = (rel: string): boolean =>
   rel.startsWith("http/") || /(?:^|[-/])http(?:-[\w-]+)?\.ts$|(?:^|\/)route\.ts$/.test(rel) || ROUTE_HANDLERS.includes(rel)
 
-// `req.method === "GET"`, `(req.method ?? "GET") === "GET"`, the guard `if (req.method !== "POST") return`,
-// and a table entry `{ method: "POST", re: /…/ }`.
-const METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*(?:===|!==|:)\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
+// `req.method === "GET"`, `(req.method ?? "GET") === "GET"`, and a table entry `{ method: "POST", re: /…/ }`.
+const METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*(?:===|:)\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
+// `req.method !== "GET"` names the excluded method, except in the early-return guard below.
+const NEGATED_METHOD_RE = /method\s*!==?\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
 const EXACT_RE = /\b\w*(?:path|Path|pathname)\s*===\s*"(\/[^"]*)"/g
+// The early-return guard `if (path !== "/x" || req.method !== "GET") return false`: the route is GET /x.
+// A negated path test without a negated method on its line is a gate's exemption list, not a route.
+const NEGATED_EXACT_RE = /\b\w*(?:path|Path|pathname)\s*!==?\s*"(\/[^"]*)"/g
 // `startsWith("/")` alone matches every path: a guard, not a route.
 const PREFIX_RE = /\b\w*(?:path|Path|pathname)\.startsWith\("(\/[^"]+)"\)/g
 // A regex literal anchored on a leading slash: `/^\/tasks\/([^/]+)$/`.
 const REGEX_RE = /\/\^\\\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])*\/[a-z]*/g
 
-const methodsIn = (text: string): string[] => [...new Set([...text.matchAll(METHOD_RE)].map(m => m[1] as string))].sort()
+const methodsIn = (text: string, re: RegExp = METHOD_RE): string[] => [...new Set([...text.matchAll(re)].map(m => m[1] as string))].sort()
 const patternsIn = (line: string): string[] =>
   /^\s*(\/\/|\*|\/\*)/.test(line)
     ? []
@@ -158,26 +166,36 @@ function methodsAfter(lines: string[], i: number): string[] {
  * tested on the same line, else in the same multi-line condition, else in the
  * code that follows the match. One line per path with every method found for
  * it; `*` is a path no line gives a method (a dispatcher to another module, or
- * a handler for any method). Not captured: paths built at
- * run time (a constant or template), and which options gate a route.
+ * a handler for any method). Not captured: paths built at run time (a
+ * constant or template), and which options gate a route.
+ *
+ * Heuristic limits, so read the labels as a change detector, not a spec:
+ * `req.method !== "X"` is read only in the guard `path !== "/x" || req.method !== "X"` (alone it names
+ * the excluded method, so `if (req.method !== "POST") return false` leaves its
+ * route at `*`); the multi-line condition window and the code read after a
+ * match can pick up a method from an adjacent branch; a path tested in several
+ * places gets the union of their methods.
  */
 function scanRoutes(): string[] {
   const routes = new Map<string, Set<string>>()
   for (const file of sourceFiles(SRC)) {
     if (!isRouteModule(relative(SRC, file).split(sep).join("/"))) continue
     const lines = readFileSync(file, "utf8").split("\n")
+    const add = (pattern: string, methods: readonly string[]) => {
+      const known = routes.get(pattern) ?? new Set<string>()
+      for (const method of methods) known.add(method)
+      routes.set(pattern, known)
+    }
     lines.forEach((line, i) => {
+      const guardMethods = /^\s*(\/\/|\*|\/\*)/.test(line) ? [] : methodsIn(line, NEGATED_METHOD_RE)
+      if (guardMethods.length > 0) for (const m of line.matchAll(NEGATED_EXACT_RE)) add(m[1] as string, guardMethods)
       const patterns = patternsIn(line)
       if (patterns.length === 0) return
       // The method tested on the same line wins: `(path === "/a" && GET) ||\n(path === "/b" && POST)`.
       const sameLine = methodsIn(line)
       const inCondition = sameLine.length > 0 ? sameLine : methodsIn(conditionAround(lines, i))
       const methods = inCondition.length > 0 ? inCondition : methodsAfter(lines, i)
-      for (const pattern of patterns) {
-        const known = routes.get(pattern) ?? new Set<string>()
-        for (const method of methods) known.add(method)
-        routes.set(pattern, known)
-      }
+      for (const pattern of patterns) add(pattern, methods)
     })
   }
   return [...routes]
