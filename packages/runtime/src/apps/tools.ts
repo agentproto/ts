@@ -425,7 +425,7 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
-  /** Why the app's own tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
+  /** Why the app's own and imported tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
   hostProblem?: string | undefined
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // the hint of a daemon tool, beside `dispatchTool` (see DaemonToolHint)
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
@@ -805,6 +805,7 @@ async function dispatchAllowlistedAppTool(
   }
   try {
     if (input.tool.startsWith("imported:") && !pageOnly) {
+      if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
       const rest = input.tool.slice("imported:".length)
       const slash = rest.indexOf("/")
@@ -814,8 +815,7 @@ async function dispatchAllowlistedAppTool(
         )
       }
       const result = await deps.callImportedTool(
-        rest.slice(0, slash),
-        rest.slice(slash + 1),
+        rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
         deps.caller?.sessionId,
       )

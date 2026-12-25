@@ -180,7 +180,7 @@ describe("an app that needs a newer agentproto", () => {
     await mkdir(join(dir, ".agentproto", "ui"), { recursive: true })
     await writeFile(join(dir, ".agentproto", "ui", "index.html"), "<title>Clerk</title>")
     await extend(dir, {
-      ui: { path: ".agentproto/ui/index.html", tools: ["scan", "app_data_read"] },
+      ui: { path: ".agentproto/ui/index.html", tools: ["scan", "imported:acme/ping", "app_data_read"] },
       exposes: { workflows: ["filing"], prefix: "clerk", tools: [{ id: "scan", access: "read", description: "Scans." }] },
     })
     const installed = await call("app_install", { dir })
@@ -192,9 +192,14 @@ describe("an app that needs a newer agentproto", () => {
     const fromPage = (tool: string, args = {}) => call("app_tool_call", { appId: APP, tool, args })
     const both = async () => [await call("clerk_scan", {}), await fromPage("scan")].map(r => r.text)
     for (const text of await both()) expect(text).toContain("scanned")
+    expect((await fromPage("imported:acme/ping")).text).not.toMatch(TOO_OLD) // no such import here: it got as far as looking for it
 
     await boot("2.0.0")
     for (const text of await both()) expect(text).toMatch(TOO_OLD)
+    expect((await fromPage("imported:acme/ping")).text).toMatch(TOO_OLD)
+    const page = await fetch(`${gateway!.url}/apps/${encodeURIComponent(APP)}/ui`)
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain("<title>Clerk</title>")
     expect((await fromPage("app_data_read", { appId: APP, path: "note.txt" })).text).toContain("kept")
     const called = await call("app_call", { callerAppId: "@acme/caller", appId: APP, workflow: "filing", input: { q: "now" } })
     expect(called.text).toMatch(TOO_OLD)
