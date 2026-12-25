@@ -120,15 +120,3 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
   if (agentproto === linked) return open
   return open.flatMap(p => (within(p, agentproto) ? [p, join(linked, relative(agentproto, p))] : [p]))
 }
-
-/**
- * The real place of `~/.agentproto` when it is a link that leaves the home, else
- * `undefined`. The home deny does not reach it there, so the caller closes it.
- * Never the home or a directory above it: closing that would close everything.
- */
-export function movedAgentprotoHome(operatorHome: string = homedir()): string | undefined {
-  const home = real(operatorHome)
-  const moved = home === undefined ? undefined : real(join(home, ".agentproto"))
-  if (home === undefined || moved === undefined) return undefined
-  return within(moved, home) || within(home, moved) ? undefined : moved
-}

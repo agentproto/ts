@@ -24,7 +24,7 @@ import {
   type SandboxWriteScope,
   type SandboxZones,
 } from "@agentproto/command-sandbox"
-import { confinedNodeReadPaths, movedAgentprotoHome } from "./confined-node-paths.js"
+import { confinedNodeReadPaths } from "./confined-node-paths.js"
 
 /**
  * Directories OUTSIDE the workspace, under `$HOME`, that a confined adapter
@@ -345,8 +345,6 @@ export async function wrapAgentCliSpawn(
   // An app's session (`zones`) gets none of the operator's shared toolchain
   // and credential files: what it needs is granted by name.
   const shared = opts.zones === undefined
-  // Closed as a hidden zone, which the grants by name below may re-open.
-  const moved = opts.zones ? movedAgentprotoHome() : undefined
   const policy: SandboxPolicy = {
     workspace: opts.cwd,
     extraReadPaths: [
@@ -360,9 +358,7 @@ export async function wrapAgentCliSpawn(
       ...(fileCfg?.extraWritePaths ?? []),
       ...(opts.extraWritePaths ?? []),
     ],
-    ...(opts.zones
-      ? { zones: moved ? { ...opts.zones, hidden: [...(opts.zones.hidden ?? []), moved] } : opts.zones }
-      : {}),
+    ...(opts.zones ? { zones: opts.zones } : {}),
     ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
     ...(unreadable ? { unreadable } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
