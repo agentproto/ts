@@ -407,7 +407,7 @@ describe("one result shape: value, page, job, and an error per row", () => {
   it("a detached call answers 202 with the job's Location, which reads it through tool_job_get until it settles", async () => {
     await mkdir(join(workspace, ".agentproto"), { recursive: true })
     await writeFile(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
-    const { headers } = wakeableCaller()
+    const { id, headers } = wakeableCaller()
     const out = await rest("POST", "/tools/command_execute", { body: { command: "node", args: ["-e", "setTimeout(() => console.log('settled'), 300)"], detach: "always" }, headers })
     expect(out.status, JSON.stringify(out.json)).toBe(202)
     expect(out.json).toMatchObject({ tool: "command_execute", status: "running" })
@@ -421,6 +421,20 @@ describe("one result shape: value, page, job, and an error per row", () => {
     }
     expect(read.status, JSON.stringify(read.json)).toBe(200)
     expect(JSON.stringify(read.json.result)).toContain("settled")
+
+    // A caller that names itself in the query gets a Location that names it too, and reads its job by following it as is.
+    const query = `?callerSessionId=${id}`
+    const claimed = await rest("POST", "/tools/command_execute", { body: { command: "node", args: ["-e", "console.log('again')"], detach: "always" }, headers, query })
+    expect(claimed.status, JSON.stringify(claimed.json)).toBe(202)
+    expect(claimed.location).toBe(`/tools/jobs/${claimed.json.jobId}${query}`)
+    expect(claimed.json.location).toBe(claimed.location)
+    let again = await rest("GET", claimed.location!, { headers })
+    while (again.status === 202 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 100))
+      again = await rest("GET", claimed.location!, { headers })
+    }
+    expect(again.status, JSON.stringify(again.json)).toBe(200)
+    expect(JSON.stringify(again.json.result)).toContain("again")
   }, 30_000)
 
   it("invalid input: 400 with the tool's own invalid_* code", async () => {
@@ -463,14 +477,17 @@ describe("detach on MCP", () => {
     const id = spawnCaller({ adapterSlug: "claude-code" })
     const headers = { [SESSION_TOKEN_HEADER]: mintSessionToken(id) }
     const detachable = [...BUILTIN_DETACH_NATIVE_TOOLS, ...Object.keys(BUILTIN_DETACH_WAIT_TOOLS), ...Object.keys(BUILTIN_DETACH_RUN_TOOLS)]
+    // `/mcp` takes its caller from the claim (query or header), never from the token alone: without it the server has no
+    // caller, so no detach wrapper and no `detach` argument. `/tools` is asked as the same claimed session.
+    const query = `?callerSessionId=${id}`
     const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp?deferred=0`), { requestInit: { headers } }))
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp?deferred=0&callerSessionId=${id}`), { requestInit: { headers } }))
     type Listed = Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>
     const viaMcp = await client.listTools().then(r => r.tools as Listed).finally(() => client.close())
     const present = viaMcp.filter(t => detachable.includes(t.name))
     expect(present.map(t => t.name)).toEqual(expect.arrayContaining(["command_execute", "app_tool_call", "inbox_wait", "approval_wait", "agent_start"]))
     expect(present.filter(t => t.inputSchema.properties?.detach === undefined).map(t => t.name)).toEqual([])
-    const viaRest = (await listed(undefined, headers)).json.tools as Array<{ name: string; inputSchema: unknown }>
+    const viaRest = (await listed(query, headers)).json.tools as Array<{ name: string; inputSchema: unknown }>
     for (const t of present) expect(viaRest.find(r => r.name === t.name)?.inputSchema).toEqual(t.inputSchema)
   })
 })

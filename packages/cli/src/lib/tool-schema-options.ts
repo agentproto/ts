@@ -27,7 +27,7 @@ export interface SchemaOptions {
 const isObject = (v: unknown): v is Schema => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** Reserved by the command itself: a tool field of this name is reachable through `--input` only. */
-const RESERVED = new Set(["json", "input", "help", "wait", "wait-timeout"])
+const RESERVED = new Set(["json", "input", "help", "wait-for-job", "job-timeout"])
 
 function scalarKind(s: Schema): "string" | "number" | "integer" | "boolean" | undefined {
   if (Array.isArray(s.enum) && s.enum.every(v => typeof v === "string")) return "string"

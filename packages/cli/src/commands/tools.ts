@@ -1,6 +1,6 @@
 /**
  * `agentproto tools [--json]`
- * `agentproto call <name> [--<field> value ...] [--input @file.json] [--json] [--wait [--wait-timeout <s>]]`
+ * `agentproto call <name> [--<field> value ...] [--input @file.json] [--json] [--wait-for-job [--job-timeout <s>]]`
  *
  * The daemon's tools by their MCP name, over the generic REST path
  * (`GET /tools`, `POST /tools/<name>`, `GET /tools/jobs/<id>`): the same tools,
@@ -31,7 +31,7 @@ Usage:
 Each tool is called by its MCP name with \`agentproto call <name>\`.
 `
 
-/** How long `--wait` waits by default, in seconds. */
+/** How long `--wait-for-job` waits by default, in seconds. */
 const DEFAULT_WAIT_S = 600
 
 const CALL_USAGE = `agentproto call — call a daemon tool by its MCP name
@@ -46,12 +46,13 @@ a --<field> option overrides the same field of --input.
 
   --input <@file.json|json>  The arguments as a JSON object, from a file (@path) or inline.
   --json                     Print the full answer as JSON (the full error on a failure).
-  --wait                     A call that went on as a tool job: wait for its result.
-  --wait-timeout <seconds>   How long --wait waits (default ${DEFAULT_WAIT_S}); then the job id and exit 1.
+  --wait-for-job             A call that went on as a tool job: wait for its result.
+  --job-timeout <seconds>    How long --wait-for-job waits (default ${DEFAULT_WAIT_S}); then wait_timed_out, the job id, exit 1.
   --help                     Show this help (with the tool's options when a name is given).
 
-A paged tool prints its items and, when there are more, the --cursor that reads the next page.
-A tool field named json, input, help, wait or wait-timeout is passed through --input.
+A paged tool prints its items and, when there are more, on stderr the same command with the --cursor of the next page.
+A tool field named json, input, help, wait-for-job or job-timeout is passed through --input.
+A tool field named wait is still --wait: it is the tool's own argument, not --wait-for-job.
 
 Exit codes: 0 ok, 2 invalid input, 1 a refusal, a conflict, a failure or a wait that ran out (the code is printed).
 `
@@ -100,7 +101,7 @@ function fail(status: number, body: Record<string, unknown>, json: boolean): num
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
- * `--wait`: read the job at its `Location` (`GET /tools/jobs/<id>`, which reads it through `tool_job_get`)
+ * `--wait-for-job`: read the job at its `Location` (`GET /tools/jobs/<id>`, which reads it through `tool_job_get`)
  * until it is no longer running, at most `timeoutMs`. Undefined when the time ran out.
  */
 export async function waitForJob(
@@ -116,8 +117,10 @@ export async function waitForJob(
     const res = await daemonFetch(url, { headers: headersOf(ep, false) })
     const read = cliResultOf(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>, res.headers.get("location"))
     if (read.kind !== "job") return read
-    if (Date.now() + delay > deadline) return undefined
-    await pause(delay)
+    const left = deadline - Date.now()
+    if (left <= 0) return undefined
+    // The last pause stops at the deadline, then one more read: the wait never ends before the time it was given.
+    await pause(Math.min(delay, left))
     delay = Math.min(delay * 2, 5_000)
   }
 }
@@ -182,8 +185,8 @@ export async function runCall(argv: string[]): Promise<number> {
   const parseOptions: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = {
     json: { type: "boolean" },
     input: { type: "string" },
-    wait: { type: "boolean" },
-    "wait-timeout": { type: "string" },
+    "wait-for-job": { type: "boolean" },
+    "job-timeout": { type: "string" },
   }
   for (const f of schemaOptions.options as readonly FieldOption[]) {
     parseOptions[f.name] = f.kind === "boolean" ? { type: "boolean" } : { type: "string", multiple: f.kind.endsWith("[]") }
@@ -195,11 +198,11 @@ export async function runCall(argv: string[]): Promise<number> {
   let wait: number | undefined
   try {
     const parsed = parseArgs({ args: rest, options: parseOptions, allowPositionals: false })
-    const { wait: wants, "wait-timeout": waitTimeout, ...values } = parsed.values as Record<string, string | boolean | string[]>
-    if (waitTimeout !== undefined && wants !== true) throw new Error("--wait-timeout needs --wait")
+    const { "wait-for-job": wants, "job-timeout": waitTimeout, ...values } = parsed.values as Record<string, string | boolean | string[]>
+    if (waitTimeout !== undefined && wants !== true) throw new Error("--job-timeout needs --wait-for-job")
     if (wants === true) {
       const seconds = waitTimeout === undefined ? DEFAULT_WAIT_S : Number(waitTimeout)
-      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("--wait-timeout must be a positive number of seconds")
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("--job-timeout must be a positive number of seconds")
       wait = seconds * 1000
     }
     const fromInput = typeof values.input === "string" ? readInput(values.input) : {}
@@ -222,5 +225,5 @@ export async function runCall(argv: string[]): Promise<number> {
     }
     result = settled
   }
-  return printCliResult(name, result, json, { out, err })
+  return printCliResult(name, result, json, { out, err }, rest)
 }

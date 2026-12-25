@@ -189,7 +189,9 @@ Usage:
   agentproto cron      run    <id>
   agentproto tools     [--json]            list the tools this caller may call, by MCP name
   agentproto call      <name> [--<field> <value> ...] [--input @file.json] [--json]
-                                           call a daemon tool (exit 0 ok, 2 invalid input, 1 refused or failed)
+                             [--wait-for-job [--job-timeout <s>]]
+                                           call a daemon tool (exit 0 ok, 2 invalid input, 1 refused, failed
+                                           or a wait that ran out)
   agentproto pack      skill --manifest <path> [--source <dir>] [--version <semver>]
                              [--bump patch|minor|major] [--dry-run] [--out <dir>]
   agentproto pack      build [dir]             build a skill-pack package: flat skills/ +

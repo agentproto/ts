@@ -48,13 +48,20 @@ const REFUSAL_CODES = new Set([
   "identity_mismatch",
   "tools_forbidden_credential",
   "caller_required",
+  "caller_missing",
+  "caller_mismatch",
+  "token_invalid",
   "operator_only",
   "operator_proof_required",
 ])
 
-/** The kind of an error code. A code no rule knows is a failure. */
-export function errorKindOf(code: string): ToolErrorKind {
-  if (REFUSAL_CODES.has(code) || /_denied$|_refused$|(?:^|_)forbidden(?:_|$)/.test(code)) return "refused"
+/**
+ * The kind of an error code. A code no rule knows is a failure. Tools spell their codes with `_` or `-`
+ * (`app_call` answers `session-refused`, `caller-mismatch`): both read the same.
+ */
+export function errorKindOf(given: string): ToolErrorKind {
+  const code = given.replace(/-/g, "_")
+  if (REFUSAL_CODES.has(code) || /^identity_|_denied$|_refused$|(?:^|_)not_allowed$|(?:^|_)forbidden(?:_|$)/.test(code)) return "refused"
   if (code === "invalid_input" || code === "bad_request" || code.startsWith("invalid_")) return "invalid_input"
   if (code === "not_found" || code.endsWith("_not_found") || code.startsWith("no_such_")) return "not_found"
   if (code === "conflict" || code.endsWith("_conflict") || code.endsWith("_in_use") || code === "stale_revision" || /(?:^|_)already_/.test(code)) return "conflict"

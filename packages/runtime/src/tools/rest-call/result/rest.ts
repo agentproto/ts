@@ -5,7 +5,7 @@
  * |---------------|--------|-------------------------------------------|
  * | value         | 200    | `{ result }`                              |
  * | page          | 200    | `{ items, nextCursor? }` + the tool's other fields |
- * | job           | 202    | `{ jobId, tool, status: "running" }`, `Location: /tools/jobs/<id>` |
+ * | job           | 202    | `{ jobId, tool, status: "running", location }`, `Location: /tools/jobs/<id>[?callerSessionId=]` |
  * | invalid input | 400    | `{ error: <code>, message }`              |
  * | refused       | 403    | idem                                      |
  * | not found     | 404    | idem                                      |
@@ -32,14 +32,23 @@ export const REST_STATUS: Readonly<Record<ToolErrorKind, number>> = {
   failed: 500,
 }
 
-export function restAnswerOf(result: ToolResult): RestAnswer {
+export interface RestAnswerOptions {
+  /**
+   * The caller claim the request carried in its query (`?callerSessionId=`). A job's `Location` repeats it, so following it
+   * reads the job as the same caller; a claim sent as a header has to be sent again, as the token does.
+   */
+  readonly callerSessionId?: string | undefined
+}
+
+export function restAnswerOf(result: ToolResult, opts: RestAnswerOptions = {}): RestAnswer {
   switch (result.kind) {
     case "value":
       return { status: 200, body: { result: result.value } }
     case "page":
       return { status: 200, body: { ...result.extra, items: result.items, ...(result.nextCursor !== undefined ? { nextCursor: result.nextCursor } : {}) } }
     case "job": {
-      const location = `${TOOL_JOBS_PATH}/${encodeURIComponent(result.jobId)}`
+      const claim = opts.callerSessionId ? `?callerSessionId=${encodeURIComponent(opts.callerSessionId)}` : ""
+      const location = `${TOOL_JOBS_PATH}/${encodeURIComponent(result.jobId)}${claim}`
       return {
         status: 202,
         headers: { location },

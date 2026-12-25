@@ -38,6 +38,39 @@ describe("errorKindOf", () => {
     expect(["conflict", "stale_revision", "label_in_use", "tunnel_already_active"].map(errorKindOf)).toEqual(Array(4).fill("conflict"))
     expect(errorKindOf("tool_failed")).toBe("failed")
   })
+
+  it("reads a code spelled with - as the same code spelled with _, and identity_* as a refusal", () => {
+    const refusals = ["session-refused", "declaration-refused", "caller-mismatch", "caller-missing", "token-invalid", "identity_required", "workflow-not-allowed", "tools-forbidden-credential"]
+    expect(refusals.map(errorKindOf)).toEqual(Array(refusals.length).fill("refused"))
+    expect(["not-found", "invalid-reason", "label-in-use"].map(errorKindOf)).toEqual(["not_found", "invalid_input", "conflict"])
+    expect(errorKindOf("workflow-failed")).toBe("failed")
+  })
+
+  it("answers an app_call refusal (errorCode session-refused) 403, keeping the code as the tool spelled it", () => {
+    const answer = restAnswerOf(resultOfMcp(text({ error: "tool \"app_call\" is refused", errorCode: "session-refused" }, true), { name: "app_call" }))
+    expect(answer).toEqual({ status: 403, body: { error: "session-refused", message: 'tool "app_call" is refused' } })
+  })
+})
+
+describe("the REST form, pinned against the raw MCP result", () => {
+  it("a value is { result }, a page is its items and fields, a detached call is 202 with its Location", () => {
+    expect(restAnswerOf(resultOfMcp({ structuredContent: { a: 1 } }, { name: "t" }))).toEqual({ status: 200, body: { result: { a: 1 } } })
+    expect(restAnswerOf(resultOfMcp(text("plain"), { name: "t" }))).toEqual({ status: 200, body: { result: "plain" } })
+    expect(restAnswerOf(resultOfMcp(text({ roles: [{ id: "r" }], nextCursor: "n", total: 2 }), paged))).toEqual({ status: 200, body: { total: 2, items: [{ id: "r" }], nextCursor: "n" } })
+    const detached = text({ detached: true, jobId: "tj_0123abcd", tool: "command_execute", hint: "h" })
+    expect(restAnswerOf(resultOfMcp(detached, { name: "command_execute" }))).toEqual({
+      status: 202,
+      headers: { location: "/tools/jobs/tj_0123abcd" },
+      body: { jobId: "tj_0123abcd", tool: "command_execute", status: "running", location: "/tools/jobs/tj_0123abcd" },
+    })
+  })
+
+  it("a job location carries the caller claim it is given, so following it reads the job as the same caller", () => {
+    const job = resultOfMcp(text({ detached: true, jobId: "tj_0123abcd", tool: "command_execute" }), { name: "command_execute" })
+    const answer = restAnswerOf(job, { callerSessionId: "sess_1 2" })
+    expect(answer.headers?.location).toBe("/tools/jobs/tj_0123abcd?callerSessionId=sess_1%202")
+    expect(answer.body.location).toBe(answer.headers?.location)
+  })
 })
 
 describe("resultOfJob and the REST form", () => {

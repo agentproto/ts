@@ -7,8 +7,8 @@
  * | Result        | Printed                                   | Exit |
  * |---------------|-------------------------------------------|------|
  * | value         | readable text, or `--json`                | 0    |
- * | page          | the items; the next `--cursor` on stderr  | 0    |
- * | job           | the job id (or the result with `--wait`)  | 0    |
+ * | page          | the items; on stderr, the same call with the next `--cursor` | 0 |
+ * | job           | the job id (or the result with `--wait-for-job`) | 0 |
  * | invalid input | `<code>: <message>`, the error with `--json` | 2 |
  * | refused, not found, conflict, failure | idem              | 1    |
  *
@@ -31,7 +31,8 @@ export function cliResultOf(status: number, body: Record<string, unknown>, locat
     return { kind: "job", jobId: body.jobId, ...(where ? { location: where } : {}), body }
   }
   if (status >= 200 && status < 300) {
-    if (Array.isArray(body.items) && !("result" in body)) {
+    // A value is always under `result`: top-level `items` is only ever a page (whose other fields may include a `result`).
+    if (Array.isArray(body.items)) {
       return { kind: "page", items: body.items, ...(typeof body.nextCursor === "string" ? { nextCursor: body.nextCursor } : {}), body }
     }
     return { kind: "value", value: body.result, body }
@@ -52,8 +53,29 @@ export interface CliPrinter {
 
 const readable = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value, null, 2))
 
-/** Print a result for the tool `name`, the way `--json` asks; returns the exit code. */
-export function printCliResult(name: string, result: CliResult, json: boolean, io: CliPrinter): number {
+/** One shell word: left bare when it is plain, else single-quoted. */
+const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
+
+/**
+ * The command that reads the next page: the same tool and options as the call (`args`, the options after the name),
+ * with its `--cursor` replaced by `next`.
+ */
+export function nextPageCommand(name: string, args: readonly string[], next: string): string {
+  const kept: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === "--cursor") {
+      i++
+      continue
+    }
+    if (a.startsWith("--cursor=")) continue
+    kept.push(a)
+  }
+  return ["agentproto", "call", name, ...kept, "--cursor", next].map(shellWord).join(" ")
+}
+
+/** Print a result for the tool `name`, the way `--json` asks; returns the exit code. `args` are the call's options, for the next-page hint. */
+export function printCliResult(name: string, result: CliResult, json: boolean, io: CliPrinter, args: readonly string[] = []): number {
   if (json) {
     io.out(JSON.stringify(result.body, null, 2))
     return result.kind === "error" ? result.exit : 0
@@ -64,11 +86,11 @@ export function printCliResult(name: string, result: CliResult, json: boolean, i
       return 0
     case "page":
       io.out(readable(result.items))
-      if (result.nextCursor !== undefined) io.err(`more: agentproto call ${name} --cursor ${result.nextCursor}`)
+      if (result.nextCursor !== undefined) io.err(`more: ${nextPageCommand(name, args, result.nextCursor)}`)
       return 0
     case "job":
       io.out(result.jobId)
-      io.err(`still running as tool job ${result.jobId}: add --wait to wait for it, or read it with \`agentproto call tool_job_get --jobId ${result.jobId}\``)
+      io.err(`still running as tool job ${result.jobId}: add --wait-for-job to wait for it, or read it with \`agentproto call tool_job_get --jobId ${result.jobId}\``)
       return 0
     case "error":
       io.err(`${result.code}: ${result.message}`)

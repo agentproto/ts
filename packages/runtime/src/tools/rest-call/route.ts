@@ -71,6 +71,14 @@ function answer(res: ServerResponse, result: ToolResult): void {
   send(res, out.status, out.body, out.headers)
 }
 
+/** The caller claim the request carried in its query, which a job's `Location` repeats. */
+function queryClaimOf(req: IncomingMessage): string | undefined {
+  const url = req.url ?? ""
+  const q = url.indexOf("?")
+  const claim = q === -1 ? null : new URLSearchParams(url.slice(q + 1)).get("callerSessionId")
+  return claim ? claim : undefined
+}
+
 async function readJsonObject(req: IncomingMessage): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; message: string }> {
   const chunks: Buffer[] = []
   let size = 0
@@ -165,6 +173,7 @@ export async function serveTools(req: IncomingMessage, res: ServerResponse, path
     body = read.value
   }
   const server = await deps.buildServer(caller)
+  const toRest = (result: ToolResult): RestAnswer => restAnswerOf(result, { callerSessionId: queryClaimOf(req) })
   const abort = new AbortController()
   res.on("close", () => {
     if (!res.writableEnded) abort.abort()
@@ -186,20 +195,20 @@ export async function serveTools(req: IncomingMessage, res: ServerResponse, path
     const isNeutral = (r: McpToolResult | ToolResult): r is ToolResult => "kind" in r
     if (target.kind === "job") {
       const read = tools.find(t => t.name === JOB_READ_TOOL)
-      if (!read) return restAnswerOf(errorResult("tool_not_found", `no tool "${JOB_READ_TOOL}" is available to this caller`))
+      if (!read) return toRest(errorResult("tool_not_found", `no tool "${JOB_READ_TOOL}" is available to this caller`))
       const got = await call(JOB_READ_TOOL, { jobId: target.jobId })
-      if (isNeutral(got)) return restAnswerOf(got)
+      if (isNeutral(got)) return toRest(got)
       const job = resultOfMcp(got, read)
-      if (job.kind !== "value" || typeof job.value !== "object" || job.value === null || Array.isArray(job.value)) return restAnswerOf(job)
-      return restAnswerOf(resultOfJob(job.value as Record<string, unknown>, name => tools.find(t => t.name === name)?.inputSchema))
+      if (job.kind !== "value" || typeof job.value !== "object" || job.value === null || Array.isArray(job.value)) return toRest(job)
+      return toRest(resultOfJob(job.value as Record<string, unknown>, name => tools.find(t => t.name === name)?.inputSchema))
     }
     const name = target.name
     const tool = tools.find(t => t.name === name)
-    if (!tool) return restAnswerOf(errorResult("tool_not_found", `no tool "${name}" is available to this caller`))
+    if (!tool) return toRest(errorResult("tool_not_found", `no tool "${name}" is available to this caller`))
     const unknown = unknownFields(tool.inputSchema, body)
-    if (unknown.length > 0) return restAnswerOf(errorResult("invalid_input", `unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`, { fields: unknown }))
+    if (unknown.length > 0) return toRest(errorResult("invalid_input", `unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`, { fields: unknown }))
     const got = await call(name, body)
-    return restAnswerOf(isNeutral(got) ? got : resultOfMcp(got, tool))
+    return toRest(isNeutral(got) ? got : resultOfMcp(got, tool))
   })
   if (res.writableEnded || res.destroyed) return
   if (Array.isArray(out)) send(res, 200, { tools: out })
