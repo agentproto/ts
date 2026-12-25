@@ -30,6 +30,7 @@ import {
   CATALOG_LISTING_LIMITS,
   compareCatalogVersions,
   paidEntryProblems,
+  paidListingProblems,
   type AppCatalogEntry,
   type AppCatalogShowcase,
 } from "@agentproto/runtime/app-catalog"
@@ -685,7 +686,7 @@ async function verifyShowcase(showcase: AppCatalogShowcase, file: string, localM
     checks.push(...(await verifyListing(showcase, localMedia)))
     // As for a paid entry: no entitlement covers a version without a readable date.
     if (showcase.entitlement !== undefined) {
-      const problems = paidEntryProblems(showcase)
+      const problems = paidListingProblems(showcase)
       checks.push(check("paid", problems.length === 0, problems.join("; ") || undefined))
     }
     checks.push(check("showcase", true, "no package: nothing downloaded"))

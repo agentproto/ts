@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { AppCatalogEntrySchema, AppCatalogShowcaseSchema, createRemoteCatalogClient, paidEntryProblems } from "../catalog.js"
+import { AppCatalogEntrySchema, AppCatalogShowcaseSchema, createRemoteCatalogClient, paidEntryProblems, paidListingProblems } from "../catalog.js"
 import { sourceAnnouncements, catalogSourceListings } from "../catalog-listing.js"
 
 const source = { kind: "agentapp" as const, url: "https://example.test/a.agentapp", sha256: "a".repeat(64), version: "1.0.0" }
@@ -161,5 +161,25 @@ describe("source.archiveSha256", () => {
   it("reports the date and the sum together", () => {
     const { archiveSha256: _sum, ...bare } = paid.source
     expect(paidEntryProblems({ ...paid, source: bare, releasedAt: "soon" })).toHaveLength(2)
+  })
+})
+
+describe("paidListingProblems", () => {
+  const showcase = { appId: "@acme/app", entitlement, releasedAt: "2026-12-01" }
+
+  it("checks the release date of a listing that has no source", () => {
+    expect(paidListingProblems(showcase)).toEqual([])
+    expect(paidListingProblems({ ...showcase, releasedAt: undefined })).toEqual([expect.stringContaining("needs releasedAt")])
+    expect(paidListingProblems({ ...showcase, releasedAt: "2026-02-30" })).toEqual([expect.stringContaining("releasedAt")])
+  })
+
+  it("is part of what an entry is checked for, and asks nothing about the package", () => {
+    const { archiveSha256: _sum, ...bare } = paid.source
+    expect(paidEntryProblems({ ...paid, source: bare, releasedAt: "2026-02-30" })).toHaveLength(2)
+    expect(paidListingProblems({ ...paid, releasedAt: "2026-02-30" })).toHaveLength(1)
+  })
+
+  it("has nothing to say about a free listing", () => {
+    expect(paidListingProblems({ appId: "@acme/free" })).toEqual([])
   })
 })

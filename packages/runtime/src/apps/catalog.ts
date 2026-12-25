@@ -314,22 +314,32 @@ export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object(
 })
 
 /**
- * Problems of a PAID installable entry that the shape-only schema lets
- * through (to be reported when an entry is produced or verified, never when a
- * daemon reads a catalog): a release date is needed and must be readable, or no
- * entitlement ever covers the version; and the package must be an `.agentapp`
- * with `source.archiveSha256`, so that it is checked before it is opened.
+ * Problems of a PAID listing (an installable entry or a showcase) that the
+ * shape-only schema lets through (to be reported when a listing is produced or
+ * verified, never when a daemon reads a catalog): a release date is needed and
+ * must be readable, or no entitlement ever covers the version. Needs no
+ * `source`: a showcase has none.
+ */
+export function paidListingProblems(entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string }): string[] {
+  if (entry.entitlement === undefined) return []
+  if (entry.releasedAt === undefined) {
+    return [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
+  }
+  return parseReleaseDate(entry.releasedAt) === undefined
+    ? [`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z, so no entitlement covers its version`]
+    : []
+}
+
+/**
+ * Problems of a PAID installable entry: those of its listing
+ * (`paidListingProblems`), and the package must be an `.agentapp` with
+ * `source.archiveSha256`, so that it is checked before it is opened.
  */
 export function paidEntryProblems(
   entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string; source: AppCatalogPackageSource },
 ): string[] {
   if (entry.entitlement === undefined) return []
-  const problems: string[] = []
-  if (entry.releasedAt === undefined) {
-    problems.push(`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`)
-  } else if (parseReleaseDate(entry.releasedAt) === undefined) {
-    problems.push(`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z, so no entitlement covers its version`)
-  }
+  const problems = paidListingProblems(entry)
   if (entry.source.kind !== "agentapp") {
     problems.push(`${entry.appId}: a paid entry must be an .agentapp package; a "${entry.source.kind}" source cannot be checked before it is opened`)
   } else if (entry.source.archiveSha256 === undefined) {
