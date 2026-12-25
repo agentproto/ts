@@ -33,7 +33,7 @@ const routineFile = (dir: string, name: string): string => {
   const d = join(dir, ".agentproto", "routines", name)
   mkdirSync(d, { recursive: true })
   const file = join(d, "ROUTINE.md")
-  writeFileSync(file, `---\nschema: routine/v1\nid: ${name}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n${control.agent ? "  agent:\n    adapter: mock\n    prompt: work" : "  tool: app_data_list"}\n---\n`)
+  writeFileSync(file, `---\nschema: routine/v1\nid: ${name}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n${control.agent ? "  agent:\n    harness: claude-code\n    prompt: work" : "  tool: app_data_list"}\n---\n`)
   return file
 }
 
