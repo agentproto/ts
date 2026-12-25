@@ -2,14 +2,20 @@
  * The bounded review loop — `review_run { loop: { maxRounds, workerSessionId } }`.
  *
  * A round is an ordinary run of the review runner, with its own attestation.
- * `pass` ends the loop. `block` sends the findings to the author session,
+ * `pass` ends the loop, if it still describes the checkout: same HEAD, no
+ * uncommitted change to a tracked file. `block` sends the findings to the author session,
  * waits for the end of the turn THAT prompt started, and reviews the new head.
  * Every other way out stops the loop and opens ONE request in the approvals
  * inbox; a cancel stops it and opens none. Nothing here merges, approves or
  * changes a verdict.
  *
- * Every round reads the whole range (`compose: false`), from a base resolved
- * once, on the first round.
+ * Every round reads the whole range (`compose: false`, and no cached verdict
+ * that was itself composed), from a base resolved once, on the first round.
+ *
+ * The rules are fixed by the first round: manifest, binding, rubric and pack
+ * digests. A later round under other rules stops the loop, whatever it says.
+ * The scripts a command lane runs are not fixed; they are part of the
+ * reviewed range.
  *
  * Loop state lives in memory, like the runner's runs: a daemon restart loses
  * it, and no request is opened for a loop that was lost that way.
@@ -25,7 +31,7 @@ import { resolveMessagingDefaults } from "../config/messaging-defaults.js"
 import { checkDrive } from "../permissions/drive-gate.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
-import { git, resolveRepo, revParse, type ReviewRunInput, type ReviewRunner } from "./runner.js"
+import { git, isDirty, resolveRepo, revParse, type ReviewRunInput, type ReviewRunner } from "./runner.js"
 
 export const REVIEW_LOOP_ID_PREFIX = "review-loop-"
 export const REVIEW_LOOP_MAX_ROUNDS = 5
@@ -34,7 +40,8 @@ export const REVIEW_LOOP_MAX_ROUNDS = 5
 export const AUTHOR_TIMEOUT_MS = 60 * 60_000
 export const REVIEW_LOOP_APPROVAL_KIND = "review_loop_stopped"
 
-const PROMPT_SOURCE = "runtime:review-loop"
+// `daemon:` marks it automated (`isAutomatedPromptSource`): not a human message.
+const PROMPT_SOURCE = "daemon:review-loop"
 const MAX_FINDINGS_SENT = 20
 const MAX_FINDING_CHARS = 600
 const MAX_MESSAGE_FINDING_CHARS = 12_000
@@ -54,6 +61,9 @@ export type ReviewLoopStopReason =
   | "head_unchanged"
   | "history_rewritten"
   | "checkout_changed"
+  | "review_changed"
+  | "head_moved"
+  | "dirty_checkout"
   | "access_revoked"
   | "internal_error"
 
@@ -92,8 +102,6 @@ export interface ReviewLoopStartInput {
   workerSessionId: string
   /** The session calling `review_run`; `undefined` ⇒ the human operator. */
   callerSessionId?: string
-  /** Whether the caller's tool call blocks until the loop ends. */
-  wait: boolean
 }
 
 export interface ReviewLoopDeps {
@@ -120,6 +128,10 @@ export interface ReviewLoops {
   /** The loop that ran round `runId`. */
   findByRound(runId: string): ReviewLoop | undefined
   wait(loopId: string): Promise<ReviewLoop | undefined>
+  /** Why `callerSessionId` may not cancel this loop, or `undefined` when it
+   *  may. A cancel opens no inbox request, so an author cannot use one to make
+   *  a loop it did not start disappear. */
+  cancelRefusal(loopId: string, callerSessionId: string | undefined): string | undefined
   /** Stop a running loop: its round is cancelled and its wait abandoned. The
    *  author session is left alone. False when the loop is not running. */
   cancel(loopId: string): boolean
@@ -131,6 +143,8 @@ interface Live {
   loop: ReviewLoop
   done: Promise<void>
   cancelled: boolean
+  /** The session that started the loop; absent for the operator. */
+  startedBy?: string
   currentRunId?: string
   abortWait?: () => void
 }
@@ -139,9 +153,11 @@ const errMessage = (err: unknown): string => (err instanceof Error ? err.message
 
 const clipped = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text)
 
-/** Model-written text as the author reads it: bounded, and unable to open or
- *  close an `<agentproto-…>` envelope. */
-const inert = (text: string, max: number): string => clipped(text, max).replace(/<(\/?)agentproto-/gi, "‹$1agentproto-")
+/** Model-written text as the author reads it: on one line (it cannot imitate
+ *  the lines around it), bounded, and unable to open or close an
+ *  `<agentproto-…>` envelope. */
+const inert = (text: string, max: number): string =>
+  clipped(text.replace(/[\s\u0085\p{Cc}]+/gu, " "), max).replace(/<(\/?)agentproto-/gi, "‹$1agentproto-")
 
 const cardText = (text: string): string => clipped(maskSecrets(text), MAX_CARD_TEXT_CHARS)
 
@@ -167,6 +183,17 @@ const isAncestor = (root: string, ancestor: string, descendant: string): Promise
     () => false,
   )
 
+/** What a verdict was reached under: the manifest, the binding and every
+ *  rubric and pack digest the attestation records. */
+const rulesOf = (a: Attestation): string =>
+  JSON.stringify([
+    a.manifestSha,
+    a.reviewId,
+    a.binding,
+    (a.rubrics ?? []).map((r) => [r.check, r.path, r.sha256]).sort(),
+    (a.packs ?? []).map((p) => [p.id, p.ref, p.version, p.sha256]).sort(),
+  ])
+
 /** `HEAD` when detached; rejects when git itself fails. */
 const currentBranch = (root: string): Promise<string> => git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
 
@@ -175,7 +202,8 @@ function findingsMessage(attestation: Attestation, round: number, maxRounds: num
   let sent = 0
   let left = MAX_MESSAGE_FINDING_CHARS
   let omitted = 0
-  const push = (line: string): void => {
+  const push = (text: string): void => {
+    const line = inert(text, MAX_FINDING_CHARS)
     if (sent >= MAX_FINDINGS_SENT || line.length > left) {
       omitted++
       return
@@ -192,7 +220,7 @@ function findingsMessage(attestation: Attestation, round: number, maxRounds: num
     }
     for (const f of lane.findings) {
       const where = f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : ""
-      push(inert(`- [${lane.id}, ${f.severity}]${where} ${f.title}${f.detail ? ` — ${f.detail}` : ""}`, MAX_FINDING_CHARS))
+      push(`- [${lane.id}, ${f.severity}]${where} ${f.title}${f.detail ? ` — ${f.detail}` : ""}`)
     }
   }
   return [
@@ -204,7 +232,7 @@ function findingsMessage(attestation: Attestation, round: number, maxRounds: num
     ...lines,
     ...(omitted > 0 ? [`(${omitted} more not shown; see the review ledger, run ${attestation.runId})`] : []),
     "",
-    "To continue the loop: fix what is valid and add NEW commits on the current branch before you end your turn. Do not amend, rebase or reset. If your turn ends without a new commit, the loop stops.",
+    "To continue the loop: fix what is valid and add NEW commits on the current branch before you end your turn. Do not amend, rebase or reset. Leave no uncommitted change to tracked files. If your turn ends without a new commit, the loop stops.",
   ].join("\n")
 }
 
@@ -353,6 +381,7 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
     const { loop } = live
     let base = input.run.base
     let reviewedHead: string | undefined
+    let rules: string | undefined
     for (let round = 1; round <= loop.maxRounds; round++) {
       if (live.cancelled) return finish(live, "cancelled")
       loop.phase = "reviewing"
@@ -360,6 +389,7 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
         ...input.run,
         ...(base ? { base } : {}),
         compose: false,
+        fullRangeOnly: true,
         exclusive: true,
       })
       live.currentRunId = started.runId
@@ -384,6 +414,11 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
       entry.findings = attestation.lanes.reduce((n, l) => n + l.findings.length, 0)
       if (run.cached) entry.cached = true
       if (attestation.dirty) entry.dirty = true
+      // Before the verdict counts for anything: was it reached under the same rules?
+      rules ??= rulesOf(attestation)
+      if (rulesOf(attestation) !== rules) {
+        return finish(live, "review_changed", "the review manifest, a rubric or a pack changed during the loop")
+      }
       // The checkout may have moved again while the round ran.
       if ((await currentBranch(root)) !== branch) {
         return finish(live, "checkout_changed", "the checkout switched branches during the loop")
@@ -392,7 +427,14 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
         return finish(live, "history_rewritten", `${head} does not descend from the reviewed head ${reviewedHead}`)
       }
       reviewedHead = head
-      if (attestation.verdict === "pass") return finish(live, "pass")
+      if (attestation.verdict === "pass") {
+        const now = await revParse(root, "HEAD")
+        if (now !== head) return finish(live, "head_moved", `HEAD moved to ${now} after ${head} was reviewed`)
+        if (attestation.dirty || (await isDirty(root))) {
+          return finish(live, "dirty_checkout", "tracked files had uncommitted changes, so the pass does not describe a commit")
+        }
+        return finish(live, "pass")
+      }
       if (attestation.verdict === "incomplete") {
         const why = attestation.lanes.filter((l) => l.blocking && l.error).map((l) => `${l.id}: ${l.error}`)
         return finish(live, "incomplete", why.join("; ") || "a blocking lane did not produce a result")
@@ -439,12 +481,6 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
       const desc = registry.get(workerSessionId)
       const problem = authorProblem(desc, workerSessionId)
       if (problem) return refuse(problem)
-      if (input.wait && callerSessionId === workerSessionId) {
-        return refuse(
-          "a session that is its own loop author must pass `wait: false`: a blocking call would keep its turn open " +
-            "while the loop waits for that turn to end",
-        )
-      }
       if (!desc?.cwd) return refuse(`session '${workerSessionId}' has no working directory`)
       const { root } = await resolveRepo(input.run.cwd)
       const authorRoot = await resolveRepo(desc.cwd).then(
@@ -471,7 +507,12 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
       }
       byWorker.set(workerSessionId, loop.loopId)
       byRoot.set(root, loop.loopId)
-      const live: Live = { loop, done: Promise.resolve(), cancelled: false }
+      const live: Live = {
+        loop,
+        done: Promise.resolve(),
+        cancelled: false,
+        ...(callerSessionId ? { startedBy: callerSessionId } : {}),
+      }
       loops.set(loop.loopId, live)
       live.done = drive(live, input, root, branch)
         .catch((err: unknown) => finish(live, "internal_error", errMessage(err)))
@@ -494,6 +535,13 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
       const live = loops.get(loopId)
       await live?.done
       return live?.loop
+    },
+    cancelRefusal(loopId, callerSessionId) {
+      const live = loops.get(loopId)
+      if (!live || live.loop.status !== "running") return undefined
+      const { workerSessionId } = live.loop
+      if (callerSessionId !== workerSessionId || live.startedBy === workerSessionId) return undefined
+      return `session '${workerSessionId}' is the author of review loop ${loopId} and did not start it: only the caller that did, or the operator, may cancel it`
     },
     cancel(loopId) {
       const live = loops.get(loopId)

@@ -312,7 +312,7 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
       "is returned with `cached: true` unless `nocache`. Blocks until done by default; pass " +
       "`wait: false` for a runId to poll with `review_status`. With `loop`, a `block` sends the " +
       "findings to the author session and reviews its new commits, round after round, each round " +
-      "reading the whole range.",
+      "reading the whole range. `loop` requires `wait: false`.",
     {
       cwd: z.string().describe("Any directory inside the git repo to review."),
       manifestPath: z
@@ -331,7 +331,10 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
             "composition — see LaneResult.composedFrom). Default true. Command lanes are never composed. Ignored " +
             "(false) when `nocache` is set.",
         ),
-      wait: z.boolean().optional().describe("Block until the review finishes (default true). false ⇒ return a runId immediately."),
+      wait: z
+        .boolean()
+        .optional()
+        .describe("Block until the review finishes (default true). false ⇒ return a runId immediately. Must be false with `loop`."),
       requesterSessionId: z
         .string()
         .optional()
@@ -361,7 +364,7 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
         .optional()
         .describe(
           "Loop until `pass`: on `block`, send the findings to the author and review its new head. Every round reads " +
-            "the whole range. Any other stop opens one inbox request. Not with `head` or `compose: true`.",
+            "the whole range. Any other stop opens one inbox request. Requires `wait: false`; not with `head` or `compose: true`.",
         ),
     },
     async (input) => {
@@ -381,17 +384,19 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
         }
         if (input.loop) {
           if (!loops) return errorContent("review_run: `loop` is not available on this daemon")
+          if (input.wait !== false) {
+            return errorContent(
+              "review_run failed: `loop` requires `wait: false` — a loop outlives a blocking call. Poll `review_status` with the returned `runId`.",
+            )
+          }
           const started = await loops.start({
             run: request,
             maxRounds: input.loop.maxRounds,
             workerSessionId: input.loop.workerSessionId,
             ...(callerSessionId ? { callerSessionId } : {}),
-            wait: input.wait !== false,
           })
           if (!started.ok) return errorContent(`review_run failed: ${started.message}`)
-          const { loopId } = started.loop
-          if (input.wait === false) return jsonContent({ runId: loopId, status: started.loop.status })
-          return jsonContent(loopView((await loops.wait(loopId)) ?? started.loop))
+          return jsonContent({ runId: started.loop.loopId, status: started.loop.status })
         }
         const run = runner.start(request)
         if (input.wait === false) return jsonContent({ runId: run.runId, status: run.status })
@@ -438,6 +443,8 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
       // A loop id, or the id of a round of a running loop, cancels the loop.
       const loop = loops?.get(runId) ?? loops?.findByRound(runId)
       if (loop && (loop.status === "running" || loop.loopId === runId)) {
+        const refusal = loops!.cancelRefusal(loop.loopId, callerSessionId)
+        if (refusal) return errorContent(`review_cancel failed: ${refusal}`)
         const cancelled = loops!.cancel(loop.loopId)
         await loops!.wait(loop.loopId)
         return jsonContent({ runId, cancelled, status: loop.status })
