@@ -51,7 +51,7 @@ function boot(): void {
     kind: field("draft-kind").value === "remove" ? "remove" : "set",
     layerKind: field("draft-layer-kind").value === "group" ? "group" : field("draft-layer-kind").value === "agent" ? "agent" : field("draft-layer-kind").value === "defaults" ? "defaults" : "",
     layerName: field("draft-layer-name").value, target: field("draft-target").value,
-    verdict: (["allow", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
+    verdict: (["allow", "notify", "deny"].includes(field("draft-verdict").value) ? field("draft-verdict").value : "ask") as Verdict,
     responders: field("draft-responders").value, exception: field("draft-exception").value,
     previewAgent: field("draft-preview-agent").value, previewTarget: field("draft-preview-target").value,
   })

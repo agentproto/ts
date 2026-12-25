@@ -5,7 +5,7 @@
  */
 import { cleanText } from "@agentproto/approval-ui/read"
 
-export type Verdict = "allow" | "ask" | "deny"
+export type Verdict = "allow" | "notify" | "ask" | "deny"
 /**
  * The longest identifiers shown whole. A rule id is `<layer>:<pattern>` (a layer name of 120, a pattern of 300), an agent is `operator:` and its key.
  * An identifier longer than that is cut with an ellipsis, so the cut is seen; room is left for what the daemon itself writes.
@@ -13,7 +13,7 @@ export type Verdict = "allow" | "ask" | "deny"
 const ID_MAX = 440
 const AGENT_MAX = 140
 const TARGET_MAX = 400
-const VERDICTS: readonly string[] = ["allow", "ask", "deny"]
+const VERDICTS: readonly string[] = ["allow", "notify", "ask", "deny"]
 
 export interface Responder { text: string; timeoutMs?: number }
 export type Exception = { kind: "none" } | { kind: "responders"; steps: Responder[] }
@@ -166,7 +166,7 @@ export function readRules(body: unknown): RulesPage | undefined {
 }
 
 export type PreviewDecision =
-  | { kind: "pass"; ruleIds: string[] }
+  | { kind: "pass"; ruleIds: string[]; notice?: true }
   | { kind: "refuse"; code: string; rule?: string; final: boolean; exception: "none" | string[] }
   | { kind: "ask"; responders: string[]; fromDefaults: boolean; reason: string; rule?: string }
   | { kind: "path" }
@@ -191,7 +191,7 @@ function decisionOf(v: unknown): PreviewDecision | undefined {
   if (o.kind === "path") return { kind: "path" }
   if (o.kind === "pass") {
     const ids = strings(o.ruleIds, ID_MAX)
-    return ids ? { kind: "pass", ruleIds: ids } : undefined
+    return ids ? { kind: "pass", ruleIds: ids, ...(o.notice === true ? { notice: true as const } : {}) } : undefined
   }
   if (o.kind === "refuse") {
     const code = text(o.code, 80)

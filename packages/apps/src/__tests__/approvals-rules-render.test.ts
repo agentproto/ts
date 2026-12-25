@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest"
 
 import { readPreview, readRules } from "../approvals/ui/rules-read.js"
+import { EMPTY_FORM, gestureOfForm } from "../approvals/ui/draft-model.js"
 import { NO_INPUT_NOTE, decisionText, noLayersText, noRulesText, renderPreview, renderRules } from "../approvals/ui/rules-render.js"
 import { previewBody, rulesBody } from "./approvals-rules-fixtures.js"
 
@@ -167,5 +168,22 @@ describe("long identifiers", () => {
     const page = readRules(rulesBody({ rules: [{ id: "i".repeat(600), layer: { name: "l", kind: "agent" }, target: "p".repeat(400), understood: true, verdict: "ask" }] }))!
     expect(page.rules[0]!.id.endsWith("…")).toBe(true)
     expect(page.rules[0]!.target.endsWith("…")).toBe(true)
+  })
+})
+
+describe("the notify verdict", () => {
+  it("reads a notify rule, and says a previewed pass writes a notice", () => {
+    const [first] = rulesBody().rules as Record<string, unknown>[]
+    const page = readRules(rulesBody({ rules: [{ ...first, verdict: "notify" }] }))!
+    expect([page.rules[0]?.verdict, page.unreadableRules]).toEqual(["notify", 0])
+    expect(renderRules(page)).toContain("verdict-notify")
+    const noticed = readPreview(previewBody({ decision: { kind: "pass", ruleIds: ["defaults:*"], notice: true } }))!
+    expect(decisionText(noticed)).toMatch(/Would pass, .*A notice would be written for you\./)
+    expect(decisionText(readPreview(previewBody({ decision: { kind: "pass", ruleIds: ["defaults:*"] } }))!)).not.toContain("notice")
+  })
+
+  it("is a verdict the form can send, with no responder and no exception", () => {
+    const form = { ...EMPTY_FORM, layerKind: "defaults" as const, target: "app:crm/send_mail", verdict: "notify" as const, responders: "owner", exception: "owner" }
+    expect(gestureOfForm(form)).toEqual({ ok: true, gesture: { kind: "set", layer: { kind: "defaults" }, target: "app:crm/send_mail", verdict: "notify" } })
   })
 })

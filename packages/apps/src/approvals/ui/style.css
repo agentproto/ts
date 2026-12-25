@@ -47,6 +47,7 @@ body { margin: 0; background: var(--ap-bg); color: var(--ap-ink); font: 14px/1.4
 .prov { color: var(--ap-muted); }
 .verdict-deny { color: var(--ap-deny); }
 .verdict-allow { color: var(--ap-allow); }
+.verdict-notify { color: var(--ap-accent); }
 #preview-form { display: grid; gap: 6px; margin-top: 16px; }
 #preview-form label { display: grid; gap: 2px; font-size: 12px; color: var(--ap-muted); }
 #preview-form input, #draft-form input, #draft-form select, #draft-form textarea { font: inherit; padding: 4px 8px; border: 1px solid var(--ap-border); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
