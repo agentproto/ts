@@ -180,6 +180,42 @@ describe("reapGcEntry — capacity-free reaping", () => {
     expect(stop).toHaveBeenCalled()
   })
 
+  it("pauses through the control plane when the provider can, and never connects", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [entryOf({ state: "connected" })])
+    const pause = vi.fn(async (_id: string) => {})
+    const connect = vi.fn(async () => Promise.reject(new Error("daemon did not become healthy")))
+    const remove = vi.fn(async (_id: string) => {})
+    const res = await reapGcEntry(entryOf({ state: "connected" }), {
+      pause: true,
+      resolveProvider: async () => ({ provider: { pause, connect, remove } }),
+      ledgerPath: ledger,
+    })
+    expect(res).toEqual({ ok: true, action: "paused" })
+    expect(pause).toHaveBeenCalledWith("bx_1")
+    expect(connect).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+    expect(readFileSync(ledger, "utf8")).toContain('"paused"')
+  })
+
+  it("a control-plane pause that fails leaves the row alone; a gone box is stamped stopped", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [entryOf({ state: "connected" })])
+    const reapWith = (err: Error) =>
+      reapGcEntry(entryOf({ state: "connected" }), {
+        pause: true,
+        resolveProvider: async () => ({ provider: { pause: async () => Promise.reject(err) } }),
+        ledgerPath: ledger,
+      })
+    expect((await reapWith(new Error("API 503"))).ok).toBe(false)
+    expect(readFileSync(ledger, "utf8")).toContain('"state":"connected"')
+
+    const gone = new Error("gone")
+    gone.name = "SandboxBoxGoneError"
+    expect(await reapWith(gone)).toEqual({ ok: true, action: "stopped" })
+    expect(readFileSync(ledger, "utf8")).toContain('"stopped"')
+  })
+
   it("a provider without remove() falls back to connect + stop as before", async () => {
     const stop = vi.fn(async () => {})
     const connect = vi.fn(async () => ({ sandboxId: "bx_1", stop }))
