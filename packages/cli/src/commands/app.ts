@@ -26,6 +26,7 @@
  * daemon's `app_*` tools.
  */
 
+import { createHash } from "node:crypto"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -1524,6 +1525,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
           ? values["asset-url"]
           : bundleReleaseAssetUrl(catalogSlug(manifest.id), version)
       const size = (await stat(file)).size
+      const archiveSha256 = createHash("sha256").update(await readFile(file)).digest("hex")
       const entry = buildCatalogEntry({
         appId: manifest.id,
         ...(manifest.name !== undefined ? { name: manifest.name } : {}),
@@ -1543,6 +1545,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
         url: assetUrl,
         sha256: manifest.sha256,
         size,
+        archiveSha256,
         ...(listing !== undefined ? { listing: listing.fields } : {}),
         ...(paid !== undefined ? { paid } : {}),
       })

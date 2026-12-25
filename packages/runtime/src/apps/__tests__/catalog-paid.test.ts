@@ -20,9 +20,10 @@ const source = {
   sha256: "a".repeat(64),
   version: "1.0.0",
 }
+const archiveSha256 = "c".repeat(64)
 const paid = {
   appId: "@acme/app",
-  source,
+  source: { ...source, archiveSha256 },
   entitlement: { required: true as const, purchaseUrl: "https://shop.example.test/buy" },
   releasedAt: "2026-12-01",
 }
@@ -70,7 +71,7 @@ describe("paid entries", () => {
     expect(AppCatalogEntrySchema.safeParse(noDate).success).toBe(true)
     expect(paidEntryProblems(noDate)).toHaveLength(1)
     expect(paidEntryProblems(paid)).toEqual([])
-    expect(paidEntryProblems({ appId: "@acme/free" })).toEqual([])
+    expect(paidEntryProblems({ appId: "@acme/free", source })).toEqual([])
   })
 
   it.each([["2026-02-30"], ["2026/12/01"], ["1 Dec 2026"], ["2026-13-01"]])("reports the unreadable release date %s", releasedAt => {

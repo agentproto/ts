@@ -16,6 +16,7 @@
  * script).
  */
 
+import { createHash } from "node:crypto"
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve, sep } from "node:path"
@@ -120,7 +121,7 @@ async function loadBase(
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { entries: [], showcases: [], extras: {} }
     throw new Error(`cannot read base catalog ${path}: ${(err as Error).message}`)
   }
-  let parsed: { schema?: unknown; generatedAt?: unknown; entries?: unknown; keys?: unknown; latestCoveredUrl?: unknown }
+  let parsed: { schema?: unknown; generatedAt?: unknown; entries?: unknown; keys?: unknown; latestCoveredUrl?: unknown; entitlementRefreshUrl?: unknown }
   try {
     parsed = JSON.parse(raw)
   } catch (err) {
@@ -477,6 +478,14 @@ async function verifyBundleOnDisk(
     checks.push(check("size", size === source.size, `bundle is ${size} bytes, source.size says ${source.size}`))
   } else {
     checks.push(check("size", true, "no source.size declared; skipped"))
+  }
+
+  // Before the archive is opened: the whole file, names and manifest included.
+  if (source.archiveSha256 !== undefined) {
+    const actual = createHash("sha256").update(await readFile(bundle)).digest("hex")
+    const same = actual === source.archiveSha256.toLowerCase()
+    checks.push(check("archive-sha256", same, `bundle is ${actual}, source.archiveSha256 says ${source.archiveSha256}`))
+    if (!same) return checks
   }
 
   let manifest: { sha256: string; id: string; version: string }

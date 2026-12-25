@@ -366,6 +366,29 @@ describe("catalog build: paid catalog members (experimental)", () => {
     expect(doc.entries[0]).toEqual(showcase)
   })
 
+  it("carries the refresh address of the base as written", async () => {
+    const entitlementRefreshUrl = "https://shop.example.test/refresh"
+    const { root, basePath, out } = await withBase({ entitlementRefreshUrl }, [])
+    const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
+    expect((await runBuild([e, "--base", basePath, "--out", out])).code).toBe(0)
+    expect(JSON.parse(await readFile(out, "utf8")).entitlementRefreshUrl).toBe(entitlementRefreshUrl)
+  })
+
+  it("carries the listing fields and the archive sum of a paid entry as written", async () => {
+    const paidEntry = entry({
+      appId: "alpha",
+      version: "1.0.0",
+      entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy", editions: ["personal"], fix: true, model: "subscription", trialUrl: "https://shop.example.test/trial" },
+      releasedAt: "2026-12-01",
+      source: { kind: "agentapp", url: "https://example.test/a.agentapp", sha256: "a".repeat(64), version: "1.0.0", archiveSha256: "d".repeat(64) },
+    })
+    const { root, basePath, out } = await withBase({}, [paidEntry])
+    const e = await writeEntry(root, "beta.entry.json", entry({ appId: "beta", version: "1.0.0" }))
+    expect((await runBuild([e, "--base", basePath, "--out", out])).code).toBe(0)
+    const doc = JSON.parse(await readFile(out, "utf8"))
+    expect(doc.entries.find((x: { appId: string }) => x.appId === "alpha")).toEqual(paidEntry)
+  })
+
   it("a rebuild over such a base changes nothing, and --check agrees", async () => {
     // An installable entry is written in the schema's key order (the build
     // re-serialises what it parsed), so the base holds it in that order; keys,
@@ -408,6 +431,8 @@ describe("catalog build: paid catalog members (experimental)", () => {
     ["a private member in a key", { keys: [{ keyId: "k1", publicKey: spki(), privateKey: "x" }] }],
     ["a keyId with two different keys", { keys: [{ keyId: "k1", publicKey: spki() }, { keyId: "k1", publicKey: spki() }] }],
     ["a latestCoveredUrl with credentials", { latestCoveredUrl: "https://a@evil.example/" }],
+    ["an http entitlementRefreshUrl", { entitlementRefreshUrl: "http://shop.example.test/refresh" }],
+    ["an entitlementRefreshUrl with credentials", { entitlementRefreshUrl: "https://a@evil.example/" }],
   ])("fails on %s and writes nothing", async (_name, extra) => {
     const { root, basePath, out } = await withBase(extra as Record<string, unknown>)
     const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))

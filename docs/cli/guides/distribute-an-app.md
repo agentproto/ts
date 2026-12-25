@@ -217,13 +217,14 @@ A catalog document can announce, besides `entries`:
   "schema": "app-catalog/v1",
   "keys": [{ "keyId": "acme-2026", "publicKey": "<base64 of the SPKI DER of an Ed25519 key>" }],
   "latestCoveredUrl": "https://shop.example.com/catalog/latest-covered",
+  "entitlementRefreshUrl": "https://shop.example.com/entitlements/refresh",
   "entries": [
     {
       "appId": "@acme/reports",
       "version": "2.0.0",
       "releasedAt": "2026-12-01",
       "entitlement": { "required": true, "purchaseUrl": "https://shop.example.com/buy/reports" },
-      "source": { "kind": "agentapp", "url": "https://shop.example.com/reports-2.0.0.agentapp", "sha256": "…", "version": "2.0.0" }
+      "source": { "kind": "agentapp", "url": "https://shop.example.com/reports-2.0.0.agentapp", "sha256": "…", "version": "2.0.0", "archiveSha256": "…" }
     }
   ]
 }
@@ -245,6 +246,28 @@ A catalog document can announce, besides `entries`:
   so such an entry is flagged when it is produced or verified.
 - `latestCoveredUrl` (https) is where the catalog says to look for the latest
   version an entitlement covers.
+- `entitlementRefreshUrl` (https) is where a newer entitlement is fetched to
+  replace the one a machine holds. It must be on the catalog's own origin
+  (same scheme, host and port); one that is not, or is not an https address, is
+  dropped with a warning and the catalog still loads. Nothing calls it yet.
+- `source.archiveSha256` is the SHA-256 (64 hex characters) of the whole
+  `.agentapp` file, so that the archive can be checked before it is opened:
+  the `sha256` next to it covers the contents of the files, not their names.
+  `app pack --entry` writes it. It is required for a paid entry, which must be
+  an `.agentapp` package: `paidEntryProblems` reports a paid entry without it,
+  while the schema stays shape-only and the entry still loads. A value that is
+  not 64 hex characters makes the entry invalid, never "unchecked".
+- Optional, inside `entitlement`: `editions` (a non-empty list of distinct
+  edition names this listing sells; absent means any), `fix: true` (this
+  version repairs a version that was sold, so it is covered by any entitlement
+  that was not withdrawn, whatever its `updatesUntil`), `model` (`purchase` or
+  `subscription`) and `trialUrl` (https). `model` and `trialUrl` are for
+  display only; what an entitlement allows comes from its own claims. An entry
+  with any of them wrong (an empty list, a repeated name, `fix: false`, an
+  unknown `model`, an address that is not https) is skipped with a warning, like
+  one with a bad `purchaseUrl`. A reader from before this change ignores all of
+  them. Today only the catalog reader reads these fields; nothing refuses an
+  install over `editions` or lets `fix` through yet.
 - **Showcase.** An entry may have no package: no `source`, but
   `publisherCatalogUrl` (https; the catalog that lists the installable entry)
   and usually `entitlement.purchaseUrl`. `source` is required for every other
@@ -264,7 +287,7 @@ normalised form and refused when they carry credentials or a backslash. A key
 must be written in canonical base64 (no whitespace); otherwise it is dropped
 with a warning.
 
-**Publishing.** `agentproto app pack --release --entry --purchase-url <https-url> --released-at <date>` writes a paid entry (both options or neither; nothing is written otherwise); without them the entry is the free entry as before. `agentproto catalog build --base` carries the base's `keys`, `latestCoveredUrl` and showcases as written, and fails on a key it cannot read or that carries anything besides `keyId` and `publicKey` (a private key is never read or accepted). `catalog verify` downloads nothing for a showcase, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3 (1 stays "a check failed", 0 only when everything was checked); it sends no entitlement. `paidEntryProblems` is now called by `app pack --entry` and `catalog verify`.
+**Publishing.** `agentproto app pack --release --entry --purchase-url <https-url> --released-at <date>` writes a paid entry (both options or neither; nothing is written otherwise); without them the entry is the free entry as before. `agentproto catalog build --base` carries the base's `keys`, `latestCoveredUrl` and showcases as written, and fails on a key it cannot read or that carries anything besides `keyId` and `publicKey` (a private key is never read or accepted). `catalog verify` downloads nothing for a showcase, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3 (1 stays "a check failed", 0 only when everything was checked); it sends no entitlement. `paidEntryProblems` is now called by `app pack --entry` and `catalog verify`. `app pack --entry` also writes `source.archiveSha256`, for every entry, free or paid; `catalog verify` checks it against the downloaded file before opening the archive, and a mismatch is a failure. `catalog build --base` also carries `entitlementRefreshUrl`, as written (https, normalised form, otherwise the build fails), and keeps each entry's `entitlement` fields and `source.archiveSha256` as written.
 
 **Presenting an entitlement.** No command or tool uses this yet. The package of
 a paid entry is requested with `Authorization: Bearer <entitlement>`, over

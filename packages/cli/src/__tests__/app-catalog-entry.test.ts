@@ -178,20 +178,39 @@ describe("buildCatalogEntry (free and paid)", () => {
     expect(JSON.stringify(buildCatalogEntry(input), null, 2) + "\n").toBe(FREE_GOLDEN)
   })
 
+  it("writes the archive sum into the source when it is given, and nothing else changes", () => {
+    const entry = buildCatalogEntry({ ...input, archiveSha256: "b".repeat(64) })
+    expect(entry.source).toMatchObject({ kind: "agentapp", archiveSha256: "b".repeat(64) })
+    expect({ ...entry, source: { ...entry.source, archiveSha256: undefined } }).toEqual({
+      ...buildCatalogEntry(input),
+      source: { ...buildCatalogEntry(input).source, archiveSha256: undefined },
+    })
+  })
+
+  it("refuses a paid entry without the archive sum", () => {
+    expect(() =>
+      buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt: "2026-12-01" } }),
+    ).toThrow(/archiveSha256/)
+  })
+
+  it("refuses an archive sum that is not 64 hex characters", () => {
+    expect(() => buildCatalogEntry({ ...input, archiveSha256: "abc" })).toThrow(/archiveSha256/)
+  })
+
   it("writes a paid entry with its entitlement, release date and paid license", () => {
-    const entry = buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt: "2026-12-01" } })
+    const entry = buildCatalogEntry({ ...input, archiveSha256: "b".repeat(64), paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt: "2026-12-01" } })
     expect(entry.entitlement).toEqual({ required: true, purchaseUrl: "https://shop.example.test/buy" })
     expect(entry.releasedAt).toBe("2026-12-01")
     expect(entry.license).toEqual({ kind: "paid" })
   })
 
   it.each([["2026-02-30"], ["soon"]])("refuses the release date %s", releasedAt => {
-    expect(() => buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt } })).toThrow(/releasedAt/)
+    expect(() => buildCatalogEntry({ ...input, archiveSha256: "b".repeat(64), paid: { purchaseUrl: "https://shop.example.test/buy", releasedAt } })).toThrow(/releasedAt/)
   })
 
   it("refuses a purchase address with credentials", () => {
     expect(() =>
-      buildCatalogEntry({ ...input, paid: { purchaseUrl: "https://a@evil.example/", releasedAt: "2026-12-01" } }),
+      buildCatalogEntry({ ...input, archiveSha256: "b".repeat(64), paid: { purchaseUrl: "https://a@evil.example/", releasedAt: "2026-12-01" } }),
     ).toThrow(/purchaseUrl/)
   })
 })

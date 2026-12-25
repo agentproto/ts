@@ -19,7 +19,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { httpsUrl as normalizeHttpsUrl, parseReleaseDate, readEntitlementKeys, type EntitlementKey } from "./entitlement-keys.js"
+import { httpsUrl as normalizeHttpsUrl, parseReleaseDate, readEntitlementKeys, text, type EntitlementKey } from "./entitlement-keys.js"
 import { fetchHttpsAllTheWay } from "./https-only-fetch.js"
 import type { AppSource } from "./registry.js"
 
@@ -95,6 +95,17 @@ export interface AppCatalogEntitlement {
   required: true
   /** https address where the app is bought. */
   purchaseUrl: string
+  /** Editions this listing sells; an entitlement for another edition does not
+   *  open it. Absent: any edition. */
+  editions?: string[]
+  /** `true`: this version repairs a version that was sold, so any entitlement
+   *  that was not withdrawn covers it, whatever its `updatesUntil`. */
+  fix?: true
+  /** Display only: how the app is sold. The entitlement's own claims decide
+   *  what is allowed, never this. */
+  model?: "purchase" | "subscription"
+  /** https address of a trial. Display only. */
+  trialUrl?: string
 }
 
 /** Fields shared by a paid installable entry and a showcase. */
@@ -106,6 +117,14 @@ export interface AppCatalogPaidFields {
   releasedAt?: string
 }
 
+/** Where an entry's package is. An `.agentapp` source may carry
+ *  `archiveSha256`: the SHA-256 (hex) of the whole `.agentapp` file, to be
+ *  checked before the archive is opened. The aggregate `sha256` does not cover
+ *  file names. Required for a paid entry (`paidEntryProblems`). */
+export type AppCatalogPackageSource =
+  | Exclude<AppSource, { kind: "agentapp" }>
+  | (Extract<AppSource, { kind: "agentapp" }> & { archiveSha256?: string })
+
 /** Remote catalog entry (`app-catalog/v1`). `source` lets a store call
  *  `app_install {url, ref, subdir, sha}` (git) or `app_install {url, sha256}`
  *  (`.agentapp`). Every field but `appId` + `source` is optional, so
@@ -115,7 +134,7 @@ export interface AppCatalogEntry extends AppCatalogPaidFields {
   name?: string
   description?: string
   category?: string
-  source: AppSource
+  source: AppCatalogPackageSource
   placement?: AppPlacement
   icon?: string
   version?: string
@@ -211,7 +230,7 @@ export interface AppCatalogFile {
   readonly sources?: readonly AppCatalogSource[]
 }
 
-const AppSourceSchema: z.ZodType<AppSource> = z.discriminatedUnion("kind", [
+const AppSourceSchema: z.ZodType<AppCatalogPackageSource> = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("local") }),
   z.object({
     kind: z.literal("git"),
@@ -226,6 +245,7 @@ const AppSourceSchema: z.ZodType<AppSource> = z.discriminatedUnion("kind", [
     sha256: z.string().min(1),
     version: z.string().min(1),
     size: z.number().int().nonnegative().optional(),
+    archiveSha256: z.string().regex(/^[0-9a-f]{64}$/i, "archiveSha256 must be 64 hex characters").optional(),
   }),
 ])
 
@@ -241,8 +261,23 @@ const httpsUrlSchema = (what: string) =>
     return url
   })
 
+const editionName = z.string().refine(value => text(value) !== undefined, "an edition name is 1 to 256 characters, no control character")
+
+const entitlementShape = z.object({
+  required: z.literal(true),
+  purchaseUrl: httpsUrlSchema("purchaseUrl"),
+  editions: z
+    .array(editionName)
+    .min(1)
+    .refine(names => new Set(names).size === names.length, "editions must be distinct")
+    .optional(),
+  fix: z.literal(true).optional(),
+  model: z.enum(["purchase", "subscription"]).optional(),
+  trialUrl: httpsUrlSchema("trialUrl").optional(),
+})
+
 const paidShape = {
-  entitlement: z.object({ required: z.literal(true), purchaseUrl: httpsUrlSchema("purchaseUrl") }).optional(),
+  entitlement: entitlementShape.optional(),
   releasedAt: z.string().min(1).optional(),
 }
 
@@ -281,16 +316,25 @@ export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object(
  * Problems of a PAID installable entry that the shape-only schema lets
  * through (to be reported when an entry is produced or verified, never when a
  * daemon reads a catalog): a release date is needed and must be readable, or no
- * entitlement ever covers the version.
+ * entitlement ever covers the version; and the package must be an `.agentapp`
+ * with `source.archiveSha256`, so that it is checked before it is opened.
  */
-export function paidEntryProblems(entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string }): string[] {
+export function paidEntryProblems(
+  entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string; source: AppCatalogPackageSource },
+): string[] {
   if (entry.entitlement === undefined) return []
+  const problems: string[] = []
   if (entry.releasedAt === undefined) {
-    return [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
+    problems.push(`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`)
+  } else if (parseReleaseDate(entry.releasedAt) === undefined) {
+    problems.push(`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z, so no entitlement covers its version`)
   }
-  return parseReleaseDate(entry.releasedAt) === undefined
-    ? [`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z, so no entitlement covers its version`]
-    : []
+  if (entry.source.kind !== "agentapp") {
+    problems.push(`${entry.appId}: a paid entry must be an .agentapp package; a "${entry.source.kind}" source cannot be checked before it is opened`)
+  } else if (entry.source.archiveSha256 === undefined) {
+    problems.push(`${entry.appId}: a paid entry needs source.archiveSha256 (SHA-256 of the whole .agentapp file), or its package cannot be checked before it is opened`)
+  }
+  return problems
 }
 
 export const AppCatalogEntrySchema: z.ZodType<AppCatalogEntry> = z.object({
@@ -359,6 +403,7 @@ const RemoteCatalogSchema = z.object({
   // Experimental paid-catalog members, validated one by one afterwards.
   keys: z.unknown().optional(),
   latestCoveredUrl: z.unknown().optional(),
+  entitlementRefreshUrl: z.unknown().optional(),
 })
 
 /**
@@ -477,6 +522,10 @@ export interface CatalogSourceResult {
   /** EXPERIMENTAL. Address this source announces for its latest version an
    *  entitlement covers. */
   latestCoveredUrl?: string
+  /** EXPERIMENTAL. Address this source announces for replacing an entitlement
+   *  with a newer one. Always on the source's own origin; one that is not is
+   *  dropped. */
+  entitlementRefreshUrl?: string
 }
 
 export interface RemoteCatalogResult {
@@ -524,20 +573,27 @@ interface CatalogDiskCache {
   showcases?: unknown[]
   keys?: unknown
   latestCoveredUrl?: unknown
+  entitlementRefreshUrl?: unknown
 }
 
 type SourceFetch = CatalogSourceResult & { warnings: string[] }
 
-type SourceExtras = Pick<CatalogSourceResult, "keys" | "showcases" | "latestCoveredUrl">
+type SourceExtras = Pick<CatalogSourceResult, "keys" | "showcases" | "latestCoveredUrl" | "entitlementRefreshUrl">
 
 const noExtras = (): SourceExtras => ({ keys: [], showcases: [] })
+
+/** Both are https addresses and share one origin (scheme, host, port). */
+function sameOrigin(address: string, catalog: string): boolean {
+  const base = normalizeHttpsUrl(catalog)
+  return base !== undefined && new URL(address).origin === new URL(base).origin
+}
 
 /** Validate the experimental members of one source's document. A malformed
  *  key, showcase or address is dropped with a warning; it never breaks the
  *  catalog. */
 async function readExtras(
   url: string,
-  raw: { showcases: unknown[]; keys: unknown; latestCoveredUrl: unknown },
+  raw: { showcases: unknown[]; keys: unknown; latestCoveredUrl: unknown; entitlementRefreshUrl: unknown },
 ): Promise<{ extras: SourceExtras; warnings: string[] }> {
   const warnings: string[] = []
   const showcases: AppCatalogShowcase[] = []
@@ -553,8 +609,24 @@ async function readExtras(
     latestCoveredUrl = normalizeHttpsUrl(raw.latestCoveredUrl)
     if (latestCoveredUrl === undefined) warnings.push(`catalog source ${url}: latestCoveredUrl is not an https address; ignored`)
   }
+  let entitlementRefreshUrl: string | undefined
+  if (raw.entitlementRefreshUrl !== undefined) {
+    const announced = normalizeHttpsUrl(raw.entitlementRefreshUrl)
+    if (announced === undefined) {
+      warnings.push(`catalog source ${url}: entitlementRefreshUrl is not an https address; ignored`)
+    } else if (sameOrigin(announced, url)) {
+      entitlementRefreshUrl = announced
+    } else {
+      warnings.push(`catalog source ${url}: entitlementRefreshUrl is not on the catalog's own origin; ignored`)
+    }
+  }
   return {
-    extras: { keys: read.keys, showcases, ...(latestCoveredUrl !== undefined ? { latestCoveredUrl } : {}) },
+    extras: {
+      keys: read.keys,
+      showcases,
+      ...(latestCoveredUrl !== undefined ? { latestCoveredUrl } : {}),
+      ...(entitlementRefreshUrl !== undefined ? { entitlementRefreshUrl } : {}),
+    },
     warnings,
   }
 }
@@ -580,7 +652,7 @@ export function createRemoteCatalogClient(
         if (parsed.success) entries.push(parsed.data)
       }
       // Re-read, not trusted: the cache file is only as good as the disk.
-      const { extras, warnings } = await readExtras(url, { showcases: raw.showcases ?? [], keys: raw.keys, latestCoveredUrl: raw.latestCoveredUrl })
+      const { extras, warnings } = await readExtras(url, { showcases: raw.showcases ?? [], keys: raw.keys, latestCoveredUrl: raw.latestCoveredUrl, entitlementRefreshUrl: raw.entitlementRefreshUrl })
       return { entries, extras, warnings, fetchedAt: raw.fetchedAt }
     } catch {
       return undefined
@@ -600,6 +672,7 @@ export function createRemoteCatalogClient(
         ...(extras.showcases.length > 0 ? { showcases: extras.showcases } : {}),
         ...(extras.keys.length > 0 ? { keys: extras.keys } : {}),
         ...(extras.latestCoveredUrl !== undefined ? { latestCoveredUrl: extras.latestCoveredUrl } : {}),
+        ...(extras.entitlementRefreshUrl !== undefined ? { entitlementRefreshUrl: extras.entitlementRefreshUrl } : {}),
       }
       await writeFile(tmp, JSON.stringify(body, null, 2) + "\n", "utf8")
       await rename(tmp, file)
@@ -673,7 +746,7 @@ export function createRemoteCatalogClient(
         warnings.push(`catalog source ${url}: entries[${i}] invalid (${failure.error.issues[0]?.message ?? "schema mismatch"})`)
       }
     })
-    const read = await readExtras(url, { showcases: rawShowcases, keys: shape.data.keys, latestCoveredUrl: shape.data.latestCoveredUrl })
+    const read = await readExtras(url, { showcases: rawShowcases, keys: shape.data.keys, latestCoveredUrl: shape.data.latestCoveredUrl, entitlementRefreshUrl: shape.data.entitlementRefreshUrl })
     warnings.push(...read.warnings)
     const fetchedAt = new Date(now()).toISOString()
     await writeDiskCache(url, entries, read.extras, fetchedAt)
