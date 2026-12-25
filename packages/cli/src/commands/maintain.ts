@@ -168,7 +168,8 @@ export function isWorktreeRepointRefusal(err: unknown): boolean {
 
 /** The daemon does not know the tool: it is older than this CLI. */
 export function isUnknownToolError(err: unknown, tool: string): boolean {
-	return err instanceof Error && err.message.includes(tool) && /not found|unknown tool|no such tool|not registered/i.test(err.message)
+	// The SDK answers `Tool <name> not found` for a tool it does not know. A tool's own errors start with `<name>:`.
+	return err instanceof Error && err.message.includes(`Tool ${tool} not found`)
 }
 
 /**
@@ -195,17 +196,17 @@ export async function provisionBundledApp(
 			offeredVersion?: string
 			reason?: string
 			refusal?: { reason?: string }
-			record?: { dir?: string }
+			installedDir?: string
 		} | null
 		if (result?.action === "refused") {
 			say(`the ${opts.label} app was not installed: ${result.refusal?.reason ?? result.message ?? "refused"}`)
 			return false
 		}
 		if (result?.action === "kept") {
-			if (result.reason === "installed-by-hand" && result.record?.dir !== undefined && result.appId !== undefined) {
+			if (result.reason === "installed-by-hand" && result.installedDir !== undefined && result.appId !== undefined) {
 				const installed = result.installedVersion !== undefined ? ` ${result.installedVersion}` : ""
 				const shipped = result.offeredVersion !== undefined ? ` (this command ships ${result.offeredVersion})` : ""
-				say(`kept the installed ${result.appId}${installed} from ${result.record.dir}${shipped}. To switch: agentproto app install ${result.appId}.`)
+				say(`kept the installed ${result.appId}${installed} from ${result.installedDir}${shipped}. To switch: agentproto app install ${result.appId}.`)
 			} else {
 				say(result.message ?? `kept the installed ${opts.label} app.`)
 			}

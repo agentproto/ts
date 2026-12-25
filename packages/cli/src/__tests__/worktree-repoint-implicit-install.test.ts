@@ -92,7 +92,7 @@ describe("implicit app_install refused as a worktree re-point (daemon without ap
 
 describe("implicit install through app_provision", () => {
 	it("maintain and steward go on with an app kept as installed by hand, and say so", async () => {
-		provisionReply = { appId: "@agentproto/x", action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "1.1.0", record: { dir: "/live" } }
+		provisionReply = { appId: "@agentproto/x", action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "1.1.0", installedDir: "/live" }
 		expect(await runMaintain(["--repo", process.cwd()])).toBe(0)
 		expect(calls).toEqual(["app_provision", "workflow_run_file"])
 		expect(err.join("")).toContain("kept the installed @agentproto/x 1.0.0 from /live (this command ships 1.1.0). To switch: agentproto app install @agentproto/x.")

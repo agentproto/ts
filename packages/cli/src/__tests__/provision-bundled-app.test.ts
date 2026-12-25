@@ -42,7 +42,7 @@ describe("provisionBundledApp", () => {
 
   it("kept as installed by hand: one line says what is installed and how to switch, and the command goes on", async () => {
     capture()
-    reply = () => ({ appId: "@acme/steward", action: "kept", reason: "installed-by-hand", installedVersion: "1.2.0", offeredVersion: "1.3.0", record: { dir: "/my/checkout" } })
+    reply = () => ({ appId: "@acme/steward", action: "kept", reason: "installed-by-hand", installedVersion: "1.2.0", offeredVersion: "1.3.0", installedDir: "/my/checkout" })
     expect(await provisionBundledApp(endpoint, opts)).toBe(true)
     expect(written).toBe("agentproto steward: kept the installed @acme/steward 1.2.0 from /my/checkout (this command ships 1.3.0). To switch: agentproto app install @acme/steward.\n")
     expect(calls.map(c => c.name)).toEqual(["app_provision"])
@@ -64,11 +64,14 @@ describe("provisionBundledApp", () => {
 
   it("an error other than an unknown tool fails, with no fallback", async () => {
     capture()
-    reply = () => {
-      throw new Error("app_provision: Cannot read the app")
+    for (const message of ["app_provision: Cannot read the app", "app_provision: the workflow tool x was not found"]) {
+      calls.length = 0
+      reply = () => {
+        throw new Error(message)
+      }
+      expect(await provisionBundledApp(endpoint, opts)).toBe(false)
+      expect(calls.map(c => c.name)).toEqual(["app_provision"])
     }
-    expect(await provisionBundledApp(endpoint, opts)).toBe(false)
-    expect(calls.map(c => c.name)).toEqual(["app_provision"])
     expect(written).toContain("failed to install the session-steward app")
   })
 
