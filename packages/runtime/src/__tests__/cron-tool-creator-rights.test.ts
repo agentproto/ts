@@ -117,12 +117,16 @@ describe("a kind:\"agent\" cron action is judged as agent_start", () => {
 })
 
 describe("no caller reads the MCP SDK's _registeredTools but the guarded call's lookup", () => {
-  it("only in-process-tools.ts (and the build-time tool-surface) does", () => {
+  it("only in-process-tools.ts (and the build-time tool-surface, and tool-subset's pruning) does", () => {
     const src = join(__dirname, "..")
     const files = (readdirSync(src, { recursive: true }) as string[])
       .filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.includes("__tests__") && readFileSync(join(src, f), "utf8").includes("_registeredTools"))
       .sort()
-    expect(files).toEqual(["tools/guarded-call/in-process-tools.ts", "tools/tool-surface.ts"])
+    expect(files).toEqual([
+      "tools/guarded-call/in-process-tools.ts",
+      "tools/tool-subset.ts", // removes registered tools a session's lists refuse: it calls remove(), never a handler
+      "tools/tool-surface.ts",
+    ])
   })
 })
 
