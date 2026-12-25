@@ -506,11 +506,25 @@ describe("review loop — who may cancel", () => {
     const reviewers = fakeReviewers(["hang"])
     const runner = createReviewRunner({ ledger, reviewers: reviewers.host, daemonId: "test", signingKeysDir: join(tmp, "keys") })
     const owner = await boot([], { runner, ...(starter ? { callerSessionId: starter } : {}) })
+    const as = (callerSessionId: string) => boot([], { runner, callerSessionId })
     const asAuthor = await boot([], { runner, callerSessionId: authorId })
     const id = await owner.start()
     await until(() => reviewers.signals.length === 1)
     const roundId = (await owner.status(id)).loop.rounds[0].runId
-    return { owner, asAuthor, id, roundId }
+    return { owner, asAuthor, as, id, roundId }
+  }
+
+  const spawn = (links: { parentSessionId?: string; launchedBySessionId?: string }) =>
+    registry.spawnAgent({ workspaceSlug: "w", cwd: tmp, agentSession: fakeAuthor().session, adapterSlug: "fake", ...links }).id
+
+  const refusedBoth = async (loop: Awaited<ReturnType<typeof running>>, caller: string) => {
+    const t = await loop.as(caller)
+    for (const runId of [loop.id, loop.roundId]) {
+      const res = await t.call("review_cancel", { runId })
+      expect(res.isError, res.text).toBe(true)
+      expect(res.text).toContain("did not start the loop")
+    }
+    expect((await loop.owner.status(loop.id)).status).toBe("running")
   }
 
   it("not the author of a loop it did not start, by loop id or round id", async () => {
@@ -518,10 +532,42 @@ describe("review loop — who may cancel", () => {
     for (const runId of [id, roundId]) {
       const res = await asAuthor.call("review_cancel", { runId })
       expect(res.isError).toBe(true)
-      expect(res.text).toContain("did not start it")
+      expect(res.text).toContain("did not start the loop")
     }
     expect((await owner.status(id)).status).toBe("running")
     expect((await owner.call("review_cancel", { runId: id })).body.cancelled).toBe(true)
+  })
+
+  it("not a child or a grandchild of the author, even spawned detached", async () => {
+    const child = spawn({ parentSessionId: authorId })
+    const grandchild = spawn({ parentSessionId: child })
+    const detached = spawn({ launchedBySessionId: authorId })
+    const loop = await running()
+    for (const caller of [child, grandchild, detached]) await refusedBoth(loop, caller)
+    await loop.owner.call("review_cancel", { runId: loop.id })
+  })
+
+  it("not a session whose launch chain is broken", async () => {
+    const orphan = spawn({ parentSessionId: "sess-gone" })
+    const loop = await running()
+    await refusedBoth(loop, orphan)
+    await loop.owner.call("review_cancel", { runId: loop.id })
+  })
+
+  it("a descendant of the author that started the loop", async () => {
+    const child = spawn({ parentSessionId: authorId })
+    registry.get(authorId)!.allowPromptFrom = [child]
+    const loop = await running(child)
+    const res = await (await loop.as(child)).call("review_cancel", { runId: loop.roundId })
+    expect(res.body.cancelled, res.text).toBe(true)
+  })
+
+  it("the parent of the author", async () => {
+    const parent = spawn({})
+    registry.get(authorId)!.parentSessionId = parent
+    const loop = await running()
+    const res = await (await loop.as(parent)).call("review_cancel", { runId: loop.id })
+    expect(res.body.cancelled, res.text).toBe(true)
   })
 
   it("the author of a loop it started itself", async () => {

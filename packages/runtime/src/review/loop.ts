@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto"
 import type { Attestation, Verdict } from "@agentproto/review"
 import type { Grant } from "@agentproto/policy"
 import { maskSecrets } from "../approvals/mask-secrets.js"
+import { launcherIdsOf } from "../approvals/rules/explain.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { isRetired } from "../automation/session-retirement.js"
 import { resolveMessagingDefaults } from "../config/messaging-defaults.js"
@@ -129,8 +130,8 @@ export interface ReviewLoops {
   findByRound(runId: string): ReviewLoop | undefined
   wait(loopId: string): Promise<ReviewLoop | undefined>
   /** Why `callerSessionId` may not cancel this loop, or `undefined` when it
-   *  may. A cancel opens no inbox request, so an author cannot use one to make
-   *  a loop it did not start disappear. */
+   *  may. A cancel opens no inbox request, so neither the author nor a session
+   *  it launched can use one to make a loop it did not start disappear. */
   cancelRefusal(loopId: string, callerSessionId: string | undefined): string | undefined
   /** Stop a running loop: its round is cancelled and its wait abandoned. The
    *  author session is left alone. False when the loop is not running. */
@@ -539,9 +540,18 @@ export function createReviewLoops(deps: ReviewLoopDeps): ReviewLoops {
     cancelRefusal(loopId, callerSessionId) {
       const live = loops.get(loopId)
       if (!live || live.loop.status !== "running") return undefined
+      if (callerSessionId === undefined || callerSessionId === live.startedBy) return undefined
       const { workerSessionId } = live.loop
-      if (callerSessionId !== workerSessionId || live.startedBy === workerSessionId) return undefined
-      return `session '${workerSessionId}' is the author of review loop ${loopId} and did not start it: only the caller that did, or the operator, may cancel it`
+      // Parent AND attested launcher, so a detached spawn stays in the author's tree.
+      const chain = launcherIdsOf(callerSessionId, (id) => registry.get(id))
+      const ofAuthor = callerSessionId === workerSessionId || chain.ids.includes(workerSessionId)
+      // A chain that cannot be read to its end may hide the author.
+      const unreadable = chain.cut || chain.ids.some((id) => !registry.get(id))
+      if (!ofAuthor && !unreadable) return undefined
+      const why = ofAuthor
+        ? `is the author of review loop ${loopId} or was launched from it`
+        : `has a launch chain that cannot be read in full, so it may descend from the author of review loop ${loopId}`
+      return `session '${callerSessionId}' ${why}, and did not start the loop: only the caller that did, or the operator, may cancel it`
     },
     cancel(loopId) {
       const live = loops.get(loopId)

@@ -124,7 +124,7 @@ export const reviewToolDoc = defineToolFamilyDoc({
       returns: "`cancelled` (true only if the run was still running) and the run's `status` after the call, or `not_found`.",
       pitfalls: [
         "The run ends `cancelled` and writes no verdict to the ledger; nothing records that the range was reviewed.",
-        "A loop id, or the id of a round of a running loop, cancels the whole loop and opens no inbox request. The author session is refused unless it started the loop. Findings still queued are withdrawn; an author turn already running is left alone and the author session is never killed. Rounds already finished keep their attestations.",
+        "A loop id, or the id of a round of a running loop, cancels the whole loop and opens no inbox request. The author session, every session launched from it (directly or not) and a caller whose launch chain cannot be read in full are refused, unless that caller started the loop. Findings still queued are withdrawn; an author turn already running is left alone and the author session is never killed. Rounds already finished keep their attestations.",
       ],
     },
     review_ledger: {
