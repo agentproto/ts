@@ -1,7 +1,9 @@
 /**
  * EXPERIMENTAL. Download the package of an app a catalog lists, presenting the
- * recorded entitlement when the app needs one. Every refusal decided on this
- * machine comes before the first write and the first request to the publisher.
+ * recorded entitlement when the app needs one. A refusal of the entitlement
+ * decided on this machine comes before the first write and the first request to
+ * the publisher. What the package is (digest, app, version) can only be checked
+ * once it is downloaded; a package refused then is removed.
  * A refusal by the publisher's server is a `DownloadRefusedError`.
  */
 
