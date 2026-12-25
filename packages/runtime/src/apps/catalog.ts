@@ -19,9 +19,11 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { httpsUrl as normalizeHttpsUrl, readEntitlementKeys } from "./entitlement-keys.js"
+import type { EntitlementKey } from "./entitlement.js"
 import type { AppSource } from "./registry.js"
 
-export type { AppSource }
+export type { AppSource, EntitlementKey }
 
 export type AppPlacement = "local" | "box" | "any" | "split"
 
@@ -83,11 +85,31 @@ export function catalogDependencies(requires: unknown): AppCatalogDependency[] |
   return out.length > 0 ? out : undefined
 }
 
+/**
+ * EXPERIMENTAL (paid apps; may change without a deprecation period).
+ * What a paid listing adds to an entry or a showcase.
+ */
+export interface AppCatalogEntitlement {
+  /** The app needs an entitlement signed by the publisher (see `entitlement.ts`). */
+  required: true
+  /** https address where the app is bought. */
+  purchaseUrl: string
+}
+
+/** Fields shared by a paid installable entry and a showcase. */
+export interface AppCatalogPaidFields {
+  entitlement?: AppCatalogEntitlement
+  /** Release date of this version: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`.
+   *  What an entitlement's update window is compared with (`coversRelease`);
+   *  without it a version is not covered. */
+  releasedAt?: string
+}
+
 /** Remote catalog entry (`app-catalog/v1`). `source` lets a store call
  *  `app_install {url, ref, subdir, sha}` (git) or `app_install {url, sha256}`
  *  (`.agentapp`). Every field but `appId` + `source` is optional, so
  *  pre-v1 catalogs (`{ entries }` only) keep validating. */
-export interface AppCatalogEntry {
+export interface AppCatalogEntry extends AppCatalogPaidFields {
   appId: string
   name?: string
   description?: string
@@ -122,6 +144,31 @@ export interface AppCatalogEntry {
    *  Optional and shape-only: an older reader drops it without rejecting the
    *  entry (the schema is not strict). */
   replaces?: string | string[]
+}
+
+/**
+ * EXPERIMENTAL. A showcase: a listing with no package, only where to buy the
+ * app and where the publisher's own catalog lists the installable entry.
+ * Kept apart from {@link AppCatalogEntry} (whose `source` stays required) so
+ * code that installs from entries never meets one by accident.
+ */
+export interface AppCatalogShowcase extends AppCatalogPaidFields {
+  appId: string
+  name?: string
+  description?: string
+  category?: string
+  icon?: string
+  version?: string
+  publisher?: string
+  publisherUrl?: string
+  tagline?: string
+  longDescription?: string
+  screenshots?: AppCatalogScreenshot[]
+  categories?: string[]
+  homepage?: string
+  repository?: string
+  /** https address of the publisher's catalog that lists the installable entry. */
+  publisherCatalogUrl: string
 }
 
 /** The ids an entry `replaces`, as a list (empty when it declares none). */
@@ -181,6 +228,57 @@ const AppSourceSchema: z.ZodType<AppSource> = z.discriminatedUnion("kind", [
   }),
 ])
 
+const httpsUrlSchema = (what: string) =>
+  z.string().regex(/^https:\/\/[^\s]+$/i, `${what} must be an https URL`)
+
+const paidShape = {
+  entitlement: z.object({ required: z.literal(true), purchaseUrl: httpsUrlSchema("purchaseUrl") }).optional(),
+  releasedAt: z.string().min(1).optional(),
+}
+
+const screenshotsShape = z.array(
+  z.object({
+    url: z.string().min(1),
+    alt: z.string().min(1),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  }),
+)
+
+/** EXPERIMENTAL. A showcase has no `source`; an older daemon, whose entry
+ *  schema requires one, drops it with a warning. */
+export const AppCatalogShowcaseSchema: z.ZodType<AppCatalogShowcase> = z.object({
+  appId: z.string().min(1),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  icon: z.string().optional(),
+  version: z.string().optional(),
+  publisher: z.string().optional(),
+  publisherUrl: httpsUrlSchema("publisherUrl").optional(),
+  tagline: z.string().min(1).optional(),
+  longDescription: z.string().min(1).optional(),
+  screenshots: screenshotsShape.optional(),
+  categories: z.array(z.string().min(1)).optional(),
+  homepage: z.string().min(1).optional(),
+  repository: z.string().min(1).optional(),
+  publisherCatalogUrl: httpsUrlSchema("publisherCatalogUrl"),
+  entitlement: paidShape.entitlement,
+  releasedAt: paidShape.releasedAt,
+})
+
+/**
+ * Problems of a PAID installable entry that the shape-only schema lets
+ * through (to be reported when an entry is produced or verified, never when a
+ * daemon reads a catalog): a release date is needed, or no entitlement ever
+ * covers the version.
+ */
+export function paidEntryProblems(entry: Pick<AppCatalogPaidFields, "entitlement" | "releasedAt"> & { appId: string }): string[] {
+  return entry.entitlement !== undefined && entry.releasedAt === undefined
+    ? [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
+    : []
+}
+
 export const AppCatalogEntrySchema: z.ZodType<AppCatalogEntry> = z.object({
   appId: z.string().min(1),
   name: z.string().optional(),
@@ -233,6 +331,8 @@ export const AppCatalogEntrySchema: z.ZodType<AppCatalogEntry> = z.object({
   homepage: z.string().min(1).optional(),
   repository: z.string().min(1).optional(),
   replaces: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+  entitlement: paidShape.entitlement,
+  releasedAt: paidShape.releasedAt,
 })
 
 /** `schema` tag of a v1 catalog document. */
@@ -242,6 +342,9 @@ const RemoteCatalogSchema = z.object({
   schema: z.string().optional(),
   generatedAt: z.string().optional(),
   entries: z.array(z.unknown()),
+  // Experimental paid-catalog members, validated one by one afterwards.
+  keys: z.unknown().optional(),
+  latestCoveredUrl: z.unknown().optional(),
 })
 
 /**
@@ -348,6 +451,18 @@ export interface CatalogSourceResult {
   fetchedAt?: string
   /** False when the source yielded nothing at all (fetch failed, no cache). */
   ok: boolean
+  /** The source address in the normalised form an entitlement's `catalogUrl`
+   *  takes; absent when it is not an https address. */
+  catalogUrl?: string
+  /** EXPERIMENTAL. Public keys THIS source announces. They are only valid for
+   *  this source and the apps it publishes: never merge them with another
+   *  source's, always pair them with `url`. */
+  keys: EntitlementKey[]
+  /** EXPERIMENTAL. Listings of this source with no package. */
+  showcases: AppCatalogShowcase[]
+  /** EXPERIMENTAL. Address this source announces for its latest version an
+   *  entitlement covers. */
+  latestCoveredUrl?: string
 }
 
 export interface RemoteCatalogResult {
@@ -392,9 +507,42 @@ interface CatalogDiskCache {
   url: string
   fetchedAt: string
   entries: unknown[]
+  showcases?: unknown[]
+  keys?: unknown
+  latestCoveredUrl?: unknown
 }
 
 type SourceFetch = CatalogSourceResult & { warnings: string[] }
+
+type SourceExtras = Pick<CatalogSourceResult, "keys" | "showcases" | "latestCoveredUrl">
+
+const NO_EXTRAS: SourceExtras = { keys: [], showcases: [] }
+
+/** Validate the experimental members of one source's document. A malformed
+ *  key, showcase or address is dropped with a warning; it never breaks the
+ *  catalog. */
+async function readExtras(
+  url: string,
+  raw: { showcases: unknown[]; keys: unknown; latestCoveredUrl: unknown },
+): Promise<{ extras: SourceExtras; warnings: string[] }> {
+  const warnings: string[] = []
+  const showcases: AppCatalogShowcase[] = []
+  for (const s of raw.showcases) {
+    const parsed = AppCatalogShowcaseSchema.safeParse(s)
+    if (parsed.success) showcases.push(parsed.data)
+  }
+  const read = readEntitlementKeys(raw.keys)
+  warnings.push(...read.warnings.map(w => `catalog source ${url}: ${w}; key ignored`))
+  let latestCoveredUrl: string | undefined
+  if (raw.latestCoveredUrl !== undefined) {
+    latestCoveredUrl = normalizeHttpsUrl(raw.latestCoveredUrl)
+    if (latestCoveredUrl === undefined) warnings.push(`catalog source ${url}: latestCoveredUrl is not an https address; ignored`)
+  }
+  return {
+    extras: { keys: read.keys, showcases, ...(latestCoveredUrl !== undefined ? { latestCoveredUrl } : {}) },
+    warnings,
+  }
+}
 
 export function createRemoteCatalogClient(
   options: RemoteCatalogClientOptions = {},
@@ -406,7 +554,7 @@ export function createRemoteCatalogClient(
   const cacheDir = options.cacheDir
   const cache = new Map<string, { at: number; result: SourceFetch }>()
 
-  async function readDiskCache(url: string): Promise<{ entries: AppCatalogEntry[]; fetchedAt: string } | undefined> {
+  async function readDiskCache(url: string): Promise<{ entries: AppCatalogEntry[]; extras: SourceExtras; fetchedAt: string } | undefined> {
     if (cacheDir === undefined) return undefined
     try {
       const raw = JSON.parse(await readFile(catalogCachePath(cacheDir, url), "utf8")) as Partial<CatalogDiskCache>
@@ -416,19 +564,28 @@ export function createRemoteCatalogClient(
         const parsed = AppCatalogEntrySchema.safeParse(e)
         if (parsed.success) entries.push(parsed.data)
       }
-      return { entries, fetchedAt: raw.fetchedAt }
+      // Re-read, not trusted: the cache file is only as good as the disk.
+      const { extras } = await readExtras(url, { showcases: raw.showcases ?? [], keys: raw.keys, latestCoveredUrl: raw.latestCoveredUrl })
+      return { entries, extras, fetchedAt: raw.fetchedAt }
     } catch {
       return undefined
     }
   }
 
-  async function writeDiskCache(url: string, entries: AppCatalogEntry[], fetchedAt: string): Promise<void> {
+  async function writeDiskCache(url: string, entries: AppCatalogEntry[], extras: SourceExtras, fetchedAt: string): Promise<void> {
     if (cacheDir === undefined) return
     try {
       await mkdir(cacheDir, { recursive: true })
       const file = catalogCachePath(cacheDir, url)
       const tmp = `${file}.tmp-${process.pid}`
-      const body: CatalogDiskCache = { url, fetchedAt, entries }
+      const body: CatalogDiskCache = {
+        url,
+        fetchedAt,
+        entries,
+        ...(extras.showcases.length > 0 ? { showcases: extras.showcases } : {}),
+        ...(extras.keys.length > 0 ? { keys: extras.keys } : {}),
+        ...(extras.latestCoveredUrl !== undefined ? { latestCoveredUrl: extras.latestCoveredUrl } : {}),
+      }
       await writeFile(tmp, JSON.stringify(body, null, 2) + "\n", "utf8")
       await rename(tmp, file)
     } catch {
@@ -438,10 +595,15 @@ export function createRemoteCatalogClient(
 
   async function failed(url: string, warning: string): Promise<SourceFetch> {
     const cached = await readDiskCache(url)
-    if (cached === undefined) return { url, entries: [], warnings: [warning], stale: false, ok: false }
+    const catalogUrl = normalizeHttpsUrl(url)
+    if (cached === undefined) {
+      return { url, entries: [], ...NO_EXTRAS, ...(catalogUrl !== undefined ? { catalogUrl } : {}), warnings: [warning], stale: false, ok: false }
+    }
     return {
       url,
       entries: cached.entries,
+      ...cached.extras,
+      ...(catalogUrl !== undefined ? { catalogUrl } : {}),
       warnings: [`${warning}; using the copy cached at ${cached.fetchedAt}`],
       stale: true,
       fetchedAt: cached.fetchedAt,
@@ -472,6 +634,7 @@ export function createRemoteCatalogClient(
       return failed(url, `catalog source ${url}: expected { entries: [...] }`)
     }
     const entries: AppCatalogEntry[] = []
+    const rawShowcases: unknown[] = []
     const warnings: string[] = []
     if (shape.data.schema !== undefined && shape.data.schema !== CATALOG_SCHEMA_V1) {
       warnings.push(
@@ -480,12 +643,26 @@ export function createRemoteCatalogClient(
     }
     shape.data.entries.forEach((raw, i) => {
       const parsed = AppCatalogEntrySchema.safeParse(raw)
-      if (parsed.success) entries.push(parsed.data)
-      else warnings.push(`catalog source ${url}: entries[${i}] invalid (${parsed.error.issues[0]?.message ?? "schema mismatch"})`)
+      if (parsed.success) {
+        entries.push(parsed.data)
+        return
+      }
+      // An entry with no `source` at all is a showcase candidate.
+      const isShowcase = typeof raw === "object" && raw !== null && !("source" in raw)
+      const showcase = isShowcase ? AppCatalogShowcaseSchema.safeParse(raw) : undefined
+      if (showcase?.success) {
+        rawShowcases.push(showcase.data)
+      } else {
+        const failure = showcase !== undefined && !showcase.success ? showcase : parsed
+        warnings.push(`catalog source ${url}: entries[${i}] invalid (${failure.error.issues[0]?.message ?? "schema mismatch"})`)
+      }
     })
+    const read = await readExtras(url, { showcases: rawShowcases, keys: shape.data.keys, latestCoveredUrl: shape.data.latestCoveredUrl })
+    warnings.push(...read.warnings)
     const fetchedAt = new Date(now()).toISOString()
-    await writeDiskCache(url, entries, fetchedAt)
-    return { url, entries, warnings, stale: false, fetchedAt, ok: true }
+    await writeDiskCache(url, entries, read.extras, fetchedAt)
+    const catalogUrl = normalizeHttpsUrl(url)
+    return { url, entries, ...read.extras, ...(catalogUrl !== undefined ? { catalogUrl } : {}), warnings, stale: false, fetchedAt, ok: true }
   }
 
   return {

@@ -35,6 +35,7 @@
 
 import { canonicalAppId, isSameApp } from "@agentproto/apps"
 import { nodeCryptoProvider } from "@agentproto/secrets/pairing"
+import { httpsUrl, text } from "./entitlement-keys.js"
 
 export const ENTITLEMENT_TOKEN_TYPE = "agentproto-entitlement+jwt"
 
@@ -110,26 +111,8 @@ function parseObject(bytes: Buffer): Map<string, unknown> | undefined {
   }
 }
 
-function text(value: unknown, max = 256): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= max && !/[\p{Cc}]/u.test(value)
-    ? value
-    : undefined
-}
-
 function integer(value: unknown, max: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= max ? value : undefined
-}
-
-function httpsUrl(value: unknown): string | undefined {
-  const raw = text(value, 2048)
-  if (raw === undefined || !raw.startsWith("https://") || /[\s\\]/.test(raw)) return undefined
-  try {
-    const url = new URL(raw)
-    // The normalised form, so that what gets displayed is what gets contacted.
-    return url.username === "" && url.password === "" ? url.href : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function readClaims(claims: Map<string, unknown>, keyId: string): Entitlement | undefined {
