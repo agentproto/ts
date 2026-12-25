@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { intentFrontmatterSchema, type IntentFrontmatter } from "../schema.js"
 import { defineIntent } from "../define-intent.js"
@@ -30,7 +30,7 @@ export interface IntentManifest {
 }
 
 export function parseIntentManifest(source: string): IntentManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseIntentManifest: missing or empty frontmatter")
   }

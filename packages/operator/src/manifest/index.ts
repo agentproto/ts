@@ -17,7 +17,7 @@
  */
 
 import { agentFrontmatterSchema } from "@agentproto/agent"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import {
   defineOperator,
@@ -250,7 +250,7 @@ export interface OperatorManifest {
 }
 
 export function parseOperatorManifest(source: string): OperatorManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseOperatorManifest: missing or empty frontmatter")
   }

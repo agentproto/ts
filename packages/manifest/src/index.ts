@@ -19,7 +19,7 @@
  */
 
 import { filterSerializable } from "@agentproto/doctype"
-import matter from "gray-matter"
+import { writeFrontMatter } from "./front-matter.js"
 import type { Dirent } from "node:fs"
 import { access, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join } from "node:path"
@@ -177,7 +177,7 @@ export function createVerbs<
       rendered = spec.render(handle, opts.body)
     } else {
       const frontmatter = toFrontmatter(params)
-      rendered = matter.stringify(
+      rendered = writeFrontMatter(
         opts.body ?? defaultBody(spec, frontmatter),
         frontmatter,
       )
@@ -260,7 +260,7 @@ export function createVerbs<
     const newHandle = spec.define(mutated)
     const rendered = spec.render
       ? spec.render(newHandle, opts.body ?? body)
-      : matter.stringify(opts.body ?? body, toFrontmatter(mutated))
+      : writeFrontMatter(opts.body ?? body, toFrontmatter(mutated))
     if (!opts.dryRun) {
       await mkdir(dirname(path), { recursive: true })
       await writeFile(path, rendered, "utf8")

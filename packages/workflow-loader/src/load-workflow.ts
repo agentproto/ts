@@ -328,11 +328,9 @@ export async function loadWorkflowHandle(
         code: "AIP15_MANIFEST_DEPRECATED",
       }))
   for (const warning of manifest.warnings) onWarning(warning)
-  // gray-matter memoizes its YAML parse by content — a second load of an
-  // identical manifest would otherwise hand back the SAME objects a previous
-  // load already rewrote in place (absolute workspaces, prompt text, the
-  // internal `deferred` flag), breaking the authored-field rejection and
-  // re-resolving against a stale base. Clone so every load starts clean.
+  // The manifest is rewritten in place below (absolute workspaces, prompt
+  // text, the internal `deferred` flag): clone it so every load starts from
+  // a clean copy, whatever the parser did with the same text before.
   manifest.frontmatter = structuredClone(manifest.frontmatter)
   const entry = manifest.frontmatter.entry
   if (!entry) {

@@ -26,7 +26,7 @@
  * activate can't half-supersede.
  */
 
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import type { ClockPort } from "../ports/clock.port.js"
 import type { FsPort } from "../ports/fs.port.js"
 import type { IdentityPort } from "../ports/identity.port.js"
@@ -216,7 +216,7 @@ export class PlaybookLifecycle {
     // original body. We use the parsed-frontmatter shape (not the
     // raw original .md) so the patch is applied to typed data.
     const nextFm = patch({ ...playbook.file.frontmatter })
-    const nextContent = matter.stringify(
+    const nextContent = writeFrontMatter(
       playbook.body.startsWith("\n") ? playbook.body : "\n" + playbook.body,
       nextFm
     )

@@ -18,7 +18,7 @@
 
 import { readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { parseWorkspaceManifest, type WorkspaceManifest } from "../manifest/index.js"
 import { parseTypesManifest, resolveTypeEntry, validateTypesRegistry, type TypesManifestFrontmatter } from "../types-registry.js"
 import { computeEffectiveStatus } from "../effective-status.js"
@@ -203,7 +203,7 @@ export function checkWorkspaceTree(rootDir: string, opts: CheckOptions = {}): Ch
   for (const manifestPath of manifestPaths) {
     const dir = dirname(manifestPath)
     const raw = readFileSync(manifestPath, "utf8")
-    const peeked = matter(raw).data as { schema?: unknown }
+    const peeked = readFrontMatter(raw).data as { schema?: unknown }
     if (peeked.schema !== "workspace/v2") {
       findings.push({
         level: "error",
@@ -533,7 +533,7 @@ export function checkWorkspaceTree(rootDir: string, opts: CheckOptions = {}): Ch
       const secretsPath = join(provider.dir, providerSecretsFile)
       let secretsDoc: { secrets?: Array<{ slug?: string; access?: Record<string, Array<Record<string, unknown>>> }> }
       try {
-        secretsDoc = matter(readFileSync(secretsPath, "utf8")).data
+        secretsDoc = readFrontMatter(readFileSync(secretsPath, "utf8")).data
       } catch (err) {
         findings.push({ level: "error", nodeId: fm.id, path: secretsPath, message: `cannot read ${secretsPath}: ${err instanceof Error ? err.message : String(err)}` })
         continue
@@ -561,7 +561,7 @@ export function checkWorkspaceTree(rootDir: string, opts: CheckOptions = {}): Ch
         if (!isWithinRoot(secretsPath, rootDir)) {
           findings.push({ level: "error", nodeId: fm.id, path: secretsPath, message: `secrets.file resolves outside the tree root via a symlink — refusing it.` })
         } else {
-          const doc = matter(raw).data
+          const doc = readFrontMatter(raw).data
           scanForSecretLeakage(doc, "", findings, secretsPath)
         }
       } catch {

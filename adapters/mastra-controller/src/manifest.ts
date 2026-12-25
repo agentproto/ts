@@ -43,7 +43,7 @@
  * files parse unchanged.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 
 export const CONTROLLER_MANIFEST_ID = "mastra.agent-controller/v1"
@@ -219,15 +219,13 @@ export class ControllerManifestError extends Error {
 export function parseControllerManifest(input: string | unknown): ControllerManifest {
   let data: unknown = input
   if (typeof input === "string") {
-    if (!matter.test(input)) {
+    if (!input.startsWith("---")) {
       throw new ControllerManifestError([
         { path: "(root)", message: "markdown input has no YAML frontmatter block" },
       ])
     }
     try {
-      // A fresh options object bypasses gray-matter's per-string cache, which
-      // would otherwise hand back the same mutable `data` on repeated calls.
-      data = matter(input, {}).data
+      data = readFrontMatter(input).data
     } catch (err) {
       throw new ControllerManifestError([
         { path: "(root)", message: `frontmatter is not valid YAML: ${(err as Error).message}` },

@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { lessonFrontmatterSchema, type LessonFrontmatter } from "../schema.js"
 import { defineLesson } from "../define-lesson.js"
@@ -30,7 +30,7 @@ export interface LessonManifest {
 }
 
 export function parseLessonManifest(source: string): LessonManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseLessonManifest: missing or empty frontmatter")
   }

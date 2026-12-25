@@ -744,6 +744,9 @@ importers:
       '@agentproto/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../../packages/manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1032,6 +1035,9 @@ importers:
       '@agentproto/governance':
         specifier: workspace:*
         version: link:../../governance/core
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1069,6 +1075,9 @@ importers:
       '@agentproto/governance-engine':
         specifier: workspace:*
         version: link:../../governance/engine
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1187,6 +1196,9 @@ importers:
       '@agentproto/cli-exec':
         specifier: workspace:*
         version: link:../cli-exec
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -1486,6 +1498,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2320,6 +2335,9 @@ importers:
       '@agentproto/knowledge':
         specifier: workspace:*
         version: link:../knowledge
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/operator':
         specifier: workspace:*
         version: link:../operator
@@ -2381,6 +2399,9 @@ importers:
       '@agentproto/corpus-presets':
         specifier: workspace:*
         version: link:../corpus-presets
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2453,6 +2474,9 @@ importers:
 
   packages/decision:
     dependencies:
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -2958,6 +2982,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../../manifest
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -4371,6 +4398,9 @@ importers:
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/workflow':
         specifier: workspace:*
         version: link:../workflow
@@ -4445,6 +4475,9 @@ importers:
         specifier: workspace:*
         version: link:../role
     devDependencies:
+      '@agentproto/manifest':
+        specifier: workspace:*
+        version: link:../manifest
       '@agentproto/pack':
         specifier: workspace:*
         version: link:../pack

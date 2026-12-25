@@ -28,7 +28,7 @@ import {
   type GovernanceConfig,
   type IGovernanceFilesystem,
 } from "@agentproto/governance-engine"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
 import {
   agencyOverviewSnapshotSchema,
@@ -390,7 +390,7 @@ async function readFrontmatter(
   const content = await fs.readFile(absPath)
   if (!content) return null
   try {
-    const parsed = matter(content)
+    const parsed = readFrontMatter(content)
     return parsed.data as Record<string, unknown>
   } catch {
     return null

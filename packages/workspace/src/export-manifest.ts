@@ -7,7 +7,7 @@
  * prose and is NEVER validated — that's the point of the format.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 
 export const exportManifestSchema = z
@@ -30,7 +30,7 @@ export interface ExportManifest {
 }
 
 export function parseExportManifest(source: string): ExportManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   const result = exportManifestSchema.safeParse(parsed.data)
   if (!result.success) {
     throw new Error(
@@ -46,5 +46,5 @@ export function writeExportManifest(frontmatter: ExportManifestFrontmatterInput,
   const parsed = exportManifestSchema.parse(frontmatter)
   // Writers emit the canonical tag; readers still accept the legacy
   // workspace-export/v1 alias in the schema enum above.
-  return matter.stringify(body, { ...parsed, schema: "workspace.export/v1" })
+  return writeFrontMatter(body, { ...parsed, schema: "workspace.export/v1" })
 }

@@ -13,7 +13,7 @@
  * so the raw scalar text is re-extracted from the frontmatter and the parsed
  * values are replaced with it before the schema runs.
  */
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { billingFrontmatterSchema, type BillingFrontmatter } from "../schema.js"
 import {
@@ -100,7 +100,7 @@ function rawScalars(frontmatter: string): RawScalars {
 }
 
 export function parseBillingManifest(source: string): BillingManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseBillingManifest (AIP-74): missing or empty frontmatter")
   }

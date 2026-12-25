@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises"
 import { resolve as resolvePath } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { spawnWithStdin } from "@agentproto/cli-exec"
 import type {
   ParticipantExecuteInput,
@@ -93,7 +93,7 @@ async function loadRole(roleField: string, baseDir?: string): Promise<string> {
     // Strip optional YAML frontmatter — lets a Claude Code agent
     // definition file (.claude/agents/*.md) double as a swarm role
     // without ferrying the agent's metadata into the prompt.
-    const parsed = matter(raw)
+    const parsed = readFrontMatter(raw)
     return parsed.content.trim()
   } catch (err) {
     // The string had a role-file extension but the file isn't readable

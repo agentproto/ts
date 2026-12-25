@@ -9,7 +9,7 @@
  * registers them — the extension seam.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   provisionRecipeFrontmatterSchema,
   type ProvisionRecipeFrontmatter,
@@ -25,7 +25,7 @@ export interface ProvisionRecipeManifest {
 export function parseRecipeManifestRaw(
   source: string,
 ): ProvisionRecipeManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseRecipeManifest: missing or empty frontmatter")
   }

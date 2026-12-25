@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { sandboxFrontmatterSchema, type SandboxFrontmatter } from "../schema.js"
 import { renamedSandboxKeyError } from "../renamed-keys.js"
@@ -31,7 +31,7 @@ export interface SandboxManifest {
 }
 
 export function parseSandboxManifest(source: string): SandboxManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseSandboxManifest: missing or empty frontmatter")
   }

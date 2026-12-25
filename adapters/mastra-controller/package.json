@@ -54,6 +54,7 @@
   },
   "dependencies": {
     "@agentproto/harness": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "gray-matter": "^4.0.3",
     "zod": "^4.6.7"
   },

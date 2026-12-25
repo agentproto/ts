@@ -1,4 +1,4 @@
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { validateSecretsV2, type SecretsFrontmatterV2 } from "./schema.js"
 
 export interface SecretsV2Manifest {
@@ -8,7 +8,7 @@ export interface SecretsV2Manifest {
 
 /** Parse a SECRETS.md that declares `schema: secrets/v2`. Throws on anything else. */
 export function parseSecretsV2Manifest(source: string): SecretsV2Manifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseSecretsV2Manifest: missing or empty frontmatter")
   }

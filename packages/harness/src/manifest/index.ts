@@ -7,7 +7,7 @@
  * invariants run uniformly.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import {
   agentCliFrontmatterSchema,
@@ -24,7 +24,7 @@ export interface AgentCliManifest {
 }
 
 export function parseAgentCliManifest(source: string): AgentCliManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseAgentCliManifest: missing or empty frontmatter")
   }

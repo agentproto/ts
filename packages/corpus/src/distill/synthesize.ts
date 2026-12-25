@@ -18,7 +18,7 @@
  * consolidates). The model boundary mirrors {@link DistillPort}.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { FsPort } from "../ports/fs.port.js"
 import type { ClockPort } from "../ports/clock.port.js"
@@ -120,7 +120,7 @@ async function readEntries(fs: FsPort): Promise<readonly ReadEntry[]> {
     const path = `entries/${rel}`
     let parsed
     try {
-      parsed = matter(await fs.readFile(path))
+      parsed = readFrontMatter(await fs.readFile(path))
     } catch {
       continue
     }
@@ -203,7 +203,7 @@ export async function lensSynthesisStale(
   }
   let recorded: readonly string[] = []
   try {
-    const fm = ATOM_FRONTMATTER.parse(matter(await fs.readFile(path)).data)
+    const fm = ATOM_FRONTMATTER.parse(readFrontMatter(await fs.readFile(path)).data)
     recorded = fm.sources ?? []
   } catch {
     return { stale: true, reason: "drifted", atomCount: atoms.length }
@@ -288,7 +288,7 @@ function serializeSynthesis(
   }
   const trimmed = body.trim()
   // gray-matter needs a leading newline to separate frontmatter from body
-  return matter.stringify("\n" + trimmed, fm)
+  return writeFrontMatter("\n" + trimmed, fm)
 }
 
 /** Build the synthesis prompt — the model-agnostic core (mirrors buildDistillPrompt). */

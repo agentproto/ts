@@ -61,6 +61,7 @@
     "@agentproto/cli-exec": "workspace:*",
     "@agentproto/corpus": "workspace:*",
     "@agentproto/corpus-presets": "workspace:*",
+    "@agentproto/manifest": "workspace:*",
     "gray-matter": "^4.0.3",
     "unpdf": "~1.8.1",
     "zod": "^4.6.7"

@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { secretsFrontmatterSchema, type SecretsFrontmatter } from "../schema.js"
 import { defineSecrets } from "../define-secrets.js"
@@ -31,7 +31,7 @@ export interface SecretsManifest {
 }
 
 export function parseSecretsManifest(source: string): SecretsManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseSecretsManifest: missing or empty frontmatter")
   }

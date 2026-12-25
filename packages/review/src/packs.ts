@@ -18,7 +18,7 @@
  *     namespaced ref actually resolves to a real check.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   assertReviewerChain,
   assertUnique,
@@ -100,7 +100,7 @@ function normalizePackCheck(c: PackFrontmatter["checks"][number]): PackCheck {
 /** Parse + validate a pack's own REVIEW.md source string. Throws
  *  {@link PackManifestError}. */
 export function parsePackManifest(source: string): PackManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new PackManifestError("missing or empty frontmatter")
   }

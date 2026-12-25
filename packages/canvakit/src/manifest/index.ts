@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { canvakitFrontmatterSchema, type CanvakitFrontmatter } from "../schema.js"
 import { defineCanvakit } from "../define-canvakit.js"
@@ -30,7 +30,7 @@ export interface CanvakitManifest {
 }
 
 export function parseCanvakitManifest(source: string): CanvakitManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseCanvakitManifest: missing or empty frontmatter")
   }

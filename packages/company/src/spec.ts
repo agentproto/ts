@@ -6,7 +6,7 @@
  */
 
 import { createVerbs, type DoctypeSpec } from "@agentproto/manifest"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { defineCompany } from "./define-company.js"
 import { parseCompanyManifest } from "./manifest/index.js"
 import { renderCompanyMd } from "./render.js"
@@ -28,7 +28,7 @@ export const companySpec: DoctypeSpec<CompanyDefinition, CompanyHandle> = {
     const m = parseCompanyManifest(source)
     // Validated above; the file's own fields come back, so an update does not
     // write schema defaults into a file that never carried them.
-    return { frontmatter: structuredClone(matter(source).data), body: m.body }
+    return { frontmatter: structuredClone(readFrontMatter(source).data), body: m.body }
   },
 }
 

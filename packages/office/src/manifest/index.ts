@@ -16,7 +16,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { officeFrontmatterSchema, type OfficeFrontmatter } from "../schema.js"
 import { defineOffice } from "../define-office.js"
@@ -33,7 +33,7 @@ export interface OfficeManifest {
 }
 
 export function parseOfficeManifest(source: string): OfficeManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseOfficeManifest: missing or empty frontmatter")
   }
@@ -71,7 +71,7 @@ export function readOfficeTree(opts: ReadOfficeTreeOptions): OfficeTreeInput {
   const nodes = opts.nodes.map((n) => {
     const file = join(opts.root, n.dir, "OFFICE.md")
     return existsSync(file)
-      ? { ...n, office: matter(readFileSync(file, "utf8")).data }
+      ? { ...n, office: readFrontMatter(readFileSync(file, "utf8")).data }
       : { ...n }
   })
   const items: OfficeItemInput[] = []
@@ -82,7 +82,7 @@ export function readOfficeTree(opts: ReadOfficeTreeOptions): OfficeTreeInput {
       if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue
       for (const f of readdirSync(dir).sort()) {
         if (!f.endsWith(".md")) continue
-        const data = matter(readFileSync(join(dir, f), "utf8")).data
+        const data = readFrontMatter(readFileSync(join(dir, f), "utf8")).data
         items.push({
           ...data,
           collection: typeof data.collection === "string" ? data.collection : collection,

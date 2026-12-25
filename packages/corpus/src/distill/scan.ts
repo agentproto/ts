@@ -9,7 +9,7 @@
  * adapter) — by normalizing each back under `entries/` before reading.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { FsPort } from "../ports/fs.port.js"
 
@@ -31,7 +31,7 @@ export async function scanDistilledSourceIds(
     if (!rel.endsWith(".md")) continue
     const path = rel.startsWith("entries/") ? rel : `entries/${rel}`
     try {
-      const fm = ENTRY_SOURCES.parse(matter(await fs.readFile(path)).data)
+      const fm = ENTRY_SOURCES.parse(readFrontMatter(await fs.readFile(path)).data)
       if (fm.sources) for (const s of fm.sources) ids.add(s)
     } catch {
       // unreadable / no frontmatter — skip

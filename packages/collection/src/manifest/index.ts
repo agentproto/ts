@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { collectionFrontmatterSchema, type CollectionFrontmatter } from "../schema.js"
 import { defineCollection } from "../define-collection.js"
@@ -30,7 +30,7 @@ export interface CollectionManifest {
 }
 
 export function parseCollectionManifest(source: string): CollectionManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseCollectionManifest: missing or empty frontmatter")
   }

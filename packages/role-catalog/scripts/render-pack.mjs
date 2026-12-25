@@ -5,7 +5,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { BUILTIN_ROLE_ENTRIES } from "../dist/index.mjs"
 
 const PACK_VERSION = "1.0.0"
@@ -21,7 +21,7 @@ const entries = [...BUILTIN_ROLE_ENTRIES].sort((a, b) => a.slug.localeCompare(b.
 for (const entry of entries) {
   const dir = join(root, "roles", entry.slug)
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, "ROLE.md"), matter.stringify(entry.body ?? "", clean(entry.handle)))
+  await writeFile(join(dir, "ROLE.md"), writeFrontMatter(entry.body ?? "", clean(entry.handle)))
 }
 
 const packFrontmatter = {
@@ -36,7 +36,7 @@ const packFrontmatter = {
 }
 await writeFile(
   join(root, "PACK.md"),
-  matter.stringify(
+  writeFrontMatter(
     [
       "# Role catalog",
       "",

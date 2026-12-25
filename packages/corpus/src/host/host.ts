@@ -17,7 +17,7 @@
  * Standalone: no Acme, no database, no HTTP. The test proof uses this directly.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { createRegistry } from "@agentproto/registry"
 import { MemFs } from "../knowledge/mem-fs.js"
 import { ReadOnlyFs } from "../knowledge/overlay-fs.js"
@@ -146,7 +146,7 @@ export class MemFsCorpusHost implements CorpusHost {
       } catch {
         continue
       }
-      const parsed = matter(content)
+      const parsed = readFrontMatter(content)
       playbooks.push({
         path,
         kind: "playbook",

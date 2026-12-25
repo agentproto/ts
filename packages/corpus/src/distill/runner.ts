@@ -8,7 +8,7 @@
  * ClockPort + an injected DistillPort. The filesystem refs are the graph.
  */
 
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import type { FsPort } from "../ports/fs.port.js"
 import type { ClockPort } from "../ports/clock.port.js"
 import { slugify, uniqueSlug } from "../util/slug.js"
@@ -137,7 +137,7 @@ function serializeEntry(
     },
   }
   const body = item.body.trim()
-  return matter.stringify(body.startsWith("\n") ? body : "\n" + body, fm)
+  return writeFrontMatter(body.startsWith("\n") ? body : "\n" + body, fm)
 }
 
 /**

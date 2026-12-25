@@ -9,7 +9,7 @@
  */
 
 import type { z } from "zod"
-import matter from "gray-matter"
+import { readFrontMatter, type FrontMatterFile } from "@agentproto/manifest/front-matter"
 
 import { signatureSchema, type Signature } from "../doctypes/signature.js"
 import { auditEventSchema, type AuditEvent } from "../doctypes/audit-event.js"
@@ -105,9 +105,9 @@ export function validateAuditEvent(line: string): ValidationResult<AuditEvent> {
  * Validate a POLICY.md file content (markdown with YAML frontmatter).
  */
 export function validatePolicy(markdown: string): ValidationResult<Policy> {
-  let parsed: ReturnType<typeof matter>
+  let parsed: FrontMatterFile
   try {
-    parsed = matter(markdown)
+    parsed = readFrontMatter(markdown)
   } catch (e) {
     return {
       ok: false,

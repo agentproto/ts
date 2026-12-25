@@ -9,7 +9,7 @@
  * editing this package.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   authProviderFrontmatterSchema,
   type AuthProviderFrontmatter,
@@ -25,7 +25,7 @@ export interface AuthProviderManifest {
 export function parseAuthProviderManifestRaw(
   source: string,
 ): AuthProviderManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseAuthProviderManifest: missing or empty frontmatter")
   }

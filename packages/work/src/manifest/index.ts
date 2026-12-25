@@ -14,7 +14,7 @@
  * any constraint the converter doesn't capture cleanly).
  */
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workFrontmatterSchema, type WorkFrontmatter } from "../schema.js"
 import { defineWork } from "../define-work.js"
@@ -30,7 +30,7 @@ export interface WorkManifest {
 }
 
 export function parseWorkManifest(source: string): WorkManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseWorkManifest: missing or empty frontmatter")
   }

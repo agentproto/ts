@@ -41,7 +41,7 @@ const SOURCE_URL_FRONTMATTER = z
   })
   .loose()
 import { join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   ImporterRunner,
   WebImporter,
@@ -177,7 +177,7 @@ async function scanIngestedUrls(workspaceRoot: string): Promise<Set<string>> {
     if (!e.isFile() || !e.name.endsWith(".md")) continue
     try {
       const raw = await readFile(join(e.parentPath, e.name), "utf-8")
-      const fm = SOURCE_URL_FRONTMATTER.parse(matter(raw).data)
+      const fm = SOURCE_URL_FRONTMATTER.parse(readFrontMatter(raw).data)
       const url =
         fm.metadata?.corpus?.originalUrl ?? fm.metadata?.corpus?.importerSourceUrl
       if (url) seen.add(url)

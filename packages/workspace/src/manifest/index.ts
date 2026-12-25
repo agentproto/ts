@@ -9,7 +9,7 @@
  * to keep in sync.
  */
 
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workspaceFrontmatterSchema, type WorkspaceFrontmatter } from "../schema.js"
 import { defineWorkspace } from "../define-workspace.js"
@@ -23,7 +23,7 @@ export interface WorkspaceManifest {
 }
 
 export function parseWorkspaceManifest(source: string): WorkspaceManifest {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseWorkspaceManifest: missing or empty frontmatter")
   }
@@ -52,5 +52,5 @@ export function writeWorkspaceManifest(def: WorkspaceDefinition, body = ""): str
   const handle = defineWorkspace(def)
   const { schema: _schema, ...frontmatter } = handle as Record<string, unknown>
   const ordered = { schema: handle.schema, ...frontmatter }
-  return matter.stringify(body, ordered)
+  return writeFrontMatter(body, ordered)
 }

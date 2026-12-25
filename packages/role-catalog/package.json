@@ -55,6 +55,7 @@
     "@agentproto/role": "workspace:*"
   },
   "devDependencies": {
+    "@agentproto/manifest": "workspace:*",
     "@agentproto/pack": "workspace:*",
     "@agentproto/tooling": "workspace:*",
     "@types/node": "^25.9.12",
