@@ -122,11 +122,13 @@ Without `BILLING_LIVE_TESTS=1` every scenario is skipped and the key is not look
 
 **How events are read:** no public endpoint is needed. The suite finds each real event with `events.list`, reads its object again through a client pinned at `STRIPE_API_VERSION` (the listed event is rendered in the account's default version), puts it in the event's envelope and signs it with a secret made for the run.
 
+**Last run:** 2026-12-25, test mode, API version `2026-11-18.endive`, `stripe` SDK 23.3.0. Nine of the ten scenarios passed: account and mode; catalog; paid checkout; partial refund, then the rest; subscription and renewal; failed renewal, then cancellation; dispute, opened then lost; signature refusals; portal session. The delayed payment (SEPA debit) was **not** run: SEPA Direct Debit was off on that account. The portal session used a configuration the account already had; creating one through the API was not exercised.
+
 **What it does not cover:**
 
 - Stripe's own delivery and signature to your endpoint.
 - The state of an object at the time of its event: it is read again, so it is the current one.
-- The hosted pages in a browser. A checkout session is completed through `/v1/payment_pages`, an **undocumented** endpoint that the open-source stripe-cli fixtures use; Stripe may change it, and the checkout scenarios then fail.
+- The hosted pages in a browser. A checkout session is completed through `/v1/payment_pages`, an **undocumented** endpoint that the open-source stripe-cli fixtures use (so far run with a card only); Stripe may change it, and the checkout scenarios then fail.
 - Custom domains: the checkout and portal scenarios expect `checkout.stripe.com` and `billing.stripe.com`, and fail on an account that uses its own.
 - A checkout in `subscription` mode (the subscriptions are created with the API, with the same metadata), buyer-chosen amounts, trials, promotion codes, automatic tax.
 - A reversed refund, a won dispute, and what your account does after Stripe's last retry (cancel, or keep the subscription `unpaid`).
