@@ -139,6 +139,16 @@ describe("an app's session with no key of its own", () => {
     expect(check({ env: { NO_PROJECT_CONFIG: "1" } })).not.toThrow()
   })
 
+  it("is refused for a model that names no provider when the CLI has none by default, unless one is declared", () => {
+    const undecided = { ...definition, models: { ...definition.models!, default: undefined, allowed: ["big"] } } as unknown as AgentCliDefinition
+    const start = (model: string, over: { auth?: Partial<ResolvedAuthSpec>; env?: Record<string, string> } = {}) => () =>
+      assertAppSessionCredential(undecided, { auth: over.auth as ResolvedAuthSpec | undefined, model, env: over.env ?? {}, cwd: root, mayRead: insideRoots([root]) })
+    expect(start("big")).toThrow(command("<provider>"))
+    expect(start("local/big")).not.toThrow()
+    expect(start("big", { auth: { credential: "k" } })).not.toThrow()
+    expect(start("big", { env: { INLINE: `{"provider":{}}` } })).not.toThrow()
+  })
+
   it("starts on the key or the app's provider when the host resolved an external login nobody chose", () => {
     const auth = { externalCredential: true, explicit: false, enforce: "when-configured" } as const
     expect(check({ auth, model: "anthropic/m", env: { ANTHROPIC_API_KEY: "k" } })).not.toThrow()

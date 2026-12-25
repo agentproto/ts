@@ -92,7 +92,8 @@ export function assertAppSessionCredential(
     if (auth?.credential !== undefined) return
     if (provider === undefined) {
       // A provider the CLI does not know, a local one for example: the CLI says if it cannot use it.
-      if (model !== "") return
+      // A name without a prefix names no provider at all: it needs one declared, or a key.
+      if (/^[^/:]+[/:]/.test(model)) return
     } else {
       const key = definition.models?.env?.[provider]
       if (key === undefined || env[key] || (provider === "opencode" && model.endsWith("-free"))) return
