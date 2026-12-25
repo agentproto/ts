@@ -2063,7 +2063,7 @@ function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unme
 }
 
 /** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-function installPayload(result: {
+export function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
