@@ -93,8 +93,10 @@ export function securityAddLine(service: string, account: string, token: string)
 }
 
 /** Run `security`, with `input` on its stdin. A failure never repeats the
- *  arguments: `execFile` puts the whole command line in its message. */
-function runSecurityWrite(args: string[], input?: string): Promise<void> {
+ *  arguments: `execFile` puts the whole command line in its message. With `-i`,
+ *  `security` exits with the status of the last command it read, so a refused
+ *  write fails here too (`real-key-store.test.ts` checks it on macOS). */
+export function runSecurityWrite(args: string[], input?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = execFile("security", args, (err, _stdout, stderr) => {
       if (!err) return resolve()

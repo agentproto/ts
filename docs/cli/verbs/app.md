@@ -252,6 +252,9 @@ agentproto app secret rm   @acme/example-app API_KEY
   `--from-file`. The value is never a command-line argument and is never
   printed. A file of several lines is kept as it is; after a single line, the
   final line break is dropped. The limit is 16 KiB of UTF-8 text.
+- On macOS, a value of more than about 4,000 characters is passed for a moment as
+  an argument of the system's `security` tool, so other programs on the computer
+  could see it in the process list. A shorter one is not.
 - A value already stored is kept unless you pass `--replace`.
 - `list` shows `stored` or `not stored`, never the value. It looks at the key
   store only, not at the daemon's environment.
