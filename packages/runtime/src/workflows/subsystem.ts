@@ -231,7 +231,7 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions, apps: () => appRegistry.listApps() }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,
