@@ -5,13 +5,15 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { packApp } from "@agentproto/app"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { RENAMED_APPS } from "@agentproto/apps"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { DownloadRefusedError, downloadTo } from "../../remote-install.js"
 import type { PublisherCatalog } from "../check.js"
 import { stageEntitledApp } from "../stage.js"
 import { createEntitlementStore, type EntitlementStore } from "../store.js"
 import { APP, CATALOG, catalogOf, mint, paidEntry, signer } from "./fixtures.js"
 
+const realFetch = fetch
 const acme = signer("acme-1")
 const token = mint(acme)
 const HOME = "https://apps.acme.example"
@@ -23,6 +25,7 @@ describe("stageEntitledApp", () => {
   let root: string
   let appsDir: string
   let store: EntitlementStore
+  let usual: { bundle: Buffer; sha256: string }
   let bundle: Buffer
   let sha256: string
   let server: Server
@@ -31,14 +34,17 @@ describe("stageEntitledApp", () => {
   let routes: Record<string, { status: number; location?: string }>
   let fixtureDir: string
 
+  async function packed(id: string, version: string): Promise<{ bundle: Buffer; sha256: string }> {
+    const app = await mkdtemp(join(fixtureDir, "app-"))
+    await mkdir(join(app, ".agentproto"))
+    await writeFile(join(app, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${id}"\nname: Reports\nversion: ${version}\ndescription: Reports.\n---\n`)
+    const { file, manifest } = await packApp({ appDir: app, out: `${app}.agentapp` })
+    return { bundle: await readFile(file), sha256: manifest.sha256 }
+  }
+
   beforeAll(async () => {
     fixtureDir = await mkdtemp(join(tmpdir(), "entitled-app-"))
-    const app = join(fixtureDir, "app")
-    await mkdir(join(app, ".agentproto"), { recursive: true })
-    await writeFile(join(app, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${APP}"\nname: Reports\nversion: 2.0.0\ndescription: Reports.\n---\n`)
-    const packed = await packApp({ appDir: app, out: join(fixtureDir, "reports.agentapp") })
-    bundle = await readFile(packed.file)
-    sha256 = packed.manifest.sha256
+    usual = await packed(APP, "2.0.0")
     server = createServer((req, res) => {
       const url = `${String(req.headers["x-test-origin"])}${req.url}`
       seen.push({ url, authorization: req.headers.authorization })
@@ -52,7 +58,7 @@ describe("stageEntitledApp", () => {
     fetchImpl = (async (input: URL, init: RequestInit) => {
       const headers = new Headers(init.headers)
       headers.set("x-test-origin", input.origin)
-      return fetch(`http://127.0.0.1:${port}${input.pathname}${input.search}`, { ...init, headers })
+      return realFetch(`http://127.0.0.1:${port}${input.pathname}${input.search}`, { ...init, headers })
     }) as typeof fetch
   })
   afterAll(async () => {
@@ -69,8 +75,12 @@ describe("stageEntitledApp", () => {
     await store.writeToken(APP, token)
     seen = []
     routes = { [PACKAGE]: { status: 200 } }
+    ;({ bundle, sha256 } = usual)
   })
-  afterEach(() => rm(root, { recursive: true, force: true }))
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    await rm(root, { recursive: true, force: true })
+  })
 
   const listing = (url: string = PACKAGE, sha = sha256): PublisherCatalog =>
     catalogOf([acme], { entries: [paidEntry({ source: { kind: "agentapp", url, sha256: sha, version: "2.0.0" } })] })
@@ -180,6 +190,31 @@ describe("stageEntitledApp", () => {
   it("a package that is not the listed one is refused and leaves nothing", async () => {
     await expect(stage(listing(PACKAGE, "b".repeat(64)))).rejects.toThrow(/digest mismatch/)
     expect(await readdir(appsDir)).toEqual([])
+  })
+
+  /** The app is listed for free: the same package, asked for without an entitlement. */
+  const free = (catalog: PublisherCatalog): PublisherCatalog => ({ ...catalog, entries: catalog.entries.map(({ entitlement: _paid, ...entry }) => entry) })
+
+  it.each([
+    ["another app", "@acme/other", "2.0.0"],
+    ["another version", APP, "2.0.1"],
+  ])("a package with the listed digest that is %s is refused and leaves nothing, paid or free", async (_name, id, version) => {
+    ;({ bundle, sha256 } = await packed(id, version))
+    // A free package is asked for with a plain fetch: sent to the same server.
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => fetchImpl(new URL(url), init))
+    for (const catalog of [listing(), free(listing())]) {
+      await expect(stage(catalog)).rejects.toThrow(`the catalog announces "${APP}" 2.0.0 for ${PACKAGE}, but the package is "${id}" ${version}`)
+      expect(await readdir(appsDir)).toEqual([])
+    }
+    expect(sent()).toEqual([[PACKAGE, "entitlement"], [PACKAGE, undefined]])
+  })
+
+  it("a package under the former id of a renamed app is still that app", async () => {
+    const [former, current] = Object.entries(RENAMED_APPS)[0] as [string, string]
+    ;({ bundle, sha256 } = await packed(former, "2.0.0"))
+    await store.writeToken(current, mint(acme, { app: current }))
+    const catalog = catalogOf([acme], { entries: listing().entries.map(entry => ({ ...entry, appId: current })) })
+    expect(await stageEntitledApp({ appsDir, appId: current, catalog }, { store, fetchImpl })).toMatchObject({ ok: true, staged: { source: { sha256 } } })
   })
 
   it.each([401, 403] as const)("a %d is a typed error that names neither the token nor the redirect", async status => {

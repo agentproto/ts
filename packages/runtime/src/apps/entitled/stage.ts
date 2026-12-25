@@ -26,7 +26,7 @@ export async function stageEntitledApp(
   if (entry.source.kind !== "agentapp") {
     throw new Error(`"${input.appId}" is not listed as a .agentapp package.`)
   }
-  const { url, sha256 } = entry.source
+  const { url, sha256, version } = entry.source
   if (credential !== undefined && !url.startsWith("https://")) {
     throw new Error(`"${input.appId}" needs an entitlement and its package is not served over https.`)
   }
@@ -35,6 +35,7 @@ export async function stageEntitledApp(
     url,
     // Always the digest the catalog announces, never the caller's.
     expectedSha256: sha256,
+    announced: { appId: entry.appId, version },
     ...(credential !== undefined
       ? { request: (target: string, signal: AbortSignal) => fetchWithEntitlement(target, signal, credential, deps.fetchImpl) }
       : {}),
