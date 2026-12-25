@@ -52,13 +52,13 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
     "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. " +
       "If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. " +
       "Use `app_install` for an install the user asked for. " +
-      "Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry). " +
+      "Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry; with `catalogUrl`, only that catalog is read). " +
       "Returns `{appId, action, reason?, message?, installedVersion?, offeredVersion?}`, `action` being `installed`, `updated`, `unchanged`, `kept` or `refused`. " +
       "It never moves or deletes data and never retries by itself.",
     {
       dir: z.string().optional().describe("Absolute path of an app folder."),
       appId: z.string().optional().describe("With `catalogUrl`: the catalog app to provision. With `dir`: the id the folder must declare."),
-      catalogUrl: z.string().optional().describe("With `appId`: the catalog to take the entry from first."),
+      catalogUrl: z.string().optional().describe("With `appId`: the catalog to take the entry from. Only this catalog is read; an entry it does not list is an error."),
     },
     async input => {
       const byDir = input.dir !== undefined
@@ -70,11 +70,12 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
           byDir ? { dir: input.dir as string, ...(input.appId !== undefined ? { appId: input.appId } : {}) } : { appId: input.appId as string, ...(input.catalogUrl !== undefined ? { catalogUrl: input.catalogUrl } : {}) },
           {
             getApp: id => appRegistry.getApp(id),
+            listApps: () => appRegistry.listApps(),
             appsDir: ctx.appsDir,
             readDirIdentity: manifestIdentityOf,
             findCatalogOffers: async (appId, catalogUrl) => {
               const all = (await ctx.catalogEntries()).filter(o => o.entry.appId === appId)
-              return catalogUrl === undefined ? all : [...all.filter(o => o.catalogUrl === catalogUrl), ...all.filter(o => o.catalogUrl !== catalogUrl)]
+              return catalogUrl === undefined ? all : all.filter(o => o.catalogUrl === catalogUrl)
             },
             checkDataLocation: async (appId, dir, previous) => {
               const r = await ctx.resolveInstallDataDir({ appId, dir, ...(previous !== undefined ? { previous } : {}) })
@@ -88,8 +89,8 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
               })
               return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
             },
-            installFromEntry: async offer => {
-              const staged = await stageEntry(offer.entry)
+            stageEntry: offer => stageEntry(offer.entry),
+            installStaged: async (staged, offer) => {
               const r = await ctx.installStaged(staged, undefined, false, offer.catalogUrl)
               return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
             },

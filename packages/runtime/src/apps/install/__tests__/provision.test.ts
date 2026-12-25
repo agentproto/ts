@@ -17,6 +17,8 @@ import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import type { AppCatalogEntry } from "../../catalog.js"
 import {
   decideProvision,
+  mountRootOf,
+  probeFolder,
   provisionApp,
   type ProvisionCatalogOffer,
   type ProvisionDeps,
@@ -32,37 +34,42 @@ describe("decideProvision", () => {
   const catalogOffer = (sameCatalog: boolean, isUpdate = false): ProvisionFacts["offer"] => ({ kind: "catalog", sameCatalog, isUpdate })
 
   it("installs an app that is not installed", () => {
-    expect(decideProvision({ existingDirExists: false, offer: dirOffer(false) })).toEqual({ action: "install" })
-    expect(decideProvision({ existingDirExists: false, offer: catalogOffer(false) })).toEqual({ action: "install" })
+    expect(decideProvision({ existingDir: "absent", offer: dirOffer(false) })).toEqual({ action: "install" })
+    expect(decideProvision({ existingDir: "absent", offer: catalogOffer(false) })).toEqual({ action: "install" })
   })
 
   it("same folder: unchanged unless the manifest is newer", () => {
     const existing = { source: handSource }
-    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(true) })).toEqual({ action: "unchanged" })
-    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(true, true) })).toEqual({ action: "update" })
+    expect(decideProvision({ existing, existingDir: "present", offer: dirOffer(true) })).toEqual({ action: "unchanged" })
+    expect(decideProvision({ existing, existingDir: "present", offer: dirOffer(true, true) })).toEqual({ action: "update" })
   })
 
   it("same catalog: updated when the entry is an update, else unchanged", () => {
     const existing = { source: remote("https://c.example/") }
-    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(true, true) })).toEqual({ action: "update" })
-    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(true, false) })).toEqual({ action: "unchanged" })
+    expect(decideProvision({ existing, existingDir: "present", offer: catalogOffer(true, true) })).toEqual({ action: "update" })
+    expect(decideProvision({ existing, existingDir: "present", offer: catalogOffer(true, false) })).toEqual({ action: "unchanged" })
   })
 
   it("another folder that exists is kept as installed by hand, from either kind of offer", () => {
     const existing = { source: handSource }
-    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
-    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
-    expect(decideProvision({ existing: {}, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+    expect(decideProvision({ existing, existingDir: "present", offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+    expect(decideProvision({ existing, existingDir: "present", offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+    expect(decideProvision({ existing: {}, existingDir: "present", offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
   })
 
   it("another remote source is kept as other-source", () => {
-    expect(decideProvision({ existing: { source: remote("https://other.example/") }, existingDirExists: true, offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
-    expect(decideProvision({ existing: { source: remote() }, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
+    expect(decideProvision({ existing: { source: remote("https://other.example/") }, existingDir: "present", offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
+    expect(decideProvision({ existing: { source: remote() }, existingDir: "present", offer: dirOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
+  })
+
+  it("a folder that cannot be told is kept, whatever the offer", () => {
+    expect(decideProvision({ existing: { source: handSource }, existingDir: "unavailable", offer: dirOffer(false) })).toEqual({ action: "keep", reason: "folder-unavailable" })
+    expect(decideProvision({ existing: { source: remote("https://c.example/") }, existingDir: "unavailable", offer: catalogOffer(true, true) })).toEqual({ action: "keep", reason: "folder-unavailable" })
   })
 
   it("a recorded folder that is gone is replaced", () => {
-    expect(decideProvision({ existing: { source: handSource }, existingDirExists: false, offer: dirOffer(false) })).toEqual({ action: "install-replacing" })
-    expect(decideProvision({ existing: { source: remote("https://c.example/") }, existingDirExists: false, offer: catalogOffer(true, false) })).toEqual({ action: "install-replacing" })
+    expect(decideProvision({ existing: { source: handSource }, existingDir: "absent", offer: dirOffer(false) })).toEqual({ action: "install-replacing" })
+    expect(decideProvision({ existing: { source: remote("https://c.example/") }, existingDir: "absent", offer: catalogOffer(true, false) })).toEqual({ action: "install-replacing" })
   })
 })
 
@@ -82,10 +89,12 @@ describe("provisionApp (checks and replaced record)", () => {
   const entry = (version: string): AppCatalogEntry =>
     ({ appId: "@acme/notes", version, source: { kind: "agentapp", url: `https://example.test/${version}.agentapp`, sha256: "b".repeat(64), version } }) as AppCatalogEntry
 
-  function setup(existing: InstalledApp | undefined, extra: Partial<ProvisionDeps> = {}, offers: ProvisionCatalogOffer[] = []) {
+  function setup(existing: InstalledApp | undefined, extra: Partial<ProvisionDeps> = {}, offers: ProvisionCatalogOffer[] = [], others: InstalledApp[] = []) {
     const installed: string[] = []
+    const discarded: string[] = []
     const deps: ProvisionDeps = {
       getApp: () => existing,
+      listApps: () => (existing !== undefined ? [existing, ...others] : others),
       appsDir: join(root, "apps"),
       readDirIdentity: async () => ({ id: "@acme/notes", version: "2.0.0" }),
       findCatalogOffers: async () => offers,
@@ -94,14 +103,22 @@ describe("provisionApp (checks and replaced record)", () => {
         installed.push(dir)
         return { ok: true, record: record({ dir, version: "2.0.0" }) }
       },
-      installFromEntry: async offer => {
+      stageEntry: async offer => ({
+        slug: "notes",
+        tmpDir: join(root, "apps", ".tmp-notes"),
+        subdir: "",
+        discard: async () => {
+          discarded.push(offer.entry.version ?? "?")
+        },
+      }),
+      installStaged: async (_staged, offer) => {
         installed.push(offer.entry.version ?? "?")
         return { ok: true, record: record({ dir: join(root, "apps", "notes"), version: offer.entry.version }) }
       },
       now: () => new Date("2026-02-03T04:05:06.789Z"),
       ...extra,
     }
-    return { deps, installed }
+    return { deps, installed, discarded }
   }
 
   const deny = async () => ({ code: "acme-no-right", reason: "No right is recorded for this app." })
@@ -176,11 +193,89 @@ describe("provisionApp (checks and replaced record)", () => {
     expect(installed).toEqual([])
   })
 
-  it("a package that declares another id than the one asked is an error, and a folder is checked first", async () => {
+  it("a folder is checked against the id asked for", async () => {
     const { deps } = setup(undefined)
     expect(await provisionApp({ dir: join(root, "x"), appId: "@acme/other" }, deps)).toEqual({ ok: false, error: `The app at "${join(root, "x")}" is "@acme/notes", not "@acme/other".` })
-    const wrong = setup(undefined, { installFromEntry: async () => ({ ok: true, record: record({ dir: root, appId: "@acme/other" }) }) }, [{ entry: entry("1.0.0"), catalogUrl: "https://c.example/" }])
-    expect(await provisionApp({ appId: "@acme/notes" }, wrong.deps)).toMatchObject({ ok: false })
+  })
+
+  it("a package that declares another id is discarded before anything is installed or saved", async () => {
+    const offers = [{ entry: entry("1.0.0"), catalogUrl: "https://c.example/" }]
+    const mine = record({ dir: join(root, "gone"), source: remote("https://c.example/"), version: "1.0.0" })
+    const wrong = setup(mine, { readDirIdentity: async () => ({ id: "@acme/other" }) }, offers)
+    const out = await provisionApp({ appId: "@acme/notes" }, wrong.deps)
+    expect(out).toEqual({ ok: false, error: `The package declares "@acme/other", not "@acme/notes"; nothing was installed.` })
+    expect(wrong.installed).toEqual([])
+    expect(wrong.discarded).toEqual(["1.0.0"])
+    expect(existsSync(join(root, "apps", ".replaced"))).toBe(false)
+  })
+
+  it("a package whose APP.md cannot be read is discarded and nothing is installed", async () => {
+    const offers = [{ entry: entry("1.0.0"), catalogUrl: "https://c.example/" }]
+    const unreadable = setup(undefined, { readDirIdentity: async () => undefined }, offers)
+    expect(await provisionApp({ appId: "@acme/notes" }, unreadable.deps)).toMatchObject({ ok: false })
+    expect(unreadable.installed).toEqual([])
+    expect(unreadable.discarded).toEqual(["1.0.0"])
+  })
+
+  it("a package that would land in the folder of another app is discarded and nothing is written", async () => {
+    const offers = [{ entry: entry("1.0.0"), catalogUrl: "https://c.example/" }]
+    const other = record({ appId: "@other/notes", dir: join(root, "apps", "notes"), source: remote("https://c.example/") })
+    const clash = setup(undefined, {}, offers, [other])
+    const out = await provisionApp({ appId: "@acme/notes" }, clash.deps)
+    expect(out).toEqual({ ok: false, error: `The folder "${join(root, "apps", "notes")}" holds "@other/notes"; "@acme/notes" was not installed.` })
+    expect(clash.installed).toEqual([])
+    expect(clash.discarded).toEqual(["1.0.0"])
+    // An app inside that folder (a git subdir) counts too; the app itself does not.
+    const inside = setup(undefined, {}, offers, [record({ appId: "@other/notes", dir: join(root, "apps", "notes", "sub") })])
+    expect(await provisionApp({ appId: "@acme/notes" }, inside.deps)).toMatchObject({ ok: false })
+    const own = setup(record({ dir: join(root, "apps", "notes"), source: remote("https://c.example/"), version: "0.9.0" }), { probeFolder: async () => "present" }, offers)
+    expect(await provisionApp({ appId: "@acme/notes" }, own.deps)).toMatchObject({ ok: true, action: "updated" })
+  })
+
+  it("a folder that cannot be read is kept as folder-unavailable, and nothing is written", async () => {
+    const { deps, installed } = setup(record({ dir: join(root, "disk", "notes"), source: handSource, version: "1.0.0" }), { probeFolder: async () => "unavailable" })
+    const out = await provisionApp({ dir: join(root, "other") }, deps)
+    expect(out).toMatchObject({ ok: true, action: "kept", reason: "folder-unavailable", installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+    expect(installed).toEqual([])
+    expect(existsSync(join(root, "apps", ".replaced"))).toBe(false)
+  })
+
+  it("with a catalog named, only that catalog is read; a missing entry is an error, with no fallback to another catalog", async () => {
+    const offers = [{ entry: entry("1.0.0"), catalogUrl: "https://other.example/" }]
+    const { deps } = setup(undefined, { findCatalogOffers: async (_id, url) => (url === undefined ? offers : offers.filter(o => o.catalogUrl === url)) }, offers)
+    expect(await provisionApp({ appId: "@acme/notes", catalogUrl: "https://c.example/" }, deps)).toEqual({ ok: false, error: `The catalog "https://c.example/" does not list "@acme/notes".` })
+    // Even a lookup that falls back is cut to the named catalog.
+    const loose = setup(undefined, { findCatalogOffers: async () => offers }, offers)
+    expect(await provisionApp({ appId: "@acme/notes", catalogUrl: "https://c.example/" }, loose.deps)).toMatchObject({ ok: false })
+    expect(loose.installed).toEqual([])
+  })
+
+  it("the version the record has is looked up only in the catalog of the record, else of the offer", async () => {
+    const mine = record({ dir: join(root, "gone"), source: remote("https://c.example/"), version: "1.0.0" })
+    const offers = [
+      { entry: entry("3.0.0"), catalogUrl: "https://c.example/" },
+      { entry: entry("1.0.0"), catalogUrl: "https://other.example/" },
+    ]
+    const scoped = setup(mine, {}, offers)
+    await provisionApp({ appId: "@acme/notes" }, scoped.deps)
+    expect(scoped.installed).toEqual(["3.0.0"])
+    const noRecordCatalog = setup(record({ dir: join(root, "gone"), source: handSource, version: "1.0.0" }), {}, [
+      { entry: entry("3.0.0"), catalogUrl: "https://c.example/" },
+      { entry: entry("1.0.0"), catalogUrl: "https://other.example/" },
+    ])
+    await provisionApp({ appId: "@acme/notes" }, noRecordCatalog.deps)
+    expect(noRecordCatalog.installed).toEqual(["3.0.0"])
+  })
+
+  it("with no catalog named, the catalog the record came from is read first", async () => {
+    const mine = record({ dir: join(root, "apps", "notes"), source: remote("https://c.example/"), version: "0.9.0" })
+    const offers = [
+      { entry: entry("5.0.0"), catalogUrl: "https://other.example/" },
+      { entry: entry("1.0.0"), catalogUrl: "https://c.example/" },
+    ]
+    const { deps, installed } = setup(mine, { probeFolder: async () => "present" }, offers)
+    expect(await provisionApp({ appId: "@acme/notes" }, deps)).toMatchObject({ action: "updated" })
+    expect(installed).toEqual(["1.0.0"])
   })
 
   it("a catalog that lists nothing is an error", async () => {
@@ -199,6 +294,48 @@ describe("provisionApp (checks and replaced record)", () => {
     })
     await Promise.all([provisionApp({ dir: "/a" }, deps), provisionApp({ dir: "/b" }, deps)])
     expect(order).toEqual(["start /a", "end /a", "start /b", "end /b"])
+  })
+})
+
+describe("probeFolder", () => {
+  const err = (code: string) => Object.assign(new Error(code), { code })
+  const dirStat = { isDirectory: () => true }
+  const fileStat = { isDirectory: () => false }
+
+  it("a folder that is there is present; a path that is a file is absent", async () => {
+    expect(await probeFolder("/apps/notes", async () => dirStat)).toBe("present")
+    expect(await probeFolder("/apps/notes", async () => fileStat)).toBe("absent")
+  })
+
+  it("ENOENT and ENOTDIR are absent when no mount point is involved", async () => {
+    expect(await probeFolder("/home/me/apps/notes", async () => { throw err("ENOENT") })).toBe("absent")
+    expect(await probeFolder("/home/me/apps/notes", async () => { throw err("ENOTDIR") })).toBe("absent")
+  })
+
+  it("any other error is unavailable", async () => {
+    for (const code of ["EACCES", "EIO", "ETIMEDOUT", "EPERM"]) {
+      expect(await probeFolder("/home/me/apps/notes", async () => { throw err(code) })).toBe("unavailable")
+    }
+  })
+
+  it("under a mount point that is missing it is unavailable, and absent once the mount point is there", async () => {
+    for (const dir of ["/Volumes/Disk/apps/notes", "/media/me/Disk/apps/notes", "/mnt/disk/apps/notes"]) {
+      const gone = async (): Promise<never> => { throw err("ENOENT") }
+      expect(await probeFolder(dir, gone)).toBe("unavailable")
+      const mountedOnly = async (path: string) => {
+        if (path === dir) throw err("ENOENT")
+        return dirStat
+      }
+      expect(await probeFolder(dir, mountedOnly)).toBe("absent")
+    }
+  })
+
+  it("names the mount point of a path", () => {
+    expect(mountRootOf("/Volumes/Disk/apps/notes")).toBe("/Volumes/Disk")
+    expect(mountRootOf("/media/me/Disk/x")).toBe("/media/me/Disk")
+    expect(mountRootOf("/mnt/disk")).toBe("/mnt/disk")
+    expect(mountRootOf("/home/me/apps")).toBeUndefined()
+    expect(mountRootOf("/Volumes")).toBeUndefined()
   })
 })
 

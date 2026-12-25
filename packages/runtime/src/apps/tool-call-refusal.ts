@@ -12,6 +12,11 @@ export function appToolCallRefusal(tool: string): string | undefined {
   if (tool === "app_link_mint") {
     return `app_tool_call: "app_link_mint" is a privileged daemon action, never reachable via app_tool_call.`
   }
+  // An install on the host's own initiative is never started from an app's page: it must go
+  // through `app_install`, which asks the user to confirm.
+  if (tool === "app_provision") {
+    return `app_tool_call: "app_provision" runs on the host's own initiative; use app_install.`
+  }
   // Defense in depth: `app_tool_call` is a gateway meta-tool, never a real
   // inner tool. The app UI route refuses a nested meta-call while unwrapping
   // it; refusing it here as well keeps every gateway surface (MCP verb,

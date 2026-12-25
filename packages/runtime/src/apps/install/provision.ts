@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
 import { mkdir, stat, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { isCatalogUpdate, type AppCatalogEntry } from "../catalog.js"
 import type { AppSource, InstalledApp } from "../registry.js"
 
@@ -40,7 +40,7 @@ export interface ProvisionRefusal {
 export type ProvisionCheck = (candidate: ProvisionCandidate) => Promise<ProvisionRefusal | undefined>
 
 export type ProvisionAction = "installed" | "updated" | "unchanged" | "kept" | "refused"
-export type ProvisionKeptReason = "installed-by-hand" | "other-source" | "data-location" | "refused"
+export type ProvisionKeptReason = "installed-by-hand" | "other-source" | "data-location" | "folder-unavailable" | "refused"
 
 export interface ProvisionResult {
   readonly appId: string
@@ -62,10 +62,13 @@ export interface ProvisionResult {
 
 export type ProvisionOutcome = ({ readonly ok: true } & ProvisionResult) | { readonly ok: false; readonly error: string }
 
+/** `present`; `absent` (the folder, and its mount point if it has one, are really gone); `unavailable` (any other case: a disk that is not mounted, a read error). */
+export type FolderState = "present" | "absent" | "unavailable"
+
 export interface ProvisionFacts {
   readonly existing?: { readonly source?: AppSource }
-  /** The recorded folder of the existing app is still there. */
-  readonly existingDirExists: boolean
+  /** Where the recorded folder of the existing app is: there, really absent, or cannot be told. */
+  readonly existingDir: FolderState
   readonly offer:
     | { readonly kind: "dir"; readonly sameDir: boolean; readonly newer: boolean }
     | { readonly kind: "catalog"; readonly sameCatalog: boolean; readonly isUpdate: boolean }
@@ -77,7 +80,7 @@ export type ProvisionDecision =
   | { readonly action: "install-replacing" }
   | { readonly action: "update" }
   | { readonly action: "unchanged" }
-  | { readonly action: "keep"; readonly reason: "installed-by-hand" | "other-source" }
+  | { readonly action: "keep"; readonly reason: "installed-by-hand" | "other-source" | "folder-unavailable" }
 
 const isRemote = (source: AppSource | undefined): boolean => source !== undefined && source.kind !== "local"
 
@@ -86,7 +89,8 @@ export function decideProvision(facts: ProvisionFacts): ProvisionDecision {
   const { existing, offer } = facts
   if (existing === undefined) return { action: "install" }
   if (offer.kind === "dir" && offer.sameDir) return offer.newer ? { action: "update" } : { action: "unchanged" }
-  if (!facts.existingDirExists) return { action: "install-replacing" }
+  if (facts.existingDir === "unavailable") return { action: "keep", reason: "folder-unavailable" }
+  if (facts.existingDir === "absent") return { action: "install-replacing" }
   if (offer.kind === "catalog" && offer.sameCatalog && isRemote(existing.source)) {
     return offer.isUpdate ? { action: "update" } : { action: "unchanged" }
   }
@@ -97,18 +101,35 @@ type InstallResult =
   | { ok: true; record: InstalledApp; warnings?: string[] }
   | { ok: false; error: string }
 
-export interface ProvisionDeps {
+/** A package fetched into a temporary folder, not yet swapped in. */
+export interface ProvisionStaged {
+  /** Folder name under the apps folder the package would be swapped into. */
+  readonly slug: string
+  readonly tmpDir: string
+  /** Path of the app inside the staged tree (`""` when it is the root). */
+  readonly subdir: string
+  readonly discard: () => Promise<void>
+}
+
+export interface ProvisionDeps<S extends ProvisionStaged = ProvisionStaged> {
   readonly getApp: (appId: string) => InstalledApp | undefined
+  /** Every installed app, to see whose folder a package would land in. */
+  readonly listApps: () => readonly InstalledApp[]
   /** `<daemon dir>/apps`: the previous record of a replaced app is saved under `.replaced/`. */
   readonly appsDir: string
   /** The `id` and `version` the APP.md of a folder declares, or undefined when it cannot be read. */
   readonly readDirIdentity: (dir: string) => Promise<{ id: string; version?: string } | undefined>
-  /** Every catalog entry for an app, the ones of `catalogUrl` first. */
+  /** Every catalog entry for an app; with `catalogUrl`, only the ones of that catalog. */
   readonly findCatalogOffers: (appId: string, catalogUrl?: string) => Promise<readonly ProvisionCatalogOffer[]>
   /** The message of the data-location control for this app and folder, or undefined when the location is allowed. */
   readonly checkDataLocation: (appId: string, dir: string, previousDataDir?: string) => Promise<string | undefined>
+  /** Where a folder is (default: `probeFolder`). */
+  readonly probeFolder?: (dir: string) => Promise<FolderState>
   readonly installFromDir: (dir: string) => Promise<InstallResult>
-  readonly installFromEntry: (offer: ProvisionCatalogOffer) => Promise<InstallResult>
+  /** Fetch a catalog entry's package into a temporary folder. Nothing is installed. */
+  readonly stageEntry: (offer: ProvisionCatalogOffer) => Promise<S>
+  /** Swap a staged package in and install it. */
+  readonly installStaged: (staged: S, offer: ProvisionCatalogOffer) => Promise<InstallResult>
   /** Checks such as a usage right. None given: everything passes. */
   readonly check?: ProvisionCheck
   readonly now?: () => Date
@@ -122,11 +143,43 @@ const realOf = (p: string): string => {
   }
 }
 
-async function isDirectory(p: string): Promise<boolean> {
+const MOUNT_ROOT = [/^(\/Volumes\/[^/]+)(?:\/|$)/, /^(\/media\/[^/]+\/[^/]+)(?:\/|$)/, /^(\/mnt\/[^/]+)(?:\/|$)/]
+
+/** The mount point a path lives under (`/Volumes/<name>`, `/media/<user>/<name>`, `/mnt/<name>`), if it is under one. */
+export function mountRootOf(path: string): string | undefined {
+  for (const re of MOUNT_ROOT) {
+    const m = re.exec(path)
+    if (m?.[1] !== undefined) return m[1]
+  }
+  return undefined
+}
+
+const ABSENT = new Set(["ENOENT", "ENOTDIR"])
+const codeOf = (err: unknown): string | undefined => (err as { code?: string } | null)?.code
+
+/**
+ * Where a folder is. Only ENOENT / ENOTDIR count as absent, and not when the
+ * folder sits under a mount point that is itself missing (an unplugged disk):
+ * that, and every other error, is `unavailable`. `statDir` is injectable, so
+ * this runs without a real disk.
+ */
+export async function probeFolder(
+  dir: string,
+  statDir: (path: string) => Promise<{ isDirectory(): boolean }> = stat,
+): Promise<FolderState> {
   try {
-    return (await stat(p)).isDirectory()
+    return (await statDir(dir)).isDirectory() ? "present" : "absent"
+  } catch (err) {
+    if (!ABSENT.has(codeOf(err) ?? "")) return "unavailable"
+  }
+  const root = mountRootOf(dir)
+  if (root === undefined) return "absent"
+  if (root === dir) return "unavailable"
+  try {
+    await statDir(root)
+    return "absent"
   } catch {
-    return false
+    return "unavailable"
   }
 }
 
@@ -165,7 +218,7 @@ async function guardedCheck(check: ProvisionCheck | undefined, candidate: Provis
 }
 
 /** Provision an app. Never moves, copies or deletes data; never retries. */
-export async function provisionApp(request: ProvisionRequest, deps: ProvisionDeps): Promise<ProvisionOutcome> {
+export async function provisionApp<S extends ProvisionStaged>(request: ProvisionRequest, deps: ProvisionDeps<S>): Promise<ProvisionOutcome> {
   if ("dir" in request) {
     const identity = await deps.readDirIdentity(request.dir)
     if (identity === undefined) return { ok: false, error: `Cannot read the app at "${request.dir}".` }
@@ -177,15 +230,20 @@ export async function provisionApp(request: ProvisionRequest, deps: ProvisionDep
   return withLock(request.appId, () => provisionCatalog(request, deps))
 }
 
+type Prepared = { readonly error: string } | { readonly install: () => Promise<InstallResult> }
+
 interface Write {
   readonly candidate: ProvisionCandidate
-  readonly install: () => Promise<InstallResult>
+  /** Runs after the checks and before anything is written; may refuse. */
+  readonly prepare: () => Promise<Prepared>
   readonly offeredVersion?: string
 }
 
-async function provisionDir(dir: string, identity: { id: string; version?: string }, deps: ProvisionDeps): Promise<ProvisionOutcome> {
+const folderOf = (deps: { readonly probeFolder?: (dir: string) => Promise<FolderState> }, dir: string): Promise<FolderState> => (deps.probeFolder ?? probeFolder)(dir)
+
+async function provisionDir<S extends ProvisionStaged>(dir: string, identity: { id: string; version?: string }, deps: ProvisionDeps<S>): Promise<ProvisionOutcome> {
   const existing = deps.getApp(identity.id)
-  const existingDirExists = existing !== undefined && (await isDirectory(existing.dir))
+  const existingDir: FolderState = existing === undefined ? "absent" : await folderOf(deps, existing.dir)
   const sameDir = existing !== undefined && realOf(existing.dir) === realOf(dir)
   let newer = false
   if (existing !== undefined && sameDir) {
@@ -194,47 +252,76 @@ async function provisionDir(dir: string, identity: { id: string; version?: strin
       (mtime !== undefined && mtime > Date.parse(existing.updatedAt)) ||
       (identity.version !== undefined && identity.version !== existing.version)
   }
-  const decision = decideProvision({ ...(existing !== undefined ? { existing } : {}), existingDirExists, offer: { kind: "dir", sameDir, newer } })
+  const decision = decideProvision({ ...(existing !== undefined ? { existing } : {}), existingDir, offer: { kind: "dir", sameDir, newer } })
   const write: Write = {
     candidate: { appId: identity.id, ...(identity.version !== undefined ? { version: identity.version } : {}), dir },
-    install: () => deps.installFromDir(dir),
+    prepare: async () => ({ install: () => deps.installFromDir(dir) }),
     ...(identity.version !== undefined ? { offeredVersion: identity.version } : {}),
   }
   return carryOut(identity.id, existing, decision, write, dir, deps)
 }
 
-async function provisionCatalog(request: { appId: string; catalogUrl?: string }, deps: ProvisionDeps): Promise<ProvisionOutcome> {
-  const offers = await deps.findCatalogOffers(request.appId, request.catalogUrl)
-  const offer = offers[0]
-  if (offer === undefined) return { ok: false, error: `No catalog lists "${request.appId}".` }
+/** Stage the package, and refuse it, with nothing written, unless it is the asked app and lands in no other app's folder. */
+async function prepareEntry<S extends ProvisionStaged>(appId: string, offer: ProvisionCatalogOffer, deps: ProvisionDeps<S>): Promise<Prepared> {
+  let staged: S
+  try {
+    staged = await deps.stageEntry(offer)
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+  const refuse = async (error: string): Promise<Prepared> => {
+    await staged.discard().catch(() => undefined)
+    return { error }
+  }
+  const identity = await deps.readDirIdentity(staged.subdir === "" ? staged.tmpDir : join(staged.tmpDir, staged.subdir))
+  if (identity === undefined) return refuse(`The package for "${appId}" has no readable APP.md; nothing was installed.`)
+  if (identity.id !== appId) return refuse(`The package declares "${identity.id}", not "${appId}"; nothing was installed.`)
+  const target = resolve(deps.appsDir, staged.slug)
+  const holder = deps.listApps().find(a => a.appId !== appId && (resolve(a.dir) === target || resolve(a.dir).startsWith(target + sep)))
+  if (holder !== undefined) {
+    return refuse(`The folder "${target}" holds "${holder.appId}"; "${appId}" was not installed.`)
+  }
+  return { install: () => deps.installStaged(staged, offer) }
+}
+
+async function provisionCatalog<S extends ProvisionStaged>(request: { appId: string; catalogUrl?: string }, deps: ProvisionDeps<S>): Promise<ProvisionOutcome> {
+  const found = await deps.findCatalogOffers(request.appId, request.catalogUrl)
   const existing = deps.getApp(request.appId)
-  const existingDirExists = existing !== undefined && (await isDirectory(existing.dir))
-  const catalogId = existing?.source !== undefined && existing.source.kind !== "local" ? existing.source.catalogId : undefined
-  const sameCatalog = catalogId !== undefined && catalogId.url === offer.catalogUrl && catalogId.appId === request.appId
+  const recordedCatalog = existing?.source !== undefined && existing.source.kind !== "local" ? existing.source.catalogId : undefined
+  // With no catalog named, the one the record came from is read first.
+  const offers = request.catalogUrl !== undefined ? found.filter(o => o.catalogUrl === request.catalogUrl) : found
+  const offer = offers.find(o => o.catalogUrl === recordedCatalog?.url) ?? offers[0]
+  if (offer === undefined) {
+    return { ok: false, error: request.catalogUrl !== undefined ? `The catalog "${request.catalogUrl}" does not list "${request.appId}".` : `No catalog lists "${request.appId}".` }
+  }
+  const existingDir: FolderState = existing === undefined ? "absent" : await folderOf(deps, existing.dir)
+  const sameCatalog = recordedCatalog !== undefined && recordedCatalog.url === offer.catalogUrl && recordedCatalog.appId === request.appId
   const isUpdate = existing !== undefined && sameCatalog && isCatalogUpdate(existing, offer.entry)
-  const decision = decideProvision({ ...(existing !== undefined ? { existing } : {}), existingDirExists, offer: { kind: "catalog", sameCatalog, isUpdate } })
-  // The folder is gone: the version the record has comes first, when a catalog still lists it.
+  const decision = decideProvision({ ...(existing !== undefined ? { existing } : {}), existingDir, offer: { kind: "catalog", sameCatalog, isUpdate } })
+  // The folder is gone: the version the record has comes first, when the catalog the record came from (or, failing that,
+  // the offer's own) still lists it. The same id in another catalog may be another app.
   let chosen = offer
   if (decision.action === "install-replacing" && existing?.version !== undefined && offer.entry.version !== existing.version) {
-    const same = offers.find(o => o.entry.version === existing.version)
+    const scope = recordedCatalog?.url ?? offer.catalogUrl
+    const same = offers.find(o => o.catalogUrl === scope && o.entry.version === existing.version)
     if (same !== undefined) chosen = same
   }
   const entryVersion = chosen.entry.version
   const write: Write = {
     candidate: { appId: request.appId, ...(entryVersion !== undefined ? { version: entryVersion } : {}), catalogUrl: chosen.catalogUrl },
-    install: () => deps.installFromEntry(chosen),
+    prepare: () => prepareEntry(request.appId, chosen, deps),
     ...(entryVersion !== undefined ? { offeredVersion: entryVersion } : {}),
   }
   return carryOut(request.appId, existing, decision, write, undefined, deps)
 }
 
-async function carryOut(
+async function carryOut<S extends ProvisionStaged>(
   appId: string,
   existing: InstalledApp | undefined,
   decision: ProvisionDecision,
   write: Write,
   dir: string | undefined,
-  deps: ProvisionDeps,
+  deps: ProvisionDeps<S>,
 ): Promise<ProvisionOutcome> {
   const installedVersion = existing?.version
   const versions = {
@@ -245,7 +332,10 @@ async function carryOut(
     return { ok: true, appId, action: "unchanged", ...versions, ...(existing !== undefined ? { record: existing } : {}) }
   }
   if (decision.action === "keep") {
-    const message = `"${appId}" is already installed from ${existing === undefined ? "another place" : describeSource(existing)}; kept as it is.`
+    const message =
+      decision.reason === "folder-unavailable"
+        ? `"${appId}" was not replaced: its folder ${existing?.dir ?? ""} cannot be read right now (a disk may be disconnected). Nothing was changed.`
+        : `"${appId}" is already installed from ${existing === undefined ? "another place" : describeSource(existing)}; kept as it is.`
     return { ok: true, appId, action: "kept", reason: decision.reason, message, ...versions, ...(existing !== undefined ? { record: existing } : {}) }
   }
   // From here the call would write: the checks come first, and nothing is written when one refuses.
@@ -266,6 +356,8 @@ async function carryOut(
   if (location !== undefined) {
     return stopped("data-location", `"${appId}" was not replaced: ${location}. Move its data with app_data_relocate, then install it again.`)
   }
+  const prepared = await write.prepare()
+  if ("error" in prepared) return { ok: false, error: prepared.error }
   let replacedRecordPath: string | undefined
   if (decision.action === "install-replacing" && existing !== undefined) {
     const stamp = (deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, "-")
@@ -274,11 +366,8 @@ async function carryOut(
     await mkdir(folder, { recursive: true })
     await writeFile(replacedRecordPath, `${JSON.stringify(existing, null, 2)}\n`, "utf8")
   }
-  const result = await write.install()
+  const result = await prepared.install()
   if (!result.ok) return { ok: false, error: result.error }
-  if (result.record.appId !== appId) {
-    return { ok: false, error: `The package installed "${result.record.appId}", but "${appId}" was asked for.` }
-  }
   return {
     ok: true,
     appId,
