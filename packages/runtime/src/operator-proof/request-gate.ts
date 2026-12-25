@@ -134,6 +134,22 @@ export async function admitHttpAct(
   return false
 }
 
+/**
+ * Hold a request that carries a proof until its body is complete, then let it
+ * go on to its route (which judges the proof where it needs it). False when
+ * the body went over the held limit: answered 413 here.
+ */
+export async function admitBodyForProof(req: IncomingMessage, res: ServerResponse, tap: BodyTap, presented: boolean): Promise<boolean> {
+  if (presented) await tap.complete
+  if (tap.overflowed()) {
+    send(res, 413, { error: "payload_too_large" })
+    req.resume()
+    return false
+  }
+  tap.release()
+  return true
+}
+
 /** Does this act need the gate (is it closed, or is the setting not known fresh)? */
 export function maybeClosed(act: ReservedAct): boolean {
   const known = peekRefusedActs()

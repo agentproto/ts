@@ -25,7 +25,8 @@ import { isLoopbackDirect } from "./loopback.js"
 import { plausibleProof } from "./proof.js"
 import { runWithReach } from "../apps/isolated/reach.js"
 import { observeReservedAct } from "./reserved-acts.js"
-import { admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
+import { admitBodyForProof, admitHttpAct, maybeClosed, NO_BODY_TAP, sendRefusalError, tapBody, type BodyTap } from "./request-gate.js"
+import { configureProofKindOf, originAsTokenClosed } from "./origin-acceptance.js"
 import { refuseIf } from "./decision.js"
 import { refusedActs } from "./policy.js"
 import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
@@ -135,6 +136,18 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
   }
 }
 
+const handles = new WeakMap<IncomingMessage, ProofHandle>()
+
+/**
+ * The caller proof of this request, for a gate that has to judge it where it is: the handle `withRequestProof` made (complete once the body was
+ * received, which the gate guarantees when `originAsToken` is closed), else one made now (a WebSocket upgrade has no body).
+ */
+export function callerProofOfRequest(req: IncomingMessage): CallerProof {
+  return (handles.get(req) ?? proofHandle(req)).current()
+}
+
+configureProofKindOf(req => callerProofOfRequest(req).kind)
+
 let warnedCounting = false
 
 /** Counting is observation: it never throws. A failure is logged once and the request goes on. */
@@ -146,6 +159,13 @@ function safely(fn: () => void): void {
     warnedCounting = true
     console.warn(`[identity] reserved-act counting failed once (${err instanceof Error ? err.constructor.name : "error"}); counting continues, requests are not affected`)
   }
+}
+
+/** Hold the body of a request that carries a proof until it is complete, then run it: the proof is judged by the gate that asks for it, once. */
+function admitProofBody(req: IncomingMessage, res: ServerResponse, handle: ProofHandle & { tap: BodyTap | undefined; presented: boolean }, run: () => void): void {
+  admitBodyForProof(req, res, handle.tap ?? NO_BODY_TAP, handle.presented)
+    .then(allowed => (allowed ? run() : undefined))
+    .catch(() => (res.headersSent ? undefined : sendRefusalError(res)))
 }
 
 /**
@@ -170,20 +190,27 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     // (pinned by `anonymous-refusal.test.ts`). So a scope never needs to be known before the gate.
     const ownChannel = route?.proven === true
     const gated = route !== undefined && !ownChannel && maybeClosed(route.act)
-    const handle = proofHandle(req, gated)
+    // `defaults.identity.originAsToken` closed: a proof may stand in for the token, and it is bound to the body, so a request that carries one is held until its body is complete.
+    const proofForToken = !isMcp && originAsTokenClosed()
+    const handle = proofHandle(req, gated || proofForToken)
+    handles.set(req, handle)
     const run = (): void => runWithProof(handle, () => runWithReach(req, () => handler(req, res)))
     if (isMcp && !route) {
       res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
       return run()
     }
-    if (!route) return run()
+    if (!route) return proofForToken && handle.presented ? admitProofBody(req, res, handle, run) : run()
     // Counted for every reserved route, a channel route (proven by its own channel, never refused here) included.
     let refused = false
     res.once("finish", () => safely(() => (!refused && res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label, handle.client) : undefined)))
-    if (ownChannel || !gated) return run()
+    if (ownChannel || !gated) return proofForToken && handle.presented ? admitProofBody(req, res, handle, run) : run()
     // The gate cannot throw into the server: a failure of the gate (or of the route it let through) is a plain 500.
-    admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented)
+    // When a proof may stand in for the token too, the body is complete before anything is judged (a refused request never reaches its route, so letting its body go early is harmless).
+    const bodyIn = proofForToken && handle.presented ? admitBodyForProof(req, res, handle.tap ?? NO_BODY_TAP, handle.presented) : Promise.resolve(true)
+    bodyIn
+      .then(inFull => (inFull ? admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented) : undefined))
       .then(allowed => {
+        if (allowed === undefined) return undefined
         if (allowed) return run()
         refused = true
         // A body over the held limit was answered 413: no proof was judged, it is not a reserved-act call.

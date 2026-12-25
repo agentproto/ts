@@ -49,6 +49,7 @@ import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./c
 import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
 import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
 import { currentCallerProof, currentClientKind } from "./context.js"
+import { tokenlessAcceptancesReport } from "./origin-acceptance.js"
 import type { ClientKind } from "./client-kind.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
@@ -308,9 +309,9 @@ export function reservedActsReport(): {
 }
 
 /** The report plus the active setting (`anonymousOperator`), read now. */
-export async function reservedActsReportFresh(): Promise<ReturnType<typeof reservedActsReport> & { anonymousOperator: AnonymousOperatorSetting; anonymousOperatorProblem: string | null }> {
+export async function reservedActsReportFresh(): Promise<ReturnType<typeof reservedActsReport> & ReturnType<typeof tokenlessAcceptancesReport> & { anonymousOperator: AnonymousOperatorSetting; anonymousOperatorProblem: string | null }> {
   const anonymousOperator = await anonymousOperatorSetting()
-  return { ...reservedActsReport(), anonymousOperator, anonymousOperatorProblem: anonymousOperatorProblem() ?? null }
+  return { ...reservedActsReport(), anonymousOperator, anonymousOperatorProblem: anonymousOperatorProblem() ?? null, ...tokenlessAcceptancesReport() }
 }
 
 /** Test helper: forget every count and every remembered tool name. */

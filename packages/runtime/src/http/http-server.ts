@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, configureOpenRoutes, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport, nativeApprovalsReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, configureOpenRoutes, acceptedBy, acceptedWithoutToken, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport, nativeApprovalsReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -803,27 +803,22 @@ export async function startHttpServer(
     // 1. Header bearer token.
     const header = req.headers.authorization
     const expected = `Bearer ${opts.token}`
-    if (header === expected) return "ok"
+    if (header === expected) return acceptedBy(req, "token")
 
     // 2. ?token=<token> in the URL (WS upgrade convenience).
     const urlStr = req.url ?? ""
     if (urlStr.includes("?")) {
       const qs = new URLSearchParams(urlStr.slice(urlStr.indexOf("?") + 1))
       const qsToken = qs.get("token")
-      if (qsToken && qsToken === opts.token) return "ok"
+      if (qsToken && qsToken === opts.token) return acceptedBy(req, "token")
     }
 
-    // 3. Origin allowlist (browser path).
+    // 3-5. No token: an allowed `Origin` (browser path), a widget embed token (`?et=`, `embedTokenTrusted`: the blob: document of an MCP-Apps host has an
+    // opaque origin), or a same-origin read from a daemon app page (`sameOriginAppUiRead`); with `defaults.identity.originAsToken` closed, a valid proof
+    // stands in for them and `Origin` and same-origin no longer do (operator-proof/origin-acceptance.ts). The path taken is counted at `GET /identity`.
     const origin = req.headers.origin
-    if (typeof origin === "string" && originAllowed(origin)) return "ok"
-
-    // 4. A valid per-boot widget embed token (`?et=`, see
-    //    `embedTokenTrusted`) — the MCP-Apps widget path, whose blob:
-    //    document has an opaque origin no allowlist can name.
-    if (embedTokenTrusted(req)) return "ok"
-
-    // 5. A same-origin read from one of the daemon's own app UI pages.
-    if (sameOriginAppUiRead(req)) return "ok"
+    const facts = { origin: typeof origin === "string" && originAllowed(origin), widget: embedTokenTrusted(req), sameOrigin: sameOriginAppUiRead(req) }
+    if (acceptedWithoutToken(req, facts)) return "ok"
 
     return header ? "bad" : "missing"
   }
