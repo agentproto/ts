@@ -29,6 +29,7 @@ describe("mail-triage app", () => {
       "mailtriage.run.list",
       "mailtriage.run.open",
       "mailtriage.run.record",
+      "mailtriage.run.undo.record",
       "mailtriage.settings.set",
     ])
     expect(tools.every(t => t.approval === "auto")).toBe(true)
@@ -43,6 +44,7 @@ describe("mail-triage app", () => {
       "mailtriage_run_list",
       "mailtriage_run_open",
       "mailtriage_run_record",
+      "mailtriage_run_undo_record",
       "mailtriage_settings_set",
     ])
   })

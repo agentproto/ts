@@ -18,6 +18,7 @@ export type McpServerFactory<R> = (
   profile?: readonly string[],
   requestBaseUrl?: string,
   appCallToken?: string,
+  bareClaim?: boolean,
 ) => R
 
 /**
@@ -42,7 +43,7 @@ export function withSessionRestrictions<R>(
   const apps = exposed?.apps ?? (() => [])
   const known = (id: string) => sessions.get(id) ?? spawningCallerContext(id)
   const recordedFor = (id: string) => known(id)?.toolRestrictions
-  // Held weakly: the expander goes away with the sessions registry of this gateway, and is only asked about its own sessions.
+  // Only the sessions registry is held weakly: once it is gone, the expander owns no session and removes itself the next time it is asked.
   if (exposed) {
     const own = new WeakRef(sessions)
     const remove = addGrantExpander({
@@ -53,7 +54,7 @@ export function withSessionRestrictions<R>(
       },
     })
   }
-  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken) => {
+  return (denyTools, callerSessionId, origin, deferred, allowTools, surface, credentialSessionId, profile, requestBaseUrl, appCallToken, bareClaim) => {
     const records = [...new Set([callerSessionId, credentialSessionId].filter((id): id is string => id !== undefined))]
       .map(recordedFor)
       .filter((r): r is SessionToolRestrictions => r !== undefined)
@@ -78,6 +79,7 @@ export function withSessionRestrictions<R>(
       profile ?? recordedProfile?.split(","),
       requestBaseUrl,
       appCallToken,
+      bareClaim,
     )
   }
 }
