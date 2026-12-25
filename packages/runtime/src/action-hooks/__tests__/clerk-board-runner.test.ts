@@ -78,6 +78,39 @@ describe("createBoardClerkRunner", () => {
     expect(lines[0]).not.toContain("budget")
   })
 
+  it("a ledger getter that throws (the const not built yet) gives an error report, not an exception", () => {
+    const { sessions } = setup()
+    const lines: string[] = []
+    const run = createBoardClerkRunner({
+      sessions,
+      ledger: () => {
+        throw new ReferenceError("Cannot access 'taskLedger' before initialization")
+      },
+      readTurns: () => TURNS,
+      log: l => lines.push(l),
+    })
+    const result = run(input("pm"))
+    expect(result).toMatchObject({ created: 0, deferred: 0 })
+    expect(result.errors).toHaveLength(1)
+    expect(result.errors[0]).toContain("before initialization")
+    expect(lines).toHaveLength(1)
+  })
+
+  it("a transcript read that throws gives an error report, not an exception", () => {
+    const { ledger, sessions } = setup()
+    const run = createBoardClerkRunner({
+      sessions,
+      ledger: () => ledger,
+      readTurns: () => {
+        throw new Error("EIO")
+      },
+      log: () => {},
+    })
+    const result = run(input("pm"))
+    expect(result.created).toBe(0)
+    expect(result.errors).toEqual(["the transcript could not be read: EIO"])
+  })
+
   it("logs nothing for a clean pass", () => {
     const { ledger, sessions } = setup()
     const lines: string[] = []

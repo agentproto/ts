@@ -123,16 +123,16 @@ export function createClerkReaction(opts: ClerkReactionOptions): ClerkReaction {
     if (inFlight.has(sessionId)) return { ok: true, outcomeRef: "skipped:single_flight" }
     inFlight.add(sessionId)
     try {
-      // Same order as the pass runner: the board arm first.
-      const outcomeRef = config.run.board
-        ? "board"
-        : config.run.routine
-          ? `routine:${config.run.routine}`
+      // Same order as the pass runner: routine, then board, then command.
+      const outcomeRef = config.run.routine
+        ? `routine:${config.run.routine}`
+        : config.run.board
+          ? "board"
           : config.run.command
             ? `command:${basename(config.run.command)}`
             : "skipped:config"
       const result = await opts.runPass({ sessionId, session, config })
-      if (config.run.board) return { ok: true, outcomeRef: boardOutcomeRef(result) }
+      if (!config.run.routine && config.run.board) return { ok: true, outcomeRef: boardOutcomeRef(result) }
       if (!config.run.routine && config.run.command) {
         if (
           result !== null &&

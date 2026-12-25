@@ -146,19 +146,19 @@ export function createClerkPassRunner(opts: ClerkPassRunnerOptions) {
   return async function runClerkPass(input: ClerkPassInput): Promise<unknown> {
     const config: ClerkHookConfig = input.config
     const run = config.run
-    // The BOARD arm comes first: it is the daemon's own pass, and the
-    // arms are exclusive (the merge never leaves two of them set).
-    if (run.board) {
-      if (!opts.runBoardClerk) {
-        throw new Error("clerk hook names the board pass but no board clerk is wired")
-      }
-      return await opts.runBoardClerk(input)
-    }
     if (run.routine) {
       if (!opts.triggerRoutine) {
         throw new Error("clerk hook names a routine but no routine trigger is wired")
       }
       return await opts.triggerRoutine(run.routine)
+    }
+    // The routine wins, then the board arm, then the command (the merge never
+    // leaves two of them set; a programmatic config might).
+    if (run.board) {
+      if (!opts.runBoardClerk) {
+        throw new Error("clerk hook names the board pass but no board clerk is wired")
+      }
+      return await opts.runBoardClerk(input)
     }
     if (run.command) {
       // `$SESSION_ID` in an arg is replaced by the id of the session the

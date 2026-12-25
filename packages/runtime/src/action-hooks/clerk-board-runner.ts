@@ -25,20 +25,34 @@ export interface BoardClerkRunnerOptions {
 
 const MAX_LOGGED_ERROR_CHARS = 200
 
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Never throws: a throw would make the durable reaction retry the pass instead of recording `board:failed`. */
 export function createBoardClerkRunner(opts: BoardClerkRunnerOptions): (input: ClerkPassInput) => BoardClerkPassResult {
   const readTurns = opts.readTurns ?? readRecentTurnsSync
   const log = opts.log ?? ((line: string): void => console.warn(line))
   return input => {
-    const empty = (error: string): BoardClerkPassResult => ({ boardId: "", created: 0, skipped: 0, items: [], errors: [error] })
-    const ledger = opts.ledger()
     const refuse = (error: string): BoardClerkPassResult => {
-      log(`[clerk-board] pass for ${input.sessionId}: ${error}`)
-      return empty(error)
+      log(`[clerk-board] pass for ${input.sessionId}: ${error.slice(0, MAX_LOGGED_ERROR_CHARS)}`)
+      return { boardId: "", created: 0, skipped: 0, deferred: 0, items: [], errors: [error] }
+    }
+    // The getter reads a `const` the gateway builds after the clerk: read too early, it throws.
+    let ledger: BoardClerkLedger | undefined
+    try {
+      ledger = opts.ledger()
+    } catch (err) {
+      return refuse(`the task ledger is not available: ${messageOf(err)}`)
     }
     if (!ledger) return refuse("the task ledger is not available")
     const eventsPath = opts.sessions.get(input.sessionId)?.eventsPath
     if (!eventsPath) return refuse(`session ${input.sessionId} has no transcript to read`)
-    const result = runBoardClerkPass({ sessionId: input.sessionId, turns: readTurns(eventsPath), config: input.config, ledger })
+    let turns: BoardClerkTurn[]
+    try {
+      turns = readTurns(eventsPath)
+    } catch (err) {
+      return refuse(`the transcript could not be read: ${messageOf(err)}`)
+    }
+    const result = runBoardClerkPass({ sessionId: input.sessionId, turns, config: input.config, ledger })
     // Counts and the first ledger error only: never the sentences the agent wrote.
     if (result.errors.length > 0) {
       log(`[clerk-board] pass for ${input.sessionId}: ${result.errors.length} error(s), ${result.created} written; first: ${result.errors[0]!.slice(0, MAX_LOGGED_ERROR_CHARS)}`)

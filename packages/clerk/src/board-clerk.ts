@@ -293,10 +293,14 @@ export interface BoardClerkPassResult {
   boardId: string
   /** How many rows were written. */
   created: number
-  /** How many extracted items were skipped (already on the board, or
-   *  filtered out by the config). */
+  /** How many items were set aside: already on the board (closed rows
+   *  included), refused or already answered by the ledger. */
   skipped: number
-  /** The items the pass considered. */
+  /** How many items still to write were left for a later pass because the
+   *  `maxItems` budget was spent. They keep their transcript order, so the
+   *  next pass takes up where this one stopped. Not counted in `skipped`. */
+  deferred: number
+  /** The items this pass tried to write (at most `maxItems`). */
   items: BoardItem[]
   /** Errors the ledger returned (one per refused write). */
   errors: string[]
@@ -308,8 +312,9 @@ export function boardRunOf(config: ClerkHookConfig): ClerkBoardRun | undefined {
   return config.run?.board
 }
 
-/** The idempotency key of one item: stable across a replay of the same pass,
- *  and across sessions' reformulations that normalize to the same text. */
+/** The idempotency key of one item: per session, kind and normalized source
+ *  text. A replay of the same pass gets the same key; another session, or
+ *  another kind, gets another. */
 export function boardItemKey(sessionId: string, item: BoardItem): string {
   const digest = createHash("sha1").update(normalizeBoardTitle(item.source)).digest("hex").slice(0, 16)
   return `clerk-board:${sessionId}:${item.kind}:${digest}`
@@ -318,8 +323,13 @@ export function boardItemKey(sessionId: string, item: BoardItem): string {
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
- * Run the board pass: extract the items, diff them against the board's
- * existing rows, and write what is missing.
+ * Run the board pass: extract the items, set aside those already on the board,
+ * and write what is missing, at most `maxItems` per pass.
+ *
+ * The budget applies to what is left to write, in transcript order: an item
+ * already on the board never spends it, and what does not fit is reported as
+ * `deferred` and picked up by the next pass (the same turns, replayed, make
+ * progress instead of reconsidering the same first items).
  *
  * The pass never throws: a ledger that throws or refuses is reported in
  * `errors`, and the remaining items are still attempted. Running it twice on
@@ -332,41 +342,42 @@ export function runBoardClerkPass(input: BoardClerkPassInput): BoardClerkPassRes
   const items = extractBoardItems(input.turns, {
     ...(boardOptions?.kinds ? { kinds: boardOptions.kinds } : {}),
   })
-  const considered = items.slice(0, maxItems)
-  const result: BoardClerkPassResult = {
-    boardId: "",
-    created: 0,
-    skipped: items.length - considered.length,
-    items: considered,
-    errors: [],
-  }
+  const result: BoardClerkPassResult = { boardId: "", created: 0, skipped: 0, deferred: 0, items: [], errors: [] }
 
   let boardId: string
   try {
     boardId = input.ledger.resolveBoardId(caller, boardOptions?.boardId)
   } catch (err) {
     result.errors.push(`board: ${messageOf(err)}`)
-    result.skipped += considered.length
     return result
   }
   result.boardId = boardId
 
   // A failed read only costs the diff: the idempotency key still stops a duplicate.
-  let existingNormalized: string[] = []
+  const known: string[] = []
   try {
-    existingNormalized = input.ledger
-      .list({ boardId, includeClosed: true }, caller)
-      .map(task => normalizeBoardTitle(task.title))
+    for (const task of input.ledger.list({ boardId, includeClosed: true }, caller)) {
+      known.push(normalizeBoardTitle(task.title))
+    }
   } catch (err) {
     result.errors.push(`list: ${messageOf(err)}`)
   }
 
-  for (const item of considered) {
+  const pending: BoardItem[] = []
+  for (const item of items) {
     const normalized = normalizeBoardTitle(item.source)
-    if (existingNormalized.some(prev => isSameBoardItem(prev, normalized))) {
+    if (known.some(prev => isSameBoardItem(prev, normalized))) {
       result.skipped++
       continue
     }
+    known.push(normalized)
+    pending.push(item)
+  }
+  const batch = pending.slice(0, maxItems)
+  result.deferred = pending.length - batch.length
+  result.items = batch
+
+  for (const item of batch) {
     let written: BoardClerkWriteResult
     try {
       written = input.ledger.create(
@@ -389,7 +400,6 @@ export function runBoardClerkPass(input: BoardClerkPassInput): BoardClerkPassRes
       if (written.code !== "idempotency_key_closed") result.errors.push(written.error ?? "write refused")
       continue
     }
-    existingNormalized.push(normalized)
     if (written.existing) result.skipped++
     else result.created++
   }

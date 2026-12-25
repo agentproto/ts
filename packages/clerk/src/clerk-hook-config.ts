@@ -239,9 +239,9 @@ export function parseClerkHookLevel(raw: unknown): Partial<ClerkHookConfig> {
     if (typeof r.timeoutMs === "number" && Number.isFinite(r.timeoutMs) && r.timeoutMs > 0) {
       run.timeoutMs = r.timeoutMs
     }
-    // A level names ONE arm: when it states several, the routine wins
-    // (the runner's own order), then the board pass, then the command -
-    // the losers and their args are dropped.
+    // A level names ONE arm: when it states several, the routine wins, then
+    // the board pass, then the command (the order of the runner, the reaction
+    // and the merge) - the losers and their args are dropped.
     if (run.routine) {
       delete run.command
       delete run.args

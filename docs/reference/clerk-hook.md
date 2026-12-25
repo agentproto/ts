@@ -56,7 +56,7 @@ states, so an agent that sets `enabled` alone still inherits the workspace's
 | `run.board` | object | - | The board arm (see [Board arm](#board-arm)): the pass writes the tasks, promises and blockers an agent stated in its last turns to its board. Off unless named |
 | `run.board.boardId` | string | the session's own board | Board to write to. Absent: the spawn-stamped board, else `tree:<rootSessionId>` |
 | `run.board.kinds` | (`"task"` \| `"promise"` \| `"blocker"`)[] | all three | Which kinds of item to write. Unknown values are dropped with a warning; a list left with none writes nothing (a typo never widens the arm) |
-| `run.board.maxItems` | number | `10` | Most items one pass writes |
+| `run.board.maxItems` | number | `10` | Most rows one pass writes. Items already on the board never spend it; what does not fit is reported as `deferred` and the next pass takes it up, in transcript order |
 | `exclude` | string[] | - | Sessions the hook never touches (id / label / title / slug / origin) |
 
 ### Examples
@@ -193,7 +193,8 @@ disposes it on shutdown, cancelling every pending debounce timer.
 `run.routine`, `run.command` and `run.board` are mutually exclusive arms. A
 level that names one arm replaces the other arms entirely (so an agent that
 only names a `command` does not keep an inherited routine); a level naming
-several keeps the routine, then the board arm. The options of the board arm
+several keeps the routine, then the board arm, then the command (the same
+order in the parser, the pass runner and the reaction). The options of the board arm
 merge field by field between levels. `run.cwd` and `run.timeoutMs` are options of the pass and
 are inherited field by field. In the resolved provenance, `sources.run` is
 the level that chose the arm.

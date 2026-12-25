@@ -261,7 +261,7 @@ describe("runBoardClerkPass", () => {
     expect(writes).toHaveLength(0)
   })
 
-  it("caps the number of items one pass writes", () => {
+  it("caps the number of items one pass writes, and reports what it left for later", () => {
     const { ledger, writes } = fakeLedger()
     const result = runBoardClerkPass({
       sessionId: "sess_pm",
@@ -270,9 +270,61 @@ describe("runBoardClerkPass", () => {
       ledger,
     })
     expect(result.created).toBe(2)
-    expect(result.skipped).toBe(2)
+    expect(result.deferred).toBe(2)
+    expect(result.skipped).toBe(0)
     expect(writes).toHaveLength(2)
   })
+
+  it("a row already on the board does not spend the maxItems budget", () => {
+    const { ledger, writes } = fakeLedger({
+      boardId: "pm:sarah",
+      rows: [{ taskId: "t0", boardId: "pm:sarah", title: "[task] TODO: un", status: "done" }],
+    })
+    const result = runBoardClerkPass({
+      sessionId: "sess_pm",
+      turns: [{ role: "assistant", text: "TODO: un. TODO: deux. TODO: trois. TODO: quatre." }],
+      config: boardConfig({ run: { board: { maxItems: 2 } } }),
+      ledger,
+    })
+    expect(writes.map(w => w.title)).toEqual(["[task] TODO: deux.", "[task] TODO: trois."])
+    expect(result.skipped).toBe(1)
+    expect(result.deferred).toBe(1)
+  })
+
+  it("four items with maxItems 2: the second pass writes the last two, in transcript order", () => {
+    const { ledger, writes } = fakeLedger()
+    const input = {
+      sessionId: "sess_pm",
+      turns: [{ role: "assistant" as const, text: "TODO: un. TODO: deux. TODO: trois. TODO: quatre." }],
+      config: boardConfig({ run: { board: { maxItems: 2 } } }),
+      ledger,
+    }
+    runBoardClerkPass(input)
+    const second = runBoardClerkPass(input)
+    expect(writes.map(w => w.title)).toEqual(["[task] TODO: un.", "[task] TODO: deux.", "[task] TODO: trois.", "[task] TODO: quatre."])
+    expect(second.created).toBe(2)
+    expect(second.skipped).toBe(2)
+    expect(second.deferred).toBe(0)
+    const third = runBoardClerkPass(input)
+    expect(third.created).toBe(0)
+    expect(third.deferred).toBe(0)
+  })
+
+  it("an item stated twice in one pass is written once and spends one slot", () => {
+    const { ledger, writes } = fakeLedger()
+    const result = runBoardClerkPass({
+      sessionId: "sess_pm",
+      turns: [
+        { role: "assistant", text: "TODO: relire la roadmap" },
+        { role: "assistant", text: "TODO: relire la roadmap. TODO: deux." },
+      ],
+      config: boardConfig({ run: { board: { maxItems: 2 } } }),
+      ledger,
+    })
+    expect(writes).toHaveLength(2)
+    expect(result.deferred).toBe(0)
+  })
+
 
   it("reports a refused write instead of throwing", () => {
     const ledger: BoardClerkLedger = {
@@ -520,6 +572,27 @@ describe("the board arm is off unless asked for", () => {
     await runPass({ sessionId: "sess_pm", session, config: { ...boardConfig(), run: {} } })
     expect(triggerRoutine).toHaveBeenCalledTimes(1)
     expect(runBoardClerk).not.toHaveBeenCalled()
+  })
+
+  it("a programmatic config carrying several arms runs the routine, then the board, then the command", async () => {
+    const runBoardClerk = vi.fn().mockResolvedValue("board")
+    const triggerRoutine = vi.fn().mockResolvedValue("routine")
+    const allowCommand = vi.fn().mockResolvedValue(true)
+    const spawnCommand = vi.fn().mockResolvedValue({ code: 0 })
+    const runPass = createClerkPassRunner({ runBoardClerk, triggerRoutine, allowCommand, spawnCommand })
+    const session = { id: "sess_pm", kind: "agent-cli" }
+    const all = { routine: "r", board: {}, command: "echo" }
+    expect(await runPass({ sessionId: "sess_pm", session, config: { ...boardConfig(), run: all } })).toBe("routine")
+    expect(await runPass({ sessionId: "sess_pm", session, config: { ...boardConfig(), run: { board: {}, command: "echo" } } })).toBe("board")
+    expect(triggerRoutine).toHaveBeenCalledTimes(1)
+    expect(runBoardClerk).toHaveBeenCalledTimes(1)
+    expect(allowCommand).not.toHaveBeenCalled()
+    expect(spawnCommand).not.toHaveBeenCalled()
+  })
+
+  it("the parser drops the lower arms in the same order", () => {
+    expect(parseClerkHookLevel({ run: { routine: "r", board: {}, command: "echo" } }).run).toEqual({ routine: "r" })
+    expect(parseClerkHookLevel({ run: { board: {}, command: "echo", args: ["x"] } }).run).toEqual({ board: {} })
   })
 
   it("the arm is refused, never skipped, when the host wired no board clerk", async () => {

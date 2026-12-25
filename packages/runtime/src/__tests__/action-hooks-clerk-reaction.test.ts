@@ -281,6 +281,14 @@ describe("createClerkReaction shared run", () => {
     }
   })
 
+  it("a config carrying several arms reports the routine first, then the board, then the command", async () => {
+    const board = () => ({ boardId: "b", created: 1, skipped: 0, deferred: 0, items: [], errors: [] })
+    const withRoutine = harness({ config: clerkConfig({ run: { routine: "steward", board: {}, command: "x" } }), runPass: board })
+    expect(await withRoutine.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "routine:steward" })
+    const withBoard = harness({ config: clerkConfig({ run: { board: {}, command: "/bin/x" } }), runPass: () => ({ ...board(), code: 1 }) })
+    expect(await withBoard.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "board" })
+  })
+
   it("reports routine:<id> for a routine arm", async () => {
     const h = harness({ config: clerkConfig({ run: { routine: "steward" } }) })
     expect(await h.reaction.binding.target.run(receipt())).toEqual({
