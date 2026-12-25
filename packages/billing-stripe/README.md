@@ -30,6 +30,22 @@ Through the registry, `createProvider(ctx)` reads `STRIPE_SECRET_KEY`, `STRIPE_W
 
 `stripe` is an optional peer dependency: the code only calls a structural client (`StripeLike`: `invoicePayments.list`, `accounts.retrieveCurrent`, `refunds.create`, `checkout.sessions.create`, `billingPortal.sessions.create`, `products.list`, `products.create`, `products.update`, `prices.list`, `prices.create`; never a delete), which the SDK satisfies (a type test checks so).
 
+## Setting up the webhook endpoint
+
+- **API version.** Create the endpoint with `api_version` equal to `STRIPE_API_VERSION` (exported by this package). An event of any other version is refused with an exception.
+- **Event types.** Subscribe only to the types the adapter handles: the exported `HANDLED_EVENT_TYPES`. In particular, do not add `invoice.created`: when an endpoint that listens to it does not answer successfully, Stripe holds back finalising invoices, renewal invoices included.
+- **Payment methods.** In this API version the Checkout Session create parameters have no `payment_method_types`. The adapter names no payment method, so Stripe offers the ones it computes from your account's settings. The parameter the SDK types give to narrow that set is `allowed_payment_method_types` (next to `excluded_payment_method_types` and `payment_method_configuration`); `createCheckout` sets none of them.
+
+```ts
+import { HANDLED_EVENT_TYPES, STRIPE_API_VERSION } from "@agentproto/billing-stripe"
+
+await stripe.webhookEndpoints.create({
+  url: "https://shop.example.com/webhooks/stripe",
+  api_version: STRIPE_API_VERSION,
+  enabled_events: [...HANDLED_EVENT_TYPES],
+})
+```
+
 ## What this version does
 
 - **Signature.** The public `Stripe-Signature` scheme, with `node:crypto`: HMAC-SHA256 of `${t}.${body}`, constant-time comparison, 300 s tolerance. Every `v1` of the header is read (several appear while a secret is rolled); any one that matches is enough; other schemes are ignored. A wrong, missing or stale signature throws, and nothing is written.
@@ -88,7 +104,33 @@ Not served, and declared so:
 
 - The SET-* contract cases of `@agentproto/billing/contract-tests` run against this provider, with the kit's in-memory stores, in test and live mode. None is declared unsupported.
 - Each Stripe rule of the webhook side (two `v1`, mode, secrets, SET-13 to SET-23, the failed invoice payment read) and of the call side (no secret in refund and account errors, the expected account, return URLs, two syncs and a dry run, owner keys, the refund movement and idempotency key) is written once against a provider maker, and runs against this adapter and against a naive version kept in the tests (a direct switch on the event type; calls made at once, without the checks), on which each must fail, or say why it does not.
-- **The fixtures are built by hand from Stripe's public API reference, not recorded** from an account: ids are invented and consistent within a set, and requests are signed in the test with a secret made for each run. The calls go to an in-memory Stripe double, never to Stripe. Their fidelity to a live Stripe account is still to be checked in test mode. A test refuses a fixture with a name of the repository's private list, an e-mail outside `example.com`, or a `stripe.com` URL.
+- **The fixtures are built by hand from Stripe's public API reference, not recorded** from an account: ids are invented and consistent within a set, and requests are signed in the test with a secret made for each run. The calls of these tests go to an in-memory Stripe double, never to Stripe. A test refuses a fixture with a name of the repository's private list, an e-mail outside `example.com`, or a `stripe.com` URL. To check the adapter against Stripe itself, run the suite below with your own account.
+
+### The opt-in suite against your own account (test mode)
+
+`src/__tests__/live/` replays the adapter against a Stripe account in **test mode**. `pnpm test` never collects it. In a checkout of the repository, with the workspace dependencies built:
+
+```sh
+BILLING_LIVE_TESTS=1 STRIPE_SECRET_KEY=sk_test_... pnpm --filter @agentproto/billing-stripe test:live
+```
+
+Without `BILLING_LIVE_TESTS=1` every scenario is skipped and the key is not looked at. With it, a live-mode key (`sk_live_`, `rk_live_`), no key, or a key of another kind stops the run before any call. A restricted test key (`rk_test_`) needs the permissions of everything listed below.
+
+**Scenarios:** account and mode (`check()`); catalog dry run and two syncs; paid checkout; partial refund, then the rest; delayed payment by SEPA debit (it takes several minutes); subscription and renewal on a test clock; failed renewal, then cancellation; dispute, opened then lost; signature refusals on a real event; billing portal session.
+
+**What the account needs:** SEPA Direct Debit enabled, for the delayed payment. A customer portal configuration: the suite creates one only when the account has none; if the portal session still reports that there is no default configuration, save the portal settings once in the Dashboard.
+
+**How events are read:** no public endpoint is needed. The suite finds each real event with `events.list`, reads its object again through a client pinned at `STRIPE_API_VERSION` (the listed event is rendered in the account's default version), puts it in the event's envelope and signs it with a secret made for the run.
+
+**What it does not cover:**
+
+- Stripe's own delivery and signature to your endpoint.
+- The state of an object at the time of its event: it is read again, so it is the current one.
+- The hosted pages in a browser. A checkout session is completed through `/v1/payment_pages`, an **undocumented** endpoint that the open-source stripe-cli fixtures use; Stripe may change it, and the checkout scenarios then fail.
+- A checkout in `subscription` mode (the subscriptions are created with the API, with the same metadata), buyer-chosen amounts, trials, promotion codes, automatic tax.
+- A reversed refund, a won dispute, and what your account does after Stripe's last retry (cancel, or keep the subscription `unpaid`).
+
+**What it leaves in the account** (nothing is deleted): one product per offer of its reference manifest (`ap_billing-live-test_<offer>`) and their prices (lookup keys `billing-live-test:<offer>`), reused by later runs; per run, checkout sessions, payment methods, payment intents, refunds, a dispute closed as lost, customers, subscriptions, invoices and test clocks (Stripe expires test clocks and what is on them); possibly one portal configuration. The events of a run are also delivered to the webhook endpoints your account has in test mode.
 
 ## License
 
