@@ -17,7 +17,7 @@ import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../.
 import { isUpstreamCallOf } from "../install.js"
 import { HOST_DETACH_DEFAULT } from "../types.js"
 import { resolveDetach } from "../detach-config.js"
-import { createToolJobRegistry } from "../registry.js"
+import { createToolJobRegistry, type ToolJobRegistryImpl } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import type { DetachSetting, ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
@@ -87,11 +87,14 @@ async function answer(start: () => Promise<unknown>): Promise<unknown> {
 
 describe("device_prompt detach", { timeout: 30_000 }, () => {
   let tmp: string
+  const registries: ToolJobRegistryImpl[] = []
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "device-detach-"))
   })
-  afterEach(() => {
+  // The registry writes its records in the background: wait for them to land before the directory is removed.
+  afterEach(async () => {
     vi.useRealTimers()
+    await Promise.all(registries.splice(0).map(r => r.idle()))
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -129,6 +132,7 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
       forwardHttp: vi.fn(),
     }
     const jobs = createToolJobRegistry({ dir: join(tmp, "jobs") })
+    registries.push(jobs)
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
     const raw = new McpServer({ name: "t", version: "0" })

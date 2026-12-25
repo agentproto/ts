@@ -13,7 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { isSuccessorOf } from "../install.js"
-import { createToolJobRegistry } from "../registry.js"
+import { createToolJobRegistry, type ToolJobRegistryImpl } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 
 type Row = { parentSessionId?: string; continuedTo?: string }
@@ -21,11 +21,19 @@ const parse = (r: unknown): Record<string, unknown> =>
   JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
 
 let dir: string
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+let current: ToolJobRegistryImpl | undefined
+// The registry writes its records in the background: wait for them to land, or one
+// can create a file in the directory while it is being removed (ENOTEMPTY).
+afterEach(async () => {
+  await current?.idle()
+  current = undefined
+  rmSync(dir, { recursive: true, force: true })
+})
 
 async function setup(rows: Record<string, Row>) {
   dir = mkdtempSync(join(tmpdir(), "successor-read-"))
   const registry = createToolJobRegistry({ dir })
+  current = registry
   const sessions = { get: (id: string) => rows[id] }
   const { job, promise } = registry.start({ callerSessionId: "old", tool: "x", targetId: "agentproto/x", run: async () => "full result" })
   await registry.markDetached(job.id)
