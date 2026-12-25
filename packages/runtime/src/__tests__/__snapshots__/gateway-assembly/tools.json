@@ -12990,7 +12990,7 @@
   },
   {
     "name": "app_provision",
-    "description": "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. Use `app_install` for an install the user asked for. Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry; with `catalogUrl`, only that catalog is read). Returns `{appId, action, reason?, message?, installedVersion?, offeredVersion?}`, `action` being `installed`, `updated`, `unchanged`, `kept` or `refused`. It never moves or deletes data and never retries by itself.",
+    "description": "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. Use `app_install` for an install the user asked for. Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry; with `catalogUrl`, only that catalog is read). Returns `{appId, action, reason?, message?, installedVersion?, installedDir?, offeredVersion?}`, `installedDir` being the folder the installed app runs from, and `action` being `installed`, `updated`, `unchanged`, `kept` or `refused`. It never moves or deletes data and never retries by itself.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -414,7 +414,7 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
 
     const res = await call("app_provision", { dir: other })
     expect(isError(res), JSON.stringify(parse(res))).toBe(false)
-    expect(parse(res)).toMatchObject({ appId: APP, action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+    expect(parse(res)).toMatchObject({ appId: APP, action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "2.0.0", installedDir: rec.dir })
     expect((await readFile(persistPath)).equals(before)).toBe(true)
     expect(compareManifests(dataBefore, (await manifestDir(rec.dataDir)).manifest)).toEqual({ added: [], removed: [], changed: [] })
   })
@@ -434,7 +434,7 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
     await emit(dir, "1.0.0")
     const res = await call("app_provision", { dir })
     expect(isError(res), JSON.stringify(parse(res))).toBe(false)
-    expect(parse(res)).toMatchObject({ appId: APP, action: "installed" })
+    expect(parse(res)).toMatchObject({ appId: APP, action: "installed", installedDir: dir })
     const listed = parse(await call("app_list", { full: true }))
     const item = (Array.isArray(listed) ? listed : listed.items).find((a: any) => a.appId === APP)
     dataDirs.push(item.dataDir)
