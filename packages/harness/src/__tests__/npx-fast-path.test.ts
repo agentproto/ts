@@ -171,6 +171,18 @@ describe.skipIf(process.platform === "win32")("resolveNpxFastPath: package insta
   })
 })
 
+describe.skipIf(process.platform === "win32")("a package that names one file twice", () => {
+  it("runs its first name, as npx does; two different files stay ambiguous", () => {
+    const spec = "@acme/cli@1.0.0"
+    const resolve = () => resolveNpxFastPath("npx", ["-y", spec], { npm_config_cache: cache }, { home: cache })?.bin
+    const binDir = seedNpxCache(spec, "@acme/cli", "1.0.0", { tool: "cli.js", tool2: "cli.js" })
+    expect(resolve()).toBe(join(binDir, "tool"))
+    rmSync(join(cache, "_npx"), { recursive: true })
+    seedNpxCache(spec, "@acme/cli", "1.0.0", { tool: "cli.js", tool2: "other.js" })
+    expect(resolve()).toBeUndefined()
+  })
+})
+
 describe.skipIf(process.platform === "win32")("start() — pinned npx adapter", () => {
   const def = {
     name: "claude-code",

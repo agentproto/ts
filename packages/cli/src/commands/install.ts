@@ -525,7 +525,8 @@ async function runStep(
       }
       const argv = ["install"]
       if (step.global) argv.push("-g")
-      if (/^opencode-ai(?:@|$)/.test(step.package)) argv.push("--allow-scripts=opencode-ai")
+      const scripted = /^(opencode-ai|@opencode\/cli)(?:@|$)/.exec(step.package)?.[1]
+      if (scripted) argv.push(`--allow-scripts=${scripted}`)
       argv.push(step.package)
       // npm is a `.cmd` shim on Windows — spawn through cmd.exe there (see
       // adapter-bootstrap.ts's spawnNpmInherit; a shell-less npm spawn is

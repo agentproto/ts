@@ -193,6 +193,8 @@ describe("visibleBin", () => {
     // Not in the home, not granted: left as it is.
     expect(visibleBin("/bin/sh", [node], home)).toBe("/bin/sh")
     expect(visibleBin("npx", [node], home)).toBe("npx")
+    // A home that does not exist does not stop the granted file from being named.
+    expect(visibleBin(join(home, ".agentproto", "links", "node"), [node], join(root, "no-home"))).toBe(node)
   })
 })
 

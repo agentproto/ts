@@ -168,9 +168,15 @@ export function resolveUnreadablePaths(paths: readonly string[], home: string = 
  */
 export function visibleBin(bin: string, granted: readonly string[], home: string = homedir()): string {
   if (!isAbsolute(bin)) return bin
+  let realHome = home
+  try {
+    realHome = realpathSync(home)
+  } catch {
+    // A home that does not exist changes nothing for what is granted.
+  }
   try {
     const target = realpathSync(bin)
-    const homes = [home, realpathSync(home)].map(h => `${h}/`)
+    const homes = [home, realHome].map(h => `${h}/`)
     const leavesHome = homes.some(h => bin.startsWith(h)) && !homes.some(h => target.startsWith(h))
     return leavesHome || granted.some(p => target === p || target.startsWith(`${p}/`)) ? target : bin
   } catch {

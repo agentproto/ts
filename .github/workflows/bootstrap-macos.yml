@@ -3,7 +3,7 @@ name: Bootstrap installer (macOS, no Homebrew)
 # `confined-start` runs on pull requests that touch the confinement of agents: a
 # stand-in agent started for real through the OS sandbox (Seatbelt, bubblewrap),
 # with Node and the agent installed where install.sh puts them, in the home; then
-# the real Claude Code and Codex as an app's session, with no account.
+# the real Claude Code, Codex and OpenCode as an app's session, with no account.
 #
 # `bootstrap-macos` is manual only. Runs scripts/bootstrap/install.sh on a macOS runner with
 # Homebrew and Node taken off PATH and a brand-new HOME, then a second pass
@@ -64,8 +64,8 @@ jobs:
         run: |
           prefix="$PWD/packages/harness/node_modules/.cache/real-agents"
           mkdir -p "$prefix"
-          specs=$(sed -nE 's/^  bin_args: \["-y", "(@agentclientprotocol\/[^"]+)".*/\1/p' adapters/claude-code/src/index.ts adapters/codex/src/index.ts)
-          [ "$(echo "$specs" | wc -l)" -eq 2 ] || { echo "expected two pinned packages, got: $specs"; exit 1; }
+          specs=$(sed -nE 's/^  bin_args: \["-y", "(@[^"]+)".*/\1/p' adapters/claude-code/src/index.ts adapters/codex/src/index.ts adapters/opencode/src/index.ts)
+          [ "$(echo "$specs" | wc -l)" -eq 3 ] || { echo "expected three pinned packages, got: $specs"; exit 1; }
           npm install -g --prefix "$prefix" $specs
           echo "REAL_AGENTS_PREFIX=$prefix" >> "$GITHUB_ENV"
       - run: pnpm --filter @agentproto/harness exec vitest run confined-node-home.test.ts app-session-grants.test.ts

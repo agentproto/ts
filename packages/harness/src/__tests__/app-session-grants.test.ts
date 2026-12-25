@@ -4,8 +4,8 @@
  * stand-in home.
  *
  * Two parts. The first tries every shared toolchain and credential path. The
- * second starts the real Claude Code and Codex from their installed packages;
- * it needs `REAL_AGENTS_PREFIX`, an npm prefix with both on this disk (moved into
+ * second starts the real Claude Code, Codex and OpenCode from their installed packages;
+ * it needs `REAL_AGENTS_PREFIX`, an npm prefix with all three on this disk (moved into
  * a stand-in home for the test, then back), and no account: the model is a
  * local server that plays one scripted turn.
  *
@@ -165,7 +165,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   }, 60_000)
 
   it("is refused with the command to run when the pinned version is not installed", async () => {
-    await expect(start(join(home, ".npm-global"), "2.0.0")).rejects.toThrow(/@acme\/stand-in@2\.0\.0, which is not installed.*`agentproto install stand-in`/)
+    await expect(start(join(home, ".npm-global"), "2.0.0")).rejects.toThrow(/@acme\/stand-in@2\.0\.0, which is not installed.*`agentproto install stand-in --force`/)
   })
 })
 
@@ -226,14 +226,18 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
   })
   afterAll(() => renameSync(prefix, REAL_PREFIX!))
 
-  const start = (id: "claude-code" | "codex", env: Record<string, string>) => {
-    const name = `@agentclientprotocol/${id === "codex" ? "codex-acp" : "claude-agent-acp"}`
+  const PACKAGES = {
+    "claude-code": "@agentclientprotocol/claude-agent-acp", codex: "@agentclientprotocol/codex-acp", opencode: "@opencode/cli",
+  } as const
+  const start = (id: keyof typeof PACKAGES, env: Record<string, string>) => {
+    const name = PACKAGES[id]
     const manifest = join(prefix, "lib/node_modules", name, "package.json")
     const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string }
     const configDir = join(root, `session-${id}`)
-    mkdirSync(configDir)
+    mkdirSync(configDir, { recursive: true })
     return createAgentCliRuntime({
-      id, name: id, description: id, version: "1.0.0", bin: "npx", bin_args: ["-y", `${name}@${version}`], protocol: "acp", sandbox: "none",
+      id, name: id, description: id, version: "1.0.0", bin: "npx", protocol: "acp", sandbox: "none",
+      bin_args: ["-y", `${name}@${version}`, ...(id === "opencode" ? ["acp"] : [])],
       ...(id === "codex" ? { stateHome: { env: "CODEX_HOME", defaultDir: ".codex", share: ["auth.json"] } } : {}),
     } as unknown as AgentCliDefinition).start({
       cwd: app, configDir, posture: "bypass", env: { HOME: realHome, PATH, ...env }, fsZones: { readOnly: [app], writable: [data] },
@@ -248,6 +252,37 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
       await session.close()
     })
   }, 90_000)
+
+  it("OpenCode opens a session, once its own directories exist", async ctx => {
+    if (!usable()) return ctx.skip()
+    // It creates these at start, which a closed home does not allow on macOS.
+    const own = ["CACHE", "CONFIG", "DATA", "STATE"].map(k => [`XDG_${k}_HOME`, join(root, "session-opencode", k.toLowerCase())] as const)
+    for (const [, dir] of own) mkdirSync(dir, { recursive: true })
+    await withHome(realHome, async () => {
+      const session = await start("opencode", { OPENAI_API_KEY: "not-a-key", ...Object.fromEntries(own) })
+      expect(session.sessionId).toBeTruthy()
+      await session.close()
+    })
+  }, 90_000)
+
+  it("a script of the app still runs npx on a package it already has", async ctx => {
+    if (!usable()) return ctx.skip()
+    const modules = join(app, "node_modules")
+    put(join(modules, "hello/package.json"), `{"name":"hello","version":"1.0.0","bin":"cli.js"}`)
+    put(join(modules, "hello/cli.js"), "#!/usr/bin/env node\nconsole.log('hello ran')\n")
+    chmodSync(join(modules, "hello/cli.js"), 0o755)
+    mkdirSync(join(modules, ".bin"))
+    symlinkSync("../hello/cli.js", join(modules, ".bin/hello"))
+    put(join(app, "package.json"), `{"name":"app","version":"1.0.0","dependencies":{"hello":"1.0.0"}}`)
+    const out = await withHome(home, async () => {
+      const [bin, args] = await wrapAgentCliSpawn("/bin/sh", ["-c", "npx --no-install hello"], {
+        mode: undefined, cwd: app, label: "script", path: PATH, zones: { readOnly: [app], writable: [data] },
+      })
+      return new Promise<string>((resolve, reject) =>
+        execFile(bin, args, { cwd: app, env: { HOME: home, PATH } }, (err, stdout, stderr) => (err ? reject(new Error(stderr)) : resolve(stdout))))
+    })
+    expect(out.trim()).toBe("hello ran")
+  }, 60_000)
 
   it("Claude Code opens a session and runs a shell command, with its bookkeeping in the session's own directory", async ctx => {
     if (!usable()) return ctx.skip()

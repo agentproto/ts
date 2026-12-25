@@ -56,14 +56,15 @@ function parseExactSpec(spec: string): { name: string; version: string } | undef
   return m ? { name: m[1]!, version: m[2]! } : undefined
 }
 
-/** npm's own rule (`get-bin-from-manifest`): a lone bin wins; otherwise the
- *  bin named after the unscoped package name; otherwise ambiguous. */
+/** npm's own rule (`get-bin-from-manifest`): a lone bin wins, also under
+ *  several names (`@opencode/cli`), and the first name is the one it runs;
+ *  otherwise the bin named after the unscoped package name; otherwise ambiguous. */
 function binNameFromManifest(name: string, bin: unknown): string | undefined {
   const unscoped = name.replace(/^@[^/]+\//, "")
   if (typeof bin === "string") return unscoped
   if (!bin || typeof bin !== "object") return undefined
   const names = Object.keys(bin)
-  if (names.length === 1) return names[0]
+  if (new Set(Object.values(bin)).size === 1) return names[0]
   return names.includes(unscoped) ? unscoped : undefined
 }
 
@@ -170,7 +171,8 @@ export function resolveInstalledLaunch(
   if (!installed) {
     throw new Error(
       `agent-cli '${id}': an app's session runs the installed ${spec ?? "package"}, which is not installed on this machine. ` +
-        `Run \`agentproto install ${id}\`, then start the app again.`,
+        // --force: the harness may be there without npm, or in another version.
+        `Run \`agentproto install ${id} --force\`, then start the app again.`,
     )
   }
   const packageDir = realpathSync(installed.packageDir)

@@ -697,7 +697,7 @@ describe("agentproto install — next steps after a successful install", () => {
       ...adapter,
       handle: {
         ...adapter.handle,
-        install: [{ method: "npm", package: "opencode-ai@1.19.6", global: true }],
+        install: [{ method: "npm", package: "@opencode/cli@2.6.7", global: true }],
       },
     })
     spawnExits(0)
@@ -709,7 +709,7 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(code).toBe(0)
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain(
-      "install -g --allow-scripts=opencode-ai opencode-ai@1.19.6",
+      "install -g --allow-scripts=@opencode/cli @opencode/cli@2.6.7",
     )
     expect(io.out.join("")).toContain("opencode auth login")
   })
