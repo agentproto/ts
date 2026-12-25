@@ -7,11 +7,12 @@ import type { AppRegistry } from "../registry.js"
 import { appOfWorkflowRun } from "../isolated/reach.js"
 import { installAppSessionSource } from "./lookup.js"
 
-export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps">): void {
+export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps" | "getRun">): void {
   installAppSessionSource({
     sessions,
     declaringApp: path => declaringAppOfWorkflowFile(appRegistry, path),
     appOfRun: appOfWorkflowRun,
+    appOfAppRun: appRunId => appRegistry.getRun(appRunId)?.appId,
     isInstalled: appId => appRegistry.listApps().some(a => a.appId === appId),
     maintenanceAppDir: () => {
       try {

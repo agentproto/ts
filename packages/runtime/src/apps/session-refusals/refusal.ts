@@ -12,12 +12,20 @@ import { appSessionOf, type AppSessionSource } from "./lookup.js"
 
 export const APP_SESSION_RULE = "app-session"
 
+const each = (tools: readonly string[], why: string): Record<string, string> => Object.fromEntries(tools.map(tool => [tool, why]))
+
 /** Tools no session of an app may call, whatever the arguments. */
 const NEVER: Readonly<Record<string, string>> = {
   config_set: "changes the daemon's own settings",
-  app_install: "installs an app on this machine",
+  ...each(["app_install", "app_apply", "app_resync"], "installs or updates an app on this machine"),
+  ...each(["app_unapply", "app_uninstall", "app_data_purge", "app_data_relocate"], "removes an installed app, or moves or deletes its data"),
+  ...each(["harness_install", "adapter_install"], "installs a program on this machine"),
   mcp_import: "connects a server for every session",
+  skill_import: "copies a folder of this machine for every session",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
+  ...each(["review_run", "decision_run_review", "policy_attach", "policy_ack", "llm_endpoint_start", "terminal_start", "terminal_input"], "runs commands outside the app's directories"),
+  inbound_watcher_start: "starts agents outside the app's directories",
+  ...each(["remote_enable", "tunnel_create", "app_tunnel", "pair_offer", "pair_confirm", "join_token_create", "device_offer", "app_link_mint"], "opens the daemon to someone else"),
   desktop_conversation_list: "reads the desktop apps' conversations",
   desktop_conversation_read: "reads the desktop apps' conversations",
   desktop_conversation_create: "writes in the desktop apps' conversations",
@@ -31,6 +39,9 @@ const DRIVER_TOOLS: ReadonlySet<string> = new Set(["create", "load", "list", "up
 const RUN_TOOLS: ReadonlySet<string> = new Set([
   "workflow_status", "run_events", "workflow_artifact_get", "workflow_publish", "workflow_cancel", "workflow_retry", "workflow_escalation_resolve",
 ])
+
+/** The same for the `app_run` named by `appRunId`. */
+const APP_RUN_TOOLS: ReadonlySet<string> = new Set(["app_status", "app_stop"])
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined)
 
@@ -83,6 +94,11 @@ function workflowFileRefusal(b: AppBoundary, input: Record<string, unknown>, sou
   return runRefusal(b, input)
 }
 
+function appRunToolRefusal(b: AppBoundary, input: Record<string, unknown>, source: AppSessionSource | undefined): string | undefined {
+  const id = text(input.appRunId)
+  return id === undefined || source?.appOfAppRun(id) === b.appId ? undefined : `a session of app '${b.appId}' only reaches the runs of that app`
+}
+
 function isMaintenanceApp(b: AppBoundary, source: AppSessionSource | undefined): boolean {
   const dir = source?.maintenanceAppDir()
   return dir !== undefined && canonicalizePath(b.root) === canonicalizePath(dir)
@@ -108,6 +124,7 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
       // Its agents get the rights of the app that is run.
       return args.appId === boundary.appId ? cwdRefusal(boundary, args) : `a session of app '${boundary.appId}' can only run that app`
     default:
+      if (APP_RUN_TOOLS.has(tool)) return appRunToolRefusal(boundary, args, source)
       return RUN_TOOLS.has(tool) ? runToolRefusal(boundary, tool, args, source) : undefined
   }
 }

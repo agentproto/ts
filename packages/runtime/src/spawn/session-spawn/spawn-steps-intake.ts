@@ -28,7 +28,7 @@ import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-ide
 import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
-import { inheritedBoundary } from "../../apps/session-refusals/lookup.js"
+import { appSessionOf, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
@@ -665,7 +665,8 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   let appBoundary: AppBoundary | undefined
   for (const candidate of [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
     if (!candidate) continue
-    const inherited = boundaryFromMeta(registry.get(candidate)?.meta)
+    // A caller that is itself still starting has no row yet.
+    const inherited = boundaryFromMeta(registry.get(candidate)?.meta) ?? appSessionOf(candidate)?.boundary
     if (inherited) {
       appBoundary = inherited
       break

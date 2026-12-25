@@ -18,6 +18,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
 import { boundaryFromMeta, boundaryMeta, buildAppBoundary, type AppBoundary } from "../apps/boundary.js"
+import { stageSpawningCaller } from "../spawn/caller-context.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
 const APP = "@acme/app"
@@ -64,7 +65,7 @@ beforeEach(async () => {
   await defineApp({
     id: APP, name: APP,
     agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5", workflows: [{ ref: "own" }, { ref: "own-forbidden" }] }), body: "Work." }],
-    workflows: ["host_load", "config_set"].map((tool, i) => defineWorkflow({ id: i === 0 ? "own" : "own-forbidden", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool, input: i === 0 ? {} : { key: "defaults.recap.enabled", value: true } }] })),
+    workflows: ["host_load", "config_set"].map((tool, i) => defineWorkflow({ id: i === 0 ? "own" : "own-forbidden", name: "Own", description: "Own.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool, inputs: i === 0 ? {} : { key: "defaults.recap.enabled", value: true } }] })),
   } as never).emit(appDir)
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({
@@ -95,6 +96,12 @@ describe("the session of an app on a real daemon", () => {
   it.each([
     ["config_set", { key: "defaults.recap.enabled", value: true }],
     ["app_install", { dir: "/tmp/some-app" }],
+    ["app_apply", { appId: APP, dir: "/tmp/some-app" }],
+    ["app_uninstall", { appId: "@acme/other" }],
+    ["app_data_purge", { path: "/tmp/some-data", confirm: true }],
+    ["skill_import", { path: "/tmp/some-skill" }],
+    ["review_run", { cwd: "/tmp/some-repo" }],
+    ["policy_attach", { sessionId: "sess_x", then: "emit" }],
     ["mcp_import", { sourceMcpId: "x:y" }],
     ["maintain_run", { repos: ["/tmp/some-repo"] }],
     ["sandbox_exec", { provider: "none", command: "true" }],
@@ -111,6 +118,9 @@ describe("the session of an app on a real daemon", () => {
   it.each([
     ["config_set", { key: "no.such.key", value: true }],
     ["app_install", { dir: "/nonexistent/app" }],
+    ["app_apply", { appId: "@acme/none" }],
+    ["review_run", { cwd: "/nonexistent/repo" }],
+    ["policy_attach", { then: "emit" }],
     ["mcp_import", { sourceMcpId: "x:y" }],
     ["maintain_run", {}],
     ["sandbox_exec", { provider: "none", command: "true" }],
@@ -201,6 +211,15 @@ describe("the session of an app on a real daemon", () => {
     }
   })
 
+  it("an agent it starts while it is itself still starting is held in the same directories", async () => {
+    const done = stageSpawningCaller("sess_starting", { meta: boundaryMeta(boundary) })
+    try {
+      const started = await call("agent_start", { harness: "mock", prompt: "x", cwd: appDir }, "sess_starting")
+      const id = /sess_[a-z0-9]+/.exec(started.text)?.[0]
+      expect(boundaryFromMeta(gateway.sessions.get(id ?? "")?.meta), started.text).toEqual(boundary)
+    } finally { done() }
+  })
+
   it("an agent its cron job starts is held in the same directories, and starts in the app", async () => {
     const made = await call("cron_create", { schedule: "0 0 1 1 *", action: { kind: "agent", harness: "mock", prompt: "x" } }, appSession)
     expect(made.isError, made.text).toBe(false)
@@ -267,8 +286,13 @@ describe("the session of an app on a real daemon", () => {
     expect(refusedToApp(await call("app_run", { appId: APP, cwd: outside }, appSession))).toBe(true)
     expect(refusedToApp(await call("app_run", { appId: "@acme/other", prompt: "x" }, appSession))).toBe(true)
     expect((await call("app_run", { appId: "@acme/other", prompt: "x" }, plainSession)).text).toMatch(/no installed app/)
-    const ran = await call("app_run", { appId: APP, prompt: "x", harness: "mock" }, appSession)
-    expect(ran.isError, ran.text).toBe(false)
+    const { appRunId } = jsonOf<{ appRunId: string }>(await call("app_run", { appId: APP, prompt: "x", harness: "mock" }, appSession))
+    // Its own runs only: one it does not own reads the same as one that does not exist.
+    for (const tool of ["app_status", "app_stop"]) {
+      expect(refusedToApp(await call(tool, { appRunId: "apprun_other" }, appSession)), tool).toBe(true)
+      expect((await call(tool, { appRunId: "apprun_other" }, plainSession)).text, tool).toMatch(/no app run/)
+      expect((await call(tool, { appRunId }, appSession)).isError, tool).toBe(false)
+    }
   })
 
   it("reads no page of this machine, whatever the spelling; another session still does", async () => {

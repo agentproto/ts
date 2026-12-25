@@ -75,7 +75,7 @@ export const reviewToolDoc = defineToolFamilyDoc({
         "A cached verdict is served only when the working tree is clean; a dirty checkout always runs.",
         "A lane that timed out or could not run makes the verdict `incomplete`, never `pass`; `incomplete` is not a rejection, fix the cause and re-run.",
         "A cancelled or superseded run writes no verdict and no attestation, and its status is lost when the daemon restarts.",
-        "A signing failure never fails the review: the attestation is written unsigned and `signingError` says why.",
+        "A signing failure never fails the review: the attestation is written unsigned and `signingError` says why. Not available to a session of an app.",
       ],
       aip: [62],
     },

@@ -25,7 +25,7 @@ beforeEach(() => {
   rows.set("sess_app", { meta: meta("@acme/app", appDir) })
   rows.set("sess_other_app", { meta: meta("@acme/other", appDir) })
   rows.set("sess_plain", {})
-  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), isInstalled: () => true, appOfRun: id => (id === "run_own" ? "@acme/app" : id === "run_other" ? "@acme/other" : undefined), maintenanceAppDir: () => join(base, "maintenance") })
+  installAppSessionSource({ sessions: rows, declaringApp: p => (p.startsWith(appDir) ? "@acme/app" : undefined), isInstalled: () => true, appOfRun: id => (id === "run_own" ? "@acme/app" : id === "run_other" ? "@acme/other" : undefined), appOfAppRun: () => undefined, maintenanceAppDir: () => join(base, "maintenance") })
 })
 afterEach(() => rmSync(base, { recursive: true, force: true }))
 

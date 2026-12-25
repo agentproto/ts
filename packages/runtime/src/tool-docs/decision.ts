@@ -144,6 +144,7 @@ export const decisionToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Only `mode: \"enforce\"` starts anything; the review is cancelled on the deadline or on abort.",
         "`nocache: true` skips a cached review result.",
+        "Not available to a session of an app.",
       ],
     },
     decision_validate_verdict: {

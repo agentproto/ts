@@ -21,6 +21,8 @@ export interface AppSessionSource {
   readonly declaringApp: (workflowPath: string) => string | undefined
   /** The app a workflow run belongs to; undefined for a run of no app and for one the daemon does not know. */
   readonly appOfRun: (runId: string) => string | undefined
+  /** The app an `app_run` started; undefined for one the daemon does not know. */
+  readonly appOfAppRun: (appRunId: string) => string | undefined
   /** Whether the app is installed now. */
   readonly isInstalled: (appId: string) => boolean
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */

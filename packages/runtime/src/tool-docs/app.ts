@@ -83,7 +83,7 @@ export const appToolDoc = defineToolFamilyDoc({
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
       returns: "`changed`, and `from`/`to` pins after a reinstall, plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool).",
-      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`."],
+      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`.", "Not available to a session of an app."],
     },
     app_updates: {
       effect: "read",
@@ -151,13 +151,13 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Install and apply in one call", args: { appId: APP_ID, scopeId: "team-primary", dir: "/path/to/app" }, outcome: "Installs from `dir` first when the app is not installed, then applies it to `team-primary`." },
       ],
       returns: "`agents` and `workflows` now active in the scope.",
-      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails."],
+      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails.", "Not available to a session of an app."],
     },
     app_unapply: {
       effect: "write",
       examples: [{ label: "Remove from a scope", args: { appId: APP_ID, scopeId: "team-primary" }, outcome: "Returns the removed mount. `scopeId` defaults to `root`." }],
       returns: "The removed `{scopeId, appId, appliedAt}`.",
-      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first."],
+      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first.", "Not available to a session of an app."],
     },
     app_list_applied: {
       effect: "read",
@@ -207,7 +207,7 @@ export const appToolDoc = defineToolFamilyDoc({
       effect: "write",
       examples: [{ label: "Remove an app", args: { appId: APP_ID }, outcome: "Removes the record and returns `{appId}`." }],
       returns: "`appId`, and `services` when background services of the app were stopped.",
-      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first."],
+      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first.", "Not available to a session of an app."],
     },
     app_call: {
       effect: "external",
@@ -323,7 +323,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
         "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
         "`pathCheck` in the report is a read-only look at the copied `.json`/`.jsonl` files: a `../` value that opened something from the old place and no longer does, or an absolute path into the old dir, is listed with file and field (`warnings`, `warningCount`, `message`). Nothing is rewritten and the move is never blocked: the runtime does not know what an app's fields mean, so the app or the operator fixes them. `cut` says the check stopped early (file or time limit); big files and invalid JSON are skipped, counted in `skippedFiles`. Relative paths an app resolves from its own code dir are not covered.",
-        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
+        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`). Not available to a session of an app.",
       ],
     },
     app_data_purge: {
@@ -335,6 +335,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
         "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
+        "Not available to a session of an app.",
       ],
     },
     app_state_get: {
@@ -440,7 +441,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "The app must declare a non-empty `ui.toolScope`.",
         "Defaults: link valid 1 hour before auth, resulting session 30 minutes, bot alias `default`.",
         "The token alone grants nothing; see the human gate.",
-        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`.",
+        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`. Not available to a session of an app.",
       ],
       humanGate: {
         when: "Always: the link is useless until its opener authenticates.",
@@ -459,7 +460,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "A stable `hostname` is the default; with neither `hostname` nor `provider` the call is refused so a live view never gets an ephemeral URL.",
         "`provider: \"cloudflare-quick\"` still works but only explicitly; the result is `stable: false` with a warning.",
         "Private by default; `public: true` removes the access guard, so use it only for content that is public.",
-        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`.",
+        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`. Not available to a session of an app.",
       ],
     },
     app_artifact_get: {
