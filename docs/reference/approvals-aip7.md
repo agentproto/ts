@@ -501,6 +501,14 @@ it is never read from the workflow's inputs or from an environment.
 - The tool lists recorded for a session (`allowTools`, `denyTools`, a profile) refuse a tool step (a daemon tool or a tool an app
   bundles) outside them, as the same session calling the tool would be refused. An app tool is admitted when one of the names it is
   reachable under is in the lists. A tool step of a run whose starting session is gone is refused, since its lists can no longer be read.
+- A workflow an installed app declares in its manifest (`workflows` in APP.md), however it is started (`app_call`, `workflow_run_file`,
+  a step of another run), is the path that app sanctions, not something the session wrote. An app's own agent is often limited on
+  purpose to launching such workflows. For those runs only the deny list (`denyTools`) refuses a step: a step outside the allow list
+  or the profile runs, and is reported in the daemon log. A starting session that is gone does not refuse the next step either (a long
+  run outlives the agent that started it). Explicit refusals and written rules still apply as above, so a session refused
+  `agent_start` cannot reach it through any workflow.
+- A workflow the session supplied (a file passed by path that no installed app declares, including a file written into an app's
+  directory) gets no such allowance: the allow list and the profile refuse its steps, and a gone session refuses them.
 - The explicit refusals of all the sessions are checked first; only then are the written rules asked, one question per session. A
   person may therefore be asked once for each session behind the run.
 - A session's refusals are the copy it carried at launch together with what it is refused now, while it still exists.

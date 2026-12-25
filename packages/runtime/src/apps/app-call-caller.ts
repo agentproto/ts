@@ -154,6 +154,17 @@ export function ownerAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listApps"
 }
 
 /**
+ * The installed app that declares this workflow file in its manifest (`workflows`), or undefined. Stricter than
+ * `ownerAppOfWorkflowFile`: a file a session wrote into an app's directory is owned by the app, but not declared by it.
+ */
+export function declaringAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listApps">, workflowPath: string): string | undefined {
+  const owner = ownerAppOfWorkflowFile(appRegistry, workflowPath)
+  if (owner === undefined) return undefined
+  const file = resolve(workflowPath)
+  return appRegistry.listApps().find(a => a.appId === owner)?.workflows.some(w => resolve(w.path) === file) === true ? owner : undefined
+}
+
+/**
  * What one `app_call` runs as: the calling app, and a function that runs the call with the session behind the token added to the
  * sessions behind the run (so the provider's tools are judged for it as if it called them, however deep the chain of apps goes).
  * The session's own explicit refusal of `app_call`, and the rules written for it, are judged first, as if it had called the tool.

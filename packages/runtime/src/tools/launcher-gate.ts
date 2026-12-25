@@ -5,7 +5,7 @@
  * - The explicit refusals a session carried when it started the run are applied for as long as the run lives, even if the session
  *   is gone since.
  * - The written rules are asked for the session while it exists; a session that is gone is an unidentified caller (the rule
- *   that asks the owner applies), never the operator. `listsRefusal`, asked first, already refuses a step whose session is gone.
+ *   that asks the owner applies), never the operator. `listsRefusal`, asked first, already refuses a step whose session is gone, unless the run is a workflow an installed app declares.
  */
 
 import type { RunLauncher } from "@agentproto/run"
@@ -52,14 +52,26 @@ export async function launcherRefusal(input: {
  * session that started the run is refused, as the same session calling the tool through `createGuardedToolCall` would be. A tool
  * reachable under several names (`names`) is admitted when one of them is. A session that is gone is refused too; with no starting
  * session at all, nothing is refused.
+ *
+ * A workflow an installed app declares (`declared`) was not written by the session that launched it: its steps are the path the app
+ * sanctions, and an app's own agent is often limited on purpose to launching them. For such a run only the deny list refuses a step;
+ * a step outside the allow list or the profile is reported through `note` and runs, and a launcher that is gone does not refuse it
+ * (the explicit refusals it carried are still applied by `launcherRefusal`).
  */
-export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get">; /** The apps a name written with dots is resolved against, as the gateway resolves a session's lists. */ apps?: () => readonly ExposingApp[] }): string | undefined {
+export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get">; /** The apps a name written with dots is resolved against, as the gateway resolves a session's lists. */ apps?: () => readonly ExposingApp[]; /** The run's workflow is one an installed app declares; `note` is told of a step it lets through. */ declared?: boolean; note?: (line: string) => void }): string | undefined {
   for (const l of input.launchers ?? []) {
     const row = input.sessions.get(l.sessionId)
+    // A declared workflow outlives the agent that launched it: the refusals it carried still apply (`launcherRefusal`).
+    if (row === undefined && input.declared === true) continue
     // A session that is gone has no recorded lists to apply: refused, as a cron created by it is.
     if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
     const recorded = row.toolRestrictions
     const lists = effectiveToolLists({}, recorded === undefined || input.apps === undefined ? recorded : resolveDottedRecord(recorded, input.apps))
+    // A declared workflow: the deny list still refuses, the allow list and the profile give way to the app's declared steps.
+    if (input.declared === true && (input.names ?? [input.tool]).some(n => toolListsAdmit(n, { denyTools: lists.denyTools }))) {
+      if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) input.note?.(`tool "${input.tool}" is outside the allow list or profile of the session that started this run (${l.sessionId}); the step runs, because the workflow is one an installed app declares`)
+      continue
+    }
     if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined

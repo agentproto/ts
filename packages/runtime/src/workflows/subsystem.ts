@@ -8,7 +8,7 @@ import { withHiddenOutput } from "../automation/cron-redact.js"
 import { routineJobGuards } from "./routine-job-app.js"
 import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
-import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
+import { callerAppEnv, declaringAppOfWorkflowFile, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
 import { launcherRefusal, listsRefusal } from "../tools/launcher-gate.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
@@ -231,12 +231,15 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions, apps: () => appRegistry.listApps() }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
+      // A workflow an installed app declares: the launcher's allow list and profile do not refuse its steps (its deny list does).
+      const declared = declaringAppOfWorkflowFile(appRegistry, workflowMdPath) !== undefined
+      const note = (line: string): void => console.warn(`[workflow ${handle.id}] ${line}`)
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions, apps: () => appRegistry.listApps(), declared, note }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,
         toolApprovalPolicy: defaultToolApprovalPolicy,
-        ...(launchers !== undefined ? { launchers, sessions: deps.sessions } : {}),
+        ...(launchers !== undefined ? { launchers, sessions: deps.sessions, declared, note } : {}),
       })
       const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
         onOverride: toolId =>
