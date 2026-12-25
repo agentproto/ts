@@ -40,7 +40,9 @@ The SDK (and any package whose tsup `noExternal` names other public packages)
 inlines them but lists them in `devDependencies`, which changesets does not
 follow. So at version time `scripts/version-packages.mjs` adds
 `.changeset/bundled-release-propagation.md` (`scripts/lib/bundled-release.mjs`):
-every bundler of a package a pending changeset bumps, and that has no changeset
+every bundler of a package a pending changeset bumps, directly or through the
+packages it inlines in turn (the walk goes on through every bundled public
+package, an over-approximation that may cost one extra patch), and that has no changeset
 of its own, gets a patch (a minor when a bundled package gets a major).
 `create-agentproto-app` gets a patch when the SDK gets a minor or a major, as it
 bakes `^<sdk version>` into its template. Only real bundling counts: a package

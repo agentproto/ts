@@ -191,3 +191,33 @@ test('versionPackages writes the changeset once, from the files on disk', () => 
   assert.equal(logs.filter((l) => l.startsWith('Bundled release')).length, 1)
   assert.ok(before >= 1)
 })
+
+const CHAIN = (middleBundled) => ({
+  pkgs: [
+    pub('@agentproto/sdk', { version: '0.1.1', devDependencies: ws('@agentproto/mid') }),
+    pub('@agentproto/mid', { dependencies: ws('@agentproto/leaf') }),
+    pub('@agentproto/leaf'),
+  ],
+  tsupSources: new Map([['@agentproto/sdk', middleBundled ? SDK_TSUP : 'noExternal: ["@agentproto/leaf"],']]),
+  changesets: [cs({ '@agentproto/leaf': 'patch' })],
+})
+
+test('the walk goes on through a bundled public package: a change to the transitive one releases the bundler', () => {
+  const input = CHAIN(true)
+  assert.deepEqual([...computeBundledPublic(input.pkgs, input.tsupSources).get('@agentproto/sdk')].sort(), [
+    '@agentproto/leaf',
+    '@agentproto/mid',
+  ])
+  assert.deepEqual(planBundledReleases(input).map((a) => a.name), ['@agentproto/sdk'])
+})
+
+test('the walk stops at a public package that stays external', () => {
+  const input = CHAIN(false)
+  assert.deepEqual(planBundledReleases(input), [])
+})
+
+test('a bundler installed dependency is not walked through', () => {
+  const input = CHAIN(true)
+  input.pkgs[0].dependencies = ws('@agentproto/mid')
+  assert.deepEqual(planBundledReleases(input), [])
+})

@@ -14,6 +14,12 @@
  * until nothing changes (P may itself be bundled by Q).
  *   - bump: patch; minor when a bundled package gets a major (a bundler that
  *     takes a breaking change must not look like a bug fix);
+ *   - the SDK inlines a public package together with that package's own
+ *     `@agentproto/*` imports, so the walk keeps going through every bundled
+ *     public package and stops only at one that stays external. This
+ *     over-approximates (a bundled package's edge that is imported lazily or
+ *     only for types still counts): one extra patch is cheaper than a stranded
+ *     fix, the same trade as `bundle-owners.mjs`;
  *   - bundling is read from each package's tsup config (`noExternal`), not from
  *     devDependencies alone: a public package listed in devDependencies only
  *     for its tests bundles nothing. A config that cannot be read reliably
@@ -103,10 +109,13 @@ function names(pkg, fields) {
 
 /**
  * `Map<bundler, Set<bundled>>`: for each public package, the public packages
- * it really bundles. Candidates are the public packages named in its
- * `devDependencies` or reached through private packages (the walk stops at a
- * public one), minus its own installed dependencies (changesets already
- * propagates those). A candidate counts only when the bundler's tsup config
+ * it really bundles. Candidates are what its `devDependencies` name, then
+ * everything reachable through runtime edges. The walk goes through private
+ * packages and through every public package that `noExternal` matches (it is
+ * inlined, and so is what it imports); it stops at a package that stays
+ * external, and at the bundler's own installed dependencies (changesets
+ * already propagates those). A candidate counts only when the bundler's tsup
+ * config
  * names it in `noExternal`.
  *
  * @param {Array<object>} pkgs every workspace package.json
@@ -138,8 +147,11 @@ export function computeBundledPublic(pkgs, tsupSources) {
       if (seen.has(n) || NON_BUNDLED.has(n) || !byName.has(n)) continue
       seen.add(n)
       if (isPublic(n)) {
-        if (n !== root.name && !installed.has(n) && matchers.some((m) => m(n))) found.add(n)
-        continue
+        // A public package stays external unless `noExternal` matches it (and
+        // the root does not install it): then it is inlined, and so is
+        // everything it imports, so the walk goes on through its runtime edges.
+        if (n === root.name || installed.has(n) || !matchers.some((m) => m(n))) continue
+        found.add(n)
       }
       stack.push(...names(byName.get(n), RUNTIME_FIELDS))
     }
