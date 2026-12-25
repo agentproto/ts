@@ -1,4 +1,5 @@
 ---
+"@agentproto/cli": patch
 "@agentproto/command-sandbox": minor
 "@agentproto/harness": minor
 "@agentproto/runtime": minor
