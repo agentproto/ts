@@ -41,15 +41,17 @@ describe("the session's own directories", () => {
     expect(readFileSync(join(root, "session", SESSION_CACHE_MANIFEST), "utf8")).toContain("cache")
   })
 
-  it.skipIf(process.platform === "win32")("are removed when the session does not start", async () => {
+  it("are removed when the session does not start", async () => {
     const tmp = join(root, "tmp")
     mkdirSync(tmp)
-    vi.stubEnv("TMPDIR", tmp)
+    // `TMPDIR` on POSIX, `TEMP` on Windows.
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmp)
     try {
-      const start = createAgentCliRuntime(definition).start({
+      const missing = { ...definition, bin: join(root, "no-such-program"), bin_args: [] } as unknown as AgentCliDefinition
+      const start = createAgentCliRuntime(missing).start({
         cwd: root, config: { options: { model: "local/m" } }, env: {}, fsZones: { readOnly: [root], writable: [] },
       } as never)
-      await expect(start).rejects.toThrow(/not installed/)
+      await expect(start).rejects.toThrow()
       expect(readdirSync(tmp)).toEqual([])
     } finally {
       vi.unstubAllEnvs()

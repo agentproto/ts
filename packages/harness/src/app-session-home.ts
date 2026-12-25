@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, sep } from "node:path"
 import { RuntimeConfigError } from "./manifest/compose.js"
+import { modelProvider } from "./model-provider.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { userConfigFiles } from "./small-model.js"
 import type { AgentCliDefinition, ResolvedAuthSpec } from "./types.js"
@@ -85,33 +86,28 @@ export function assertAppSessionCredential(
   const ownLogin =
     auth?.loginFile === true ||
     (auth?.externalCredential === true && auth.explicit && auth.neitherConfigured !== true)
+  const model = typeof input.model === "string" ? input.model : ""
+  const provider = modelProvider(definition, model)
   if (!ownLogin) {
     if (auth?.credential !== undefined) return
-    const model = typeof input.model === "string" ? input.model : ""
-    const keys = definition.models?.env ?? {}
-    const provider = model.includes("/") ? model.slice(0, model.indexOf("/")) : undefined
-    if (provider !== undefined) {
-      const key = keys[provider]
+    if (provider === undefined) {
+      // A provider the CLI does not know, a local one for example: the CLI says if it cannot use it.
+      if (model !== "") return
+    } else {
+      const key = definition.models?.env?.[provider]
       if (key === undefined || env[key] || (provider === "opencode" && model.endsWith("-free"))) return
-    } else if (Object.values(keys).some(key => env[key])) return
+    }
     if (declaresProvider(definition, input)) return
   }
   const id = definition.id
-  const provider = providerOf(input.model, definition)
   throw new RuntimeConfigError(
     "missing_auth_credential",
     "opts.auth",
     `agent-cli '${id}': an app's session does not use the login made in ${id} itself, and no API key is set for this one. ` +
-      `Add a key with \`agentproto auth provider set ${provider} <api-key> --harness ${id}\`` +
+      `Add a key with \`agentproto auth provider set ${provider ?? "<provider>"} <api-key> --harness ${id}\`` +
       (ownLogin ? `, turn it on with \`agentproto config set defaults.harnesses.${id}.auth.mode api-key\`` : "") +
       `, or choose another agent for this app. Then start the app again.`,
   )
-}
-
-function providerOf(model: unknown, definition: AgentCliDefinition): string {
-  const prefix = (id: unknown): string | undefined =>
-    typeof id === "string" && id.includes("/") ? id.slice(0, id.indexOf("/")) : undefined
-  return prefix(model) ?? definition.provider ?? prefix(definition.models?.default) ?? "<provider>"
 }
 
 /** Text match: the files are JSONC. A false hit leaves the CLI to say what is wrong. */
