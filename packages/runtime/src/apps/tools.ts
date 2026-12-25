@@ -2724,8 +2724,8 @@ export function registerAppTools(
     bindImportsAfterInstall,
     workspacesConfigPath: opts.workspacesConfigPath,
     onAppsChanged: opts.onAppsChanged,
-    performInstall,
-    installPayload,
+    performInstall, installPayload,
+    catalogEntries: async url => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries.filter(r => r.catalogUrl === url).map(r => r.entry),
   })
 
   server.tool(
@@ -2762,7 +2762,7 @@ export function registerAppTools(
             const es = tracked.entry.source
             let catalogStaged: StagedApp
             if (es.kind === "agentapp") {
-              catalogStaged = await stageAgentApp({ appsDir, url: es.url, expectedSha256: es.sha256 })
+              catalogStaged = await stageAgentApp({ appsDir, url: es.url, expectedSha256: es.sha256, announced: { appId: tracked.entry.appId, version: es.version } })
             } else if (es.kind === "git") {
               catalogStaged = await stageGitApp({
                 appsDir,

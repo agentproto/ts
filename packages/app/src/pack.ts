@@ -10,8 +10,10 @@
  *        `.agentproto/` + loose files at the top level.
  *
  * UNPACK extracts to a fresh temp dir, reads `manifest.json`, validates
- *        `format === "agentapp/v1"`, recomputes the aggregate SHA over the
- *        listed files and compares it to `manifest.sha256`, then moves the
+ *        `format === "agentapp/v1"`, checks that the archive holds exactly
+ *        the listed files, recomputes the aggregate SHA over them and
+ *        compares it to `manifest.sha256`, checks the manifest's id and
+ *        version against APP.md, then moves the
  *        restored contents (WITHOUT `manifest.json` — it is a bundle
  *        artifact, not part of the app) into the destination dir.
  *
@@ -28,7 +30,7 @@ import { dataDefinitionError } from "./data-definition.js"
 import type { AppDataDefinition } from "./types.js"
 import { copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
-import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, normalize, posix, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { spawn } from "node:child_process"
 
@@ -72,7 +74,9 @@ export type AgentAppPackErrorCode =
   | "malformed-manifest"
   | "unsupported-format"
   | "unsafe-path"
+  | "unlisted-file"
   | "digest-mismatch"
+  | "manifest-mismatch"
   | "invalid-package"
   | "missing-ui"
   | "forbidden-content"
@@ -711,8 +715,69 @@ function isUnsafeBundlePath(p: string): boolean {
   return p.split(/[\\/]/).includes("..")
 }
 
+/** macOS `tar` stores extended attributes as `._<name>` next to the file; other
+ *  systems extract them as plain files. They are not part of the app. */
+const isMacMetadata = (path: string): boolean => basename(path).startsWith("._")
+
+/** One spelling per file name, whichever way a file system composes accents. */
+const samePath = (path: string): string => normalize(path).normalize("NFC")
+
 /**
- * Extract a `.agentapp`, verify format + aggregate SHA-256, and restore the
+ * Check that the tree extracted at `root` (its manifest.json aside) holds the
+ * files `listed` and nothing else: the digest only covers those. An unlisted
+ * macOS metadata file is deleted instead of refused.
+ */
+export async function assertOnlyListedFiles(root: string, listed: readonly string[]): Promise<void> {
+  const expected = new Set(listed.map(samePath))
+  if (expected.size !== listed.length) {
+    throw new AgentAppPackError("malformed-manifest", "manifest.json lists the same file twice.")
+  }
+  const found = new Set<string>()
+  async function walk(relDir: string): Promise<void> {
+    for (const entry of await readdir(join(root, relDir), { withFileTypes: true })) {
+      const rel = join(relDir, entry.name)
+      if (rel === "manifest.json") continue
+      if (entry.isDirectory()) {
+        await walk(rel)
+        continue
+      }
+      if (!entry.isFile()) {
+        throw new AgentAppPackError("unsafe-path", `the bundle holds a link or a special file: ${JSON.stringify(rel)}.`)
+      }
+      const path = samePath(rel)
+      if (!expected.has(path) && isMacMetadata(rel)) {
+        await rm(join(root, rel))
+      } else if (!expected.has(path) || found.has(path)) {
+        throw new AgentAppPackError("unlisted-file", `the bundle holds a file its manifest.json does not list: ${JSON.stringify(rel)}.`)
+      } else {
+        found.add(path)
+      }
+    }
+  }
+  await walk("")
+  const missing = listed.find((f) => !found.has(samePath(f)))
+  if (missing !== undefined) {
+    throw new AgentAppPackError("malformed-manifest", `manifest.json lists a file the bundle does not hold: ${JSON.stringify(missing)}.`)
+  }
+}
+
+/** The digest covers APP.md, not manifest.json: what the manifest says of the
+ *  app must be what APP.md says, read the way `packApp` reads it. */
+async function assertManifestDescribesApp(root: string, manifest: AgentAppManifest): Promise<void> {
+  const appMd = join(root, ".agentproto", "APP.md")
+  if (!(await pathExists(appMd))) throw new AgentAppPackError("not-an-app", "the bundle holds no .agentproto/APP.md.")
+  const { id, version } = extractMeta(readFrontMatter(await readFile(appMd, "utf8")).data as Record<string, unknown>)
+  if (id !== manifest.id || version !== manifest.version) {
+    throw new AgentAppPackError(
+      "manifest-mismatch",
+      `manifest.json describes ${JSON.stringify(manifest.id)} ${manifest.version}, but APP.md is ${JSON.stringify(id)} ${version}.`,
+    )
+  }
+}
+
+/**
+ * Extract a `.agentapp`, verify its file list, format and aggregate SHA-256,
+ * check that its manifest describes the app it holds, and restore the
  * app folder (without `manifest.json`) into `dest`. Without `dest`, restores
  * into `<safeId>-<version>` in the cwd. A failed verification leaves `dest`
  * untouched (nothing is created).
@@ -766,6 +831,8 @@ export async function unpackApp(input: {
       )
     }
 
+    await assertOnlyListedFiles(temp, manifest.files)
+
     const actual = await aggregateSha256(temp, manifest.files)
     if (actual !== manifest.sha256) {
       throw new AgentAppPackError(
@@ -773,6 +840,8 @@ export async function unpackApp(input: {
         `SHA-256 mismatch (expected ${manifest.sha256}, got ${actual}). Bundle is corrupted.`,
       )
     }
+
+    await assertManifestDescribesApp(temp, manifest)
 
     const outDir =
       input.dest !== undefined

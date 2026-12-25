@@ -66,7 +66,7 @@ export const appToolDoc = defineToolFamilyDoc({
         {
           label: "Install a packed bundle with its digest",
           args: { url: "https://example.com/code-team.agentapp", sha256: "0000000000000000000000000000000000000000000000000000000000000000" },
-          outcome: "Downloads the bundle and verifies its digest before installing anything.",
+          outcome: "Downloads the bundle and verifies its digest before installing anything. With `catalogUrl`, a bundle that is not the app and version that catalog announces for it is refused too.",
         },
       ],
       returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`; nothing installed is changed or removed.",

@@ -2,7 +2,9 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
+import type { AppCatalogEntry } from "../catalog.js"
 import {
+  announcedPackage,
   APP_INSTALL_EXCLUSIVE_ERROR,
   appInstallInputSchema,
   isAgentappUrl,
@@ -31,6 +33,8 @@ export interface AppInstallToolContext {
   readonly onAppsChanged: (() => void) | undefined
   readonly performInstall: typeof PerformInstall
   readonly installPayload: typeof InstallPayload
+  /** The entries of one configured catalog, empty when it is not one. */
+  readonly catalogEntries: (catalogUrl: string) => Promise<readonly AppCatalogEntry[]>
 }
 
 export function registerAppInstallTool(
@@ -43,7 +47,7 @@ export function registerAppInstallTool(
     allowBuild?: boolean,
     catalogUrl?: string,
   ) => Promise<Awaited<ReturnType<typeof PerformInstall>>>
-  stageFromUrl: (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }) => Promise<StagedApp>
+  stageFromUrl: (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string; catalogUrl?: string }) => Promise<StagedApp>
 } {
   const { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, performInstall, installPayload } = ctx
   const opts = { workspacesConfigPath: ctx.workspacesConfigPath, onAppsChanged: ctx.onAppsChanged }
@@ -93,16 +97,24 @@ export function registerAppInstallTool(
     return result
   }
 
-  const stageFromUrl = (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }): Promise<StagedApp> =>
-    isAgentappUrl(input.url)
-      ? stageAgentApp({ appsDir, url: input.url, ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}) })
-      : stageGitApp({
-          appsDir,
-          url: input.url,
-          ...(input.ref !== undefined ? { ref: input.ref } : {}),
-          ...(input.subdir !== undefined ? { subdir: input.subdir } : {}),
-          ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
-        })
+  const stageFromUrl = async (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string; catalogUrl?: string }): Promise<StagedApp> => {
+    if (!isAgentappUrl(input.url)) {
+      return stageGitApp({
+        appsDir,
+        url: input.url,
+        ...(input.ref !== undefined ? { ref: input.ref } : {}),
+        ...(input.subdir !== undefined ? { subdir: input.subdir } : {}),
+        ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
+      })
+    }
+    const announced = input.catalogUrl !== undefined ? announcedPackage(await ctx.catalogEntries(input.catalogUrl), input) : undefined
+    return stageAgentApp({
+      appsDir,
+      url: input.url,
+      ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}),
+      ...(announced !== undefined ? { announced } : {}),
+    })
+  }
 
   server.tool(
     "app_install",
