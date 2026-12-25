@@ -19,7 +19,7 @@ import type {
   SessionEventType,
   SessionAwaitingQuestion,
 } from "../sessions/event-bus.js"
-import type { EventRing } from "../event-ring.js"
+import type { EventRing } from "../event-ring.js"; import { pageSeenByCaller, pollLimit } from "../apps/isolated/event-view.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import type { CompletionPolicySupervisor, AttachPolicyInput } from "./supervisor.js"
 import { withToolSubset } from "../tools/tool-subset.js"
@@ -767,7 +767,7 @@ export function registerOrchestrationTools(
       const { events, nextCursor } = eventRing.since(cursor, {
         sessionIds: input.sessionIds,
         types: input.types as SessionEventType[] | undefined,
-        limit: input.limit,
+        limit: pollLimit(input.limit),
       })
       // WP6 scoping: a scoped child orchestrator only sees events for
       // sessions within its own subtree (mirrors policy_list/policy_attach/
@@ -781,7 +781,7 @@ export function registerOrchestrationTools(
         : events
       return {
         content: [
-          { type: "text", text: JSON.stringify({ events: scoped, nextCursor }) },
+          { type: "text", text: JSON.stringify({ events: pageSeenByCaller(scoped, input.limit), nextCursor }) },
         ],
       }
     },

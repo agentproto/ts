@@ -175,6 +175,9 @@ export interface FollowupLedger {
   /** The approval was used: close the host's own act-on-yes commitment
    *  `kept`, with the approval as verified evidence. */
   keepActOnYes(approvalId: string): FollowUp | undefined
+  /** Replace the titles this ledger copied from these approvals (their waits and act-on-yes commitments, closed ones too) by a neutral one,
+   *  with one write. Returns whether anything changed. */
+  neutralizeApprovalTitles(approvalIds: readonly string[]): boolean
 
   // ── host only: re-presentation (never reachable from an agent surface) ──
   /** Record one more presentation of an open wait. `via: "schedule"` uses a
@@ -621,6 +624,22 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return undefined
   }
 
+  const neutralizeApprovalTitles: FollowupLedger["neutralizeApprovalTitles"] = approvalIds => {
+    const ids = new Set(approvalIds)
+    const byActOnYesKey = new Map(approvalIds.map(id => [actOnYesKey(id), id] as const))
+    let changed = false
+    for (const f of byId.values()) {
+      const waitRef = f.kind === "wait" && f.subject?.kind === "approval" && ids.has(f.subject.ref) ? f.subject.ref : undefined
+      const yesRef = f.kind === "commitment" && f.openedBy === "host" && f.dedupeKey !== undefined ? byActOnYesKey.get(f.dedupeKey) : undefined
+      const title = waitRef !== undefined ? `approval ${waitRef}` : yesRef !== undefined ? `Act on the yes to: approval ${yesRef}`.slice(0, limits.titleMax) : undefined
+      if (title === undefined || f.title === title) continue
+      f.title = title
+      changed = true
+    }
+    if (changed) persist()
+    return changed
+  }
+
   // ── re-presentation ─────────────────────────────────────────────────────
 
   const openWait = (id: string): FollowUp | undefined => {
@@ -807,6 +826,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     closeFromSubject,
     markSubjectUnanswered,
     keepActOnYes,
+    neutralizeApprovalTitles,
     recordRepresentation,
     snoozeWait,
     markReview,

@@ -142,6 +142,13 @@ const fromPurge = (a: Record<string, unknown>): string[] => {
 let runApp: ((runId: string) => string | undefined) | undefined
 /** How a workflow run names the app it belongs to; set once at boot by the daemon, which owns the runner. */
 export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): () => void { const before = runApp; runApp = fn; return () => { if (runApp === fn) runApp = before } }
+/** The app a workflow run belongs to, as the daemon's runner names it; undefined for a run with none, or one it does not know (or no runner installed). */
+export const appOfWorkflowRun = (runId: string): string | undefined => runApp?.(runId)
+/** The refusal for something whose owner is not known: it stands for every app of the setting. Undefined when no app is isolated. */
+export function unknownOwnerRefusal(): DoorRefusal | undefined {
+  for (const id of everyIsolated()) { const r = isolatedAppRefusal(id); if (r) return r }
+  return undefined
+}
 const fromWorkflowRun = (a: Record<string, unknown>): string[] => { if (runApp === undefined) return everyIsolated(); const id = runApp(String(a.runId ?? "")); return id === undefined ? [] : [id] }
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]

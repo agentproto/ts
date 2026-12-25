@@ -425,7 +425,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       effect: "external",
       examples: [
         { label: "Link to one session", args: { appId: APP_ID, sessionId: "sess_example", telegramUserId: "123456789" }, outcome: "Returns `{linkToken, exp, appId, sessionId, telegramUserId}`; openable for 1 hour by default." },
-        { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15. An `approvalId` claim is only accepted for the approval page app." },
+        { label: "Link scoped by a claim", args: { appId: "@agentproto/session-chat", claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15. An `approvalId` claim is only accepted for the approval page app." },
       ],
       returns:
         "`linkToken` to embed in the link the bot sends, and `exp`. When a device is paired and a public base is known, also `linkKind: \"device\"` and the permanent `url` (`/d/<route>/apps/<appId>/ui/<path>`); otherwise `linkKind: \"token\"` and a `fallbackReason`.",
