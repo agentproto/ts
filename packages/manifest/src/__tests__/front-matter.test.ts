@@ -33,6 +33,16 @@ describe("readFrontMatter", () => {
     expect(g[MARK]).toBeUndefined()
   })
 
+  it.each(["js", "javascript", "json", "toml"])("refuses a `---%s` header after a byte order mark", language => {
+    expect(() => readFrontMatter(`\uFEFF---${language}\n${script}\n---\n`)).toThrow(FrontMatterLanguageError)
+    expect(g[MARK]).toBeUndefined()
+  })
+
+  it("still reads YAML after a byte order mark", () => {
+    expect(readFrontMatter("\uFEFF---\na: 1\n---\nx").data).toEqual({ a: 1 })
+    expect(readFrontMatter("\uFEFF---yaml\na: 1\n---\n").data).toEqual({ a: 1 })
+  })
+
   it("returns a fresh data object each call (no shared parse cache)", () => {
     const text = "---\na: 1\n---\n"
     const first = readFrontMatter(text)

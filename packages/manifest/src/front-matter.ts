@@ -36,8 +36,10 @@ const YAML_LANGUAGE = /^ya?ml$/i
 
 /** The language a header names after its opening `---`, or "" for plain YAML or no header. */
 function headerLanguage(text: string): string {
-  if (!text.startsWith("---") || text.charAt(3) === "-") return ""
-  return matter.language(text).name
+  // gray-matter drops a leading byte order mark before it looks for the header.
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  if (!body.startsWith("---") || body.charAt(3) === "-") return ""
+  return matter.language(body).name
 }
 
 /** Read the front matter of `text` as YAML. Throws `FrontMatterLanguageError` for any other language. */
