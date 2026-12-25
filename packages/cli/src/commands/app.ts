@@ -57,8 +57,8 @@ import { runAppDev } from "../app-dev.js"
 import { runAppInit, runAppValidate } from "./app-init.js"
 import { runAppSetupCommand } from "./app-setup.js"
 import { hostRelease } from "../util/host-release.js"
-import { buildCatalogEntry, bundleReleaseAssetUrl, catalogDependencies, catalogSlug } from "../app-catalog-entry.js"
-import type { AppCatalogDependency } from "@agentproto/runtime/app-catalog"
+import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
+import { catalogDependencies, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -1366,10 +1366,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    // `requires` is either the legacy list of app ids or `{ apps: [...] }`.
-    const dependencies = catalogDependencies(
-      Array.isArray(front.requires) ? front.requires : (front.requires as { apps?: unknown } | null | undefined)?.apps,
-    )
+    const dependencies = catalogDependencies(front.requires) // list form or `{ apps }`
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),

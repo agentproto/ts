@@ -56,6 +56,33 @@ export interface AppCatalogDependency {
   optional?: boolean
 }
 
+/**
+ * The catalog `dependencies` of an app from its APP.md `requires`, either the
+ * direct list of ids or the object form with `apps`: each entry is a bare id or an object; only `id`, `version` and `optional` are
+ * published (never the workflows or tools it may call). Empty or absent
+ * gives `undefined`, so the entry carries no field.
+ */
+export function catalogDependencies(requires: unknown): AppCatalogDependency[] | undefined {
+  const requiresApps = Array.isArray(requires) ? requires : (requires as { apps?: unknown } | null | undefined)?.apps
+  if (!Array.isArray(requiresApps)) return undefined
+  const out: AppCatalogDependency[] = []
+  for (const raw of requiresApps) {
+    if (typeof raw === "string") {
+      if (raw.trim() !== "") out.push({ id: raw.trim() })
+      continue
+    }
+    if (raw === null || typeof raw !== "object") continue
+    const e = raw as { id?: unknown; version?: unknown; optional?: unknown }
+    if (typeof e.id !== "string" || e.id.trim() === "") continue
+    out.push({
+      id: e.id.trim(),
+      ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version.trim() } : {}),
+      ...(e.optional === true ? { optional: true } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 /** Remote catalog entry (`app-catalog/v1`). `source` lets a store call
  *  `app_install {url, ref, subdir, sha}` (git) or `app_install {url, sha256}`
  *  (`.agentapp`). Every field but `appId` + `source` is optional, so

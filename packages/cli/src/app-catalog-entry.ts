@@ -4,7 +4,9 @@
  * the runtime's `AppCatalogEntrySchema` -- never duplicated here.
  */
 
-import { AppCatalogEntrySchema, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+import { AppCatalogEntrySchema, catalogDependencies, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+
+export { catalogDependencies }
 import type { ListingFields } from "./app-store-listing.js"
 
 /** Base URL of the public `agentproto/apps` GitHub Releases. */
@@ -20,32 +22,6 @@ export function catalogSlug(appId: string): string {
  *  `%40`), asset `<slug>-<version>.agentapp`. */
 export function bundleReleaseAssetUrl(slug: string, version: string): string {
   return `${APP_RELEASES_BASE}/${encodeURIComponent(`${slug}@${version}`)}/${slug}-${version}.agentapp`
-}
-
-/**
- * The catalog `dependencies` of an app from its APP.md `requires.apps`: each
- * entry is a bare id or an object; only `id`, `version` and `optional` are
- * published (never the workflows or tools it may call). Empty or absent
- * gives `undefined`, so the entry carries no field.
- */
-export function catalogDependencies(requiresApps: unknown): AppCatalogDependency[] | undefined {
-  if (!Array.isArray(requiresApps)) return undefined
-  const out: AppCatalogDependency[] = []
-  for (const raw of requiresApps) {
-    if (typeof raw === "string") {
-      if (raw.trim() !== "") out.push({ id: raw.trim() })
-      continue
-    }
-    if (raw === null || typeof raw !== "object") continue
-    const e = raw as { id?: unknown; version?: unknown; optional?: unknown }
-    if (typeof e.id !== "string" || e.id.trim() === "") continue
-    out.push({
-      id: e.id.trim(),
-      ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version.trim() } : {}),
-      ...(e.optional === true ? { optional: true } : {}),
-    })
-  }
-  return out.length > 0 ? out : undefined
 }
 
 export interface CatalogEntryInput {
