@@ -23,6 +23,21 @@
       ]
     }
   ],
+  "if": {
+    "required": [
+      "recall"
+    ]
+  },
+  "then": {
+    "properties": {
+      "kind": {
+        "const": "feedback"
+      },
+      "type": {
+        "const": "feedback"
+      }
+    }
+  },
   "properties": {
     "schema": {
       "const": "memory/v1",
@@ -93,6 +108,10 @@
         "dont"
       ],
       "description": "Feedback polarity. Present only on items of type 'feedback'."
+    },
+    "recall": {
+      "$ref": "#/$defs/recall",
+      "description": "When to show a feedback item again, and what to check outgoing text for. Present only on items of type 'feedback'. In effect only when evidence.trust is 'owner' (AIP-72 section 11)."
     },
     "lifetime": {
       "$ref": "#/$defs/lifetime",
@@ -171,6 +190,80 @@
     }
   },
   "$defs": {
+    "patterns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "description": "Regular expressions in the AIP-72 section 11 pattern dialect. The schema bounds their number and stored length; a writer checks the dialect and the length after NFC."
+    },
+    "recall": {
+      "type": "object",
+      "required": [
+        "moments"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "moments": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "owner-turn",
+              "outgoing",
+              "spawn"
+            ]
+          },
+          "description": "Moments at which the item may be shown."
+        },
+        "match": {
+          "$ref": "#/$defs/patterns",
+          "description": "The item is selected only for a text one of these matches. Absent: any text of the moment."
+        },
+        "check": {
+          "type": "object",
+          "required": [
+            "forbid"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "forbid": {
+              "$ref": "#/$defs/patterns",
+              "description": "Patterns an outgoing text must not match outside quotations."
+            },
+            "mode": {
+              "enum": [
+                "shadow",
+                "warn",
+                "enforce"
+              ],
+              "default": "shadow",
+              "description": "What a match does: journal only (and the item is left out of the outgoing block), also tell the session, or also hold the text back."
+            }
+          },
+          "description": "Check of outgoing text. Needs the 'outgoing' moment."
+        }
+      },
+      "if": {
+        "required": [
+          "check"
+        ]
+      },
+      "then": {
+        "properties": {
+          "moments": {
+            "contains": {
+              "const": "outgoing"
+            }
+          }
+        }
+      }
+    },
     "anchor": {
       "type": "object",
       "required": [

@@ -304,7 +304,7 @@
           "minLength": 1,
           "maxLength": 256,
           "pattern": "^\\S+$",
-          "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>). Display and routing metadata, NOT covered by payloadHash."
+          "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>, or a space a later amendment adds; a reader that does not know the space lists the request as category other, unverified). Display and routing metadata, NOT covered by payloadHash."
         },
         "approver": {
           "enum": [
@@ -419,6 +419,297 @@
         },
         "consumedAt": {
           "$ref": "#/$defs/isoDateTime"
+        },
+        "category": {
+          "enum": [
+            "tool",
+            "outbound",
+            "money",
+            "secret",
+            "browser",
+            "code",
+            "install",
+            "authority",
+            "data",
+            "workflow",
+            "review",
+            "other"
+          ],
+          "default": "other",
+          "description": "What kind of thing is asked. Computed by the host, never chosen by a model, NOT covered by payloadHash. A reader treats a missing value as 'other', unverified."
+        },
+        "categoryVerified": {
+          "type": "boolean",
+          "description": "True when the category came from a declaration or knowledge the host holds; false when it was only declared by the requester or derived from a legacy kind. A category that is not verified never makes a looser rule apply."
+        },
+        "categoryDeclared": {
+          "enum": [
+            "tool",
+            "outbound",
+            "money",
+            "secret",
+            "browser",
+            "code",
+            "install",
+            "authority",
+            "data",
+            "workflow",
+            "review",
+            "other"
+          ],
+          "description": "The category a more trusted source overrode."
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "type",
+            "id",
+            "verified"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "description": "One of app, imported, harness, workflow, host, operator, or a value a later amendment adds with a space of targets. A reader that does not know a value lists the request and reads verified as false."
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "verified": {
+              "type": "boolean",
+              "description": "True only when the host derived the source itself."
+            }
+          },
+          "description": "Where the request comes from. Computed by the host, never chosen by a model."
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Created by the host when a call enters it and passed to every later check of that call. A caller cannot choose it."
+        },
+        "voluntary": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set by the host when an agent opened the request on its own. A rule 'allow' never answers it; it finds only its own record."
+        },
+        "personal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Only the human owner, on an authenticated human channel, may answer. A delegate, a rule, another human or a mandate cannot. An agent may ask for it, never waive it."
+        },
+        "control": {
+          "enum": [
+            "host",
+            "harness",
+            "service",
+            "workflow",
+            "none",
+            "unknown"
+          ],
+          "description": "Who can actually stop the action. 'none' for a session the host cannot block."
+        },
+        "reason": {
+          "enum": [
+            "agent-rule",
+            "shared-rule",
+            "declared-default",
+            "no-rule",
+            "exception",
+            "agent-request",
+            "service-request",
+            "unknown"
+          ],
+          "description": "Why the request exists."
+        },
+        "policyRuleId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rule that applied, written '<layer>:<pattern>'."
+        },
+        "responders": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "who"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "who": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "'owner', 'operator://<ref>', 'supervisor' or 'delegate'."
+                  },
+                  "timeoutMs": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              {
+                "$ref": "#/$defs/approvalResponderGroup"
+              }
+            ]
+          },
+          "description": "The ordered responders of this one record. Doubt and silence move to the next; a no does not. A step may be a group that needs every member."
+        },
+        "pendingResponder": {
+          "type": "string",
+          "description": "The 'who' of the responder currently announced. Absent while a group step is current."
+        },
+        "pendingResponders": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "While a group step is current: the members that have not yet consented."
+        },
+        "facts": {
+          "$ref": "#/$defs/approvalFacts",
+          "description": "The facts the rule conditions read when the call was resolved; null for unknown. NOT covered by payloadHash."
+        },
+        "subjects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^\\S+$"
+          },
+          "description": "Other targets of the grammar that the same call touches, computed by the host from declarations, never by a model. Written when the request opens, never changed, NOT covered by payloadHash. A yes covers only calls whose subjects are among them."
+        },
+        "policyRuleIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Every rule retained when several subjects were equally strict; policyRuleId is the first."
+        },
+        "consents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "who",
+              "step",
+              "channel",
+              "decidedAt",
+              "signaturePath"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "who": {
+                "type": "string",
+                "minLength": 1
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Index in responders of the step this consent was given at."
+              },
+              "channel": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/approvalChannel"
+                  },
+                  {
+                    "const": "delegate"
+                  }
+                ]
+              },
+              "decidedAt": {
+                "$ref": "#/$defs/isoDateTime"
+              },
+              "signaturePath": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "One signed approval per member of a group step, recorded separately. The request stays pending until the last one; decision then describes the final result."
+        },
+        "reopens": {
+          "type": "string",
+          "description": "The id of the denied request this one asks to reopen with a new reason."
+        },
+        "reopened": {
+          "type": "object",
+          "required": [
+            "by",
+            "at"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "at": {
+              "$ref": "#/$defs/isoDateTime"
+            }
+          },
+          "description": "The owner lifted the refusal of this content. The decision itself is never altered."
+        },
+        "applied": {
+          "enum": [
+            "transmitted",
+            "not_applied"
+          ],
+          "description": "For a harness or workflow target: whether the answer reached it."
+        },
+        "origin": {
+          "type": "object",
+          "required": [
+            "conversation"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The conversation that asked, proven by the host from the session credential."
+            }
+          }
+        },
+        "resumption": {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "decided",
+                "delivered",
+                "resumed"
+              ]
+            },
+            "deliveryId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "deliveredAt": {
+              "$ref": "#/$defs/isoDateTime"
+            },
+            "resumedAt": {
+              "$ref": "#/$defs/isoDateTime"
+            },
+            "manual": {
+              "type": "boolean",
+              "description": "True when the origin conversation cannot be reached."
+            },
+            "manualReason": {
+              "type": "string"
+            }
+          },
+          "description": "How the answer reaches the conversation that asked. Absent while the request is pending. 'delivered' is not 'resumed'; at most one resumption."
         }
       },
       "allOf": [
@@ -456,6 +747,22 @@
         },
         {
           "if": {
+            "properties": {
+              "status": {
+                "const": "pending"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "resumption"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
             "required": [
               "decision"
             ],
@@ -482,6 +789,605 @@
           }
         }
       ]
+    },
+    "approvalRules": {
+      "type": "object",
+      "title": "approval rules (layers of agent x tool rules)",
+      "additionalProperties": false,
+      "properties": {
+        "defaults": {
+          "$ref": "#/$defs/approvalRuleLayer"
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/approvalRuleLayer"
+          }
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/approvalRuleLayer"
+          },
+          "description": "Keyed by operator reference without its scheme (drafter for operator://drafter). A layer with no extends extends defaults implicitly."
+        }
+      },
+      "description": "Common layer, group layers and one layer per agent (keyed by operator reference). Not a doctype of its own: it is the shape of the operator's approval settings."
+    },
+    "approvalRuleLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extends": {
+          "type": "string",
+          "minLength": 1
+        },
+        "*": {
+          "$ref": "#/$defs/approvalVerdict",
+          "description": "Verdict when no rule and no declared default speaks. Shipped as 'ask'."
+        },
+        "approver": {
+          "$ref": "#/$defs/approvalResponderList"
+        },
+        "exception": {
+          "oneOf": [
+            {
+              "const": "none"
+            },
+            {
+              "$ref": "#/$defs/approvalResponderList"
+            }
+          ]
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/approvalVerdict"
+              },
+              {
+                "$ref": "#/$defs/approvalPlainRule"
+              },
+              {
+                "$ref": "#/$defs/approvalRuleList"
+              }
+            ]
+          },
+          "description": "Keys are patterns: a target pattern or 'category:<value>', then optionally '[field]' or '[field=value]', then optionally '(glob)'."
+        }
+      }
+    },
+    "approvalVerdict": {
+      "enum": [
+        "allow",
+        "notify",
+        "ask",
+        "deny"
+      ],
+      "description": "Strictness: deny > ask > notify > allow."
+    },
+    "approvalPlainRule": {
+      "type": "object",
+      "required": [
+        "decision"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/approvalVerdict"
+        },
+        "approver": {
+          "$ref": "#/$defs/approvalResponderList"
+        },
+        "exception": {
+          "oneOf": [
+            {
+              "const": "none"
+            },
+            {
+              "$ref": "#/$defs/approvalResponderList"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "approvalConditionalRule": {
+      "type": "object",
+      "required": [
+        "decision",
+        "when"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/approvalVerdict"
+        },
+        "approver": {
+          "$ref": "#/$defs/approvalResponderList"
+        },
+        "exception": {
+          "oneOf": [
+            {
+              "const": "none"
+            },
+            {
+              "$ref": "#/$defs/approvalResponderList"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "when": {
+          "$ref": "#/$defs/approvalCondition"
+        }
+      }
+    },
+    "approvalRuleList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/approvalVerdict"
+          },
+          {
+            "$ref": "#/$defs/approvalPlainRule"
+          },
+          {
+            "$ref": "#/$defs/approvalConditionalRule"
+          }
+        ]
+      },
+      "contains": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/approvalVerdict"
+          },
+          {
+            "$ref": "#/$defs/approvalPlainRule"
+          }
+        ]
+      },
+      "minContains": 0,
+      "maxContains": 1,
+      "description": "Several rules of one pattern. A rule with 'when' is only valid inside such a list; at most one entry has no 'when'."
+    },
+    "approvalCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "allOf"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "allOf": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approvalCondition"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "anyOf"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "anyOf": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/approvalCondition"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/approvalCondition"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": {
+              "enum": [
+                "git.branch",
+                "git.head",
+                "review.head",
+                "session.workspace",
+                "session.task"
+              ]
+            },
+            "eq": {
+              "type": "string"
+            },
+            "neq": {
+              "type": "string"
+            },
+            "contains": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": {
+              "const": "review.verdict"
+            },
+            "eq": {
+              "enum": [
+                "pass",
+                "block",
+                "incomplete"
+              ]
+            },
+            "neq": {
+              "enum": [
+                "pass",
+                "block",
+                "incomplete"
+              ]
+            },
+            "contains": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": {
+              "enum": [
+                "git.protected_branch",
+                "git.push_protected"
+              ]
+            },
+            "eq": {
+              "type": "boolean"
+            },
+            "neq": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "field",
+            "contains"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "const": "git.changed_paths"
+            },
+            "contains": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "description": "A rule condition over host-computed facts, evaluated as true, false or unknown."
+    },
+    "approvalFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "git.branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git.protected_branch": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "git.push_protected": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "git.head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git.changed_paths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "review.verdict": {
+          "enum": [
+            "pass",
+            "block",
+            "incomplete",
+            null
+          ]
+        },
+        "review.head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session.workspace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session.task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "approvalNotice": {
+      "type": "object",
+      "title": "notice written by a notify verdict (not a doctype)",
+      "required": [
+        "id",
+        "target",
+        "policyRuleIds",
+        "inputHash",
+        "firstAt",
+        "lastAt",
+        "count",
+        "operationIds",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^operator://.+$",
+          "description": "Absent when the caller is unidentified."
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^\\S+$"
+        },
+        "policyRuleIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "inputHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical JSON of the call's input, before masking. Only identical calls are grouped."
+        },
+        "preview": {
+          "description": "The input, truncated and masked."
+        },
+        "facts": {
+          "$ref": "#/$defs/approvalFacts"
+        },
+        "operationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Bounded list of the calls the notice stands for."
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls of count that are not in operationIds."
+        },
+        "firstAt": {
+          "$ref": "#/$defs/isoDateTime"
+        },
+        "lastAt": {
+          "$ref": "#/$defs/isoDateTime"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "readAt": {
+          "$ref": "#/$defs/isoDateTime",
+          "description": "Grants nothing."
+        }
+      }
+    },
+    "inboxEntry": {
+      "type": "object",
+      "title": "entry of the person's inbox (a read-only view)",
+      "required": [
+        "source",
+        "id",
+        "openedAt"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "approval, harness-permission, question, session-waiting, notice, or a value a later amendment adds; a reader ignores an unknown one or shows it with no action."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "openedAt": {
+          "$ref": "#/$defs/isoDateTime"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "On a notice entry: unread notices dropped and not yet acknowledged."
+        },
+        "answer": {
+          "type": "object",
+          "required": [
+            "method",
+            "path"
+          ],
+          "properties": {
+            "method": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "description": "The route that answers, when the source has one. Never on a notice."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "session-waiting"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sessionId",
+              "answer"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "notice"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "answer"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "approvalResponderGroup": {
+      "type": "object",
+      "required": [
+        "all"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(owner|supervisor|operator://.+)$"
+          },
+          "description": "Members: 'owner', 'operator://<ref>' or 'supervisor'. Never 'delegate', never a group. The step is granted when every member approved the same payloadHash."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "description": "A responder step that needs several agreements. One no decides; doubt, silence or the end of a member's power does not grant and the request passes to the next responder. One identity counts once; the requester never counts."
+    },
+    "approvalResponderList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "$ref": "#/$defs/approvalResponderGroup"
+          },
+          {
+            "type": "object",
+            "required": [
+              "who"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "who": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        ]
+      },
+      "description": "Ordered responders: 'owner', 'operator://<ref>', 'supervisor', 'delegate'."
     },
     "approvalChannel": {
       "enum": [
