@@ -67,6 +67,9 @@ async function boot(): Promise<GatewayHandle> {
   return gw
 }
 
+/** A working directory that does not contain the temporary home: a token file under the cwd is never written. */
+const WORKDIR = join(tmpdir(), "no-token-workdir")
+
 const fakeAgent = (id: string) => ({ sessionId: id, async *send() {}, async cancel() {}, async close() {} })
 
 /** A live agent row, as the spawn path leaves it. */
@@ -76,7 +79,7 @@ function liveRow(g: GatewayHandle, id: string, adapterSlug: string): void {
 
 /** The real hand-over of the spawn path: a token minted and written for the session. */
 function handOver(g: GatewayHandle, id: string, adapter: string): void {
-  deliverSessionToken(undefined, { mode: "shadow", adapter, daemonMcpUrl: `${g.url}/mcp`, sessionId: id, configDir: join(home, `cfg-${id}`), cwd: tmpdir() })
+  deliverSessionToken(undefined, { mode: "shadow", adapter, daemonMcpUrl: `${g.url}/mcp`, sessionId: id, configDir: join(home, `cfg-${id}`), cwd: WORKDIR })
 }
 
 /** One call to a closed act, naming `claim` and presenting no token. */
@@ -184,7 +187,7 @@ describe("a live session that was given no token", () => {
 
 describe("the hand-over of the spawn path", () => {
   const ids = ["sess_a", "sess_b", "sess_c", "sess_d", "sess_e", "sess_f"]
-  const base = (g: GatewayHandle, i: number) => ({ sessionId: ids[i]!, daemonMcpUrl: `${g.url}/mcp`, configDir: join(home, `cfg-${i}`), cwd: tmpdir() })
+  const base = (g: GatewayHandle, i: number) => ({ sessionId: ids[i]!, daemonMcpUrl: `${g.url}/mcp`, configDir: join(home, `cfg-${i}`), cwd: WORKDIR })
   it.each([
     ["handed on a token adapter", (g: GatewayHandle) => ({ mode: "shadow" as const, adapter: "claude-code", ...base(g, 0) }), false],
     ["mode off", (g: GatewayHandle) => ({ mode: "off" as const, adapter: "claude-code", ...base(g, 1) }), true],

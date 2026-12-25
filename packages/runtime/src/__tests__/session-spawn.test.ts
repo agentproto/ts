@@ -9270,7 +9270,13 @@ describe("spawnAgentSession - spawn proof gate", () => {
 
   it("(k) a claimed caller whose adapter cannot carry a token is refused as undelivered", async () => {
     const { registry, deps } = baseDeps(proofConfig(["session:spawn"]))
-    const caller = registerCaller(registry, "codex")
+    // A live agent row on an adapter that takes no token (a command row that has exited is not one).
+    const caller = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: { sessionId: "acp_codex", async *send() {}, async cancel() {}, async close() {} },
+      adapterSlug: "codex",
+    })
 
     const result = await spawnAgentSession(deps, {
       ...childRequest(),
