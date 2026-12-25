@@ -109,8 +109,8 @@ const isRouteModule = (rel: string): boolean =>
 
 // `req.method === "GET"`, `(req.method ?? "GET") === "GET"`, and a table entry `{ method: "POST", re: /…/ }`.
 const METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*(?:===|:)\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
-// `req.method !== "GET"` names the excluded method, except in the early-return guard below.
-const NEGATED_METHOD_RE = /method\s*!==?\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
+// `req.method !== "GET"` names the excluded method, unless its branch refuses the request (see refusingBranch).
+const NEGATED_METHOD_RE = /method(?:\s*\?\?\s*"GET"\s*\))?\s*!==?\s*"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"/g
 const EXACT_RE = /\b\w*(?:path|Path|pathname)\s*===\s*"(\/[^"]*)"/g
 // The early-return guard `if (path !== "/x" || req.method !== "GET") return false`: the route is GET /x.
 // A negated path test without a negated method on its line is a gate's exemption list, not a route.
@@ -131,14 +131,41 @@ const patternsIn = (line: string): string[] =>
       ]
 const braceDelta = (line: string): number => (line.match(/{/g)?.length ?? 0) - (line.match(/}/g)?.length ?? 0)
 
-/** The statement around line `i`, which may span lines: a route test is often a multi-line `if (…) {`. */
-function conditionAround(lines: string[], i: number): string {
+/**
+ * Does the `if` starting at line `j` refuse the request: its branch returns
+ * `false` or `null` (not this handler's route) or answers 405? Then `req.method !== "X"`
+ * in it means X is the method the route serves.
+ */
+function refusingBranch(lines: string[], j: number): boolean {
+  // The condition may span lines: read on to the line that opens the branch or holds its statement.
+  let k = j
+  while (k < j + 4 && !/[{;]\s*$|\breturn\b/.test(lines[k] as string)) k++
+  let branch = lines.slice(j, k + 1).join("\n")
+  let depth = 0
+  for (let m = j; m <= k; m++) depth += braceDelta(lines[m] as string)
+  for (let m = k + 1; depth > 0 && m < k + 25 && m < lines.length; m++) {
+    branch += `\n${lines[m]}`
+    depth += braceDelta(lines[m] as string)
+  }
+  return /\breturn (?:false|null)\b|\b405\b/.test(branch)
+}
+
+/** The methods line `j` proves: positive tests, and negated ones whose branch refuses the request. */
+function methodsAt(lines: string[], j: number): string[] {
+  const line = lines[j] as string
+  if (/^\s*(\/\/|\*|\/\*)/.test(line)) return []
+  const negated = methodsIn(line, NEGATED_METHOD_RE)
+  return [...new Set([...methodsIn(line), ...(negated.length > 0 && refusingBranch(lines, j) ? negated : [])])].sort()
+}
+
+/** The lines of the statement around line `i`, which may span lines: a route test is often a multi-line `if (…) {`. */
+function conditionAround(lines: string[], i: number): number[] {
   const ends = (l: string | undefined) => l === undefined || /[{};]\s*$/.test(l) || l.trim() === ""
   let start = i
   while (start > i - 4 && !ends(lines[start - 1])) start--
   let end = i
   while (end < i + 4 && !ends(lines[end])) end++
-  return lines.slice(start, end + 1).join("\n")
+  return Array.from({ length: end - start + 1 }, (_, n) => start + n)
 }
 
 /**
@@ -153,7 +180,7 @@ function methodsAfter(lines: string[], i: number): string[] {
   for (let j = i + 1; j < lines.length; j++) {
     const line = lines[j] as string
     if (patternsIn(line).length > 0) break
-    found.push(...methodsIn(line))
+    found.push(...methodsAt(lines, j))
     depth += braceDelta(line)
     if (opened > 0 ? depth <= 0 : depth < 0) break
   }
@@ -170,9 +197,9 @@ function methodsAfter(lines: string[], i: number): string[] {
  * constant or template), and which options gate a route.
  *
  * Heuristic limits, so read the labels as a change detector, not a spec:
- * `req.method !== "X"` is read only in the guard `path !== "/x" || req.method !== "X"` (alone it names
- * the excluded method, so `if (req.method !== "POST") return false` leaves its
- * route at `*`); the multi-line condition window and the code read after a
+ * `req.method !== "X"` is read as X only when its branch returns `false` or
+ * `null` or answers 405 (elsewhere it names the excluded method and is skipped), and
+ * that branch is read at most 25 lines deep; the multi-line condition window and the code read after a
  * match can pick up a method from an adjacent branch; a path tested in several
  * places gets the union of their methods.
  */
@@ -187,13 +214,14 @@ function scanRoutes(): string[] {
       routes.set(pattern, known)
     }
     lines.forEach((line, i) => {
-      const guardMethods = /^\s*(\/\/|\*|\/\*)/.test(line) ? [] : methodsIn(line, NEGATED_METHOD_RE)
+      // `if (path !== "/x" || req.method !== "GET") return false`: the route is GET /x.
+      const guardMethods = methodsIn(line, NEGATED_METHOD_RE).length > 0 ? methodsAt(lines, i) : []
       if (guardMethods.length > 0) for (const m of line.matchAll(NEGATED_EXACT_RE)) add(m[1] as string, guardMethods)
       const patterns = patternsIn(line)
       if (patterns.length === 0) return
       // The method tested on the same line wins: `(path === "/a" && GET) ||\n(path === "/b" && POST)`.
-      const sameLine = methodsIn(line)
-      const inCondition = sameLine.length > 0 ? sameLine : methodsIn(conditionAround(lines, i))
+      const sameLine = methodsAt(lines, i)
+      const inCondition = sameLine.length > 0 ? sameLine : [...new Set(conditionAround(lines, i).flatMap(j => methodsAt(lines, j)))].sort()
       const methods = inCondition.length > 0 ? inCondition : methodsAfter(lines, i)
       for (const pattern of patterns) add(pattern, methods)
     })
