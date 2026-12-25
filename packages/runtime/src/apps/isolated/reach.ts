@@ -143,13 +143,15 @@ export function installRefusal(appId: string, dir: string, installedDir: string 
   return ok ? undefined : `${APP_ISOLATED_CODE}: this app is served on its own address; it is installed or updated by an operator, not from a page`
 }
 
-/** The `id` the manifest of `dir` declares, read from its frontmatter with the parser the loader uses and without loading anything (nothing is built or written to do it). */
-async function manifestIdOf(dir: string): Promise<string | undefined> {
+/** The `id` (and `version`) the manifest of `dir` declares, read from its frontmatter with the parser the loader uses and without loading anything (nothing is built or written to do it). */
+export async function manifestIdentityOf(dir: string): Promise<{ id: string; version?: string } | undefined> {
   try {
-    const id = (readFrontMatter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
-    return typeof id === "string" && id !== "" ? id : undefined
+    const data = readFrontMatter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown; version?: unknown }
+    if (typeof data.id !== "string" || data.id === "") return undefined
+    return { id: data.id, ...(typeof data.version === "string" && data.version.trim() !== "" ? { version: data.version.trim() } : {}) }
   } catch { return undefined }
 }
+const manifestIdOf = async (dir: string): Promise<string | undefined> => (await manifestIdentityOf(dir))?.id
 /** The install refusal judged on the id the manifest declares, before the package's UI is built or anything else is done for it. */
 export async function earlyInstallRefusal(dir: string, installedDirOf: (id: string) => string | undefined): Promise<string | undefined> {
   const id = await manifestIdOf(dir)
@@ -260,6 +262,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { apps: fromRoutineRef }, routine_trigger: { public: SCHEDULE },
   app_install: { public: "installs from a source and names no installed app; reserved to the operator" },
   app_install_plan: { public: "computes a list from catalog entries and, for a folder, the app header found there; it names apps that may not be installed and returns nothing of an installed app's data; installing is another tool" },
+  app_provision: { apps: a => [...appId(a), ...fromDir(a)] },
   app_catalog: { public: READ }, app_list: { public: READ }, app_list_applied: { public: READ },
   app_session_events: { public: "reads a session of the daemon, not an app" },
   app_session_tree: { public: "reads sessions of the daemon, not an app" },

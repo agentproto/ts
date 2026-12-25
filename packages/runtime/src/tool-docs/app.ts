@@ -92,6 +92,23 @@ export const appToolDoc = defineToolFamilyDoc({
         "A plan has at most 32 apps. An app given by free URL has no catalog entry, so its dependencies are not known: install it with `app_install`.",
       ],
     },
+    app_provision: {
+      effect: "write",
+      examples: [
+        { label: "Provision an app folder the host ships", args: { dir: "/path/to/app" }, outcome: "`installed` when the app was not there, `updated` when the same folder changed, `unchanged` when nothing did." },
+        { label: "Provision from a catalog", args: { appId: APP_ID, catalogUrl: "https://catalog.example/app-catalog.json" }, outcome: "`updated` when the catalog it was installed from lists a newer release, `unchanged` otherwise." },
+        { label: "An app the user installed from their own folder", args: { dir: "/path/to/other/copy" }, outcome: "`kept`, reason `installed-by-hand`: nothing is written, and `installedVersion` and `offeredVersion` say what each side has." },
+      ],
+      returns: "`{appId, action, reason?, message?, installedVersion?, offeredVersion?, refusal?, replacedRecordPath?}`. `action` is `installed`, `updated`, `unchanged`, `kept` or `refused`; `reason` is `installed-by-hand`, `other-source`, `data-location` or `refused`. A check that refuses gives `refusal: {code, reason}` as it was given: `kept` when the app is already installed, `refused` otherwise.",
+      pitfalls: [
+        "Not for an install the user asked for: use `app_install`, which re-points an app as before. To move to the offered version of a `kept` app, install it with `app_install`; its data follows.",
+        "Never moves, copies or deletes data. A refused data location comes back `kept` (or `refused` for a new app) with the `app_data_relocate` step to take.",
+        "When the recorded folder is gone, the app is installed over its record and the previous record is saved under `<daemon dir>/apps/.replaced/` first.",
+        "It never retries by itself: a caller that gets `refused` should retry only when the offered version or the right has changed.",
+        "A package from a catalog must declare the id asked for; one that declares another id is reported as an error after install.",
+      ],
+      aip: [53],
+    },
     app_resync: {
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],

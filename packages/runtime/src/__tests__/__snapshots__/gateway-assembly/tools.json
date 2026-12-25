@@ -12989,6 +12989,28 @@
     }
   },
   {
+    "name": "app_provision",
+    "description": "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. Use `app_install` for an install the user asked for. Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry). Returns `{appId, action, reason?, message?, installedVersion?, offeredVersion?}`, `action` being `installed`, `updated`, `unchanged`, `kept` or `refused`. It never moves or deletes data and never retries by itself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "Absolute path of an app folder.",
+          "type": "string"
+        },
+        "appId": {
+          "description": "With `catalogUrl`: the catalog app to provision. With `dir`: the id the folder must declare.",
+          "type": "string"
+        },
+        "catalogUrl": {
+          "description": "With `appId`: the catalog to take the entry from first.",
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "app_resync",
     "description": "An app installed from a catalog (`source.catalogId`) follows that catalog's current entry: a newer release (different digest/commit, version not lower) is staged from the entry's own URL and verified against its digest. Re-check an app installed from git or a `.agentapp` against its source and reinstall it if the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. `.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall (data dir kept). Apps installed from a local `dir` have no source to resync.",
     "inputSchema": {

@@ -1,0 +1,348 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { defineApp, packApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+import { defineWorkflow } from "@agentproto/workflow"
+
+import { registerAppTools } from "../../tools.js"
+import { createAppRegistry, type InstalledApp } from "../../registry.js"
+import { compareManifests, manifestDir } from "../../data-relocate.js"
+import { createSessionsRegistry } from "../../../sessions/sessions.js"
+import type { AppCatalogEntry } from "../../catalog.js"
+import {
+  decideProvision,
+  provisionApp,
+  type ProvisionCatalogOffer,
+  type ProvisionDeps,
+  type ProvisionFacts,
+} from "../provision.js"
+
+const handSource = { kind: "local" } as const
+const remote = (catalogUrl?: string) =>
+  ({ kind: "agentapp", url: "https://example.test/x.agentapp", sha256: "a".repeat(64), version: "1.0.0", ...(catalogUrl !== undefined ? { catalogId: { url: catalogUrl, appId: "@acme/notes" } } : {}) }) as const
+
+describe("decideProvision", () => {
+  const dirOffer = (sameDir: boolean, newer = false): ProvisionFacts["offer"] => ({ kind: "dir", sameDir, newer })
+  const catalogOffer = (sameCatalog: boolean, isUpdate = false): ProvisionFacts["offer"] => ({ kind: "catalog", sameCatalog, isUpdate })
+
+  it("installs an app that is not installed", () => {
+    expect(decideProvision({ existingDirExists: false, offer: dirOffer(false) })).toEqual({ action: "install" })
+    expect(decideProvision({ existingDirExists: false, offer: catalogOffer(false) })).toEqual({ action: "install" })
+  })
+
+  it("same folder: unchanged unless the manifest is newer", () => {
+    const existing = { source: handSource }
+    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(true) })).toEqual({ action: "unchanged" })
+    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(true, true) })).toEqual({ action: "update" })
+  })
+
+  it("same catalog: updated when the entry is an update, else unchanged", () => {
+    const existing = { source: remote("https://c.example/") }
+    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(true, true) })).toEqual({ action: "update" })
+    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(true, false) })).toEqual({ action: "unchanged" })
+  })
+
+  it("another folder that exists is kept as installed by hand, from either kind of offer", () => {
+    const existing = { source: handSource }
+    expect(decideProvision({ existing, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+    expect(decideProvision({ existing, existingDirExists: true, offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+    expect(decideProvision({ existing: {}, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "installed-by-hand" })
+  })
+
+  it("another remote source is kept as other-source", () => {
+    expect(decideProvision({ existing: { source: remote("https://other.example/") }, existingDirExists: true, offer: catalogOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
+    expect(decideProvision({ existing: { source: remote() }, existingDirExists: true, offer: dirOffer(false) })).toEqual({ action: "keep", reason: "other-source" })
+  })
+
+  it("a recorded folder that is gone is replaced", () => {
+    expect(decideProvision({ existing: { source: handSource }, existingDirExists: false, offer: dirOffer(false) })).toEqual({ action: "install-replacing" })
+    expect(decideProvision({ existing: { source: remote("https://c.example/") }, existingDirExists: false, offer: catalogOffer(true, false) })).toEqual({ action: "install-replacing" })
+  })
+})
+
+function record(over: Partial<InstalledApp> & { dir: string }): InstalledApp {
+  return { appId: "@acme/notes", agents: [], workflows: [], installedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", ...over } as unknown as InstalledApp
+}
+
+describe("provisionApp (checks and replaced record)", () => {
+  let root: string
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "provision-unit-"))
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const entry = (version: string): AppCatalogEntry =>
+    ({ appId: "@acme/notes", version, source: { kind: "agentapp", url: `https://example.test/${version}.agentapp`, sha256: "b".repeat(64), version } }) as AppCatalogEntry
+
+  function setup(existing: InstalledApp | undefined, extra: Partial<ProvisionDeps> = {}, offers: ProvisionCatalogOffer[] = []) {
+    const installed: string[] = []
+    const deps: ProvisionDeps = {
+      getApp: () => existing,
+      appsDir: join(root, "apps"),
+      readDirIdentity: async () => ({ id: "@acme/notes", version: "2.0.0" }),
+      findCatalogOffers: async () => offers,
+      checkDataLocation: async () => undefined,
+      installFromDir: async dir => {
+        installed.push(dir)
+        return { ok: true, record: record({ dir, version: "2.0.0" }) }
+      },
+      installFromEntry: async offer => {
+        installed.push(offer.entry.version ?? "?")
+        return { ok: true, record: record({ dir: join(root, "apps", "notes"), version: offer.entry.version }) }
+      },
+      now: () => new Date("2026-02-03T04:05:06.789Z"),
+      ...extra,
+    }
+    return { deps, installed }
+  }
+
+  const deny = async () => ({ code: "acme-no-right", reason: "No right is recorded for this app." })
+
+  it("a refusing check on an absent app writes nothing and answers refused, code and reason as given", async () => {
+    const { deps, installed } = setup(undefined, { check: deny })
+    const out = await provisionApp({ dir: join(root, "new") }, deps)
+    expect(out).toMatchObject({ ok: true, action: "refused", reason: "refused", refusal: { code: "acme-no-right", reason: "No right is recorded for this app." } })
+    expect(installed).toEqual([])
+  })
+
+  it("an app installed by hand is kept before any check is asked, and nothing is written", async () => {
+    const hand = await mkdir(join(root, "hand"), { recursive: true }).then(() => join(root, "hand"))
+    const { deps, installed } = setup(record({ dir: hand, source: handSource, version: "1.0.0" }), { check: deny })
+    const out = await provisionApp({ dir: join(root, "other") }, deps)
+    // Another folder that exists is kept before any check is asked.
+    expect(out).toMatchObject({ ok: true, action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+    expect(installed).toEqual([])
+  })
+
+  it("a refusing check on an app whose folder is gone leaves the record and saves no copy", async () => {
+    const { deps, installed } = setup(record({ dir: join(root, "gone"), source: handSource, version: "1.0.0" }), { check: deny })
+    const out = await provisionApp({ dir: join(root, "other") }, deps)
+    expect(out).toMatchObject({ ok: true, action: "kept", reason: "refused", refusal: { code: "acme-no-right" }, installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+    expect(installed).toEqual([])
+    expect(existsSync(join(root, "apps", ".replaced"))).toBe(false)
+  })
+
+  it("a check that throws refuses", async () => {
+    const { deps } = setup(undefined, { check: async () => { throw new Error("boom") } })
+    const out = await provisionApp({ dir: join(root, "new") }, deps)
+    expect(out).toMatchObject({ action: "refused", refusal: { code: "check-failed" } })
+  })
+
+  it("a folder that is gone: the record is saved, then the app is installed", async () => {
+    const old = record({ dir: join(root, "gone"), source: handSource, version: "1.0.0", dataDir: "/data/notes", stateDir: "/state/notes" } as never)
+    const { deps, installed } = setup(old)
+    const out = await provisionApp({ dir: join(root, "other") }, deps)
+    expect(out).toMatchObject({ ok: true, action: "installed" })
+    expect(installed).toEqual([join(root, "other")])
+    const path = (out as { replacedRecordPath?: string }).replacedRecordPath!
+    expect(path).toBe(join(root, "apps", ".replaced", `${encodeURIComponent("@acme/notes")}-2026-02-03T04-05-06-789Z.json`))
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ appId: "@acme/notes", dir: join(root, "gone"), dataDir: "/data/notes", stateDir: "/state/notes" })
+  })
+
+  it("the data location refused: kept with the message and the relocation step; nothing is written", async () => {
+    const { deps, installed } = setup(record({ dir: join(root, "gone"), source: handSource, version: "1.0.0" }), {
+      checkDataLocation: async () => "dataDir is inside the app's code dir",
+    })
+    const out = await provisionApp({ dir: join(root, "other") }, deps)
+    expect(out).toMatchObject({ action: "kept", reason: "data-location" })
+    expect((out as { message: string }).message).toBe(`"@acme/notes" was not replaced: dataDir is inside the app's code dir. Move its data with app_data_relocate, then install it again.`)
+    expect(installed).toEqual([])
+    expect(existsSync(join(root, "apps", ".replaced"))).toBe(false)
+    const fresh = setup(undefined, { checkDataLocation: async () => "refused place" })
+    expect(await provisionApp({ dir: join(root, "x") }, fresh.deps)).toMatchObject({ action: "refused", reason: "data-location" })
+  })
+
+  it("a catalog install with a gone folder takes the version the record has when a catalog still lists it", async () => {
+    const offers = [entry("2.0.0"), entry("1.0.0")].map(e => ({ entry: e, catalogUrl: "https://c.example/" }))
+    const { deps, installed } = setup(record({ dir: join(root, "gone"), source: remote("https://c.example/"), version: "1.0.0" }), {}, offers)
+    const out = await provisionApp({ appId: "@acme/notes" }, deps)
+    expect(out).toMatchObject({ action: "installed" })
+    expect(installed).toEqual(["1.0.0"])
+  })
+
+  it("when the record's version is not listed, the offered one goes through the check, and a refusal gives both versions", async () => {
+    const offers = [{ entry: entry("3.0.0"), catalogUrl: "https://c.example/" }]
+    const { deps, installed } = setup(record({ dir: join(root, "gone"), source: remote("https://c.example/"), version: "1.0.0" }), { check: deny }, offers)
+    const out = await provisionApp({ appId: "@acme/notes" }, deps)
+    expect(out).toMatchObject({ action: "kept", reason: "refused", installedVersion: "1.0.0", offeredVersion: "3.0.0" })
+    expect(installed).toEqual([])
+  })
+
+  it("a package that declares another id than the one asked is an error, and a folder is checked first", async () => {
+    const { deps } = setup(undefined)
+    expect(await provisionApp({ dir: join(root, "x"), appId: "@acme/other" }, deps)).toEqual({ ok: false, error: `The app at "${join(root, "x")}" is "@acme/notes", not "@acme/other".` })
+    const wrong = setup(undefined, { installFromEntry: async () => ({ ok: true, record: record({ dir: root, appId: "@acme/other" }) }) }, [{ entry: entry("1.0.0"), catalogUrl: "https://c.example/" }])
+    expect(await provisionApp({ appId: "@acme/notes" }, wrong.deps)).toMatchObject({ ok: false })
+  })
+
+  it("a catalog that lists nothing is an error", async () => {
+    expect(await provisionApp({ appId: "@acme/notes" }, setup(undefined).deps)).toEqual({ ok: false, error: `No catalog lists "@acme/notes".` })
+  })
+
+  it("two provisions of the same app run one after the other", async () => {
+    const order: string[] = []
+    const { deps } = setup(undefined, {
+      installFromDir: async dir => {
+        order.push(`start ${dir}`)
+        await new Promise(r => setTimeout(r, 20))
+        order.push(`end ${dir}`)
+        return { ok: true, record: record({ dir }) }
+      },
+    })
+    await Promise.all([provisionApp({ dir: "/a" }, deps), provisionApp({ dir: "/b" }, deps)])
+    expect(order).toEqual(["start /a", "end /a", "start /b", "end /b"])
+  })
+})
+
+function parse(result: unknown): any {
+  const text = (result as { content?: { type: string; text?: string }[] }).content?.find(c => c.type === "text")?.text
+  if (!text) throw new Error("no text content")
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError === true
+
+const APP = "@acme/provision-notes"
+
+async function emit(dir: string, version: string): Promise<void> {
+  await defineApp({
+    id: APP,
+    name: "Notes",
+    version,
+    agents: [{ agent: defineAgent({ schema: "agent/v1", id: "scribe", description: "Writes notes.", model: "claude-sonnet-5", workflows: [{ ref: "note" }] }), body: "Write." }],
+    workflows: [defineWorkflow({ id: "note", name: "Note", description: "Notes.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "known_tool" }] })],
+  }).emit(dir)
+}
+
+describe("app_provision with a real registry", { timeout: 60_000 }, () => {
+  let root: string
+  let client: Client
+  let persistPath: string
+  const dataDirs: string[] = []
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "provision-int-"))
+    persistPath = join(root, "state", "apps.json")
+    const server = new McpServer({ name: "t", version: "0.0.0" })
+    registerAppTools(server, {
+      registry: createSessionsRegistry({ persist: false }),
+      listRegisteredToolIds: async () => ["known_tool"],
+      appRegistry: createAppRegistry({ persistPath }),
+      appsDir: join(root, "state", "apps"),
+      resolveAgentAdapter: async () => null,
+      loadCatalogConfig: async () => ({ catalog: { defaultSource: false } }),
+      catalogCacheDir: join(root, "state", "cache", "catalog"),
+    } as Parameters<typeof registerAppTools>[1])
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await server.connect(st)
+    client = new Client({ name: "c", version: "0.0.0" })
+    await client.connect(ct)
+  })
+  afterEach(async () => {
+    for (const d of dataDirs.splice(0)) await rm(d, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args })
+
+  async function handInstall(version = "1.0.0"): Promise<{ dir: string; rec: any }> {
+    const dir = join(root, `hand-${version}`)
+    await emit(dir, version)
+    const res = await call("app_install", { dir })
+    expect(isError(res), JSON.stringify(parse(res))).toBe(false)
+    const rec = parse(res)
+    dataDirs.push(rec.dataDir)
+    await mkdir(rec.dataDir, { recursive: true })
+    await writeFile(join(rec.dataDir, "note.txt"), "mine")
+    return { dir, rec }
+  }
+
+  it("an app installed by hand is kept: the registry file and the data folder do not change", async () => {
+    const { rec } = await handInstall()
+    const other = join(root, "bundled")
+    await emit(other, "2.0.0")
+    const before = await readFile(persistPath)
+    const dataBefore = (await manifestDir(rec.dataDir)).manifest
+
+    const res = await call("app_provision", { dir: other })
+    expect(isError(res), JSON.stringify(parse(res))).toBe(false)
+    expect(parse(res)).toMatchObject({ appId: APP, action: "kept", reason: "installed-by-hand", installedVersion: "1.0.0", offeredVersion: "2.0.0" })
+    expect((await readFile(persistPath)).equals(before)).toBe(true)
+    expect(compareManifests(dataBefore, (await manifestDir(rec.dataDir)).manifest)).toEqual({ added: [], removed: [], changed: [] })
+  })
+
+  it("the same folder is unchanged until its manifest is newer", async () => {
+    const { dir } = await handInstall()
+    const before = await readFile(persistPath)
+    expect(parse(await call("app_provision", { dir })).action).toBe("unchanged")
+    expect((await readFile(persistPath)).equals(before)).toBe(true)
+    const later = new Date(Date.now() + 60_000)
+    await utimes(join(dir, ".agentproto", "APP.md"), later, later)
+    expect(parse(await call("app_provision", { dir })).action).toBe("updated")
+  })
+
+  it("an app that is not installed is installed", async () => {
+    const dir = join(root, "fresh")
+    await emit(dir, "1.0.0")
+    const res = await call("app_provision", { dir })
+    expect(isError(res), JSON.stringify(parse(res))).toBe(false)
+    expect(parse(res)).toMatchObject({ appId: APP, action: "installed" })
+    const listed = parse(await call("app_list", { full: true }))
+    const item = (Array.isArray(listed) ? listed : listed.items).find((a: any) => a.appId === APP)
+    dataDirs.push(item.dataDir)
+    expect(item.dir).toBe(dir)
+  })
+
+  it("a folder that is gone: its record is saved, then the app is installed from the new folder; data and state stay", async () => {
+    const { dir, rec } = await handInstall()
+    await rm(dir, { recursive: true, force: true })
+    const other = join(root, "bundled")
+    await emit(other, "2.0.0")
+    const dataBefore = (await manifestDir(rec.dataDir)).manifest
+
+    const res = parse(await call("app_provision", { dir: other }))
+    expect(res).toMatchObject({ appId: APP, action: "installed" })
+    expect(existsSync(res.replacedRecordPath)).toBe(true)
+    expect(JSON.parse(await readFile(res.replacedRecordPath, "utf8"))).toMatchObject({ appId: APP, dir })
+    const after = parse(await call("app_install", { dir: other }))
+    expect(after.dataDir).toBe(rec.dataDir)
+    expect(after.stateDir).toBe(rec.stateDir)
+    expect(compareManifests(dataBefore, (await manifestDir(rec.dataDir)).manifest)).toEqual({ added: [], removed: [], changed: [] })
+  })
+
+  it("a requested install from a package after a by-hand install keeps the data, dataDir, stateDir and installedAt", async () => {
+    const { rec } = await handInstall()
+    const src = join(root, "pub")
+    await emit(src, "2.0.0")
+    const out = join(root, "notes-2.0.0.agentapp")
+    await packApp({ appDir: src, out })
+    const dataBefore = (await manifestDir(rec.dataDir)).manifest
+
+    const res = await call("app_install", { file: out })
+    expect(isError(res), JSON.stringify(parse(res))).toBe(false)
+    const next = parse(res)
+    expect(next.dataDir).toBe(rec.dataDir)
+    expect(next.stateDir).toBe(rec.stateDir)
+    expect(next.installedAt).toBe(rec.installedAt)
+    expect(next.dir).not.toBe(rec.dir)
+    expect(next.source).toMatchObject({ kind: "agentapp" })
+    expect(compareManifests(dataBefore, (await manifestDir(rec.dataDir)).manifest)).toEqual({ added: [], removed: [], changed: [] })
+    expect(await readdir(join(root, "state", "apps"))).toContain("provision-notes")
+  })
+
+  it("asks for exactly one source", async () => {
+    expect(isError(await call("app_provision", {}))).toBe(true)
+    expect(isError(await call("app_provision", { dir: "/x", catalogUrl: "https://c.example/" }))).toBe(true)
+  })
+})

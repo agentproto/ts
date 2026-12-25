@@ -23,6 +23,7 @@ export interface NativeToolDeclaration {
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "app_install_plan", access: "read" },
+  { name: "app_provision", access: "write" },
   { name: "app_setup_run", access: "write" },
   { name: "app_setup_status", access: "read" },
   { name: "approval_rules_propose", access: "write" },
