@@ -80,7 +80,11 @@ export function assertAppSessionCredential(
   },
 ): void {
   const { auth, env } = input
-  const ownLogin = auth !== undefined && (auth.externalCredential === true || auth.loginFile === true)
+  // `externalCredential` alone says nothing: it is also set on the fallback the
+  // host resolves when no account was chosen, or when none could be found.
+  const ownLogin =
+    auth?.loginFile === true ||
+    (auth?.externalCredential === true && auth.explicit && auth.neitherConfigured !== true)
   if (!ownLogin) {
     if (auth?.credential !== undefined) return
     const model = typeof input.model === "string" ? input.model : ""
@@ -118,7 +122,10 @@ function declaresProvider(
   const decl = definition.smallModel
   if (!decl) return false
   if (env[decl.env]?.includes(`"provider"`)) return true
-  return userConfigFiles(decl.userConfig ?? {}, cwd, env)
+  // Project files count even when they are switched off: opencode 2.6.7 reads
+  // them all the same, and its default context profile sets that switch.
+  const { projectDisableEnv: _, ...files } = decl.userConfig ?? {}
+  return userConfigFiles(files, cwd, env)
     .filter(f => existsSync(f) && mayRead(f))
     .some(f => readFileSync(f, "utf8").includes(`"provider"`))
 }

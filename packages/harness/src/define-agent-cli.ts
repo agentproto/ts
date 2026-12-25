@@ -278,9 +278,9 @@ export function redactStderrLine(line: string): string {
 export function createAgentCliRuntime(
   definition: AgentCliHandle,
 ): AgentCliRuntime {
-  const runtime: AgentCliRuntime = {
-    definition,
-    async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
+  const driver = {
+    /** `onFailure` collects what to undo when the session does not start. */
+    async start(opts: AgentCliStartOptions | undefined, onFailure: Array<() => void>): Promise<AgentCliRuntimeSession> {
       // Before anything is spawned: a refusal must leave nothing to clean up.
       if (opts?.startTimeoutMs !== undefined) assertStartTimeoutMs(opts.startTimeoutMs)
       const cwd = opts?.cwd ?? process.cwd()
@@ -537,7 +537,9 @@ export function createAgentCliRuntime(
         : undefined
       if (appHomeDecl && mayRead) {
         assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
-        appHome = prepareAppSessionHome(appHomeDecl, opts?.configDir)
+        const made = prepareAppSessionHome(appHomeDecl, opts?.configDir)
+        appHome = made
+        if (made.temporary) onFailure.push(() => rmSync(made.dir, { recursive: true, force: true }))
         Object.assign(env, appHome.env)
         credentialDataDir = definition.credentialDataHome && appHome.env[definition.credentialDataHome.env]
       }
@@ -1640,6 +1642,18 @@ export function createAgentCliRuntime(
             if (appHome?.temporary) rmSync(appHome.dir, { recursive: true, force: true })
           }
         },
+      }
+    },
+  }
+  const runtime: AgentCliRuntime = {
+    definition,
+    async start(opts) {
+      const onFailure: Array<() => void> = []
+      try {
+        return await driver.start(opts, onFailure)
+      } catch (err) {
+        for (const undo of onFailure) undo()
+        throw err
       }
     },
   }

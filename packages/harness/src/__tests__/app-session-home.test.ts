@@ -1,6 +1,6 @@
 /** The directories a CLI owns in an app's session, and the refusal of one that has no key. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { assertAppSessionCredential, insideRoots, prepareAppSessionHome } from "../app-session-home.js"
@@ -22,7 +22,7 @@ const put = (file: string, content: string): string => {
   return file
 }
 
-const userConfig = { globalFiles: ["opencode/opencode.json"], projectFiles: ["opencode.json"], dirFiles: [".opencode/opencode.json"] }
+const userConfig = { globalFiles: ["opencode/opencode.json"], projectFiles: ["opencode.json"], dirFiles: [".opencode/opencode.json"], projectDisableEnv: "NO_PROJECT_CONFIG" }
 const definition = {
   id: "opencode", name: "opencode", description: "Stand-in.", version: "1.0.0", bin: "npx", bin_args: ["-y", "@acme/not-installed@1.0.0"],
   protocol: "acp", sandbox: "none", options: [{ id: "model", type: "string", description: "Model." }],
@@ -38,6 +38,21 @@ describe("the session's own directories", () => {
     expect(home).toEqual({ dir: join(root, "session"), temporary: false, env: { A: join(root, "session/config"), B: join(root, "session/auth-data") } })
     if (process.platform !== "win32") expect(statSync(home.env.A!).mode & 0o777).toBe(0o700)
     expect(readFileSync(join(root, "session", SESSION_CACHE_MANIFEST), "utf8")).toContain("cache")
+  })
+
+  it("are removed when the session does not start", async () => {
+    const tmp = join(root, "tmp")
+    mkdirSync(tmp)
+    vi.stubEnv("TMPDIR", tmp)
+    try {
+      const start = createAgentCliRuntime(definition).start({
+        cwd: root, config: { options: { model: "local/m" } }, env: {}, fsZones: { readOnly: [root], writable: [] },
+      } as never)
+      await expect(start).rejects.toThrow(/not installed/)
+      expect(readdirSync(tmp)).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("without a session's directory, are temporary", () => {
@@ -81,7 +96,7 @@ describe("an app's session with no key of its own", () => {
   })
 
   it("is refused when the account chosen is the CLI's own login, whatever the env holds", () => {
-    for (const auth of [{ externalCredential: true }, { loginFile: true }]) {
+    for (const auth of [{ externalCredential: true, explicit: true }, { loginFile: true }]) {
       expect(check({ auth, model: "anthropic/m", env: { ANTHROPIC_API_KEY: "k" } })).toThrow(/auth\.mode api-key/)
     }
   })
@@ -95,6 +110,7 @@ describe("an app's session with no key of its own", () => {
     expect(check({ env: { INLINE: `{"provider":{}}` } })).not.toThrow()
     put(join(root, "opencode.json"), `{"provider":{}}`)
     expect(check()).not.toThrow()
+    expect(check({ env: { NO_PROJECT_CONFIG: "1" } })).not.toThrow()
   })
 
   it("is refused before anything is prepared or started", async () => {
