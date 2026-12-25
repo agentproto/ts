@@ -163,6 +163,13 @@ async function buildApp(opts: { id: string; prefix: string; passEnv?: string[]; 
   return dir
 }
 
+/** The `crm.list` step of a registry built from `buildApp`: the app bundles two tools, and the order its drivers load in is not fixed. */
+function listExecute(reg: { candidates: ReadonlyArray<{ execute: Record<string, (args: never) => Promise<unknown>> }> } | undefined): (args: never) => Promise<unknown> {
+  const found = reg?.candidates.flatMap(c => Object.entries(c.execute)).find(([id]) => id.endsWith(".list"))
+  if (found === undefined) throw new Error("no .list tool in the registry")
+  return found[1]
+}
+
 async function withClient<T>(callerId: string | undefined, fn: (c: Client) => Promise<T>): Promise<T> {
   const url = new URL(`${gateway.url}/mcp${callerId !== undefined ? `?callerSessionId=${encodeURIComponent(callerId)}` : ""}`)
   const client = new Client({ name: "t", version: "0" }, { capabilities: {} })
@@ -524,7 +531,7 @@ describe("the call token of a step when a launcher goes away", () => {
       launchers: [{ sessionId: "sess_l", proved: true }],
       sessions: sessions as never,
     })
-    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const execute = listExecute(reg)
     await execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never)
     return JSON.parse(await readFile(out, "utf8")) as { token: string; session: string }
   }
@@ -574,7 +581,7 @@ describe("a workflow started by a session whose tool lists exclude a bundled app
       sessions: { get: (id: string) => (id === "sess_narrow" ? { id, toolRestrictions } : undefined) } as never,
       ...(declared === undefined ? {} : { declared }),
     })
-    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const execute = listExecute(reg)
     const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
     return { step: () => execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never), ran }
   }
@@ -675,7 +682,7 @@ describe("a declared workflow whose launcher retired before the next step", () =
       sessions: { get: () => undefined } as never,
       declared: opts.declared,
     })
-    const execute = Object.values(reg!.candidates[0]!.execute)[0]!
+    const execute = listExecute(reg)
     const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
     return { step: () => execute({ input: { q: "x" }, signal: new AbortController().signal, driverCtx: {} } as never), ran }
   }
@@ -690,7 +697,7 @@ describe("a declared workflow whose launcher retired before the next step", () =
     expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true }], sessions: { get: () => undefined }, declared: true })).toBeUndefined()
   })
   it("still applies the refusals the launcher carried", async () => {
-    const { step, ran } = await appStep({ declared: true, launcher: { denyGrants: [DENY("crm_list")] } })
+    const { step, ran } = await appStep({ declared: true, launcher: { denyGrants: [DENY("crm.list")] } })
     await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_retired\)/)
     expect(await ran()).toBe(false)
   })

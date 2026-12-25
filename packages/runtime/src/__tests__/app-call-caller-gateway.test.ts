@@ -359,7 +359,7 @@ describe("an app's own agent, limited by its allow list, starting its app's work
     await defineApp({
       id: SELF, name: SELF, agents: [agent(["outer", "inner"])],
       exposes: { agents: [], workflows: ["outer", "inner"] },
-      requires: { apps: [{ id: SELF, workflows: ["inner"] }] },
+      requires: { apps: [{ id: SELF, workflows: ["outer", "inner"] }] },
       workflows: [
         defineWorkflow({ id: "inner", name: "Inner", description: "Inner.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: innerTool }] }),
         defineWorkflow({ id: "outer", name: "Outer", description: "Outer.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "app_call", inputs: { appId: SELF, workflow: "inner" } }] }),

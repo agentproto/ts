@@ -142,7 +142,7 @@ describe("a workflow started by a session the lists refuse", () => {
 
   it("cannot run an agent_start tool step", async () => {
     const { dispatch, step } = run([{ sessionId: "sess_exec", proved: true }])
-    await expect(step()).rejects.toThrow(/refused to the session that started this run.*tool lists/)
+    await expect(step()).rejects.toThrow(/tool "agent_start" is refused to the session that started this run \(sess_exec\): "agent_start" is in the deny list/)
     expect(dispatch).not.toHaveBeenCalled()
   })
 
