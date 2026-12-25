@@ -4,7 +4,8 @@
  *
  * Selection is pure and takes CANDIDATES: items of the store that the caller
  * has already limited to what the session could be shown in its digest (in
- * force, scoped). It runs no check of outgoing text.
+ * force, scoped). It runs no check of outgoing text: the caller says what it
+ * can do with one, and selection applies the section 11 fallback.
  */
 
 import { renderMemoryEntry } from "./entry.js"
@@ -35,18 +36,34 @@ export interface RecallQuery {
    * person the session works for. Absent: the store serves one person.
    */
   fromOwner?: (item: MemoryDocument) => boolean
+  /**
+   * The strongest `check` mode the host carries out on outgoing text: "warn"
+   * if it can tell the session, "enforce" if it can also hold the text back.
+   * Absent: it runs no check, so every check is treated as `shadow`.
+   */
+  checks?: "warn" | "enforce"
+}
+
+/** A declared mode the host cannot carry out, and what applies (section 11). */
+export interface RecallCheckFallback {
+  id: string
+  declared: "warn" | "enforce"
+  applied: "shadow" | "warn"
 }
 
 export interface RecallSelection {
   /** Selected items, in block order. */
   selected: MemoryDocument[]
   skipped: RecallSkip[]
+  /** At `outgoing` only, for selected items; the host reports them. */
+  fallbacks: RecallCheckFallback[]
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export function selectForMoment(items: readonly MemoryDocument[], query: RecallQuery): RecallSelection {
   const skipped: RecallSkip[] = []
+  const fallbacks: RecallCheckFallback[] = []
   let prepared: PreparedRecallText | undefined
   const text = () => (prepared ??= prepareRecallText(query.text))
   const ranked: { item: MemoryDocument; group: number; reminded: number; at: number }[] = []
@@ -75,8 +92,20 @@ export function selectForMoment(items: readonly MemoryDocument[], query: RecallQ
     const recall = item.recall as MemoryRecall
     if (!recall.moments.includes(query.moment)) continue
     if (recall.match && !recall.match.some((p) => compileRecallPattern(p).test(text()))) continue
-    // Shadow mode (the default) keeps the item out of the outgoing block.
-    if (query.moment === "outgoing" && recall.check && (recall.check.mode ?? "shadow") === "shadow") continue
+    if (query.moment === "outgoing" && recall.check) {
+      const declared = recall.check.mode ?? "shadow"
+      const applied =
+        query.checks === "enforce" || declared === "shadow"
+          ? declared
+          : query.checks === "warn"
+            ? "warn"
+            : "shadow"
+      if (declared !== "shadow" && applied !== declared) {
+        fallbacks.push({ id, declared, applied: applied as RecallCheckFallback["applied"] })
+      }
+      // Shadow mode (declared, default or fallback) keeps the item out of the block.
+      if (applied === "shadow") continue
+    }
 
     const created = Date.parse(item.created ?? "")
     const fresh = item.lifetime?.kind === "until" && created > query.now.getTime() - DAY_MS
@@ -94,7 +123,7 @@ export function selectForMoment(items: readonly MemoryDocument[], query: RecallQ
       b.reminded - a.reminded ||
       (a.at === b.at ? byCodePoint(a.item.id as string, b.item.id as string) : b.at - a.at),
   )
-  return { selected: ranked.map((r) => r.item), skipped }
+  return { selected: ranked.map((r) => r.item), skipped, fallbacks }
 }
 
 function byCodePoint(a: string, b: string): number {
@@ -160,7 +189,11 @@ export interface RecallBlock {
   included: string[]
   /** How many selected items did not fit. */
   omitted: number
-  /** Ids of items too large for any block; the host reports them. */
+  /**
+   * Ids of items too large to enter a block of their own beside the count line
+   * for one omitted item; the host reports them. Such an item is still in
+   * `included` when nothing else is omitted.
+   */
   tooLarge: string[]
 }
 

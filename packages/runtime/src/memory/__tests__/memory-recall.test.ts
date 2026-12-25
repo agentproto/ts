@@ -132,6 +132,50 @@ describe("memory_recall", () => {
     expect(result.items).not.toContain(role)
   })
 
+  it("leaves every checked item out of an outgoing block, and reports warn and enforce once", async () => {
+    const add = async (slug: string, mode?: "warn" | "enforce") =>
+      (
+        await commit(slug, {
+          recall: { moments: ["outgoing", "owner-turn"], check: { forbid: ["asap"], ...(mode ? { mode } : {}) } },
+        })
+      ).item.id!
+    const shadow = await add("by-default")
+    const warned = await add("on-warn", "warn")
+    const enforced = await add("on-enforce", "enforce")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const call = await harness(OPERATOR)
+      const outgoing = { moment: "outgoing", text: "asap" }
+      expect(await call("memory_recall", outgoing)).toMatchObject({ block: null, items: [], skipped: [] })
+      await call("memory_recall", outgoing)
+      expect(await readRecallEvents(root)).toEqual([])
+      const lines = warn.mock.calls.map((c) => String(c[0]))
+      expect(lines.filter((l) => l.includes(shadow))).toEqual([])
+      expect(lines.filter((l) => l.includes(warned))).toEqual([
+        expect.stringContaining("check mode warn is not carried out by this host, treated as shadow"),
+      ])
+      expect(lines.filter((l) => l.includes(enforced))).toHaveLength(1)
+      expect((await call("memory_recall", recall)).items).toHaveLength(3)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("refuses a text over 10,000 characters instead of cutting it", async () => {
+    const server = await build(OPERATOR)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "test", version: "0.0.1" })
+    await client.connect(clientTransport)
+    const send = async (length: number) =>
+      (await client.callTool({
+        name: "memory_recall",
+        arguments: { moment: "owner-turn", text: "a".repeat(length) },
+      })) as { isError?: boolean }
+    expect((await send(10_000)).isError).toBeFalsy()
+    expect((await send(10_001)).isError).toBe(true)
+  })
+
   it("tells the host once per item, revision and reason, without item content", async () => {
     const bad = await commit("big", { description: "secret words ".repeat(300) })
     const id = bad.item.id!
@@ -157,6 +201,21 @@ describe("recall counts and retirement", () => {
     expect((await call("memory_list", { stats: true })).items[0].stats.served).toBe(1)
     expect((await call("memory_read", { id })).stats).toBeUndefined()
     expect((await call("memory_list", {})).items[0].stats).toBeUndefined()
+  })
+
+  it("still lists and reads, with the reason and no counts, when the journal cannot be read", async () => {
+    const id = (await commit("mine")).item.id!
+    await mkdir(join(root, "recall", "journal.jsonl"), { recursive: true })
+    const call = await harness(OPERATOR)
+    const statsUnavailable = "the recall journal could not be read (EISDIR)"
+    const read = await call("memory_read", { id, stats: true })
+    expect(read).toMatchObject({ item: { id }, statsUnavailable })
+    expect(read.stats).toBeUndefined()
+    for (const full of [false, true]) {
+      const [row] = (await call("memory_list", { stats: true, full })).items
+      expect(row.statsUnavailable).toBe(statsUnavailable)
+      expect(row.stats).toBeUndefined()
+    }
   })
 
   it("journals one retired line per real supersede or archive", async () => {

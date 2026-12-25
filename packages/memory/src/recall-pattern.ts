@@ -114,11 +114,23 @@ const META = new Set("\\.*+?()[]{}|^$")
 const ESCAPABLE = new Set("\\.*+?()[]{}|^$/-")
 const CONTROLS: Readonly<Record<string, number>> = { t: 9, n: 10, r: 13 }
 
-/** Remember a test's answer for each ASCII code point. */
+/**
+ * Remember a test's answer for each ASCII code point, and for the last other
+ * one asked: at one position the states of a counted quantifier ask the same
+ * test about the same code point.
+ */
 function tabled(test: Test): Test {
   const known = new Uint8Array(128)
+  let last = -1
+  let lastAnswer = false
   return (cp) => {
-    if (cp >= 128) return test(cp)
+    if (cp >= 128) {
+      if (cp !== last) {
+        lastAnswer = test(cp)
+        last = cp
+      }
+      return lastAnswer
+    }
     let answer = known[cp] as number
     if (answer === 0) known[cp] = answer = test(cp) ? 1 : 2
     return answer === 1
@@ -135,9 +147,9 @@ const SETS: Readonly<Record<string, Test>> = {
   d: DIGIT,
   w: WORD,
   s: SPACE,
-  D: (cp) => !DIGIT(cp),
-  W: (cp) => !WORD(cp),
-  S: (cp) => !SPACE(cp),
+  D: tabled((cp) => !DIGIT(cp)),
+  W: tabled((cp) => !WORD(cp)),
+  S: tabled((cp) => !SPACE(cp)),
 }
 
 /** A test for code point ranges, under simple case folding when `insensitive`. */
@@ -273,7 +285,7 @@ function parse(chars: readonly string[], insensitive: boolean): Node {
     at++
     const inRanges = ranges.length > 0 ? rangesTest(ranges, insensitive) : () => false
     const positive: Test = (cp) => inRanges(cp) || sets.some((set) => set(cp))
-    return { t: "char", test: negated ? (cp) => !positive(cp) : positive }
+    return { t: "char", test: tabled(negated ? (cp) => !positive(cp) : positive) }
   }
 
   const tree = alternation()

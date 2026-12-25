@@ -1,6 +1,6 @@
 import { compileRecallPattern } from "./recall-pattern.js"
 import { memoryFrontmatterSchema } from "./schema.js"
-import type { MemoryIssue } from "./types.js"
+import type { MemoryIssue, MemoryRecall } from "./types.js"
 
 const recallSchema = memoryFrontmatterSchema.def.left.shape.recall.unwrap()
 
@@ -12,15 +12,19 @@ const recallSchema = memoryFrontmatterSchema.def.left.shape.recall.unwrap()
  */
 export function recallIssues(recall: unknown): MemoryIssue[] {
   const parsed = recallSchema.safeParse(recall)
-  if (!parsed.success) {
-    return parsed.error.issues.map((issue) => ({
+  const schemaIssues = (parsed.error?.issues ?? []).filter(
+    (issue) => !(issue.code === "too_big" && fitsInCodePoints(recall, issue.path, Number(issue.maximum))),
+  )
+  if (schemaIssues.length > 0) {
+    return schemaIssues.map((issue) => ({
       path: ["recall", ...issue.path.map(String)].join("."),
       message: issue.code === "unrecognized_keys" ? `unknown field: ${issue.keys.join(", ")}` : issue.message,
       rule: "schema",
     }))
   }
   const issues: MemoryIssue[] = []
-  const { moments, match, check } = parsed.data
+  // Valid from here on, though `parsed` has no data if a long pattern was let through.
+  const { moments, match, check } = recall as MemoryRecall
   if (check && !moments.includes("outgoing")) {
     issues.push({ path: "recall.check", message: "needs the 'outgoing' moment", rule: "rule-38" })
   }
@@ -37,4 +41,13 @@ export function recallIssues(recall: unknown): MemoryIssue[] {
     }
   }
   return issues
+}
+
+/**
+ * The schema's `maxLength` counts code points; the generated `max()` counts
+ * UTF-16 units, so it refuses some strings the schema allows.
+ */
+function fitsInCodePoints(root: unknown, path: readonly PropertyKey[], maximum: number): boolean {
+  const value = path.reduce<unknown>((v, key) => (v as Record<PropertyKey, unknown>)[key], root)
+  return typeof value === "string" && [...value].length <= maximum
 }

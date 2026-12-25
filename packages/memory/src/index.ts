@@ -40,6 +40,7 @@ export {
   type RecallLimits,
   type RecallQuery,
   type RecallSelection,
+  type RecallCheckFallback,
   type RecallSize,
   type RecallSkip,
   type RecallSkipReason,

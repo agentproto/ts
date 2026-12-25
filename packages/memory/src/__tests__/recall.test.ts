@@ -91,16 +91,30 @@ describe("selectForMoment", () => {
     ])
   })
 
-  it("leaves a shadow check out of the outgoing block only", () => {
-    const check = (mode?: "warn") => ({
+  it.each([
+    { checks: undefined, shown: [], fallbacks: [["mem_warn", "shadow"], ["mem_enforce", "shadow"]] },
+    { checks: "warn" as const, shown: ["mem_enforce", "mem_warn"], fallbacks: [["mem_enforce", "warn"]] },
+    { checks: "enforce" as const, shown: ["mem_enforce", "mem_warn"], fallbacks: [] },
+  ])("keeps checked items out of the outgoing block as far as checks=$checks goes", (c) => {
+    const check = (mode?: "shadow" | "warn" | "enforce") => ({
       moments: ["outgoing", "owner-turn"] as RecallMoment[],
       check: { forbid: ["asap"], ...(mode ? { mode } : {}) },
     })
-    const items = [item("mem_shadow", { recall: check() }), item("mem_warn", { recall: check("warn") })]
-    const outgoing = select(items, "send it", "outgoing")
-    expect(ids(outgoing.selected)).toEqual(["mem_warn"])
+    const items = [
+      item("mem_default", { recall: check() }),
+      item("mem_shadow", { recall: check("shadow") }),
+      item("mem_warn", { recall: check("warn") }),
+      item("mem_enforce", { recall: check("enforce") }),
+    ]
+    const query = { text: "send it", now: NOW, reminded: () => 0, ...(c.checks ? { checks: c.checks } : {}) }
+    const outgoing = selectForMoment(items, { ...query, moment: "outgoing" })
+    expect(ids(outgoing.selected)).toEqual(c.shown)
     expect(outgoing.skipped).toEqual([])
-    expect(ids(select(items).selected)).toEqual(["mem_shadow", "mem_warn"])
+    expect(outgoing.fallbacks.map((f) => [f.id, f.applied])).toEqual(c.fallbacks)
+    // At its other moments the item is shown as usual, and nothing is reported.
+    const turn = selectForMoment(items, { ...query, moment: "owner-turn" })
+    expect(turn.selected).toHaveLength(4)
+    expect(turn.fallbacks).toEqual([])
   })
 
   it("never serves an item that is not in force, not owner trusted or not feedback, and says why", () => {
@@ -134,7 +148,7 @@ describe("selectForMoment", () => {
       reminded: () => 0,
       fromOwner: () => false,
     })
-    expect(result).toEqual({ selected: [], skipped: [{ id: "mem_a", reason: "unknown_origin" }] })
+    expect(result).toEqual({ selected: [], skipped: [{ id: "mem_a", reason: "unknown_origin" }], fallbacks: [] })
   })
 })
 
@@ -240,6 +254,24 @@ describe("recall on disk (rules 36, 38, 39)", () => {
     await expect(
       store.write({ ...record.item, body: "edited" }, { mode: "commit", ifRevision: record.revision }),
     ).rejects.toThrow(MemoryValidationError)
+  })
+
+  it("counts a pattern's length in code points, on the whole commit path", async () => {
+    const store = new FilesMemoryStore({ root })
+    const withPatterns = (id: string, pattern: string) =>
+      item(id, { recall: { moments: ["outgoing"], match: [pattern], check: { forbid: [pattern] } } })
+    // 200 code points outside the BMP are 400 UTF-16 units.
+    const astral = "\u{1F600}".repeat(200)
+    await expect(store.write(withPatterns("mem_astral", astral), { mode: "commit" })).resolves.toBeDefined()
+    expect(select([withPatterns("mem_astral", astral)], astral, "outgoing").skipped).toEqual([])
+    for (const long of ["\u{1F600}".repeat(257), "a".repeat(257)]) {
+      await expect(store.write(withPatterns("mem_long", long), { mode: "commit" })).rejects.toThrow(
+        MemoryValidationError,
+      )
+    }
+    // A real schema error beside a long pattern is still reported.
+    const extra = item("mem_extra", { recall: { moments: ["spawn"], match: [astral], when: 1 } as never })
+    expect(validateMemory(extra, { commit: true }).errors.map((e) => e.message)).toEqual(["unknown field: when"])
   })
 
   it("lets a proposal carry any recall, and commits a valid one", async () => {

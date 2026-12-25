@@ -493,8 +493,8 @@
         },
         "text": {
           "type": "string",
-          "maxLength": 100000,
-          "description": "The text of the moment. Empty for a spawn with no task."
+          "maxLength": 10000,
+          "description": "The text of the moment, at most 10000 characters. Empty for a spawn with no task."
         }
       },
       "required": [

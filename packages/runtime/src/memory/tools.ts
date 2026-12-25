@@ -53,9 +53,8 @@ import {
 import { assertOwnerRecallWrite, OwnerRecallError } from "./owner-recall.js"
 import {
   journalRecall,
-  NO_RECALL_COUNTS,
   registerMemoryRecallTool,
-  storeRecallStats,
+  recallStatsOf,
 } from "./recall-tool.js"
 import { CallerRefusedError, memoryScopeOf, type CallerScope } from "../permissions/caller-scope.js"
 import { SUPERVISOR_ROLE, mergeRoleRegistry } from "../orchestration/role.js"
@@ -210,6 +209,7 @@ function compactRecord(record: MemoryRecord) {
     revision: record.revision,
     ...(record.proposalId !== undefined ? { proposalId: record.proposalId } : {}),
     ...("stats" in record ? { stats: record.stats } : {}),
+    ...("statsUnavailable" in record ? { statsUnavailable: record.statsUnavailable } : {}),
   }
 }
 
@@ -340,8 +340,8 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       })
       // A proposal is not an item and has no events.
       if (!input.stats || input.proposals) return records
-      const counts = await storeRecallStats(deps.store())
-      return records.map(r => ({ ...r, stats: counts[r.item.id as string] ?? NO_RECALL_COUNTS }))
+      const statsOf = await recallStatsOf(deps.store())
+      return records.map(r => ({ ...r, ...statsOf(r.item.id as string) }))
     },
     transformers: [
       memoryErrors(),
@@ -368,10 +368,8 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const scope = scopeOf()
       const record = await deps.store().read(input.id, scope !== undefined ? { scope } : undefined)
       if (!record) throw new MemoryNotFoundError("item", input.id)
-      const stats = input.stats
-        ? ((await storeRecallStats(deps.store()))[input.id] ?? NO_RECALL_COUNTS)
-        : undefined
-      return text({ revision: record.revision, item: record.item, ...(stats ? { stats } : {}) })
+      const stats = input.stats ? (await recallStatsOf(deps.store()))(input.id) : {}
+      return text({ revision: record.revision, item: record.item, ...stats })
     },
     transformers: [memoryErrors()],
   })

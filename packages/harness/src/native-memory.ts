@@ -419,6 +419,11 @@ export function nativeToMemoryV1(
  * `id` with the new content; a deleted one is the same `id` with
  * `status: archived`. `readItem` resolves the source item so the proposal
  * keeps its fields; without it, the proposal carries what the file holds.
+ *
+ * A caller MUST supply `readItem` to keep an item's `recall` (AIP-72): without
+ * it the stored item is unknown here, and the proposal for a changed or
+ * removed projected file carries no `recall`. Committing such a proposal would
+ * drop it, so whoever commits has to guard stored `recall` (rule 37).
  */
 export async function nativeMemoryProposals(
   diff: NativeMemoryDiff,

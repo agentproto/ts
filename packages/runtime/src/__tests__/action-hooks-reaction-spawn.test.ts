@@ -77,7 +77,7 @@ describe("reaction spawn stamping", () => {
 
     expect(result.descriptor.origin).toBeUndefined()
     // No reaction stamp: only the resolved role every spawn records.
-    expect(result.descriptor.meta).toEqual({ role: "executor", agentSlug: "executor" })
+    expect(result.descriptor.meta).toEqual({ role: "executor", agentSlug: "executor", memoryRecallAnchors: "project:default" })
   })
 
   it("keeps an explicit origin, keeps existing meta keys and still stamps the depth", async () => {

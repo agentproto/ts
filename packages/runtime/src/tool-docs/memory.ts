@@ -38,10 +38,11 @@ export const memoryToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`block` (at most 2,048 bytes and 12 lines), `items` (ids it holds), `omitted` (selected items that did not fit), `tooLarge` (ids no block can hold), `skipped` (`{ id, reason }`: items whose `recall` is not in effect: `not_feedback`, `untrusted`, `invalid_recall`).",
+        "`block` (at most 2,048 bytes and 12 lines), `items` (ids it holds), `omitted` (selected items that did not fit), `tooLarge` (ids of items too large to enter a block of their own beside the count line for one omitted item; such an item can still be in `items` when nothing else is omitted), `skipped` (`{ id, reason }`: items whose `recall` is not in effect: `not_feedback`, `untrusted`, `invalid_recall`).",
       pitfalls: [
         "Only `feedback` items with a `recall` field and `evidence.trust: \"owner\"` that list the moment are shown, after scope; a `match` pattern must hit the text.",
-        "It checks nothing and holds nothing back: an `outgoing` call only shows items, and an item whose check is in `shadow` mode (the default) is left out.",
+        "It checks nothing and holds nothing back: an `outgoing` call only shows items, and every item with a `check` is left out, whatever its mode, since no check runs here (it is shown at its other moments).",
+        "`text` is at most 10,000 characters; a longer one is refused, never cut.",
         "Each call that returns items appends one `served` line per item to `recall/journal.jsonl` at the store root: ids, times, moment and session, never any text.",
         "A session whose agent sets `memory.enabled: false` gets no block.",
       ],
@@ -92,7 +93,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
         "Without `limit` or `cursor` the answer is `{ items }` capped at 50 rows with `partial: true` and a `nextCursor` when there are more; `limit` goes up to 200.",
         "`inForce` also drops an item whose `lifetime` is `until` a past time, not only superseded or archived ones.",
         "Rows are compact by default and carry no body; pass `full: true` to get whole records.",
-        "`stats: true` adds each item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`); proposals have none.",
+        "`stats: true` adds each item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`); proposals have none. If the journal cannot be read there is no `stats`; `statsUnavailable` says why.",
       ],
     },
     memory_read: {
@@ -109,7 +110,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Reads an item by `id`, in force or not (a superseded or archived item is still readable); a proposal is not an item: read proposals through `memory_list` with `proposals: true`.",
         "An id outside the caller's node scope is `not_found`, the same as an id that does not exist.",
-        "`stats: true` adds the item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`).",
+        "`stats: true` adds the item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`). If the journal cannot be read there is no `stats`; `statsUnavailable` says why.",
       ],
     },
     memory_write: {
@@ -188,12 +189,9 @@ export const memoryToolDoc = defineToolFamilyDoc({
         "`proposalId` (propose) or `id` (commit), and `revision`. Errors are structured: `commit_not_allowed`, `memory_disabled`, `conflict`, `slug_taken`, `validation` (names the offending `field`), `not_found`.",
       pitfalls: [
         "`item` is validated by the store: a commit needs `schema` (`memory/v1`), `slug` (kebab-case, 2 to 96 characters), `kind` (one of `user`, `feedback`, `project`, `reference`), `title` and `updated_at`; unknown fields are rejected, empty strings are refused (omit the field), and `polarity` is only allowed on a `feedback` item. Put scope anchors such as `project:acme` in `tags`.",
-        "Two active items cannot share a `slug` (`slug_taken` names the holder); change the existing item or supersede it instead of writing a second one.",
-        "A commit that creates a new item must not carry `ifRevision`; a commit that changes an existing `id` must. Writing an item whose content equals the stored one is a no-op, and a commit cannot change `status`: retire through `memory_supersede` or `memory_archive`.",
-        "Proposing the same content twice yields the same `proposalId`. `fromProposal` only applies to a commit and must name a pending proposal visible to the caller.",
-        "A session whose agent sets `memory.enabled: false` writes nothing, not even a proposal (`memory_disabled`); it can still read.",
-        "`recall` (feedback items only) puts an item back in front of the model. A commit needs a valid `recall` and `evidence.trust: \"owner\"`, written in the commit call itself; a proposal may carry `recall`, with no effect.",
-        "A stored item with `recall`, or a new one with `recall` and trust `owner`, is committed, superseded or archived (accepting a proposal included) only by the operator calling directly (`owner_recall` otherwise): no session, supervisor included, and no scheduled, workflow or app call. \"Operator\" means a call with no session id, which is not authentication: a local process can leave its id out.",
+        "Two active items cannot share a `slug` (`slug_taken` names the holder); change the existing item or supersede it instead of writing a second one. A commit that creates a new item must not carry `ifRevision`; a commit that changes an existing `id` must. Writing an item whose content equals the stored one is a no-op, and a commit cannot change `status`: retire through `memory_supersede` or `memory_archive`.",
+        "Proposing the same content twice yields the same `proposalId`. `fromProposal` only applies to a commit and must name a pending proposal visible to the caller. A session whose agent sets `memory.enabled: false` writes nothing, not even a proposal (`memory_disabled`); it can still read.",
+        "`recall` (feedback items only) puts an item back in front of the model. A commit needs a valid `recall` and `evidence.trust: \"owner\"`, written in the commit call itself; a proposal may carry `recall`, with no effect. A stored item with `recall`, or a new one with `recall` and trust `owner`, is committed, superseded or archived (accepting a proposal included) only by the operator calling directly (`owner_recall` otherwise): no session, supervisor included, and no scheduled, workflow or app call. \"Operator\" means a call with no session id, which is not authentication: a local process can leave its id out.",
       ],
       humanGate: {
         when: "when `mode` is `commit` and the caller is a session below the supervisor role, or has no recorded role",

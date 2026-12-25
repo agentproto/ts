@@ -22,8 +22,12 @@ import {
 import { selectMemoryItems, type SessionMemoryAnchors } from "./digest.js"
 import type { MemoryCaller } from "./tools.js"
 
-/** Characters of text one call takes; longer is refused, never cut. */
-const MAX_TEXT_CHARS = 100_000
+/**
+ * Characters of text one call takes; longer is refused, never cut. Matching is
+ * synchronous: the most costly pattern of the dialect takes about 0.45 s on
+ * this many, per pattern.
+ */
+const MAX_TEXT_CHARS = 10_000
 
 /** The store directory holding the journal; undefined for a store with no files. */
 export function storeRootOf(store: MemoryStore): string | undefined {
@@ -71,6 +75,23 @@ async function reportToHost(store: MemoryStore, problems: readonly { id: string;
   }
 }
 
+/**
+ * The counts of some items, for a listing or a read: an unreadable journal
+ * gives the reason instead, never counts of zero.
+ */
+export async function recallStatsOf(
+  store: MemoryStore,
+): Promise<(id: string) => { stats: RecallCounts } | { statsUnavailable: string }> {
+  try {
+    const counts = await storeRecallStats(store)
+    return id => ({ stats: counts[id] ?? NO_RECALL_COUNTS })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "unknown error"
+    const statsUnavailable = `the recall journal could not be read (${code})`
+    return () => ({ statsUnavailable })
+  }
+}
+
 function anchorsOf(caller: MemoryCaller): SessionMemoryAnchors {
   if (caller.kind !== "session") return {}
   return {
@@ -92,7 +113,12 @@ export function registerMemoryRecallTool(
     moment: z
       .enum(["owner-turn", "outgoing", "spawn"])
       .describe("owner-turn: a message from the owner; outgoing: a text about to be sent; spawn: a new task."),
-    text: z.string().max(MAX_TEXT_CHARS).describe("The text of the moment. Empty for a spawn with no task."),
+    text: z
+      .string()
+      .max(MAX_TEXT_CHARS)
+      .describe(
+        `The text of the moment, at most ${MAX_TEXT_CHARS} characters. Empty for a spawn with no task.`,
+      ),
   })
   type Input = z.infer<typeof schema>
   registerBuiltinTool<Input, McpTextResult>(server, {
@@ -120,7 +146,8 @@ export function registerMemoryRecallTool(
       })
       // An unreadable journal only loses the ordering by reminders.
       const counts = await storeRecallStats(store).catch(() => ({}) as Record<string, RecallCounts>)
-      const { selected, skipped } = selectForMoment(candidates, {
+      // No `checks`: this daemon runs none on outgoing text.
+      const { selected, skipped, fallbacks } = selectForMoment(candidates, {
         moment: input.moment,
         text: input.text,
         now: new Date(),
@@ -129,6 +156,10 @@ export function registerMemoryRecallTool(
       const block = renderRecallBlock(selected)
       await reportToHost(store, [
         ...skipped,
+        ...fallbacks.map(f => ({
+          id: f.id,
+          reason: `check mode ${f.declared} is not carried out by this host, treated as ${f.applied}`,
+        })),
         ...(block?.tooLarge ?? []).map(id => ({ id, reason: "too_large" })),
       ])
       const at = new Date().toISOString()

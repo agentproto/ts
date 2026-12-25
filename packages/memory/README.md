@@ -101,8 +101,10 @@ const block = renderRecallBlock(selected) // at most 2,048 bytes and 12 lines
   (`compileRecallPattern`), matched by an automaton in linear time.
 - `appendRecallEvent` / `recallStats` keep `recall/journal.jsonl`: ids,
   times and pointers, never text.
-- No check of outgoing text is run yet; `check` is validated and only
-  decides that a `shadow` item stays out of the `outgoing` block.
+- No check of outgoing text is run here. Say what your host can do with one
+  (`checks: "warn"` or `"enforce"`); without it every item with a `check` is
+  treated as `shadow` and stays out of the `outgoing` block, and `fallbacks`
+  lists the `warn` and `enforce` ones for you to report.
 - Upgrade every writer of a store before writing `recall` to it: an older
   one rejects the field, and an older native capture can drop it.
 

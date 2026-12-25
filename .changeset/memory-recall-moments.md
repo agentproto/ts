@@ -1,7 +1,7 @@
 ---
 "@agentproto/memory": minor
 "@agentproto/runtime": minor
-"@agentproto/harness": patch
+"@agentproto/harness": minor
 "@agentproto/skill-pack-agentproto": patch
 ---
 
