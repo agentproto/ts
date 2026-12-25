@@ -155,7 +155,7 @@ describe("the session of an app on a real daemon", () => {
       config_set: { key: "defaults.recap.enabled", value: true },
       app_install: { dir: join(outside, "some-app") }, app_apply: { appId: APP }, app_resync: { appId: APP }, app_unapply: { appId: APP }, app_uninstall: { appId: APP },
       app_data_purge: { path: join(outside, "some-data") }, app_data_relocate: { appId: APP },
-      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, user_preset_save: { id: "x", label: "x" }, skill_import: { path: join(outside, "some-skill") },
+      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, user_preset_save: { id: "x", label: "x" }, user_preset_delete: { id: "x" }, harness_preset_create: { harnessSlug: "x", id: "x", name: "x" }, harness_preset_delete: { id: "x" }, harness_preset_set_default: { harnessSlug: "x", presetId: "x" }, skill_import: { path: join(outside, "some-skill") },
       sandbox_exec: { provider: "none", command: "true" }, review_run: { cwd: join(outside, "some-repo") }, decision_run_review: { policy: "x", select: {}, cwd: outside },
       policy_attach: { sessionId: "sess_x", then: "emit" }, policy_ack: { policyId: "x", approve: false }, terminal_start: { argv: ["true"] },
       created_tool_call: { id: "x" }, mcp_app_tool_call: { sessionId: "sess_x", server: "x", tool: "x", originToolCallId: "x" },
@@ -500,6 +500,34 @@ describe("the session of an app on a real daemon", () => {
     const both = (sessionId: string): Array<[string, Record<string, unknown>]> => [["agent_set_model", { sessionId, model: "m" }], ["agent_set_effort", { id: sessionId, effort: "low" }]]
     expect((await callAll(both(users), appSession)).map(([, r]) => refusedToApp(r))).toEqual([true, true])
     expect((await callAll(both(own), appSession)).map(([, r]) => refusedToApp(r))).toEqual([false, false])
+  })
+
+  it("the posture a start gets from a saved preset follows the same rule", async () => {
+    const save = (id: string, more: Record<string, unknown>) => call("user_preset_save", { id, label: id, harness: "mock", ...more }, plainSession)
+    for (const [id, more] of [["loose", { posture: "bypass" }], ["loose-option", { options: { dangerously_skip_permissions: true } }], ["reads", { posture: "read-only" }], ["none", {}]] as const) jsonOf(await save(id, more))
+    const start = (presetId: string | undefined, session: string) => call("agent_start", { harness: "mock", prompt: "x", cwd: appDir, ...(presetId === undefined ? {} : { presetId }) }, session)
+    for (const id of ["loose", "loose-option"]) {
+      expect(await start(id, appSession), id).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
+      expect(await start(id, plainSession), id).toMatchObject({ isError: false })
+      // From a cron job, in its two forms: refused when the job fires.
+      for (const action of [{ kind: "agent", harness: "mock", prompt: "x", presetId: id }, { kind: "tool", tool: "agent_start", inputs: { harness: "mock", prompt: "x", cwd: appDir, presetId: id } }]) {
+        const { jobId } = jsonOf<{ jobId: string }>(await call("cron_create", { schedule: "0 0 1 1 *", action }, appSession))
+        const before = gateway.sessions.list().length
+        await call("cron_run", { jobId, wait: false }, appSession)
+        await vi.waitFor(async () => expect((await call("cron_runs", { jobId }, appSession)).text, `${id} ${action.kind}`).toMatch(/without asking the user/), { timeout: 10_000, interval: 100 })
+        expect(gateway.sessions.list(), `${id} ${action.kind}`).toHaveLength(before)
+      }
+    }
+    // Only the daemon says that a session replaces another.
+    expect((await call("agent_start", { harness: "mock", prompt: "x", cwd: appDir, presetId: "loose", replaces: appSession }, appSession)).text).toMatch(/without asking the user/)
+    for (const id of ["reads", "none"]) expect(await start(id, appSession), id).toMatchObject({ isError: false })
+    const off = { harness: "mock", prompt: "x", cwd: appDir, options: { dangerously_skip_permissions: false } }
+    expect(await call("agent_start", off, appSession)).toMatchObject({ isError: false })
+    // The user runs the app: nothing of this applies, also when the preset is the default of the harness.
+    jsonOf(await save("loose", { posture: "bypass", defaultFor: "mock" }))
+    expect((await start(undefined, appSession)).text).toMatch(/without asking the user/)
+    expect(await start(undefined, plainSession)).toMatchObject({ isError: false })
+    await rm(join(process.env.AGENTPROTO_HOME as string, "presets.json"), { force: true })
   })
 
   it("a session that may only read is not restarted in a looser posture", async () => {

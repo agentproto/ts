@@ -24,7 +24,7 @@ const NEVER: Readonly<Record<string, string>> = {
   ...each(["harness_install", "adapter_install"], "installs a program on this machine"),
   ...each(["create", "delete", "import", "update", "set_enabled", "set_models", "refresh_models"].map(verb => `auth_profile_${verb}`), "changes the user's accounts"),
   agent_set_posture: "changes what a session may do without asking the user",
-  user_preset_save: "changes the settings the user's sessions start with",
+  ...each(["user_preset_save", "user_preset_delete", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default"], "changes the settings the user's sessions start with"),
   mcp_import: "connects a server for every session",
   skill_import: "copies a folder of this machine for every session",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
@@ -88,9 +88,15 @@ function postureRefusal(b: AppBoundary, input: Record<string, unknown>, readsOnl
   const mode = typeof input.mode === "string" ? legacyModePosture(input.mode) : undefined
   const restricts = (posture: unknown): boolean => posture === "read-only" || (posture === "plan" && !readsOnly)
   const field = input.posture !== undefined && !restricts(input.posture) ? "posture" : input.mode !== undefined && !restricts(mode) ? "mode"
-    : record(input.options).dangerously_skip_permissions !== undefined ? "options.dangerously_skip_permissions" : undefined
+    : ![undefined, false, "false"].includes(record(input.options).dangerously_skip_permissions as undefined) ? "options.dangerously_skip_permissions" : undefined
   return field === undefined ? undefined
     : `\`${field}\` cannot be given this value by a session of app '${b.appId}': it changes what a session may do without asking the user (\`plan\` and \`read-only\`, which restrict it, are accepted)`
+}
+
+/** The same for the posture a start ends up with, whatever gave it: its fields or a preset. Asked by the spawn itself. */
+export function startedPostureRefusal(b: AppBoundary, input: { posture?: unknown; options?: unknown }): string | undefined {
+  const why = postureRefusal(b, { posture: input.posture, options: input.options })
+  return why === undefined ? undefined : `agent_start: ${why}`
 }
 
 /** An agent started by the session of an app may only be given a posture that restricts it, and may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
