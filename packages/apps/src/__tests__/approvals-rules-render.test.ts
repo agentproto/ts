@@ -2,10 +2,11 @@
  * What the Rules tab reads and shows, without a DOM. Hostile text in every field, every empty case said in words, and the preview's limits always on screen.
  * Every value is invented.
  */
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import { readPreview, readRules } from "../approvals/ui/rules-read.js"
-import { EMPTY_FORM, gestureOfForm } from "../approvals/ui/draft-model.js"
+import { EMPTY_FORM, NOTIFY_UNSEEN_NOTE, draftSections, gestureOfForm, notifyNoteFor } from "../approvals/ui/draft-model.js"
 import { NO_INPUT_NOTE, decisionText, noLayersText, noRulesText, renderPreview, renderRules } from "../approvals/ui/rules-render.js"
 import { previewBody, rulesBody } from "./approvals-rules-fixtures.js"
 
@@ -178,8 +179,20 @@ describe("the notify verdict", () => {
     expect([page.rules[0]?.verdict, page.unreadableRules]).toEqual(["notify", 0])
     expect(renderRules(page)).toContain("verdict-notify")
     const noticed = readPreview(previewBody({ decision: { kind: "pass", ruleIds: ["defaults:*"], notice: true } }))!
-    expect(decisionText(noticed)).toMatch(/Would pass, .*A notice would be written for you\./)
+    expect(decisionText(noticed)).toMatch(/Would pass, .*A notice would be written for you\. Notices are kept in notices\.json; the inbox does not show them yet\./)
     expect(decisionText(readPreview(previewBody({ decision: { kind: "pass", ruleIds: ["defaults:*"] } }))!)).not.toContain("notice")
+  })
+
+  it("says in the draft that nothing shows the notices yet", () => {
+    const draft = (verdict: "notify" | "allow") => draftSections({ gesture: { kind: "set", layer: { kind: "defaults" }, target: "app:crm/send_mail", verdict }, diff: { loosens: [], tightens: [], other: [], wide: [], more: 0 }, notJudged: [], block: "{}", cut: false, id: "d", expiresAt: 0 })
+    expect(draft("notify").find(s => s.title === "The change")?.lines).toContain(NOTIFY_UNSEEN_NOTE)
+    expect(JSON.stringify(draft("allow"))).not.toContain(NOTIFY_UNSEEN_NOTE)
+  })
+
+  it("shows the same line beside the form's verdict, and only for notify", () => {
+    expect(["allow", "notify", "ask", "deny"].map(notifyNoteFor)).toEqual(["", NOTIFY_UNSEEN_NOTE, "", ""])
+    const page = readFileSync(new URL("../approvals/ui/index.html", import.meta.url), "utf8")
+    expect(page).toMatch(/id="draft-verdict">.*<\/select><\/label>\s*<p class="note" id="draft-notify-note" hidden>/)
   })
 
   it("is a verdict the form can send, with no responder and no exception", () => {

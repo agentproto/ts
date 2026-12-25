@@ -69,6 +69,8 @@ export interface Layer {
 /** A readable `approvals.rules` block. Keys: `defaults`, `group:<name>`, `agent:<key>`. */
 export interface ParsedRules {
   layers: Map<string, Layer>
+  /** A rule or a `"*"` of these rules is a `notify`. */
+  notify: boolean
 }
 
 /** What reading one rules block gave. */

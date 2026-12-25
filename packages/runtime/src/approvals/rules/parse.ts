@@ -180,7 +180,8 @@ export function parseRulesBlock(raw: unknown): RulesState {
         current = layers.get(nextKey)
       }
     }
-    return { state: "ok", rules: { layers } satisfies ParsedRules }
+    const notify = [...layers.values()].some(l => l.star === "notify" || l.rules.some(r => r.decision === "notify"))
+    return { state: "ok", rules: { layers, notify } satisfies ParsedRules }
   } catch (err) {
     if (err instanceof Unreadable) return { state: "unreadable", reason: err.message }
     throw err

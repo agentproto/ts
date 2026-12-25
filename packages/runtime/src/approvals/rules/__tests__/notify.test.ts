@@ -83,6 +83,24 @@ describe("rank: deny > ask > notify > allow", () => {
   })
 })
 
+describe("the rules are read twice only when the sealed copy holds a `notify`", () => {
+  // The declared default asks the host once per reading.
+  const passes = (rules: RulesInput) => {
+    const policyVerdict = vi.fn((): Verdict => "allow")
+    const { verdict } = resolvePolicy({ agent: drafter, launchers: [], rules, call: { target: SEND, declaredDefault: "policy:mail" }, deps: { policyVerdict } })
+    return [verdict, policyVerdict.mock.calls.length]
+  }
+  const other = rule("app:crm/other", "ask")
+  it.each([
+    ["no notify", sealed(other), ["allow", 1]],
+    ["a notify only in the unsealed copy", both(other, rule("app:crm/third", "notify")), ["allow", 1]],
+    ["a notify rule", sealed(rule("app:crm/other", "notify")), ["allow", 2]],
+    ["a notify star", sealed({ groups: { mail: { rules: { "*": "notify" } } } }), ["allow", 2]],
+  ] as const)("%s", (_, rules, expected) => {
+    expect(passes(rules)).toEqual(expected)
+  })
+})
+
 describe("where `allow` is barred, a `notify` only ever makes the result stricter", () => {
   const category = { category: "money", categoryVerified: false }
 

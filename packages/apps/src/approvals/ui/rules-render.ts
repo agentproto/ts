@@ -2,6 +2,7 @@
  * What the Rules tab shows, as HTML strings built from `rules-read.ts`. Pure: no network, no DOM. Every value that came from the daemon goes
  * through `esc`; nothing is ever trusted as markup. A list is never silently empty: it says why, and says what could not be read.
  */
+import { NOTIFY_UNSEEN_NOTE } from "./draft-model.js"
 import { esc } from "./render.js"
 import type { Problem } from "./rules-client.js"
 import type { Exception, HandLine, LayerLine, PreviewPage, Provenance, Responder, RuleLine, RulesPage } from "./rules-read.js"
@@ -119,7 +120,7 @@ export const NO_INPUT_NOTE = "no input and no command were given, so the rules t
 
 export function decisionText(p: PreviewPage): string {
   const d = p.decision
-  if (d.kind === "pass") return `Would pass, ${JUDGING}${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.${d.notice === true ? " A notice would be written for you." : ""}`
+  if (d.kind === "pass") return `Would pass, ${JUDGING}${d.ruleIds.length > 0 ? `, by ${d.ruleIds.join(", ")}` : ""}.${d.notice === true ? ` A notice would be written for you. ${NOTIFY_UNSEEN_NOTE}` : ""}`
   if (d.kind === "refuse") {
     const lift = d.final ? " This refusal is final: no exception can lift it." : d.exception === "none" ? " No exception can be admitted." : d.exception.length > 0 ? ` An exception may be admitted by ${d.exception.join(", ")}.` : ""
     return `Would be refused (${d.code}), ${JUDGING}${d.rule !== undefined ? `, by ${d.rule}` : ""}.${lift}`

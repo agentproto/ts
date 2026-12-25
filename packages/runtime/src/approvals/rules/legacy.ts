@@ -51,5 +51,5 @@ export function withLegacyModes(rules: ParsedRules, modes: unknown): ParsedRules
     added.push({ legacy: true, pattern, decision, ...(approver ? { approver } : {}) })
   }
   layers.set("defaults", { ...defaults, rules: [...defaults.rules, ...added] })
-  return { layers }
+  return { ...rules, layers }
 }

@@ -303,7 +303,10 @@ function untilReadable(state: RulesState): ParsedRules | undefined {
 function answerForSubject(
   p: PolicyInput, subject: PolicySubjectInput, match: string | undefined, doubt: boolean, ids: AgentIdentity[],
 ): Answer | undefined {
-  return stricterUnderDoubt(answerWith(p, subject, match, doubt, ids, false), answerWith(p, subject, match, doubt, ids, true))
+  const answer = answerWith(p, subject, match, doubt, ids, false)
+  // Without a `notify` in the sealed copy both readings give the same result: an unsealed `notify` is never applied.
+  if (p.rules.sealed.state !== "ok" || !p.rules.sealed.rules.notify) return answer
+  return stricterUnderDoubt(answer, answerWith(p, subject, match, doubt, ids, true))
 }
 
 /** One reading of the rules for one subject: the copies combined, the doubt guard applied. */
