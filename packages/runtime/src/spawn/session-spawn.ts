@@ -1209,7 +1209,7 @@ async function spawnAgentSessionOnce(
         ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
         ...(ctx.input.mode ? { mode: ctx.input.mode } : {}),
         ...(launchConfig.options ? { options: launchConfig.options } : {}),
-        ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
+        ...(launchConfig.wireModel ? { model: launchConfig.wireModel, ...(launchConfig.modelIsDefault ? { modelIsDefault: true } : {}) } : {}),
         ...(ctx.input.effort ? { effort: ctx.input.effort } : {}),
         ...(ctx.input.posture !== undefined ? { posture: ctx.input.posture } : {}),
         ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
@@ -2091,7 +2091,7 @@ async function spawnAgentSessionOnce(
       ...(ctx.input.mode ? { mode: ctx.input.mode } : {}),
       ...(ctx.input.effort ? { effort: ctx.input.effort as EffortLevel } : {}),
       ...(ctx.input.posture !== undefined ? { posture: ctx.input.posture } : {}),
-      ...(descriptorRoute ? { route: descriptorRoute } : {}),
+      ...(descriptorRoute && !(mismatch && launchConfig.modelIsDefault) ? { route: descriptorRoute } : {}), // the route of a default that gave way is not the running model's
       ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
       ...(accessProfileEcho ? { accessProfile: accessProfileEcho } : {}),
       ...(accessSlotOf(accessProfileEcho, accessSlotByProfile, ctx.input.accessSlot)),

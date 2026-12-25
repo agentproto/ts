@@ -34,6 +34,13 @@ describe("serve.ts start options (native lines)", () => {
   })
 })
 
+describe("serve.ts start options (default model)", () => {
+  it("forwards modelIsDefault, and omits it for a requested model", () => {
+    expect(buildRuntimeStartOptions({ cwd: "/w", model: "a/b", modelIsDefault: true }, {})).toMatchObject({ modelIsDefault: true })
+    expect("modelIsDefault" in buildRuntimeStartOptions({ cwd: "/w", model: "a/b" }, {})).toBe(false)
+  })
+})
+
 describe("serve.ts start options (closed paths)", () => {
   it("forwards commandSandboxUnreadable, and omits it when not requested", () => {
     const on = buildRuntimeStartOptions({ cwd: "/w", commandSandbox: "workspace", commandSandboxUnreadable: ["/a", "~/b"] }, {})

@@ -3909,6 +3909,8 @@ type CapturedAuth = {
 type CapturedStartSession = {
   auth?: CapturedAuth
   options?: Record<string, boolean | number | string>
+  model?: string
+  modelIsDefault?: boolean
 }
 
 function makeAuthResolver(
@@ -3926,8 +3928,8 @@ function makeAuthResolver(
 ): { resolver: AgentAdapterResolver; captured: CapturedStartSession[] } {
   const captured: CapturedStartSession[] = []
   const resolver: AgentAdapterResolver = async () => ({
-    startSession: vi.fn(async (o: { auth?: CapturedAuth; options?: Record<string, boolean | number | string> }) => {
-      captured.push({ auth: o.auth, options: o.options })
+    startSession: vi.fn(async (o: CapturedStartSession) => {
+      captured.push({ auth: o.auth, options: o.options, model: o.model, modelIsDefault: o.modelIsDefault })
       return fakeAgentSession()
     }),
     commandPreview: "mock-adapter",
@@ -3938,6 +3940,64 @@ function makeAuthResolver(
   })
   return { resolver, captured }
 }
+
+describe("spawnAgentSession: the declared default model is marked as a default, not a request", () => {
+  const DEFAULT = "anthropic/claude-sonnet-5-5"
+  const spawn = async (input: Record<string, unknown>) => {
+    storeKeys.value = {}
+    const { resolver, captured } = makeAuthResolver(
+      { modelDerivedApiKey: true },
+      { defaultModel: DEFAULT, routeSelection: "derived-from-model" },
+    )
+    const { registry } = baseDeps()
+    const result = await spawnAgentSession(
+      { registry, resolveAgentAdapter: resolver, loadDefaultsConfig: async () => undefined },
+      { adapter: "opencode", cwd: "/tmp", ...input },
+    )
+    expect(result.ok).toBe(true)
+    return captured[0]
+  }
+
+  it("marks it when the spawn names nothing", async () => {
+    expect(await spawn({})).toMatchObject({ model: DEFAULT, modelIsDefault: true })
+  })
+
+  it("does not mark a requested model, even the same id", async () => {
+    const started = await spawn({ model: DEFAULT })
+    expect(started?.model).toBe(DEFAULT)
+    expect(started?.modelIsDefault).toBeUndefined()
+  })
+
+  it("does not mark it when the spawn names a credential or a route", async () => {
+    expect((await spawn({ auth: { apiKey: "dummy-value" } }))?.modelIsDefault).toBeUndefined()
+    expect((await spawn({ route: { gateway: "anthropic" } }))?.modelIsDefault).toBeUndefined()
+  })
+
+  it("records the model that runs, not the default's model or route, when the harness kept its own", async () => {
+    const { registry } = baseDeps()
+    const startSession = vi.fn(async () => ({
+      ...fakeAgentSession(),
+      modelApplyRejection: { requested: DEFAULT, reason: `model not found: ${DEFAULT}` },
+      availableConfigOptions: [{ id: "model", currentValue: "opencode/big-pickle" }],
+    }))
+    const resolver = (async () => ({
+      startSession,
+      commandPreview: "mock-adapter",
+      authDescriptor: { modelDerivedApiKey: true },
+      defaultModel: DEFAULT,
+      routeSelection: "derived-from-model",
+    })) as unknown as AgentAdapterResolver
+    const result = await spawnAgentSession(
+      { registry, resolveAgentAdapter: resolver, loadDefaultsConfig: async () => undefined },
+      { adapter: "opencode", cwd: "/tmp" },
+    )
+    expect(result.ok).toBe(true)
+    const desc = registry.list()[0]
+    expect(desc?.model).toBe("opencode/big-pickle")
+    expect(desc?.route).toBeUndefined()
+    expect(desc?.modelApplyRejection?.requested).toBe(DEFAULT)
+  })
+})
 
 describe("spawnAgentSession — billing-auth resolution wiring", () => {
   beforeEach(() => {

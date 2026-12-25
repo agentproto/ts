@@ -987,6 +987,21 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       skills: spawnDefaults.skills,
       prefix: "agent_start",
     })
+    // Nobody asked for the default model, so it may give way to the CLI's own
+    // when it is not served here. Not when a credential, a profile, a route or a
+    // model policy was named: another model could bill or run outside of it.
+    if (
+      launchConfig.wireModel &&
+      !ctx.input.model &&
+      !ctx.authSpec?.explicit &&
+      !ctx.accessProfileEcho &&
+      // Not `descriptorRoute`: that one is derived from the default itself.
+      !ctx.input.route &&
+      !profileResolvedRoute &&
+      !ctx.input.modelPolicy
+    ) {
+      launchConfig.modelIsDefault = true
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     const gateway = ctx.input.route?.gateway ?? profileResolvedRoute?.gateway

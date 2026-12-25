@@ -1398,7 +1398,10 @@ export function createAgentCliRuntime(
       if (
         configModel &&
         definition.routeSelection === "derived-from-model" &&
-        arm.modelApplyRejection
+        arm.modelApplyRejection &&
+        // A default nobody asked for, absent from this machine: keep the CLI's
+        // own. Any other reason (rate limit, transport) still refuses.
+        !(opts?.modelIsDefault && MODEL_NOT_SERVED_RE.test(arm.modelApplyRejection.reason))
       ) {
         const { requested, reason } = arm.modelApplyRejection
         await abandonStart()
@@ -1697,6 +1700,9 @@ function filterStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   }
   return out
 }
+
+/** A model-apply rejection meaning "this id does not exist here". */
+const MODEL_NOT_SERVED_RE = /\b(model not found|unknown model)\b/i
 
 /**
  * The spawn-refusal error for a derived-from-model adapter whose explicitly

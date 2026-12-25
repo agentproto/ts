@@ -18,13 +18,14 @@ export function buildRuntimeStartOptions(
     permissionHold, auth, posture, contextProfile, commandSandbox,
     commandSandboxWrites, commandSandboxUnreadable, additionalReadPaths, env, fsZones,
     isolateHostContext, preCompactCommand, permissionAllow,
-    appendSystemPrompt, memoryProjection, nativeSettings, rulesLook,
+    appendSystemPrompt, memoryProjection, nativeSettings, rulesLook, modelIsDefault,
   } = input
   return {
     cwd,
     ...(resumeSessionId ? { resumeSessionId } : {}),
     ...(configDir ? { configDir } : {}),
     ...(Object.keys(config).length > 0 ? { config } : {}),
+    ...(modelIsDefault ? { modelIsDefault: true } : {}),
     ...(mcpServers ? { mcpServers } : {}),
     // Imported skills to deliver into the session's isolated config
     // dir (skill imports) — forwarded to the driver's
