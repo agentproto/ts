@@ -82,6 +82,9 @@ async function withServer(
   } finally {
     await http.stop()
     registry.shutdown()
+    // `recordCommand` writes its transcript in the background, under `home`:
+    // let it land before `afterEach` removes the directory.
+    await registry.settlePendingWrites()
   }
 }
 
