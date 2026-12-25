@@ -905,7 +905,7 @@ async function restartAgentSessionOnce(
   prevRow: SessionDescriptor,
   opts: RestartAgentSessionOptions,
 ): Promise<RestartAgentSessionResult> {
-  const refused = recordedAppHarnessMessage(prevRow.adapterSlug ?? "", prevRow.meta) ?? recordedAppHostProblem(prevRow.meta) // First: a refused restart leaves the recorded session as it was.
+  const refused = recordedAppHarnessMessage(prevRow.adapterSlug ?? "", prevRow.meta) ?? recordedAppHostProblem(registry, prevRow.meta) // First: a refused restart leaves the recorded session as it was.
   if (refused) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${refused}`, { reason: refused, status: 400 })
   const prev = healRestartParent(registry, prevRow)
   // Sandbox gate — BEFORE any local strategy decision: a sandbox descriptor's

@@ -32,6 +32,7 @@ import {
 } from "../../sessions/sessions.js"
 import { spawnAgentSession } from "../../spawn/session-spawn.js"
 import { boundaryMeta, buildAppBoundary, type AppBoundary } from "../boundary.js"
+import { recordedAppHostProblem } from "../session-refusals/host-release.js"
 import { installAppSessionSource } from "../session-refusals/lookup.js"
 
 const REFUSED = /app sessions do not run on harness "hermes".*Choose another agent/
@@ -215,6 +216,31 @@ describe("in-place resume", () => {
       expect(reg.get("sess_old")?.resumeAttempts ?? 0).toBe(0)
     } finally {
       reg.shutdown()
+    }
+  })
+
+  it.each(["first", "last"])("asks the gateway that holds the session, installed %s, and no other one that has the app", async order => {
+    const { reg, resumeAgent } = reload(boundaryMeta({ ...boundary, appId: "@acme/shared" }), "claude-code")
+    const other = createSessionsRegistry({ persistPath: join(base, "other.json") })
+    const install = (sessions: typeof reg, problem: string | undefined) => installAppSessionSource({
+      sessions, declaringApp: () => undefined, appOfRun: () => undefined, appOfAppRun: () => undefined, maintenanceAppDir: () => undefined,
+      isInstalled: id => id === "@acme/shared", hostProblem: () => problem,
+    })
+    const both = [() => install(reg, "needs agentproto 9.0.0 or later"), () => install(other, undefined)]
+    for (const run of order === "first" ? both : both.reverse()) run()
+    try {
+      const row = reg.get("sess_old")!
+      const start = (registry: typeof reg) => spawnAgentSession({ registry, resolveAgentAdapter: resolver }, { adapter: "claude-code", cwd: appDir, appId: "@acme/shared" })
+      await expect(reg.sendPrompt("sess_old", "go on")).rejects.toThrow("needs agentproto 9.0.0 or later")
+      expect(resumeAgent).not.toHaveBeenCalled()
+      expect(recordedAppHostProblem(other, row.meta)).toBeUndefined()
+      expect(await validateHandoffSpawnEligibility({ registry: reg, resolveAgentAdapter: resolver }, row, { harness: "claude-code" })).toMatchObject({ code: "app_host_too_old" })
+      expect(await validateHandoffSpawnEligibility({ registry: other, resolveAgentAdapter: resolver }, row, { harness: "claude-code" })).toBeUndefined()
+      expect(await start(reg)).toMatchObject({ ok: false, code: "app_host_too_old" })
+      expect(await start(other)).not.toMatchObject({ code: "app_host_too_old" })
+    } finally {
+      reg.shutdown()
+      other.shutdown()
     }
   })
 

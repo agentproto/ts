@@ -7370,7 +7370,7 @@ code { color: #9ad; }
       if (resolveAgentAdapter) {
         const refusal = await validateHandoffSpawnEligibility(
           {
-            resolveAgentAdapter,
+            resolveAgentAdapter, registry,
             ...(listAgentAdapters ? { listAgentAdapters } : {}),
           },
           prev,

@@ -133,11 +133,9 @@ function sourceWith(appId: string): AppSessionSource | undefined {
   return undefined
 }
 
-/** Why an app needs a newer agentproto than this one, or undefined. Answered by the last gateway installed that has the app. */
-export function hostProblemOfApp(appId: string | undefined): string | undefined {
-  if (appId === undefined) return undefined
-  const owner = [...sources].map(ref => ref.deref()).filter(source => source?.isInstalled(appId)).at(-1)
-  return owner?.hostProblem?.(appId)
+/** Why an app needs a newer agentproto than the gateway that holds `sessions`, or undefined. No other gateway is asked. */
+export function hostProblemOfApp(sessions: object, appId: string | undefined): string | undefined {
+  return appId === undefined ? undefined : kept.get(sessions)?.hostProblem?.(appId)
 }
 
 const inherited = new AsyncLocalStorage<AppBoundary>()

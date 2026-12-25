@@ -698,7 +698,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   const ofApp = appBoundary !== undefined || ctx.input.appId !== undefined
   const appHarness = ofApp ? (appHarnessMessage(ctx.input.adapter) ?? appHarnessMessage(ctx.input.harness ?? "")) : undefined
   if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
-  const tooOld = hostProblemOfApp(appBoundary?.appId) ?? hostProblemOfApp(ctx.input.appId)
+  const tooOld = hostProblemOfApp(registry, appBoundary?.appId) ?? hostProblemOfApp(registry, ctx.input.appId)
   if (tooOld) return { ok: false, code: APP_HOST_TOO_OLD, message: `agent_start: ${tooOld}` }
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {

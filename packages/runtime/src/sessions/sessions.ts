@@ -4309,7 +4309,7 @@ export function createSessionsRegistry(opts?: {
     const cwd = rt.desc.cwd
     // isResumable guaranteed all three; this only re-narrows them for the type-checker.
     if (!adapterSlug || !adapterSessionId || !cwd) return
-    if (recordedSessionProblem(adapterSlug, rt.desc.meta)) throw new Error(`session "${rt.desc.id}" cannot be resumed: ${recordedSessionProblem(adapterSlug, rt.desc.meta)}`)
+    const problem = recordedSessionProblem(registry, adapterSlug, rt.desc.meta); if (problem) throw new Error(`session "${rt.desc.id}" cannot be resumed: ${problem}`)
     if (rt.resumePromise) {
       await rt.resumePromise
       return
@@ -9407,7 +9407,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) return { status: "skipped", reason: "already-live" }
       // Base eligibility (§5): agent-cli with the resume essentials and not
       // archived. PTY/command/archived rows are never in-place resumable.
-      if (!isResumable(rt.desc) || recordedSessionProblem(rt.desc.adapterSlug ?? "", rt.desc.meta)) return { status: "skipped", reason: "not-resumable" }
+      if (!isResumable(rt.desc) || recordedSessionProblem(registry, rt.desc.adapterSlug ?? "", rt.desc.meta)) return { status: "skipped", reason: "not-resumable" }
       if (isRetired(rt.desc)) return { status: "skipped", reason: "retired" }
       // Eager-only clause layered on top of the base predicate (§5): the boot
       // pass resurrects ONLY rows the daemon restart itself killed. Operator
