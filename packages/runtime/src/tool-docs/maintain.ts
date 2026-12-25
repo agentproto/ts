@@ -43,7 +43,7 @@ export const maintainToolDoc = defineToolFamilyDoc({
             "One background run per repo; after review it applies `branch_gc` (reclaim-class only) and `worktree_gc`.",
         },
       ],
-      returns: "`runs[].runId` for `workflow_status`, `runs[].error` for a repo that did not start, `skipped` and `excluded`, `supervisorSessionId` (the parent of every reviewer: the permanent `repo-maintenance` agent unless you name another) or `supervisorError` (it could not start, reviewers are root sessions).",
+      returns: "`app` (`installed`, or `kept` with `appNote` when the repo-maintenance app was already installed from another folder: it is not re-pointed), `runs[].runId` for `workflow_status`, `runs[].error` for a repo that did not start, `skipped` and `excluded`, `supervisorSessionId` (the parent of every reviewer: the permanent `repo-maintenance` agent unless you name another) or `supervisorError` (it could not start, reviewers are root sessions).",
       pitfalls: [
         "One of `all` or `repos` is required; without `all`, only the listed repos run (no discovery, no config repos).",
         "`applyReviewed` has effect only with `applyMerged`; it lets agreeing `review`-class branches be deleted, still behind the line-coverage guard. `resolveLeftovers` needs it too: it commits, pushes and opens draft PRs.",

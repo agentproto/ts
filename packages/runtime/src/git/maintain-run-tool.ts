@@ -56,7 +56,6 @@ import {
 	type ResolvedModelRole,
 } from "../model-roles.js"
 import { loadWorkspaceModelRoles } from "../model-roles-tools.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
 import {
 	mainRepoRootOf,
 	maintainWorkflowInput,
@@ -243,8 +242,10 @@ export interface MaintainRunRepoResult {
 
 export interface MaintainRunResult {
 	runs: MaintainRunRepoResult[]
-	/** `installed`, or `kept` when the install was refused as a worktree re-point. */
+	/** `installed`, or `kept` when the app was already installed from another folder or source. */
 	app: "installed" | "kept"
+	/** Why the installed app was kept. */
+	appNote?: string
 	skipped: ResolvedMaintainRepos["skipped"]
 	excluded: string[]
 	/** Most runs executing at once (`maintain.concurrency`); the others start `queued`. */
@@ -351,23 +352,28 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 
 	const { appDir, workflowPath } = (deps.resolveApp ?? resolveRepoMaintenanceApp)()
 	// The `review` step's agent ref resolves against the installed-app
-	// registry, so the app must be installed. `app_install` upserts: cheap.
+	// registry, so the app must be installed. `app_provision` installs it, or
+	// keeps the copy the user installed from their own folder.
 	let app: MaintainRunResult["app"] = "installed"
+	let appNote: string | undefined
 	let installError: string | undefined
 	try {
-		const reply = readToolReply(await deps.dispatchTool("app_install", { dir: appDir }))
+		const reply = readToolReply(await deps.dispatchTool("app_provision", { dir: appDir }))
 		if (reply.isError) installError = errorText(reply.payload)
+		else {
+			const result = reply.payload as { action?: string; message?: string; refusal?: { reason?: string } }
+			if (result.action === "kept") {
+				app = "kept"
+				appNote = result.message
+			} else if (result.action === "refused") {
+				installError = result.refusal?.reason ?? result.message ?? "refused"
+			}
+		}
 	} catch (err) {
 		installError = err instanceof Error ? err.message : String(err)
 	}
 	if (installError !== undefined) {
-		// A daemon running from a linked worktree's build while the app is
-		// installed from a live checkout refuses to re-point it: keep the
-		// installed copy and run anyway.
-		if (!installError.includes(APP_INSTALL_WORKTREE_REPOINT_REFUSED)) {
-			throw new Error(`maintain_run: failed to install the repo-maintenance app: ${installError}`)
-		}
-		app = "kept"
+		throw new Error(`maintain_run: failed to install the repo-maintenance app: ${installError}`)
 	}
 
 	const opts: MaintainRunOptions = {
@@ -436,6 +442,7 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 	return {
 		runs,
 		app,
+		...(appNote !== undefined ? { appNote } : {}),
 		skipped: resolved.skipped,
 		excluded: resolved.excluded,
 		concurrency,
