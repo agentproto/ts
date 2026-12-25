@@ -6,7 +6,7 @@ import { runTool } from "@agentproto/driver"
 import { provisionWorktreeTool } from "../tools/index.js"
 import { worktreeProvider } from "../provider/worktree-provider.js"
 import { execArgv, execGit } from "../exec.js"
-import { runWithProvisionContext } from "../provision-scheduler.js"
+import { runWithProvisionContext, type ProvisionProgress } from "../provision-scheduler.js"
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -79,9 +79,13 @@ describe("worktree.provision under .git/config lock contention (real git)", () =
 
   it("creates nothing when the provisioning was cancelled beforehand", async () => {
     const { repoRoot, scratch } = await makeRepo()
+    const progress: ProvisionProgress[] = []
     await expect(
-      runWithProvisionContext({ signal: AbortSignal.abort() }, () => provision(repoRoot, scratch, "early")),
+      runWithProvisionContext({ signal: AbortSignal.abort(), onProgress: (p) => progress.push(p) }, () =>
+        provision(repoRoot, scratch, "early"),
+      ),
     ).rejects.toThrow(/cancelled/)
+    expect(progress).toEqual([{ kind: "done", outcome: "cancelled" }])
     expect(await branchExists(repoRoot, "wt/early")).toBe(false)
     expect(await exists(join(scratch, "early"))).toBe(false)
   })
@@ -103,11 +107,15 @@ describe("worktree.provision under .git/config lock contention (real git)", () =
     const { repoRoot, scratch, lock } = await makeRepo()
     await writeFile(lock, "")
     const controller = new AbortController()
+    const progress: ProvisionProgress[] = []
     const abort = setTimeout(() => controller.abort(), 200)
     try {
       await expect(
-        runWithProvisionContext({ signal: controller.signal }, () => provision(repoRoot, scratch, "cancelled")),
+        runWithProvisionContext({ signal: controller.signal, onProgress: (p) => progress.push(p) }, () =>
+          provision(repoRoot, scratch, "cancelled"),
+        ),
       ).rejects.toThrow(/cancelled/)
+      expect(progress).toEqual([{ kind: "done", outcome: "cancelled" }])
     } finally {
       clearTimeout(abort)
     }
