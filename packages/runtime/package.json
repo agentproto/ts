@@ -205,6 +205,11 @@
       "import": "./dist/app-setup-input.mjs",
       "default": "./dist/app-setup-input.mjs"
     },
+    "./app-secrets": {
+      "types": "./dist/app-secrets.d.ts",
+      "import": "./dist/app-secrets.mjs",
+      "default": "./dist/app-secrets.mjs"
+    },
     "./app-data-plan": {
       "types": "./dist/app-data-plan.d.ts",
       "import": "./dist/app-data-plan.mjs",

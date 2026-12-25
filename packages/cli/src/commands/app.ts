@@ -73,6 +73,7 @@ Usage:
   agentproto app catalog [--refresh] [--json]
   agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
                        [--allow-setup-cmd]
+  agentproto app secret set|rm|list <appId> [<NAME>] [--from-file <path>] [--replace] [--json]
   agentproto app uninstall <appId> [--json]
   agentproto app update [<appId>] [--dry-run] [--json]
   agentproto app store [--print]
@@ -203,6 +204,11 @@ setup:
   (\`app_setup_run\`). Answers are flags, nothing is prompted; run \`agentproto app setup
   --help\` for the options. Exit 0 when the app is ready, 1 when setup is still required.
 
+secret:
+  Store, remove or list the secrets an installed app declares (requires.secrets).
+  The value comes from a hidden prompt, a pipe or --from-file, never from the
+  command line. Run \`agentproto app secret --help\` for the details.
+
 uninstall:
   Remove an installed app's record from the running daemon (\`app_uninstall\`).
 
@@ -277,6 +283,12 @@ export async function runApp(args: readonly string[]): Promise<number> {
   }
   if (subVerb === "setup") {
     return runAppSetupCommand(args.filter((a) => a !== subVerb), callDaemonAppToolRaw)
+  }
+  if (subVerb === "secret") {
+    // Loaded on demand: it pulls in the whole runtime, which no other verb needs at startup.
+    const { runAppSecret } = await import("./app-secret.js")
+    // By position: a secret may itself be named like the verb.
+    return runAppSecret(args.filter((_, i) => i !== args.indexOf(subVerb)))
   }
   if (subVerb === "update") {
     return runAppUpdate(args.filter((a) => a !== subVerb))

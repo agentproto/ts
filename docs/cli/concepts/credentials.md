@@ -132,6 +132,11 @@ for (through `auth.state.env`) from the stored credential source — the
 credential store / OS keychain — **before** falling back to the daemon
 environment. A caller-supplied secret wins per name.
 
+Store a value with
+[`agentproto app secret set <appId> <NAME>`](../verbs/app.md#secret-setrmlist-appid-name):
+it goes to the macOS Keychain, to a DPAPI-encrypted file on Windows, and on
+Linux to libsecret or, without a Secret Service, to a file only you can read.
+
 - A declared name with no stored value fails the call with an error naming the
   app and the slug; an unavailable store reads as empty.
 - Reading `process.env` stays on by default for compatibility, declared or not.

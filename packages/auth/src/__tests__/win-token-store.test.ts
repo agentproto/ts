@@ -39,12 +39,13 @@ describe("dpapi command construction", () => {
   })
 
   it("write: the token and the file path never appear in the clear", () => {
-    const { args } = buildDpapiWriteCommand("svc-with spaces", "acc:ount", "plain", { home: HOME })
+    const { args, input } = buildDpapiWriteCommand("svc-with spaces", "acc:ount", "plain", { home: HOME })
     const script = args[3]!;
-    expect(script).not.toContain("plain'") // b64-wrapped, never a bare literal
     expect(script).not.toContain("svc-with spaces")
-    const quoted = Array.from(script.matchAll(/'([A-Za-z0-9+/=]+)'/g)).map((m) => m[1])
-    expect(Buffer.from(quoted.at(-1)!, "base64").toString("utf8")).toBe("plain")
+    // The token goes on stdin: neither it nor its base64 is in the command.
+    expect(script).not.toContain("plain")
+    expect(script).not.toContain(input)
+    expect(Buffer.from(input, "base64").toString("utf8")).toBe("plain")
   })
 
   it("write: the decoded path is the slot's .dpapi file under ~/.agentproto", () => {
@@ -88,11 +89,11 @@ describe("dpapi round trip", () => {
    *  (`ença!<base64>` marker — good enough to pin the parse order). */
   function fakePowerShell() {
     const files = new Map<string, string>()
-    const run = async (_cmd: string, args: string[]): Promise<{ stdout: string }> => {
+    const run = async (_cmd: string, args: string[], input?: string): Promise<{ stdout: string }> => {
       const script = args[3] ?? ""
       const file = b64Args(script)[0]!!;
       if (script.includes("::Protect")) {
-        const payload = script.match(/FromBase64String\('([^']+)'\)/)?.[1] ?? ""
+        const payload = input ?? ""
         // The "encrypted" bytes: a marker + the raw payload bytes, base64'd.
         files.set(file, Buffer.from(`DPAPI!`, "utf8").toString("base64") + "." + payload)
         return { stdout: "" }

@@ -16,11 +16,13 @@ import { promisify } from "node:util"
 
 import {
   deleteLinuxToken,
+  hasLinuxToken,
   readLinuxToken,
   writeLinuxToken,
 } from "./linux-token-store.js"
 import {
   deleteDpapiToken,
+  hasDpapiToken,
   readDpapiToken,
   writeDpapiToken,
 } from "./win-token-store.js"
@@ -76,7 +78,60 @@ export async function readKeychainToken(
   }
 }
 
-/** Write a token to the platform key store (upsert). */
+/** Longest line `security -i` reads: its buffer is 4096 bytes, and the rest of a
+ *  longer line would run as a command of its own. */
+const SECURITY_LINE_MAX = 4094
+
+/** The `security -i` command line that stores `token`, or undefined when it
+ *  cannot be one: a name with a line break, or a line over the limit. */
+export function securityAddLine(service: string, account: string, token: string): string | undefined {
+  const quote = (s: string): string => `"${s.replace(/[\\"]/g, "\\$&")}"`
+  const secret = /^[\x20-\x7e]*$/.test(token) ? `-w ${quote(token)}` : `-X ${Buffer.from(token, "utf8").toString("hex")}`
+  const line = `add-generic-password -U -s ${quote(service)} -a ${quote(account)} -D "agentproto auth token" ${secret}`
+  if (/[\n\r\0]/.test(line) || Buffer.byteLength(line) > SECURITY_LINE_MAX) return undefined
+  return line
+}
+
+/** Run `security`, with `input` on its stdin. A failure never repeats the
+ *  arguments: `execFile` puts the whole command line in its message. With `-i`,
+ *  `security` exits with the status of the last command it read
+ *  (`real-key-store.test.ts` checks it on macOS). */
+export function runSecurityWrite(args: string[], input?: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("security", args, (err, _stdout, stderr) => {
+      if (!err) return resolve()
+      const detail = String(stderr ?? "").trim() || `exit ${err.code ?? "unknown"}`
+      reject(new Error(`agentproto auth: cannot write to the macOS Keychain: ${detail}`))
+    })
+    if (input === undefined) return
+    child.stdin?.on("error", () => {}) // an early exit is reported by the callback
+    child.stdin?.end(input)
+  })
+}
+
+/** Read the entry back and fail unless it holds `token`: a second check, for
+ *  callers that never look again, that does not rely on the exit status. `-w`
+ *  prints a value that is not printable ASCII as hex. */
+export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
+  let held: string | undefined
+  try {
+    held = (await exec("security", ["find-generic-password", "-s", service, "-a", account, "-w"])).stdout.replace(/\n$/, "")
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    // 44 is errSecItemNotFound: nothing there. Anything else says nothing about the value.
+    if (code !== 44) {
+      const detail = String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`
+      throw new Error(`agentproto auth: the value was sent to the macOS Keychain but could not be read back to check it: ${detail}`)
+    }
+  }
+  if (held === token || held?.toLowerCase() === Buffer.from(token, "utf8").toString("hex")) return
+  throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
+}
+
+/** Write a token to the platform key store (upsert). On macOS it goes to
+ *  `security` on stdin, so it stays out of the process list; one too long for
+ *  that (about 4,000 characters) still goes as an argument. Throws unless the
+ *  entry then holds the token. */
 export async function writeKeychainToken(
   service: string,
   account: string,
@@ -85,18 +140,27 @@ export async function writeKeychainToken(
   if (process.platform === "win32") return writeDpapiToken(service, account, token)
   if (process.platform === "linux") return writeLinuxToken(service, account, token)
   assertKeychainSupported()
-  await exec("security", [
-    "add-generic-password",
-    "-U",
-    "-s",
-    service,
-    "-a",
-    account,
-    "-w",
-    token,
-    "-D",
-    "agentproto auth token",
-  ])
+  const line = securityAddLine(service, account, token)
+  if (line !== undefined) await runSecurityWrite(["-i"], `${line}\n`)
+  else await runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"])
+  await assertKeychainHolds(service, account, token)
+}
+
+/** Whether an entry exists, without reading its value. Unlike
+ *  `readKeychainToken`, a key store that cannot answer throws: it must not pass
+ *  for an empty slot. */
+export async function hasKeychainToken(service: string, account: string): Promise<boolean> {
+  if (process.platform === "win32") return hasDpapiToken(service, account)
+  if (process.platform === "linux") return hasLinuxToken(service, account)
+  assertKeychainSupported()
+  try {
+    await exec("security", ["find-generic-password", "-s", service, "-a", account])
+    return true
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    if (code === 44) return false // errSecItemNotFound
+    throw new Error(`agentproto auth: cannot query the macOS Keychain: ${String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`}`)
+  }
 }
 
 /** Remove a token from the platform key store. Returns true if an entry was deleted,

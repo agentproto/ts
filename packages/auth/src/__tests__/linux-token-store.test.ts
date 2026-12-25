@@ -19,6 +19,7 @@ import {
   detectLinuxSecretBackend,
   linuxFile,
   linuxFileDir,
+  hasLinuxToken,
   readLinuxToken,
   writeLinuxToken,
   type LinuxTokenDeps,
@@ -165,5 +166,20 @@ describe("file fallback (real fs, temp HOME)", () => {
     } finally {
       rmSync(deps.home!, { recursive: true, force: true })
     }
+  })
+})
+
+describe("hasLinuxToken", () => {
+  const failing = (error: object) => ({
+    home: "/nonexistent",
+    runSecretTool: async (args: string[]) => {
+      if (args.includes("agentproto-probe")) return { stdout: "" }
+      throw Object.assign(new Error("x"), error)
+    },
+  })
+
+  it("tells a missing entry from a Secret Service that cannot answer", async () => {
+    await expect(hasLinuxToken("svc", "acct", failing({ code: 1, stderr: "" }))).resolves.toBe(false)
+    await expect(hasLinuxToken("svc", "acct", failing({ code: 1, stderr: "locked" }))).rejects.toThrow(/locked/)
   })
 })
