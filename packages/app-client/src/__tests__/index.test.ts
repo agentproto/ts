@@ -265,6 +265,18 @@ describe("bridge → standalone downgrade", () => {
     expect(conn.mode).toBe("bridge")
   })
 
+  it("sets status and retryable on a 5xx bridge failure, not on a 4xx", async () => {
+    const fail = (status: number) =>
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "x", message: "down" }), { status }))
+    vi.stubGlobal("fetch", fail(502))
+    const err502 = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err502).toBeInstanceOf(ToolError)
+    expect(err502).toMatchObject({ status: 502, retryable: true, detail: "down" })
+    vi.stubGlobal("fetch", fail(400))
+    const err400 = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err400).toMatchObject({ status: 400, retryable: false })
+  })
+
   it("openLink/onTeardown work without a host (no-op-safe), updateModelContext resolves with no host", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("refused")))
     const conn = await connectMcpApp()
@@ -438,6 +450,21 @@ describe("parseToolResult", () => {
       expect(err.name).toBe("ToolError")
       expect(err.retryable).toBe(false)
       expect(err.status).toBeUndefined()
+    })
+
+    it("forwards error.retryable from the payload", () => {
+      expect(fail(JSON.stringify({ error: { code: "rate_limited", message: "slow", retryable: true } })).retryable).toBe(true)
+      expect(fail(JSON.stringify({ error: { code: "x", message: "y", retryable: "yes" } })).retryable).toBe(false)
+    })
+
+    it("reads the flat daemon error shapes", () => {
+      const a = fail(JSON.stringify({ error: "approval_required", message: "Needs approval" }))
+      expect([a.code, a.message]).toEqual(["approval_required", "Needs approval"])
+      const b = fail(JSON.stringify({ error: "spawn failed", code: "exec_failed" }))
+      expect([b.code, b.message]).toEqual(["exec_failed", "spawn failed"])
+      const c = fail(JSON.stringify({ error: "not_found", errorCode: "not_found" }))
+      expect([c.code, c.message]).toEqual(["not_found", "not_found"])
+      expect(fail(JSON.stringify({ error: "plain" })).code).toBe("tool_error")
     })
 
     it("returns a successful result carrying {error} as data", () => {

@@ -50,15 +50,19 @@ console.log("message went as", mode) // "draft" | "send"
 ```
 
 `callTool<TResult>()` unwraps the raw MCP `tools/call` result: an
-`isError` envelope rejects with `McpToolError`; `structuredContent` wins if
+`isError` envelope rejects with `McpToolError` (a `ToolError`, so one `instanceof ToolError` catches
+both entry points; a bridge HTTP failure carries `status`, and `isRetryableStatus`
+decides `retryable`); `structuredContent` wins if
 present; otherwise the first text content block is `JSON.parse`d when
 possible, else returned as a string; no content resolves to `{}`. The
 caller supplies `TResult` — there's no runtime shape validation.
 
 To unwrap a raw `tools/call` result yourself (one fetched outside
 `callTool`), `parseToolResult(result)` applies the same rules and returns the
-value or throws: `isError` throws an `Error` with the text (or nested JSON
-error message), the daemon's over-cap marker throws `McpResultTruncatedError`,
+value or throws: `isError` throws a `ToolError` (an `Error` with `code`, `retryable` and an
+optional HTTP `status`) built from the text: `error.code`, `error.message` and
+`error.retryable` of a JSON payload (the flat daemon forms `{error, message}`,
+`{error, code}` work too), else the text itself, the daemon's over-cap marker throws `McpResultTruncatedError`,
 and a result with no text is returned unchanged rather than as `{}`.
 
 `sendMessage(text, { preferDraft })` sends a user turn through `ui/message`
