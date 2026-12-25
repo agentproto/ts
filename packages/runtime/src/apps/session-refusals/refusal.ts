@@ -8,6 +8,7 @@
 import { canonicalizePath } from "@agentproto/command-sandbox"
 import { isAbsolute, resolve } from "node:path"
 import { isPathWithin, resolveBoundaryPath, type AppBoundary } from "../boundary.js"
+import { legacyModePosture } from "../../config/session-config.js"
 import { appSessionOf, type AppSessionSource } from "./lookup.js"
 import { SESSION_TOOL_CHOICES } from "./session-tools.js"
 
@@ -80,9 +81,20 @@ const record = (v: unknown): Record<string, unknown> => {
   return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {}
 }
 
-/** An agent started by the session of an app may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
+/** Starting or restarting a session is no way to choose what it may do without asking: `posture`, the `mode` that asks for one, or the harness option
+ *  that does. */
+function postureRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
+  const mode = text(input.mode)
+  const field = input.posture !== undefined ? "posture" : mode !== undefined && legacyModePosture(mode) !== undefined ? "mode"
+    : record(input.options).dangerously_skip_permissions !== undefined ? "options.dangerously_skip_permissions" : undefined
+  return field === undefined ? undefined : `\`${field}\` cannot be given by a session of app '${b.appId}': it changes what a session may do without asking the user`
+}
+
+/** An agent started by the session of an app keeps the posture it would have, and may only be tied to sessions of that app, named by their id. Also asked of its cron jobs. */
 export function agentStartRefusal(b: AppBoundary, input: Record<string, unknown>): string | undefined {
   for (const field of DAEMON_FIELDS) if (input[field] !== undefined) return `\`${field}\` cannot be given by a session of app '${b.appId}'`
+  const posture = postureRefusal(b, input)
+  if (posture !== undefined) return posture
   const resumeFrom = record(input.resumeFrom)
   if (input.resumeFrom !== undefined && (resumeFrom.sessionId === undefined || resumeFrom.label !== undefined || resumeFrom.taskId !== undefined)) {
     return `\`resumeFrom\` must name a session of app '${b.appId}' by its id`
@@ -160,6 +172,8 @@ export function appSessionRefusal(sessionId: string | undefined, tool: string, i
       return ownSessionRefusal(boundary, args)
     case "agent_start":
       return agentStartRefusal(boundary, args)
+    case "session_restart":
+      return postureRefusal(boundary, args)
     case "maintain_run":
       return isMaintenanceApp(boundary, source) ? undefined : `not available to a session of an app ('${boundary.appId}'): it works on repositories outside the app`
     case "workflow_run_file":

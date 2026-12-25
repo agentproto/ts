@@ -477,6 +477,23 @@ describe("the session of an app on a real daemon", () => {
     expect(refused.map(([, r]) => refusedToApp(r))).toEqual([true, true])
     await call("agent_set_posture", { sessionId: users, ...posture }, plainSession)
     expect(modes).toEqual(["bypassPermissions"])
+    // Nor by starting or restarting one, now or from a cron job.
+    const start = { harness: "mock", prompt: "x", cwd: appDir }
+    const asked: Array<Record<string, unknown>> = [posture, { posture: "plan" }, { mode: "bypassPermissions" }, { mode: "bypass-permissions" }]
+    const before = gateway.sessions.list().length
+    for (const fields of asked) {
+      for (const [tool, r] of await callAll([["agent_start", { ...start, ...fields }], ["session_restart", { sessionId: own, ...fields }]], own)) {
+        expect(r, `${tool} ${JSON.stringify(fields)}`).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
+      }
+    }
+    const option = { options: { dangerously_skip_permissions: true } }
+    const refusedToo = await callAll([
+      ["agent_start", { ...start, ...option }],
+      ["cron_create", { schedule: "0 0 1 1 *", action: { kind: "tool", tool: "agent_start", inputs: { ...start, ...posture } } }],
+    ], own)
+    for (const [tool, r] of refusedToo) expect(r.text, tool).toMatch(/without asking the user/)
+    expect(gateway.sessions.list()).toHaveLength(before)
+    for (const session of [own, plainSession]) expect((await call("agent_start", { ...start, ...(session === own ? {} : posture) }, session)).isError, session).toBe(false)
     const both = (sessionId: string): Array<[string, Record<string, unknown>]> => [["agent_set_model", { sessionId, model: "m" }], ["agent_set_effort", { id: sessionId, effort: "low" }]]
     expect((await callAll(both(users), appSession)).map(([, r]) => refusedToApp(r))).toEqual([true, true])
     expect((await callAll(both(own), appSession)).map(([, r]) => refusedToApp(r))).toEqual([false, false])

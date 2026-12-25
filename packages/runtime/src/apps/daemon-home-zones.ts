@@ -38,7 +38,7 @@ const linksIn = (dir: string): string[] => {
   try { return readdirSync(dir, { withFileTypes: true }).filter(e => e.isSymbolicLink() && !PROGRAMS.has(e.name)).map(e => join(dir, e.name)) } catch { return [] }
 }
 
-/** Real paths to hide, and those to read again inside them. Both empty when the whole of the directory is in the user's home. */
+/** Real paths to hide, and those to read again inside them. Both empty when the directory and its direct entries are really in the user's home. */
 export function daemonHomeZones(): { hidden: string[]; reopened: string[] } {
   const userHome = canonicalizePath(homedir())
   const homes = [...new Set([agentprotoHome(), agentprotoHomeFor({}, homedir())].map(p => canonicalizePath(p)))].filter(p => existsSync(p))
