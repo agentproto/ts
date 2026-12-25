@@ -1,0 +1,211 @@
+/**
+ * Release propagation for bundled packages.
+ *
+ * A public package can bundle other PUBLIC packages (tsup `noExternal`: the
+ * SDK inlines every `@agentproto/*` module, the CLI inlines the runtime). It
+ * lists them in `devDependencies`, and changesets does not propagate a bump
+ * through `devDependencies`: a fix released in a bundled package would never
+ * reach the users of the bundler. `scripts/lib/bundle-owners.mjs` covers the
+ * private half of that (private package -> public owners); this file covers
+ * the public half, at version time (`scripts/version-packages.mjs`).
+ *
+ * Rule: a pending changeset bumps D, a public package P bundles D, and P has
+ * no pending changeset of its own -> a generated changeset bumps P. Repeated
+ * until nothing changes (P may itself be bundled by Q).
+ *   - bump: patch; minor when a bundled package gets a major (a bundler that
+ *     takes a breaking change must not look like a bug fix);
+ *   - bundling is read from each package's tsup config (`noExternal`), not from
+ *     devDependencies alone: a public package listed in devDependencies only
+ *     for its tests bundles nothing. A config that cannot be read reliably
+ *     (`noExternal` built from a variable or a spread) falls back to
+ *     `FALLBACK_BUNDLERS`;
+ *   - a package that bakes another package's version into its build
+ *     (`VERSION_BAKERS`) is patched when that package gets a breaking range
+ *     change, because `^0.1.x` does not accept `0.2.0`.
+ *
+ * Pure: takes parsed package.json files, tsup config sources and changeset
+ * markdown, returns the changeset to write. Never reads disk.
+ */
+
+import { NON_BUNDLED } from './bundle-owners.mjs'
+
+/** Bundlers used when a tsup config cannot be read: they bundle everything. */
+export const FALLBACK_BUNDLERS = ['@agentproto/sdk']
+
+/** `{ baker: bundler }`: `baker` writes `^<bundler version>` into its output. */
+export const VERSION_BAKERS = { 'create-agentproto-app': '@agentproto/sdk' }
+
+const RANK = { patch: 1, minor: 2, major: 3 }
+const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
+
+/**
+ * What a tsup config bundles: `{ reliable, matchers }` where `matchers` is a
+ * list of `(name) => boolean`. Reads the `noExternal` array literal (strings
+ * and regex literals); anything else inside it (identifier, spread, call) or
+ * a non-array value makes the result unreliable. No `noExternal` bundles
+ * nothing.
+ */
+export function parseNoExternal(source) {
+  const key = /\bnoExternal\s*:\s*/.exec(source)
+  if (!key) return { reliable: true, matchers: [] }
+  let i = key.index + key[0].length
+  if (source[i] !== '[') return { reliable: false, matchers: [] }
+  i++
+  const matchers = []
+  const unreliable = { reliable: false, matchers: [] }
+  for (;;) {
+    while (i < source.length && /[\s,]/.test(source[i])) i++
+    if (i >= source.length) return unreliable
+    const c = source[i]
+    if (c === ']') return { reliable: true, matchers }
+    if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+    } else if (c === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      if (end < 0) return unreliable
+      i = end + 2
+    } else if (c === '"' || c === "'") {
+      let j = i + 1
+      while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1
+      if (source[j] !== c) return unreliable
+      const text = source.slice(i + 1, j)
+      matchers.push((name) => name === text || name.startsWith(`${text}/`) || text.startsWith(`${name}/`))
+      i = j + 1
+    } else if (c === '/') {
+      let j = i + 1
+      let inClass = false
+      while (j < source.length && source[j] !== '\n') {
+        if (source[j] === '\\') j += 2
+        else if (source[j] === '[') (inClass = true), j++
+        else if (source[j] === ']') (inClass = false), j++
+        else if (source[j] === '/' && !inClass) break
+        else j++
+      }
+      if (source[j] !== '/') return unreliable
+      const flags = /^[a-z]*/.exec(source.slice(j + 1))[0]
+      let re
+      try {
+        re = new RegExp(source.slice(i + 1, j), flags.replace(/[gy]/g, ''))
+      } catch {
+        return unreliable
+      }
+      matchers.push((name) => re.test(name))
+      i = j + 1 + flags.length
+    } else {
+      return unreliable
+    }
+  }
+}
+
+function names(pkg, fields) {
+  return Object.keys(pkg ? fields.reduce((acc, f) => ({ ...acc, ...(pkg[f] ?? {}) }), {}) : {})
+}
+
+/**
+ * `Map<bundler, Set<bundled>>`: for each public package, the public packages
+ * it really bundles. Candidates are the public packages named in its
+ * `devDependencies` or reached through private packages (the walk stops at a
+ * public one), minus its own installed dependencies (changesets already
+ * propagates those). A candidate counts only when the bundler's tsup config
+ * names it in `noExternal`.
+ *
+ * @param {Array<object>} pkgs every workspace package.json
+ * @param {Map<string, string>} tsupSources package name -> tsup config source
+ *   (absent: the package has no tsup config and bundles nothing)
+ */
+export function computeBundledPublic(pkgs, tsupSources) {
+  const byName = new Map()
+  for (const pkg of pkgs) if (pkg?.name) byName.set(pkg.name, pkg)
+  const isPublic = (n) => byName.has(n) && byName.get(n).private !== true
+  const out = new Map()
+
+  for (const root of byName.values()) {
+    if (root.private === true) continue
+    // Unreadable or missing config: only the explicit fallback bundlers count.
+    const parsed = tsupSources.has(root.name) ? parseNoExternal(tsupSources.get(root.name)) : null
+    let matchers
+    if (parsed?.reliable) matchers = parsed.matchers
+    else if (FALLBACK_BUNDLERS.includes(root.name)) matchers = [() => true]
+    else continue
+    if (!matchers.length) continue
+
+    const installed = new Set(names(root, RUNTIME_FIELDS))
+    const found = new Set()
+    const seen = new Set()
+    const stack = names(root, [...RUNTIME_FIELDS, 'devDependencies'])
+    while (stack.length) {
+      const n = stack.pop()
+      if (seen.has(n) || NON_BUNDLED.has(n) || !byName.has(n)) continue
+      seen.add(n)
+      if (isPublic(n)) {
+        if (n !== root.name && !installed.has(n) && matchers.some((m) => m(n))) found.add(n)
+        continue
+      }
+      stack.push(...names(byName.get(n), RUNTIME_FIELDS))
+    }
+    if (found.size) out.set(root.name, found)
+  }
+  return out
+}
+
+/** `Map<name, 'patch'|'minor'|'major'>`: the highest bump each changeset asks for. */
+export function pendingBumps(changesets) {
+  const bumps = new Map()
+  for (const md of changesets) {
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md)
+    if (!fm) continue
+    for (const line of fm[1].split('\n')) {
+      const m = /^\s*["']?([^"':]+)["']?\s*:\s*(major|minor|patch)\s*$/.exec(line)
+      if (m && RANK[m[2]] > (RANK[bumps.get(m[1].trim())] ?? 0)) bumps.set(m[1].trim(), m[2])
+    }
+  }
+  return bumps
+}
+
+/**
+ * The packages to add: `[{ name, bump, because }]` (empty when nothing is
+ * missing). Deterministic order, so a second run over the result adds nothing.
+ *
+ * @param {object} input
+ * @param {Array<object>} input.pkgs every workspace package.json
+ * @param {Map<string, string>} input.tsupSources package name -> tsup config source
+ * @param {string[]} input.changesets markdown of every pending changeset
+ */
+export function planBundledReleases({ pkgs, tsupSources, changesets }) {
+  const bundled = computeBundledPublic(pkgs, tsupSources)
+  const version = new Map(pkgs.filter((p) => p?.name).map((p) => [p.name, p.version]))
+  const bumps = pendingBumps(changesets)
+  const added = []
+
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const bundler of [...bundled.keys()].sort()) {
+      if (bumps.has(bundler)) continue
+      const hits = [...bundled.get(bundler)].filter((n) => bumps.has(n)).sort()
+      if (!hits.length) continue
+      const bump = hits.some((n) => bumps.get(n) === 'major') ? 'minor' : 'patch'
+      bumps.set(bundler, bump)
+      added.push({ name: bundler, bump, because: `it bundles ${hits.join(', ')}` })
+      changed = true
+    }
+  }
+
+  for (const [baker, source] of Object.entries(VERSION_BAKERS)) {
+    const level = bumps.get(source)
+    if (bumps.has(baker) || !version.has(baker)) continue
+    // `^0.1.1` accepts no 0.2.0 and `^1.2.0` no 2.0.0; a minor on 1.x+ is in range.
+    const breaksRange = level === 'major' || (level === 'minor' && String(version.get(source)).startsWith('0.'))
+    if (!breaksRange) continue
+    bumps.set(baker, 'patch')
+    added.push({ name: baker, bump: 'patch', because: `it bakes the range of ${source}, which gets a ${level}` })
+  }
+  return added
+}
+
+/** The changeset markdown for `added` (from `planBundledReleases`), or null. */
+export function renderChangeset(added) {
+  if (!added.length) return null
+  const front = added.map((a) => `"${a.name}": ${a.bump}`).join('\n')
+  const body = added.map((a) => `- \`${a.name}\`: ${a.because}.`).join('\n')
+  return `---\n${front}\n---\n\nRelease the packages that carry another released package.\n\n${body}\n`
+}

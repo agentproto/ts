@@ -20,8 +20,12 @@
  *     edges (`dependencies`, `optionalDependencies`, `peerDependencies`; a
  *     private package's devDependencies are its own test tooling, not code it
  *     ships);
- *   - it stops at a public package: that package is released on its own, and
- *     `updateInternalDependencies` propagates its bump to P.
+ *   - it stops at a public package: that package is released on its own, so
+ *     its own changeset covers it. `updateInternalDependencies` does NOT help
+ *     here: it only follows `dependencies`, `peerDependencies` and
+ *     `optionalDependencies`, never `devDependencies`. A public package that
+ *     bundles another public package (the SDK) is handled at version time by
+ *     `scripts/lib/bundled-release.mjs`.
  * `@agentproto/tooling` (build config only) is never an edge.
  *
  * This over-approximates for P's test-only devDependencies on a private

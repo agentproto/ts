@@ -34,6 +34,19 @@ The coverage gates (`check-changeset-coverage.mjs`, `list-published-changes.mjs`
 the pre-push gate, `pnpm changeset:ai`) already ask for the owners when a
 private package's `src/` or `package.json` changes.
 
+### Public packages that bundle public packages
+
+The SDK (and any package whose tsup `noExternal` names other public packages)
+inlines them but lists them in `devDependencies`, which changesets does not
+follow. So at version time `scripts/version-packages.mjs` adds
+`.changeset/bundled-release-propagation.md` (`scripts/lib/bundled-release.mjs`):
+every bundler of a package a pending changeset bumps, and that has no changeset
+of its own, gets a patch (a minor when a bundled package gets a major).
+`create-agentproto-app` gets a patch when the SDK gets a minor or a major, as it
+bakes `^<sdk version>` into its template. Only real bundling counts: a package
+listed in `devDependencies` for its tests does not. Nothing to do in a PR; a
+second run adds nothing.
+
 New packages start private (`scripts/scaffold-aip.mjs`). Publishing a new name
 is a deliberate step: the Release job flags names npm has never seen
 (`list-unpublished-packages.mjs --new-names`), and the first version may have
