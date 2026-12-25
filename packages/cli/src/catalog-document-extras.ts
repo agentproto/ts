@@ -58,13 +58,41 @@ export function isShowcaseShape(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !("source" in raw)
 }
 
-/** Validate a showcase. The value kept is the written one (`written`), not the
- *  normalised parse, so a base is carried unchanged. */
-export function readShowcase(raw: unknown, where: string): AppCatalogShowcase {
+/** Members of `raw` the parsed value does not have, as paths (`entitlement.extra`). */
+function unknownMembers(raw: unknown, parsed: unknown, path = ""): string[] {
+  if (Array.isArray(raw) && Array.isArray(parsed)) {
+    return raw.flatMap((item, i) => unknownMembers(item, parsed[i], `${path}[${i}]`))
+  }
+  if (typeof raw !== "object" || raw === null || typeof parsed !== "object" || parsed === null) return []
+  const kept = parsed as Record<string, unknown>
+  return Object.entries(raw).flatMap(([key, value]) =>
+    key in kept ? unknownMembers(value, kept[key], path === "" ? key : `${path}.${key}`) : [path === "" ? key : `${path}.${key}`],
+  )
+}
+
+function parseShowcase(raw: unknown, where: string): { data: AppCatalogShowcase } {
   const res = AppCatalogShowcaseSchema.safeParse(raw)
   if (!res.success) {
     const detail = res.error.issues.map(iss => `${iss.path.join(".")}: ${iss.message}`).join("; ")
     throw new Error(`${where} invalid (${detail})`)
   }
+  return { data: res.data }
+}
+
+/** A showcase file received to publish: the value the schema read (addresses
+ *  in their normalised form), and a refusal of any member the schema does not
+ *  know, so nothing unchecked is published. */
+export function readShowcase(raw: unknown, where: string): AppCatalogShowcase {
+  const { data } = parseShowcase(raw, where)
+  const unknown = unknownMembers(raw, data)
+  if (unknown.length > 0) {
+    throw new Error(`${where} has ${unknown.map(m => `"${m}"`).join(", ")}, which a showcase does not have`)
+  }
+  return data
+}
+
+/** A showcase of the base: validated, then carried as it was written. */
+export function readBaseShowcase(raw: unknown, where: string): AppCatalogShowcase {
+  parseShowcase(raw, where)
   return raw as AppCatalogShowcase
 }

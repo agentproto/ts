@@ -40,7 +40,7 @@ import {
   serializeCatalogDocument,
 } from "@agentproto/runtime/first-party-catalog-gen"
 
-import { isShowcaseShape, readBaseExtras, readShowcase, type BaseExtras } from "../catalog-document-extras.js"
+import { isShowcaseShape, readBaseExtras, readBaseShowcase, readShowcase, type BaseExtras } from "../catalog-document-extras.js"
 import { collectAppFindings } from "./app-init.js"
 import { checkMediaBytes, listingIssues } from "../app-store-listing.js"
 
@@ -134,7 +134,7 @@ async function loadBase(
   const showcases: AppCatalogShowcase[] = []
   for (let i = 0; i < parsed.entries.length; i++) {
     if (isShowcaseShape(parsed.entries[i])) {
-      showcases.push(readShowcase(parsed.entries[i], `base catalog ${path}: entries[${i}]`))
+      showcases.push(readBaseShowcase(parsed.entries[i], `base catalog ${path}: entries[${i}]`))
       continue
     }
     const res = AppCatalogEntrySchema.safeParse(parsed.entries[i])
@@ -674,6 +674,11 @@ async function verifyShowcase(showcase: AppCatalogShowcase, file: string, localM
   const checks: VerifyCheck[] = []
   try {
     checks.push(...(await verifyListing(showcase, localMedia)))
+    // As for a paid entry: no entitlement covers a version without a readable date.
+    if (showcase.entitlement !== undefined) {
+      const problems = paidEntryProblems(showcase)
+      checks.push(check("paid", problems.length === 0, problems.join("; ") || undefined))
+    }
     checks.push(check("showcase", true, "no package: nothing downloaded"))
   } catch (err) {
     checks.push(check("verify", false, err instanceof Error ? err.message : String(err)))

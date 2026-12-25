@@ -377,6 +377,37 @@ describe("catalog verify: paid entries and showcases (experimental)", () => {
     expect(res.stderr).toContain("releasedAt")
   })
 
+  it.each([
+    ["no release date", undefined, /releasedAt/],
+    ["an unreal release date", "2026-02-30", /releasedAt/],
+  ])("flags a paid showcase with %s, as it does a paid entry", async (_name, releasedAt, message) => {
+    const root = await mktmp()
+    const file = await writeEntry(root, "showcase.json", {
+      appId: "@acme/reports",
+      publisherCatalogUrl: "https://shop.example.test/catalog.json",
+      entitlement: paid,
+      ...(releasedAt !== undefined ? { releasedAt } : {}),
+    })
+    const res = await runVerify([file])
+    expect(res.code).toBe(1)
+    expect(res.stderr + res.stdout).toMatch(message)
+  })
+
+  it("accepts a paid showcase with a readable release date, and a free showcase without one", async () => {
+    const root = await mktmp()
+    const dated = await writeEntry(root, "dated.json", {
+      appId: "@acme/reports",
+      publisherCatalogUrl: "https://shop.example.test/catalog.json",
+      entitlement: paid,
+      releasedAt: "2026-12-01T10:00:00.250Z",
+    })
+    const plain = await writeEntry(root, "plain.json", {
+      appId: "@acme/other",
+      publisherCatalogUrl: "https://shop.example.test/catalog.json",
+    })
+    expect((await runVerify([dated, plain])).code).toBe(0)
+  })
+
   it("downloads nothing for a showcase", async () => {
     const root = await mktmp()
     const fetchMock = stubStatus(500)
@@ -384,6 +415,7 @@ describe("catalog verify: paid entries and showcases (experimental)", () => {
       appId: "@acme/reports",
       publisherCatalogUrl: "https://shop.example.test/catalog.json",
       entitlement: paid,
+      releasedAt: "2026-12-01",
     })
     const res = await runVerify([file])
     expect(res.code).toBe(0)

@@ -1381,9 +1381,13 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       !withEntry
         ? "--purchase-url and --released-at only apply with --entry"
         : typeof purchaseUrlArg !== "string" || purchaseUrlArg === ""
-          ? "--released-at needs --purchase-url: a paid entry has both an address to buy it and a release date"
+          ? purchaseUrlArg === ""
+            ? "--purchase-url is empty: give the https address where the app is bought"
+            : "--released-at needs --purchase-url: a paid entry has both an address to buy it and a release date"
           : typeof releasedAtArg !== "string" || releasedAtArg === ""
-            ? "--purchase-url needs --released-at: without the release date of this version, no entitlement covers it"
+            ? releasedAtArg === ""
+              ? "--released-at is empty: give the release date of this version"
+              : "--purchase-url needs --released-at: without the release date of this version, no entitlement covers it"
             : normalizeCatalogUrl(purchaseUrlArg) === undefined
               ? "--purchase-url must be an https address without credentials"
               : parseReleaseDate(releasedAtArg) === undefined
