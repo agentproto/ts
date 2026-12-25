@@ -238,4 +238,20 @@ describe("computeInstallPlan", () => {
     expect(installed.optional).toEqual([])
     expect(installed.alreadyInstalled.map(a => a.appId)).toEqual(["@acme/shared"])
   })
+
+  it("an app one requester wants and another needs, absent from the catalog, is a problem and not an optional", async () => {
+    const p = await plan({ appId: "@acme/app" }, [
+      ref(entry("@acme/app", "1.0.0", [{ id: "@acme/a" }, { id: "@acme/b" }])),
+      ref(entry("@acme/a", "1.0.0", [{ id: "@acme/ghost", optional: true }])),
+      ref(entry("@acme/b", "1.0.0", [{ id: "@acme/ghost" }])),
+    ])
+    expect(p.installable).toBe(false)
+    expect(p.problems.map(x => [x.code, x.appId])).toContainEqual(["not-found", "@acme/ghost"])
+    expect(p.optional.map(o => o.appId)).not.toContain("@acme/ghost")
+  })
+
+  it("an app that is only optional still is listed", async () => {
+    const p = await plan({ appId: "@acme/app" }, [ref(entry("@acme/app", "1.0.0", [{ id: "@acme/ghost", optional: true }]))])
+    expect(p.optional.map(o => [o.appId, o.state])).toEqual([["@acme/ghost", "absent-from-catalog"]])
+  })
 })

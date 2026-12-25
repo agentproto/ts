@@ -96,4 +96,43 @@ describe("app_install_plan tool", () => {
     const lead = await write("lead", "\n---\nid: '@acme/lead'\n---\n")
     expect((await call({ dir: lead })).body.problems[0].code).toBe("unreadable")
   })
+
+  describe("a local app folder", () => {
+    const planOf = async (header: string) => {
+      const root = await mkdtemp(join(tmpdir(), "plan-local-"))
+      roots.push(root)
+      const dir = join(root, "app")
+      await mkdir(join(dir, ".agentproto"), { recursive: true })
+      await writeFile(join(dir, ".agentproto", "APP.md"), header)
+      return (await setup().call({ dir })).body
+    }
+
+    it("a malformed requires is a problem, and the plan is not installable", async () => {
+      for (const requires of [
+        "requires:\n  apps:\n    - id: ''\n",
+        "requires:\n  apps:\n    - id: '@acme/base'\n      version: 'not a range'\n",
+        "requires:\n  apps:\n    - '@acme/base'\n    - '@acme/base'\n",
+        "requires:\n  - id: '@acme/base'\n",
+        "requires: '@acme/base'\n",
+        "requires:\n",
+      ]) {
+        const body = await planOf(`---\nid: '@acme/local'\nversion: 1.0.0\n${requires}---\n# App\n`)
+        expect(body.installable, requires).toBe(false)
+        expect(body.problems[0].code, requires).toBe("unreadable")
+        expect(body.problems[0].message, requires).toContain("Cannot read the app at")
+        expect(body.planToken).toBeUndefined()
+      }
+    })
+
+    it("a header the shared reader accepts is read: a byte order mark, ---yaml; one without a header is unreadable", async () => {
+      const md = "id: '@acme/local'\nversion: 1.0.0\nrequires:\n  - '@acme/base'\n"
+      const bom = await planOf(`\ufeff---\n${md}---\n# App\n`)
+      expect(bom.steps.map((s: { appId: string }) => s.appId)).toEqual(["@acme/base", "@acme/local"])
+      const yaml = await planOf(`---yaml\n${md}---\n# App\n`)
+      expect(yaml.steps.map((s: { appId: string }) => s.appId)).toEqual(["@acme/base", "@acme/local"])
+      const none = await planOf("# App without a header\n")
+      expect(none.installable).toBe(false)
+      expect(none.problems[0].code).toBe("unreadable")
+    })
+  })
 })

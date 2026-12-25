@@ -90,7 +90,7 @@ export interface ComputeInstallPlanInput {
   /** The local catalog file's entries (folders). Last resort. */
   localEntries: readonly PlanLocalEntry[]
   installed: readonly { appId: string; version?: string }[]
-  readLocalRequirements: (dir: string) => Promise<LocalRequirements | undefined>
+  readLocalRequirements: (dir: string) => Promise<LocalRequirements | { problem: string } | undefined>
 }
 
 interface Found {
@@ -127,6 +127,8 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
   const inProgress: string[] = []
   const alreadyInstalled = new Map<string, PlanInstalledDependency>()
   const optional = new Map<string, PlanOptionalDependency>()
+  // Every app a requester needs, found or not: such an app is never listed as optional.
+  const required = new Set<string>()
   const rootCatalogUrl = "dir" in input.root ? undefined : input.root.catalogUrl
   let tooLarge = false
 
@@ -162,6 +164,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
   async function fromDir(dir: string, origin: string, name?: string): Promise<Found | { unreadable: string }> {
     const req = await input.readLocalRequirements(dir)
     if (req === undefined) return { unreadable: `Cannot read the app at "${dir}".` }
+    if ("problem" in req) return { unreadable: `Cannot read the app at "${dir}": ${req.problem}` }
     const shownName = req.name ?? name
     return {
       appId: req.appId,
@@ -271,6 +274,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     addRequirer(step, by, range)
     inProgress.push(found.appId)
     for (const dep of found.dependencies) {
+      if (dep.optional !== true) required.add(dep.id)
       const loopAt = inProgress.indexOf(dep.id)
       if (loopAt !== -1) {
         const path = [...inProgress.slice(loopAt), dep.id]
@@ -303,7 +307,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     steps,
     alreadyInstalled: [...alreadyInstalled.values()],
     // An app a requester needs is not "optional" for the screen: it is in the steps or already installed.
-    optional: [...optional.values()].filter(o => !done.has(o.appId) && !alreadyInstalled.has(o.appId)),
+    optional: [...optional.values()].filter(o => !done.has(o.appId) && !alreadyInstalled.has(o.appId) && !required.has(o.appId)),
     problems,
     installable: problems.length === 0 && steps.length > 0,
   }

@@ -173,14 +173,24 @@ function appRequirementList(v: unknown, key: string, fail: Fail): readonly AppRe
   return entries
 }
 
-/** The `requires.apps` entries of an APP.md `requires` value (the direct list
- *  or the `{ apps }` object), checked by the same rules as the manifest
- *  loader. Throws an `Error` naming the offending entry. */
-export function parseRequiredApps(requires: unknown): readonly AppRequirement[] {
-  const fail: Fail = message => new Error(message)
-  if (Array.isArray(requires)) return appRequirementList(requires, "requires", fail)
+const REQUIRES_SHAPE = "'requires' must be an array of strings or an object { agentproto, browser, fs, gpu, secrets, apps }."
+
+/** The app requirements of a `requires` value, by the rules the loader applies: absent is none, a direct list holds
+ *  strings only, an object gives its `apps`, anything else is refused. The one place that reads these shapes. */
+function requiredApps(requires: unknown, fail: Fail): readonly AppRequirement[] {
+  if (requires === undefined) return []
+  if (Array.isArray(requires)) {
+    if (!requires.every(e => typeof e === "string")) throw fail(REQUIRES_SHAPE)
+    return appRequirementList(requires, "requires", fail)
+  }
   if (isRecord(requires)) return appRequirementList(requires.apps, "requires.apps", fail)
-  return []
+  throw fail(REQUIRES_SHAPE)
+}
+
+/** The `requires.apps` entries of an APP.md `requires` value, checked by the same
+ *  rules as the manifest loader. Throws an `Error` naming the offending entry. */
+export function parseRequiredApps(requires: unknown): readonly AppRequirement[] {
+  return requiredApps(requires, message => new Error(message))
 }
 
 const SERVICE_NAME_RE = /^[a-z][a-z0-9-]*$/
@@ -985,18 +995,15 @@ export function normalizeManifestFields(
   const r = input.requires
   if (r !== undefined) {
     if (Array.isArray(r)) {
-      if (!r.every(e => typeof e === "string")) {
-        throw fail("'requires' must be an array of strings or an object { agentproto, browser, fs, gpu, secrets, apps }.")
-      }
+      appRequirements = requiredApps(r, fail)
       requires = [...r] as string[]
       requirements = { ...requirements, apps: requires }
-      appRequirements = appRequirementList(r, "requires", fail)
     } else if (isRecord(r)) {
       const extra = Object.keys(r).find(k => !REQUIRES_KEYS.has(k))
       if (extra !== undefined) {
         throw fail(`'requires.${extra}' is not a supported requires field (expected ${[...REQUIRES_KEYS].join(", ")}).`)
       }
-      const apps = appRequirementList(r.apps, "requires.apps", fail)
+      const apps = requiredApps(r, fail)
       const agentproto = r.agentproto
       if (agentproto !== undefined && (typeof agentproto !== "string" || !isRelease(agentproto))) {
         throw fail(
@@ -1016,7 +1023,7 @@ export function normalizeManifestFields(
       const hard = apps.filter(e => e.optional !== true).map(e => e.id)
       if (hard.length > 0) requires = hard
     } else {
-      throw fail("'requires' must be an array of strings or an object { agentproto, browser, fs, gpu, secrets, apps }.")
+      throw fail(REQUIRES_SHAPE)
     }
   }
 

@@ -3,7 +3,8 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
-import { catalogDependencies, type AppCatalogFile } from "../catalog.js"
+import { parseRequiredApps } from "@agentproto/app"
+import type { AppCatalogDependency, AppCatalogFile } from "../catalog.js"
 import type { AppRegistry } from "../registry.js"
 import { errorResult, textResult } from "./tool-result.js"
 import type { RemoteCatalogEntryRef } from "./catalog-entries.js"
@@ -21,19 +22,32 @@ export interface InstallPlanToolsDeps {
   readonly preflightChecks: readonly InstallPreflightCheck[]
 }
 
-/** The id, name, version and `requires` of an app directory's APP.md, or undefined when unreadable. Only YAML front matter is read. */
-export async function readLocalRequirements(dir: string): Promise<LocalRequirements | undefined> {
+/**
+ * The id, name, version and `requires.apps` of an app directory's APP.md. Undefined when it cannot be read;
+ * `{ problem }` when it can but its `requires` is one the manifest loader would refuse (the plan then says so,
+ * instead of leaving the dependency out). Only YAML front matter is read.
+ */
+export async function readLocalRequirements(dir: string): Promise<LocalRequirements | { problem: string } | undefined> {
   try {
     const text = await readFile(join(dir, ".agentproto", "APP.md"), "utf8")
-    if (!/^---\r?\n/.test(text)) return undefined
     const data = readFrontMatter(text).data as Record<string, unknown>
     const id = typeof data.id === "string" && data.id.trim() !== "" ? data.id.trim() : typeof data.slug === "string" ? data.slug.trim() : ""
     if (id === "") return undefined
+    let dependencies: AppCatalogDependency[]
+    try {
+      dependencies = parseRequiredApps(data.requires).map(e => ({
+        id: e.id,
+        ...(e.version !== undefined ? { version: e.version } : {}),
+        ...(e.optional === true ? { optional: true } : {}),
+      }))
+    } catch (err) {
+      return { problem: err instanceof Error ? err.message : String(err) }
+    }
     return {
       appId: id,
       ...(typeof data.name === "string" ? { name: data.name } : {}),
       ...(typeof data.version === "string" ? { version: data.version } : {}),
-      dependencies: catalogDependencies(data.requires) ?? [],
+      dependencies,
     }
   } catch {
     return undefined
