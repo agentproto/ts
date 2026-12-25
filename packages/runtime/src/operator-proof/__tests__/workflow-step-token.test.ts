@@ -86,10 +86,10 @@ async function configure(identity: Record<string, unknown>): Promise<void> {
   noteAnonymousOperatorChange()
 }
 
-async function boot(): Promise<GatewayHandle> {
+async function boot(o: { resolveAgentAdapter?: AgentAdapterResolver } = {}): Promise<GatewayHandle> {
   const workspace = await mkdtemp(join(tmpdir(), "step-token-ws-"))
   dirs.push(workspace)
-  gw = await createGateway({ workspace, specs: [], port: await freePort(), boot: false, persist: false })
+  gw = await createGateway({ workspace, specs: [], port: await freePort(), boot: false, persist: false, ...(o.resolveAgentAdapter ? { resolveAgentAdapter: o.resolveAgentAdapter } : {}) })
   return gw
 }
 
@@ -119,6 +119,12 @@ async function runStep(
   } = {},
 ): Promise<StepRun> {
   const started: Started[] = []
+  // A working directory of its own: a token file is never written under the session's working directory, and the home of the test is under the temporary folder.
+  let cwd = o.cwd
+  if (cwd === undefined) {
+    cwd = await mkdtemp(join(tmpdir(), "step-token-work-"))
+    dirs.push(cwd)
+  }
   const base: AgentAdapterResolver = (async () => ({
     startSession: vi.fn(async (s: Started) => {
       started.push(s)
@@ -135,7 +141,7 @@ async function runStep(
     ...(o.host ?? {}),
   })
   try {
-    const id = await host.spawn(o.adapter ?? "claude-code", { cwd: o.cwd ?? tmpdir(), stepId: "step", ...(o.agentTools ? { agentTools: o.agentTools } : {}) })
+    const id = await host.spawn(o.adapter ?? "claude-code", { cwd, stepId: "step", ...(o.agentTools ? { agentTools: o.agentTools } : {}) })
     return { id, error: undefined, started }
   } catch (err) {
     return { id: started[0]?.env?.[SESSION_ID_ENV], error: err as Error, started }
@@ -235,8 +241,9 @@ describe("a workflow step on an adapter that takes a token", () => {
     expect(spawningCallerContext(run.id!)).toBeUndefined() // not left staged
   })
 
-  it("lets a proven step start a session where `session:spawn` needs proof, and refuses the same call named without the token", async () => {
-    const g = await boot()
+  it("lets a proven step through the proof gate of `session:spawn`, and refuses the same call named without the token", async () => {
+    // A resolver that knows no adapter: a call that passes the gate stops at the adapter, a call that does not stops at the gate.
+    const g = await boot({ resolveAgentAdapter: (async () => null) as AgentAdapterResolver })
     await configure({ requireProof: ["session:spawn"] })
     const run = await runStep(g)
     const call = async (token?: string): Promise<string> => {
@@ -246,7 +253,9 @@ describe("a workflow step on an adapter that takes a token", () => {
       await client.close()
       return (r.content ?? []).map(c => c.text ?? "").join(" ")
     }
-    expect(await call(tokenOf(run.started[0]!))).not.toContain("identity_unverified")
+    const proven = await call(tokenOf(run.started[0]!))
+    expect(proven).not.toContain("identity_unverified")
+    expect(proven).toMatch(/not.found|adapter_not_found/i)
     expect(await call()).toContain("identity_unverified")
   })
 })
@@ -362,6 +371,8 @@ describe("the step of an app", () => {
     expect(s.env?.[SESSION_TOKEN_FILE_ENV]).toBeUndefined()
     expect(hasSessionCredential(run.id!)).toBe(false)
     expect(sessionStartedWithoutToken(run.id!)).toBe(true)
+    // The same gateway writes the file for a step of no app: the absence above is the rule, not the place.
+    expect((await runStep(g)).started[0]!.env?.[SESSION_TOKEN_FILE_ENV]).toBeTruthy()
   })
 
   it("another isolated app stays out of its reach, while the step of no app, which is proven, gets in", async () => {
@@ -392,6 +403,7 @@ describe("the step of an app", () => {
       expect(s.env?.[SESSION_TOKEN_FILE_ENV]).toBeUndefined()
       expect(tokenOf(s)).toBeUndefined()
       expect(hasSessionCredential(run.id!)).toBe(false)
+      expect((await runStep(g)).started[0]!.env?.[SESSION_TOKEN_FILE_ENV]).toBeTruthy()
     } finally { await doors.detach() }
   })
 

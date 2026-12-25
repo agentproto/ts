@@ -9,7 +9,7 @@
  */
 
 import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
-import { revokeSessionTokens } from "./credentials.js"
+import { noteSessionTokenHandOver, revokeSessionTokens } from "./credentials.js"
 import { resolveIdentityDefaults } from "../config/identity-defaults.js"
 import { deliverSessionToken } from "./token-file/deliver.js"
 import { stepBelongsToApp } from "./step-token-gate.js"
@@ -677,7 +677,9 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     let tokenDelivered = false
     try {
       // The adapter's copy of the mounts carries the session's token; the descriptor below keeps the list as it was.
-      // A step with no daemon mount is handed no token and is not noted either. A step of an app has none on purpose: its own access is the one of `apps.door`.
+      // A step with no daemon mount has no token to hand over and is noted as one that was given none, unless it declared an empty tool list (no daemon tool at all).
+      // A step of an app has none on purpose: its own access is the one of `apps.door`.
+      if (mcpServers === undefined && opts.agentTools?.length !== 0) noteSessionTokenHandOver(stepSessionId, false)
       tokenDelivered = mcpServers !== undefined // before the call, so a failure inside it still revokes what was minted
       const ofApp = stepBelongsToApp(
         { boundary, appDataDir: this.opts?.appDataDir, runAppId: this.opts?.run?.appId, callerAppId: this.opts?.run?.callerAppId, appUnclear: this.opts?.run?.appUnclear, currentRunApp: currentRunApp(), launchers: this.opts?.run?.launchers, parentSessionId: this.opts?.parentSessionId },
