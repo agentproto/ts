@@ -1,3 +1,4 @@
+import { recallIssues } from "./recall-validate.js"
 import { memoryFrontmatterSchema } from "./schema.js"
 import {
   MEMORY_TYPES,
@@ -12,6 +13,13 @@ export interface ValidateMemoryOptions {
    * default: a reader MUST accept legacy items (rule 9).
    */
   canonical?: boolean
+  /**
+   * The document is about to be committed: an invalid `recall`, or one on an
+   * item that is not owner-trusted feedback, is an error (rules 36 and 38).
+   * Off, `recall` never makes a document invalid (rule 39): its problems are
+   * warnings, so an item stays readable and a proposal may carry it.
+   */
+  commit?: boolean
 }
 
 const CANONICAL_FIELDS = ["schema", "slug", "kind", "title", "updated_at"] as const
@@ -59,6 +67,8 @@ export function validateMemory(
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       const base = issue.path.map(String)
+      // `recall` is judged apart, below.
+      if (base[0] === "recall") continue
       if (issue.code === "unrecognized_keys") {
         for (const key of issue.keys) {
           errors.push({
@@ -118,7 +128,7 @@ export function validateMemory(
   }
 
   // Rule 4: an optional field with no value is omitted, never empty.
-  const { body: _body, ...frontmatter } = doc
+  const { body: _body, recall, ...frontmatter } = doc
   for (const path of emptyValuePaths(frontmatter, [])) {
     if (errors.some((e) => e.path === path)) continue
     errors.push({ path, message: "empty value: omit the field instead", rule: "rule-4" })
@@ -132,6 +142,19 @@ export function validateMemory(
       message: "only allowed on an item whose type is 'feedback'",
       rule: "rule-5",
     })
+  }
+
+  if (recall !== undefined) {
+    const found = recallIssues(recall)
+    if (type !== "feedback") {
+      found.push({ path: "recall", message: "only allowed on an item whose type is 'feedback'", rule: "rule-36" })
+    }
+    const evidence = isPlainObject(doc.evidence) ? doc.evidence : {}
+    if (evidence.trust !== "owner") {
+      found.push({ path: "evidence.trust", message: "must be 'owner' on an item with recall", rule: "rule-36" })
+    }
+    if (opts.commit) errors.push(...found)
+    else warnings.push(...found.map((issue) => ({ ...issue, rule: "rule-39" })))
   }
 
   // Rule 8 (SHOULD): record where and when the claim was observed.

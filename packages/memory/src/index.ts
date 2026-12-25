@@ -23,6 +23,32 @@
 export const SPEC_NAME = "memory/v1" as const
 export const SPEC_VERSION = "1.0.0-alpha" as const
 
+export { compileRecallPattern, RecallPatternError, type RecallPattern } from "./recall-pattern.js"
+export { recallIssues } from "./recall-validate.js"
+export {
+  fitRecallEntries,
+  RECALL_BLOCK_LIMITS,
+  renderRecallBlock,
+  selectForMoment,
+  type RecallBlock,
+  type RecallLimits,
+  type RecallQuery,
+  type RecallSelection,
+  type RecallSize,
+  type RecallSkip,
+  type RecallSkipReason,
+} from "./recall.js"
+export {
+  appendRecallEvent,
+  readRecallEvents,
+  recallJournalPath,
+  recallStats,
+  type RecallCheckMode,
+  type RecallCounts,
+  type RecallEvent,
+  type RecallEventKind,
+} from "./recall-journal.js"
+export { renderMemoryEntry } from "./entry.js"
 export { defineMemory } from "./define-memory.js"
 export { validateMemory, type ValidateMemoryOptions } from "./validate.js"
 export { parseMemory, renderMemory } from "./markdown.js"
@@ -77,7 +103,9 @@ export {
   type MemoryIssue,
   type MemoryLifetime,
   type MemoryProvenance,
+  type MemoryRecall,
   type MemoryStatus,
   type MemoryType,
   type MemoryValidationResult,
+  type RecallMoment,
 } from "./types.js"

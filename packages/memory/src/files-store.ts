@@ -97,14 +97,15 @@ const SNIPPET_CHARS = 160
  * coordinated.
  */
 export class FilesMemoryStore implements MemoryStore {
-  readonly #root: string
+  /** The store directory, where `recall/journal.jsonl` also lives. */
+  readonly root: string
   readonly #knowledge: MemoryKnowledgeProvider | undefined
   readonly #now: () => Date
   readonly #declaresTrees: boolean
   #tail: Promise<unknown> = Promise.resolve()
 
   constructor(options: FilesMemoryStoreOptions) {
-    this.#root = options.root
+    this.root = options.root
     this.#knowledge = options.knowledge
     this.#now = options.now ?? (() => new Date())
     this.#declaresTrees = options.declaresTrees ?? false
@@ -433,8 +434,8 @@ export class FilesMemoryStore implements MemoryStore {
 
   async #find(id: string): Promise<StoredItem | null> {
     if (!SAFE_ID.test(id)) return null
-    for (const dir of await listDir(join(this.#root, "items"))) {
-      const path = join(this.#root, "items", dir, `${id}.md`)
+    for (const dir of await listDir(join(this.root, "items"))) {
+      const path = join(this.root, "items", dir, `${id}.md`)
       const text = await readText(path)
       if (text !== null) return { record: itemRecord(text, id), path, text }
     }
@@ -443,10 +444,10 @@ export class FilesMemoryStore implements MemoryStore {
 
   async #allItems(): Promise<StoredItem[]> {
     const out: StoredItem[] = []
-    for (const dir of await listDir(join(this.#root, "items"))) {
-      for (const file of await listDir(join(this.#root, "items", dir))) {
+    for (const dir of await listDir(join(this.root, "items"))) {
+      for (const file of await listDir(join(this.root, "items", dir))) {
         if (!isMarkdown(file)) continue
-        const path = join(this.#root, "items", dir, file)
+        const path = join(this.root, "items", dir, file)
         const text = await readText(path)
         if (text !== null) out.push({ record: itemRecord(text, file.slice(0, -3)), path, text })
       }
@@ -456,9 +457,9 @@ export class FilesMemoryStore implements MemoryStore {
 
   async #allProposals(): Promise<StoredItem[]> {
     const out: StoredItem[] = []
-    for (const file of await listDir(join(this.#root, "proposals"))) {
+    for (const file of await listDir(join(this.root, "proposals"))) {
       if (!isMarkdown(file)) continue
-      const path = join(this.#root, "proposals", file)
+      const path = join(this.root, "proposals", file)
       const text = await readText(path)
       if (text === null) continue
       const proposalId = file.slice(0, -3)
@@ -468,11 +469,11 @@ export class FilesMemoryStore implements MemoryStore {
   }
 
   #itemPath(type: string, id: string): string {
-    return join(this.#root, "items", type, `${id}.md`)
+    return join(this.root, "items", type, `${id}.md`)
   }
 
   #proposalPath(proposalId: string): string {
-    return join(this.#root, "proposals", `${proposalId}.md`)
+    return join(this.root, "proposals", `${proposalId}.md`)
   }
 
   #exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -503,7 +504,7 @@ function itemType(item: MemoryDocument): string {
 function assertValid(doc: MemoryDocument, creating: boolean): void {
   // Rule 1: canonical fields on an item the store creates; a rewrite of a
   // legacy item may stay legacy (rule 9).
-  const result = validateMemory(doc, { canonical: creating })
+  const result = validateMemory(doc, { canonical: creating, commit: true })
   if (!result.ok) {
     throw new MemoryValidationError("FilesMemoryStore.write (AIP-72 rule 13)", result.errors)
   }

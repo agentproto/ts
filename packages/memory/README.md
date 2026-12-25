@@ -79,13 +79,43 @@ const hits = await store.search("pnpm") // in-force items by default
   of the store (`metadata.memoryId` or its `sourceId`) is checked against
   the files, anything else comes back as `source: "knowledge"`.
 
+## Recall
+
+A `feedback` item with `recall` and `evidence.trust: owner` can be shown
+again at a moment (`owner-turn`, `outgoing`, `spawn`):
+
+```ts
+const items = (await store.list({ inForce: true })).map((r) => r.item) // then scope them
+const { selected, skipped } = selectForMoment(items, {
+  moment: "owner-turn",
+  text: "Can we move the deadline?",
+  now: new Date(),
+  reminded: (id) => counts[id]?.reminded ?? 0, // await recallStats(root)
+})
+const block = renderRecallBlock(selected) // at most 2,048 bytes and 12 lines
+```
+
+- A reader never rejects an item over its `recall`: `skipped` says why it is
+  not in effect. A commit (`defineMemory`, the store) does reject it.
+- `match` and `check.forbid` use the section 11 dialect
+  (`compileRecallPattern`), matched by an automaton in linear time.
+- `appendRecallEvent` / `recallStats` keep `recall/journal.jsonl`: ids,
+  times and pointers, never text.
+- No check of outgoing text is run yet; `check` is validated and only
+  decides that a `shadow` item stays out of the `outgoing` block.
+- Upgrade every writer of a store before writing `recall` to it: an older
+  one rejects the field, and an older native capture can drop it.
+
 ## Daemon tools and spawn digest
 
 The agentproto daemon (`@agentproto/runtime`) serves a `FilesMemoryStore`
 as MCP tools: `memory_search`, `memory_list`, `memory_read` and
 `memory_write` (default mode `propose`) for every caller, and a `commit`
 mode plus `memory_supersede`, `memory_archive` and `memory_dismiss` for the
-operator or a supervisor session only. Its default root is
+operator or a supervisor session only; `memory_recall` returns the moment block.
+An item with `recall` and `evidence.trust: owner` is changed only by the
+operator calling directly (a call with no session id, which is not
+authentication). Its default root is
 `~/.agentproto/memory` (daemon config `memory.root`). An agent whose
 AGENT.md binds memory (`memory.enabled: true`, `store` or `anchors`) also
 gets the section 9 digest of its in-force, in-scope items appended to its
