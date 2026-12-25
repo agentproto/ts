@@ -912,7 +912,7 @@ export function createOrchestratorMcpServerFactory(
       ...(deps.taskLedger ? { taskLedger: deps.taskLedger } : {}),
       ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals, resolveDelegation: configDelegationResolver() } } : {}),
     })
-    return rawServer
+    return server
   }
 }
 

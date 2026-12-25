@@ -12,6 +12,8 @@
 
 import type { IncomingMessage } from "node:http"
 
+import { appIdAliases } from "@agentproto/apps"
+
 import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER, RULES_PATH, RULES_PREVIEW_PATH } from "../approvals/rules-read/route.js"
 import { rulesGrants } from "../approvals/rules-read/grants.js"
 import { RULES_DRAFT_PATH, RULES_DRAFT_PATHS } from "../approvals/rules-draft/route.js"
@@ -53,11 +55,20 @@ function panelGrantValid(req: IncomingMessage, allowCode: boolean): boolean {
   return allowCode && code !== undefined && rulesGrants().codeUsable(code)
 }
 
-/** Only a valid right for the app named in the path opens it: the header alone, or the origin alone, never does. */
+/** The ids that name the app a path names (the id in the path may be a renamed app's old one, which the route resolves); none when the id is not decodable. */
+function appIdsOfPath(raw: string): string[] {
+  try {
+    return appIdAliases(decodeURIComponent(raw))
+  } catch {
+    return []
+  }
+}
+
+/** Only a valid right for the app named in the path (or one of its names) opens it: the header alone, or the origin alone, never does. */
 function appOperatorOf(r: IncomingMessage, p: string): boolean {
   const m = /^\/apps\/(.+)\/(?:operator-session|tool-call)$/.exec(p)
   if (!m) return false
-  return resolveAppOperator(decodeURIComponent(m[1]!), r.headers[APP_OPERATOR_HEADER]) !== undefined
+  return appIdsOfPath(m[1]!).some(id => resolveAppOperator(id, r.headers[APP_OPERATOR_HEADER]) !== undefined)
 }
 
 /**
@@ -80,7 +91,7 @@ function approvalOfLink(req: IncomingMessage, method: string, path: string): boo
 function toolCallOfLink(req: IncomingMessage, path: string): boolean {
   const m = /^\/apps\/(.+)\/tool-call$/.exec(path)
   if (!m?.[1]) return false
-  return appLinkToolCallAuth(req, decodeURIComponent(m[1]), linkKeyPath) !== undefined
+  return appIdsOfPath(m[1]).some(id => appLinkToolCallAuth(req, id, linkKeyPath) !== undefined)
 }
 
 export const OPEN_ROUTES: readonly OpenRoute[] = [

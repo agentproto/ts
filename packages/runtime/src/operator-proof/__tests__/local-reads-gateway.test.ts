@@ -360,6 +360,27 @@ describe("an app operator right opens the operator-session and tool-call routes 
     expect(openRouteOf(withRight(rightOf("some-app")), "POST", "/apps/some-app/apply")).toBeUndefined()
     expect(openRouteOf(withRight(rightOf("some-app")), "GET", "/apps/some-app/tool-call")).toBeUndefined()
   })
+
+  it("a renamed app: its old id in the path is open with the right of the installed app, not with another app's right", () => {
+    process.env.AGENTPROTO_OPERATOR_APPS = "@agentproto/session-chat,other-app"
+    mintSessionToken(sessionId)
+    const rightOf = (appId: string): string => new URLSearchParams(new URL(appOperatorUrl(appId, "http://127.0.0.1:18790", sessionId, undefined, undefined)!).hash.slice(1)).get("operator")!
+    const withRight = (value: string): IncomingMessage => ({ headers: { [APP_OPERATOR_HEADER]: value }, url: "/" }) as unknown as IncomingMessage
+    for (const path of ["/apps/%40agentik%2Fsession-chat/operator-session", "/apps/%40agentik%2Fsession-chat/tool-call", "/apps/%40agentproto%2Fsession-chat/tool-call"]) {
+      expect(openRouteOf(withRight(rightOf("@agentproto/session-chat")), "POST", path), path).toBe("app-operator-right")
+      expect(openRouteOf(withRight(rightOf("other-app")), "POST", path), path).toBeUndefined()
+    }
+  })
+
+  it("a path that does not decode is not open, and nothing throws", () => {
+    process.env.AGENTPROTO_OPERATOR_APPS = "some-app"
+    mintSessionToken(sessionId)
+    const right = new URLSearchParams(new URL(appOperatorUrl("some-app", "http://127.0.0.1:18790", sessionId, undefined, undefined)!).hash.slice(1)).get("operator")!
+    const req = { headers: { [APP_OPERATOR_HEADER]: right }, url: "/" } as unknown as IncomingMessage
+    for (const path of ["/apps/%ZZ/tool-call", "/apps/%ZZ/operator-session"]) expect(() => openRouteOf(req, "POST", path), path).not.toThrow()
+    expect(openRouteOf(req, "POST", "/apps/%ZZ/tool-call")).toBeUndefined()
+    expect(openRouteOf(req, "POST", "/apps/%ZZ/operator-session")).toBeUndefined()
+  })
 })
 
 describe("a link session opens the approval it names, nothing else", () => {
