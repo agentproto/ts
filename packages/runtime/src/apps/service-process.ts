@@ -32,6 +32,7 @@ import { dirname, join, resolve as nodeResolve } from "node:path"
 import type { AppService } from "@agentproto/app"
 import { withoutReservedHostEnv } from "@agentproto/driver"
 import { mintSessionId, APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "../sessions/contract.js"
+import { describeServiceExit, trackServiceStderr, type ServiceExit } from "./service-exit-report.js"
 import { serviceOwnerLabel } from "./services.js"
 
 /**
@@ -421,11 +422,15 @@ export function startAppServiceProcess(
   /** Children whose registry row was flipped to `killed` by a deliberate
    *  `registry.kill` before they exited — terminal, never respawned. */
   const deliberatelyKilled = new WeakSet<ChildProcess>()
-  const settleChild = (child: ChildProcess): void => {
+  const settleChild = (child: ChildProcess, exit: ServiceExit, reportExit: ReturnType<typeof trackServiceStderr>): void => {
     if (disposed || settled.has(child) || current === undefined || current.id !== childSpawnIds.get(child)) return
     settled.add(child)
     const diedId = current.id
     current = undefined
+    const cause = describeServiceExit(exit)
+    if (!deliberatelyKilled.has(child)) {
+      reportExit(`[app-services] service "${deps.appId}:${deps.service.name}" exited (${cause})`, message => console.warn(message))
+    }
     if (deps.singleAttempt !== undefined) {
       disposed = true
       deps.singleAttempt.onExit({ sessionId: diedId, deliberate: deliberatelyKilled.has(child) })
@@ -444,7 +449,7 @@ export function startAppServiceProcess(
     if (failStamps.length >= policy.maxAttempts) {
       const message =
         `[app-services] service "${deps.appId}:${deps.service.name}" gave up after ` +
-        `${failStamps.length} exits within ${policy.windowMs}ms — no further restarts`
+        `${failStamps.length} exits within ${policy.windowMs}ms — no further restarts (last exit: ${cause})`
       console.warn(message)
       deps.onError?.(message)
       restartPending.delete(diedId)
@@ -489,17 +494,18 @@ export function startAppServiceProcess(
 
   const launchAttempt = (): void => {
     const id = mintSessionId()
+    const env: Record<string, string> = {
+      ...baseEnv(),
+      [SESSION_ID_ENV]: id,
+      [APP_ID_ENV]: deps.appId,
+      ...(deps.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: deps.appDataDir } : {}),
+    }
     let child: ChildProcess
     try {
       child = spawnChild(spec, {
         id,
         ...(deps.suppressOutput ? { suppressOutput: true } : {}),
-        env: {
-          ...baseEnv(),
-          [SESSION_ID_ENV]: id,
-          [APP_ID_ENV]: deps.appId,
-          ...(deps.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: deps.appDataDir } : {}),
-        },
+        env,
       })
     } catch (err) {
       const message = `${deps.service.name}: spawn failed: ${err instanceof Error ? err.message : String(err)}`
@@ -508,6 +514,7 @@ export function startAppServiceProcess(
       unregister()
       return
     }
+    const reportExit = trackServiceStderr(child, env)
     let logStream: WriteStream | undefined
     if (deps.logFile !== undefined && !deps.suppressOutput) {
       try {
@@ -561,15 +568,15 @@ export function startAppServiceProcess(
       // Registry refused (duplicate id — impossible with minted ids). The
       // child is still live and supervised by the exit handler below.
     }
-    child.once("exit", () => {
+    child.once("exit", (code, signal) => {
       if (logStream !== undefined) logStream.end()
-      settleChild(child)
+      settleChild(child, { code, signal }, reportExit)
     })
-    child.once("error", () => {
+    child.once("error", error => {
       // ENOENT and friends fire `error` WITHOUT `exit` — settle now; the
       // `settled` guard makes a later `exit` a no-op.
       if (logStream !== undefined) logStream.end()
-      settleChild(child)
+      settleChild(child, { error }, reportExit)
     })
     deps.onRespawn?.(attempt, {
       sessionId: id,
