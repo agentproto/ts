@@ -1,6 +1,6 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
-import { registerAppInstallTool } from "./install/app-install-tool.js"
+import { addAppInstallTool } from "./install/app-install-tool.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -2723,7 +2723,7 @@ export function registerAppTools(
     return { remoteEntries, warnings: remote.warnings }
   }
 
-  const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
+  const { installStaged, stageFromUrl } = addAppInstallTool(server, {
     appRegistry,
     appsDir,
     listRegisteredToolIds,
