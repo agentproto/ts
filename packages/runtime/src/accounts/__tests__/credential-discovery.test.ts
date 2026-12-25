@@ -156,6 +156,18 @@ describe("discoverCredentials — codex file login", () => {
 })
 
 describe("discoverCredentials — hermes config", () => {
+  it("follows HERMES_HOME, and says where it looked", () => {
+    const { deps: d } = deps({
+      env: { HERMES_HOME: "/srv/hermes" },
+      readFile: fakeReadFile({
+        "/srv/hermes/config.yaml": "OPENAI_API_KEY: sk-oa-1\n",
+        [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: sk-or-1\n",
+      }),
+    })
+    const found = discoverCredentials(d).filter((f) => f.origin === "hermes-config")
+    expect(found.map((f) => f.hint)).toEqual(["OPENAI_API_KEY in /srv/hermes/config.yaml"])
+  })
+
   it("reports OPENROUTER/OPENAI keys present in ~/.hermes/config.yaml", () => {
     const { deps: d } = deps({
       readFile: fakeReadFile({

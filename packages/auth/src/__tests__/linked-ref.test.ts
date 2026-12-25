@@ -13,7 +13,7 @@ vi.mock("../token-store.js", () => tokenStore)
 import { createAuthProfile, deleteAuthProfile, linkAuthProfile, type ProfileProvisionDeps } from "../profile-provision.js"
 import type { AuthProfile } from "../profile-types.js"
 import { KeychainStore } from "../store/keychain-store.js"
-import { hermesConfigRef, readYamlKeyValue } from "../store/linked-ref.js"
+import { hermesConfigRef, hermesHomeDir, readYamlKeyValue } from "../store/linked-ref.js"
 
 const REF = hermesConfigRef("OPENROUTER_API_KEY")
 
@@ -26,7 +26,7 @@ describe("linked credential refs", () => {
     vi.clearAllMocks()
     home = await mkdtemp(join(tmpdir(), "linked-ref-"))
     await mkdir(join(home, ".hermes"))
-    store = new KeychainStore({ homeDir: home })
+    store = new KeychainStore({ hermesHome: join(home, ".hermes") })
   })
   afterEach(async () => {
     await rm(home, { recursive: true, force: true })
@@ -38,6 +38,18 @@ describe("linked credential refs", () => {
     expect(await store.read({ path: REF })).toEqual({ value: "fake-one", kind: "pat" })
     await config("OPENROUTER_API_KEY: fake-two\n")
     expect((await store.read({ path: REF }))?.value).toBe("fake-two")
+  })
+
+  it("looks where Hermes keeps its config: HERMES_HOME, else the platform's default", async () => {
+    expect(hermesHomeDir({ homeDir: "/h", env: {}, platform: "linux" })).toBe(join("/h", ".hermes"))
+    expect(hermesHomeDir({ homeDir: "/h", env: { HERMES_HOME: " " }, platform: "win32" })).toBe(join("/h", "AppData/Local/hermes"))
+    vi.stubEnv("HERMES_HOME", join(home, ".hermes"))
+    try {
+      await config("OPENROUTER_API_KEY: fake-one\n")
+      expect((await new KeychainStore().read({ path: REF }))?.value).toBe("fake-one")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("is absent when the file or the key is gone", async () => {

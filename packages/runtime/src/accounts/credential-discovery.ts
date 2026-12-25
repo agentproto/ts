@@ -42,12 +42,13 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute } from "node:path"
+import { isAbsolute, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
   createAuthProfile,
   HERMES_CONFIG_KEYS,
   hermesConfigRef,
+  hermesHomeDir,
   linkAuthProfile,
   listAuthProfiles,
   readYamlKeyValue,
@@ -178,8 +179,12 @@ const FILE_OAUTH_PROBES: ReadonlyArray<{
   { origin: "codex", endpoint: "openai", file: CODEX_DEFAULT_FILE, jsonPath: "tokens.access_token" },
 ]
 
-/** `~/.hermes/config.yaml` gateway keys — presence only. */
-const HERMES_FILE = "~/.hermes/config.yaml"
+/** The Hermes config, and how to show it: `~/…` under the home directory. */
+function hermesConfigFile(d: ResolvedDeps): { path: string; shown: string } {
+  const path = join(hermesHomeDir(d), "config.yaml")
+  const home = join(d.homeDir, "/")
+  return { path, shown: path.startsWith(home) ? `~/${path.slice(home.length)}` : path }
+}
 
 /** Provider API-key env vars — presence only. */
 const ENV_KEYS: ReadonlyArray<{ env: string; endpoint: string }> = [
@@ -351,11 +356,12 @@ function probeCodexHomes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
 }
 
 function probeHermes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
+  const { path, shown } = hermesConfigFile(d)
   let raw: string
   try {
-    raw = d.readFile(expandHome(d.homeDir, HERMES_FILE))
+    raw = d.readFile(path)
   } catch (err) {
-    if (!isMissingFile(err)) d.warn(`skipping ${HERMES_FILE}: ${errText(err)}`)
+    if (!isMissingFile(err)) d.warn(`skipping ${shown}: ${errText(err)}`)
     return
   }
   for (const { key, endpoint } of HERMES_CONFIG_KEYS) {
@@ -365,11 +371,11 @@ function probeHermes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
           endpoint,
           method: "api-key",
           origin: "hermes-config",
-          hint: `${key} in ${HERMES_FILE}`,
+          hint: `${key} in ${shown}`,
         })
       }
     } catch (err) {
-      d.warn(`skipping ${key} in ${HERMES_FILE}: ${errText(err)}`)
+      d.warn(`skipping ${key} in ${shown}: ${errText(err)}`)
     }
   }
 }
@@ -580,11 +586,12 @@ export async function importDiscoveredCredential(
       throw new CredentialImportError(`no profile "${id}" imported from ${args.origin} for ${plan.endpoint}`)
     }
     const d = resolveDeps(ioDeps)
+    const { path, shown } = hermesConfigFile(d)
     let value: string | undefined
     try {
-      value = readYamlKeyValue(d.readFile(expandHome(d.homeDir, HERMES_FILE)), plan.link.key)
+      value = readYamlKeyValue(d.readFile(path), plan.link.key)
     } catch (err) {
-      throw new CredentialImportError(`cannot read ${HERMES_FILE} to link ${plan.link.key}: ${errText(err)}`)
+      throw new CredentialImportError(`cannot read ${shown} to link ${plan.link.key}: ${errText(err)}`)
     }
     return linkAuthProfile(id, hermesConfigRef(plan.link.key), value, provisionDeps)
   }

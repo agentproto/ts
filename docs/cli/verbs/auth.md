@@ -210,7 +210,10 @@ named profile. Origins:
 - `claude-code`, `codex`: source-backed, no secret is stored.
 - `hermes-config`: linked. The key is read from `~/.hermes/config.yaml` each
   time it is used and never copied; the profile stops working if the key is
-  removed from that file.
+  removed from that file. With `HERMES_HOME` set, the file is
+  `$HERMES_HOME/config.yaml`: the daemon must have the same value, since it is
+  the one that reads the key. On Windows the default is
+  `AppData/Local/hermes/config.yaml` in your user folder.
 - `env`: the value is copied to the OS key store, since an environment variable
   does not outlive its shell.
 

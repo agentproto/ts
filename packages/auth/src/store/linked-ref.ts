@@ -4,7 +4,7 @@
  * reads the owning file at use time, so a rotated key is picked up, a removed
  * key reads as absent, and there is no second copy to clean up.
  *
- * The only linked source is the Hermes config (`~/.hermes/config.yaml`), and
+ * The only linked source is the operator's Hermes config (`hermesHomeDir`), and
  * only for the keys listed here: a ref can never name an arbitrary file or an
  * arbitrary key. The `:` keeps these refs apart from store slots, whose names
  * (`SLUG_RE` in `profile-provision.ts`) cannot contain one.
@@ -13,6 +13,16 @@
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+
+/** The operator's own Hermes home, by Hermes' own rule: `$HERMES_HOME`, else
+ *  `~/.hermes` (`AppData/Local/hermes` on Windows). Not a session's private one. */
+export function hermesHomeDir(
+  opts: { homeDir?: string; env?: Record<string, string | undefined>; platform?: NodeJS.Platform } = {},
+): string {
+  const { homeDir = homedir(), env = process.env, platform = process.platform } = opts
+  const explicit = env.HERMES_HOME
+  return explicit?.trim() ? explicit : join(homeDir, platform === "win32" ? "AppData/Local/hermes" : ".hermes")
+}
 
 const HERMES_REF_PREFIX = "hermes-config:"
 
@@ -65,13 +75,13 @@ export function readYamlKeyValue(raw: string, key: string): string | undefined {
  */
 export async function readLinkedCredential(
   ref: string,
-  homeDir: string = homedir(),
+  hermesHome: string = hermesHomeDir(),
 ): Promise<string | undefined> {
   const key = ref.slice(HERMES_REF_PREFIX.length)
   if (!isLinkedCredentialRef(ref) || !HERMES_CONFIG_KEYS.some(k => k.key === key)) return undefined
   let raw: string
   try {
-    raw = await readFile(join(homeDir, ".hermes", "config.yaml"), "utf8")
+    raw = await readFile(join(hermesHome, "config.yaml"), "utf8")
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined
     throw err

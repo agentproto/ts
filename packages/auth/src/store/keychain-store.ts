@@ -43,12 +43,12 @@ function normalizeKind(k: string): KnownKind {
 }
 
 export class KeychainStore implements CredentialStore {
-  /** `homeDir` is where linked refs are resolved; default `os.homedir()`. */
-  constructor(private readonly opts: { homeDir?: string } = {}) {}
+  /** `hermesHome` is where linked refs are resolved; default `hermesHomeDir()`. */
+  constructor(private readonly opts: { hermesHome?: string } = {}) {}
 
   async read(ref: StoreRef): Promise<StoredCredential | undefined> {
     if (isLinkedCredentialRef(ref.path)) {
-      const value = await readLinkedCredential(ref.path, this.opts.homeDir)
+      const value = await readLinkedCredential(ref.path, this.opts.hermesHome)
       return value === undefined ? undefined : { value, kind: "pat" }
     }
     const account = ref.account ?? ref.path
