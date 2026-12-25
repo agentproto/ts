@@ -27,6 +27,14 @@
  * swallowed and the wrapper always exits with the real `gh`'s exit code. If no
  * real `gh` is on PATH, the shim behaves exactly like the absence would.
  *
+ * A NEW comment gets the footer too: `gh pr comment` and `gh issue comment` run
+ * verbatim, then the shim reads the comment the printed URL names
+ * (`repos/:o/:r/issues/comments/:id`, one endpoint for both) and PATCHes the footer
+ * on after its own text. The body is read back from the server and appended to,
+ * never rebuilt from the arguments, and nothing is written when the read fails, the
+ * body is empty or already carries a rendered footer. `--edit-last` and
+ * `--delete-last` act on a comment this call did not write: they pass through.
+ *
  * A body REWRITE gets the same treatment: `gh pr edit --body/-b/--body-file/-F`
  * and `gh api -X PATCH repos/…/(pulls|issues)/<n>` replace the whole body, so
  * an agent rewriting its own PR description silently dropped the footer the
@@ -390,11 +398,15 @@ if (!realGh) {
   process.exit(127)
 }
 
-// Targeted: \`gh pr create\` (stamp a footer) and a PR body rewrite (keep the
-// footer it already had). Everything else passes straight through to the real
+// Targeted: \`gh pr create\` and a new \`gh pr|issue comment\` (stamp a footer) and
+// a PR body rewrite (keep the footer it already had). \`--edit-last\` and
+// \`--delete-last\` touch a comment this call did not write: not targeted.
+// Everything else passes straight through to the real
 // gh, exit code and all.
 const positionals = args.filter(a => !a.startsWith("-"))
 const isPrCreate = PROVENANCE_ON && positionals[0] === "pr" && positionals[1] === "create"
+const isNewComment = PROVENANCE_ON && (positionals[0] === "pr" || positionals[0] === "issue") &&
+  positionals[1] === "comment" && args.indexOf("--edit-last") < 0 && args.indexOf("--delete-last") < 0
 let rewrite = null
 try { rewrite = (isPrCreate || !PROVENANCE_ON) ? null : bodyRewriteTarget(args) } catch { rewrite = null }
 
@@ -420,13 +432,13 @@ if (rewrite) {
   process.exit(editExit)
 }
 
-if (!isPrCreate) {
+if (!isPrCreate && !isNewComment) {
   const passthrough = sp(args, { stdio: "inherit" }, false)
   process.exit(exitFrom(passthrough))
 }
 
-// Targeted: run the real create, capture stdout while echoing it through so
-// the user still sees gh's own output (it prints the PR URL there).
+// Targeted: run the real command, capture stdout while echoing it through so
+// the user still sees gh's own output (it prints the PR or comment URL there).
 const run = sp(args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] }, false)
 const stdout = run.stdout || ""
 if (stdout) process.stdout.write(stdout)
@@ -435,8 +447,13 @@ const exitCode = exitFrom(run)
 // Footer step is COSMETIC: any failure here must never change the exit code.
 try {
   if (exitCode === 0) {
-    const parsed = parsePrUrl(stdout)
-    if (parsed && !repoIsSkipped(repoKey(parsed.owner, parsed.repo))) stampFooter(parsed)
+    if (isPrCreate) {
+      const parsed = parsePrUrl(stdout)
+      if (parsed && !repoIsSkipped(repoKey(parsed.owner, parsed.repo))) stampFooter(parsed)
+    } else {
+      const parsed = parseCommentUrl(stdout)
+      if (parsed && !repoIsSkipped(repoKey(parsed.owner, parsed.repo))) stampCommentFooter(parsed)
+    }
   }
 } catch { /* swallow — stamping never fails the underlying gh */ }
 process.exit(exitCode)
@@ -455,14 +472,27 @@ function parsePrUrl(text) {
   return last
 }
 
+function parseCommentUrl(text) {
+  // \`gh pr comment\` / \`gh issue comment\` print the new comment's own URL:
+  // .../pull/42#issuecomment-123 or .../issues/7#issuecomment-123. LAST match,
+  // for the same reason as parsePrUrl.
+  const re = /https?:\\/\\/([^\\/\\s]+)\\/([^\\/\\s]+)\\/([^\\/\\s]+)\\/(?:pull|issues)\\/\\d+#issuecomment-(\\d+)/g
+  let m
+  let last = null
+  while ((m = re.exec(text)) !== null) {
+    last = { host: m[1], owner: m[2], repo: m[3], id: m[4] }
+  }
+  return last
+}
+
 function cwdLabel(cwd, ws) {
   const leaf = path.basename(cwd)
   if (!ws || ws === leaf) return ws || leaf
   return ws + "/" + leaf
 }
 
-function buildFooter() {
-  const parts = ["🤖 **" + MARKER + "** — PR"]
+function buildFooter(kind) {
+  const parts = ["🤖 **" + MARKER + "** — " + (kind || "PR")]
   const sid = process.env[SESSION_ID_ENV]
   if (sid) parts.push("session \`" + sid + "\`")
   const adapter = process.env[ADAPTER_ENV]
@@ -490,6 +520,19 @@ function stampFooter(parsed) {
   if (parsed.host && parsed.host !== "github.com") apiArgs.push("--hostname", parsed.host)
   apiArgs.push(apiPath, "-X", "PATCH", "-f", "body=" + newBody)
   sp(apiArgs, { stdio: "ignore" }, true)
+}
+
+// A new comment: read the body the server holds, append the footer to it as it
+// is, PATCH it back. Nothing is rebuilt from the command's arguments, and any
+// doubt (read failed, no body, a footer already there) writes nothing.
+function stampCommentFooter(parsed) {
+  const host = parsed.host && parsed.host !== "github.com" ? ["--hostname", parsed.host] : []
+  const apiPath = "repos/" + parsed.owner + "/" + parsed.repo + "/issues/comments/" + parsed.id
+  const get = sp(["api", ...host, apiPath], SIDE_OPTS, true)
+  if (get.error || get.status !== 0) return
+  const raw = JSON.parse(get.stdout).body
+  if (typeof raw !== "string" || raw === "" || FOOTER_RE.test(raw)) return
+  sp(["api", ...host, apiPath, "-X", "PATCH", "-f", "body=" + raw + buildFooter("comment")], { ...SIDE_OPTS, stdio: "ignore" }, true)
 }
 
 // --- body rewrite: keep the footer (mirrors pr-provenance.ts's hasProvenanceFooter) ---
