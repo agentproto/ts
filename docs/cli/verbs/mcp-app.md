@@ -105,6 +105,11 @@ gateway builds its tool list per request). Per-agent policy:
   installed provider outside its version range (or not exposing a listed tool)
   grants nothing and is reported with `optional: true`; none of these block
   install, apply or unapply.
+- When the provider is served on its own address (`apps.isolated`), a session that
+  belongs to another app sees only the tools granted this way, `read` ones
+  included, and none of the provider's `exposes.resources`. The grant is read from
+  the record made at install, and is for the app's own agent: a session it starts
+  keeps the app, not the grant. Any other tool answers `tool_not_available`.
 - An `imported:` entry may be `read`, `write` or `approve`; the caller's session
   reaches the imported server.
 - Kill-switch `defaults.apps.exposedTools`: `read` (default), `off` (nothing),
