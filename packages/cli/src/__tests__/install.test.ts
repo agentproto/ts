@@ -429,7 +429,8 @@ function fakeClaudeCodeHandle() {
 /** spawn stub dispatching on the invoked command: the version_check probe
  *  runs `bash -lc <cmd>` (stdio pipes); the install step runs `npm install`.
  */
-function spawnDispatch(bash: { code: number; stdout?: string }) {
+/** `program`: the exit code of the installed program, run by its own path. */
+function spawnDispatch(bash: { code: number; stdout?: string }, program = 0) {
   spawnMock.mockImplementation((cmd: string) => {
     if (cmd === "bash") {
       return {
@@ -449,7 +450,7 @@ function spawnDispatch(bash: { code: number; stdout?: string }) {
     const child = {
       on: () => {},
       once: (event: string, cb: (c: number) => void) => {
-        if (event === "exit") queueMicrotask(() => cb(0))
+        if (event === "exit") queueMicrotask(() => cb(cmd.startsWith("/") ? program : 0))
         return child
       },
       stdout: { on: () => {} },
@@ -500,15 +501,18 @@ describe("agentproto install — version_check presence gating", () => {
     io.restore()
   })
 
-  it("does not call an agent installed when its own command does not answer, even if the package is there", async () => {
+  it("installs again only a package whose own program does not start, whatever the version check says", async () => {
     const root = mkdtempSync(join(tmpdir(), "install-silent-"))
-    const pkg = join(root, "lib/node_modules/@acme/agent")
+    // Where the bootstrap installer puts it; its commands are not on PATH here.
+    const prefix = join(root, ".agentproto/npm")
+    const pkg = join(prefix, "lib/node_modules/@acme/agent")
     mkdirSync(pkg, { recursive: true })
-    mkdirSync(join(root, "bin"))
+    mkdirSync(join(prefix, "bin"))
     writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@acme/agent", version: "1.0.0", bin: { agent: "cli.js" } }))
     writeFileSync(join(pkg, "cli.js"), "")
-    symlinkSync("../lib/node_modules/@acme/agent/cli.js", join(root, "bin/agent"))
-    vi.stubEnv("PATH", join(root, "bin"))
+    symlinkSync("../lib/node_modules/@acme/agent/cli.js", join(prefix, "bin/agent"))
+    vi.stubEnv("PATH", "/usr/bin")
+    vi.stubEnv("HOME", root)
     try {
       resolveAdapterMock.mockResolvedValue({
         ...fakeHandle("agent"),
@@ -518,18 +522,29 @@ describe("agentproto install — version_check presence gating", () => {
           version_check: { cmd: "agent --version", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=1.0.0" },
         },
       })
-      spawnDispatch({ code: 127, stdout: "" })
-      const io = captureStdio()
-
-      // The steps run, and the command is still silent: that is a failure.
-      expect(await runInstall(["agent"])).toBe(1)
-
-      expect(io.out.join("")).toContain("'agent' does not answer (check exited 127). Installing it again.")
-      expect(io.out.join("")).not.toContain("'agent' installed.")
-      expect(io.err.join("")).toContain("still does not answer")
-      expect(io.out.join("")).not.toContain("already installed")
-      expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(true)
-      io.restore()
+      const install = async (check: number, program: number) => {
+        spawnMock.mockReset()
+        spawnDispatch({ code: check, stdout: check === 0 ? "1.0.0" : "" }, program)
+        const io = captureStdio()
+        const code = await runInstall(["agent"])
+        io.restore()
+        return { code, out: io.out.join(""), err: io.err.join(""), npm: spawnMock.mock.calls.some(([c]) => c === "npm") }
+      }
+      // The check looks elsewhere: said, and never a reason to install again.
+      for (let run = 0; run < 2; run++) {
+        const misplaced = await install(127, 0)
+        expect(misplaced).toMatchObject({ code: 0, npm: false })
+        expect(misplaced.out).toContain("already installed")
+        expect(misplaced.err).toContain("is installed and starts, but the version check of 'agent' does not find it (check exited 127)")
+      }
+      // The program does not start, before nor after the steps: a failure, even with a check that passes.
+      for (const check of [127, 0]) {
+        const broken = await install(check, 1)
+        expect(broken).toMatchObject({ code: 1, npm: true })
+        expect(broken.out).toContain("does not start (exit 1). Installing it again.")
+        expect(broken.out).not.toContain("'agent' installed.")
+        expect(broken.err).toContain("is installed but does not start (exit 1)")
+      }
     } finally {
       vi.unstubAllEnvs()
       rmSync(root, { recursive: true, force: true })

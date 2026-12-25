@@ -34,7 +34,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 import { findPinnedPackage, type AgentCliHandle, type AgentCliInstallMethod } from "@agentproto/harness"
 import { resolveAdapter } from "../registry/resolve.js"
@@ -339,26 +339,35 @@ export async function runInstall(
   // installer). npm's Windows layout is not read, so the version check decides there.
   const pinnedPackage = () =>
     process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
+  // The exact package answers, but the adapter's own check does not see it: it looks
+  // in another npm prefix, or on a PATH without this one. Installing again changes nothing.
+  const warnMisplaced = (checked: { ok: boolean; message: string }, pin: { name: string; version: string }) => {
+    if (checked.ok || !adapter.handle.version_check) return
+    process.stderr.write(
+      `agentproto: ${pin.name}@${pin.version} is installed and starts, but the version check of '${slug}' does not find it (${checked.message}). ` +
+        `Its directory is probably not on your PATH, or npm uses another prefix.\n`
+    )
+  }
   let alreadyInstalled = false
   // Set when the steps ran but the agent still cannot start: the command then fails.
   let incomplete = false
-  let wasSilent = false
   if (!values.force) {
     const checked = await runVersionCheck(adapter.handle.version_check)
     const pin = pinnedPackage()
+    const program = pin?.installed ? await startsAlone(pin.installed.bin) : undefined
     if (checked.ok && pin && !pin.installed) {
       process.stdout.write(
         `agentproto: '${slug}' is there, but not the npm package it runs, ${pin.name}@${pin.version}. Installing that one.\n`
       )
-    } else if (pin?.installed && !checked.ok && adapter.handle.version_check) {
+    } else if (pin && program && !program.ok) {
       process.stdout.write(
-        `agentproto: ${pin.name}@${pin.version} is installed, but '${slug}' does not answer (${checked.message}). Installing it again.\n`
+        `agentproto: ${pin.name}@${pin.version} is installed, but does not start (${program.message}). Installing it again.\n`
       )
-      wasSilent = true
     } else if (checked.ok || pin?.installed) {
       process.stdout.write(
         `agentproto: '${slug}' already installed (${pin?.installed ? `version ${pin.version}` : checked.message}). Pass --force to reinstall.\n`
       )
+      if (pin?.installed) warnMisplaced(checked, pin)
       alreadyInstalled = true
     }
   }
@@ -411,11 +420,12 @@ export async function runInstall(
       return 1
     }
     const pin = values["dry-run"] ? undefined : pinnedPackage()
-    const again = wasSilent && !values["dry-run"] ? await runVersionCheck(adapter.handle.version_check) : undefined
-    incomplete = (pin !== undefined && !pin.installed) || again?.ok === false
+    const program = pin?.installed ? await startsAlone(pin.installed.bin) : undefined
+    incomplete = pin !== undefined && !program?.ok
     if (!incomplete) process.stdout.write(`agentproto: '${slug}' installed.\n`)
-    if (again?.ok === false) {
-      process.stderr.write(`agentproto install: '${slug}' was installed again but still does not answer (${again.message}).\n`)
+    if (pin && program) {
+      if (program.ok) warnMisplaced(await runVersionCheck(adapter.handle.version_check), pin)
+      else process.stderr.write(`agentproto install: ${pin.name}@${pin.version} is installed but does not start (${program.message}).\n`)
     }
     if (pin && !pin.installed) {
       process.stderr.write(
@@ -901,6 +911,30 @@ async function runVersionCheck(
     child.once("error", () => resolve({ ok: false, message: "check failed" }))
     child.once("exit", (code) => {
       resolve(interpretVersionCheck(check, code, buf))
+    })
+  })
+}
+
+/** Does an installed program run at all? Asked to the file itself, so neither
+ *  PATH nor npm's prefix decides. One that is still running at the end started. */
+async function startsAlone(bin: string): Promise<{ ok: boolean; message: string }> {
+  return new Promise(resolve => {
+    const child = spawn(bin, ["--version"], {
+      stdio: "ignore",
+      // Its first line names `node`: this one serves when PATH has none.
+      env: { ...process.env, PATH: [process.env.PATH, dirname(process.execPath)].filter(Boolean).join(delimiter) },
+    })
+    const timer = setTimeout(() => {
+      child.kill()
+      resolve({ ok: true, message: "still running" })
+    }, 15_000)
+    child.once("error", err => {
+      clearTimeout(timer)
+      resolve({ ok: false, message: err.message })
+    })
+    child.once("exit", code => {
+      clearTimeout(timer)
+      resolve({ ok: code === 0, message: `exit ${code}` })
     })
   })
 }
