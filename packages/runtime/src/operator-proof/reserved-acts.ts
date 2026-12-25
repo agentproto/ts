@@ -14,7 +14,7 @@
  * Counted: everything except a proven session (a proven operator, an
  * anonymous call, an invalid proof, and any claim: a claim carries no proof,
  * and rule 7 evaluates an external id as anonymous). `undeliveredClaims`
- * (claims from a session whose token was never deliverable, rule 8) are shown
+ * (claims from a live session that could not be given a token, rule 8) are shown
  * apart and are NOT part of `wouldBeRefused`: they must never be refused.
  * Counts are per boot, in memory.
  *
@@ -191,7 +191,7 @@ export const OTHER_VIA = "other"
 interface ActCounts {
   calls: number
   wouldBeRefused: number
-  /** Claims from a session whose token was never deliverable (rule 8): never to be refused. */
+  /** Claims from a live session that could not be given a token (rule 8): never to be refused. */
   undeliveredClaims: number
   byProof: Partial<Record<CallerProofKind, number>>
   claimClasses: Partial<Record<ClaimClass, number>>

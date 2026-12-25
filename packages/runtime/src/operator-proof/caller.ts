@@ -117,7 +117,7 @@ export function actsAsOperatorToday(p: CallerProof): boolean {
  * Read the counts with care: this is what a closed act WOULD refuse, act by
  * act. A zero here for one act does not make the next one safe to close; the
  * next step closes acts one at a time, each after its own count, and a claim
- * from a session whose token was never deliverable (`undelivered`, rule 8)
+ * from a live session that could not be given a token (`undelivered`, rule 8)
  * is never refused whatever the count says.
  */
 export function wouldBeRefused(p: CallerProof): boolean {

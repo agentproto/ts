@@ -4,8 +4,9 @@
  *
  * A call is refused when its act is in `defaults.identity.anonymousOperator`
  * and the caller is none of: a proven operator, a proven session, a verified
- * scope, or a claim from a session whose token was never deliverable (rule 8:
- * those are never refused whatever the count says).
+ * scope, or a claim from a live session that could not be given a token
+ * (rule 8: those are never refused whatever the count says). A session that
+ * ended, was killed or lost its token is not one of those.
  */
 
 import { wouldBeRefused, type CallerProof } from "./caller.js"
