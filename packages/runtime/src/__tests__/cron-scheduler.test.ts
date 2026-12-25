@@ -1418,6 +1418,60 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("retries a failing tool action inside one run (retry)", async () => {
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      dispatchTool
+        .mockRejectedValueOnce(new Error("Request timed out"))
+        .mockResolvedValueOnce({ content: [{ type: "text", text: "done" }] })
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        retry: { attempts: 1, delayMs: 1 },
+      })
+      await scheduler.run(job.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(scheduler.get(job.id)?.lastResult?.ok).toBe(true)
+      expect(scheduler.get(job.id)?.consecutiveFailures ?? 0).toBe(0)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("records one failure when every retry fails, and never retries without a retry", async () => {
+    const { scheduler, dispatchTool } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      dispatchTool.mockRejectedValue(new Error("Request timed out"))
+      const withRetry = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+        retry: { attempts: 2, delayMs: 1 },
+      })
+      await scheduler.run(withRetry.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(3)
+      expect(scheduler.get(withRetry.id)?.consecutiveFailures).toBe(1)
+      dispatchTool.mockClear()
+      const plain = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "tool", tool: "some_tool", inputs: {} },
+      })
+      await scheduler.run(plain.id)
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      await expect(
+        scheduler.create({
+          schedule: "0 0 1 1 *",
+          action: { kind: "tool", tool: "some_tool", inputs: {} },
+          retry: { attempts: 0, delayMs: 1 },
+        }),
+      ).rejects.toThrow(/retry/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("resets the failure counter on a produced run", async () => {
     let call = 0
     const observeTurn = vi.fn(async () =>

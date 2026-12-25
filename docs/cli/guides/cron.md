@@ -109,6 +109,13 @@ A job that keeps failing pauses itself. After 2 consecutive non-productive runs
 `active` to false, records a `pausedReason`, and emits `cron:unhealthy`. Fix the
 cause, then resume it with `cron_update`.
 
+A `tool` or `command` job can also carry `retry: {attempts, delayMs}`: when the
+action throws or reports a failure, it is re-run up to `attempts` more times
+(1-5), waiting `delayMs` before each. The run is recorded once with the last
+attempt's outcome, so a failure that a retry clears does not count toward
+`maxConsecutiveFailures`. Set it with `cron_create`, `cron_update` (`null`
+clears it) or `POST /cron`. Ignored for `agent` and `prompt-session` jobs.
+
 ## What it doesn't do
 
 - No backfill: fires missed while the daemon was down are lost; the job
