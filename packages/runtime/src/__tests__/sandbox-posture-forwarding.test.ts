@@ -163,23 +163,58 @@ describe("sandbox spawn — posture forwarding", () => {
   const inBox = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac" }
 
   it("a spawn that names no model takes the box's word for the one that runs", async () => {
-    const warning = '[model] requested "a/default" was not applied by the adapter (model not found); the session is running "b/free".'
-    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", warnings: [warning] })
+    const rejection = { requested: "a/default", reason: "model not found: a/default" }
+    const warning = '[model] requested "a/default" was not applied by the adapter (model not found: a/default); the session is running "b/free".'
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", modelApplyRejection: rejection, warnings: [warning] })
     const result = await spawnAgentSession(makeDeps(registry), inBox)
+    if (!result.ok) throw new Error(result.message)
     expect(startMock.mock.calls[0]?.[0]).not.toHaveProperty("model")
-    expect(result).toMatchObject({ ok: true, warnings: expect.arrayContaining([warning]) })
-    if (result.ok) expect(registry.get(result.descriptor.id)?.model).toBe("b/free")
+    // Once: the host words it from the rejection, the box's copy stays there.
+    expect(result.warnings).toEqual([warning])
+    expect(registry.get(result.descriptor.id)).toMatchObject({ model: "b/free", activeModel: "b/free", modelApplyRejection: rejection })
   })
 
-  it("a requested model stays the one on record", async () => {
-    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free" })
-    const result = await spawnAgentSession(makeDeps(registry), { ...inBox, model: "a/asked" })
-    expect(result.ok && registry.get(result.descriptor.id)?.model).toBe("a/asked")
+  it("records the box's model when nothing gave way", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "a/default" })
+    const result = await spawnAgentSession(makeDeps(registry), inBox)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBe("a/default")
+    expect(result.warnings ?? []).toEqual([])
   })
 
   it("names no model when the box reported none (older box daemon)", async () => {
     const result = await spawnAgentSession(makeDeps(registry), inBox)
     expect(result.ok && registry.get(result.descriptor.id)?.model).toBeUndefined()
+  })
+
+  const asked = { adapter: "opencode", workspaceSlug: "host-repo", sandbox: "device:work-mac", model: "a/asked" }
+  const modelApplyRejection = { requested: "a/asked", reason: "model not found: a/asked" }
+
+  it("records the model the box runs when the one it was sent did not apply", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "b/free", activeModel: "b/free", modelApplyRejection })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)).toMatchObject({ model: "b/free", activeModel: "b/free" })
+    expect(registry.get(result.descriptor.id)?.modelApplyRejection).toEqual(modelApplyRejection)
+    expect(result.warnings).toEqual([
+      '[model] requested "a/asked" was not applied by the adapter (model not found: a/asked); the session is running "b/free".',
+    ])
+  })
+
+  it("does not keep the refused model when the box cannot name the one it runs", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", modelApplyRejection })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBeUndefined()
+    expect(result.warnings?.[0]).toContain("the session is running the adapter's default model")
+  })
+
+  it("leaves the model alone when the box reports no rejection, whatever model it names", async () => {
+    startMock.mockResolvedValue({ id: "remote_sess_1", model: "asked", activeModel: "asked" })
+    const result = await spawnAgentSession(makeDeps(registry), asked)
+    if (!result.ok) throw new Error(result.message)
+    expect(registry.get(result.descriptor.id)?.model).toBe("a/asked")
+    expect(result.warnings ?? []).toEqual([])
   })
 
   it("stays advisory when the box reports nothing (older box daemon)", async () => {

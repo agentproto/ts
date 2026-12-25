@@ -177,16 +177,128 @@ describe("expandDottedGrants", () => {
     expect(warn).toHaveBeenCalledTimes(1)
   })
   it("`toolDenyRefusal` reads the expanded grants once the gateway has installed the expander", async () => {
-    const { toolDenyRefusal, setGrantExpander } = await import("../tools/tool-deny-refusal.js")
+    const { toolDenyRefusal, resetGrantExpanders } = await import("../tools/tool-deny-refusal.js")
     const grants = [deny("agentproto/acme.items.list")]
     try {
-      setGrantExpander(undefined)
+      resetGrantExpanders()
       expect(toolDenyRefusal(grants as never, "acme_items_list", "s1")).toBeUndefined()
       withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps, warn: () => undefined })
       expect(toolDenyRefusal(grants as never, "acme_items_list", "s1")).toBeDefined()
       expect(toolDenyRefusal(grants as never, "acme_report", "s1")).toBeUndefined()
     } finally {
-      setGrantExpander(undefined)
+      resetGrantExpanders()
     }
+  })
+  it("two gateways in one process: each refusal is widened with the apps of the gateway that owns the session", async () => {
+    const { toolDenyRefusal, resetGrantExpanders } = await import("../tools/tool-deny-refusal.js")
+    const mine = [app("aaa", tool("items.list"))]
+    const theirs = [app("bbb", tool("items.list"))]
+    const sessionsA = { get: (id: string) => (id === "sa" ? ({} as never) : undefined) }
+    const sessionsB = { get: (id: string) => (id === "sb" ? ({} as never) : undefined) }
+    const grants = [deny("agentproto/items.list")]
+    try {
+      resetGrantExpanders()
+      withSessionRestrictions(async () => undefined, sessionsA, { apps: () => mine, warn: () => undefined })
+      withSessionRestrictions(async () => undefined, sessionsB, { apps: () => theirs, warn: () => undefined })
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "sa")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "bbb_items_list", "sa")).toBeUndefined()
+      expect(toolDenyRefusal(grants as never, "bbb_items_list", "sb")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "sb")).toBeUndefined()
+    } finally {
+      resetGrantExpanders()
+    }
+  })
+  it("a session no gateway owns is refused with the apps of every gateway", async () => {
+    const { toolDenyRefusal, resetGrantExpanders } = await import("../tools/tool-deny-refusal.js")
+    const none = { get: () => undefined }
+    const grants = [deny("agentproto/items.list")]
+    try {
+      resetGrantExpanders()
+      withSessionRestrictions(async () => undefined, none, { apps: () => [app("aaa", tool("items.list"))], warn: () => undefined })
+      withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps: () => [app("bbb", tool("items.list"))], warn: () => undefined })
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "gone")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "bbb_items_list", "gone")).toBeDefined()
+      expect(toolDenyRefusal(grants as never, "ccc_items_list", "gone")).toBeUndefined()
+    } finally {
+      resetGrantExpanders()
+    }
+  })
+  it("an expander added last that gives the grants back and removes itself does not keep the others from widening the first call", async () => {
+    const { toolDenyRefusal, resetGrantExpanders, addGrantExpander } = await import("../tools/tool-deny-refusal.js")
+    const grants = [deny("agentproto/items.list")]
+    try {
+      resetGrantExpanders()
+      withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps: () => [app("aaa", tool("items.list"))], warn: () => undefined })
+      const remove = addGrantExpander({ owns: () => false, expand: g => { remove(); return g } })
+      expect(toolDenyRefusal(grants as never, "aaa_items_list", "gone")).toBeDefined()
+    } finally {
+      resetGrantExpanders()
+    }
+  })
+  it("a `*` deny on a prefix refuses every exposed tool it covers and warns only when it covers none", () => {
+    const warn = vi.fn()
+    const out = expandDottedGrants([deny("agentproto/acme.items.*")], apps, warn)
+    const scopes = JSON.stringify(out)
+    expect(scopes).toContain("agentproto/acme_items_list")
+    expect(scopes).toContain("agentproto/acme_items_write")
+    expect(warn).not.toHaveBeenCalled()
+    expandDottedGrants([deny("agentproto/nothing.here.*")], apps, warn)
+    expect(warn).toHaveBeenCalledTimes(1)
+    // A name with no `*` that fits several tools still warns, and still refuses them all.
+    const two = [app("aaa", tool("items.list")), app("bbb", tool("items.list"))]
+    const warnTwo = vi.fn()
+    const outTwo = JSON.stringify(expandDottedGrants([deny("agentproto/items.list")], () => two, warnTwo))
+    expect(warnTwo).toHaveBeenCalledTimes(1)
+    expect(outTwo).toContain("agentproto/aaa_items_list")
+    expect(outTwo).toContain("agentproto/bbb_items_list")
+  })
+})
+
+describe("the warning memory", () => {
+  it("is bounded: past the cap it restarts, so a line may print again", () => {
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      const entries = new Set(Array.from({ length: 5001 }, (_, i) => `cap${i}.nothing`))
+      resolveDottedNames(entries, apps, "allow")
+      const first = spy.mock.calls.filter(c => String(c[0]).includes('"cap0.nothing"')).length
+      resolveDottedNames(new Set(["cap0.nothing"]), apps, "allow")
+      expect(first).toBe(1)
+      expect(spy.mock.calls.filter(c => String(c[0]).includes('"cap0.nothing"')).length).toBe(2)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+describe("the opt-in warning reads what the lists read", () => {
+  const optIn = ["acme.items.write"]
+  const mention = (warn: ReturnType<typeof vi.fn>): boolean => warn.mock.calls.some(c => String(c[0]).includes("acme_items_write"))
+  it("the credential's session, as well as the caller", async () => {
+    const warn = vi.fn()
+    const wrapped = withSessionRestrictions(async () => undefined, { get: id => (id === "cred" ? { exposedToolOptIn: optIn } : undefined) }, { apps, warn })
+    await wrapped(undefined, undefined, undefined, undefined, undefined, undefined, "cred")
+    expect(mention(warn)).toBe(true)
+  })
+  it("a caller still starting, from what its spawn staged", async () => {
+    const { stageSpawningCaller } = await import("../spawn/caller-context.js")
+    const unstage = stageSpawningCaller("starting", { exposedToolOptIn: optIn })
+    try {
+      const warn = vi.fn()
+      const wrapped = withSessionRestrictions(async () => undefined, { get: () => undefined }, { apps, warn })
+      await wrapped(undefined, "starting")
+      expect(mention(warn)).toBe(true)
+    } finally {
+      unstage()
+    }
+  })
+})
+
+describe("a step outside a launcher's lists", () => {
+  const launchers = [{ sessionId: "sl", proved: true }]
+  const sessions = { get: (id: string) => (id === "sl" ? ({ id, toolRestrictions: { allowTools: ["acme.items.list"] } } as never) : undefined) }
+  it("resolves a name written with dots like the mount does", async () => {
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    expect(listsRefusal({ tool: "items.list", names: ["acme_items_list"], launchers, sessions, apps })).toBeUndefined()
+    expect(listsRefusal({ tool: "acme.report", names: ["acme_report"], launchers, sessions, apps })).toMatch(/outside the tool lists/)
   })
 })

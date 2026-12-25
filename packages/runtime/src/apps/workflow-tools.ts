@@ -104,7 +104,7 @@ export async function resolveAppToolsForWorkflow(
         }
         // The recorded tool lists of each starting session, as for a daemon tool step; a session that is gone refuses the step.
         if (approvalDeps.sessions !== undefined) {
-          const listed = listsRefusal({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions })
+          const listed = listsRefusal({ tool: tool.id, names, launchers, sessions: approvalDeps.sessions, apps: () => appRegistry.listApps() })
           if (listed !== undefined) throw new Error(listed)
         }
         // The call is made for the latest of them (the one that is told of the run); the others are asked the same questions.

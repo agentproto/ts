@@ -4,8 +4,8 @@ import { closure } from "./bundle.mjs"
 import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
 import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
-import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, interruptRetryable, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, promptTurn, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { firstErrorLine, makeCell, renderMatrix } from "./contract.mjs"
+import { COUNT_TO, interruptRetryable, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, judgeDefaultTurn, parseHandshake, postureEvidence, promptTurn, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -305,6 +305,76 @@ test("C12: a missing declared model can be refused before a session starts", asy
   assert.equal(result.evidence.defaultRefusal, refusal(defaultModel))
   assert.equal((await run(refusal("anthropic/another-model"))).status, "fail")
   assert.equal((await run("agent_start: transport closed")).status, "fail")
+})
+
+const DECLARED = "anthropic/claude-sonnet-5-5"
+const RAN = "opencode/big-pickle"
+const NOT_FOUND = `Invalid params: model not found: ${DECLARED}`
+const fallbackWarning = ({ requested = DECLARED, reason = NOT_FOUND, running = RAN } = {}) =>
+  `[model] requested "${requested}" was not applied by the adapter (${reason}); the session is running "${running}".`
+const judge = (descriptor, reported = RAN) => judgeDefaultTurn({ declared: DECLARED, reported, descriptor: { model: RAN, ...descriptor } })
+const SILENT = /ran .*, not the declared default anthropic\/claude-sonnet-5-5 \(a silent vendor default\)/
+
+test("C12: a fallback that names both models, for a declared model that does not exist here, is accepted", () => {
+  const warning = fallbackWarning()
+  assert.deepEqual(judge({ warnings: ["unrelated", warning] }), { fallback: { declared: DECLARED, ran: RAN, warning } })
+  assert.deepEqual(judge({ warnings: [warning], modelApplyRejection: { requested: DECLARED, reason: NOT_FOUND } }).fallback?.ran, RAN)
+})
+
+test("C12: a fallback without a warning naming both models stays a silent vendor default", () => {
+  assert.match(judge({}).error, SILENT)
+  assert.match(judge({ warnings: ["[model] something else"] }).error, SILENT)
+  assert.match(judge({ modelApplyRejection: { requested: DECLARED, reason: NOT_FOUND } }).error, SILENT)
+  assert.match(judge({ warnings: [fallbackWarning({ requested: "anthropic/another" })] }).error, SILENT)
+  assert.match(judge({ warnings: [`[model] requested "${DECLARED}" was not applied by the adapter (${NOT_FOUND}); the session is running the adapter's default model.`] }).error, SILENT)
+})
+
+test("C12: a turn that reports another model than the session recorded is refused", () => {
+  assert.match(judge({ warnings: [fallbackWarning()] }, "opencode/other").error, SILENT)
+  assert.match(judge({ model: "opencode/other", warnings: [fallbackWarning()] }).error, SILENT)
+  assert.match(judge({ model: undefined, warnings: [fallbackWarning()] }).error, SILENT)
+})
+
+test("C12: a fallback for any other cause than a missing model is refused", () => {
+  for (const reason of ["429 Too Many Requests", "transport closed", "model not found: anthropic/another", `429 while loading: model not found: ${DECLARED}`]) {
+    assert.match(judge({ warnings: [fallbackWarning({ reason })] }).error, SILENT, reason)
+  }
+  // The structured cause wins over the text.
+  assert.match(judge({ warnings: [fallbackWarning()], modelApplyRejection: { requested: DECLARED, reason: "429 Too Many Requests" } }).error, SILENT)
+})
+
+test("C12: the declared default still passes, and a turn with no model still fails", () => {
+  assert.deepEqual(judge({}, DECLARED), {})
+  assert.deepEqual(judge({}, "claude-sonnet-5-5"), {})
+  assert.match(judge({ warnings: [fallbackWarning()] }, null).error, /without reporting its model/)
+})
+
+test("C12: a named fallback shows in the evidence and in the report", async () => {
+  const warning = fallbackWarning()
+  let calls = 0
+  const original = globalThis.fetch
+  globalThis.fetch = async () => {
+    const events = calls++ === 0 ? [] : [{ kind: "usage_snapshot", model: RAN, source: "none" }, { kind: "turn-end", reason: "completed" }]
+    return { ok: true, status: 200, json: async () => ({ events, complete: true }) }
+  }
+  try {
+    const result = await c12Model({
+      lane: { adapter: "opencode", model: RAN },
+      caps: { defaultModel: DECLARED },
+      shared: { mainTurn: { turnEnds: ["completed"], reportedModel: RAN, models: [RAN] } },
+      sessions: [],
+      placementArgs: () => ({}),
+      daemon: { port: 1, token: "t", async call(tool) { return tool === "agent_start" ? { id: "s1", model: RAN, warnings: [warning] } : {} } },
+    })
+    assert.equal(result.status, "pass")
+    assert.deepEqual(result.evidence.defaultFallback, { declared: DECLARED, ran: RAN, warning })
+    const cell = makeCell({ adapter: "opencode", scenario: "C12", ...result })
+    const report = renderMatrix({ placement: "e2b", cells: [cell], gate: { ok: true, reasons: [] } })
+    assert.match(report, /C12 model \| pass \(see note\)/)
+    assert.match(report, /named fallback: declared anthropic\/claude-sonnet-5-5, ran opencode\/big-pickle/)
+  } finally {
+    globalThis.fetch = original
+  }
 })
 
 test("posture evidence lists tool calls, permission requests and the session mode, capped", () => {

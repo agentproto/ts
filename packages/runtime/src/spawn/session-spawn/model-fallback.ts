@@ -2,8 +2,8 @@ import { getAuthProfile } from "@agentproto/auth"
 import { profileAllowsModelId } from "../../accounts/profile-model-allowlist.js"
 import type { RouteSpec } from "../../config/session-config.js"
 import { resetContextWindowForModel } from "../../context-window.js"
-import { MODEL_WARNING_PREFIX, modelApplyMismatch, modelApplyWarning } from "../../model-apply-mismatch.js"
-import type { SessionDescriptor } from "../../sessions/contract.js"
+import { modelApplyMismatch, modelApplyWarning } from "../../model-apply-mismatch.js"
+import type { AgentSessionLike, SessionDescriptor } from "../../sessions/contract.js"
 
 /** The part of a session's record that says which model runs, and by which route. */
 export type ModelFields = Pick<SessionDescriptor, "model" | "activeModel" | "route" | "modelApplyRejection">
@@ -17,7 +17,7 @@ export type ModelFields = Pick<SessionDescriptor, "model" | "activeModel" | "rou
  * (worktree) start, which patches a record made before the harness answered.
  */
 export async function startedModelFields(input: {
-  session: Parameters<typeof modelApplyMismatch>[0] & { modelApplyRejection?: { requested: string; reason: string } }
+  session: Parameters<typeof modelApplyMismatch>[0] & Pick<AgentSessionLike, "modelApplyRejection">
   /** The model that was sent: the request, else the manifest's default. */
   sentModel: string | undefined
   /** Nobody asked for `sentModel`, see `RouteAwareLaunchConfig.modelIsDefault`. */
@@ -44,7 +44,7 @@ export async function startedModelFields(input: {
     !profileAllowsModelId(profile, reportedModel, { ...(route?.gateway ? { route: route.gateway } : {}) })
   ) {
     warnings.push(
-      `${MODEL_WARNING_PREFIX}adapter is running "${reportedModel}", which auth profile ` +
+      `[model] adapter is running "${reportedModel}", which auth profile ` +
         `"${profile.id}" does not allow; this session may bill outside the profile's curation.`,
     )
   }
