@@ -246,16 +246,20 @@ describe("a workflow step on an adapter that takes a token", () => {
     const g = await boot({ resolveAgentAdapter: (async () => null) as AgentAdapterResolver })
     await configure({ requireProof: ["session:spawn"] })
     const run = await runStep(g)
+    // A working directory of its own, so that the call is not stopped for want of one before the proof is looked at.
+    const spawnCwd = await mkdtemp(join(tmpdir(), "step-token-spawn-"))
+    dirs.push(spawnCwd)
     const call = async (token?: string): Promise<string> => {
       const client = new Client({ name: "spawn-proof", version: "0" })
       await client.connect(new StreamableHTTPClientTransport(new URL(`${g.url}/mcp`), { requestInit: { headers: { [CALLER_SESSION_ID_HEADER]: run.id!, ...(token ? { [SESSION_TOKEN_HEADER]: token } : {}) } } }))
-      const r = (await client.callTool({ name: "agent_start", arguments: { adapter: "no-such-adapter", prompt: "x" } }).catch((e: Error) => ({ content: [{ text: e.message }] }))) as { content?: Array<{ text?: string }> }
+      const r = (await client.callTool({ name: "agent_start", arguments: { adapter: "no-such-adapter", prompt: "x", cwd: spawnCwd } }).catch((e: Error) => ({ content: [{ text: e.message }] }))) as { content?: Array<{ text?: string }> }
       await client.close()
       return (r.content ?? []).map(c => c.text ?? "").join(" ")
     }
     const proven = await call(tokenOf(run.started[0]!))
     expect(proven).not.toContain("identity_unverified")
-    expect(proven).toMatch(/not.found|adapter_not_found/i)
+    // Past the proof gate, the call stops where the adapter is looked up (`adapterNotResolvedRefusal`).
+    expect(proven).toContain('harness "no-such-adapter" could not be resolved')
     expect(await call()).toContain("identity_unverified")
   })
 })
