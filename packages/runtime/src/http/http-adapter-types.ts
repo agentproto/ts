@@ -71,6 +71,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  newSession (the ACP wrapper does not forward CLI args to claude).
      *  Adapters that don't support model selection ignore it. */
     model?: string
+    /** `model` is the manifest's default, not a request: the driver may keep
+     *  the CLI's own default when the id is not served on this machine. */
+    modelIsDefault?: boolean
     /** Effort level forwarded from `agent_start`. Effort is
      *  model-dependent — same label ≠ same budget across models; defaults
      *  differ by model. Omit to keep the model's own default. Applied

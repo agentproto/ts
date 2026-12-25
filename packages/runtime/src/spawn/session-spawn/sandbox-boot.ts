@@ -23,6 +23,7 @@ import { join } from "node:path"
 import { createSandboxAgentSessionHost, isSandboxBootCancelledError, isSandboxEgressAllCoolingError, isSandboxBoxGoneError, renamedSandboxKeyError, resolveLifecyclePolicy, SandboxHostBootFailedError, type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
 import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../../sandbox/agent-session-proxy.js"
 import { boxModelApplyRejection } from "../../model-apply-mismatch.js"
+import { boxModelOf } from "./model-fallback.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
 import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
 import { isZeroCostModel } from "../../model-list-store.js"
@@ -94,6 +95,10 @@ export type SandboxBootResult =
        *  (`"resumed via ACP"`). Absent on a fresh spawn or a resume the box
        *  fell back from — never a silent claim of continuity. */
       resumeVia?: string
+      /** The model the box daemon recorded for its session. The host knows no
+       *  adapter default for a box, so a spawn that names no model learns it
+       *  here. Absent from a box that reported none. */
+      model?: string
     }
   | {
       ok: false
@@ -1027,6 +1032,7 @@ export async function bootSandboxAgentSession(opts: {
   }
   let boxResumeVia: string | undefined
   let boxSpawnEnforcedPostures: string[] | undefined
+  let boxModel: string | undefined
   let modelApplyRejection: AgentSessionLike["modelApplyRejection"]
   if (bootCancelled()) {
     revokeRelayGrant()
@@ -1092,6 +1098,7 @@ export async function bootSandboxAgentSession(opts: {
       return cancelBoot()
     }
     boxSpawnEnforcedPostures = boxSpawnEnforcedPosturesOf(remoteDesc)
+    boxModel = boxModelOf(remoteDesc)
     // The box runs another model than the one it was sent: the caller records it
     // and warns, exactly as for a local session (`modelApplyMismatch`).
     modelApplyRejection = boxModelApplyRejection(remoteDesc)
@@ -1317,6 +1324,7 @@ export async function bootSandboxAgentSession(opts: {
     ...(bootNotices.length > 0 ? { notices: bootNotices } : {}),
     ...(bootWarnings.length > 0 ? { warnings: bootWarnings } : {}),
     ...(boxResumeVia ? { resumeVia: boxResumeVia } : {}),
+    ...(boxModel ? { model: boxModel } : {}),
     // BOOTSTRAP P7a — the device provider resolves the paired host's REAL
     // fingerprint at boot (even for a name target); forward it so the
     // caller can stamp `hostFingerprint` on the descriptor.

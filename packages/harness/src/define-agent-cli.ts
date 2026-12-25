@@ -1398,7 +1398,10 @@ export function createAgentCliRuntime(
       if (
         configModel &&
         definition.routeSelection === "derived-from-model" &&
-        arm.modelApplyRejection
+        arm.modelApplyRejection &&
+        // A default nobody asked for, absent from this machine: keep the CLI's
+        // own. Any other reason (rate limit, transport) still refuses.
+        !(opts?.modelIsDefault && MODEL_NOT_SERVED_RE.test(arm.modelApplyRejection.reason))
       ) {
         const { requested, reason } = arm.modelApplyRejection
         await abandonStart()
@@ -1412,7 +1415,8 @@ export function createAgentCliRuntime(
       // the command-apply case today) the SAME guard as the config path
       // above applies: an unacknowledged/failed switch means the session is
       // on a model — and a bill — the operator didn't name, so refuse the
-      // spawn instead of continuing silently.
+      // spawn instead of continuing silently. `modelIsDefault` does not relax
+      // it here, see that option's doc.
       if (optModel && modelApply === "command") {
         // A failed switch is reported, never thrown; only the deadline throws,
         // and it is fatal for every adapter: a CLI that stopped answering here
@@ -1697,6 +1701,9 @@ function filterStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   }
   return out
 }
+
+/** A model-apply rejection meaning "this id does not exist here". */
+const MODEL_NOT_SERVED_RE = /\b(model not found|unknown model)\b/i
 
 /**
  * The spawn-refusal error for a derived-from-model adapter whose explicitly

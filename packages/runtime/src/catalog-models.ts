@@ -50,7 +50,7 @@ import {
 } from "@agentproto/model-catalog/llm"
 import { getAnthropicGatewayPreset } from "@agentproto/provider-presets"
 import { subscriptionSurfaceFor, type AdapterAuthDescriptor } from "./config/spawn-defaults.js"
-import { eligibleProfilesForRoute, spawnEligibilityManifest } from "./eligibility-manifest.js"
+import { eligibleProfilesForRoute, servedWithoutCredential, spawnEligibilityManifest } from "./eligibility-manifest.js"
 import type { RouteSpec } from "./config/session-config.js"
 import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "./router-routes.js"
 import { profileAllowsModelId } from "./accounts/profile-model-allowlist.js"
@@ -722,7 +722,9 @@ export function buildCatalogModels(
     // pays for the turn, not the provider wallet the route would imply.
     const runnable =
       eligible.length > 0 ||
-      (queryAdapter !== undefined && usesOwnCliLogin(queryAdapter.authDescriptor))
+      (queryAdapter !== undefined &&
+        (usesOwnCliLogin(queryAdapter.authDescriptor) ||
+          servedWithoutCredential(queryAdapter.slug, row.route, row.pricing)))
     if (query.runnableOnly && !runnable) continue
 
     const ctx = resolveContextWindow(row.product)

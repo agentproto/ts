@@ -177,6 +177,38 @@ describe("derived-from-model spawn guard (rejected model apply)", () => {
     await session.close()
   })
 
+  describe("a default nobody asked for (modelIsDefault)", () => {
+    const start = (modelIsDefault: boolean) =>
+      createAgentCliRuntime(derivedDef).start({
+        cwd: "/tmp",
+        config: { options: { model: "anthropic/claude-sonnet-4-5" } },
+        modelIsDefault,
+      })
+
+    it("starts on the CLI's own default when the id is not served, and reports it", async () => {
+      armModelApplyRejection = {
+        requested: "anthropic/claude-sonnet-4-5",
+        reason: "Invalid params: model not found: anthropic/claude-sonnet-4-5",
+      }
+      const session = await start(true)
+      expect(session.modelApplyRejection).toEqual(armModelApplyRejection)
+      await session.close()
+    })
+
+    it("still refuses the same id when it was requested", async () => {
+      armModelApplyRejection = {
+        requested: "anthropic/claude-sonnet-4-5",
+        reason: "Invalid params: model not found: anthropic/claude-sonnet-4-5",
+      }
+      await expect(start(false)).rejects.toThrow(/refusing to start on the default model/)
+    })
+
+    it("still refuses when the id is served but could not be applied", async () => {
+      armModelApplyRejection = { requested: "anthropic/claude-sonnet-4-5", reason: "429 rate limit exceeded" }
+      await expect(start(true)).rejects.toThrow(/refusing to start on the default model/)
+    })
+  })
+
   it("does not fire when no model was explicitly requested", async () => {
     // A rejection can only exist when a model was requested; but even if an
     // arm reported one spuriously, the guard keys off the EXPLICIT request.
@@ -238,6 +270,22 @@ describe("derived-from-model spawn guard — apply:'command' (hermes-style)", ()
     ).rejects.toThrow(/refusing to start on the default model/)
     expect(closeCalls).toBe(1)
     expect(lastChild?.kill).toHaveBeenCalledWith("SIGTERM")
+    warnSpy.mockRestore()
+  })
+
+  it("refuses a default nobody asked for too: the reply cannot say the id is not served", async () => {
+    scriptedEvents = [
+      { kind: "text-delta", sessionId: "acp-sess-1", text: "Unknown model: bogus/model" },
+      { kind: "turn-end", sessionId: "acp-sess-1", reason: "completed" },
+    ] as import("../types.js").StreamEvent[]
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await expect(
+      createAgentCliRuntime(commandDerivedDef).start({
+        cwd: "/tmp",
+        config: { options: { model: "bogus/model" } },
+        modelIsDefault: true,
+      }),
+    ).rejects.toThrow(/refusing to start on the default model/)
     warnSpy.mockRestore()
   })
 
