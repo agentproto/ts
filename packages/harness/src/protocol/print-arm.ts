@@ -192,6 +192,7 @@ export function createPrintSession(
         ...(opts.extraReadPaths ? { extraReadPaths: opts.extraReadPaths } : {}),
         ...(opts.fsZones ? { zones: opts.fsZones } : {}),
         label: "print-arm",
+        path: opts.env?.PATH,
       })
       const child = spawn(execBin, execArgs, {
         cwd: opts.cwd,

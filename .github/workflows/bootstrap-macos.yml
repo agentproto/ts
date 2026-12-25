@@ -1,6 +1,10 @@
 name: Bootstrap installer (macOS, no Homebrew)
 
-# Manual only. Runs scripts/bootstrap/install.sh on a macOS runner with
+# `confined-start` runs on pull requests that touch the confinement of agents: a
+# stand-in agent started for real through the OS sandbox (Seatbelt, bubblewrap),
+# with Node and the agent installed where install.sh puts them, in the home.
+#
+# `bootstrap-macos` is manual only. Runs scripts/bootstrap/install.sh on a macOS runner with
 # Homebrew and Node taken off PATH and a brand-new HOME, then a second pass
 # (idempotence) and --uninstall, and prints the wall time of every stage. The
 # numbers are a lower bound for a real first-time machine (datacenter network,
@@ -12,13 +16,53 @@ on:
         description: "AGENTPROTO_CLI_SPEC (version, .tgz path or URL); empty = @agentproto/cli from npm"
         required: false
         default: ""
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/command-sandbox/src/**"
+      - "packages/harness/src/command-sandbox-wrap.ts"
+      - "packages/harness/src/confined-node-paths.ts"
+      - "packages/harness/src/define-agent-cli.ts"
+      - "packages/harness/src/npx-fast-path.ts"
+      - "packages/harness/src/__tests__/confined-node-home.test.ts"
+      - "scripts/bootstrap/install.sh"
+      - ".github/workflows/bootstrap-macos.yml"
 
 permissions:
   contents: read
 
 jobs:
+  confined-start:
+    name: Confined agent start (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install bubblewrap
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          # Ubuntu 24.04 keeps unprivileged user namespaces, which bwrap needs, closed by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@agentproto/harness^..." -r build
+      - run: pnpm --filter @agentproto/harness exec vitest run confined-node-home.test.ts
+        env:
+          CONFINED_START_REQUIRED: "1"
+
   bootstrap-macos:
     name: Bootstrap installer (macOS)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

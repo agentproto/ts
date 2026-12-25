@@ -13,8 +13,9 @@
  * (`protocol/print-arm.ts`).
  */
 
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import {
   loadAdapterSpawnSandboxConfig,
   resolveCommandSandbox,
@@ -23,6 +24,7 @@ import {
   type SandboxWriteScope,
   type SandboxZones,
 } from "@agentproto/command-sandbox"
+import { confinedNodeReadPaths } from "./confined-node-paths.js"
 
 /**
  * Directories OUTSIDE the workspace, under `$HOME`, that a confined adapter
@@ -159,6 +161,20 @@ export function resolveUnreadablePaths(paths: readonly string[], home: string = 
   })
 }
 
+/**
+ * bwrap shows only what is bound, so a link such as `<prefix>/bin/npx` does not
+ * exist in there even though the script it leads to does: name the script.
+ */
+function visibleBin(bin: string, granted: readonly string[]): string {
+  if (!isAbsolute(bin)) return bin
+  try {
+    const target = realpathSync(bin)
+    return granted.some(p => target.startsWith(`${p}/`)) ? target : bin
+  } catch {
+    return bin
+  }
+}
+
 export interface WrapAgentCliSpawnOptions {
   /**
    * `undefined` ⇒ this call site didn't explicitly choose a mode — falls
@@ -209,6 +225,9 @@ export interface WrapAgentCliSpawnOptions {
   unreadable?: string[]
   /** Adapter/arm identifier for the fail-closed error message. */
   label: string
+  /** The child's PATH: tells which node it will run on (see
+   *  `confined-node-paths.ts`). Defaults to this process's. */
+  path?: string | undefined
 }
 
 function effectiveSpawnSandboxMode(
@@ -305,12 +324,19 @@ export async function wrapAgentCliSpawn(
     )
   }
   const fileCfg = opts.zones ? undefined : cfg
+  const nodePaths = confinedNodeReadPaths({
+    bin,
+    args,
+    path: opts.path ?? process.env.PATH,
+    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden } : {}),
+  })
   const policy: SandboxPolicy = {
     workspace: opts.cwd,
     extraReadPaths: [
       ...defaultToolchainReadPaths(),
       ...(fileCfg?.extraReadPaths ?? []),
       ...(opts.extraReadPaths ?? []),
+      ...nodePaths,
     ],
     extraWritePaths: [
       ...defaultToolchainWritePaths(),
@@ -322,6 +348,6 @@ export async function wrapAgentCliSpawn(
     ...(unreadable ? { unreadable } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
-  const wrapped = backend.wrap([bin, ...args], policy)
+  const wrapped = backend.wrap([backend.id === "bwrap" ? visibleBin(bin, nodePaths) : bin, ...args], policy)
   return [wrapped[0] ?? bin, wrapped.slice(1)]
 }
