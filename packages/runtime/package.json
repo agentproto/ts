@@ -220,6 +220,11 @@
       "import": "./dist/app-data-location.mjs",
       "default": "./dist/app-data-location.mjs"
     },
+    "./app-provision-trial": {
+      "types": "./dist/app-provision-trial.d.ts",
+      "import": "./dist/app-provision-trial.mjs",
+      "default": "./dist/app-provision-trial.mjs"
+    },
     "./app-data-markers": {
       "types": "./dist/app-data-markers.d.ts",
       "import": "./dist/app-data-markers.mjs",

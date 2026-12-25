@@ -62,6 +62,7 @@ export default createTsupConfig({
     "app-secrets": "src/apps/secret-resolution.ts",
     "app-data-plan": "src/apps/data-plan.ts",
     "app-data-location": "src/apps/data-location.ts",
+    "app-provision-trial": "src/apps/install/trial-engine.ts",
     "app-data-markers": "src/apps/data-markers.ts",
     "app-mcp-server": "src/apps/mcp-server.ts",
     "tool-surface": "src/tools/tool-surface.ts",
