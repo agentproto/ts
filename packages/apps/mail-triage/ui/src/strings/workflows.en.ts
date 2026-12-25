@@ -20,6 +20,7 @@ export const workflowsEn = {
   "workflows.routine.notRegistered": "Not registered on this host",
   "workflows.runNow": "Run now",
   "workflows.runNow.working": "Starting",
+  "workflows.runNow.noRun": "The routine did not say which run it started, so no session is shown.",
   "workflows.runNow.started": "Started",
   "workflows.runNow.failed.title": "The run did not start",
   "workflows.runNow.failed.body": "Check that the app is installed and its routine registered, then try again.",

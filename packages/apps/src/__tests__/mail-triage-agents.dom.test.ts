@@ -75,7 +75,29 @@ const runs = {
     { runId: "run-other", workflowId: "other-workflow", status: "done", startedAt: "2026-12-22T08:00:00.000Z" },
   ],
 }
-const status = (args: Record<string, unknown>) => ok({ runId: args.runId, sessionId: args.runId === "run-new" ? "sess_new" : "sess_old" })
+/**
+ * `workflow_status` in its real shape (`WorkflowRun`, packages/run/src/run-types.ts):
+ * no top-level session; each step carries its own, and a finished run lists
+ * them under `result.sessionIds`. run-new is still on its steps, run-old only
+ * in its result.
+ */
+const status = (args: Record<string, unknown>) =>
+  args.runId === "run-new"
+    ? ok({
+        runId: "run-new",
+        workflowId: "@agentproto/mail-triage/draft-reply",
+        status: "failed",
+        startedAt: "2026-12-21T08:00:00.000Z",
+        stages: [{ index: 0, status: "failed", steps: [{ index: 0, label: "classify", status: "done" }, { index: 1, label: "draft", status: "failed", sessionId: "sess_new" }] }],
+      })
+    : ok({
+        runId: args.runId,
+        workflowId: "@agentproto/mail-triage/draft-reply",
+        status: "done",
+        startedAt: "2026-12-20T08:00:00.000Z",
+        stages: [{ index: 0, status: "done", steps: [{ index: 0, label: "draft", status: "done" }] }],
+        result: { sessionIds: ["sess_old"] },
+      })
 
 describe("Workflows page", () => {
   it("lists the manifest's workflows with their steps and agents", async () => {
@@ -93,6 +115,7 @@ describe("Workflows page", () => {
     const lines = all(doc, "#view [data-workflow=draft-reply] [data-run]")
     expect(lines.map(l => l.getAttribute("data-run"))).toEqual(["run-new", "run-old"])
     expect(lines[0]!.querySelector("[data-slot=session] code")?.textContent).toBe("sess_new")
+    expect(lines[1]!.querySelector("[data-slot=session] code")?.textContent).toBe("sess_old")
     expect(lines[0]!.querySelector("[data-status]")?.textContent).toBe("Failed")
     expect(doc.querySelector("#view [data-run=run-other]")).toBeNull()
     expect(calls.filter(c => c.tool === "workflow_status").map(c => c.args.runId).sort()).toEqual(["run-new", "run-old"])
@@ -150,6 +173,17 @@ describe("Workflows page renderer, with routines", () => {
     expect(html).toContain("<code>sess_run_1</code>")
   })
 
+  it("says no session was named, and shows none, when Run now started no known run", async () => {
+    const html = (await render())(manifest, {
+      runs: { kind: "ready", runs: {} },
+      routines: { kind: "ready", routines: [{ id: "morning", ref: "@agentproto/mail-triage/morning", enabled: true, schedule: "0 8 * * *" }] },
+      runNow: { routine: "morning", step: "started" },
+    })
+    expect(html).toContain('data-state="no-run"')
+    expect(html).toContain("The routine did not say which run it started, so no session is shown.")
+    expect(html).not.toContain('data-slot="session"')
+  })
+
   it("keeps the declared routines visible, not measured, when the host cannot list them", async () => {
     const html = (await render())(manifest, { runs: { kind: "ready", runs: {} }, routines: { kind: "error" } })
     expect(html).toContain('data-routine="morning"')
@@ -164,6 +198,8 @@ describe("automation helpers", () => {
       runIdFromSummary(summary: string): string | undefined
       isAppRoutine(entry: Record<string, unknown>, id: string): boolean
       isWorkflow(workflowId: string, id: string): boolean
+      runSessionId(status: unknown): string | undefined
+      runRoutineNow(ref: string): Promise<{ runId?: string; session?: string }>
     }
 
   it("reads the run id a routine trigger's summary names", async () => {
@@ -181,5 +217,57 @@ describe("automation helpers", () => {
     expect(a.isWorkflow("draft-reply", "draft-reply")).toBe(true)
     expect(a.isWorkflow("@agentproto/mail-triage/draft-reply", "draft-reply")).toBe(true)
     expect(a.isWorkflow("draft-reply-two", "draft-reply")).toBe(false)
+    expect(a.isWorkflow("@other/draft-reply", "draft-reply")).toBe(false)
+    expect(a.isWorkflow("@other/mail-triage/draft-reply", "draft-reply")).toBe(false)
+    expect(a.isWorkflow("other:draft-reply", "draft-reply")).toBe(false)
+  })
+
+  it("reads the session of the real workflow_status shape: a step's, else the result's, never a top-level one", async () => {
+    const a = await load()
+    const step = (sessionId?: string) => ({ index: 0, label: "draft", status: "done", ...(sessionId ? { sessionId } : {}) })
+    expect(a.runSessionId({ runId: "r", stages: [{ index: 0, status: "done", steps: [step(), step("sess_a")] }, { index: 1, status: "done", steps: [step("sess_b")] }] })).toBe("sess_a")
+    expect(a.runSessionId({ runId: "r", stages: [{ index: 0, status: "done", steps: [step()] }], result: { sessionIds: ["sess_r"] } })).toBe("sess_r")
+    expect(a.runSessionId({ runId: "r", stages: [], sessionId: "invented" })).toBeUndefined()
+    expect(a.runSessionId(null)).toBeUndefined()
+  })
+
+  describe("runRoutineNow", () => {
+    const g = globalThis as { window?: unknown }
+    let saved: unknown
+    let calls: { tool: string; args: Record<string, unknown> }[]
+    const connectWith = async (answers: Record<string, unknown>) => {
+      calls = []
+      saved = g.window
+      g.window = {
+        McpApp: {
+          connect: () =>
+            Promise.resolve({
+              callTool: (_name: string, args: Record<string, unknown>) => {
+                const inner = args as { tool: string; args: Record<string, unknown> }
+                calls.push({ tool: inner.tool, args: inner.args })
+                return Promise.resolve(answers[inner.tool] ?? { content: [{ type: "text", text: "no handler" }], isError: true })
+              },
+            }),
+        },
+      }
+      const bridge = (await import(/* @vite-ignore */ join(UI_SRC, "bridge.ts"))) as { connect(): Promise<void> }
+      await bridge.connect()
+    }
+    afterEach(() => {
+      g.window = saved
+    })
+
+    it("returns no run and no session, and guesses none from the latest runs, when the trigger names no run", async () => {
+      await connectWith({ routine_trigger: ok({ ok: true, summary: "tool 'agent_start' ok" }), workflow_list: ok(runs) })
+      const a = await load()
+      expect(await a.runRoutineNow("@agentproto/mail-triage/morning")).toEqual({})
+      expect(calls.map(c => c.tool)).toEqual(["routine_trigger"])
+    })
+
+    it("returns the named run and the session its steps carry", async () => {
+      await connectWith({ routine_trigger: ok({ ok: true, summary: JSON.stringify({ runId: "run-new" }) }), workflow_status: status({ runId: "run-new" }) })
+      const a = await load()
+      expect(await a.runRoutineNow("@agentproto/mail-triage/morning")).toEqual({ runId: "run-new", session: "sess_new" })
+    })
   })
 })

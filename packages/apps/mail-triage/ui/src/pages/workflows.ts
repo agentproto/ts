@@ -62,6 +62,7 @@ function runNowArea(routine: RoutineView, runNow: RunNowState | undefined): stri
   if (mine?.step === "failed") {
     return `<div class="as-issue as-issue--warn" data-slot="run-now" data-state="workflows.runNow.failed.title"><div class="as-copy"><strong>${escapeHtml(t("workflows.runNow.failed.title"))}</strong><small>${escapeHtml(t("workflows.runNow.failed.body"))}</small><div class="as-actions">${button}</div></div></div>`
   }
+  if (mine?.step === "started" && !mine.runId) return `${button}<p data-slot="run-now" data-state="no-run">${escapeHtml(t("workflows.runNow.started"))}. ${escapeHtml(t("workflows.runNow.noRun"))}</p>`
   if (mine?.step === "started") return `${button}<p data-slot="run-now">${escapeHtml(t("workflows.runNow.started"))}. ${sessionText(mine.session)}</p>`
   return button
 }

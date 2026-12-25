@@ -90,9 +90,13 @@ export interface WorkflowRunView {
 
 const RUNS_PER_WORKFLOW = 5
 
-/** Whether a run's `workflowId` names the app workflow `id` (bare, or under a scope). */
+/**
+ * Whether a run's `workflowId` names this app's workflow `id`: the bare id the
+ * app registry lists it under, or the id scoped by this app. No suffix match,
+ * so another app's `@other/<id>` is not ours.
+ */
 export function isWorkflow(workflowId: string, id: string): boolean {
-  return workflowId === id || workflowId.endsWith(`/${id}`) || workflowId.endsWith(`:${id}`)
+  return workflowId === id || workflowId === `${APP_ID}/${id}`
 }
 
 function startedMs(run: WorkflowRunView): number {
@@ -100,9 +104,29 @@ function startedMs(run: WorkflowRunView): number {
   return Number.isNaN(ms) ? 0 : ms
 }
 
+/**
+ * The session of a `workflow_status` answer. The run carries no top-level
+ * session (`WorkflowRun` in packages/run/src/run-types.ts): each step has its
+ * own `stages[].steps[].sessionId`, and a finished run lists them under
+ * `result.sessionIds`. Takes the first step's, else the first listed.
+ */
+export function runSessionId(status: unknown): string | undefined {
+  const run = rec(status)
+  const stages = Array.isArray(run.stages) ? run.stages : []
+  for (const stage of stages) {
+    const steps = rec(stage).steps
+    for (const step of Array.isArray(steps) ? steps : []) {
+      const id = str(rec(step).sessionId)
+      if (id) return id
+    }
+  }
+  const ids = rec(run.result).sessionIds
+  return Array.isArray(ids) ? str(ids[0]) : undefined
+}
+
 async function sessionOf(runId: string): Promise<string | undefined> {
   try {
-    return str(rec(await callApp("workflow_status", { runId })).sessionId)
+    return runSessionId(await callApp("workflow_status", { runId }))
   } catch {
     return undefined
   }
@@ -150,25 +174,17 @@ export interface RunNowResult {
 }
 
 /**
- * Fires a routine now, the same target its schedule fires. The run id is read
- * from the trigger's summary, else taken as the newest workflow run; its
- * session comes from `workflow_status`. Throws when the trigger fails.
+ * Fires a routine now, the same target its schedule fires. The run id is the
+ * one the trigger's summary names, and its session comes from
+ * `workflow_status`. When the summary names no run (an agent target, or a
+ * tool that does not say), no run and no session are returned: guessing from
+ * the host's latest runs could show another run's session. Throws when the
+ * trigger fails.
  */
 export async function runRoutineNow(ref: string): Promise<RunNowResult> {
   const res = rec(await callApp("routine_trigger", { routineId: ref }))
   if (res.ok === false) throw new Error(str(res.summary) ?? "routine trigger failed")
-  let runId = runIdFromSummary(str(res.summary) ?? "")
-  if (!runId) {
-    try {
-      const newest = rows(await callApp("workflow_list", {}), "items", "runs")
-        .map(rec)
-        .filter(r => str(r.runId))
-        .sort((a, b) => new Date(b.startedAt as string | number).getTime() - new Date(a.startedAt as string | number).getTime())[0]
-      runId = newest ? str(newest.runId) : undefined
-    } catch {
-      runId = undefined
-    }
-  }
+  const runId = runIdFromSummary(str(res.summary) ?? "")
   if (!runId) return {}
   const session = await sessionOf(runId)
   return { runId, ...(session ? { session } : {}) }

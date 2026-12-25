@@ -22,6 +22,7 @@ export const workflowsFr: Record<keyof typeof workflowsEn, string> = {
   "workflows.routine.notRegistered": "Pas enregistrée sur cet hôte",
   "workflows.runNow": "Lancer maintenant",
   "workflows.runNow.working": "Lancement",
+  "workflows.runNow.noRun": "La routine n'a pas dit quelle exécution elle a lancée, aucune session n'est donc affichée.",
   "workflows.runNow.started": "Lancée",
   "workflows.runNow.failed.title": "L'exécution n'a pas démarré",
   "workflows.runNow.failed.body": "Vérifiez que l'app est installée et sa routine enregistrée, puis réessayez.",
