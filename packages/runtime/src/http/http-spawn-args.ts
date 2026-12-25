@@ -26,7 +26,7 @@ import type { SandboxSpecInput, SpawnAgentSessionInput } from "../spawn/session-
 import { coerceNotifyParent, NOTIFY_PARENT_EVENTS } from "../spawn/agent-start-schema.js"
 import type { RestartPolicy } from "../sessions/types.js"
 import type { DefaultsAdapterAuthConfig } from "../config/spawn-defaults.js"
-import { unknownAuthKeys } from "../accounts/spawn-auth-intent.js"
+import { unknownAccessKeys, unknownAuthKeys } from "../accounts/spawn-auth-intent.js"
 import {
   attachFieldSchema,
   commandSandboxSchema,
@@ -693,7 +693,7 @@ function parseOptionsField(
  *  smuggle anything unexpected into the resolved spawn config. */
 function parseAuthField(
   raw: unknown,
-): (DefaultsAdapterAuthConfig & { profile?: string; profileRef?: string }) | undefined {
+): (DefaultsAdapterAuthConfig & { profile?: unknown; profileRef?: unknown }) | undefined {
   const value = typeof raw === "string" ? tryParseJson(raw) : raw
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   const obj = value as Record<string, unknown>
@@ -702,11 +702,10 @@ function parseAuthField(
   const apiKey = typeof obj.apiKey === "string" ? obj.apiKey : undefined
   // The deprecated auth-profile aliases the spawn core folds into
   // `access.profileRef` — kept so the HTTP route does not silently drop an
-  // account the caller meant to pin. Any OTHER unknown key is still dropped
+  // account the caller meant to pin. Forwarded raw: the core reports a
+  // malformed one. Any OTHER unknown key is still dropped
   // (and reported as a warning by the caller, see `unknownAuthKeys`).
-  const profile = typeof obj.profile === "string" && obj.profile.length > 0 ? obj.profile : undefined
-  const profileRef =
-    typeof obj.profileRef === "string" && obj.profileRef.length > 0 ? obj.profileRef : undefined
+  const { profile, profileRef } = obj
   // Forward the other credential keys the MCP `agent_start` route already
   // honors, so a valid `auth.source` / `auth.provider` is not silently dropped
   // here while `unknownAuthKeys` treats it as known.
@@ -796,7 +795,10 @@ function parseAccessField(raw: unknown): { profileRef?: string; profileRefs?: st
     const refs = record.profileRefs.filter((r): r is string => typeof r === "string" && r.length > 0)
     if (refs.length > 0) out.profileRefs = refs
   }
-  return out.profileRef !== undefined || out.profileRefs !== undefined ? out : undefined
+  // Unknown keys go through so the spawn core refuses or reports them, as it
+  // does for the MCP tool.
+  for (const key of unknownAccessKeys(record)) Object.assign(out, { [key]: record[key] })
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /** Parse the `inference` body field — the HTTP twin of the MCP `agent_start`
@@ -934,9 +936,10 @@ function parseCommandSandboxField(raw: unknown): SandboxMode | undefined {
 
 /** Body-level rejections for `POST /sessions/agent` / `POST /sessions/chat`,
  *  checked before spawning. Only fields where silently dropping a bad value
- *  would be unsafe land here — today just `commandSandbox`: a typo'd mode
- *  would otherwise spawn the adapter unconfined while the caller believes
- *  it's confined. Returns the 400 body, or undefined when the body is fine. */
+ *  would be unsafe land here: a typo'd `commandSandbox` would spawn the
+ *  adapter unconfined while the caller believes it's confined, a malformed
+ *  `auth` or `access` would bill the default account. Returns the 400
+ *  body, or undefined when the body is fine. */
 export function invalidSpawnHttpField(
   b: Record<string, unknown>,
 ): { error: string; message: string } | undefined {
@@ -958,6 +961,19 @@ export function invalidSpawnHttpField(
       return {
         error: "invalid_command_sandbox",
         message: `commandSandboxUnreadable must be 1 to 64 absolute paths (or "~/…"): ${parsed.error.issues[0]?.message ?? "invalid"}.`,
+      }
+    }
+  }
+  // Dropping either one would bill the default account. The value is never
+  // echoed: a caller may have put a secret there.
+  for (const field of ["auth", "access"] as const) {
+    const raw = b[field]
+    if (raw === undefined || raw === null || raw === "") continue
+    const value = typeof raw === "string" ? tryParseJson(raw) : raw
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return {
+        error: `invalid_${field}`,
+        message: `${field} must be an object. To select a billing profile pass access.profileRef: { "access": { "profileRef": "<id>" } }.`,
       }
     }
   }

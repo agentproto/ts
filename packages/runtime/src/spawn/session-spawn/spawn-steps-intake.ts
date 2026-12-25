@@ -8,7 +8,7 @@ import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-a
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
 import { loadWorkspacesConfig, findWorkspace, findWorkspaceByPath, getActiveWorkspace, type WorkspaceRemote } from "../../config/workspaces-config.js"
-import { resolveSpawnAuthIntent } from "../../accounts/spawn-auth-intent.js"
+import { isCompleteExplicitCredential, resolveSpawnAuthIntent } from "../../accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "../../git/identity.js"
 import { isPrimaryCheckout, isSharedDirtyCwd } from "../../git/checkout-signals.js"
 import { type DefaultsAdapterAuthConfig } from "../../config/spawn-defaults.js"
@@ -95,6 +95,7 @@ export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult |
   // preset, AGENT.md manifest, config). The profile gate evaluates only what
   // the caller asked for, never operator or author configuration.
   ctx.requestedAccess = ctx.input.access
+  ctx.requestedAuth = ctx.input.auth
   const slotDeps = {
     ...(deps.loadAccountSlots ? { loadAccountSlots: deps.loadAccountSlots } : {}),
     ...(deps.accountHealth ? { accountHealth: deps.accountHealth } : {}),
@@ -344,20 +345,29 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
           details: { presetCode: err.code },
         }
       : undefined
-  let pinnedProfile: string | undefined
+  let pinnedProfile = false
+  // A complete explicit credential in the request outranks a DEFAULT preset's
+  // profile (of either store), as an explicit profile does. A profile the
+  // caller named, in `access` or through a named preset, stays: the launch
+  // step refuses that contradiction.
+  const explicitCredential = isCompleteExplicitCredential(ctx.requestedAuth)
+  let dropDefaultAccess = false
   /** Set when the harness default preset supplies the billing account: the
    *  spawn applies it silently by design, so this notice makes the origin
    *  explicit in the caller-visible warnings. */
   let harnessDefaultPresetNotice: string | undefined
   try {
-    pinnedProfile = resolveWith().config.access?.profileRef
+    const { config, layers } = resolveWith()
+    const access: { profileRef?: string; profileRefs?: string[] } | undefined = config.access
+    pinnedProfile = Boolean(access?.profileRef) || (access?.profileRefs?.length ?? 0) > 0
+    dropDefaultAccess = explicitCredential && layers.access?.startsWith("preset-default:") === true
   } catch (err) {
     const refusal = presetRefusal(err)
     if (refusal) return refusal
     throw err
   }
   let harnessPreset: HarnessPresetOverlay | undefined
-  if (!cloudResolved && !pinnedProfile) {
+  if (!cloudResolved && !pinnedProfile && !explicitCredential) {
     const preset = await getDefaultHarnessPreset(ctx.input.harness ?? ctx.input.adapter)
     if (preset) {
       // A default preset that bills through a since-disabled (or deleted)
@@ -415,6 +425,7 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
   let sessionConfig: SessionConfigAxes
   try {
     sessionConfig = resolveWith(harnessPreset).config
+    if (dropDefaultAccess) delete sessionConfig.access
   } catch (err) {
     const refusal = presetRefusal(err)
     if (refusal) return refusal

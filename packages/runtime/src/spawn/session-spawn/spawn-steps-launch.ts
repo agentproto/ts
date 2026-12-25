@@ -11,6 +11,7 @@ import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubs
 import { loadImportedSkills, resolveSessionSkills, type ResolvedSessionSkill } from "../../skill-imports.js"
 import { buildRouteAwareLaunchConfig, modelIdInputs, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
+import { authProfileConflict, authSettingsIgnoredByProfile } from "../../accounts/spawn-auth-intent.js"
 import { getProviderKey } from "../../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { checkModelAdapterEligibility, checkModelWalletEligibility, modelAdapterIncompatibleMessage, modelWalletIneligibleMessage } from "../../catalog-models.js"
@@ -570,6 +571,25 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   // unchanged while the profile-resolved gateway also drives wire routing.
   let profileResolvedRoute: RouteSpec | undefined
   if (resolved && (ctx.input.access?.profileRef || ctx.input.access?.profileRefs?.length) && !cloudResolved) {
+    // The profile pays, so an `auth` credential or mode the request named must
+    // agree with it: refused here, whatever layer the profile came from.
+    const conflictProfile = {
+      refs: ctx.input.access.profileRefs?.length
+        ? ctx.input.access.profileRefs
+        : [ctx.input.access.profileRef!],
+      requested: Boolean(ctx.requestedAccess?.profileRef || ctx.requestedAccess?.profileRefs?.length),
+    }
+    const authConflict = (method?: AuthMethod): SpawnAgentSessionResult | undefined => {
+      const message = authProfileConflict(ctx.requestedAuth, {
+        ...conflictProfile,
+        ...(method !== undefined ? { method } : {}),
+      })
+      return message !== undefined
+        ? { ok: false, code: "access_profile_conflict", message: `agent_start: ${message}` }
+        : undefined
+    }
+    const credentialConflict = authConflict()
+    if (credentialConflict) return credentialConflict
     let result = await resolveAccessProfileAuth({
       adapter: ctx.input.adapter,
       ...(ctx.input.access?.profileRef ? { profileRef: ctx.input.access.profileRef } : {}),
@@ -607,6 +627,10 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
         ...(result.details ? { details: result.details } : {}),
       }
     }
+    const modeConflict = authConflict(result.accessProfileEcho.method)
+    if (modeConflict) return modeConflict
+    const ignoredSettings = authSettingsIgnoredByProfile(ctx.requestedAuth, result.accessProfileEcho.profileRef)
+    if (ignoredSettings !== undefined) ctx.spawnWarnings.push(`agent_start: ${ignoredSettings}`)
     ctx.authSpec = result.authSpec
     authEcho = result.authEcho
     accessProfileEcho = result.accessProfileEcho
