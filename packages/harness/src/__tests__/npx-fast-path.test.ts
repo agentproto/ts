@@ -197,6 +197,7 @@ describe.skipIf(process.platform === "win32")("start() — pinned npx adapter", 
   it("execs the globally installed bin and leaves PATH in its order", async () => {
     const bin = seedGlobal("a", PKG, "0.81.2", "claude-agent-acp")
     vi.stubEnv("npm_config_cache", cache)
+    // `/usr/bin` is only there to show the order is kept.
     vi.stubEnv("PATH", ["/usr/bin", bin].join(delimiter))
     await createAgentCliRuntime(def).start({ cwd: "/tmp" })
     expect(spawnCalls[0]?.bin).toBe(join(bin, "claude-agent-acp"))

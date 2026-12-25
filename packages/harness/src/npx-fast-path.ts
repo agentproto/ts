@@ -83,7 +83,9 @@ function pinnedBinName(
 
 /** The pinned package installed by `npm i -g` in a prefix on PATH:
  *  `<prefix>/bin/<bin>` linking into `<prefix>/lib/node_modules/<pkg>`. The
- *  link is checked: another package can own a command of the same name. */
+ *  link is checked: another package can own a command of the same name. Only
+ *  npm's own POSIX layout is recognised; any other (Volta, a custom global
+ *  directory) is a miss, and `npx` runs as before. */
 function globalInstallBin(
   pin: { name: string; version: string },
   path: string | undefined,
