@@ -48,17 +48,29 @@ const heartbeat: HeartbeatRunner = { start() {}, stop() {}, async fireNow() {} }
 
 interface Harness extends AgentSessionLike {
   prompts: string[]
+  steered: unknown[]
 }
 
-function harness(used: number): Harness {
+function harness(used: number, opts?: { gate?: Promise<void>; steering?: boolean }): Harness {
   const h: Harness = {
     sessionId: "acp-cold-http",
     prompts: [],
+    steered: [],
+    ...(opts?.steering
+      ? {
+          steeringSupported: true,
+          async steer(content: unknown) {
+            h.steered.push(content)
+            return "steered" as const
+          },
+        }
+      : {}),
     async *send(message): AsyncIterable<AgentStreamEvent> {
       const text = (Array.isArray(message) ? message : [message])
         .map(b => (typeof b === "string" ? b : ((b as { text?: string } | undefined)?.text ?? "")))
         .join("")
       h.prompts.push(text)
+      if (opts?.gate) await opts.gate
       yield { kind: "text-delta", text: "ok" }
       yield { kind: "usage_update", size: 100, used }
       yield { kind: "turn-end" }
@@ -75,14 +87,16 @@ describe("cold-wake guard on the HTTP prompt route", () => {
   let nowMs: number
   let fresh: Harness[]
   let resolveAgentAdapter: AgentAdapterResolver
+  let freshOpts: { gate?: Promise<void>; steering?: boolean } | undefined
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "cold-wake-http-"))
     fresh = []
+    freshOpts = undefined
     nowMs = Date.now()
     resolveAgentAdapter = async () => ({
       startSession: async () => {
-        const f = harness(1)
+        const f = harness(1, freshOpts)
         fresh.push(f)
         return f
       },
@@ -135,11 +149,11 @@ describe("cold-wake guard on the HTTP prompt route", () => {
     return { id, h }
   }
 
-  const post = (base: string, path: string, prompt: string) =>
+  const post = (base: string, path: string, prompt: string, extra?: Record<string, unknown>) =>
     fetch(`${base}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, ...extra }),
     })
 
   it.each(["", "?wait=false"])("POST /sessions/:id/prompt%s redirects to a continuation", async query => {
@@ -161,5 +175,26 @@ describe("cold-wake guard on the HTTP prompt route", () => {
     await vi.waitFor(() => expect(h.prompts).toEqual(["first", "wake up"]), { timeout: 5_000 })
     expect(fresh).toHaveLength(0)
     expect(reg.get(id)?.continuedTo).toBeUndefined()
+  })
+
+  it("?wait=false with queue: true on a steering harness queues the prompt behind the checkpoint turn, never steers it", async () => {
+    let release!: () => void
+    freshOpts = { gate: new Promise<void>(r => (release = r)), steering: true }
+    const { id } = await coldSession()
+    await withServer(async base => {
+      // `queue: true` without `force` makes the route ask for `steer: true`.
+      const res = await post(base, `/sessions/${id}/prompt?wait=false`, "wake up", { queue: true })
+      expect(res.status).toBe(202)
+      const next = reg.get(id)!.continuedTo!
+      expect(next).toBeDefined()
+      // The continuation is held in its checkpoint turn: the prompt waits in its queue.
+      expect(reg.get(next)?.promptQueue?.map(p => p.message)).toEqual(["wake up"])
+      expect(fresh[0]!.steered).toEqual([])
+      release()
+      await vi.waitFor(() => expect(fresh[0]!.prompts).toContain("wake up"), { timeout: 5_000 })
+      // It ran as its own turn after the checkpoint turn, not inside it.
+      expect(fresh[0]!.prompts).toHaveLength(2)
+      expect(fresh[0]!.steered).toEqual([])
+    })
   })
 })
