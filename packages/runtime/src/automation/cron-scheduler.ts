@@ -517,6 +517,17 @@ function loadJobs(persistPath: string): Map<string, JobState> {
         // Keep the persisted action; the tick reports the problem.
       }
     }
+    // A hand-edited file must not carry an unbounded retry or a blank recipient.
+    try {
+      job.retry = normalizeCronRetry(job.retry)
+    } catch {
+      job.retry = undefined
+    }
+    try {
+      job.notifyTo = normalizeCronNotifyTo(job.notifyTo)
+    } catch {
+      job.notifyTo = undefined
+    }
     // Ensure required fields have defaults for forward-compat.
     job.recurring = job.recurring ?? true
     job.active = job.active ?? true
@@ -732,6 +743,8 @@ export function createCronScheduler(opts: {
   /** `executeAction`, re-run per `job.retry` for a `tool` / `command` action
    *  that throws. The lease (`state.running`) is held across the waits, so no
    *  tick can start a second run meanwhile. */
+  const retryWaits = new Set<() => void>()
+  let retryClosed = false
   const executeWithRetry = async (job: CronJob) => {
     const retry =
       job.action.kind === "tool" || job.action.kind === "command" ? job.retry : undefined
@@ -740,7 +753,18 @@ export function createCronScheduler(opts: {
         return await executeAction(job)
       } catch (err) {
         if (!retry || attempt >= retry.attempts) throw err
-        await new Promise<void>(resolve => setTimeout(resolve, retry.delayMs))
+        await new Promise<void>(resolve => {
+          const done = (): void => {
+            clearTimeout(timer)
+            retryWaits.delete(done)
+            resolve()
+          }
+          const timer = setTimeout(done, retry.delayMs)
+          timer.unref?.()
+          retryWaits.add(done)
+        })
+        // Shut down during the wait: report the failure, do not run again.
+        if (retryClosed) throw err
       }
     }
   }
@@ -891,10 +915,12 @@ export function createCronScheduler(opts: {
    *  creator, else the session a `prompt-session` action targets. A job with
    *  none has nobody to tell. */
   const jobAddressee = (job: CronJob): string | undefined =>
-    notifyToSession(job) ??
-    job.ownedBy ??
-    (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
-    promptTargetSessionId(job)
+    // An explicit `notifyTo` wins even when it resolves to nobody (a dead label): nothing is sent.
+    job.notifyTo
+      ? notifyToSession(job)
+      : (job.ownedBy ??
+        (job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined) ??
+        promptTargetSessionId(job))
 
   const sendJobNotice = (
     job: CronJob,
@@ -936,12 +962,36 @@ export function createCronScheduler(opts: {
    */
   const notifyRunFailure = (job: CronJob, error: string): void => {
     if (job.notify !== "onFailure" || job.action.kind !== "tool") return
+    // A job whose output belongs to an isolated app: say that it failed, not what the tool said.
+    const kept = opts.keepOutput?.(job.id) === true
     sendJobNotice(
       job,
       `cron-failed:${job.id}`,
-      `Cron job ${job.label ?? job.id} failed and was not run: ${error}`,
-      { error },
+      `Cron job ${job.label ?? job.id} failed${kept ? "; the text is kept with the app" : `: ${error}`}`,
+      kept ? {} : { error },
     )
+  }
+
+  const countFailure = (state: JobState, outcome: CronRunOutcome, endedAt: string): void => {
+    const { job } = state
+    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
+    job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
+    if (job.active && job.consecutiveFailures >= max) {
+      job.active = false
+      job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
+      state.cronInstance?.stop()
+      state.cronInstance = undefined
+      sessionEvents.emit({
+        type: "cron:unhealthy",
+        jobId: job.id,
+        label: job.label,
+        consecutiveFailures: job.consecutiveFailures,
+        lastOutcome: outcome,
+        reason: job.pausedReason,
+        ts: endedAt,
+      })
+      notifyAutoPause(job, job.pausedReason)
+    }
   }
 
   /**
@@ -1455,6 +1505,10 @@ export function createCronScheduler(opts: {
       const job = state.job
       const notify =
         patch.notify === undefined ? job.notify : (normalizeCronNotify(patch.notify) ?? undefined)
+      // Validated before anything is changed, like `notify`.
+      const notifyTo =
+        patch.notifyTo === undefined ? job.notifyTo : normalizeCronNotifyTo(patch.notifyTo)
+      const retry = patch.retry === undefined ? job.retry : normalizeCronRetry(patch.retry)
       const schedule = patch.schedule ?? job.schedule
       const timezone = patch.timezone === null ? undefined : (patch.timezone ?? job.timezone)
       // Merge first (a same-kind patch is partial; a different kind replaces
@@ -1485,8 +1539,8 @@ export function createCronScheduler(opts: {
       job.recurring = patch.recurring ?? job.recurring
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label
       if (patch.maxConsecutiveFailures !== undefined) job.maxConsecutiveFailures = patch.maxConsecutiveFailures
-      if (patch.notifyTo !== undefined) job.notifyTo = normalizeCronNotifyTo(patch.notifyTo)
-      if (patch.retry !== undefined) job.retry = normalizeCronRetry(patch.retry)
+      job.notifyTo = notifyTo
+      job.retry = retry
       if (patch.runTimeoutMs !== undefined) job.runTimeoutMs = patch.runTimeoutMs
       if (patch.catchUp !== undefined) job.catchUp = patch.catchUp
       if (patch.expiresAt !== undefined)
@@ -1562,6 +1616,8 @@ export function createCronScheduler(opts: {
 
     shutdown() {
       clearInterval(tickTimer)
+      retryClosed = true
+      for (const wake of [...retryWaits]) wake()
       for (const state of jobs.values()) {
         state.cronInstance?.stop()
       }

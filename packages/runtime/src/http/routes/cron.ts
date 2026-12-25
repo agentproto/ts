@@ -171,7 +171,7 @@ export async function handleCron(
       return true
     }
     const b = body as Record<string, unknown>
-    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify", "catchUp"])
+    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify", "catchUp", "retry", "notifyTo"])
     if (Object.keys(b).some(key => !allowed.has(key)) ||
         (b.schedule !== undefined && (typeof b.schedule !== "string" || !b.schedule)) ||
         (b.label !== undefined && b.label !== null && typeof b.label !== "string") ||
@@ -182,6 +182,13 @@ export async function handleCron(
         (b.notify !== undefined && b.notify !== null && b.notify !== "always" && b.notify !== "onFailure") ||
         (b.action !== undefined && (!b.action || typeof b.action !== "object" || Array.isArray(b.action)))) {
       json(400, { error: "invalid_body" })
+      return true
+    }
+    try {
+      normalizeCronRetry(b.retry)
+      normalizeCronNotifyTo(b.notifyTo)
+    } catch (err) {
+      json(400, { error: "invalid_body", message: err instanceof Error ? err.message : String(err) })
       return true
     }
     try {

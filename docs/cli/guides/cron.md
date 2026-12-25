@@ -114,13 +114,16 @@ action throws or reports a failure, it is re-run up to `attempts` more times
 (1-5), waiting `delayMs` before each. The run is recorded once with the last
 attempt's outcome, so a failure that a retry clears does not count toward
 `maxConsecutiveFailures`. Set it with `cron_create`, `cron_update` (`null`
-clears it) or `POST /cron`. Ignored for `agent` and `prompt-session` jobs.
+clears it) or `POST /cron` / `PATCH /cron/:id`. Ignored for `agent` and `prompt-session` jobs.
+A retry runs the call again: use it only for a tool that is safe to repeat, since a
+call that did its work and then failed to answer (a timeout) is made twice. For a
+`command` job each attempt is a separate row in `command_list`.
 
 `notify: onFailure` on a `tool` job sends an `fyi` notice to the job's owner or
 creator session (the same path as the auto-pause notice) when a run fails, once
-per run, after its last retry. `notifyTo` names the addressee explicitly and wins over them: a session id, or
+per run, after its last retry. For a job whose output belongs to an isolated app the notice says that the run failed and leaves out the error text. `notifyTo` names the addressee explicitly and wins over them: a session id, or
 `label:<label>`, resolved when the notice is sent to the live session carrying
-that label (nothing is sent if none is alive). Without `notifyTo`, a job
+that label (nothing is sent if none is alive, the owner and creator are not used instead). Without `notifyTo`, a job
 created by an operator or a service has no session to tell: it stays visible in
 `cron list` and the `cron:failed` event.
 
