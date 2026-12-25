@@ -58,6 +58,7 @@ import { runAppInit, runAppValidate } from "./app-init.js"
 import { runAppSetupCommand } from "./app-setup.js"
 import { hostRelease } from "../util/host-release.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
+import { catalogDependencies, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -1334,6 +1335,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
     icon?: string
     placement?: string
     minAgentprotoVersion?: string
+    dependencies?: AppCatalogDependency[]
   } | undefined
   let listing: StoreListing | undefined
   if (withEntry) {
@@ -1364,6 +1366,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       )
       return 1
     }
+    const dependencies = catalogDependencies(front.requires) // list form or `{ apps }`
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
@@ -1371,6 +1374,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       ...(typeof front.icon === "string" && front.icon.trim() !== "" ? { icon: front.icon.trim() } : {}),
       ...(typeof front.placement === "string" && front.placement.trim() !== "" ? { placement: front.placement.trim() } : {}),
       ...(typeof minimum === "string" ? { minAgentprotoVersion: minimum } : {}),
+      ...(dependencies !== undefined ? { dependencies } : {}),
     }
     if (entryMeta.version === undefined) {
       process.stderr.write(
@@ -1447,6 +1451,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
           : {}),
         version,
         ...(entryMeta?.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: entryMeta.minAgentprotoVersion } : {}),
+        ...(entryMeta?.dependencies !== undefined ? { dependencies: entryMeta.dependencies } : {}),
         ...(typeof values.publisher === "string" && values.publisher !== "" ? { publisher: values.publisher } : {}),
         url: assetUrl,
         sha256: manifest.sha256,

@@ -194,9 +194,11 @@ Only `appId` and `source` are required. A `.agentapp` source needs `url`,
 `url` and the pinned commit `sha` (plus optional `ref` / `subdir`). The
 other fields (`name`, `description`, `category`, `icon`, `version`, `tier`
 -- `git` | `bundle` | `hosted`, `placement`, `publisher`, `publisherUrl`,
-`license`, `requires`, `minAgentprotoVersion`, `featured`) are optional
+`license`, `requires`, `dependencies`, `minAgentprotoVersion`, `featured`) are optional
 metadata for a store UI. Unknown fields are ignored; an entry that fails
 validation is skipped with a warning, the rest of the catalog still loads.
+`dependencies` (`[{ id, version?, optional? }]`) lists the apps the app needs;
+`app pack --entry` writes it from the app's `requires.apps`.
 
 ### Publishing with the CLI: pack --release --entry, then catalog build
 
