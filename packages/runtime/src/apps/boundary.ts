@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "nod
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { canonicalizePath, resolveCommandSandbox, type SandboxMode } from "@agentproto/command-sandbox"
 import { homedir } from "node:os"
-import { agentprotoHome } from "../agentproto-home.js"
+import { agentprotoHome, agentprotoHomeFor } from "../agentproto-home.js"
 import { findSecretsInTree, isSecretFileName } from "./read-grants.js"
 
 export const APP_BOUNDARY_META_KEY = "appBoundary"
@@ -414,7 +414,7 @@ const existingOutsideHome = (paths: string[]): string[] => {
  * when that is a link: the harness closes it itself for an agent, whose own CLI may be installed there and is opened by name.
  */
 function separateDaemonHome(): string[] {
-  const usual = canonicalizePath(join(homedir(), ".agentproto"))
+  const usual = canonicalizePath(agentprotoHomeFor({}, homedir()))
   return existingOutsideHome([agentprotoHome()]).filter(p => p !== usual)
 }
 
@@ -423,7 +423,7 @@ function separateDaemonHome(): string[] {
  * sandbox closes the home, not what a link in it leads to. The app's own zones inside it are re-opened as usual.
  */
 export function withDaemonHomeHidden<Z extends { hidden: string[] }>(zones: Z): Z {
-  const outside = existingOutsideHome([agentprotoHome(), join(homedir(), ".agentproto")]).filter(p => !zones.hidden.includes(p))
+  const outside = existingOutsideHome([agentprotoHome(), agentprotoHomeFor({}, homedir())]).filter(p => !zones.hidden.includes(p))
   return outside.length === 0 ? zones : { ...zones, hidden: [...zones.hidden, ...outside] }
 }
 
