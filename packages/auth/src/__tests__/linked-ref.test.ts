@@ -90,6 +90,16 @@ describe("linked credential refs", () => {
     }
   })
 
+  it("leaves out a trailing comment, and keeps a # that belongs to the value", () => {
+    const read = (text: string) => readYamlKeyValue(`OPENAI_API_KEY: ${text}\n`, "OPENAI_API_KEY")
+    expect(read('"dummy-value" # work key')).toBe("dummy-value")
+    expect(read("'dummy-value'   # work key")).toBe("dummy-value")
+    expect(read("dummy-value # work key")).toBe("dummy-value")
+    expect(read("dummy#value")).toBe("dummy#value")
+    expect(read('"dummy #value"')).toBe("dummy #value")
+    expect(read("# no value yet")).toBeUndefined()
+  })
+
   it("a blank key does not take the next line as its value", () => {
     expect(readYamlKeyValue("OPENAI_API_KEY:\nmodel: x\n", "OPENAI_API_KEY")).toBeUndefined()
   })

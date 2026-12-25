@@ -40,7 +40,8 @@ export function linkedRefServes(ref: string, endpoint: string): boolean {
 
 /**
  * Extract a `KEY: <value>` value from YAML text: a minimal, dependency-free
- * reader (the first `key:` line, quotes stripped). `undefined` when the key is
+ * reader (the first `key:` line, without its quotes or a trailing comment; no
+ * multi-line value). `undefined` when the key is
  * absent or blank. The value is a SECRET: callers must never echo it.
  */
 export function readYamlKeyValue(raw: string, key: string): string | undefined {
@@ -48,13 +49,10 @@ export function readYamlKeyValue(raw: string, key: string): string | undefined {
   const re = new RegExp(`^[ \\t]*${escaped}[ \\t]*:[ \\t]*(.*)$`, "m")
   const m = re.exec(raw)
   if (!m) return undefined
-  let value = (m[1] ?? "").trim()
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    value = value.slice(1, -1)
-  }
+  const text = (m[1] ?? "").trim()
+  // A quoted value ends at its closing quote; a plain one at ` #`.
+  const quoted = /^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(text)
+  const value = quoted ? (quoted[1] ?? quoted[2] ?? "") : text.replace(/(?:^|\s+)#.*$/, "")
   return value.length > 0 ? value : undefined
 }
 
