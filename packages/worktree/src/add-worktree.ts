@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { execGit } from "./exec.js"
+import { execArgv, execGit } from "./exec.js"
 import { ProvisionCancelledError } from "./provision-scheduler.js"
 
 /** Waits between attempts, about 4s in total (before jitter). Git holds
@@ -39,14 +39,19 @@ export async function addWorktree(
 ): Promise<void> {
   const { branch, path, base } = target
   for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new ProvisionCancelledError()
     try {
-      await execGit(repoRoot, ["worktree", "add", "-b", branch, path, base])
+      // LANGUAGE=C keeps git's messages in English for the match below. Unlike
+      // LC_ALL=C it leaves the character encoding of git's hooks alone.
+      await execGit(repoRoot, ["worktree", "add", "-b", branch, path, base], { env: { LANGUAGE: "C" } })
       return
     } catch (err) {
       // An existing checkout means the message came from later on (e.g. a
       // post-checkout hook): the branch is in use, leave everything alone.
       if (!isUpstreamConfigLockError(err) || existsSync(join(path, ".git"))) throw err
-      await dropUnusedBranch(repoRoot, branch)
+      await dropUnusedBranch(repoRoot, branch).catch(() => {
+        throw err // the lock error is the useful one, not the failed cleanup
+      })
       const delay = RETRY_DELAYS_MS[attempt]
       if (delay === undefined) throw err
       // Jitter, so racing provisionings do not retry in step.
@@ -59,9 +64,10 @@ export async function addWorktree(
 
 /** Delete the branch a failed attempt just created. `update-ref` rather than
  *  `branch -D`, which wants the very config lock that is held; the expected
- *  old value keeps a branch that has moved since. */
+ *  old value keeps a branch that has moved since. Already gone is fine. */
 async function dropUnusedBranch(repoRoot: string, branch: string): Promise<void> {
   const ref = `refs/heads/${branch}`
-  const { stdout } = await execGit(repoRoot, ["rev-parse", "--verify", ref])
-  await execGit(repoRoot, ["update-ref", "-d", ref, stdout.trim()])
+  const found = await execArgv("git", ["rev-parse", "--verify", "--quiet", ref], repoRoot)
+  if (found.exitCode !== 0) return
+  await execGit(repoRoot, ["update-ref", "-d", ref, found.stdout.trim()])
 }

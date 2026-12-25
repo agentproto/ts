@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest"
-import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { access, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runTool } from "@agentproto/driver"
@@ -18,6 +18,7 @@ describe("worktree.provision under .git/config lock contention (real git)", () =
   const cleanup: string[] = []
 
   afterEach(async () => {
+    vi.unstubAllEnvs()
     while (cleanup.length) await rm(cleanup.pop()!, { recursive: true, force: true })
   })
 
@@ -63,6 +64,26 @@ describe("worktree.provision under .git/config lock contention (real git)", () =
     } finally {
       clearTimeout(release)
     }
+  })
+
+  it("pins git's messages to English, so the lock error is recognised in any locale", async () => {
+    vi.stubEnv("LANGUAGE", "fr")
+    const { repoRoot, scratch } = await makeRepo()
+    const seen = join(scratch, "language")
+    await writeFile(join(repoRoot, ".git", "hooks", "post-checkout"), `#!/bin/sh\nprintf %s "$LANGUAGE" > '${seen}'\n`, {
+      mode: 0o755,
+    })
+    await provision(repoRoot, scratch, "language-pin")
+    expect(await readFile(seen, "utf8")).toBe("C")
+  })
+
+  it("creates nothing when the provisioning was cancelled beforehand", async () => {
+    const { repoRoot, scratch } = await makeRepo()
+    await expect(
+      runWithProvisionContext({ signal: AbortSignal.abort() }, () => provision(repoRoot, scratch, "early")),
+    ).rejects.toThrow(/cancelled/)
+    expect(await branchExists(repoRoot, "wt/early")).toBe(false)
+    expect(await exists(join(scratch, "early"))).toBe(false)
   })
 
   it("gives up after a bounded wait, keeping the foreign lock and leaving no branch or worktree", async () => {
