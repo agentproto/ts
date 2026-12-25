@@ -15,14 +15,14 @@ npx create-agentproto-app my-app
 
 ```
 create-agentproto-app <dir> [--id <@scope/app-id>] [--name <display name>]
-                            [--template react-ts|vanilla|book] [--json]
+                            [--template react-ts|vanilla|book|trame] [--json]
 ```
 
 | Flag | Default | Notes |
 | --- | --- | --- |
 | `--id` | the target dir's slug (no scope) | written to `.agentproto/APP.md` `id` |
 | `--name` | title-cased slug | written to `.agentproto/APP.md` `name` and the UI title |
-| `--template` | `react-ts` | `react-ts` (Vite + TanStack `ui/`), `vanilla` (hand-written static UI, no build step), or `book` (`vanilla`'s shape plus the APP.md book contract + an install skill) |
+| `--template` | `react-ts` | `react-ts` (Vite + TanStack `ui/`), `vanilla` (hand-written static UI, no build step), `book` (`vanilla`'s shape plus the APP.md book contract + an install skill), or `trame` (no `package.json`: one agent, one workflow with a gate step, a single-file UI stage board, a data dictionary and `scripts/verify.mjs`) |
 | `--json` | off | prints `{appDir, id, name, slug, template, fileCount}` instead of a human summary |
 
 `<dir>` must not exist, or must be empty — the scaffolder refuses (exit 2)
@@ -67,6 +67,8 @@ in the scaffolded output.
 
 ## Next steps after scaffolding
 
+The `agentproto` command comes from the CLI: `npm i -g @agentproto/cli`.
+
 ```bash
 cd my-app
 pnpm install
@@ -75,6 +77,10 @@ agentproto app dev .     # Vite dev server + a bridge proxy at /__agentproto
 agentproto app build .
 agentproto app serve .
 ```
+
+The `vanilla` and `book` templates have nothing to install: run
+`agentproto app serve .`. The `trame` template has no `package.json` either:
+run `node scripts/verify.mjs`, then `agentproto app serve .`.
 
 See the [create-agentproto-app guide](../../docs/cli/guides/create-agentproto-app.md)
 and [`agentproto app`](../../docs/cli/verbs/app.md) for the full CLI surface.

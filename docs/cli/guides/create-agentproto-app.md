@@ -22,7 +22,7 @@ npx create-agentproto-app my-app
 
 ```
 create-agentproto-app <dir> [--id <@scope/app-id>] [--name <display name>]
-                            [--template react-ts|vanilla|book] [--json]
+                            [--template react-ts|vanilla|book|trame] [--json]
 ```
 
 `<dir>` must not exist, or must be empty. The scaffolder refuses (exit 2)
@@ -46,8 +46,9 @@ folders (`.agentproto/agents/<slug>-assistant/`).
 | `react-ts` (default) | `.agentproto/` shell + a Vite + TanStack Router + TanStack Query `ui/` source project that builds to `.agentproto/ui/` | `pnpm install`, then `agentproto app build` / `app dev` |
 | `vanilla` | `.agentproto/` shell + a single hand-written `.agentproto/ui/index.html` (vanilla JS, no build step, no `ui/` dir, no root `package.json`) | none — `agentproto app serve` runs it directly |
 | `book` | `vanilla`'s shape, plus the APP.md "book contract" (`category: book` + a `library.books` entry, hand-written directly into the scaffolded frontmatter — app has no typed support for it) and a `.claude/skills/install-agentproto-app/` skill that shells out to `agentproto app install .` | none — `agentproto app serve` runs it directly |
+| `trame` | `.agentproto/` shell + a single-file UI stage board, a data dictionary (`DATA.md`), an example gate (`gates/example.mjs`), `scripts/verify.mjs` and a `node:test` file; no `package.json` | none: `node scripts/verify.mjs`, then `agentproto app serve` |
 
-All three templates ship the same `.agentproto/APP.md` + one agent + one
+All four templates ship the same `.agentproto/APP.md` + one agent + one
 workflow shape; only the UI (and, for `book`, the APP.md frontmatter +
 bundled skill) differs. `vanilla` is the shape a hand-written app like
 `job-application-kit` uses — pick it when you don't want a Vite toolchain at
@@ -65,6 +66,8 @@ matching SDK release. The UI imports the bridge from `@agentproto/sdk/client`
 and the React hooks from `@agentproto/sdk/client/react`.
 
 ## 2. Install and run
+
+The `agentproto` command comes from the CLI: `npm i -g @agentproto/cli`.
 
 ```bash
 cd my-app
