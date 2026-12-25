@@ -8,6 +8,7 @@ registerJobTools > registerToolJobTools: tool_job_get, tool_job_list, tool_job_c
 registerAccountTools > registerQuotaStatusTool: quota_status
 registerAccountTools > registerModelCompleteTool: model_complete
 registerCatalogDiffTool: catalog_diff
+registerMemoryTools > registerMemoryRecallTool > registerBuiltinTool: memory_recall
 registerMemoryTools > registerBuiltinTool: memory_search, memory_list, memory_read, memory_write, memory_supersede, memory_archive, memory_dismiss
 registerCommandTools: command_execute, command_log_tail, pr_open, tool_calls_list
 registerApprovalTools: approval_request, approval_get, approval_wait, approval_consume, approval_cancel

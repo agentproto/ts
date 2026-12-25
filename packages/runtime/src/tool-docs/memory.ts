@@ -1,7 +1,8 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `memory/tools.ts` (every tool claim, write policy), the
+ * Sources: `memory/tools.ts` (every tool claim, write policy),
+ * `memory/recall-tool.ts` and `memory/owner-recall.ts` (recall), the
  * `@agentproto/memory` package (`files-store.ts` for the store behaviour,
  * `validate.ts` for item validation, `lifecycle.ts` for "in force"),
  * `tool-profiles.ts` (profiles).
@@ -26,6 +27,26 @@ export const memoryToolDoc = defineToolFamilyDoc({
   cliCommands: [],
   seeAlso: ["ap-memory", "permissions", "ap-tasks"],
   tools: {
+    memory_recall: {
+      effect: "read",
+      examples: [
+        {
+          label: "Before answering the owner",
+          args: { moment: "owner-turn", text: "Can we move the deadline to Friday?" },
+          outcome:
+            "Returns `{ moment, block, items, omitted, tooLarge, skipped }`. `block` is the text to keep in mind, or `null` when nothing applies.",
+        },
+      ],
+      returns:
+        "`block` (at most 2,048 bytes and 12 lines), `items` (ids it holds), `omitted` (selected items that did not fit), `tooLarge` (ids no block can hold), `skipped` (`{ id, reason }`: items whose `recall` is not in effect: `not_feedback`, `untrusted`, `invalid_recall`).",
+      pitfalls: [
+        "Only `feedback` items with a `recall` field and `evidence.trust: \"owner\"` that list the moment are shown, after scope; a `match` pattern must hit the text.",
+        "It checks nothing and holds nothing back: an `outgoing` call only shows items, and an item whose check is in `shadow` mode (the default) is left out.",
+        "Each call that returns items appends one `served` line per item to `recall/journal.jsonl` at the store root: ids, times, moment and session, never any text.",
+        "A session whose agent sets `memory.enabled: false` gets no block.",
+      ],
+      aip: [72],
+    },
     memory_search: {
       effect: "read",
       examples: [
@@ -71,6 +92,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
         "Without `limit` or `cursor` the answer is `{ items }` capped at 50 rows with `partial: true` and a `nextCursor` when there are more; `limit` goes up to 200.",
         "`inForce` also drops an item whose `lifetime` is `until` a past time, not only superseded or archived ones.",
         "Rows are compact by default and carry no body; pass `full: true` to get whole records.",
+        "`stats: true` adds each item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`); proposals have none.",
       ],
     },
     memory_read: {
@@ -87,6 +109,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Reads an item by `id`, in force or not (a superseded or archived item is still readable); a proposal is not an item: read proposals through `memory_list` with `proposals: true`.",
         "An id outside the caller's node scope is `not_found`, the same as an id that does not exist.",
+        "`stats: true` adds the item's recall counts (`served`, `fired`, `reminded`, `lastRemindedAt`).",
       ],
     },
     memory_write: {
@@ -169,6 +192,8 @@ export const memoryToolDoc = defineToolFamilyDoc({
         "A commit that creates a new item must not carry `ifRevision`; a commit that changes an existing `id` must. Writing an item whose content equals the stored one is a no-op, and a commit cannot change `status`: retire through `memory_supersede` or `memory_archive`.",
         "Proposing the same content twice yields the same `proposalId`. `fromProposal` only applies to a commit and must name a pending proposal visible to the caller.",
         "A session whose agent sets `memory.enabled: false` writes nothing, not even a proposal (`memory_disabled`); it can still read.",
+        "`recall` (feedback items only) puts an item back in front of the model. A commit needs a valid `recall` and `evidence.trust: \"owner\"`, written in the commit call itself; a proposal may carry `recall`, with no effect.",
+        "An item with `recall` and trust `owner`, stored or new, is committed, superseded or archived only by the operator calling directly (`owner_recall` otherwise): no session, supervisor included, and no scheduled, workflow or app call. \"Operator\" means a call with no session id, which is not authentication: a local process can leave its id out.",
       ],
       humanGate: {
         when: "when `mode` is `commit` and the caller is a session below the supervisor role, or has no recorded role",

@@ -77,6 +77,7 @@ export function createNativeMemoryCapture(opts: NativeMemoryCaptureOptions): Nat
       tags,
       now: (opts.now?.() ?? new Date()).toISOString(),
       readItem: async id => (await store.read(id))?.item,
+      onSkipped: (file, reason) => log(`session ${sessionId}: ${file} not proposed: ${reason}`),
     })
     let written = 0
     for (const proposal of proposals) {

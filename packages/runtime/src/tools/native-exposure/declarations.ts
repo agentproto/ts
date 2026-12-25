@@ -25,6 +25,7 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "app_install_plan", access: "read" },
   { name: "app_setup_run", access: "write" },
   { name: "app_setup_status", access: "read" },
+  { name: "memory_recall", access: "read" },
   { name: "approval_rules_propose", access: "write" },
   { name: "cron_create", access: "write" },
   { name: "cron_delete", access: "write" },

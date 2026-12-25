@@ -456,6 +456,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "memory_dismiss",
   "memory_list",
   "memory_read",
+  "memory_recall",
   "memory_supersede",
   "model_complete",
   "model_list_delete",

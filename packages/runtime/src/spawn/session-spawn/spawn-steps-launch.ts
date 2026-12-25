@@ -379,6 +379,11 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   // and the async-worktree pending descriptor: the resolved spawn role (the
   // commit gate, `memory-tools.ts`), the agent's store root, and AIP-42
   // `memory.enabled: false` (the tools then refuse this session's writes).
+  const recallAnchors = sessionAnchorTags({
+    ...(callerAgentId !== undefined ? { agent: callerAgentId } : {}),
+    ...(resolvedSlug !== undefined ? { project: resolvedSlug } : {}),
+    ...(callerAgentMemory?.anchors !== undefined ? { extra: callerAgentMemory.anchors } : {}),
+  }).filter(tag => tag !== "global")
   const memoryMeta: Record<string, string> = {
     role: ctx.role.name,
     // The bound agent (AIP-46 §The agent binding): the manifest agent when
@@ -398,6 +403,9 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
     // recomputes the projection from, and the capture flag the
     // turn-end/exit diff (`memory-capture.ts`) runs on, only for a session
     // whose native dir this spawn projected.
+    // What `memory_recall` scopes by, whatever the inject path (daemon derived;
+    // the session anchor is added from the live session id).
+    ...(recallAnchors.length > 0 ? { memoryRecallAnchors: recallAnchors.join(",") } : {}),
     ...(memoryAnchorTags !== undefined
       ? {
           memoryInject: "native-dir",

@@ -72,6 +72,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "mcp_imported_tool_list",
   "memory_list",
   "memory_read",
+  "memory_recall",
   "memory_search",
   "model_list_list",
   "pair_list",
