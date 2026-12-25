@@ -521,10 +521,11 @@ describe("no rule, delegate, timer, session or other device can answer, consume 
   })
 
   it("a timer: the request lives 5 minutes, then ends with nothing written, and no yes is taken after", async () => {
-    const late = new DeviceGrantService({ registry, engine: () => engine, now: () => Date.now() - DEVICE_REQUEST_TTL_MS - 1000 })
+    const opened = Date.now() - DEVICE_REQUEST_TTL_MS - 1000 // one instant, so the expiry is compared with the time the service saw
+    const late = new DeviceGrantService({ registry, engine: () => engine, now: () => opened })
     const r = late.request({ appId: APP, origin: ORIGIN, publicKey: keyPair().publicKey, label: "x" })
     if (!r.ok) throw new Error(r.error)
-    expect(Date.parse(engine.get(r.requestId)!.expiresAt!) - (Date.now() - DEVICE_REQUEST_TTL_MS - 1000)).toBe(DEVICE_REQUEST_TTL_MS)
+    expect(Date.parse(engine.get(r.requestId)!.expiresAt!) - opened).toBe(DEVICE_REQUEST_TTL_MS)
     expect(engine.get(r.requestId)?.status).toBe("expired")
     await expect(answer(r.requestId, "approve")).rejects.toThrow()
     expect(registry.list(APP)).toEqual([])
