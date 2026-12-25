@@ -72,6 +72,7 @@ import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
+import { createDeviceGrantGlue, type DeviceGrantMark } from "./device-grant/engine-glue.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
@@ -172,8 +173,8 @@ export interface ApprovalRequestInput {
   /** One call, one request: the operation, subjects, repeat and refusal rules. Daemon code only;
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
-  /** Only the daemon's rules-proposal tool holds one; the kind `rules_change` opens with nothing else. */
-  ruleChangeMark?: RulesChangeMark
+  /** Only the daemon's rules-proposal tool holds the first, and its device-grant routes the second; `rules_change` and `app_device_grant` open with nothing else. */
+  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -653,7 +654,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     isDisposed: () => disposed,
   })
 
-  const rulesGlue = createRulesChangeGlue(opts.rulesChange)
+  const rulesGlue = createRulesChangeGlue(opts.rulesChange), deviceGlue = createDeviceGrantGlue()
 
   const openRequest = (
     input: ApprovalRequestInput,
@@ -662,7 +663,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
-    rulesGlue.assertMayOpen(input)
+    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -958,7 +959,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         final = { ...final, consents: [...(final.consents ?? []), consent] }
       }
       const rulesOutcome = signaturePath && record.decision ? await rulesGlue.afterApproval(final, getPayload(final.id), isOwnerDecision(record.decision.channel, record.decision.actorId)) : undefined
-      if (rulesOutcome) final = { ...(approvals.get(final.id) ?? final), rulesOutcome }
+      final = deviceGlue.afterDecision(rulesOutcome ? { ...(approvals.get(final.id) ?? final), rulesOutcome } : final, signaturePath !== undefined && record.decision !== undefined && isOwnerDecision(record.decision.channel, record.decision.actorId))
       approvals.set(final.id, final)
       writeApprovalRecord(homeDir, final)
       emit("approval:decided", final)
@@ -1421,7 +1422,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     request: (input, requester) => publicRecord(request(input, requester)),
     openRequest: (input, requester) => {
       const out = openRequest(input, requester)
-      rulesGlue.noteOpened(input, out.record)
+      rulesGlue.noteOpened(input, out.record); deviceGlue.noteOpened(input, out.record)
       return { record: publicRecord(out.record), reused: out.reused }
     },
     findReusable: query => publicRecord(findReusable(liveRecords(), query)),

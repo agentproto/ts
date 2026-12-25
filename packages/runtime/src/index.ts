@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -4175,7 +4175,7 @@ export async function createGateway(
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
-  })
+  }); const deviceGrants = startDeviceGrants(() => approvalsEngine, persist) // device grants of apps served on their own origin (`apps/device-grant/service.ts`)
   // An approval a session requested and a human has not decided yet:
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
   const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id), undefined, toolJobs.holds)
@@ -6204,7 +6204,7 @@ export async function createGateway(
     ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
-    appRegistry, appIsolation: isolationInput, pageCalls,
+    appRegistry, appIsolation: isolationInput, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),
     performAppInstall: performInstall,
     listRegisteredToolIds,
     // Same dispatch pair registerAppTools gets above — the REST
@@ -6895,7 +6895,7 @@ export async function createGateway(
       // persisting the store exists to prevent.
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
-      stopRoutineReconcile(); restoreRoutines(); restoreRunApps(); restoreIsolation()
+      stopRoutineReconcile(); restoreRoutines(); restoreRunApps(); restoreIsolation(); deviceGrants.stop()
       cronScheduler.shutdown()
       // Stop the app-backup interval tick before shutdown.
       stopAppBackupScheduler()

@@ -277,7 +277,7 @@ import { readRegisteredSlugs, DEFAULT_BUCKET } from "../workspace-buckets.js"
 import { writeSseHead } from "../sse-headers.js"
 import { parseStopOutcome } from "../lifecycle/outcome.js"
 import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
-import { handleAppOperatorSession, resolveAppUiCaller } from "./routes/app-operator.js"
+import { handleAppDeviceGrant, handleAppOperatorSession, refuseUnusableDeviceToken, resolveAppUiCaller } from "./routes/app-operator.js"
 import {
   SESSION_TOKEN_ADAPTERS,
   type SessionTokenMode,
@@ -2305,8 +2305,8 @@ export async function startHttpServer(
         const path = url.split("?")[0] ?? "/"
         emitForwardedRequestDiagnostic(req, url, opts.events)
 
-        // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`).
-        if (serveEdge(req, res, mcpSandbox, opts.appIsolation)) return
+        // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`); then, for every route and `/mcp`, a device token not valid here.
+        if (serveEdge(req, res, mcpSandbox, opts.appIsolation) || refuseUnusableDeviceToken(req, res)) return
 
         applyCors(req, res)
         // The events origin is not a browser surface: its OPTIONS is routed on (405, Allow: POST), not answered by CORS.
@@ -5286,7 +5286,7 @@ export async function startHttpServer(
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
-          if (handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning) || (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) }))) return
+          if (await handleAppDeviceGrant(req, res, path, opts.deviceGrants) || handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning) || (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) }))) return
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)

@@ -322,8 +322,10 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
     if (operatorToken) headers[${JSON.stringify(APP_OPERATOR_HEADER)}] = operatorToken;
     return headers;
   }
+  // An app served on its own origin (a <label>.localhost host) never tries an operator session: that host has none, whatever the page was told.
+  function onOwnOrigin() { return /\\.localhost$/i.test(location.hostname); }
   function connectOperator() {
-    if (!operatorEnabled || location.protocol !== "http:" || ["127.0.0.1", "localhost"].indexOf(location.hostname) < 0) return Promise.resolve(false);
+    if (!operatorEnabled || onOwnOrigin() || location.protocol !== "http:" || ["127.0.0.1", "localhost"].indexOf(location.hostname) < 0) return Promise.resolve(false);
     var fragment = new URLSearchParams(location.hash.slice(1));
     var token = fragment.get("operator");
     if (!token) return Promise.resolve(false);

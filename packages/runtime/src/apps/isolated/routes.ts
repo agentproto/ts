@@ -21,6 +21,7 @@ export const APP_ROUTES: Readonly<Record<string, RouteClass>> = {
   "/apps/*/tool-call": { how: "edge", note: "the app's own origin, or an operator's proof with no Origin; a call to another app through it is refused" },
   "/apps/*/link-auth": { how: "edge", note: "the same rule; a signed link is never taken on the usual host" },
   "/apps/*/external-blob": { how: "edge", note: "the same rule, and a GET needs same-origin" },
+  "/apps/*/device-grant/(request|exchange|revoke": { how: "edge", note: "the three device-grant POSTs: on the app's own host only, from its own origin; refused on the usual host, and for an app not served on its own origin" },
   "/apps/*/apply": { how: "edge", note: "not a route the edge lists: refused under an isolated app on both hosts" },
   "/apps/[^/]+/apply": { how: "edge", note: "the same route, as the server matches it" },
   "/apps/*/setup/steps/*": { how: "edge", note: "the host-served field of a secret setup step: not a route the edge lists, so refused under an isolated app on both hosts; the value goes only to the slot the step declares" },

@@ -1,0 +1,70 @@
+/**
+ * What the approvals engine does for the kind `app_device_grant`, kept out of `engine.ts`:
+ *  - the kind is reserved: it opens only with the daemon's mark (`mark.ts`), as a personal request (the owner in person),
+ *    with no responder sequence, no approver other than a human, no designated operator and no reopening. So no rule,
+ *    delegate, timer or session ever answers it: a personal request is decided on the owner's own channels only, a
+ *    delegated answer never touches it, and its expiry only ends it;
+ *  - the engine remembers, in memory, which requests it opened that way, with the function their mark carries; a
+ *    request it did not open (or one that survived a restart) writes nothing;
+ *  - after the owner's yes, and only then, that function writes the grant, once.
+ */
+
+import { ApprovalError, type ApprovalRecord } from "../types.js"
+import { APP_DEVICE_GRANT_KIND, type DeviceGrantOutcome } from "./kind.js"
+import { applyOfMark, type DeviceGrantApply } from "./mark.js"
+
+export type { DeviceGrantMark } from "./mark.js"
+
+interface OpenInput {
+  kind: string
+  deviceGrantMark?: unknown
+  approver?: string
+  approverOperator?: string
+  consumableByAgent?: boolean
+  facts?: { responders?: unknown }
+  intake?: { personal?: true; reopens?: unknown }
+}
+
+export function createDeviceGrantGlue() {
+  const opened = new Map<string, DeviceGrantApply>()
+  const outcome = (record: ApprovalRecord, ownerDecided: boolean): DeviceGrantOutcome => {
+    if (!ownerDecided || record.personal !== true || record.status !== "approved") return { granted: false, reason: "not_owner" }
+    const apply = opened.get(record.id)
+    // One request, one grant: the entry leaves before the write, so it is never applied twice.
+    opened.delete(record.id)
+    if (apply === undefined) return { granted: false, reason: "not_opened_by_daemon" }
+    try {
+      return apply(record)
+    } catch {
+      return { granted: false, reason: "apply_failed" }
+    }
+  }
+  return {
+    /** Refuse the reserved kind without the daemon's mark, and any shape of it someone other than the owner could answer. */
+    assertMayOpen(input: OpenInput): void {
+      if (input.kind !== APP_DEVICE_GRANT_KIND) return
+      if (applyOfMark(input.deviceGrantMark) === undefined) {
+        throw new ApprovalError("field_not_allowed", `the kind "${APP_DEVICE_GRANT_KIND}" is reserved to the daemon's device-grant routes`)
+      }
+      const ownerOnly = input.intake?.personal === true && input.intake.reopens === undefined && input.facts?.responders === undefined &&
+        (input.approver === undefined || input.approver === "human") && input.approverOperator === undefined && input.consumableByAgent !== true
+      if (!ownerOnly) throw new ApprovalError("field_not_allowed", `the kind "${APP_DEVICE_GRANT_KIND}" is answered by the owner in person only`)
+    },
+    noteOpened(input: { kind: string; deviceGrantMark?: unknown }, record: ApprovalRecord): void {
+      const apply = applyOfMark(input.deviceGrantMark)
+      if (input.kind === APP_DEVICE_GRANT_KIND && apply !== undefined && record.personal === true) opened.set(record.id, apply)
+    },
+    /**
+     * The record once decided: for an approved request of this kind, with what its yes wrote (`deviceGrantOutcome`); a
+     * refused one is forgotten. Any other record comes back as it is. `ownerDecided`: the decision is the owner's, signed.
+     */
+    afterDecision(record: ApprovalRecord, ownerDecided: boolean): ApprovalRecord {
+      if (record.kind !== APP_DEVICE_GRANT_KIND || record.decision === undefined) return record
+      if (record.decision.decision !== "approved") {
+        opened.delete(record.id)
+        return record
+      }
+      return { ...record, deviceGrantOutcome: outcome(record, ownerDecided) }
+    },
+  }
+}

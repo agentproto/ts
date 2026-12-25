@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+
+export { handleAppDeviceGrant, refuseUnusableDeviceToken } from "./app-device-grant.js"
 import { APP_OPERATOR_HEADER, appOperatorEnabled, resolveAppOperator } from "../../apps/app-operator.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
 import type { ToolLists } from "../../tools/tool-subset.js"

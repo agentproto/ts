@@ -6,11 +6,13 @@
  *  2. a request that carries a sandbox origin is refused (403);
  *  3. `apps.isolated` present but invalid: every `/apps/*` page and route answers 503 naming the setting;
  *  4. a request addressed to the host of an app served on its own origin (`<label>.localhost:<the port the request arrived on>`, from a direct loopback request):
- *     only the routes of THAT app go on (page, assets, manifest, icons, tool-call, link-auth, external-blob), with that origin and no other as `Origin`;
+ *     only the routes of THAT app go on (page, assets, manifest, icons, tool-call, link-auth, external-blob, and the three POSTs of a device grant
+ *     `device-grant/request|exchange|revoke`), with that origin and no other as `Origin`;
  *     plus, for a required panel only, the exact GET paths it declared (`OWN_ORIGIN_PANEL_READS`), on proof of the same origin;
  *     everything else (another app, `/mcp`, `/approvals`, `/sessions`, `?crossApp=`) is refused here. A request that goes on is marked: the later
  *     host and origin checks are written to let a marked request through, and only a marked one (`edgeVetted`);
- *  5. a request to the usual host for an app served on its own origin: its page redirects to its host; its tool routes refuse any `Origin` but its own
+ *  5. a request to the usual host for an app served on its own origin: its page redirects to its host; its device-grant routes are refused (they exist
+ *     on the app's own host only); its tool routes refuse any `Origin` but its own
  *     and, with no `Origin`, accept only a proven operator (`kind === "operator"` of `operator-proof/caller.ts`: not a claim, an anonymous call,
  *     a session, a scope or a paired device); from a tunnel or a proxy nothing of it is served;
  *  6. anything else goes on to CORS, then `validateHost`, then `guardBrowserOrigin`, exactly as before.
@@ -27,6 +29,7 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { markRequestApp } from "../apps/device-grant/request-app.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { isLoopbackDirect } from "../operator-proof/loopback.js"
 import type { McpAppSandbox } from "../sandbox/mcp-app.js"
@@ -228,11 +231,14 @@ function appPrefixes(path: string): Array<{ id: string; rest: string }> {
   return out
 }
 
-type Allowed = "page" | "tool" | undefined
+type Allowed = "page" | "tool" | "grant" | undefined
 const SUB = /^[A-Za-z0-9._-]{1,64}$/
-/** What follows the id of an isolated app, if the edge permits it: its page (the server's own page grammar), manifest, icons, and its three tool routes. */
+/** The three routes of a device grant: POST, from the app's own origin, on the app's own host only. */
+const DEVICE_GRANT_ROUTES: readonly string[] = ["/device-grant/request", "/device-grant/exchange", "/device-grant/revoke"]
+/** What follows the id of an isolated app, if the edge permits it: its page (the server's own page grammar), manifest, icons, its three tool routes and the three device-grant routes. */
 function permitted(rest: string): Allowed {
   if (rest === "/tool-call" || rest === "/link-auth" || rest === "/external-blob") return "tool"
+  if (DEVICE_GRANT_ROUTES.includes(rest)) return "grant"
   if (rest === "/manifest.webmanifest") return "page"
   if (rest === "/ui" || rest === "/ui/" || rest.startsWith("/ui/")) return parseAppUiPagePath(`/apps/x${rest}`) !== undefined || /^\/ui\/assets\/[A-Za-z0-9._-]{1,128}$/.test(rest) ? "page" : undefined
   const m = /^\/icons\/(.+)$/.exec(rest)
@@ -291,7 +297,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const url = req.url ?? "/"
   const path = url.split("?")[0] ?? "/"
   const prefixes = appPrefixes(path)
-  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob)(\/|$)/.test(path)
+  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob|device-grant)(\/|$)/.test(path)
   // The read a panel makes on its own host is refused the same way while the setting cannot be read (only on a `*.localhost` name: the usual host is not asked).
   if (iso.invalid !== undefined && (appRoute || (onLocalhostName(req) && isPanelReadPath(iso, path)))) {
     return refuse(res, 503, "apps_isolated_setting_invalid", `the setting apps.isolated is not valid, so apps are not served: ${iso.invalid}`, { setting: "apps.isolated" })
@@ -326,7 +332,11 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       return false
     }
     if (!hit || !route || ambiguous || crossTarget !== null) return refuse(res, 403, "forbidden_isolated_route", "this origin serves the routes of its own app only")
-    if (route === "tool" && req.method !== "GET") {
+    if (route === "grant") {
+      // A device grant is asked, exchanged and revoked by the app's own page: POST, and the browser's `Origin` of this host, nothing else.
+      if (req.method !== "POST") return refuse(res, 405, "method_not_allowed", "a device-grant route is called with POST")
+      if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a device grant is asked from the app's own origin only")
+    } else if (route === "tool" && req.method !== "GET") {
       // The browser sets `Origin` on a POST and a page cannot forge it. No proof of an operator is valid on this host (its name is not a loopback name).
       if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a call to the routes of an app served on its own origin must come from that origin")
     } else if (origin !== undefined && origin !== mine) {
@@ -336,6 +346,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       return refuse(res, 403, "forbidden_origin", "a read of the data of an app served on its own origin must come from that origin")
     }
     vetted.set(req, mine)
+    markRequestApp(req, ownId)
     return false
   }
   const hits = prefixes.filter(p => isolatedIds.has(iso.canonical(p.id)))
@@ -351,6 +362,8 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const route = hits.length === 1 ? permitted(hit.rest) : undefined
   const ambiguous = prefixes.some(p => !isolatedIds.has(iso.canonical(p.id)) && iso.known(iso.canonical(p.id)))
   if (!route || ambiguous) return refuse(res, 403, "forbidden_isolated_route", "this app is served on its own origin; this route is not available here")
+  // No proof of any kind opens a device-grant route on the usual host: a grant is asked from the app's own origin only.
+  if (route === "grant") return refuse(res, 403, "forbidden_isolated_route", "a device grant is asked on the app's own origin only")
   const listed = iso.ids.find(id => iso.canonical(id) === iso.canonical(hit.id)) ?? hit.id
   const port = req.socket.localPort!
   const target = ownOrigin(listed, port)

@@ -229,6 +229,8 @@ export interface ApprovalRecord {
   reopened?: { at: string; channel: ApprovalChannel; actorId?: string }
   /** A rules proposal the owner approved: whether anything was written, and why not. */
   rulesOutcome?: { applied: boolean; reason?: string; message?: string }
+  /** A device-grant request the owner approved: whether a grant was written (its public id), and why not. */
+  deviceGrantOutcome?: { granted: boolean; grantId?: string; reason?: string }
   /** The ordered responders as the rule wrote them (daemon code only). Absent: the single `approver` of old. */
   responders?: ResponderStepRecord[]
   /** The responder being asked now (`owner`, `operator://<ref>`, `supervisor`, `delegate`). Absent during a group step and when none is left. */

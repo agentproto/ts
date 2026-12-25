@@ -1,0 +1,286 @@
+/**
+ * The device-grant service over a real approvals engine and a real registry in a temporary folder, with an injected clock.
+ * Every value is invented.
+ */
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { APP_DEVICE_GRANT_KIND } from "../../../approvals/device-grant/kind.js"
+import { createDeviceGrantGlue } from "../../../approvals/device-grant/engine-glue.js"
+import { mintDeviceGrantMark } from "../../../approvals/device-grant/mark.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../../../approvals/engine.js"
+import { WEB_CLICK_CHANNEL } from "../../../approvals/registry.js"
+import { newOperationId } from "../../../approvals/request-intake/operation-id.js"
+import type { ApprovalRecord } from "../../../approvals/types.js"
+import { createSessionEventBus } from "../../../sessions/event-bus.js"
+import { deviceIdOf } from "../proof.js"
+import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry } from "../registry.js"
+import { DEVICE_TOKEN_MAX_MS, DEVICE_REQUEST_MIN_INTERVAL_MS, DeviceGrantService, cleanDeviceLabel, deviceProofMessage, type DeviceGrantJournalEvent } from "../service.js"
+
+const APP = "@acme/notes"
+const OTHER = "@acme/other"
+const ORIGIN = "http://acme-notes.localhost:4711"
+
+let dir: string
+let t: number
+let engine: ApprovalsEngine
+let journal: DeviceGrantJournalEvent[]
+let nonces: string[]
+let registry: DeviceGrantRegistry
+let service: DeviceGrantService
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "device-grant-service-"))
+  t = Date.now()
+  engine = createApprovalsEngine({
+    homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
+    owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
+  })
+  journal = []
+  nonces = []
+  registry = new DeviceGrantRegistry({ file: join(dir, "app-device-grants.json"), now: () => t })
+  const seen = new Set<string>()
+  service = new DeviceGrantService({
+    registry, engine: () => engine, now: () => t, journal: e => void journal.push(e),
+    seenNonce: n => { nonces.push(n); if (seen.has(n)) return true; seen.add(n); return false },
+  })
+})
+afterEach(() => {
+  engine.dispose()
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+})
+
+function keyPair() {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const spki = publicKey.export({ format: "der", type: "spki" })
+  return { publicKey: Buffer.from(spki).toString("base64url"), deviceId: deviceIdOf(new Uint8Array(spki)), privateKey }
+}
+type Key = ReturnType<typeof keyPair>
+function proof(k: Key, usage: "exchange" | "revoke", grantId: string, over: { ts?: number; nonce?: string; appId?: string; origin?: string } = {}) {
+  const ts = over.ts ?? t
+  const nonce = over.nonce ?? randomBytes(16).toString("base64url")
+  const message = deviceProofMessage(usage, over.origin ?? ORIGIN, over.appId ?? APP, ts, nonce, grantId)
+  return { publicKey: k.publicKey, grantId, ts, nonce, signature: sign("sha256", Buffer.from(message), { key: k.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url") }
+}
+const ask = (k: Key, appId = APP, label: unknown = "My laptop") => service.request({ appId, origin: ORIGIN, publicKey: k.publicKey, label })
+const answer = (id: string, decision: "approve" | "deny", actorId = "owner") => engine.decideByChannel(id, decision, WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test", actorId })
+
+/** A grant the owner approved: its id. */
+async function granted(k: Key, appId = APP): Promise<string> {
+  const r = ask(k, appId)
+  if (!r.ok) throw new Error(r.error)
+  const record = await answer(r.requestId, "approve")
+  expect(record.deviceGrantOutcome).toMatchObject({ granted: true })
+  return record.deviceGrantOutcome!.grantId!
+}
+
+describe("a device grant exists only after the owner's yes", () => {
+  it("opens one personal request of the reserved kind with the app, the short fingerprint and the duration; nothing is written yet", () => {
+    const k = keyPair()
+    const r = ask(k)
+    expect(r).toMatchObject({ ok: true, deviceShort: k.deviceId.slice(0, 12), durationMs: DEVICE_GRANT_MAX_MS })
+    if (!r.ok) return
+    const record = engine.get(r.requestId)!
+    expect(record).toMatchObject({ kind: APP_DEVICE_GRANT_KIND, personal: true, status: "pending", appId: APP })
+    expect(record.responders ?? [{ who: "owner" }]).toEqual([{ who: "owner" }])
+    expect(record.title).toContain(APP)
+    expect(record.title).toContain(k.deviceId.slice(0, 12))
+    expect(JSON.stringify(record.preview)).toContain("12 hours")
+    expect(registry.list(APP)).toEqual([])
+    // The page can only wait.
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: { ...proof(k, "exchange", "0".repeat(32)), grantId: undefined, requestId: r.requestId } })).toMatchObject({ ok: false, status: 409, error: "device_grant_pending" })
+  })
+
+  it("a no writes nothing, and the page is told so", async () => {
+    const k = keyPair()
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    const record = await answer(r.requestId, "deny")
+    expect(record.deviceGrantOutcome).toBeUndefined()
+    expect(registry.list(APP)).toEqual([])
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: { ...proof(k, "exchange", "0".repeat(32)), grantId: undefined, requestId: r.requestId } })).toMatchObject({ ok: false, error: "device_grant_refused" })
+  })
+
+  it("a yes writes one grant of 12 hours, which the page exchanges with the request id", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    expect(registry.list(APP)).toEqual([expect.objectContaining({ id: grantId, deviceId: k.deviceId, label: "My laptop", grantedAt: t, expiresAt: t + DEVICE_GRANT_MAX_MS })])
+    // The service writes the request; the creation is the registry's own event (`registryJournal`), not wired in this rig.
+    expect(journal.map(e => e.type)).toEqual(["requested"])
+  })
+
+  it("one approval serves once: the glue writes on the first yes only, and not for a request it did not open", () => {
+    const glue = createDeviceGrantGlue()
+    const writes: string[] = []
+    const mark = mintDeviceGrantMark(r => { writes.push(r.id); return { granted: true, grantId: "g" } })
+    const record = { id: "apr_x", kind: APP_DEVICE_GRANT_KIND, personal: true, status: "approved", decision: { decision: "approved", channel: WEB_CLICK_CHANNEL, decidedAt: "now" } } as unknown as ApprovalRecord
+    glue.noteOpened({ kind: APP_DEVICE_GRANT_KIND, deviceGrantMark: mark }, record)
+    expect(glue.afterDecision(record, true).deviceGrantOutcome).toEqual({ granted: true, grantId: "g" })
+    expect(glue.afterDecision(record, true).deviceGrantOutcome).toEqual({ granted: false, reason: "not_opened_by_daemon" })
+    expect(glue.afterDecision({ ...record, id: "apr_never" }, true).deviceGrantOutcome).toEqual({ granted: false, reason: "not_opened_by_daemon" })
+    expect(writes).toEqual(["apr_x"])
+  })
+
+  it("a yes that is not the owner's writes nothing", () => {
+    const glue = createDeviceGrantGlue()
+    let writes = 0
+    const record = { id: "apr_y", kind: APP_DEVICE_GRANT_KIND, personal: true, status: "approved", decision: { decision: "approved", channel: WEB_CLICK_CHANNEL, decidedAt: "now" } } as unknown as ApprovalRecord
+    glue.noteOpened({ kind: APP_DEVICE_GRANT_KIND, deviceGrantMark: mintDeviceGrantMark(() => { writes++; return { granted: true } }) }, record)
+    expect(glue.afterDecision(record, false).deviceGrantOutcome).toEqual({ granted: false, reason: "not_owner" })
+    expect(writes).toBe(0)
+  })
+})
+
+describe("the reserved kind is never answered by a rule, a delegate or anyone but the owner", () => {
+  const base = { kind: APP_DEVICE_GRANT_KIND, title: "t", preview: {}, payload: {} }
+
+  it("cannot be opened without the daemon's mark, nor with responders, another approver or a reopening", () => {
+    const mark = () => mintDeviceGrantMark(() => ({ granted: true }))
+    const intake = () => ({ operationId: newOperationId(), personal: true as const })
+    expect(() => engine.openRequest({ ...base, intake: intake() }, { operator: true })).toThrow(/reserved/)
+    expect(() => engine.openRequest({ ...base, intake: intake(), deviceGrantMark: {} as never }, { operator: true })).toThrow(/reserved/)
+    expect(() => engine.request({ ...base, intake: intake() }, { sessionId: "sess_a" })).toThrow(/reserved/)
+    // A rule's responders, an agent approver, a designated operator, no `personal`: refused.
+    expect(() => engine.openRequest({ ...base, intake: intake(), deviceGrantMark: mark(), facts: { responders: [{ who: "delegate" }] } as never }, { operator: true })).toThrow(/owner in person/)
+    expect(() => engine.openRequest({ ...base, intake: intake(), deviceGrantMark: mark(), approver: "agent" }, { operator: true })).toThrow(/owner in person/)
+    expect(() => engine.openRequest({ ...base, intake: intake(), deviceGrantMark: mark(), approver: "any" }, { operator: true })).toThrow(/owner in person/)
+    expect(() => engine.openRequest({ ...base, intake: { operationId: newOperationId() }, deviceGrantMark: mark() }, { operator: true })).toThrow(/owner in person/)
+    expect(() => engine.openRequest({ ...base, deviceGrantMark: mark() }, { operator: true })).toThrow(/owner in person/)
+    expect(engine.list()).toEqual([])
+  })
+
+  it("a delegate and a channel answer that is not the owner's are refused; nothing is written", async () => {
+    const k = keyPair()
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    await expect(engine.decideByDelegate(r.requestId, { operator: "operator://someone", sessionId: "sess_d" }, "approve")).rejects.toThrow()
+    await expect(answer(r.requestId, "approve", "not-the-owner")).rejects.toThrow(/owner in person/)
+    expect(engine.get(r.requestId)?.status).toBe("pending")
+    expect(registry.list(APP)).toEqual([])
+  })
+})
+
+describe("one request at a time, and not too often", () => {
+  it("a second request while one waits is busy; after the answer, the next one waits a minute", async () => {
+    const r1 = ask(keyPair())
+    if (!r1.ok) throw new Error(r1.error)
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 409, error: "device_grant_busy" })
+    // Another app is not held back by this one.
+    expect(ask(keyPair(), OTHER)).toMatchObject({ ok: true })
+    await answer(r1.requestId, "deny")
+    expect(ask(keyPair())).toMatchObject({ ok: false, status: 429, error: "device_grant_busy" })
+    t += DEVICE_REQUEST_MIN_INTERVAL_MS
+    expect(ask(keyPair())).toMatchObject({ ok: true })
+  })
+
+  it("the fifth active grant is refused at the request", async () => {
+    for (let i = 0; i < 4; i++) {
+      await granted(keyPair())
+      t += DEVICE_REQUEST_MIN_INTERVAL_MS
+    }
+    expect(ask(keyPair())).toMatchObject({ ok: false, error: "device_grant_limit" })
+    expect(registry.list(APP)).toHaveLength(4)
+  })
+
+  it("a key that is not P-256 SPKI is refused before anything is opened", () => {
+    const { publicKey } = generateKeyPairSync("ed25519")
+    for (const bad of [Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString("base64url"), "not a key", "", 42, undefined]) {
+      expect(service.request({ appId: APP, origin: ORIGIN, publicKey: bad, label: "x" })).toMatchObject({ ok: false, error: "device_key_invalid" })
+    }
+    expect(engine.list()).toEqual([])
+  })
+})
+
+describe("the label is the page's own words", () => {
+  it("is cleaned, bounded, and shown as not verified", () => {
+    const hostile = `Owner's phone\u202e\u200b\n\u0007${"x".repeat(200)}`
+    const clean = cleanDeviceLabel(hostile)
+    expect(clean.length).toBeLessThanOrEqual(64)
+    // eslint-disable-next-line no-control-regex
+    expect(clean).not.toMatch(/[\u0000-\u001f\u200b\u202e]/)
+    const r = ask(keyPair(), APP, hostile)
+    if (!r.ok) throw new Error(r.error)
+    const preview = engine.get(r.requestId)!.preview as { label?: { text: string; verified: boolean } }
+    expect(preview.label).toMatchObject({ text: clean, verified: false })
+    expect(cleanDeviceLabel(42)).toBe("")
+  })
+})
+
+describe("exchange", () => {
+  it("gives a short token, at most 15 minutes and never past the grant", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    const a = service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", grantId) })
+    expect(a).toMatchObject({ ok: true, expiresAt: t + DEVICE_TOKEN_MAX_MS, grantId })
+    if (!a.ok) return
+    expect(service.verifyToken(a.token)).toEqual({ appId: APP, deviceId: k.deviceId, grantId })
+    t += DEVICE_GRANT_MAX_MS - 5 * 60_000
+    const b = service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", grantId) })
+    expect(b).toMatchObject({ ok: true, expiresAt: t + 5 * 60_000 })
+    expect(journal.filter(e => e.type === "exchanged")).toHaveLength(2)
+    // Never a token or a signature in the journal.
+    const text = JSON.stringify(journal)
+    if (b.ok) expect(text).not.toContain(b.token)
+    expect(text).not.toContain(k.publicKey)
+  })
+
+  it("a revoked grant, or one at 12 h + 1 s, gives no token and stops the ones it gave", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    const a = service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", grantId) })
+    if (!a.ok) throw new Error(a.error)
+    expect(service.revoke({ appId: APP, origin: ORIGIN, body: proof(k, "revoke", grantId) })).toEqual({ ok: true, grantId })
+    expect(service.verifyToken(a.token)).toBeUndefined()
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", grantId) })).toMatchObject({ ok: false, error: "device_grant_revoked" })
+    // Revoking again is not an error.
+    expect(service.revoke({ appId: APP, origin: ORIGIN, body: proof(k, "revoke", grantId) })).toEqual({ ok: true, grantId })
+
+    t += DEVICE_REQUEST_MIN_INTERVAL_MS
+    const k2 = keyPair()
+    const g2 = await granted(k2)
+    const b = service.exchange({ appId: APP, origin: ORIGIN, body: proof(k2, "exchange", g2) })
+    if (!b.ok) throw new Error(b.error)
+    t += DEVICE_GRANT_MAX_MS + 1000
+    expect(service.verifyToken(b.token)).toBeUndefined()
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: proof(k2, "exchange", g2) })).toMatchObject({ ok: false, error: "device_grant_expired" })
+  })
+
+  it("checks the grant before the signature: a key with no grant, or an unknown grant, never reaches the nonce memory", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    const stranger = keyPair()
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: proof(stranger, "exchange", grantId) })).toMatchObject({ ok: false, error: "device_key_mismatch" })
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", "f".repeat(32)) })).toMatchObject({ ok: false, error: "device_grant_unknown" })
+    expect(service.exchange({ appId: OTHER, origin: ORIGIN, body: proof(k, "exchange", grantId, { appId: OTHER }) })).toMatchObject({ ok: false, error: "device_grant_unknown" })
+    expect(nonces).toEqual([])
+    // A genuine one spends its nonce; the same proof again is refused.
+    const p = proof(k, "exchange", grantId)
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: p })).toMatchObject({ ok: true })
+    expect(nonces).toEqual([p.nonce])
+    expect(service.exchange({ appId: APP, origin: ORIGIN, body: p })).toMatchObject({ ok: false, error: "device_proof_stale" })
+  })
+
+  it("refuses a proof signed for another origin, another app, another usage or another time", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    const forged = (over: Parameters<typeof proof>[3], usage: "exchange" | "revoke" = "exchange") => service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, usage, grantId, over) })
+    expect(forged({ origin: "http://acme-other.localhost:4711" })).toMatchObject({ ok: false, error: "device_key_mismatch" })
+    expect(forged({ appId: OTHER })).toMatchObject({ ok: false, error: "device_key_mismatch" })
+    expect(forged({}, "revoke")).toMatchObject({ ok: false, error: "device_key_mismatch" })
+    expect(forged({ ts: t - 61_000 })).toMatchObject({ ok: false, error: "device_proof_stale" })
+  })
+
+  it("a token is for its app only", async () => {
+    const k = keyPair()
+    const grantId = await granted(k)
+    const a = service.exchange({ appId: APP, origin: ORIGIN, body: proof(k, "exchange", grantId) })
+    if (!a.ok) throw new Error(a.error)
+    expect(service.verifyToken(a.token)?.appId).toBe(APP)
+    expect(service.verifyToken("x".repeat(43))).toBeUndefined()
+    expect(service.verifyToken("short")).toBeUndefined()
+  })
+})
