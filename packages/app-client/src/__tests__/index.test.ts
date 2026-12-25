@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { connectMcpApp, McpResultTruncatedError, McpToolError, parseToolResult, type McpAppBridge } from "../index.js"
+import { connectMcpApp, McpResultTruncatedError, McpToolError, isRetryableStatus, parseToolResult, ToolError, type McpAppBridge } from "../index.js"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -382,6 +382,56 @@ describe("parseToolResult", () => {
   it("throws a generic message for an isError result without text", () => {
     expect(() => parseToolResult({ isError: true })).toThrow("Tool call failed")
     expect(() => parseToolResult({ isError: true, content: [text("")] })).toThrow("Tool call failed")
+  })
+
+  describe("ToolError", () => {
+    const fail = (t: string) => {
+      try {
+        parseToolResult({ isError: true, content: [text(t)] })
+      } catch (e) {
+        return e as ToolError
+      }
+      throw new Error("did not throw")
+    }
+
+    it("reads code and message from {error:{code,message}}", () => {
+      const err = fail(JSON.stringify({ error: { code: "clip_not_played", message: "Play it first" } }))
+      expect(err.code).toBe("clip_not_played")
+      expect(err.message).toBe("Play it first")
+    })
+
+    it("defaults the code to tool_error and the message to the code", () => {
+      expect(fail(JSON.stringify({ error: { message: "boom" } })).code).toBe("tool_error")
+      const err = fail(JSON.stringify({ error: { code: "only_code" } }))
+      expect(err.code).toBe("only_code")
+      expect(err.message).toBe("only_code")
+    })
+
+    it("uses tool_error for a text that is not a tool error object", () => {
+      const err = fail("plain failure")
+      expect(err.code).toBe("tool_error")
+      expect(err.message).toBe("plain failure")
+      expect(fail("").message).toBe("Tool call failed")
+    })
+
+    it("is a ToolError and an Error, not retryable, without status", () => {
+      const err = fail(JSON.stringify({ error: { code: "x", message: "y" } }))
+      expect(err).toBeInstanceOf(ToolError)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.name).toBe("ToolError")
+      expect(err.retryable).toBe(false)
+      expect(err.status).toBeUndefined()
+    })
+
+    it("returns a successful result carrying {error} as data", () => {
+      const data = { error: { code: "x", message: "y" } }
+      expect(parseToolResult({ content: [text(JSON.stringify(data))] })).toEqual(data)
+    })
+  })
+
+  it("flags the statuses worth retrying", () => {
+    for (const s of [500, 502, 503, 401, 408, 429]) expect(isRetryableStatus(s)).toBe(true)
+    for (const s of [200, 400, 403, 404, 409, 422]) expect(isRetryableStatus(s)).toBe(false)
   })
 
   it("throws for an isError envelope wrapped inside a success", () => {
