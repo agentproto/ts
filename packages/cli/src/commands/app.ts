@@ -55,7 +55,6 @@ import { runAppBuild } from "../app-build.js"
 import { runAppDev } from "../app-dev.js"
 import { runAppInit, runAppValidate } from "./app-init.js"
 import { runAppSetupCommand } from "./app-setup.js"
-import { runAppSecret } from "./app-secret.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
@@ -286,6 +285,8 @@ export async function runApp(args: readonly string[]): Promise<number> {
     return runAppSetupCommand(args.filter((a) => a !== subVerb), callDaemonAppToolRaw)
   }
   if (subVerb === "secret") {
+    // Loaded on demand: it pulls in the whole runtime, which no other verb needs at startup.
+    const { runAppSecret } = await import("./app-secret.js")
     // By position: a secret may itself be named like the verb.
     return runAppSecret(args.filter((_, i) => i !== args.indexOf(subVerb)))
   }
