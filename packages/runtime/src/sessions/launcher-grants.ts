@@ -70,15 +70,34 @@ export function launcherRefusedTool(now: LaunchersNow, tool: string): { sessionI
   return undefined
 }
 
-type Rows = { get(id: string): (RefusalRow & { toolDenyGrants?: readonly Grant[] }) | undefined }
+type Rows = { get(id: string): (RefusalRow & { toolDenyGrants?: readonly Grant[]; toolRestrictions?: { denyTools?: readonly string[] } }) | undefined }
 
-/** The launcher with what its session is refused today added to the copy taken at launch, own and inherited each kept apart. */
+/** The tool names of two deny lists, once each; undefined when both are empty. */
+function mergeDenyTools(a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined {
+  const all = [...new Set([...(a ?? []), ...(b ?? [])])]
+  return all.length > 0 ? all : undefined
+}
+
+/** The launcher with what its session is refused today (explicit refusals and deny list) added to the copy taken at launch, own and inherited each kept apart. */
 export function refreshedLauncher(l: RunLauncher, sessions: Rows): RunLauncher {
   const row = sessions.get(l.sessionId)
   const inherited = mergeDenyGrants(inheritedSnapshotOf(l), row === undefined ? [] : inheritedRefusalsOf(l.sessionId, id => sessions.get(id)))
   const own = mergeDenyGrants(ownSnapshotOf(l), row?.toolDenyGrants ?? [])
-  const { denyGrants: _o, inheritedDenyGrants: _i, ...rest } = l
-  return { ...rest, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}) }
+  const denyTools = mergeDenyTools(l.denyTools, row?.toolRestrictions?.denyTools)
+  const { denyGrants: _o, inheritedDenyGrants: _i, denyTools: _d, ...rest } = l
+  return { ...rest, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}) }
+}
+
+/**
+ * Two copies of the same session's launcher (a run's context and a fresh snapshot, say) as one: every refusal either carries, own
+ * and inherited kept apart, and the deny list of both. Whether the session was proved is the first copy's, as before: merging
+ * never makes a session more proved than the copy the run already had.
+ */
+export function mergedLauncher(first: RunLauncher, second: RunLauncher): RunLauncher {
+  const own = mergeDenyGrants(ownSnapshotOf(first), ownSnapshotOf(second))
+  const inherited = mergeDenyGrants(inheritedSnapshotOf(first), inheritedSnapshotOf(second))
+  const denyTools = mergeDenyTools(first.denyTools, second.denyTools)
+  return { sessionId: first.sessionId, proved: first.proved, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}) }
 }
 
 /**

@@ -759,6 +759,28 @@ describe("a declared workflow whose launcher retired before the next step", () =
     expect(launcherOf(sessions, "sess_l").denyTools).toEqual(["agent_start"])
     expect(launcherOf({ get: () => ({ id: "sess_l" }) as never }, "sess_l").denyTools).toBeUndefined()
   })
+  it("a run started from a step keeps the deny list of the outer run's launcher, after that session is gone", async () => {
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { callerFields } = await import("../orchestration/run-launchers.js")
+    // The nested run's launchers, as `workflow_run_file` called from a step of the outer run records them.
+    const outer = [{ sessionId: "sess_retired", proved: true, denyTools: ["crm.list"], gone: false }]
+    const nested = withRunLaunchers(outer, () => callerFields({ get: () => undefined }, undefined, undefined, undefined)).launchers
+    expect(nested).toEqual([{ sessionId: "sess_retired", proved: true, denyTools: ["crm.list"] }])
+    // The session is gone by the time the nested declared workflow reaches its step: the deny list it carried still refuses it.
+    const { step, ran } = await appStep({ declared: true, launcher: nested![0] as never })
+    await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_retired\): .* is in the deny list the session carried/)
+    expect(await ran()).toBe(false)
+  })
+  it("a session both behind the outer run and starting the nested one keeps the refusals of both copies", async () => {
+    const { withRunLaunchers } = await import("../orchestration/run-launchers-context.js")
+    const { callerFields } = await import("../orchestration/run-launchers.js")
+    const sessions = { get: (id: string) => (id === "sess_l" ? ({ id, toolRestrictions: { denyTools: ["agent_start"] }, toolDenyGrants: [DENY("file_write")] } as never) : undefined) }
+    const outer = [{ sessionId: "sess_l", proved: true, denyTools: ["crm.list"], denyGrants: [DENY("file_read")] }]
+    const [l] = withRunLaunchers(outer, () => callerFields(sessions, undefined, undefined, "sess_l")).launchers!
+    expect(l!.proved).toBe(true)
+    expect([...(l!.denyTools ?? [])].sort()).toEqual(["agent_start", "crm.list"])
+    expect(l!.denyGrants).toEqual([DENY("file_read"), DENY("file_write")])
+  })
   it("refuses it for a workflow the launcher supplied", async () => {
     const { step, ran } = await appStep({ declared: false })
     await expect(step()).rejects.toThrow(/no longer exists/)
