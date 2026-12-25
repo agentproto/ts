@@ -200,7 +200,7 @@ Usage:
                                       [--inference-force] [--inference-headroom-pct <n>]
                                       [--no-color]
   agentproto sessions terminal [--preset <name>] [-- <argv...>] [--cwd <dir>]
-                                            [--workspace <slug>] [--slug <slug>]
+                                            [--workspace <slug>] [--slug <slug> (alias: --name)]
                                             [--label <text>] [--cols <n>] [--rows <n>]
                                             [--attach] [--json] [--no-color]
   agentproto sessions export <id-or-name> [--json] [-o|--output <file>]
