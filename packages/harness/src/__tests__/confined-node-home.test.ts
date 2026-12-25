@@ -183,6 +183,22 @@ describe("confinedNodeReadPaths", () => {
     }
   })
 
+  it("a closed ~/.agentproto elsewhere: only what the caller opens again there, by both names", () => {
+    const [linkedHome, state] = [join(root, "closed-home"), join(root, "closed-state")]
+    mkdirSync(linkedHome)
+    mkdirSync(join(state, "node/lib/node_modules"), { recursive: true })
+    put(join(state, "node/bin/node"), "", 0o755)
+    symlinkSync(state, join(linkedHome, ".agentproto"))
+    const at = join(linkedHome, ".agentproto", "node/bin")
+    const over = { home: linkedHome, bin: join(at, "node"), execPath: "/nowhere/node", path: at, hidden: [state] }
+    expect(paths(over)).toEqual([])
+    expect(paths({ ...over, reopened: [join(state, "node/bin")] })).toEqual([join(at, "node"), join(state, "node/bin/node")].sort())
+    // Opened by the caller around the closed place, not inside it: that opens nothing.
+    expect(paths({ ...over, reopened: [root] })).toEqual([])
+    // A closed place inside the grant.
+    expect(paths({ ...over, hidden: [state, join(state, "node/lib/node_modules/x")], reopened: [join(state, "node/lib")] })).toEqual([])
+  })
+
   it("a module directory that links elsewhere is not followed", () => {
     const linked = join(root, "linked")
     mkdirSync(join(linked, "bin"), { recursive: true })
@@ -287,10 +303,15 @@ describe("a confined agent on a Node in the home, for real", () => {
       home = linkedHome
       const at = (p: string): string => join(linkedHome, ".agentproto", p)
       childPath = [at("node/bin"), at("npm/bin"), "/usr/bin", "/bin"].join(delimiter)
+      // As the daemon passes them: the real place closed, its program files open again.
+      const zones = {
+        readOnly: [app, ...["node/bin", "node/lib/node_modules", "npm/bin", "npm/lib/node_modules"].map(p => join(state, p))],
+        writable: [], hidden: [state],
+      }
       const secrets = [at("config.json"), join(state, "config.json"), join(state, "auth-profiles.json")]
       expect(secrets.every(existsSync)).toBe(true)
       for (const [bin, args] of [[at("npm/bin/stand-in-agent"), []], [at("node/bin/node"), [at("npm/lib/node_modules/stand-in-agent/cli.js")]]] as const) {
-        const out = JSON.parse(await launch(bin, [...args], {}, secrets)) as { word: string; read: Record<string, boolean> }
+        const out = JSON.parse(await launch(bin, [...args], { zones }, secrets)) as { word: string; read: Record<string, boolean> }
         expect(out).toEqual({ word: "dep loaded", read: Object.fromEntries(secrets.map(s => [s, false])) })
       }
     } finally {

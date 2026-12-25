@@ -340,7 +340,7 @@ export async function wrapAgentCliSpawn(
     bin,
     args,
     path: opts.path ?? process.env.PATH,
-    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden } : {}),
+    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden, reopened: opts.zones.readOnly } : {}),
   })
   // An app's session (`zones`) gets none of the operator's shared toolchain
   // and credential files: what it needs is granted by name.

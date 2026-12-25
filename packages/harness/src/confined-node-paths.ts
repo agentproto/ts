@@ -29,6 +29,8 @@ export interface ConfinedNodeLaunch {
   path: string | undefined
   /** Closed subtrees: a grant that overlaps one is dropped. */
   hidden?: readonly string[]
+  /** What the caller opens again inside a closed subtree: a grant within one stays. */
+  reopened?: readonly string[]
   home?: string
   /** The node running this process. */
   execPath?: string
@@ -65,10 +67,17 @@ function onPath(name: string, path: string | undefined): string | undefined {
 }
 
 /** Drops every grant that overlaps a closed subtree: in both confinements a
- *  grant by name wins over a hidden zone, so it would re-open it. */
-export function outsideHidden(grants: readonly string[], hidden: readonly string[] | undefined): string[] {
+ *  grant by name wins over a hidden zone, so it would re-open it. A grant that
+ *  is inside what the caller itself opens again there re-opens nothing. */
+export function outsideHidden(
+  grants: readonly string[],
+  hidden: readonly string[] | undefined,
+  reopened: readonly string[] = [],
+): string[] {
   const closed = (hidden ?? []).map(h => real(h) ?? h)
-  return grants.filter(p => !closed.some(h => within(p, h) || within(h, p)))
+  const open = reopened.map(r => real(r) ?? r)
+  return grants.filter(p =>
+    !closed.some(h => within(h, p) || (within(p, h) && !open.some(r => within(p, r) && within(r, h)))))
 }
 
 /**
@@ -116,7 +125,7 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
 
   const inHome = [...grants].filter(p => within(p, home) || within(p, agentproto))
   if ([...grants].some(p => within(home, p) || within(agentproto, p))) return []
-  const open = outsideHidden(inHome, launch.hidden)
+  const open = outsideHidden(inHome, launch.hidden, launch.reopened)
   if (agentproto === linked) return open
   return open.flatMap(p => (within(p, agentproto) ? [p, join(linked, relative(agentproto, p))] : [p]))
 }
