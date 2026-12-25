@@ -1230,7 +1230,7 @@ export function registerAgentTools(
         result.code === "orchestrator_child_quota_exceeded" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
-        result.code === "resume_conversation_unavailable" ||
+        result.code === "resume_conversation_unavailable" || result.code === "resume_cwd_missing" ||
         result.code === "operator_unresolvable" ||
         result.code === "delegation_denied" ||
         result.code === "auth_profile_denied" ||

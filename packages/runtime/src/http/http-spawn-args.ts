@@ -561,7 +561,7 @@ export function spawnFailureStatus(code: string): number {
     code === "device_spawn_unreachable" ||
     code === "device_offline" ||
     code === "cloud_spawn_refused" ||
-    code === "resume_conversation_unavailable" ||
+    code === "resume_conversation_unavailable" || code === "resume_cwd_missing" ||
     code === "secrets_unsupported_target" || code === "secrets_spaces_unsupported" || code === "secrets_spaces_unresolved" || code === "secrets_env_template_unsupported" || code === "secrets_env_template_invalid" ||
     code === "model_policy_refused" ||
     code === "unknown_bundle" ||

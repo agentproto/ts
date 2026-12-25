@@ -55,6 +55,7 @@ import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
+import { resumedSessionCwd } from "./resume-cwd.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 import { launchIdentityOf } from "../../approvals/native-lines/launch-identity.js"
@@ -567,7 +568,8 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
 export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
   const { deps, callerScope, cloudResolved, deviceBridgeArrival, registry, resolveSpawnAttach } = ctx
 
-  // cwd resolution: explicit cwd wins, then workspaceSlug lookup, then —
+  // cwd resolution: explicit cwd wins, then the folder of the session being
+  // resumed (`resumeSessionId`), then workspaceSlug lookup, then —
   // for a SCOPED spawn (callerScope set) — the spawning session's own cwd,
   // OR — for a ROOT spawn (no callerScope) — the daemon's global active
   // workspace, then a hard error (the operator probably forgot a step). A
@@ -702,6 +704,27 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
         "same-machine sandbox provider would run outside the app's filesystem zones.",
     }
   }
+  // A resume keeps the folder of the session it resumes. Not for a sandbox or
+  // device target (that host path means nothing there), nor for a cloud spawn
+  // that names a workspace (the slug selects the remote the relay clones).
+  const resumed =
+    ctx.input.resumeSessionId !== undefined &&
+    !explicitCwd &&
+    ctx.input.sandbox === undefined &&
+    !(cloudResolved && explicitWorkspaceSlug)
+      ? resumedSessionCwd(registry, ctx.input.resumeSessionId, ctx.input.adapter)
+      : undefined
+  if (resumed?.missing) {
+    return {
+      ok: false,
+      code: "resume_cwd_missing",
+      message:
+        `agent_start: session ${resumed.sessionId} worked in ${resumed.cwd}, which no longer exists. ` +
+        "Restore that folder, or pass `cwd` to resume the conversation somewhere else.",
+      details: { sessionId: resumed.sessionId, cwd: resumed.cwd },
+    }
+  }
+  const requestedCwd = ctx.input.cwd ?? resumed?.cwd
   const secretSessionProvider = ctx.input.secrets ? (deps.openSecretSession ?? currentSecretSessionProvider()) : undefined
   ctx.secretSessionProvider = secretSessionProvider
   if (ctx.input.secrets?.envTemplate !== undefined && (ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined || ctx.input.remoteParent !== undefined)) {
@@ -755,7 +778,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       // Same order as the workspace resolution below for a root spawn: named slug, workspace of `cwd`, else (no cwd) the active one.
       const slug =
         ctx.input.workspaceSlug ??
-        (ctx.input.cwd ? findWorkspaceByPath(wsConfig, ctx.input.cwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
+        (requestedCwd ? findWorkspaceByPath(wsConfig, requestedCwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
       return defaultSpacesFromConfig(await loadConfig(), slug)
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
@@ -773,7 +796,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       }
     }
   }
-  ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
+  ctx.cwd = (requestedCwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug
   // Sandbox spawn that names a workspace AND a `cwd`: the `cwd` is a path
   // INSIDE the box (relative to the checkout, or absolute under the box home),
