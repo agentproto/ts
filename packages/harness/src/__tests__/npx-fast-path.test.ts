@@ -210,7 +210,7 @@ describe.skipIf(process.platform === "win32")("resolveInstalledLaunch", () => {
     seedGlobal("a", NAME, "1.0.0", "cli")
     expect(launch(["-y", "--registry=https://npm.example.com", "--prefer-offline", SPEC_ACME, "acp"])?.args).toEqual(["acp"])
     expect(launch(["--plain", "--yes=true", "--quiet", SPEC_ACME, "acp"])?.args).toEqual(["--plain", "acp"])
-    for (const option of ["--with", "--package=other@2.0.0"]) expect(() => launch(["-y", option, SPEC_ACME]), option).toThrow(/package not found/)
+    for (const option of ["--with", "--with=other@2.0.0", "--package=other@2.0.0", "--call=other", "--profile=work"]) expect(() => launch(["-y", option, SPEC_ACME]), option).toThrow(/package not found/)
   })
 
   it("names the package it did not find", () => {
