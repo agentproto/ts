@@ -18,7 +18,7 @@ export interface El {
 }
 export interface Doc { createElement(tag: string): El }
 
-export type Phase = "idle" | "preparing" | "ready" | "sending" | "sent" | "ended"
+export type Phase = "idle" | "preparing" | "ready" | "sending" | "sent" | "cancelling" | "ended"
 
 /** What the controller hands the view. Every text in it came from the daemon or from the page's own words, and is shown as text. */
 export interface DraftView {
@@ -56,6 +56,9 @@ function button(doc: Doc, label: string, onClick: () => void, disabled: boolean)
   return b
 }
 
+/** A call the operator started is on its way: the controller would drop another press, so the buttons say so. */
+const onItsWay = (p: Phase): boolean => p === "preparing" || p === "sending" || p === "cancelling"
+
 function draftNodes(doc: Doc, v: DraftView, d: DraftPage, act: Actions): El[] {
   const out: El[] = [node(doc, "h2", "Prepared change")]
   out.push(node(doc, "p", SEND_NOTE, "note send-note"))
@@ -73,7 +76,7 @@ function draftNodes(doc: Doc, v: DraftView, d: DraftPage, act: Actions): El[] {
   if (d.cut) out.push(node(doc, "p", CUT_NOTE, "warn"))
   out.push(node(doc, "p", DRAFT_LIFE_NOTE, "note"))
   const waiting = v.request?.status === "pending"
-  out.push(button(doc, v.phase === "sending" ? "Sending…" : "Send for confirmation", act.send, v.phase === "sending" || waiting))
+  out.push(button(doc, v.phase === "sending" ? "Sending…" : "Send for confirmation", act.send, onItsWay(v.phase) || waiting))
   if (waiting) out.push(node(doc, "p", "A request sent from this panel is still waiting: answer it, cancel it or let it expire before sending another.", "note"))
   return out
 }
@@ -85,7 +88,7 @@ function requestNodes(doc: Doc, v: DraftView, r: RequestPage, act: Actions): El[
   for (const line of requestLines(r, v.writing === true)) ul.append(node(doc, "li", line))
   art.append(ul)
   out.push(art)
-  if (r.status === "pending") out.push(button(doc, "Cancel this request", act.cancel, v.phase === "sending"))
+  if (r.status === "pending") out.push(button(doc, v.phase === "cancelling" ? "Cancelling…" : "Cancel this request", act.cancel, onItsWay(v.phase)))
   return out
 }
 

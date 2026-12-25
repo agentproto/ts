@@ -117,7 +117,7 @@ const names = (raw: string): string[] => raw.split(/[\n,]/).map(x => x.trim()).f
 export type Gesture = Record<string, unknown>
 export type FormResult = { ok: true; gesture: Gesture } | { ok: false; message: string }
 
-/** The gesture a form makes, or what to fix: the page refuses by itself what the daemon would refuse, and says so before anything is sent. */
+/** The gesture a form makes, or what to fix: the page refuses what it can see is wrong (a missing or too long value) before anything is sent; the daemon judges the rest. */
 export function gestureOfForm(f: FormValues): FormResult {
   const bad = (message: string): FormResult => ({ ok: false, message })
   const target = f.target.trim()

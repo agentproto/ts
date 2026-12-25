@@ -197,7 +197,7 @@ function boot(): void {
     paint()
     void loadRules().then(() => draft.refresh())
   })
-  getEl("refresh-btn").addEventListener("click", () => { const t = tab; if (t === "rules") void loadRules(); else void load(sourceOf(t)) })
+  getEl("refresh-btn").addEventListener("click", () => { const t = tab; if (t === "rules") void loadRules().then(() => draft.refresh()); else void load(sourceOf(t)) })
   moreEl.addEventListener("click", () => { const t = tab; if (t !== "rules") void load(sourceOf(t), true) })
   paint()
   // Opened with a code: the rules are read first, at once, while it lasts.

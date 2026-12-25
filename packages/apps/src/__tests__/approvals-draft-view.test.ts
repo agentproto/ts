@@ -58,6 +58,13 @@ describe("a draft on screen", () => {
     expect(waiting.host.all("button").find(x => x.textContent === "Send for confirmation")!.disabled).toBe(true)
     expect(waiting.host.text()).toContain("still waiting")
   })
+  it("disables both buttons while a call is on its way", () => {
+    for (const phase of ["preparing", "sending", "cancelling"] as const) {
+      const buttons = paint({ phase, draft: draft(), request: request() }).host.all("button")
+      expect(buttons, phase).toHaveLength(2)
+      expect(buttons.every(b => b.disabled === true), phase).toBe(true)
+    }
+  })
   it("shows text as text: markup in a received text is a string in a text node, never an element", () => {
     const evil = `<img src=x onerror=alert(1)>`
     const d = draft({ diff: { loosens: [evil], tightens: [], other: [], wide: [] }, gesture: { kind: "set", layer: { kind: "agent", name: evil }, target: evil, verdict: "deny" } })

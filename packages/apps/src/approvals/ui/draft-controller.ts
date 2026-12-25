@@ -33,7 +33,7 @@ export interface Scheduler { set(run: () => void, ms: number): unknown; clear(ha
 
 export interface DraftController {
   view(): DraftView
-  /** Prepares a draft from the form. A form the daemon would refuse is refused here, and nothing is sent. */
+  /** Prepares a draft from the form. What the form can see is wrong is refused here, and nothing is sent; the daemon judges the rest. */
   prepare(form: FormValues): Promise<void>
   send(): Promise<void>
   cancel(): Promise<void>
@@ -156,9 +156,10 @@ export function createDraftController(client: Client, schedule: Scheduler, onCha
     async cancel() {
       if (busy || state.request?.status !== "pending") return
       busy = true
+      set({ phase: "cancelling", problem: undefined })
       try {
         const r = await client.cancel()
-        if (failed(r)) return
+        if (failed(r)) { if (state.phase === "cancelling") set({ phase: phaseOf(state.draft, state.request) }); return }
         clearTimer()
         set({ request: r.page, problem: undefined, phase: phaseOf(state.draft, r.page) })
       } finally { busy = false }

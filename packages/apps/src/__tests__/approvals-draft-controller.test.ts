@@ -153,6 +153,14 @@ describe("cancelling", () => {
     expect(t.c.view().request?.status).toBe("cancelled")
     expect(t.timers.size).toBe(0)
   })
+  it("says a cancel is on its way, and comes back to the waiting request when it fails", async () => {
+    const t = rig({ cancel: [no("error")] })
+    await t.c.prepare(form)
+    await t.c.send()
+    await t.c.cancel()
+    expect(t.seen.map(v => v.phase)).toContain("cancelling")
+    expect(t.c.view()).toMatchObject({ phase: "sent", request: { status: "pending" }, problem: { problem: "error" } })
+  })
   it("asks nothing of the daemon when no request waits", async () => {
     const t = rig()
     await t.c.cancel()
