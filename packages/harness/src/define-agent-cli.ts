@@ -14,13 +14,14 @@ import {
 } from "./protocol/acp-client.js"
 import { createPrintSession } from "./protocol/print-arm.js"
 import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
+import { withAppSettingSources } from "./protocol/setting-sources.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
 import { sandboxChromeEnv } from "./sandbox-chrome.js"
 import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome, startOnStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
-import { hostContextExcludes } from "./host-context.js"
+import { agentCliSupportsHostContextIsolation, hostContextExcludes } from "./host-context.js"
 import { resolveSmallModelEnv } from "./small-model.js"
 import {
   mergeOpencodePermission,
@@ -1372,6 +1373,7 @@ export function createAgentCliRuntime(
             ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
             ...(opts?.permissionHold ? { permissionHold: true } : {}),
             ...(opts?.nativeSettings && definition.id !== "opencode" ? { nativeSettings: opts.nativeSettings } : {}),
+            ...(opts?.isolateHostContext && agentCliSupportsHostContextIsolation(definition.id) ? { sessionMeta: withAppSettingSources } : {}),
           }),
           "the protocol handshake",
         )

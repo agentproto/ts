@@ -449,10 +449,11 @@ export function createAcpProtocolArm(
       // is the bug we're trying to prevent. Let the error propagate.
       // `_meta` of `session/new` and `session/load`: the system prompt and, only when the daemon computed lines for this
       // session, `claudeCode.options.settings`. No line: the same `_meta` as before, byte for byte.
-      const { meta: sessionMeta, applied: linesApplied } = withNativeSettings(
+      const { meta: linesMeta, applied: linesApplied } = withNativeSettings(
         opts.appendSystemPrompt ? { systemPrompt: { append: opts.appendSystemPrompt } } : undefined,
         opts.nativeSettings,
       )
+      const sessionMeta = opts.sessionMeta ? opts.sessionMeta(linesMeta) : linesMeta
       if (!linesApplied) console.warn("[acp] the native permission lines were not applied: the session already carries its own `settings` in another shape")
       if (opts.resumeSessionId) {
         const connected = client

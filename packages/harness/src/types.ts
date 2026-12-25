@@ -1184,6 +1184,8 @@ export interface AgentCliConnectOptions {
    * unchanged. Arms that have no such channel ignore it.
    */
   nativeSettings?: NativeSettings
+  /** Last word on the `_meta` of `session/new` and `session/load`. ACP only; other arms ignore it. */
+  sessionMeta?: (meta: Record<string, unknown> | undefined) => Record<string, unknown>
   /**
    * Turn-idle watchdog, forwarded verbatim to the ACP arm's
    * `createAcpClient({ turnIdleTimeoutMs })` (see
@@ -1649,7 +1651,8 @@ export interface AgentCliStartOptions {
    * claude-code: every ANCESTOR directory of `cwd` gets its CLAUDE.md /
    * CLAUDE.local.md / .claude/CLAUDE.md / .claude/rules/** added to the
    * isolated `settings.json`'s `claudeMdExcludes` (the app's own CLAUDE.md,
-   * in `cwd`, still loads). Adapters with no such switch ignore this; the
+   * in `cwd`, still loads), and the project's `.claude/settings.local.json`
+   * is not read. Adapters with no such switch ignore this; the
    * caller is expected to warn (see `agentCliSupportsHostContextIsolation`).
    */
   isolateHostContext?: boolean
