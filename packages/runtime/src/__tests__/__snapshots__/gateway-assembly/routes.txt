@@ -1,4 +1,5 @@
 * /
+* /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/
 * /^\/apps\/(.+?)\/manifest\.webmanifest$/
 * /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
 * /^\/device-pair\/request\/([A-Za-z0-9_]+)$/
@@ -172,6 +173,7 @@ POST /^\/approvals\/[^/]+\/decision$/
 POST /^\/approvals\/[^/]+\/decision\/[^/]+$/
 POST /^\/approvals\/routing\/([^/]+)$/
 POST /^\/approvals\/rules\/request\/[^/]+\/decision$/
+POST /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 POST /^\/apps\/(.+)\/link-auth$/
 POST /^\/apps\/(.+)\/operator-session$/
 POST /^\/apps\/(.+)\/tool-call$/

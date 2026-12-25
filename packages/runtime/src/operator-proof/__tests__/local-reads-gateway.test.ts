@@ -69,7 +69,7 @@ describe("what is a read, what is unclassified", () => {
 
   it("the list of open routes is short and each entry says why", () => {
     expect(OPEN_ROUTES.map(r => r.id)).toEqual([
-      "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "parent-relay", "credential-relay",
+      "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "device-grant", "parent-relay", "credential-relay",
       "device-token-tool-call", "link-session-tool-call", "app-operator-right", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
       "link-session-approval-read",
     ])
@@ -325,6 +325,20 @@ describe("on a real gateway", () => {
     expect(gateRefusal(patch.text, "config_write")).toBe(true)
     // and what the list may open, it opens: that probe opens a read
     expect((await http(g.url, "GET", "/sessions")).status).toBe(200)
+  })
+})
+
+describe("the device-grant entry opens the three POST routes and nothing next to them", () => {
+  it("POST request, exchange and revoke match; a GET, a neighbouring path or a longer path does not", () => {
+    const bare = { headers: {}, url: "/" } as unknown as IncomingMessage
+    for (const step of ["request", "exchange", "revoke"]) {
+      expect(openRouteOf(bare, "POST", `/apps/some-app/device-grant/${step}`), step).toBe("device-grant")
+      expect(openRouteOf(bare, "GET", `/apps/some-app/device-grant/${step}`), `GET ${step}`).toBeUndefined()
+      expect(openRouteOf(bare, "POST", `/apps/some-app/device-grant/${step}/more`), `${step}/more`).toBeUndefined()
+    }
+    for (const p of ["/apps/some-app/device-grant/autre", "/apps/some-app/device-grant", "/apps/some-app/device-grant/", "/device-grant/request"]) {
+      expect(openRouteOf(bare, "POST", p), p).toBeUndefined()
+    }
   })
 })
 

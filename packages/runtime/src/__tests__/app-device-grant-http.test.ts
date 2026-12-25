@@ -6,7 +6,7 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { request, createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -23,6 +23,7 @@ import { createAppRegistry } from "../apps/registry.js"
 import { labelOfApp, readIsolationSetting } from "../apps/isolated/settings.js"
 import { installIsolation } from "../apps/isolated/reach.js"
 import { ensureOperatorCredentialFile } from "../operator-proof/client.js"
+import { anonymousOperatorSetting, noteAnonymousOperatorChange, resetAnonymousOperatorPolicy } from "../operator-proof/policy.js"
 import { isolationInputOf, type IsolationInput } from "../http/edge.js"
 import { deviceIdOf } from "../apps/device-grant/proof.js"
 import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry } from "../apps/device-grant/registry.js"
@@ -49,6 +50,7 @@ let prevHome: string | undefined
 let t: number
 let engine: ApprovalsEngine
 let service: DeviceGrantService
+let grants: DeviceGrantRegistry
 /** Every tool the server dispatched or forwarded, for the cases that must call none. */
 let toolCalls: string[]
 beforeEach(async () => {
@@ -62,7 +64,8 @@ beforeEach(async () => {
     homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
     owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
   })
-  service = new DeviceGrantService({ registry: new DeviceGrantRegistry({ file: join(dir, "grants.json"), now: () => t }), engine: () => engine, now: () => t })
+  grants = new DeviceGrantRegistry({ file: join(dir, "grants.json"), now: () => t })
+  service = new DeviceGrantService({ registry: grants, engine: () => engine, now: () => t })
 })
 afterEach(async () => {
   engine.dispose()
@@ -285,6 +288,78 @@ describe("a device token", () => {
       expect((await rig.call(route(NOTES, "request"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: JSON.stringify({ publicKey: keyPair().publicKey }) })).json.error).toBe("device_grant_busy")
       await engine.decideByChannel(requestId, "deny", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" })
       expect((await exchange()).json.error).toBe("device_grant_refused")
+    })
+  })
+})
+
+describe("with reads and unclassified acts refused to a caller without an operator's proof", () => {
+  const CLOSED = { refuse: ["local_read", "unclassified"] }
+  const gateRefused = (a: Answer) => a.json.error === "operator_proof_required"
+  beforeEach(async () => {
+    resetAnonymousOperatorPolicy()
+    const home = process.env.AGENTPROTO_HOME!
+    await mkdir(home, { recursive: true })
+    await writeFile(join(home, "config.json"), JSON.stringify({ defaults: { identity: { anonymousOperator: CLOSED } } }))
+    noteAnonymousOperatorChange()
+    const active = await anonymousOperatorSetting()
+    expect(active === "allow" ? [] : [...active.refuse].sort()).toEqual([...CLOSED.refuse].sort())
+  })
+  afterEach(() => resetAnonymousOperatorPolicy())
+
+  it("the three routes still reach their handler on an isolated app's own host", async () => {
+    await withServer(async rig => {
+      const k = keyPair()
+      const asked = await rig.call(route(NOTES, "request"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: JSON.stringify({ publicKey: k.publicKey }) })
+      expect(gateRefused(asked), asked.body).toBe(false)
+      expect(asked.status, asked.body).toBe(202)
+      const requestId = asked.json.requestId as string
+      const pending = await rig.call(route(NOTES, "exchange"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: signedBody(k, "exchange", rig.own(NOTES), NOTES, { requestId }) })
+      expect(gateRefused(pending), pending.body).toBe(false)
+      expect(pending.json.error).toBe("device_grant_pending")
+      const grantId = (await approve(requestId)).deviceGrantOutcome!.grantId!
+      const got = await rig.call(route(NOTES, "exchange"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: signedBody(k, "exchange", rig.own(NOTES), NOTES, { requestId }) })
+      expect(gateRefused(got), got.body).toBe(false)
+      expect(got.status, got.body).toBe(200)
+      expect(got.json.grantId).toBe(grantId)
+      const revoked = await rig.call(route(NOTES, "revoke"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: signedBody(k, "revoke", rig.own(NOTES), NOTES, { grantId }) })
+      expect(gateRefused(revoked), revoked.body).toBe(false)
+      expect(revoked.status, revoked.body).toBe(200)
+    })
+  })
+
+  it("on the usual host, or for an app not served on its own origin, the routes answer 403: no request opened, no grant written", async () => {
+    await withServer(async rig => {
+      const k = keyPair()
+      for (const step of ["request", "exchange", "revoke"] as const) {
+        const cases: Array<[string, string, Init]> = [
+          ["usual host, own Origin", NOTES, { method: "POST", headers: { origin: rig.own(NOTES) }, body: JSON.stringify({ publicKey: k.publicKey }) }],
+          ["usual host, bearer", NOTES, { method: "POST", headers: { authorization: "Bearer test-bearer" }, body: JSON.stringify({ publicKey: k.publicKey }) }],
+          ["app not isolated", PLAIN, { method: "POST", headers: { authorization: "Bearer test-bearer", origin: `http://127.0.0.1:${rig.port}` }, body: JSON.stringify({ publicKey: k.publicKey }) }],
+        ]
+        for (const [name, appId, init] of cases) {
+          const a = await rig.call(route(appId, step), init)
+          expect(a.status, `${step} ${name}`).toBe(403)
+        }
+      }
+      expect(engine.list()).toEqual([])
+      expect(grants.list()).toEqual([])
+    })
+  })
+
+  it("without the owner's yes, an exchange gives no token", async () => {
+    await withServer(async rig => {
+      const k = keyPair()
+      const asked = await rig.call(route(NOTES, "request"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: JSON.stringify({ publicKey: k.publicKey }) })
+      const requestId = asked.json.requestId as string
+      const exchange = () => rig.call(route(NOTES, "exchange"), { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: signedBody(k, "exchange", rig.own(NOTES), NOTES, { requestId }) })
+      const waiting = await exchange()
+      expect(waiting.json.error).toBe("device_grant_pending")
+      expect(waiting.json.token).toBeUndefined()
+      await engine.decideByChannel(requestId, "deny", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "test", actorId: "owner" })
+      const refused = await exchange()
+      expect(refused.json.error).toBe("device_grant_refused")
+      expect(refused.json.token).toBeUndefined()
+      expect(grants.list()).toEqual([])
     })
   })
 })
