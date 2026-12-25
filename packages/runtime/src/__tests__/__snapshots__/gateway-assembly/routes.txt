@@ -18,7 +18,6 @@
 * /devices*
 * /follows/*
 * /llm-endpoint*
-* /mcp
 * /mcp/caller/*
 * /mcp/imported/*
 * /mcp/orchestrator
@@ -131,7 +130,7 @@ GET|HEAD /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/recording\.mp4$/
 GET|HEAD /^\/sessions\/([^/]+)\/live\/([^/]+)\/replay\.mp4$/
 GET|HEAD /^\/v\/[A-Za-z0-9_-]{8,512}$/
 GET|HEAD /apps/*
-GET|HEAD /mcp/*
+GET|HEAD|OPTIONS /mcp/*
 GET|OPTIONS /device/me
 GET|PATCH /^\/tasks\/([^/]+)$/
 GET|PATCH /config
@@ -154,6 +153,9 @@ GET|POST /tunnels/login
 GET|POST /user-presets
 GET|POST /workflows
 GET|POST /workspaces
+OPTIONS /mcp
+OPTIONS /tools
+OPTIONS /tools/*
 OPTIONS|POST /device-pair/request
 OPTIONS|POST /mcp/events/*
 PATCH /^\/config$/
