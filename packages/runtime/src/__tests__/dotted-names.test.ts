@@ -301,4 +301,12 @@ describe("a step outside a launcher's lists", () => {
     expect(listsRefusal({ tool: "items.list", names: ["acme_items_list"], launchers, sessions, apps })).toBeUndefined()
     expect(listsRefusal({ tool: "acme.report", names: ["acme_report"], launchers, sessions, apps })).toMatch(/outside the tool lists/)
   })
+  it("a deny written with dots still refuses a step of a declared workflow, the launcher here or gone", async () => {
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    const denying = { get: (id: string) => (id === "sl" ? ({ id, toolRestrictions: { denyTools: ["acme.items.list"] } } as never) : undefined) }
+    expect(listsRefusal({ tool: "items.list", names: ["acme_items_list"], launchers, sessions: denying, apps, declared: true })).toMatch(/deny list recorded/)
+    const gone = [{ sessionId: "s_gone", proved: true, denyTools: ["acme.items.list"] }]
+    expect(listsRefusal({ tool: "items.list", names: ["acme_items_list"], launchers: gone, sessions: denying, apps, declared: true })).toMatch(/deny list the session carried/)
+    expect(listsRefusal({ tool: "acme.report", names: ["acme_report"], launchers: gone, sessions: denying, apps, declared: true })).toBeUndefined()
+  })
 })
