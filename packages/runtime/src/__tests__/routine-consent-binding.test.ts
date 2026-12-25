@@ -169,6 +169,15 @@ describe("the consent fingerprint is v2 and binds the trigger identity", () => {
     expect(f.cron.list()).toHaveLength(1)
   })
 
+  it("reports a fingerprint that is not v1: and not current as a plain mismatch, not as an older format", async () => {
+    const f = agentSetup()
+    await f.registrar.reconcile()
+    const err = await f.registrar.setAppRoutineEnabled(NAME, true, { fingerprint: "foo" }).then(() => undefined, (e: unknown) => e as Error)
+    expect(err?.message).toMatch(/fingerprint mismatch.*changed since you read it/)
+    expect(err?.message).not.toMatch(/older fingerprint format/)
+    expect(f.cron.list()).toEqual([])
+  })
+
   it("refuses a stale v1 fingerprint through the routine_set_enabled tool", async () => {
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js")
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
@@ -233,7 +242,7 @@ function appSetup(opts: { persist?: boolean; enabled?: boolean; dispatch?: (tool
       agentConsentPath,
     })
   const existsConsent = (): boolean => existsSync(agentConsentPath) && readConsent(agentConsentPath).consent[HOST_ID] !== undefined
-  return { appDir, file, wfPath, writeRoutine, enabledState, cron, agentConsentPath, installed, appsThrow, existsConsent, make, registrar: make() }
+  return { appDir, file, wfPath, source, writeRoutine, enabledState, cron, agentConsentPath, installed, appsThrow, existsConsent, make, registrar: make() }
 }
 
 describe("an app routine switched on is bound to what it was switched on for", () => {
@@ -379,6 +388,59 @@ describe("an app routine switched on is bound to what it was switched on for", (
     f.installed.length = 0
     await f.registrar.reconcile()
     expect(readConsent(f.agentConsentPath)).toEqual({ consent: {}, revoked: {} })
+  })
+
+  it("keeps the binding of a routine dropped by the app while still switched on: re-added changed, it is revoked", async () => {
+    const f = appSetup()
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true)
+    expect(f.cron.list()).toHaveLength(1)
+    f.installed.length = 0
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+    expect(f.enabledState.get(HOST_ID)).toBe(true)
+    expect(readConsent(f.agentConsentPath).consent[HOST_ID]).toBeDefined()
+    f.writeRoutine({ target: { tool: "ping" } })
+    f.installed.push(f.source)
+    const r = await f.registrar.reconcile()
+    expect(r.errors.some(e => e.error.includes(`app routine '${HOST_ID}' switched off`))).toBe(true)
+    expect(f.cron.list()).toEqual([])
+    expect(f.registrar.list()[0]!.enabled).toBe(false)
+    expect(f.registrar.list()[0]!.consentRevoked).toContain("changed since it was switched on")
+    expect(f.enabledState.get(HOST_ID)).toBe(false)
+  })
+
+  it("a routine dropped while switched on and re-added unchanged keeps running", async () => {
+    const f = appSetup()
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true)
+    f.installed.length = 0
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+    f.installed.push(f.source)
+    const r = await f.registrar.reconcile()
+    expect(r.errors).toEqual([])
+    expect(r.registered).toEqual([HOST_ID])
+    expect(f.cron.list()).toHaveLength(1)
+  })
+
+  it("keeps an older app switch-on off when its target does not resolve, and does not bind what it resolves to later", async () => {
+    const f = appSetup({ enabled: true })
+    f.writeRoutine({ target: { workflow: { ref: "not-bundled" } } })
+    const r = await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+    expect(r.skipped).toEqual([{ id: HOST_ID, reason: expect.stringContaining("waiting for a person to switch it on") }])
+    const listed = f.registrar.list()[0]!
+    expect(listed.enabled).toBe(false)
+    expect(listed.consentRevoked).toContain("its target did not resolve")
+    // The target resolves now: still off, nothing was bound.
+    f.writeRoutine()
+    await f.registrar.reconcile()
+    await f.make().reconcile()
+    expect(f.cron.list()).toEqual([])
+    expect(f.existsConsent()).toBe(false)
+    await expect(f.registrar.trigger(HOST_ID)).rejects.toThrow(/switched off/)
+    // A person switches it on: it runs what they saw.
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: f.registrar.list()[0]!.fingerprint })
+    expect(f.cron.list()).toHaveLength(1)
   })
 
   it("keeps them while the app list cannot be read", async () => {

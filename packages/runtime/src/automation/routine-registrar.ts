@@ -33,6 +33,9 @@ import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-rout
 import { agentRoutineFingerprint, compareConsent, fingerprintFilePart, isStaleFingerprintFormat, legacyRoutineFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
 
 const JOB_LABEL_PREFIX = "routine:"
+/** Why a legacy app routine (switched on before app routines were bound) whose target did not resolve is kept off. */
+const APP_UNBOUND_REASON =
+  "it was switched on before app routines were bound to what they run, and its target did not resolve, so nothing it would run was reviewed; switch it on again once its target resolves"
 
 export interface RoutineDispatchTool {
   tool: string
@@ -555,6 +558,17 @@ export function createRoutineRegistrar(opts: {
               given = { fingerprint: entry.fingerprint, at: new Date().toISOString() }
               consents.consent.set(id, given)
               consentChanged = true
+            } else if (entry.app && !given && !consents.revoked.has(id) && entry.fingerprint?.endsWith(":unresolved")) {
+              // Switched on before app routines were bound, but its target does not resolve: what it would run once it
+              // resolves was never reviewed, so it is not bound to it. It stays off until a person switches it on again.
+              consents.revoked.set(id, { at: new Date().toISOString(), reason: APP_UNBOUND_REASON })
+              consentChanged = true
+              const live = existingByRoutineId.get(id)
+              if (live) {
+                cronScheduler.delete(live.id)
+                removed.push(live.id)
+                existingByRoutineId.delete(id)
+              }
             }
             let verdict = given ? verdictOf(given.fingerprint, entry) : "same"
             if (given && verdict === "upgrade") {
@@ -605,6 +619,17 @@ export function createRoutineRegistrar(opts: {
           // An app routine registers disabled whatever its file says: a person turns it on.
           if (!isOn(entry)) {
             const paused = (entry.agent || entry.app) && consented(entry)
+            if (entry.app && consents.revoked.get(id)?.reason === APP_UNBOUND_REASON) {
+              let why = "target does not resolve"
+              try {
+                routineTargetToToolCall(frontmatter.target, id, targetOptions(entry))
+                why = "its target resolves now"
+              } catch (err) {
+                why = err instanceof Error ? err.message : String(err)
+              }
+              skipped.push({ id, reason: `app routine waiting for a person to switch it on with a target that resolves: ${why}` })
+              continue
+            }
             skipped.push({ id, reason: paused ? "enabled: false in its file (the consent is kept)" : entry.agent ? "agent routine, registered disabled" : entry.app ? "app routine, registered disabled" : "enabled: false" })
             continue
           }
@@ -727,12 +752,13 @@ export function createRoutineRegistrar(opts: {
           removed.push(job.id)
         }
 
-        // An app routine no installed app declares any more (uninstalled): its consent and its revoked entry go with it.
-        // Only after a pass that could read the app list, so an app that could not be listed keeps both.
+        // An app routine no installed app declares any more and that can no longer be switched on (its app is uninstalled,
+        // or its switch is off): its consent and its revoked entry go with it. One still switched on keeps them, so the
+        // same id re-added with other content is revoked, not bound anew. Only after a pass that could read the app list.
         if (opts.appRoutines && !appsUnreadable) {
           for (const map of [consents.consent, consents.revoked]) {
             for (const name of [...map.keys()]) {
-              if (!name.startsWith("agent:") && !declared.has(name)) {
+              if (!name.startsWith("agent:") && !declared.has(name) && opts.appRoutineEnabled?.(name) !== true) {
                 map.delete(name)
                 consentChanged = true
               }

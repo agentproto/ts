@@ -82,8 +82,8 @@ export function legacyRoutineFingerprint(frontmatter: Pick<RoutineFrontmatter, "
   return `v1:${sha(JSON.stringify(stable({ schedule: frontmatter.schedule, target: frontmatter.target })))}:${fingerprintFilePart(file)}`
 }
 
-/** True for a fingerprint of an older format: a caller that read it before the upgrade holds a stale read. */
-export const isStaleFingerprintFormat = (fingerprint: string): boolean => !fingerprint.startsWith(`${FINGERPRINT_VERSION}:`)
+/** True for a `v1:` fingerprint: a caller that read it before the upgrade to `v2:` holds a stale read. Anything else that differs is a plain mismatch. */
+export const isStaleFingerprintFormat = (fingerprint: string): boolean => fingerprint.startsWith("v1:")
 
 /**
  * `changed`: the person must consent again. `held`: only the target stopped resolving (an app lost a bundled
