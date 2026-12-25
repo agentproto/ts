@@ -35,6 +35,7 @@ export interface SessionActivityInput
     SessionStatusInput,
     | "status" | "busy" | "awaitingInput" | "awaitingPermission" | "childrenBusy" | "pendingBgTasks"
     | "waitingOn" | "turnsCompleted" | "killedMidTurn" | "exitCode" | "lastTurnErroredAt"
+    | "processAlive"
   > {
   queuedPrompts?: number
   endedReason?: string
@@ -70,11 +71,22 @@ const CUT_SHORT: Readonly<Record<string, string>> = {
 
 const MESSAGE_MAX = 200
 
+/** An absolute path: `file://…`, `C:\…`, `~/…`, or `/a/b`, also right after a label (`ENOENT:/a/b`).
+ *  A single `/word` stays: it is a command to type (`/login`), and names nothing private.
+ *  URLs (`https://…`), `and/or` and relative paths stay too. */
+const ABSOLUTE_PATH = (() => {
+  const char = "[^\\s\"'`<>|:;,()]"
+  return new RegExp(
+    `(?<![\\w/.~\\\\])(?:file://${char}+|[A-Za-z]:[\\\\/]${char}+|~[\\w.-]*[\\\\/]${char}+|(?:/|\\\\{1,2})[^\\s"'\`<>|:;,()/\\\\]+[\\\\/]${char}*)`,
+    "gi",
+  )
+})()
+
 /** One line, no credential, no absolute path, at most {@link MESSAGE_MAX} characters. */
 export function activityMessage(text: string | undefined): string | undefined {
   if (text === undefined) return undefined
   const line = maskSecrets(text.slice(0, 4_000))
-    .replace(/(?:file:\/\/|~|\b[A-Za-z]:(?=\\))?(?<![\w/:.])[\\/][^\s"'`<>|:;,()]+[\\/][^\s"'`<>|:;,()]*/g, "[path]")
+    .replace(ABSOLUTE_PATH, "[path]")
     .replace(/\s+/g, " ")
     .trim()
   if (line === "") return undefined
@@ -96,9 +108,12 @@ export function sessionActivity(s: SessionActivityInput | undefined, now: number
   if (s === undefined) return failure("gone")
   if (s.nextTurnRetryAt !== undefined || s.nextRestartAt !== undefined) return { state: "waiting", reason: "retry" }
 
-  const live = s.status === "running" || s.status === "starting"
+  // A running row whose process is gone crashed, and its row says so in a moment.
+  const crashed = s.status === "running" && s.processAlive === false
+  const live = !crashed && (s.status === "running" || s.status === "starting")
   if (!live) {
-    if (s.status === "error" || (s.status === "exited" && (s.exitCode ?? 0) > 0)) {
+    if (crashed && s.restartPolicy !== undefined) return { state: "busy", reason: "retry" }
+    if (crashed || s.status === "error" || (s.status === "exited" && (s.exitCode ?? 0) > 0)) {
       if (s.restartPolicy !== undefined && within(s.endedAt, now)) return { state: "busy", reason: "retry" }
       return failure("failed", s.lastTurnErrorMessage ?? s.lastError)
     }
@@ -142,18 +157,21 @@ export interface RunActivityInput {
   workflowRuns?: ReadonlyArray<{ workflowId: string; status: string; startedAt: string }>
 }
 
-/** What the whole run is doing: anything still moving wins, then any failure. */
+/** What the whole run is doing: anything still moving wins, then any failure.
+ *  A stopped run waits for nothing: only a new turn makes it move again. A
+ *  `failed` one can still be waiting: the sweep closes a run as soon as its
+ *  session crashes, while that session's automatic restart is on its way. */
 export function runActivity(run: RunActivityInput): Activity {
   const first = (state: Activity["state"]): Activity | undefined => run.sessions.find(a => a.state === state)
   const busy = first("busy")
   if (busy) return busy
   if (run.remaining === "pending" && run.status === "running") return { state: "busy", reason: "sequence" }
+  if (run.status === "cancelled") return failure("stopped")
   const waiting = first("waiting")
   if (waiting) return waiting
   const workflowRuns = run.workflowRuns ?? []
   if (workflowRuns.some(w => !["done", "failed", "cancelled"].includes(w.status))) return { state: "waiting", reason: "workflow" }
 
-  if (run.status === "cancelled") return failure("stopped")
   const errored = first("error")
   if (errored) return errored
   if (run.status === "failed") return failure("failed", run.error)
@@ -189,7 +207,9 @@ export interface ActivitySessions {
   list?(): readonly SessionRow[]
 }
 
-/** Read the live sessions of `run` and apply the rule. `sessions` is in the order of `run.sessions`. */
+/** Read the live sessions of `run` and apply the rule. `sessions` is in the order of `run.sessions`.
+ *  Follows a session to its successor, which `status` does not: after a restart
+ *  or a migration `status` can be final while `activity` is still `busy`. */
 export function readRunActivity(
   run: Pick<AppRun, "appRunId" | "status" | "error" | "sessions" | "sequence">,
   registry: ActivitySessions,

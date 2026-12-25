@@ -56,6 +56,9 @@ describe("sessionActivity", () => {
     ["retry policy, gave up", { ...errored, turnRetry: {}, lastTurnRetryAt: ago(90_000) }, { state: "error", reason: "turn-error", message: "credit balance is too low" }],
     ["restart scheduled after a crash", { ...idle, status: "error", nextRestartAt: ago(-5_000) }, { state: "waiting", reason: "retry" }],
     ["restart policy, just crashed", { ...idle, status: "error", restartPolicy: {}, endedAt: ago(500) }, { state: "busy", reason: "retry" }],
+    ["process gone mid-turn, row still running", { ...idle, busy: true, processAlive: false }, { state: "error", reason: "failed" }],
+    ["process gone after a clean turn, row still running", { ...idle, processAlive: false }, { state: "error", reason: "failed" }],
+    ["process gone, restart policy", { ...idle, processAlive: false, restartPolicy: {} }, { state: "busy", reason: "retry" }],
     ["crashed", { ...idle, status: "error", lastError: "process gone" }, { state: "error", reason: "failed", message: "process gone" }],
     ["stopped by the user after a clean turn", { ...idle, status: "killed" }, { state: "error", reason: "stopped" }],
     ["stopped by the operator", { ...idle, status: "killed", endedReason: "operator-stopped" }, { state: "error", reason: "stopped" }],
@@ -78,6 +81,10 @@ describe("runActivity", () => {
     ["one failed", { status: "running", sessions: [OK, failed] }, failed],
     ["no session", { status: "running", sessions: [] }, { state: "error", reason: "no-session" }],
     ["stopped", { status: "cancelled", sessions: [OK] }, { state: "error", reason: "stopped" }],
+    ["stopped, a workflow still parked", { status: "cancelled", sessions: [OK], workflowRuns: [wf("awaiting-approval")] }, { state: "error", reason: "stopped" }],
+    ["stopped, a session still waiting", { status: "cancelled", sessions: [{ state: "waiting", reason: "question" }] }, { state: "error", reason: "stopped" }],
+    ["stopped, then a new message", { status: "cancelled", sessions: [busy] }, busy],
+    ["closed on a crash, the session restarts by itself", { status: "failed", sessions: [{ state: "waiting", reason: "retry" }] }, { state: "waiting", reason: "retry" }],
     ["failed to start", { status: "failed", error: "not installed", sessions: [] }, { state: "error", reason: "failed", message: "not installed" }],
     ["finished run, new message", { status: "succeeded", sessions: [busy] }, busy],
     ["between two agents", { status: "running", sessions: [OK], remaining: "pending" }, { state: "busy", reason: "sequence" }],
@@ -135,6 +142,13 @@ describe("activityMessage", () => {
     )!
     expect(text).not.toMatch(/abcdefghijkl|someone|auth\.json|\n/)
     expect(text).toContain("https://example.com/docs/errors (and/or retry)")
+    for (const path of [
+      "/etc/passwd", "C:\\Users\\someone\\x.json", "d:/work/someone", "file:///Users/someone/x", "FILE:///home/someone",
+      "~/x", "~someone/x", "\\\\server\\someone\\x",
+    ]) {
+      for (const before of ["", "open ", "ENOENT:", "(", "'"]) expect(activityMessage(`${before}${path}`)).toBe(`${before.trim()}${before === "open " ? " " : ""}[path]`)
+    }
+    for (const kept of ["Please run /login", "and/or", "./src/a/b.ts", "http://localhost:8080/a/b?c=/d", "1/2/3"]) expect(activityMessage(kept)).toBe(kept)
     expect(activityMessage("x".repeat(5_000))).toHaveLength(200)
     expect(activityMessage(" \n ")).toBeUndefined()
   })
