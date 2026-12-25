@@ -50,7 +50,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { appCallVia } from "./app-call-caller.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
@@ -1515,7 +1515,7 @@ export interface RegisterAppToolsOptions {
    *  `imported:<alias>/<toolName>` ids (see `mcp_imported_call` in
    *  session-tools.ts, same `mcpProxy.callTool` underneath). Omitted →
    *  `app_tool_call` errors "not enabled" for those ids. */
-  callImportedTool?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
+  callImportedTool?: (alias: string, tool: string, args: Record<string, unknown>) => Promise<unknown>; listImportedTools?: (alias: string) => Promise<readonly { name: string }[] | undefined> // an import's tools, for the install-time ui.tools check
   /** The session calling over this `/mcp` connection (`?callerSessionId=`,
    *  same trust rules as the other tools). `app_tool_call` hands it to a
    *  bundled TOOL.md driver as `AGENTPROTO_CALLER_SESSION_ID`. Absent ⇒ the
@@ -1627,7 +1627,7 @@ export interface PerformInstallOptions {
    *  checks are redone by whoever runs the app. */
   readonly skipDaemonChecks?: boolean
   /** `workspaces.json` the app-owned workspace is registered in. Default `~/.agentproto/workspaces.json`. */
-  readonly workspacesConfigPath?: string
+  readonly workspacesConfigPath?: string; readonly importedTools?: ImportedToolLookup // checks `imported:` ui.tools entries at install (absent = they read "could not verify")
   /** Allow re-pointing an already-installed app, whose current `dir` still
    *  exists, at a `dir` inside a linked git worktree. Default false: that
    *  install is refused ({@link APP_INSTALL_WORKTREE_REPOINT_REFUSED}),
@@ -1902,7 +1902,7 @@ export async function performInstall(
     }
   }
 
-  const refs = await readAppRefs(dir)
+  const refs = await readAppRefs(dir); installWarnings.push(...(await installUiToolWarnings(handle, skipDaemonChecks ? undefined : registeredIds, opts?.importedTools))) // never refuses
   const approvalsProblem = approvalsInstallError(handle)
   if (approvalsProblem) return { ok: false, error: `app_install: ${approvalsProblem}` }
   // Frozen `services:` semantics — validated here so a malformed block fails
@@ -2763,7 +2763,7 @@ export function registerAppTools(
     ...(opts.spawnServiceOwner ? { spawnServiceOwner: opts.spawnServiceOwner } : {}),
     ...(opts.killServiceOwner ? { killServiceOwner: opts.killServiceOwner } : {}),
     ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
-  })
+  }); const importedTools = opts.listImportedTools ? importedToolLookup(opts.listImportedTools, opts.importStore) : undefined
 
   interface RemoteCatalogEntryRef {
     entry: AppCatalogEntry
@@ -2841,7 +2841,7 @@ export function registerAppTools(
         // Only a git source may build, and only with explicit consent.
         allowUiBuild: staged.source.kind === "git" && allowBuild === true,
         ...(catalogUrl !== undefined ? { catalogUrl } : {}),
-        ensureServices,
+        ensureServices, ...(importedTools ? { importedTools } : {}),
       })
     } catch (err) {
       await swap.rollback()
@@ -2942,7 +2942,7 @@ export function registerAppTools(
           ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}),
           ...(input.repoint === true ? { allowWorktreeRepoint: true } : {}),
           ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-          ensureServices,
+          ensureServices, ...(importedTools ? { importedTools } : {}),
         })
         if (!result.ok) return errorResult(`app_install: ${result.error}`)
         const importBinding = await bindImportsAfterInstall(result.record)
@@ -3049,7 +3049,7 @@ export function registerAppTools(
               to: nextPin?.kind === "git" ? nextPin.sha : nextPin?.kind === "agentapp" ? nextPin.sha256 : fromPin,
               catalogUrl: tracked.catalogUrl,
               ...(updated.record.version !== undefined ? { version: updated.record.version } : {}),
-              ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
+              ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(updated.warnings !== undefined && updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
             })
           }
           // Catalog unreachable/stale or entry gone: fall back to the pinned source below.
@@ -3093,7 +3093,7 @@ export function registerAppTools(
           changed: true,
           from,
           to,
-          ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
+          ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         })
       } catch (err) {
         return errorResult(`app_resync: ${err instanceof Error ? err.message : String(err)}`)
@@ -3914,7 +3914,7 @@ export function registerAppTools(
         const installResult = await performInstall(input.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
           ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}),
           ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-          ensureServices,
+          ensureServices, ...(importedTools ? { importedTools } : {}),
         })
         if (!installResult.ok) return errorResult(`app_apply: ${installResult.error}`)
         installed = installResult.record

@@ -5387,7 +5387,7 @@ export async function createGateway(
         void routineRegistrar.reconcile().catch(() => {})
       },
       dispatchTool, dispatchToolHint,
-      callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId),
+      callImportedTool: (alias, tool, args) => callImportedAppTool(alias, tool, args, callerSessionId), listImportedTools: async alias => { const out = await mcpProxy.listTools(alias); return out.ok ? out.tools : undefined },
       ...(callerSessionId ? { callerSessionId } : {}), denyTools, ...(callerDenyGrants ? { callerDenyGrants } : {}), ...(callerSessionId ? { callerDenyGrantsNow: () => callerRefusalsNow(sessions.get(callerSessionId)?.toolDenyGrants ?? callerDenyGrants, sessions, callerSessionId) } : {}), // read at each call
       daemonWorkspace: workspace,
       appReadGrants,
