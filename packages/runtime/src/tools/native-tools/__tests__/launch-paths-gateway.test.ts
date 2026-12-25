@@ -165,8 +165,12 @@ describe("an agent whose card gives it no built-in tool", () => {
     expect(recorded(run.body.sessions[0].sessionId)).toBe("none")
 
     starts = []
-    const refused = await call("app_run", { appId: APP, cwd: workspace, harness: "hermes" })
+    const refused = await call("app_run", { appId: APP, cwd: workspace, harness: "acme-code" })
     expect(refused.text).toMatch(REFUSED)
+    // Hermes is refused before that, for any app.
+    const hermes = await call("app_run", { appId: APP, cwd: workspace, harness: "hermes" })
+    expect(hermes.text).toMatch(/hermes/i)
+    expect(hermes.body.sessions ?? []).toEqual([])
     expect(starts).toEqual([])
   })
 
