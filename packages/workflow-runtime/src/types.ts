@@ -638,6 +638,10 @@ export interface GateStep {
    *  {@link DEFAULT_STEP_TIMEOUT_MS} when unset — a gate's subprocess is
    *  never left to run unbounded (F45). */
   timeoutMs?: number
+  /** Non-secret host environment (e.g. the owning installed app's data dir as
+   *  `AGENTPROTO_APP_DATA_DIR`), merged over the inherited env in the gate's
+   *  subprocess. Omitted ⇒ the subprocess inherits the daemon env unchanged. */
+  hostEnv?: Record<string, string>
   /** Re-run on a failing exit code, up to `maxAttempts` (default 1 = no
    *  retry — a single attempt, fail immediately on a non-zero exit). */
   retry?: {
@@ -671,6 +675,8 @@ export type GateCommandRunner = (spec: {
   args: readonly string[]
   cwd: string
   timeoutMs?: number
+  /** Extra environment merged over the inherited one (see {@link GateStep.hostEnv}). */
+  env?: Record<string, string>
   /** The run's cancel signal — a cancelled run kills an in-flight gate
    *  command's child process the same way it kills an agent step's session.
    *  A host-injected runner should pass this through to its own subprocess

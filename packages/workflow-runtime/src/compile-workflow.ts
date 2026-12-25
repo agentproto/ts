@@ -65,8 +65,9 @@ export interface CompileWorkflowOptions {
   /** Non-secret host environment stamped on EVERY compiled `tool` step
    *  (its `hostEnv`, delivered to the driver through `runTool` - e.g. the
    *  owning installed app's resolved data dir as `AGENTPROTO_APP_DATA_DIR`,
-   *  AIP-53 data plan). Omitted ⇒ tool steps compile without a `hostEnv`,
-   *  exactly as before. */
+   *  AIP-53 data plan) AND on every compiled `gate` step (merged over the
+   *  inherited env of its subprocess). Omitted or empty ⇒ steps compile
+   *  without a `hostEnv`, exactly as before. */
   hostEnv?: Record<string, string>
   /** Where a non-fatal remark about the workflow goes (one line each), e.g. a declared approval card that names no approval step.
    *  Omitted: nothing is said. A remark never fails the compile. */
@@ -1221,7 +1222,7 @@ function compileAgentRetry(raw: unknown, id: string): AgentStepRetry | undefined
  * empty one at LOAD time — an ENTRY-based handle that hand-builds a gate
  * step in TS bypasses that manifest-only check.
  */
-function compileGateStep(step: StepOf<"gate">, id: string): GateStep {
+function compileGateStep(step: StepOf<"gate">, id: string, hostEnv?: Record<string, string>): GateStep {
   const command = step.command
   if (typeof command !== "string" || command.trim().length === 0) {
     throw new WorkflowCompileError(`gate step '${id}' needs a non-empty 'command'`)
@@ -1240,6 +1241,8 @@ function compileGateStep(step: StepOf<"gate">, id: string): GateStep {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(reportPath !== undefined ? { reportPath } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    // Same host environment a tool step gets; empty ⇒ nothing stamped.
+    ...(hostEnv && Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
     ...(retry !== undefined
       ? {
           retry: {
@@ -1420,7 +1423,7 @@ function compileStep(source: SourceStep, ctx: Ctx): RunStep {
     }
 
     case "gate":
-      return compileGateStep(step, id)
+      return compileGateStep(step, id, opts.hostEnv)
 
     case "artifact": {
       // Entry-based handles may pass an already-built ArtifactStep straight

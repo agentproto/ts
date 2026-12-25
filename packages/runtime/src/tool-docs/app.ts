@@ -242,7 +242,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
     "Read a text file from a folder outside the app that the operator explicitly granted it.",
   ],
   workflow: [
-    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute. Everything that runs for the app - its services, the sessions `app_run` spawns, and the tool steps of its workflows - receives the same resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR`, so code that runs for the app reads its data there instead of a hard-coded `<appDir>/data` (AIP-53 data plan).",
+    "Use the `appId` from `app_list`; paths are always relative to the app, never absolute. Everything that runs for the app - its services, the sessions `app_run` spawns, and the tool and gate steps of its workflows - receives the same resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR`, so code that runs for the app reads its data there instead of a hard-coded `<appDir>/data` (AIP-53 data plan).",
     "`app_data_list` shows what exists, `app_data_read` and `app_data_write` move one file each.",
     "`app_state_get` gives the folded snapshot plus recent events; `app_state_list` filters the raw events.",
     "For files outside the app, `app_external_list` then `app_external_read` with a `root` copied exactly from the app's granted roots.",
