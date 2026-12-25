@@ -1,12 +1,60 @@
 # Getting started
 
-This page takes you from `npm i -g @agentproto/cli` to a first agent
-session. The examples use Claude Code (`claude-code`), the adapter most
-people start with.
+This page takes you from a machine with nothing installed to a first agent
+session. You can get there without paying or creating an account; see
+[Try it for free](#try-it-for-free).
 
-## Before you start
+## Install
 
-- **Node.js 20.9 or newer.** Check with `node --version`.
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
+```
+
+```powershell
+# Windows 10/11 (PowerShell 5.1+)
+irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.ps1 | iex
+```
+
+The script installs Node.js if you do not have it, then the CLI, then starts
+the daemon in the background. On macOS and Linux it needs neither Homebrew nor
+sudo, and [`--uninstall`](#what-the-install-script-does) removes what it
+installed; the Windows script has no uninstall option. Open a new terminal when
+it is done.
+
+Its closing `agentproto doctor` marks `Registered workspaces` and
+`Agent harnesses` with `✗` on a new machine: they are the next steps, not
+errors.
+
+If you already have Node.js 20.9 or newer and prefer npm, run
+`npm i -g @agentproto/cli` instead, and start the daemon yourself
+([step 3](#3-start-the-daemon)).
+
+## Try it for free
+
+OpenCode can use free models with no account and no API key. The daemon must be
+running: the install script starts it, and with npm you start it yourself
+([step 3](#3-start-the-daemon)). In a new terminal:
+
+```bash
+agentproto install opencode        # answer No if it offers to sign in
+cd /path/to/your/project
+agentproto sessions start opencode --cwd . --model opencode/big-pickle --prompt "summarise this repo"
+agentproto sessions                # the id of your session
+agentproto sessions story <id>     # what the agent did and answered
+```
+
+`--model` picks a free one: the adapter's own default is an Anthropic model,
+which needs a key. `opencode models` lists what is available; the free ones
+start with `opencode/`, and most end in `-free`. The list changes over time.
+OpenCode hosts these models, so your prompt and the files the agent reads are
+sent there. Read its terms before you use them on private code.
+
+## Use Claude Code
+
+The rest of this page uses Claude Code (`claude-code`), the adapter most people
+start with. You need:
+
 - **The coding agent itself.** agentproto starts coding agents; it does not
   ship them. `agentproto install <harness>` (step 2 below) installs that
   harness's CLI when missing — `claude-code` when `claude` is absent,
@@ -22,10 +70,9 @@ people start with.
 - **A way to pay for the model:** a Claude subscription (Pro or Max) or an
   Anthropic API key. Step 4 shows how to hand either one to agentproto.
 
-## Shortest path: `agentproto setup` and `agentproto doctor`
+### Shortest path: `agentproto setup` and `agentproto doctor`
 
 ```bash
-npm i -g @agentproto/cli
 cd /path/to/your/project
 agentproto setup            # guided wizard; --dry-run shows the plan and changes nothing
 agentproto doctor           # read-only check, with the command that fixes each gap
@@ -46,6 +93,8 @@ auth profile, and a profile is only used when you name it.
 ## First session, step by step
 
 ### 1. Install the CLI
+
+Skip this step, and step 3, if you used the install script.
 
 ```bash
 npm i -g @agentproto/cli
@@ -107,7 +156,7 @@ in `~/.agentproto/config.json`). If the daemon is running, the CLI asks it
 to reload the key.
 
 **Claude subscription, through your Claude Code login.** Log in with
-`claude` first (see [Before you start](#before-you-start)), then:
+`claude` first (see [Use Claude Code](#use-claude-code)), then:
 
 ```bash
 agentproto config set defaults.harnesses.claude-code.auth.mode subscription
@@ -206,7 +255,7 @@ No daemon is running. Run `agentproto serve` in another terminal, or
 ```
 
 The adapter is installed but Claude Code is not. Run the fix, then log in
-with `claude` (see [Before you start](#before-you-start)).
+with `claude` (see [Use Claude Code](#use-claude-code)).
 
 **`missing_auth_credential` when starting a session:**
 
@@ -230,21 +279,11 @@ fix as `missing_auth_credential`.
 treats it as "no credential" and continues. No action needed unless you
 expected a login there.
 
-## One-line install
+## What the install script does
 
 Two bootstrap scripts take a fresh machine to a working agentproto (Node
 check/install, the CLI, the daemon, `agentproto doctor`)
-non-interactively:
-
-```bash
-# macOS / linux
-curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
-```
-
-```powershell
-# Windows 10/11 (PowerShell 5.1+)
-irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.ps1 | iex
-```
+non-interactively. The commands are in [Install](#install).
 
 Both are idempotent (safe to run twice, never downgrade an existing valid
 Node) and print the manual command on every failure path. They do not install
