@@ -269,6 +269,26 @@ describe("createClerkReaction shared run", () => {
     expect(h.runPass).toHaveBeenCalledTimes(2)
   })
 
+  it("tells a board pass whose writes all failed, or some, from a clean one, and never retries it", async () => {
+    const pass = (created: number, errors: string[]) => () => ({ boardId: "b", created, skipped: 0, items: [], errors })
+    for (const [created, errors, ref] of [
+      [2, [], "board"],
+      [1, ["create: down"], "board:partial"],
+      [0, ["create: down", "create: down"], "board:failed"],
+    ] as const) {
+      const h = harness({ config: clerkConfig({ run: { board: {} } }), runPass: pass(created, [...errors]) })
+      expect(await h.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: ref })
+    }
+  })
+
+  it("a config carrying several arms reports the routine first, then the board, then the command", async () => {
+    const board = () => ({ boardId: "b", created: 1, skipped: 0, deferred: 0, items: [], errors: [] })
+    const withRoutine = harness({ config: clerkConfig({ run: { routine: "steward", board: {}, command: "x" } }), runPass: board })
+    expect(await withRoutine.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "routine:steward" })
+    const withBoard = harness({ config: clerkConfig({ run: { board: {}, command: "/bin/x" } }), runPass: () => ({ ...board(), code: 1 }) })
+    expect(await withBoard.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "board" })
+  })
+
   it("reports routine:<id> for a routine arm", async () => {
     const h = harness({ config: clerkConfig({ run: { routine: "steward" } }) })
     expect(await h.reaction.binding.target.run(receipt())).toEqual({
@@ -283,6 +303,14 @@ describe("createClerkReaction shared run", () => {
       ok: true,
       outcomeRef: "command:steward",
     })
+  })
+
+  it("reports board for a board arm and never reads its result as an exit code", async () => {
+    const h = harness({
+      config: clerkConfig({ run: { board: {} } }),
+      runPass: () => ({ boardId: "tree:root", created: 1, skipped: 0, items: [], errors: [] }),
+    })
+    expect(await h.reaction.binding.target.run(receipt())).toEqual({ ok: true, outcomeRef: "board" })
   })
 
   it("reports done for a command arm that resolves code 0", async () => {
