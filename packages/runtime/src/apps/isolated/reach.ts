@@ -11,6 +11,7 @@
  *     session);
  *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not);
  *  3. no request at all (an internal call): only the app itself, as the owner of the run the call belongs to;
+ *     the session of an app that came through its own access (`apps/door`) passes for that app only;
  *  4. a step of a run never inherits the request that started it.
  * One refusal, with one stable code.
  */
@@ -54,6 +55,8 @@ let installed: IsolationInput | undefined
  * panel does not count: it cannot be installed and has no data, routine or workflow, so it gives no reason to close on doubt.
  */
 export const anyIsolated = (): boolean => settingIdsOf(installed).length > 0 || isolationInvalid(installed)
+/** Whether two ids name the same app. */
+export const sameApp = (a: string, b: string): boolean => canonicalOf(installed, a) === canonicalOf(installed, b)
 /** Whether this app is served on its own origin under the setting the daemon booted with. */
 export const isIsolatedApp = (appId: string): boolean => isolatedTargetOf(installed, appId) !== undefined
 /** The daemon's reading of `apps.isolated`, set once at boot. Returns a function that puts back what was there. */
@@ -83,8 +86,9 @@ export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repa
   const reach = storage.getStore()
   if (reach === undefined) return refusal()
   if (reach.origin !== undefined) return reach.port !== undefined && reach.origin === ownOrigin(target.listed, reach.port) ? undefined : refusal()
-  const kind = currentCallerProof()?.kind
-  return kind === "operator" || kind === "session" ? undefined : refusal()
+  const proof = currentCallerProof()
+  if (proof?.kind === "app") return sameApp(proof.appId, appId) ? undefined : refusal()
+  return proof?.kind === "operator" || proof?.kind === "session" ? undefined : refusal()
 }
 
 /**

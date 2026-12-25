@@ -1001,6 +1001,11 @@ export interface AgentCliDefinition {
    */
   confinedReadPaths?: string[]
   /**
+   * The CLI talks to a server it starts itself on this machine (opencode: `serve --port 0`), so it cannot start when this
+   * machine's own addresses are closed to it (`fsZones.localPorts`). The host then refuses the launch, with the reason.
+   */
+  needsLocalServer?: boolean
+  /**
    * READ+WRITE paths the CLI needs when its spawn is OS-confined. A CLI whose
    * state lives in a fixed per-user directory it must both read and create
    * files in at startup (antigravity: `~/.gemini`, e.g. its installation id)
@@ -1906,6 +1911,8 @@ export interface AgentCliFsZones {
   writable: string[]
   hidden?: string[]
   unreadable?: string[]
+  /** This machine's own addresses are closed except these ports (`SandboxZones.localPorts`). */
+  localPorts?: number[]
 }
 
 /**

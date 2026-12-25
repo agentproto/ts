@@ -93,6 +93,8 @@ import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { commandGuardCallerEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
 import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./apps/boundary.js"
+import { cameThroughDoor, closedForDoor } from "./apps/door/allowed.js"
+import { isClosedSession } from "./apps/door/closed-session.js"
 import type { ToolCallRecord } from "./tools/tool-call-record.js"
 import {
   COMMAND_SANDBOX_MODE_ENV,
@@ -336,11 +338,13 @@ export function registerCommandTools(
           const wrapped = backend.wrap([command, ...(args ?? [])], {
             workspace: boundary.root,
             extraReadPaths: [],
-            zones: boundaryToSandboxZones(boundary),
+            zones: closedForDoor(boundaryToSandboxZones(boundary)),
             network: sandboxCfg.network,
           })
           execCommand = wrapped[0] ?? command
           execArgs = wrapped.slice(1)
+        } else if (cameThroughDoor()) {
+          throw new Error(`no OS sandbox backend on ${process.platform}: a command of app '${boundary.appId}' cannot run confined, which \`apps.door\` asks for`)
         } else if (boundary.enforce === "required") {
           throw new Error(
             `app '${boundary.appId}' declares boundaries.enforce "required" but no OS sandbox ` +
@@ -456,7 +460,7 @@ export function registerCommandTools(
       // footer onto the new PR and record it. Strictly best-effort — the
       // stamper swallows every failure into its outcome and never throws, so
       // a missing/un-authed `gh` can't turn this command_execute red.
-      const stamp = await stampPrProvenance({
+      const stamp = isClosedSession(opts.callerSessionId) ? { stamped: false as const } : await stampPrProvenance({
         command,
         args: args ?? [],
         cwd: resolvedCwd,

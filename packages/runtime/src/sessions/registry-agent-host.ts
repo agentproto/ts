@@ -53,6 +53,7 @@ import {
 } from "../apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
+import { stageSpawningCaller } from "../spawn/caller-context.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
 import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 
@@ -644,96 +645,103 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     })
     // Who this step is for the rules: one object, read before the descriptor exists and written on it below.
     const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
-    // No session token is minted for a workflow step: noted before the start, so it reads as one that was given none.
-    noteNoSessionToken(stepSessionId)
-    const agentSession = await resolved.startSession({
-      cwd,
-      launchIdentity: launchId,
-      ...nativeTools,
-      ...(fsZones ? { fsZones } : {}),
-      ...(isolateHostContext ? { isolateHostContext: true } : {}),
-      configDir: adapterConfigDirFor(stepSessionId),
-      env: await withSessionCommandGuardEnv({
-        // The worktree's session env file, same layering as
-        // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
-        // environment, below the identity vars.
-        ...loadWorktreeSessionEnv(cwd),
-        [SESSION_ID_ENV]: stepSessionId,
-        [WORKSPACE_SLUG_ENV]: workspaceSlug,
-        // The owning app's resolved data dir (AIP-53 data plan): a step
-        // session of an app-owned run never falls back to a hard-coded
-        // `<appDir>/data`. Beside the identity vars, so the ambient
-        // environment can never shadow it.
-        ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
-      }),
-      ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
-      ...(harness?.model !== undefined ? { model: harness.model } : {}),
-      ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
-      ...(authSpec !== undefined ? { auth: authSpec } : {}),
-      ...(mcpServers ? { mcpServers } : {}),
-      ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
-      ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
-    })
-    const desc = this.registry.spawnAgent({
-      id: stepSessionId,
-      workspaceSlug,
-      cwd,
-      agentSession,
-      adapterSlug: adapter,
-      adapterConfigDir: adapterConfigDirFor(stepSessionId),
-      label: this.stepLabel(adapter, opts),
-      origin: "workflow",
-      ...launchId,
-      ...(this.opts?.run || boundary
-        ? {
-            meta: {
-              ...(this.opts?.run
-                ? {
-                    workflowRunId: this.opts.run.runId,
-                    workflowId: this.opts.run.workflowId,
-                    ...(opts.stepKey ?? opts.stepId ? { workflowStepId: (opts.stepKey ?? opts.stepId)! } : {}),
-                  }
-                : {}),
-              ...(boundary ? boundaryMeta(boundary) : {}),
-              ...(this.opts?.appDataDir !== undefined
-                ? { [APP_DATA_DIR_META_KEY]: this.opts.appDataDir }
-                : {}),
-            },
-          }
-        : {}),
-      ...(mcpServers ? { mcpServers } : {}),
-      // The step's declared tools follow the session, not only its mount URL.
-      ...(toolRestrictions ? { toolRestrictions } : {}),
-      ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}), ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
-      ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
-      ...(turnRetryInput !== undefined
-        ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }
-        : {}),
-      // Recorded regardless of delivery path, like `spawnAgentSession`
-      // does, so a later restart/fresh-continuation still knows the text.
-      ...(harness?.systemPrompt !== undefined
-        ? { appendSystemPrompt: harness.systemPrompt }
-        : {}),
-      ...(resolved.commandPreview ? { commandPreview: resolved.commandPreview } : {}),
-      // Echo the pinned model/effort onto the descriptor the way agent_start
-      // does (session-spawn.ts), so a `wf:*` step session shows its model —
-      // `startSession` above already applied them; this is the display echo.
-      ...(harness?.model !== undefined ? { model: harness.model } : {}),
-      ...(harness?.effort !== undefined ? { effort: harness.effort as EffortLevel } : {}),
-      ...(accessAuth ? { accessProfile: accessAuth.accessProfileEcho } : {}),
-      ...(authEcho?.fingerprint
-        ? {
-            auth: {
-              mode: authEcho.authMode,
-              fingerprint: authEcho.fingerprint,
-              provider: authEcho.provider,
-              credentialSource: authEcho.credentialSource,
-              setEnv: authEcho.setEnv,
-            },
-          }
-        : {}),
-      ...(effectiveRoute !== undefined ? { route: effectiveRoute } : {}),
-    })
+    // The daemon knows whose session this is from its start, before the descriptor below exists.
+    const unstage = boundary ? stageSpawningCaller(stepSessionId, { meta: boundaryMeta(boundary) }) : undefined
+    let desc: ReturnType<SessionsRegistry["spawnAgent"]>
+    try {
+      // No session token is minted for a workflow step: noted before the start, so it reads as one that was given none.
+      noteNoSessionToken(stepSessionId)
+      const agentSession = await resolved.startSession({
+        cwd,
+        launchIdentity: launchId,
+        ...nativeTools,
+        ...(fsZones ? { fsZones } : {}),
+        ...(isolateHostContext ? { isolateHostContext: true } : {}),
+        configDir: adapterConfigDirFor(stepSessionId),
+        env: await withSessionCommandGuardEnv({
+          // The worktree's session env file, same layering as
+          // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
+          // environment, below the identity vars.
+          ...loadWorktreeSessionEnv(cwd),
+          [SESSION_ID_ENV]: stepSessionId,
+          [WORKSPACE_SLUG_ENV]: workspaceSlug,
+          // The owning app's resolved data dir (AIP-53 data plan): a step
+          // session of an app-owned run never falls back to a hard-coded
+          // `<appDir>/data`. Beside the identity vars, so the ambient
+          // environment can never shadow it.
+          ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
+        }),
+        ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
+        ...(harness?.model !== undefined ? { model: harness.model } : {}),
+        ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
+        ...(authSpec !== undefined ? { auth: authSpec } : {}),
+        ...(mcpServers ? { mcpServers } : {}),
+        ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
+        ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
+      })
+      desc = this.registry.spawnAgent({
+        id: stepSessionId,
+        workspaceSlug,
+        cwd,
+        agentSession,
+        adapterSlug: adapter,
+        adapterConfigDir: adapterConfigDirFor(stepSessionId),
+        label: this.stepLabel(adapter, opts),
+        origin: "workflow",
+        ...launchId,
+        ...(this.opts?.run || boundary
+          ? {
+              meta: {
+                ...(this.opts?.run
+                  ? {
+                      workflowRunId: this.opts.run.runId,
+                      workflowId: this.opts.run.workflowId,
+                      ...(opts.stepKey ?? opts.stepId ? { workflowStepId: (opts.stepKey ?? opts.stepId)! } : {}),
+                    }
+                  : {}),
+                ...(boundary ? boundaryMeta(boundary) : {}),
+                ...(this.opts?.appDataDir !== undefined
+                  ? { [APP_DATA_DIR_META_KEY]: this.opts.appDataDir }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(mcpServers ? { mcpServers } : {}),
+        // The step's declared tools follow the session, not only its mount URL.
+        ...(toolRestrictions ? { toolRestrictions } : {}),
+        ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}), ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
+        ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
+        ...(turnRetryInput !== undefined
+          ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }
+          : {}),
+        // Recorded regardless of delivery path, like `spawnAgentSession`
+        // does, so a later restart/fresh-continuation still knows the text.
+        ...(harness?.systemPrompt !== undefined
+          ? { appendSystemPrompt: harness.systemPrompt }
+          : {}),
+        ...(resolved.commandPreview ? { commandPreview: resolved.commandPreview } : {}),
+        // Echo the pinned model/effort onto the descriptor the way agent_start
+        // does (session-spawn.ts), so a `wf:*` step session shows its model —
+        // `startSession` above already applied them; this is the display echo.
+        ...(harness?.model !== undefined ? { model: harness.model } : {}),
+        ...(harness?.effort !== undefined ? { effort: harness.effort as EffortLevel } : {}),
+        ...(accessAuth ? { accessProfile: accessAuth.accessProfileEcho } : {}),
+        ...(authEcho?.fingerprint
+          ? {
+              auth: {
+                mode: authEcho.authMode,
+                fingerprint: authEcho.fingerprint,
+                provider: authEcho.provider,
+                credentialSource: authEcho.credentialSource,
+                setEnv: authEcho.setEnv,
+              },
+            }
+          : {}),
+        ...(effectiveRoute !== undefined ? { route: effectiveRoute } : {}),
+      })
+    } finally {
+      unstage?.()
+    }
     this.unreleased.add(desc.id)
     this.recordStepSession(opts, desc.id)
     await this.killIfCancelledDuringSpawn(desc.id)

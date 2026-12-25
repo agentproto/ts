@@ -27,6 +27,8 @@ export interface AppSessionSource {
   readonly isInstalled: (appId: string) => boolean
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */
   readonly maintenanceAppDir: () => string | undefined
+  /** Whether the gateway has `apps.door` on. Absent: off. */
+  readonly doorOn?: () => boolean
 }
 
 const sources = new Set<WeakRef<AppSessionSource>>()

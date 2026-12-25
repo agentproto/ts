@@ -656,6 +656,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // Every agent-cli arm except `proprietary` (which owns its own
         // process) wraps its spawn through the OS sandbox, where zones apply.
         supportsFsZones: adapter.handle.protocol !== "proprietary",
+        closesLocalPorts: adapter.handle.protocol !== "proprietary" && adapter.handle.needsLocalServer !== true,
         supportsCommandSandboxWrites: adapter.handle.protocol !== "proprietary",
         supportsHostContextIsolation: agentCliSupportsHostContextIsolation(slug),
         // A declared channel is real unless a conditional one (hermes')
