@@ -75,7 +75,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
         "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool. A job created by a session runs as that session (a `kind:\"agent\"` action is judged as `agent_start`): it is refused at creation, and again at each fire, with the code `tool_refused_for_principal` when the session's recorded restrictions or refusals forbid the tool (or when the session no longer exists). An operator job is not restricted.",
         "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
-        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
+        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. On a session that is mid-turn the fire is queued, one waiting prompt per job. A session that ended on its own is resumed; one that was stopped, archived or replaced with no live successor is never woken: the run fails and its error names `session_restart`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
       ],
     },
     cron_update: {
