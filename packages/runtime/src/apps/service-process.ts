@@ -33,6 +33,7 @@ import type { AppService } from "@agentproto/app"
 import { withoutReservedHostEnv } from "@agentproto/driver"
 import { mintSessionId, APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { describeServiceExit, trackServiceStderr, type ServiceExit } from "./service-exit-report.js"
+import { readProcStartTicks } from "../sessions/pid-identity.js"
 import { serviceOwnerLabel } from "./services.js"
 
 /**
@@ -624,23 +625,7 @@ function defaultSchedule(fn: () => void, delayMs: number): () => void {
 export function readProcessStartTicks(pid: number): number | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined
   if (process.platform === "darwin") return readProcessStartTicksDarwin(pid)
-  return readProcessStartTicksLinux(pid)
-}
-
-function readProcessStartTicksLinux(pid: number): number | undefined {
-  try {
-    const raw = readFileSync(`/proc/${pid}/stat`, "utf8")
-    // The comm field may contain spaces AND parentheses — split on the LAST
-    // ')' so field 22 is counted from the right.
-    const close = raw.lastIndexOf(")")
-    if (close < 0) return undefined
-    const fields = raw.slice(close + 2).trim().split(/\s+/)
-    // After comm, field 3 is the first entry; starttime is field 22 → index 19.
-    const ticks = Number.parseInt(fields[19] ?? "", 10)
-    return Number.isFinite(ticks) ? ticks : undefined
-  } catch {
-    return undefined
-  }
+  return readProcStartTicks(pid)
 }
 
 /** Epoch seconds from a C-locale `ps -o lstart=` line; `undefined` if unparsable. */

@@ -476,6 +476,7 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
 
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"
 import { isHeld } from "./held-by-rules.js"
+import { isRecordedProcessAlive, launchedPid } from "./pid-identity.js"
 import { promptTextForIndex, quoteArg } from "./prompt-text.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
@@ -1003,7 +1004,8 @@ function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup 
 /** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
  *  "signal 0" check — `process.kill(pid, 0)` throws `ESRCH` (or
  *  `EPERM`, treated as "exists but not ours") when the process is
- *  dead, and is a no-op (no actual signal delivered) when it succeeds.
+ *  dead, and is a no-op (no actual signal delivered) when it succeeds —
+ *  plus the recorded `pidIdentity`, so a reused pid reads as dead.
  *  Mutates `desc` in place; called at read time (list()/get()) rather
  *  than persisted, since it's a live OS query that goes stale the
  *  instant it's written to disk. Also stamps the status-derived
@@ -1015,12 +1017,7 @@ function stampProcessAlive(desc: SessionDescriptor): void {
     delete desc.processAlive
     return
   }
-  try {
-    process.kill(desc.pid, 0)
-    desc.processAlive = true
-  } catch {
-    desc.processAlive = false
-  }
+  desc.processAlive = isRecordedProcessAlive(desc.pid, desc.pidIdentity)
 }
 
 /** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,
@@ -4395,7 +4392,7 @@ export function createSessionsRegistry(opts?: {
         // The resumed session is a fresh child process — refresh pid so
         // `processAlive` reflects the new process, not the dead one that
         // triggered this resume.
-        rt.desc.pid = fresh.pid ?? null
+        Object.assign(rt.desc, launchedPid(fresh.pid))
         if (rt.desc.status !== "running") {
           rt.desc.status = "running"
           // An explicit revival lifts a deliberate retirement — otherwise the
@@ -7515,7 +7512,7 @@ export function createSessionsRegistry(opts?: {
         kind: input.kind,
         workspaceSlug: input.workspaceSlug,
         command: [bin, ...args].map(quoteArg).join(" "),
-        pid: child.pid ?? null,
+        ...launchedPid(child.pid),
         status: "starting",
         startedAt: new Date().toISOString(),
         argv: input.argv,
@@ -7583,7 +7580,7 @@ export function createSessionsRegistry(opts?: {
         kind: input.kind ?? "command",
         workspaceSlug: input.workspaceSlug,
         command: input.command,
-        pid: input.child.pid ?? null,
+        ...launchedPid(input.child.pid),
         status: input.child.killed ? "killed" : "running",
         startedAt: new Date().toISOString(),
         ...(input.label ? { label: input.label } : {}),
@@ -7652,7 +7649,7 @@ export function createSessionsRegistry(opts?: {
         slug,
         workspaceSlug: input.workspaceSlug,
         command: input.commandPreview ?? `${input.adapterSlug} (agent)`,
-        pid: input.agentSession.pid ?? null,
+        ...launchedPid(input.agentSession.pid),
         status: "running", // driver already started the session
         startedAt: new Date().toISOString(),
         cwd: input.cwd,
@@ -8191,7 +8188,7 @@ export function createSessionsRegistry(opts?: {
       rt.readUsage = outcome.readUsage
       rt.desc.cwd = outcome.cwd
       Object.assign(rt.desc, worktreeFields(outcome.cwd))
-      rt.desc.pid = outcome.agentSession.pid ?? null
+      Object.assign(rt.desc, launchedPid(outcome.agentSession.pid))
       rt.desc.adapterSessionId = outcome.agentSession.sessionId
       if (outcome.adapterConfigDir) rt.desc.adapterConfigDir = outcome.adapterConfigDir
       rt.desc.command = outcome.commandPreview ?? `${rt.desc.adapterSlug} (agent)`
@@ -8348,7 +8345,7 @@ export function createSessionsRegistry(opts?: {
         slug,
         workspaceSlug: input.workspaceSlug,
         command: [bin, ...args].map(quoteArg).join(" "),
-        pid: pty.pid,
+        ...launchedPid(pty.pid),
         status: "running",
         startedAt: new Date().toISOString(),
         pty: true,
@@ -8668,7 +8665,7 @@ export function createSessionsRegistry(opts?: {
         kind: "browser",
         workspaceSlug: "",
         command: `${input.adapterId} (browser)`,
-        pid: input.pid ?? null,
+        ...launchedPid(input.pid),
         status: input.status ?? "running",
         startedAt: new Date().toISOString(),
         browserAdapterId: input.adapterId,
@@ -11395,7 +11392,7 @@ export function createSessionsRegistry(opts?: {
         bindOutOfTurnEvents(rt)
         stampCapabilities(rt)
         rt.readUsage = result.readUsage
-        rt.desc.pid = result.agentSession.pid ?? null
+        Object.assign(rt.desc, launchedPid(result.agentSession.pid))
         rt.desc.status = "running"
         delete rt.desc.endedAt
         delete rt.desc.endedReason
