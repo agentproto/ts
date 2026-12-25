@@ -30,7 +30,7 @@ export interface AppInstallToolContext {
   readonly onAppsChanged: (() => void) | undefined
 }
 
-export function addAppInstallTool(
+export function registerAppInstallTool(
   server: McpServer,
   ctx: AppInstallToolContext,
 ): {
