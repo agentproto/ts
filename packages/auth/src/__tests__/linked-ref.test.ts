@@ -10,7 +10,7 @@ const tokenStore = vi.hoisted(() => ({
 }))
 vi.mock("../token-store.js", () => tokenStore)
 
-import { createAuthProfile, deleteAuthProfile, type ProfileProvisionDeps } from "../profile-provision.js"
+import { createAuthProfile, deleteAuthProfile, linkAuthProfile, type ProfileProvisionDeps } from "../profile-provision.js"
 import type { AuthProfile } from "../profile-types.js"
 import { KeychainStore } from "../store/keychain-store.js"
 import { hermesConfigRef, readYamlKeyValue } from "../store/linked-ref.js"
@@ -77,6 +77,17 @@ describe("linked credential refs", () => {
     const base = { id: "h", endpoint: "openrouter", method: "api-key" as const }
     await expect(createAuthProfile({ ...base, linkedRef: REF, credential: "x" }, deps)).rejects.toThrow(/linkedRef/)
     await expect(createAuthProfile({ ...base, linkedRef: "some.slot" }, deps)).rejects.toThrow(/linkedRef/)
+  })
+
+  it("rejects a link to an unknown key, or to another vendor's key, on create and on link", async () => {
+    const profile: AuthProfile = { id: "h", endpoint: "openrouter", method: "api-key", credentialRef: "h.copy" }
+    const deps = { getProfile: async () => profile } as unknown as ProfileProvisionDeps
+    for (const linkedRef of [hermesConfigRef("SOMETHING_ELSE"), hermesConfigRef("OPENAI_API_KEY")]) {
+      await expect(
+        createAuthProfile({ id: "n", endpoint: "openrouter", method: "api-key", linkedRef }, deps),
+      ).rejects.toThrow(/not a known link/)
+      await expect(linkAuthProfile("h", linkedRef, "dummy-value", deps)).rejects.toThrow(/not a known link/)
+    }
   })
 
   it("a blank key does not take the next line as its value", () => {

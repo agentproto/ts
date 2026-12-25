@@ -34,7 +34,7 @@ import {
   migrateLegacySubaccountProfile,
   SUBACCOUNT_KIND_RE,
 } from "./subaccounts.js"
-import { isLinkedCredentialRef } from "./store/linked-ref.js"
+import { isLinkedCredentialRef, linkedRefServes } from "./store/linked-ref.js"
 import type { CredentialStore } from "./store/types.js"
 
 /** Input to {@link createAuthProfile}. `credential` is the raw secret — it is
@@ -196,8 +196,8 @@ export function validateCreateInput(input: CreateAuthProfileInput): ValidatedCre
   const source = input.source?.trim()
   const linkedRef = input.linkedRef
   if (linkedRef !== undefined) {
-    if (!isLinkedCredentialRef(linkedRef)) {
-      throw new AuthProfileValidationError("linkedRef is not a known link to another tool's key")
+    if (!linkedRefServes(linkedRef, endpoint)) {
+      throw new AuthProfileValidationError(`linkedRef is not a known link to a key for "${endpoint}"`)
     }
     if (method !== "api-key" || credential || source || input.credentialRef) {
       throw new AuthProfileValidationError(
@@ -538,8 +538,8 @@ export async function linkAuthProfile(
 ): Promise<AuthProfile> {
   const profile = await deps.getProfile(id)
   if (!profile) throw new AuthProfileValidationError(`no profile with id "${id}"`)
-  if (!isLinkedCredentialRef(linkedRef)) {
-    throw new AuthProfileValidationError("linkedRef is not a known link to another tool's key")
+  if (!linkedRefServes(linkedRef, profile.endpoint)) {
+    throw new AuthProfileValidationError(`linkedRef is not a known link to a key for "${profile.endpoint}"`)
   }
   const copyRef = profile.credentialRef
   if (copyRef === linkedRef) return profile

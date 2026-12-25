@@ -32,6 +32,12 @@ export function isLinkedCredentialRef(ref: string): boolean {
   return ref.startsWith(HERMES_REF_PREFIX)
 }
 
+/** True when `ref` links to a known key AND that key serves `endpoint`: a
+ *  profile must never bill one vendor with another vendor's key. */
+export function linkedRefServes(ref: string, endpoint: string): boolean {
+  return HERMES_CONFIG_KEYS.some(k => hermesConfigRef(k.key) === ref && k.endpoint === endpoint)
+}
+
 /**
  * Extract a `KEY: <value>` value from YAML text: a minimal, dependency-free
  * reader (the first `key:` line, quotes stripped). `undefined` when the key is

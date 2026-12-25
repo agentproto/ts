@@ -53,6 +53,8 @@ import {
   type ProfileProvisionDeps,
 } from "@agentproto/auth"
 
+export { readYamlKeyValue } from "@agentproto/auth"
+
 /** Where a discovered credential came from. Stable, non-secret provenance. */
 export type CredentialOrigin =
   | "claude-code"
@@ -557,7 +559,12 @@ export async function importDiscoveredCredential(
       throw new CredentialImportError(`no profile "${id}" imported from ${args.origin} for ${plan.endpoint}`)
     }
     const d = resolveDeps(ioDeps)
-    const value = readYamlKeyValue(d.readFile(expandHome(d.homeDir, HERMES_FILE)), plan.link.key)
+    let value: string | undefined
+    try {
+      value = readYamlKeyValue(d.readFile(expandHome(d.homeDir, HERMES_FILE)), plan.link.key)
+    } catch (err) {
+      throw new CredentialImportError(`cannot read ${HERMES_FILE} to link ${plan.link.key}: ${errText(err)}`)
+    }
     return linkAuthProfile(id, hermesConfigRef(plan.link.key), value, provisionDeps)
   }
 

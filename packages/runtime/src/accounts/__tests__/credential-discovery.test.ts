@@ -429,6 +429,21 @@ describe("importDiscoveredCredential — materializes + stamps origin", () => {
       expect((await store.read({ path: COPIED.credentialRef! }))?.value).toBe("fake-other")
     })
 
+    it("replaceCopy reports an unreadable Hermes config as an import error", async () => {
+      const { deps, profiles } = makeProvisionDeps([COPIED])
+      let reads = 0
+      // Readable during discovery, gone when the key is linked.
+      const readFile = (path: string) => {
+        if (path.endsWith("/.hermes/config.yaml") && ++reads > 1) throw new Error("EACCES")
+        return HERMES_IO.readFile!(path)
+      }
+      await expect(
+        importDiscoveredCredential({ ...args, replaceCopy: true }, deps, { ...HERMES_IO, readFile }),
+      ).rejects.toBeInstanceOf(CredentialImportError)
+      expect(reads).toBe(2)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+    })
+
     it("replaceCopy refuses a profile that was not imported from Hermes", async () => {
       const { deps } = makeProvisionDeps([{ ...COPIED, origin: undefined }])
       await expect(
