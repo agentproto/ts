@@ -55,7 +55,7 @@ import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
 import { outsideHidden } from "./confined-node-paths.js"
-import { resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
+import { findPinnedPackage, resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
 import {
   applyModelCommand,
@@ -335,7 +335,10 @@ export function createAgentCliRuntime(
       if (nativeToolsOff) {
         const probe: Record<string, string> = { ...env, ...opts?.env }
         ensureExecDirOnPath(probe)
-        const installedBin = resolveNpxFastPath(resolvedBin, composed.binArgs, probe)?.bin
+        // The copy that will run: an app's session starts the installed package, never the one in npm's cache.
+        const installedBin = opts?.fsZones
+          ? findPinnedPackage(resolvedBin, composed.binArgs, probe)?.installed?.bin
+          : resolveNpxFastPath(resolvedBin, composed.binArgs, probe)?.bin
         assertNativeToolsOff(definition, { env: { ...process.env, ...probe }, ...(installedBin ? { installedBin } : {}) })
       }
       const nativeToolsOffVia = nativeToolsOff ? definition.capabilities?.nativeToolsOff?.via : undefined
