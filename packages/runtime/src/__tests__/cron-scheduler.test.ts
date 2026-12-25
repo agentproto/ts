@@ -759,7 +759,7 @@ describe("CronScheduler", () => {
         expect.objectContaining({
           queue: true,
           source: "cron",
-          dedupeKey: expect.stringContaining(`cron:${job.id}:`),
+          coalesceKey: `cron:${job.id}`,
         }),
       )
     } finally {
