@@ -1,100 +1,124 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import { runTrial, workFolderProblem } from './provision-trial.mjs'
+import { compareFingerprints, declaresServices, fingerprint, runTrial, workFolderProblem } from './provision-trial.mjs'
 
 // The work folders live under the home folder: the data-location control the
 // real tools apply refuses a temporary folder.
 const base = await mkdtemp(join(homedir(), '.provision-trial-test-'))
 test.after(() => rm(base, { recursive: true, force: true }))
 
-async function walk(dir, prefix = '') {
-  const out = []
-  for (const name of (await readdir(dir)).sort()) {
-    const full = join(dir, name)
-    if ((await stat(full)).isDirectory()) out.push(...(await walk(full, `${prefix}${name}/`)))
-    else out.push([`${prefix}${name}`, createHash('sha256').update(await readFile(full)).digest('hex')])
-  }
-  return out
-}
+const SLUGS = ['notes', 'tasks']
 
-/** A fake install: two invented apps, installed by hand, with data and state. */
-async function fakeSource(name) {
+/** A fake install: two invented apps installed by hand, each with data and state under a marked root. */
+async function fakeSource(name, { records = r => r } = {}) {
   const root = join(base, name)
   const source = join(root, 'daemon')
+  const dataRoot = join(root, 'volume', 'data-root')
+  const stateRoot = join(root, 'volume', 'state-root')
+  await mkdir(dataRoot, { recursive: true })
+  await mkdir(stateRoot, { recursive: true })
+  await writeFile(join(dataRoot, '.agentproto-data-root.json'), JSON.stringify({ id: 'data-root-1', createdAt: '2026-01-01T00:00:00.000Z' }))
+  await writeFile(join(stateRoot, '.agentproto-data-root.json'), JSON.stringify({ id: 'state-root-1', createdAt: '2026-01-01T00:00:00.000Z' }))
   const apps = []
-  for (const slug of ['notes', 'tasks']) {
+  for (const slug of SLUGS) {
     const appId = `@acme/${slug}`
-    const dataDir = join(source, 'data', slug)
-    const stateDir = join(source, 'state', slug)
+    const dataDir = join(dataRoot, slug)
+    const stateDir = join(stateRoot, slug)
     await mkdir(dataDir, { recursive: true })
     await mkdir(stateDir, { recursive: true })
     await writeFile(join(dataDir, 'note.txt'), `${slug} data`)
+    await writeFile(join(dataDir, '.agentproto-app-data.json'), JSON.stringify({ appId, rootId: 'data-root-1', createdAt: '2026-01-01T00:00:00.000Z' }))
     await writeFile(join(stateDir, 'events.jsonl'), `${slug} state\n`)
-    apps.push({ appId, dir: join(root, 'code', slug), dataDir, stateDir, installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', source: { kind: 'local' } })
+    apps.push({
+      appId, dir: join(root, 'code', slug), dataDir, stateDir, dataRootId: 'data-root-1', stateRootId: 'state-root-1',
+      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', source: { kind: 'local' },
+    })
   }
   await mkdir(source, { recursive: true })
-  await writeFile(join(source, 'apps.json'), JSON.stringify({ apps }))
+  await writeFile(join(source, 'apps.json'), JSON.stringify({ apps: records(apps) }))
   const bundles = join(root, 'bundles')
   await mkdir(bundles, { recursive: true })
-  for (const slug of ['notes', 'tasks']) await writeFile(join(bundles, `${slug}-2.0.0.agentapp`), 'bundle')
-  return { root, source, bundles, work: join(root, 'work'), apps: apps.map(a => a.appId) }
+  for (const slug of SLUGS) await writeFile(join(bundles, `${slug}-2.0.0.agentapp`), JSON.stringify({ id: `@acme/${slug}` }))
+  return { root, source, bundles, work: join(root, 'work'), apps: apps.map(a => a.appId), dataRoot, stateRoot }
+}
+
+/** `unpack`: a bundle here is `{ id, services? }` in JSON; its folder gets an APP.md. */
+async function unpack(file, dest) {
+  const { id, services } = JSON.parse(await readFile(file, 'utf8'))
+  await mkdir(join(dest, '.agentproto'), { recursive: true })
+  await writeFile(join(dest, '.agentproto', 'APP.md'), `---\nschema: app/v1\nid: ${id}\n${services ? 'services:\n  - name: web\n' : ''}---\n`)
+  return { dir: dest, id }
 }
 
 /** An engine that behaves like the tools should: nothing of the data moves. */
-function fakeEngine({ provisionAction = 'kept', damage } = {}) {
-  return async paths => {
-    const state = JSON.parse(await readFile(paths.persistPath, 'utf8'))
-    const calls = []
+function fakeEngine({ provisionAction = 'kept', damage, seen } = {}) {
+  return async ({ home }) => {
+    seen?.push({ ...process.env })
+    const apps = () => JSON.parse(readFileSync(join(home, 'apps.json'), 'utf8'))
     return {
-      calls,
-      async provision({ dir }) {
-        calls.push(['provision', dir])
-        return { action: provisionAction }
+      calls: [],
+      async provision(args) {
+        return { action: provisionAction, args }
       },
-      async installBundle(file) {
-        calls.push(['install', file])
-        for (const record of state.apps) record.dir = join(paths.appsDir, 'new')
+      async installBundle() {
+        const state = apps()
+        for (const record of state.apps) record.dir = join(home, 'apps', 'new')
+        await writeFile(join(home, 'apps.json'), JSON.stringify(state))
         if (damage !== undefined) await damage(state)
-      },
-      async unpack(file, dest) {
-        await mkdir(dest, { recursive: true })
-        return dest
-      },
-      record: appId => state.apps.find(a => a.appId === appId),
-      manifest: async dir => new Map(await walk(dir)),
-      compare(before, after) {
-        const added = [...after.keys()].filter(k => !before.has(k))
-        const removed = [...before.keys()].filter(k => !after.has(k))
-        const changed = [...after.keys()].filter(k => before.has(k) && before.get(k) !== after.get(k))
-        return { added, removed, changed }
       },
       async close() {},
     }
   }
 }
 
-test('no difference: the copy is played, the source is untouched, and the report says so', async () => {
+const opts = f => ({ from: f.source, apps: f.apps, bundles: f.bundles, work: f.work, unpack })
+
+test('a clean run: the copy is played inside the work folder, the source is untouched, the report says so', async () => {
   const f = await fakeSource('clean')
-  const before = await walk(f.source)
+  const before = await fingerprint(f.root)
   const lines = []
-  const { ok, report } = await runTrial({ from: f.source, apps: f.apps, bundles: f.bundles, work: f.work }, fakeEngine(), l => lines.push(l))
+  const seen = []
+  const envBefore = { home: process.env.AGENTPROTO_HOME, root: process.env.AGENTPROTO_APP_DATA_ROOT }
+  const sourceBefore = await fingerprint(f.source)
+  const { ok, report } = await runTrial(opts(f), fakeEngine({ seen }), l => lines.push(l))
   assert.equal(ok, true)
   assert.equal(report.differences, 0)
   assert.deepEqual(lines, ['No difference in data, state or record for @acme/notes.', 'No difference in data, state or record for @acme/tasks.'])
   assert.deepEqual(report.apps.map(a => a.passes.map(p => p.pass)), [['provision', 'install'], ['provision', 'install']])
-  assert.deepEqual(await walk(f.source), before)
-  // The copy's records point inside the work folder.
-  const copy = JSON.parse(await readFile(join(f.work, 'apps.json'), 'utf8'))
+  // The environment pointed into the work folder when the engine opened, and is put back.
+  const inWork = p => relative(f.work, p).split('/')[0] !== '..'
+  assert.ok(inWork(seen[0].AGENTPROTO_HOME) && inWork(seen[0].AGENTPROTO_APP_DATA_ROOT) && inWork(seen[0].HOME))
+  assert.deepEqual({ home: process.env.AGENTPROTO_HOME, root: process.env.AGENTPROTO_APP_DATA_ROOT }, envBefore)
+  assert.deepEqual(await fingerprint(f.source), sourceBefore)
+  assert.deepEqual(compareFingerprints(before, await fingerprint(f.root)).removed, [])
+  // The copy's records point inside the work folder, under a copy of each root marker.
+  const copy = JSON.parse(await readFile(join(f.work, 'home', 'apps.json'), 'utf8'))
   for (const app of copy.apps) {
-    assert.ok(relative(f.work, app.dataDir).startsWith('data'))
-    assert.ok(relative(f.work, app.stateDir).startsWith('state'))
+    assert.ok(inWork(app.dataDir) && inWork(app.stateDir))
+    assert.equal(JSON.parse(await readFile(join(app.dataDir, '..', '.agentproto-data-root.json'), 'utf8')).id, 'data-root-1')
+    assert.equal(JSON.parse(await readFile(join(app.stateDir, '..', '.agentproto-data-root.json'), 'utf8')).id, 'state-root-1')
+    assert.equal(app.dataRootId, 'data-root-1')
   }
-  assert.equal(JSON.parse(await readFile(join(f.work, 'rapport.json'), 'utf8')).differences, 0)
+  assert.equal(JSON.parse(await readFile(join(f.work, 'report.json'), 'utf8')).differences, 0)
+})
+
+test('app_provision is given the id and the folder of the package, and the package is chosen by exact id, not by name prefix', async () => {
+  const f = await fakeSource('prefix')
+  await writeFile(join(f.bundles, 'notes-pro-9.0.0.agentapp'), JSON.stringify({ id: '@acme/notes-pro' }))
+  const provisioned = []
+  const engine = fakeEngine()
+  const { report } = await runTrial({ ...opts(f), apps: ['@acme/notes'] }, async ctx => {
+    const e = await engine(ctx)
+    return { ...e, provision: async args => (provisioned.push(args), e.provision(args)) }
+  })
+  assert.equal(report.apps[0].bundle, 'notes-2.0.0.agentapp')
+  assert.equal(provisioned[0].appId, '@acme/notes')
+  assert.ok(provisioned[0].dir.includes('unpacked'))
 })
 
 test('the first difference stops the run and is in the report', async () => {
@@ -102,48 +126,102 @@ test('the first difference stops the run and is in the report', async () => {
   const damage = async state => {
     await writeFile(join(state.apps[0].dataDir, 'extra.txt'), 'written by the install')
   }
-  const { ok, report } = await runTrial({ from: f.source, apps: f.apps, bundles: f.bundles, work: f.work }, fakeEngine({ damage }))
+  const { ok, report } = await runTrial(opts(f), fakeEngine({ damage }))
   assert.equal(ok, false)
   assert.deepEqual(report.apps[0].passes.at(-1), { pass: 'install', differences: ['data added: extra.txt'] })
   assert.equal(report.apps.length, 1)
-  assert.equal(JSON.parse(await readFile(join(f.work, 'rapport.json'), 'utf8')).differences, 1)
+  assert.equal(JSON.parse(await readFile(join(f.work, 'report.json'), 'utf8')).differences, 1)
 })
 
 test('a provision that is not kept is a difference', async () => {
   const f = await fakeSource('not-kept')
-  const { ok, report } = await runTrial({ from: f.source, apps: f.apps, bundles: f.bundles, work: f.work }, fakeEngine({ provisionAction: 'installed' }))
+  const { ok, report } = await runTrial(opts(f), fakeEngine({ provisionAction: 'installed' }))
   assert.equal(ok, false)
   assert.deepEqual(report.apps[0].passes[0].differences, ['app_provision answered "installed", not "kept"'])
 })
 
-test('the guard stops before any install when a data path still points outside the work folder', async () => {
-  const f = await fakeSource('outside')
-  const state = JSON.parse(await readFile(join(f.source, 'apps.json'), 'utf8'))
-  state.apps[0].dataBinds = [{ path: join(f.root, 'elsewhere') }]
-  await writeFile(join(f.source, 'apps.json'), JSON.stringify(state))
+const refused = async (f, pattern, mutate) => {
+  if (mutate) await mutate(f)
   const opened = []
-  await assert.rejects(
-    runTrial({ from: f.source, apps: f.apps, bundles: f.bundles, work: f.work }, async () => { opened.push(1); return {} }),
-    err => err.message.startsWith(`Refusing to run: ${join(f.root, 'elsewhere')} still points outside the work folder`),
-  )
+  await assert.rejects(runTrial(opts(f), async () => (opened.push(1), {})), pattern)
   assert.deepEqual(opened, [])
-  await assert.rejects(stat(join(f.work, 'apps.json')))
+  await assert.rejects(stat(join(f.work, 'home', 'apps.json')))
+}
+
+test('the guard stops before any install when a data path still points outside the work folder', async () => {
+  const f = await fakeSource('outside', {
+    records: apps => apps.map((a, i) => (i === 0 ? { ...a, dataBinds: [{ path: join(base, 'elsewhere') }] } : a)),
+  })
+  await refused(f, err => err.message.startsWith(`Refusing to run: ${join(base, 'elsewhere')} still points outside the work folder`))
 })
 
-test('a work folder in a temporary folder or a git repository is refused', async t => {
+test('a symbolic link that leaves the data or the state folder is refused', async () => {
+  const f = await fakeSource('link-data')
+  await refused(f, /Refusing to run: .*leads outside the data folder of @acme\/notes/, async g => {
+    await mkdir(join(g.root, 'real-data'), { recursive: true })
+    await symlink(join(g.root, 'real-data'), join(g.dataRoot, 'notes', 'escape'))
+  })
+  const s = await fakeSource('link-state')
+  await refused(s, /leads outside the state folder of @acme\/notes/, async g => {
+    await symlink('/', join(g.stateRoot, 'notes', 'root'))
+  })
+})
+
+test('a symbolic link that stays inside its folder is copied as it is and compared', async () => {
+  const f = await fakeSource('link-inside')
+  await symlink('note.txt', join(f.dataRoot, 'notes', 'alias'))
+  const { ok } = await runTrial({ ...opts(f), apps: ['@acme/notes'] }, fakeEngine())
+  assert.equal(ok, true)
+})
+
+test('a record with no dataDir or no stateDir is refused', async () => {
+  const noData = await fakeSource('no-data', { records: apps => apps.map(({ dataDir, ...a }, i) => (i === 0 ? a : { ...a, dataDir })) })
+  await refused(noData, /the record of @acme\/notes has no dataDir/)
+  const noState = await fakeSource('no-state', { records: apps => apps.map(({ stateDir, ...a }, i) => (i === 0 ? a : { ...a, stateDir })) })
+  await refused(noState, /the record of @acme\/notes has no stateDir/)
+})
+
+test('a root id whose marker cannot be read is refused', async () => {
+  const f = await fakeSource('root-missing')
+  await refused(f, /the data root marker of @acme\/notes \(data-root-1\) cannot be read/, async g => {
+    await rm(join(g.dataRoot, '.agentproto-data-root.json'))
+  })
+  const m = await fakeSource('root-other')
+  await refused(m, /the state root marker of @acme\/notes \(state-root-1\) cannot be read/, async g => {
+    await writeFile(join(g.stateRoot, '.agentproto-data-root.json'), JSON.stringify({ id: 'another', createdAt: 'x' }))
+  })
+})
+
+test('an app that declares services, in its record or in its package, is refused', async () => {
+  const f = await fakeSource('services-record', { records: apps => apps.map((a, i) => (i === 0 ? { ...a, services: [{ name: 'web' }] } : a)) })
+  await refused(f, /@acme\/notes declares services/)
+  const p = await fakeSource('services-package')
+  await refused(p, /the package notes-2\.0\.0\.agentapp declares services/, async g => {
+    await writeFile(join(g.bundles, 'notes-2.0.0.agentapp'), JSON.stringify({ id: '@acme/notes', services: true }))
+  })
+  assert.equal(declaresServices('---\nid: a\nservices: []\n---\n'), false)
+  assert.equal(declaresServices('---\nid: a\nservices:\n  - name: x\n---\n'), true)
+  assert.equal(declaresServices('---\nid: a\n---\nservices: x\n'), false)
+})
+
+test('a work folder in a temporary folder, in a git repository, not empty, or nested with the source is refused', async t => {
   const f = await fakeSource('refused')
   const tmpRoot = await mkdtemp(join(tmpdir(), 'provision-trial-'))
   t.after(() => rm(tmpRoot, { recursive: true, force: true }))
-  const tmpWork = join(tmpRoot, 'work')
-  await assert.rejects(runTrial({ from: f.source, apps: f.apps, bundles: f.bundles, work: tmpWork }, fakeEngine()), /Refusing to run: .* is in a temporary folder/)
+  await assert.rejects(runTrial({ ...opts(f), work: join(tmpRoot, 'work') }, fakeEngine()), /Refusing to run: .* is in a temporary folder/)
   await mkdir(join(f.root, 'repo', '.git'), { recursive: true })
   assert.match(await workFolderProblem(join(f.root, 'repo', 'work')), /inside a git repository/)
   assert.equal(await workFolderProblem(f.work), undefined)
+  await mkdir(f.work, { recursive: true })
+  await writeFile(join(f.work, 'old.txt'), 'x')
+  await assert.rejects(runTrial(opts(f), fakeEngine()), /is not empty/)
+  await assert.rejects(runTrial({ ...opts(f), work: join(f.source, 'work') }, fakeEngine()), /nested in each other/)
+  await assert.rejects(runTrial({ ...opts(f), from: join(f.root) , work: f.root }, fakeEngine()), /nested in each other/)
 })
 
 test('an app the source does not have, and a missing bundle, are errors', async () => {
   const f = await fakeSource('missing')
-  await assert.rejects(runTrial({ from: f.source, apps: ['@acme/ghost'], bundles: f.bundles, work: f.work }, fakeEngine()), /no app "@acme\/ghost"/)
+  await assert.rejects(runTrial({ ...opts(f), apps: ['@acme/ghost'] }, fakeEngine()), /no app "@acme\/ghost"/)
   await rm(join(f.bundles, 'notes-2.0.0.agentapp'))
-  await assert.rejects(runTrial({ from: f.source, apps: ['@acme/notes'], bundles: f.bundles, work: join(f.root, 'work2') }, fakeEngine()), /No \.agentapp for "@acme\/notes"/)
+  await assert.rejects(runTrial({ ...opts(f), apps: ['@acme/notes'], work: join(f.root, 'work2') }, fakeEngine()), /No \.agentapp for "@acme\/notes"/)
 })
