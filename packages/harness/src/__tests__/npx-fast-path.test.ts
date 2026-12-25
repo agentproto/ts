@@ -206,6 +206,13 @@ describe.skipIf(process.platform === "win32")("resolveInstalledLaunch", () => {
     expect(() => launch(["-y", "@acme/cli"])).toThrow(/package not found/)
   })
 
+  it("takes npx's own options between its consent flag and the package, when none can own the package", () => {
+    seedGlobal("a", NAME, "1.0.0", "cli")
+    expect(launch(["-y", "--registry=https://npm.example.com", "--prefer-offline", SPEC_ACME, "acp"])?.args).toEqual(["acp"])
+    expect(launch(["--plain", "--yes=true", "--quiet", SPEC_ACME, "acp"])?.args).toEqual(["--plain", "acp"])
+    for (const option of ["--with", "--package=other@2.0.0"]) expect(() => launch(["-y", option, SPEC_ACME]), option).toThrow(/package not found/)
+  })
+
   it("names the package it did not find", () => {
     expect(() => launch(["--profile", "work", "-y", SPEC_ACME])).toThrow(/installed @acme\/cli@1\.0\.0, which is not installed/)
   })

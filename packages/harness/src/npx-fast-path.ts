@@ -56,18 +56,28 @@ function parseExactSpec(spec: string): { name: string; version: string } | undef
   return m ? { name: m[1]!, version: m[2]! } : undefined
 }
 
-/** Where the pinned package stands in an `npx` argv: the exact spec right after
- *  `-y`, else the first argument when it is one. Anywhere else it could be the
- *  value of an option, so nothing is found rather than a wrong name. */
-function findPinnedSpec(args: readonly string[]): { index: number; name: string; version: string } | undefined {
-  const specs = args.flatMap((arg, index) => {
+/** Where the pinned package stands in an `npx` argv: the exact spec after `-y`,
+ *  with only options that name no value of their own in between, else the first
+ *  argument when it is one. Anywhere else it could be the value of an option, so
+ *  nothing is found rather than a wrong name. `from`: where npx's own part starts. */
+function findPinnedSpec(args: readonly string[]): { index: number; from: number; name: string; version: string } | undefined {
+  for (const [index, arg] of args.entries()) {
     const pin = parseExactSpec(arg)
-    return pin ? [{ index, ...pin }] : []
-  })
-  return specs.find(s => isNpxYes(args[s.index - 1])) ?? specs.find(s => s.index === 0)
+    if (!pin) continue
+    let from = index - 1
+    while (isNpxOption(args[from]) && !isNpxYes(args[from])) from--
+    if (isNpxYes(args[from])) return { index, from, ...pin }
+  }
+  const first = parseExactSpec(args[0] ?? "")
+  return first ? { index: 0, from: 0, ...first } : undefined
 }
 
 const isNpxYes = (arg: string | undefined): boolean => arg !== undefined && /^(-y|--yes(=.*)?)$/.test(arg)
+
+/** An option that cannot take the next argument as its value: `--name=value`, or one npm knows as a plain switch. Not `--package=`, which makes the
+ *  next argument a command. */
+const isNpxOption = (arg: string | undefined): boolean =>
+  arg !== undefined && !arg.startsWith("--package=") && /^(--[\w-]+=.*|--(prefer-offline|prefer-online|offline|quiet|silent)|-[qs])$/.test(arg)
 
 /** npm's own rule (`get-bin-from-manifest`): a lone bin wins, also under
  *  several names (`@opencode/cli`), and the first name is the one it runs;
@@ -209,14 +219,14 @@ export function resolveInstalledLaunch(
   platform: NodeJS.Platform = process.platform,
 ): InstalledLaunch | undefined {
   if (platform === "win32" || basename(bin) !== "npx") return undefined
-  const at = findPinnedSpec(args)?.index
+  const found = findPinnedSpec(args)
   const pin = findPinnedPackage(bin, args, env, home)
-  if (at === undefined) {
+  if (!found) {
     throw new Error(`agent-cli '${id}': package not found: an app's session runs an installed package, and this agent's \`npx\` command does not name one at an exact version.`)
   }
   if (!pin?.installed) {
     throw new Error(
-      `agent-cli '${id}': an app's session runs the installed ${args[at]}, which is not installed on this machine. ` +
+      `agent-cli '${id}': an app's session runs the installed ${args[found.index]}, which is not installed on this machine. ` +
         `Run \`agentproto install ${id}\`, then start the app again.`,
     )
   }
@@ -224,8 +234,8 @@ export function resolveInstalledLaunch(
   return {
     // The real script: a link next to it may not be visible in the confinement.
     bin: realpathSync(pin.installed.bin),
-    // Only npx's own consent flag goes: what stands before the package is the adapter's.
-    args: [...args.slice(0, at).filter(a => !isNpxYes(a)), ...args.slice(at + 1)],
+    // Only npx's own options go, from its consent flag on: what stands before is the adapter's.
+    args: [...args.slice(0, found.from).filter(a => !isNpxYes(a)), ...args.slice(found.index + 1)],
     // A linked checkout is not an installed package: its directory is not opened.
     readPaths: packageDir.endsWith(join(sep, "node_modules", pin.name)) ? [packageDir] : [],
   }

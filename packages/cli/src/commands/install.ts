@@ -916,7 +916,10 @@ async function runVersionCheck(
 }
 
 /** Does an installed program run at all? Asked to the file itself, so neither
- *  PATH nor npm's prefix decides. One that is still running at the end started. */
+ *  PATH nor npm's prefix decides. One that is still running at the end started.
+ *  Assumes that an adapter's program exits 0 on `--version`, as every pinned one
+ *  does: one that fails on it would be reported as not starting, and one that
+ *  ignores it is only known to have started after the whole timeout. */
 async function startsAlone(bin: string): Promise<{ ok: boolean; message: string }> {
   return new Promise(resolve => {
     const child = spawn(bin, ["--version"], {
