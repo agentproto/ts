@@ -41,7 +41,7 @@ import type {
   SandboxSpec,
   SandboxUsageWindow,
 } from "@agentproto/sandbox"
-import { SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
+import { SandboxBootCancelledError, SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
 import {
   DEFAULT_SIZE,
   DEFAULT_TEMPLATE,
@@ -1071,6 +1071,18 @@ function clampInterval(
   return end > start ? { fromMs: start, toMs: end } : null
 }
 
+/** Settle like `work`, or reject as soon as `signal` aborts, so a cancelled
+ *  boot reclaims its box without waiting out the current phase. */
+function orBootCancelled<T>(work: () => Promise<T>, signal: AbortSignal | undefined, sandboxId: string): Promise<T> {
+  if (!signal) return work()
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new SandboxBootCancelledError("sandbox boot cancelled", sandboxId))
+    if (signal.aborted) return onAbort()
+    signal.addEventListener("abort", onAbort, { once: true })
+    work().then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
+}
+
 /** `e2bSandboxProvider.boot`/`.connect` — see module docs. */
 export const e2bSandboxProvider: SandboxProvider = {
   async boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
@@ -1081,6 +1093,7 @@ export const e2bSandboxProvider: SandboxProvider = {
 
     const onTimeout = resolveOnTimeout(config)
     const metadata = buildSandboxMetadata(config)
+    if (opts.signal?.aborted) throw new SandboxBootCancelledError()
     const sandbox = await Sandbox.create(template, {
       apiKey: process.env.E2B_API_KEY,
       envs: opts.env,
@@ -1099,26 +1112,28 @@ export const e2bSandboxProvider: SandboxProvider = {
     // (observed live 2026-09-05, six leaked boxes). This single catch is the
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
-      const host = sandbox.getHost(port)
-      if (config.uploads) await uploadFiles(sandbox, config.uploads)
-      await enableSwap(sandbox, config.swapMb ?? DEFAULT_SWAP_MB)
-      // Size Node builds to this box and ship it BOTH ways: a profile.d file
-      // (covers every login-shell command run from here on, bash tool
-      // included) and the env handed to `ensureDaemonHealthy` below, which
-      // lands on the npm install, the setup hooks and — load-bearing for the
-      // agent — the daemon start, so the daemon and every adapter it spawns
-      // inherit it.
-      const buildEnv = await resolveBuildEnv(sandbox, config)
-      if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
-      const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
-      await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
-      return toBootedSandbox(
-        sandbox,
-        host,
-        undefined,
-        spec.extraPorts,
-        config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
-      )
+      return await orBootCancelled(async () => {
+        const host = sandbox.getHost(port)
+        if (config.uploads) await uploadFiles(sandbox, config.uploads)
+        await enableSwap(sandbox, config.swapMb ?? DEFAULT_SWAP_MB)
+        // Size Node builds to this box and ship it BOTH ways: a profile.d file
+        // (covers every login-shell command run from here on, bash tool
+        // included) and the env handed to `ensureDaemonHealthy` below, which
+        // lands on the npm install, the setup hooks and — load-bearing for the
+        // agent — the daemon start, so the daemon and every adapter it spawns
+        // inherit it.
+        const buildEnv = await resolveBuildEnv(sandbox, config)
+        if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
+        const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
+        await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
+        return toBootedSandbox(
+          sandbox,
+          host,
+          undefined,
+          spec.extraPorts,
+          config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
+        )
+      }, opts.signal, sandbox.sandboxId)
     } catch (err) {
       await sandbox.kill().catch(() => undefined)
       throw err
