@@ -180,10 +180,14 @@ export const jobOwnerUnknown = (job: { createdBy?: { kind: string }; label?: str
   if (job.createdBy?.kind !== "system") return false
   return job.label?.startsWith("routine:") ? !settled : true
 }
-const fromJobId = (a: Record<string, unknown>): string[] => {
-  const id = String(a.jobId ?? "")
+const appsOfJobId = (id: string): string[] => {
   const known = routines ? jobApps(routines, id) : []
   return orEvery(routines !== undefined && known.length === 0 && jobOwnerUnknown(routines.jobOf(id), routines.settled()) ? [...known, ...everyIsolated()] : known)
+}
+// `id` is an alias of `jobId`: a call that gives both is judged on both.
+const fromJobId = (a: Record<string, unknown>): string[] => {
+  const ids = [a.jobId, a.id].filter(id => id !== undefined)
+  return [...new Set((ids.length > 0 ? ids : [""]).flatMap(id => appsOfJobId(String(id))))]
 }
 // "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
 export const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])

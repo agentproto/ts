@@ -181,7 +181,8 @@ describe("the routines and jobs of an app are judged on the app they were made f
     isolate()
     const undo = installRoutines(lookup(true))
     try {
-      const calls: Array<[string, Record<string, unknown>]> = [["routine_set_enabled", { ref: `${RULES}/nightly`, enabled: true }], ["cron_update", { jobId: "job-1", active: true }], ["cron_delete", { jobId: "job-1" }]]
+      const calls: Array<[string, Record<string, unknown>]> = [["routine_set_enabled", { ref: `${RULES}/nightly`, enabled: true }], ["cron_update", { jobId: "job-1", active: true }], ["cron_delete", { jobId: "job-1" }],
+        ["cron_update", { id: "job-1", active: true }], ["cron_delete", { id: "job-1" }], ["cron_delete", { jobId: "other-job", id: "job-1" }]]
       for (const [tool, args] of calls) {
         expect(asRequest("http://evil.example", undefined, () => appDoorRefusal(tool, args))?.code, tool).toBe("app_isolated")
         expect(asRequest(undefined, proofs.operator, () => appDoorRefusal(tool, args)), tool).toBeUndefined()
