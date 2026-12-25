@@ -244,8 +244,8 @@ describe("on a real gateway", () => {
     // /tools/<name> and /tools/jobs/<id> go through the same wrapper (the second one reads through `tool_job_get`)
     expect(refusedText((await http(g.url, "POST", "/tools/session_list", { body: "{}" })).text)).toBe(true)
     expect(refusedText((await http(g.url, "POST", "/tools/session_list", { signed: true, body: "{}" })).text)).toBe(false)
-    expect(refusedText((await http(g.url, "GET", "/tools/jobs/nope")).text)).toBe(true)
-    expect(refusedText((await http(g.url, "GET", "/tools/jobs/nope", { signed: true })).text)).toBe(false)
+    expect(refusedText((await http(g.url, "GET", "/tools/jobs/tj_00000000")).text)).toBe(true)
+    expect(refusedText((await http(g.url, "GET", "/tools/jobs/tj_00000000", { signed: true })).text)).toBe(false)
     await bare.close()
     await signed.close()
   })
@@ -388,12 +388,13 @@ describe("a link session opens the approval it names, nothing else", () => {
     const keyPath = join(home, "link-key")
     configureOpenRoutes({ appLinkKeyPath: keyPath })
     const { token } = mintAppLinkSessionToken({ appId: "some-app", claims: { sessionId: "s1", approvalId: "a1" }, ttlMs: 60_000, keyPath })
-    const req = { headers: { authorization: `Bearer ${token}` }, url: "/" } as unknown as IncomingMessage
-    expect(openRouteOf(req, "GET", "/approvals/a1")).toBe("link-session-approval-read")
-    expect(openRouteOf(req, "GET", "/approvals/a1/attachments")).toBe("link-session-approval-read")
-    expect(openRouteOf(req, "HEAD", "/approvals/a1")).toBe("link-session-approval-read")
+    // The link check keeps its result per request object, and a request has one path in service: a fresh request for each path.
+    const linked = (): IncomingMessage => ({ headers: { authorization: `Bearer ${token}` }, url: "/" }) as unknown as IncomingMessage
+    expect(openRouteOf(linked(), "GET", "/approvals/a1")).toBe("link-session-approval-read")
+    expect(openRouteOf(linked(), "GET", "/approvals/a1/attachments")).toBe("link-session-approval-read")
+    expect(openRouteOf(linked(), "HEAD", "/approvals/a1")).toBe("link-session-approval-read")
     for (const path of ["/approvals/a2", "/approvals/inbox", "/approvals/rules", "/approvals/rules/preview", "/approvals/rules/draft"]) {
-      expect(openRouteOf(req, "GET", path), path).toBeUndefined()
+      expect(openRouteOf(linked(), "GET", path), path).toBeUndefined()
     }
     const bare = { headers: {}, url: "/" } as unknown as IncomingMessage
     expect(openRouteOf(bare, "GET", "/approvals/a1")).toBeUndefined()

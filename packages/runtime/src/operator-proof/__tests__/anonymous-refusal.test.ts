@@ -47,7 +47,7 @@ describe("the setting", () => {
   it("applies the acts it understands, and reports the ones it does not", () => {
     const p = parseAnonymousOperator({ refuse: ["permission_answer", "bogus", "unclassified", 3] })
     expect([...p.refused]).toEqual(["permission_answer", "unclassified"])
-    expect(p.problems).toEqual(["3 unknown act(s) ignored"])
+    expect(p.problems).toEqual(["2 unknown act(s) ignored"])
   })
 
   it("is read from the config file without a restart, and a value not fully understood never opens an act already refused", async () => {
