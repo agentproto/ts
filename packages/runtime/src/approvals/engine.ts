@@ -532,7 +532,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     type: "approval:requested" | "approval:decided" | "approval:consumed" | "approval:expired" | "approval:cancelled",
     record: ApprovalRecord,
   ): void => {
-    if (type === "approval:expired" || type === "approval:cancelled") deviceGlue.forget(record.id)
+    if (type === "approval:expired" || type === "approval:cancelled" || type === "approval:decided") deviceGlue.forget(record.id) // every decision path emits after its glue step
     const ts = new Date().toISOString()
     const base = { approvalId: record.id, ...(record.taskId ? { taskId: record.taskId } : {}), ts }
     if (type === "approval:requested") {

@@ -77,7 +77,7 @@ export function createDeviceGrantGlue() {
       const apply = applyOfMark(input.deviceGrantMark)
       if (input.kind === APP_DEVICE_GRANT_KIND && apply !== undefined && record.personal === true) opened.set(record.id, apply)
     },
-    /** A request that ended without a decision (expired, cancelled): forgotten, nothing is written. Any id is accepted. */
+    /** A request that ended (expired, cancelled, or any decision, including one made without a human): forgotten, nothing is written. Any id is accepted. */
     forget(id: string): void {
       opened.delete(id)
     },
