@@ -17,9 +17,11 @@ const RULES = ["(deny lsopen)", "(deny appleevent-send)"]
 describe("the rules of the macOS profile", () => {
   const policy: SandboxPolicy = { workspace: "/tmp/w", extraReadPaths: [], network: "allow" }
   it("are there for an app session, and for no other", () => {
-    const app = buildSeatbeltProfile({ ...policy, zones: { readOnly: [], writable: [] } })
+    const zones = { readOnly: [], writable: [] }
+    // With this machine's addresses closed too, but for a port or for none.
+    const apps = [zones, { ...zones, localPorts: [4000] }, { ...zones, localPorts: [] }].map(z => buildSeatbeltProfile({ ...policy, zones: z }))
     for (const rule of RULES) {
-      expect(app).toContain(rule)
+      for (const app of apps) expect(app).toContain(rule)
       expect(buildSeatbeltProfile(policy)).not.toContain(rule)
       expect(buildSeatbeltProfile({ ...policy, writeScope: "workspace" })).not.toContain(rule)
     }
@@ -44,15 +46,15 @@ describe.runIf(runs)("an app session cannot ask macOS to open files or applicati
     rmSync(root, { recursive: true, force: true })
   })
 
-  const confined = (argv: string[]) => {
-    const [bin, ...args] = resolveCommandSandbox()!.wrap(argv, { workspace: app, extraReadPaths: [], network: "allow", zones: { readOnly: [app], writable: [data] } })
+  const confined = (argv: string[], localPorts?: number[]) => {
+    const [bin, ...args] = resolveCommandSandbox()!.wrap(argv, { workspace: app, extraReadPaths: [], network: "allow", zones: { readOnly: [app], writable: [data], ...(localPorts ? { localPorts } : {}) } })
     return spawnSync(bin!, args, { cwd: app, encoding: "utf8", timeout: 15_000 })
   }
 
   it("neither an application nor a file; the same request outside an app session opens it", async () => {
     // The command itself runs: what is refused is the opening.
     expect(confined(["/bin/sh", "-c", `echo ok > '${join(data, "ran")}'`]).status).toBe(0)
-    expect(confined(["/usr/bin/open", "-g", "-j", bundle]).status).not.toBe(0)
+    for (const ports of [undefined, [4000]]) expect(confined(["/usr/bin/open", "-g", "-j", bundle], ports).status, String(ports)).not.toBe(0)
     writeFileSync(join(data, "note.txt"), "x")
     expect(confined(["/usr/bin/open", "-g", "-j", "-a", bundle, join(data, "note.txt")]).status).not.toBe(0)
     await new Promise(resolve => setTimeout(resolve, 3000))
@@ -64,7 +66,9 @@ describe.runIf(runs)("an app session cannot ask macOS to open files or applicati
   it("nor to send a message to an application", () => {
     // Asks the system what the profile allows; nothing is sent.
     const ask = "import ctypes,os,sys;print(ctypes.CDLL('/usr/lib/libSystem.dylib').sandbox_check(os.getpid(),sys.argv[1].encode(),0))"
-    const answer = (op: string) => confined(["/usr/bin/python3", "-c", ask, op]).stdout.trim()
-    expect([answer("lsopen"), answer("appleevent-send"), answer("process-fork")]).toEqual(["1", "1", "0"])
+    for (const ports of [undefined, [4000]]) {
+      const answer = (op: string) => confined(["/usr/bin/python3", "-c", ask, op], ports).stdout.trim()
+      expect([answer("lsopen"), answer("appleevent-send"), answer("process-fork")], String(ports)).toEqual(["1", "1", "0"])
+    }
   })
 })

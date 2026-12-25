@@ -24,6 +24,9 @@ vi.mock("@agentproto/command-sandbox", async original => ({
   resolveCommandSandbox: () => ({ id: "test", closesThisMachine: true, wrap: (argv: string[]) => argv }),
 }))
 
+// These tests wait on purpose, for calls that must not come (1.5 s each) and for calls that must (15 s at most).
+vi.setConfig({ testTimeout: 30_000 })
+
 const APP = "@acme/app"
 const PR = "https://github.com/acme/widgets/pull/7"
 const freePort = (): Promise<number> =>
@@ -166,14 +169,18 @@ describe.each([[true], [false]])("a session of an app, with apps.door %s", door 
     expect(await ghCalls()).toEqual([])
   })
 
-  it("a checkpoint of the session", async () => {
+  it("a checkpoint of the session: no git status, with the setting on or off; one for a session of no app", async () => {
+    const statusOf = async (sessionId: string): Promise<string[]> => {
+      await writeFile(gitLog, "")
+      await operator("session_checkpoint", { sessionId, askSource: false })
+      return (await readFile(gitLog, "utf8")).split("\n").filter(l => l.startsWith("status"))
+    }
     const { id } = await runApp()
+    await operator("agent_start", { adapter: "mock", prompt: "x", cwd: workspace })
+    await vi.waitFor(() => expect(starts.length).toBe(2))
     await settle()
-    await writeFile(gitLog, "")
-    await operator("session_checkpoint", { sessionId: id, askSource: false })
-    const calls = (await readFile(gitLog, "utf8")).split("\n").filter(l => l.startsWith("status"))
-    if (door) expect(calls).toEqual([])
-    else expect(calls).toEqual(["status --porcelain"])
+    expect(await statusOf(id)).toEqual([])
+    expect(await statusOf(starts[1]!.env!.AGENTPROTO_SESSION_ID!)).toEqual(["status --porcelain"])
   })
 })
 

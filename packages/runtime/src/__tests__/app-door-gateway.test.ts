@@ -221,6 +221,9 @@ describe("the session of an app, with apps.door on", () => {
     await operator("workflow_run_file", { path: join(appDir, workflows[0]!.path) })
     await vi.waitFor(() => expect(starts.length).toBe(4))
     const step = starts[3]!
+    // Its access is its only way in: at the daemon's usual address it is not one of the sessions excused for having no token.
+    const { sessionStartedWithoutToken } = await import("../sessions/credentials.js")
+    expect(sessionStartedWithoutToken(sessionIdOf(step))).toBe(false)
     expect(step.fsZones!.localPorts).toHaveLength(1)
     expect(await asAgent(step, async c => (await c.listTools()).tools.length)).toBe(APP_SESSION_TOOLS.size)
     finish()
