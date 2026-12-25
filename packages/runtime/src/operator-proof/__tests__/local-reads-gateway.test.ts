@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { IncomingMessage } from "node:http"
+import { request as httpRequest, type IncomingMessage } from "node:http"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -16,6 +16,7 @@ import { OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS } from "../../apps/built
 import { rulesGrants } from "../../approvals/rules-read/grants.js"
 import { stableAppEmbedToken } from "../../embed-tokens.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
+import { mintAppLinkSessionToken } from "../../apps/link-token.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
 import { configureOpenRoutes, OPEN_ROUTES, openRouteOf, PANEL_PATHS_OPENED_ON_GRANT, PANEL_PATHS_STAYING_CLOSED } from "../open-routes.js"
 import { noteAnonymousOperatorChange, resetAnonymousOperatorPolicy } from "../policy.js"
@@ -159,6 +160,20 @@ async function connect(base: string, signed: boolean): Promise<Client> {
   return client
 }
 
+/** A raw request with the `Host` header of our choice (fetch does not allow it). */
+function rawGet(base: string, path: string, host: string): Promise<{ status: number; text: string }> {
+  const u = new URL(base)
+  return new Promise((resolve, reject) => {
+    const r = httpRequest({ host: u.hostname, port: u.port, path, method: "GET", headers: { host } }, res => {
+      let text = ""
+      res.on("data", c => (text += String(c)))
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, text }))
+    })
+    r.on("error", reject)
+    r.end()
+  })
+}
+
 const CLOSED = { refuse: ["local_read", "unclassified"] }
 const refusedText = (text: string): boolean => text.includes("operator_proof_required")
 const gateRefusal = (text: string, act: string): boolean => {
@@ -269,5 +284,43 @@ describe("on a real gateway", () => {
     await setting({ refuse: ["local_read"] })
     expect((await http(g.url, "GET", "/sessions")).status).toBe(403)
     expect((await http(g.url, "POST", "/something/new", { body: "{}" })).status).toBe(404)
+  })
+
+  it("with the daemon's own wiring: the normal host is refused, a sandbox host never reaches a daemon route", async () => {
+    const g = await boot()
+    await setting({ refuse: ["local_read"] })
+    const port = new URL(g.url).port
+    expect(gateRefusal((await rawGet(g.url, "/sessions", `127.0.0.1:${port}`)).text, "local_read")).toBe(true)
+    const sandbox = await rawGet(g.url, "/sessions", `sandbox.localhost:${port}`)
+    expect(gateRefusal(sandbox.text, "local_read")).toBe(false)
+    expect(sandbox.status).not.toBe(200)
+  })
+
+  it("the open list never opens a reserved act: a probe that always says yes still leaves PATCH /config refused", async () => {
+    const g = await boot()
+    await setting({ refuse: ["config_write", "local_read", "unclassified"] })
+    configureOpenRoutes({ sandbox: () => true })
+    const patch = await http(g.url, "PATCH", "/config", { body: "{}" })
+    expect(patch.status).toBe(403)
+    expect(gateRefusal(patch.text, "config_write")).toBe(true)
+    // and what the list may open, it opens: that probe opens a read
+    expect((await http(g.url, "GET", "/sessions")).status).toBe(200)
+  })
+})
+
+describe("a link session opens the approval it names, nothing else", () => {
+  it("that approval and its files only: not another id, not the inbox, not the rules", () => {
+    const keyPath = join(home, "link-key")
+    configureOpenRoutes({ appLinkKeyPath: keyPath })
+    const { token } = mintAppLinkSessionToken({ appId: "some-app", claims: { sessionId: "s1", approvalId: "a1" }, ttlMs: 60_000, keyPath })
+    const req = { headers: { authorization: `Bearer ${token}` }, url: "/" } as unknown as IncomingMessage
+    expect(openRouteOf(req, "GET", "/approvals/a1")).toBe("link-session-approval-read")
+    expect(openRouteOf(req, "GET", "/approvals/a1/attachments")).toBe("link-session-approval-read")
+    expect(openRouteOf(req, "HEAD", "/approvals/a1")).toBe("link-session-approval-read")
+    for (const path of ["/approvals/a2", "/approvals/inbox", "/approvals/rules", "/approvals/rules/preview", "/approvals/rules/draft"]) {
+      expect(openRouteOf(req, "GET", path), path).toBeUndefined()
+    }
+    const bare = { headers: {}, url: "/" } as unknown as IncomingMessage
+    expect(openRouteOf(bare, "GET", "/approvals/a1")).toBeUndefined()
   })
 })

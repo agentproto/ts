@@ -15,7 +15,7 @@ import type { IncomingMessage } from "node:http"
 import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER, RULES_PATH, RULES_PREVIEW_PATH } from "../approvals/rules-read/route.js"
 import { rulesGrants } from "../approvals/rules-read/grants.js"
 import { RULES_DRAFT_PATH, RULES_DRAFT_PATHS } from "../approvals/rules-draft/route.js"
-import { appLinkSessionReadAuth, presentsAppLinkSession, SESSION_READ_RE } from "../apps/link-gate.js"
+import { appLinkApprovalRequest, appLinkSessionReadAuth, SESSION_READ_RE } from "../apps/link-gate.js"
 import { deviceMaySessionRead, deviceRoute } from "../devices/access-http.js"
 import { extractDeviceToken } from "../devices/access.js"
 import { isAppUiShellRequest } from "../http/http-app-ui.js"
@@ -59,7 +59,13 @@ function panelGrantValid(req: IncomingMessage, allowCode: boolean): boolean {
 export const PANEL_PATHS_STAYING_CLOSED: readonly string[] = ["/approvals/inbox"]
 export const PANEL_PATHS_OPENED_ON_GRANT: readonly string[] = [RULES_PATH, RULES_PREVIEW_PATH, RULES_DRAFT_PATH, ...RULES_DRAFT_PATHS]
 
-const APPROVAL_LINK_READ_RE = /^\/approvals\/[^/]+(?:\/attachments(?:\/[^/]+)?)?$/
+
+/** The path is `/approvals/<id>` or its files, and the request's link session is the one that names exactly this id. */
+function approvalOfLink(req: IncomingMessage, method: string, path: string): boolean {
+  if (path === "/approvals/inbox" || path.startsWith("/approvals/rules")) return false
+  const link = appLinkApprovalRequest(req, path, method, linkKeyPath)
+  return link !== undefined && link.action !== "decide" && link.auth.claims.approvalId === link.approvalId
+}
 
 export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "health", reason: "public probe for uptime checks; returns no state beyond liveness", match: (_r, m, p) => m === "GET" && p === "/health" },
@@ -75,7 +81,7 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "mcp-sandbox-origin", reason: "a request to an MCP App sandbox host, or carrying a sandbox Origin: answered by the sandbox handler or refused by the edge, never by a daemon route", match: (r) => sandboxRequest?.(r) === true },
   { id: "panel-grant-read", reason: "the approvals panel's own-host reads of the rules and drafts: their handlers (rules-read/route.ts, rules-draft/route.ts) require the panel's read grant, checked here as valid and unspent", match: (r, m, p) => (m === "GET" || m === "HEAD") && (p === RULES_PATH || p === RULES_PREVIEW_PATH || p === RULES_DRAFT_PATH) && panelGrantValid(r, p === RULES_PATH) },
   { id: "panel-grant-post", reason: "the approvals panel's draft calls: the handler (rules-draft/route.ts) requires the panel's read token, checked here as valid", match: (r, m, p) => m === "POST" && RULES_DRAFT_PATHS.includes(p) && panelGrantValid(r, false) },
-  { id: "link-session-approval-read", reason: "a link session reads one approval and its files (the approvals handler checks the approval id)", match: (r, m, p) => (m === "GET" || m === "HEAD") && APPROVAL_LINK_READ_RE.test(p) && presentsAppLinkSession(r, linkKeyPath) },
+  { id: "link-session-approval-read", reason: "a link session reads one approval, or its files, when the id asked for is the one the link names (the approvals handler checks it again); the inbox and the rules are not this route", match: (r, m, p) => (m === "GET" || m === "HEAD") && approvalOfLink(r, m === "HEAD" ? "GET" : m, p) },
 ]
 
 /** The id of the open route this request is, when it is one. Never throws: a probe that fails leaves the route closed. */

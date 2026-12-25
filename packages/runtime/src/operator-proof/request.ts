@@ -72,7 +72,8 @@ function routeOf(req: IncomingMessage, method: string, path: string, isMcp: bool
   if (isMcp) return path.startsWith("/mcp/imported/") ? { method, path: /./, label: `${method} /mcp/imported/:id`, act: "unclassified" } : undefined
   const route = httpReservedActOf(method, path)
   if (!route || route.proven) return route
-  if (openRouteOf(req, method, path) === undefined) return route
+  // The open list applies to reads and unclassified calls only: a reserved act of the route table is never opened by it.
+  if ((route.act !== "local_read" && route.act !== "unclassified") || openRouteOf(req, method, path) === undefined) return route
   return route.act === "local_read" ? undefined : { ...route, proven: true }
 }
 
