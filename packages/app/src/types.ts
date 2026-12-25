@@ -477,6 +477,10 @@ export interface AppSetupPromptStep extends AppSetupStepBase {
   readonly type?: "text" | "select" | "boolean" | "secret"
   readonly prompt: string
   readonly default?: unknown
+  /** Ordered short instructions for whoever fills the field. Plain text: a
+   *  host shows each item as text, never as markup or a link. 1 to 12 items
+   *  of at most 280 characters. */
+  readonly guide?: readonly string[]
   readonly options?: readonly AppSetupOption[]
   readonly skip_if?: AppSetupSkipIf
   readonly persist?: AppSetupPersist
@@ -693,9 +697,14 @@ export type AppRequirementEntry = string | AppRequirement
 
 /**
  * What an app needs from its host. All keys optional on input; the resolved
- * form ({@link AppHandle.requirements}) always carries every key.
+ * form ({@link AppHandle.requirements}) carries every key but `agentproto`, which
+ * has no default.
  */
 export interface AppRequirements {
+  /** The oldest agentproto release the app runs on (`"2.1.0"`): that one or
+   *  any later one. Absent = no minimum. The host compares it with its own
+   *  release at install, at update and before it runs the app. */
+  readonly agentproto?: string
   /** Needs the user's real browser (Bureau / local-browser). Default false. */
   readonly browser: boolean
   /** Needs the user's local filesystem beyond app data. Default false. */
@@ -875,7 +884,7 @@ export interface AppDefinition {
   /**
    * What the app needs from its host. Either the legacy array of APP ids this
    * app depends on (`["@acme/shared"]`, same as `requires: { apps: [...] }`)
-   * or the object form `{ browser?, fs?, gpu?, secrets?, apps? }` — where each
+   * or the object form `{ agentproto?, browser?, fs?, gpu?, secrets?, apps? }` — where each
    * `apps` entry may be a bare id (dependency only) or an
    * {@link AppRequirement} object (`{ id, version?, workflows?, tools? }`) declaring
    * the version range the provider must satisfy and which of its exposed
@@ -1016,7 +1025,8 @@ export interface AppHandle {
    *  when none were declared. Kept as a flat id list — the runtime's
    *  dependency checks read it. */
   readonly requires?: readonly string[]
-  /** What the app needs from its host, every key resolved to its default. */
+  /** What the app needs from its host, every key resolved to its default
+   *  (`agentproto` has none: absent = no minimum). */
   readonly requirements: AppRequirements
   /** Every `requires.apps` entry in normalized object form — bare ids become
    *  `{ id }`. Empty when no app dependency was declared. The runtime's

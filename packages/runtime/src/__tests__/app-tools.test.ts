@@ -627,13 +627,13 @@ describe("app_* verbs", () => {
       await client.callTool({ name: "app_status", arguments: { appRunId: ran.appRunId } }),
     )
     expect(status.status).toBe("running")
-    expect(status.sessions).toEqual([{ agentId: "worker", sessionId, status: "running" }])
+    expect(status.sessions).toEqual([{ agentId: "worker", sessionId, status: "running", activity: expect.any(Object) }])
 
     const fullStatus = parseToolJson(
       await client.callTool({ name: "app_status", arguments: { appRunId: ran.appRunId, full: true } }),
     )
     expect(fullStatus.sessions).toEqual([
-      { agentId: "worker", sessionId, descriptor: expect.objectContaining({ id: sessionId }) },
+      { agentId: "worker", sessionId, descriptor: expect.objectContaining({ id: sessionId }), activity: expect.any(Object) },
     ])
 
     const stopped = parseToolJson(
@@ -2040,7 +2040,7 @@ describe("app_run: per-agent adapter resolution (F26 — no caller adapter/harne
     expect(startSession.mock.calls[0]![0].options).toEqual({ agent: expect.stringContaining("AGENT.md") })
   })
 
-  it("a caller-given `adapter` rescues an unroutable model — hermes wins for that agent", async () => {
+  it("a caller-given `adapter` rescues an unroutable model — opencode wins for that agent", async () => {
     await emitAgentsApp("@test/caller-adapter-app", [
       { id: "foo-worker", model: "some-provider/foo-1" },
     ])
@@ -2054,14 +2054,14 @@ describe("app_run: per-agent adapter resolution (F26 — no caller adapter/harne
     const ran = parseToolJson(
       await client.callTool({
         name: "app_run",
-        arguments: { appId: "@test/caller-adapter-app", adapter: "hermes" },
+        arguments: { appId: "@test/caller-adapter-app", adapter: "opencode" },
       }),
     )
     expect(ran.errors).toBeUndefined()
-    expect(ran.adapter).toBe("hermes")
-    expect(ran.harness).toBe("hermes")
+    expect(ran.adapter).toBe("opencode")
+    expect(ran.harness).toBe("opencode")
     const desc = registry.get(ran.sessions[0].sessionId)!
-    expect(desc.adapterSlug).toBe("hermes")
+    expect(desc.adapterSlug).toBe("opencode")
   })
 
   it("a caller-given `adapter` wins for EVERY agent, over its AGENT.md metadata", async () => {

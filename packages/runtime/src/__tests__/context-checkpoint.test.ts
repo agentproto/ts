@@ -9,6 +9,7 @@ import {
   renderCheckpointPrompt,
 } from "../lifecycle/context-checkpoint.js"
 import { buildAutoCompactResumePrompt } from "../automation/auto-compact.js"
+import { boundaryMeta, buildAppBoundary } from "../apps/boundary.js"
 import { extractGoal } from "../lifecycle/checkpoint-extract.js"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 
@@ -81,6 +82,13 @@ describe("buildContextCheckpoint", () => {
     expect(checkpoint.sections.config).toContain("claude-sonnet-5")
     expect(checkpoint.sections.gitStatus).toBeDefined()
     expect(checkpoint.recentDigest).toContain("hello")
+  })
+
+  it("has no git status for the session of an app", async () => {
+    const meta = boundaryMeta(buildAppBoundary({ app: { appId: "@acme/app", dir: "/tmp/repo" } }))
+    const checkpoint = await buildContextCheckpoint(baseDesc({ meta }), { contextPct: 75 })
+    expect(checkpoint.sections.gitStatus).toBeUndefined()
+    expect(checkpoint.sections.changedFiles).toEqual((await buildContextCheckpoint(baseDesc(), { contextPct: 75 })).sections.changedFiles)
   })
 
   it("references the original transcript path rather than embedding it", async () => {
@@ -226,7 +234,7 @@ describe("renderCheckpointPrompt", () => {
 
   describe("agent-manifest sessions", () => {
     const LAUNCH = "Triage the inbox and answer every customer politely."
-    const bound = () => baseDesc({ meta: { agentManifestPath: "/ws/.agents/a/AGENT.md" } } as never)
+    const bound = () => baseDesc({ meta: { agentManifestPath: "/ws/.agents/a/AGENT.md" } })
     const launched = (extra: { role: "user" | "assistant"; text: string }[] = []) =>
       vi.mocked(exportDaemonEventsSession).mockResolvedValue({
         meta: {},
@@ -283,6 +291,36 @@ describe("renderCheckpointPrompt", () => {
       expect(extractGoal([{ role: "user", text: "[resumed session — x" }], { agentBound: true })).toContain(
         "[resumed session",
       )
+    })
+
+    it("a restart handoff first message stays the goal and the digest", async () => {
+      const frame =
+        "[restart handoff — the session was relaunched. This is a structured handoff reconstructed from the daemon transcript.]\n"
+      const block = `${frame}# checkpoint\n## goal\nShip the report\n\n## plan\nx\n\n## Most recent turns\nTURNMARK`
+      vi.mocked(exportDaemonEventsSession).mockResolvedValue({
+        meta: {},
+        messages: [{ role: "user", text: block }, { role: "assistant", text: "ok" }],
+      })
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      expect(checkpoint.sections.goal).toContain("Ship the report")
+      expect(checkpoint.sections.goal).not.toContain("restart handoff")
+      expect(checkpoint.recentDigest).toContain("TURNMARK")
+      expect(extractGoal([{ role: "user", text: block }], { agentBound: true })).toBe("Ship the report")
+    })
+
+    it("the goal fallback has no next-step framing", async () => {
+      launched()
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, askSource: false })
+      expect(checkpoint.sections.goal).toBe("Replied to 3 tickets, the refund one is pending.")
+      expect(checkpoint.sections.goal).not.toContain("Last agent message")
+    })
+
+    it("the goal falls back to the handoff next step when it has no goal", async () => {
+      launched()
+      const handoffAsker = async () =>
+        JSON.stringify({ nextStep: "Answer the refund ticket", decisions: [], openRisks: [] })
+      const checkpoint = await buildContextCheckpoint(bound(), { contextPct: 80, handoffAsker })
+      expect(checkpoint.sections.goal).toBe("Answer the refund ticket")
     })
 
     it("a plain-message session keeps the first message as the goal", async () => {

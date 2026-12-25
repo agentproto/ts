@@ -3,7 +3,8 @@
  *
  * Wraps a CLI binary as a conformant provider: subprocess spawn,
  * argv templating with `${input.X}` substitution + filters
- * (`default`, `optional`, `flag`), exit-code → semantic error
+ * (`default`, `optional`, `flag`), the input on stdin as JSON for a
+ * tool that opts in (`metadata.cli.input: stdin`), exit-code → semantic error
  * mapping, JSON / text output parsing.
  *
  * v0.1 covers spawn + argv templating + output parsing.
@@ -113,6 +114,12 @@ function createExecuteFn(args: {
 }): ExecuteFn {
   const meta = (args.entry.metadata ?? {}) as { cli?: PerToolCli }
   const cliMeta = meta.cli ?? {}
+  const inputMode = cliMeta.input ?? "argv"
+  if (inputMode !== "argv" && inputMode !== "stdin") {
+    throw new Error(
+      `tool '${args.toolId}': 'metadata.cli.input' must be "argv" or "stdin", got ${JSON.stringify(cliMeta.input)}.`,
+    )
+  }
 
   return async ({ input, context, driverCtx, signal }) => {
     const inputObj = (input ?? {}) as Record<string, unknown>
@@ -136,6 +143,7 @@ function createExecuteFn(args: {
       env: buildEnv(args.sandbox?.env, provCtx.secrets ?? {}, provCtx.hostEnv),
       cwd: args.cwd,
       signal,
+      stdin: inputMode === "stdin" ? JSON.stringify(input ?? {}) : undefined,
     })
 
     return parseOutput({
@@ -150,6 +158,15 @@ function createExecuteFn(args: {
 
 interface PerToolCli {
   argv?: readonly string[]
+  /**
+   * How the tool input reaches the subprocess. `argv` (the default): only
+   * through the `argv` template; stdin is closed (`ignore`). `stdin`: the
+   * whole tool input is also written to the child's stdin as one JSON
+   * document, then stdin is closed; `argv` is still expanded as usual. Use
+   * it for inputs too large for one argument (the OS refuses a launch with
+   * `E2BIG` past about 128 KiB per argument on Linux).
+   */
+  input?: "argv" | "stdin"
   outputFormat?: "text" | "json" | "yaml" | "binary"
   outputJsonFlag?: readonly string[]
 }
@@ -195,14 +212,23 @@ async function runSubprocess(args: {
   env: Record<string, string>
   cwd?: string
   signal: AbortSignal
+  /** When set, written to the child's stdin, which is then closed. */
+  stdin?: string
 }): Promise<SubprocessResult> {
   return await new Promise((resolve, reject) => {
     const child = spawn(args.bin, [...args.argv], {
       env: args.env,
       cwd: args.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [args.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     })
+    if (args.stdin !== undefined && child.stdin) {
+      // A child that exits without reading all of its stdin makes the write
+      // fail with EPIPE; that is its choice, and its exit code tells the
+      // outcome, so the write error must not crash the host.
+      child.stdin.on("error", () => {})
+      child.stdin.end(args.stdin)
+    }
 
     let stdout = ""
     let stderr = ""
@@ -236,6 +262,7 @@ async function runSubprocess(args: {
       clearTimeout(killTimer)
       clearTimeout(drainTimer)
       args.signal.removeEventListener("abort", onAbort)
+      child.stdin?.destroy()
       child.stdout?.destroy()
       child.stderr?.destroy()
       if ("error" in outcome) reject(new CliDriverError("upstream_error", outcome.error.message))

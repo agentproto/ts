@@ -131,7 +131,7 @@ export function buildDaemonSelfMountEntry(
     deferredToolsOverride?: boolean
     callerSessionId: string
     /** `?allowTools=` scope (see `SpawnAgentSessionInput.allowTools`);
-     *  forces deferred loading off. */
+     *  forces deferred loading off. An EMPTY list writes `allowTools=`, which admits nothing. */
     allowTools?: readonly string[]
     /** Raw session token (`session-credentials.ts`), sent as
      *  `SESSION_TOKEN_HEADER`. Only ever set on the ADAPTER's copy of the
@@ -148,7 +148,7 @@ export function buildDaemonSelfMountEntry(
   let ref = opts.delegationDenied
     ? `${base}${base.includes("?") ? "&" : "?"}denyTools=${DELEGATION_TOOL_NAMES.join(",")}`
     : base
-  if (opts.allowTools !== undefined && opts.allowTools.length > 0) {
+  if (opts.allowTools !== undefined) {
     ref += `${ref.includes("?") ? "&" : "?"}allowTools=${encodeURIComponent(opts.allowTools.join(","))}&deferred=0`
   } else if (opts.deferredToolsOverride !== undefined) {
     ref += `${ref.includes("?") ? "&" : "?"}deferred=${opts.deferredToolsOverride ? "1" : "0"}`
@@ -667,7 +667,7 @@ export function narrowImportMountRef(
   }
   params.delete("allowTools")
   params.delete("denyTools")
-  if (allow?.length) params.set("allowTools", allow.join(","))
+  if (allow !== undefined) params.set("allowTools", allow.join(","))
   if (deny.length) params.set("denyTools", deny.join(","))
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base

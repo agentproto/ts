@@ -1,6 +1,6 @@
 /**
  * A confined opencode spawn (a workflow agent step under an app boundary)
- * must get a WRITABLE state home.
+ * must get WRITABLE directories of its own.
  *
  * opencode keeps the lock/state store its MCP client registers
  * `session/new.mcpServers` entries through in `$XDG_STATE_HOME/opencode`.
@@ -17,9 +17,9 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import { execSync, type ChildProcess } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
 import { opencode } from "../index.js"
 
 const spawnCalls: Array<{ bin: string; args: string[]; env: Record<string, string> }> = []
@@ -98,6 +98,18 @@ function backendAvailable(): boolean {
   }
 }
 
+/** The pinned package as `npm i -g` leaves it: an app's session runs only that. */
+function installPinned(prefix: string): string {
+  const [, name, version] = /^(@?[^@]+)@(.+)$/.exec(opencode.bin_args![1]!)!
+  const pkg = join(prefix, "lib", "node_modules", name!)
+  mkdirSync(pkg, { recursive: true })
+  mkdirSync(join(prefix, "bin"))
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name, version, bin: { opencode: "cli.js" } }))
+  writeFileSync(join(pkg, "cli.js"), "")
+  symlinkSync(join(pkg, "cli.js"), join(prefix, "bin", "opencode"))
+  return join(prefix, "bin")
+}
+
 describe("opencode confined state home", () => {
   let prevStateHome: string | undefined
   let base: string
@@ -116,7 +128,7 @@ describe("opencode confined state home", () => {
   })
 
   it.runIf(backendAvailable())(
-    "points XDG_STATE_HOME at the session config dir and grants it writable",
+    "points its state, cache, config and data at the session config dir and grants it writable",
     async () => {
       const app = join(base, "app")
       const runWs = join(base, "runs", "r1")
@@ -127,6 +139,8 @@ describe("opencode confined state home", () => {
       await runtime.start({
         cwd: app,
         configDir,
+        config: { options: { model: "anthropic/some-model" } },
+        env: { ANTHROPIC_API_KEY: "not-a-key", PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
         fsZones: { readOnly: [], writable: [runWs] },
       })
 
@@ -134,6 +148,13 @@ describe("opencode confined state home", () => {
       // The bug: no isolation left opencode on ~/.local/state, which the
       // boundary denies, and its MCP client then dropped the daemon mount.
       expect(call.env.XDG_STATE_HOME).toBe(configDir)
+      // Created at start by opencode, in a home it cannot write.
+      for (const [name, dir] of [["XDG_CACHE_HOME", "cache"], ["XDG_CONFIG_HOME", "config"], ["XDG_DATA_HOME", "auth-data"]] as const) {
+        expect(call.env[name]).toBe(join(configDir, dir))
+        expect(existsSync(join(configDir, dir))).toBe(true)
+      }
+      // The user's own settings are not opened.
+      expect(call.args.join("\n")).not.toContain(join(homedir(), ".config", "opencode"))
 
       expect(["sandbox-exec", "bwrap"]).toContain(call.bin)
       if (call.bin === "sandbox-exec") {
@@ -145,4 +166,25 @@ describe("opencode confined state home", () => {
       }
     },
   )
+
+  it.runIf(backendAvailable())("gets the key of its model's provider, and no other key of the daemon's", async () => {
+    const app = join(base, "app")
+    mkdirSync(app)
+    for (const name of ["OPENROUTER_API_KEY", "MISTRAL_API_KEY", "NPM_TOKEN"]) vi.stubEnv(name, "not-a-key")
+    try {
+      await createAgentCliRuntime(opencode).start({
+        cwd: app,
+        configDir: join(base, "adapter-config", "sess_2"),
+        config: { options: { model: "openrouter/acme/some-model" } },
+        env: { PATH: [installPinned(join(base, "npm")), process.env.PATH].join(delimiter) },
+        fsZones: { readOnly: [app], writable: [] },
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    const { env } = spawnCalls[0]!
+    expect(env.OPENROUTER_API_KEY).toBe("not-a-key")
+    expect(env).not.toHaveProperty("MISTRAL_API_KEY")
+    expect(env).not.toHaveProperty("NPM_TOKEN")
+  })
 })

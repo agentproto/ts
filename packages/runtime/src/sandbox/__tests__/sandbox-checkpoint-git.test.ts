@@ -130,6 +130,7 @@ describe("checkpoint round trip (real git)", () => {
     const target: SandboxDeliveryTarget = { checkoutDir: dir, branch: "wt/feature", baseSha }
     const record = await runSandboxDelivery({
       exec: shExec,
+      checkpointPush: "always",
       target,
       outDir: join(root, "host-out"),
       mode: "checkpoint",
@@ -145,6 +146,7 @@ describe("checkpoint round trip (real git)", () => {
     // A second checkpoint with nothing new is a no-op.
     const again = await runSandboxDelivery({
       exec: shExec,
+      checkpointPush: "always",
       target,
       outDir: join(root, "host-out"),
       mode: "checkpoint",
@@ -172,11 +174,11 @@ describe("checkpoint round trip (real git)", () => {
     const dir = plan.checkoutDir
     await writeFile(join(dir, "draft.txt"), "draft\n")
     const target: SandboxDeliveryTarget = { checkoutDir: dir, branch: "wt/stale", baseSha }
-    await runSandboxDelivery({ exec: shExec, target, outDir: join(root, "out"), mode: "checkpoint" })
+    await runSandboxDelivery({ exec: shExec, checkpointPush: "always", target, outDir: join(root, "out"), mode: "checkpoint" })
     // The work is then committed and pushed: the snapshot is now behind.
     await git(dir, "add", "-A")
     await git(dir, "commit", "-m", "draft")
-    await runSandboxDelivery({ exec: shExec, target, outDir: join(root, "out") })
+    await runSandboxDelivery({ exec: shExec, checkpointPush: "always", target, outDir: join(root, "out") })
 
     const box2 = join(root, "box2")
     const resumed = await checkout(box2, "stale")
@@ -201,7 +203,7 @@ describe("checkpoint round trip (real git)", () => {
       }
       await writeFile(join(dir, "wip.txt"), "wip\n")
       const target: SandboxDeliveryTarget = { checkoutDir: dir, branch: `wt/${slug}`, baseSha }
-      const record = await runSandboxDelivery({ exec: shExec, target, outDir: join(root, "out"), mode: "checkpoint" })
+      const record = await runSandboxDelivery({ exec: shExec, checkpointPush: "always", target, outDir: join(root, "out"), mode: "checkpoint" })
       return { dir, target, record }
     }
 
@@ -262,7 +264,7 @@ describe("checkpoint round trip (real git)", () => {
         exec: shExec,
         target,
         outDir: join(root, "out"),
-        config: resolveSandboxCheckpointConfig(undefined, undefined),
+        config: resolveSandboxCheckpointConfig({ push: "always" }, undefined),
         baseRef: plan.baseRef,
         onTargetChanged: t => changed.push(t),
       })

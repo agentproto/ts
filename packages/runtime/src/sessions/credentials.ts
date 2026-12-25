@@ -27,6 +27,7 @@
 
 import { revokeCallTokensOf } from "../approvals/app-calls/tokens.js"
 import { agentprotoHome } from "../agentproto-home.js"
+import type { SessionEventBus } from "./event-bus.js"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -177,7 +178,57 @@ export function hasSessionCredential(sessionId: string): boolean {
   return false
 }
 
-/** Drop every token minted for `sessionId`. Returns how many were dropped. */
+/**
+ * Sessions started with no token handed over (an adapter that takes none, a box, mode `off`, no daemon address to
+ * mint for). Noted by the hand-over BEFORE the start, in memory only: a daemon restart stops these programs, and a resume goes
+ * through the hand-over again. Cleared with the session's tokens, so a token handed over and then revoked leaves
+ * no trace of "none was given".
+ */
+const noTokenHandedOver = new Set<string>()
+
+/** Whether `sessionId` was noted as started without a token and not revoked since. */
+export function sessionStartedWithoutToken(sessionId: string): boolean {
+  return noTokenHandedOver.has(sessionId)
+}
+
+/**
+ * Drop the note of a session that ended by itself, so the set does not grow with ended sessions. Runs on the exit
+ * event, which fires once the row has left running/starting; a row that is alive again by then (resumed or
+ * restarted under the same id, which notes its start again) keeps its note. Returns the unsubscribe function.
+ */
+export function forgetNoTokenNotesOnExit(events: Pick<SessionEventBus, "on">, isAlive: (sessionId: string) => boolean): () => void {
+  return events.on("session:exited", ev => {
+    if (!isAlive(ev.sessionId)) noTokenHandedOver.delete(ev.sessionId)
+  })
+}
+
+/** The hand-over of a start: it left a token (`handed`) or it did not. */
+export function noteSessionTokenHandOver(sessionId: string, handed: boolean): void {
+  if (handed) noTokenHandedOver.delete(sessionId)
+  else noTokenHandedOver.add(sessionId)
+}
+
+/** Listeners told when a session's tokens are revoked (the token file module removes the file). */
+const revokeListeners = new Set<(sessionId: string) => void>()
+
+export function onSessionTokensRevoked(listener: (sessionId: string) => void): void {
+  revokeListeners.add(listener)
+}
+
+/** Drop every token of `sessionId` but the one `keepRaw` names (a new start replaces the old token). */
+export function revokeOtherSessionTokens(sessionId: string, keepRaw: string): void {
+  const keep = hashSessionToken(keepRaw)
+  let revoked = 0
+  for (const [hash, c] of credentials) {
+    if (c.sessionId === sessionId && hash !== keep) {
+      credentials.delete(hash)
+      revoked++
+    }
+  }
+  if (revoked > 0) persistCredentials()
+}
+
+/** Drop every token minted for `sessionId`, and its token file. Returns how many were dropped. */
 export function revokeSessionTokens(sessionId: string): number {
   let revoked = 0
   for (const [hash, c] of credentials) {
@@ -187,8 +238,10 @@ export function revokeSessionTokens(sessionId: string): number {
     }
   }
   if (revoked > 0) persistCredentials()
+  noTokenHandedOver.delete(sessionId)
   // The call tokens of the session's running app tools die with it.
   revokeCallTokensOf(sessionId)
+  for (const listener of revokeListeners) listener(sessionId)
   return revoked
 }
 
@@ -196,5 +249,6 @@ export function revokeSessionTokens(sessionId: string): number {
  *  file is left as is, so a re-attach simulates a daemon restart). */
 export function clearSessionCredentials(): void {
   credentials.clear()
+  noTokenHandedOver.clear()
   storePath = undefined
 }

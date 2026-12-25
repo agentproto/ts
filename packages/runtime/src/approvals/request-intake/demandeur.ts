@@ -7,6 +7,7 @@
 
 import { SHARED_CLAUDE_DESKTOP_ID } from "../../messaging/session-message.js"
 import { recordIdentityOf } from "../record-identity.js"
+import { byRequester } from "../requester.js"
 import type { ApprovalRecord, ApprovalRequester } from "../types.js"
 
 export interface Demandeur {
@@ -18,28 +19,39 @@ export interface Demandeur {
   shared: boolean
   /** The local operator principal (HTTP twins, root `/mcp`). */
   operatorPrincipal: boolean
+  /** A page key of one app (`<appId> <whole deviceId>`): never the operator, never a session. */
+  device?: string
 }
+
+/** One reading for both entries: the session's operator comes from `operatorOf`, the rest from the requester's kind. */
+const demandeurOf = (requester: ApprovalRequester, operatorOf: (sessionId: string) => string | undefined): Demandeur =>
+  byRequester<Demandeur>(requester, {
+    session: s => {
+      if (s.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
+      const operator = operatorOf(s.sessionId)
+      return { sessionId: s.sessionId, ...(operator ? { operator } : {}), shared: false, operatorPrincipal: false }
+    },
+    operator: () => ({ shared: false, operatorPrincipal: true }),
+    // A page key of one app: never the operator principal, never a session.
+    appDevice: d => ({ device: `${d.appId} ${d.deviceId}`, shared: false, operatorPrincipal: false }),
+  })
 
 export function demandeurOfRequester(
   requester: ApprovalRequester,
   recognisedOperatorOfSession: (sessionId: string) => string | undefined,
 ): Demandeur {
-  if (!("sessionId" in requester)) return { shared: false, operatorPrincipal: true }
-  if (requester.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
-  const operator = recognisedOperatorOfSession(requester.sessionId)
-  return { sessionId: requester.sessionId, ...(operator ? { operator } : {}), shared: false, operatorPrincipal: false }
+  return demandeurOf(requester, recognisedOperatorOfSession)
 }
 
 export function demandeurOfRecord(record: Pick<ApprovalRecord, "requestedBy" | "originOperator" | "declaredOperator">): Demandeur {
-  const by = record.requestedBy
-  if (!("sessionId" in by)) return { shared: false, operatorPrincipal: true }
-  if (by.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
   const { proven } = recordIdentityOf(record)
-  return { sessionId: by.sessionId, ...(proven ? { operator: proven } : {}), shared: false, operatorPrincipal: false }
+  return demandeurOf(record.requestedBy, () => proven)
 }
 
 /** Both proven to be the same requester. The operator principal and the shared name never are. */
 export function isSameDemandeur(a: Demandeur, b: Demandeur): boolean {
+  // A page key is the same only as itself: never the operator, a session or another key.
+  if (a.device !== undefined || b.device !== undefined) return a.device !== undefined && a.device === b.device
   if (a.shared || b.shared || a.operatorPrincipal || b.operatorPrincipal) return false
   if (a.sessionId !== undefined && a.sessionId === b.sessionId) return true
   return a.operator !== undefined && a.operator === b.operator
@@ -47,7 +59,7 @@ export function isSameDemandeur(a: Demandeur, b: Demandeur): boolean {
 
 /** Can a repeat of a call find a request of this requester at all? */
 export function canBeRecognised(d: Demandeur): boolean {
-  return !d.shared && !d.operatorPrincipal && (d.sessionId !== undefined || d.operator !== undefined)
+  return !d.shared && !d.operatorPrincipal && (d.sessionId !== undefined || d.operator !== undefined || d.device !== undefined)
 }
 
 /** A refusal binds the strictest group the requester belongs to: the proven requester, or everyone

@@ -64,7 +64,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
         "`ttl` is clamped to 1 minute to 30 days and ignored with `public: true`.",
         "Stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`) autostart by default; pass `autostart: false` to opt out. A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers.",
         "`public: true` exposes the target to anyone who finds the URL. Use it only for content that is meant to be public.",
-        "`targetHost` defaults to `127.0.0.1`; use `localhost` only for an IPv6-bound target.",
+        "`targetHost` defaults to `127.0.0.1`; use `localhost` only for an IPv6-bound target. Not available to a session of an app.",
       ],
     },
     tunnel_list: {

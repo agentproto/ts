@@ -129,6 +129,59 @@ journaled output — no session spawn, no cost. The journal is file-backed under
 would be wasteful rather than wrong; most agent steps have side effects and
 should stay uncached.
 
+## Optional tool steps
+
+A `tool` step in a WORKFLOW.md can name a tool another app provides. Mark it
+`optional: true` when the workflow should still work without that app:
+
+```yaml
+steps:
+  - id: lookup
+    kind: tool
+    tool: other_app_read
+    optional: true
+    inputs: { q: "$input.q" }
+  - id: gate
+    kind: branch
+    branches:
+      - { when: "$steps.lookup.unavailable == true", next: fallback }
+    default: use
+    join: done
+  - id: use
+    kind: tool
+    tool: local_report
+    inputs: { hit: "$steps.lookup" }
+  - id: fallback
+    kind: tool
+    tool: local_report
+    inputs: { hit: "nothing found" }
+  - id: done
+    kind: tool
+    tool: local_report
+    inputs: { hit: "finished" }
+```
+
+`other_app_read` and `local_report` are made-up tool names: use your own.
+
+- **At install**, a tool that is not registered and is cited only by optional
+  steps no longer refuses `app_install`: the result carries a warning naming the
+  tool and the workflow (so a typo shows). A tool cited by at least one required
+  step still refuses, even if an optional step cites it too.
+- **When the step starts**, the daemon checks whether the tool is registered
+  then, not at install. An app that arrives or leaves in between is seen. An
+  absent tool makes the step succeed with `{ "unavailable": true, "tool": "<id>" }`
+  and the workflow goes on. That result is never cached (`cacheable`), so the next
+  run looks again.
+- **Only absence is tolerated.** A tool error, a refused session, a refused
+  approval, a timeout, or a daemon that is not ready yet fails the step, optional
+  or not. A required step whose tool is gone fails as before.
+- **Reading the result:** `$steps.lookup.unavailable` is `true` when the tool was
+  absent. When the tool ran, the reference is missing, not an error: it reads as
+  absent in a step input and is not equal to `true` in a `branch` condition. Test
+  `== true`.
+- `optional` must be a boolean and is only valid on a `tool` step; anything else
+  is refused when the workflow is defined or compiled.
+
 ## Retry a failed run (AIP-58 §6)
 
 `workflow_retry({ runId })` starts a NEW run (its own runId + AIP-58 §4

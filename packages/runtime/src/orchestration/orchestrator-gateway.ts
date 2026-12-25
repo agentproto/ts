@@ -839,13 +839,13 @@ export function createOrchestratorMcpServerFactory(
   deps: OrchestratorGatewayDeps,
 ): OrchestratorMcpServerFactory {
   return async (scope: OrchestratorScope): Promise<McpServer> => {
-    const { server: rawServer } = await createMcpServer({
+    // Reserved-act counting: put on the server before `createMcpServer` registers its own tools, so every registration goes through the counter.
+    const { server } = await createMcpServer({
       specs: [],
       name: `${deps.name ?? "agentproto-runtime"}-orchestrator`,
       version: deps.version ?? "0.1.0-alpha",
+      wrap: withReservedActCounting,
     })
-    // Reserved-act counting (observation only): registrations go through the counter, the raw server is returned.
-    const server = withReservedActCounting(rawServer)
     // Read fresh on every call (this factory runs once per `/mcp/orchestrator`
     // request — the SDK's stateless pattern, see `serveMcp` in
     // `http-server.ts`) rather than a boot-time snapshot, so a `config_set`
@@ -912,7 +912,7 @@ export function createOrchestratorMcpServerFactory(
       ...(deps.taskLedger ? { taskLedger: deps.taskLedger } : {}),
       ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals, resolveDelegation: configDelegationResolver() } } : {}),
     })
-    return rawServer
+    return server
   }
 }
 

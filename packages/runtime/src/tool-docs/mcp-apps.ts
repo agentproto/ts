@@ -41,7 +41,7 @@ export const mcpAppsToolDoc = defineToolFamilyDoc({
       examples: [{ label: "Relay an iframe's tool call", args: { sessionId: "sess_example", server: "acme", tool: "refresh_data", args: { id: 1 }, originToolCallId: "toolu_example" }, outcome: "Returns the upstream result verbatim; the call is recorded on the session as `mcp_app_tool_call`." }],
       returns: "The upstream `CallToolResult`, or `{isError: true, content}` when refused.",
       pitfalls: [
-        "It is for calls made by the UI, not by the model.",
+        "It is for calls made by the UI, not by the model. Not available to a session of an app.",
         "`tool` must be visible to apps (`_meta.ui.visibility` does not exclude `app`; the default is model and app) or be the tool whose card hosts the iframe; `tool` is the server's own name, not namespaced.",
         "Like `mcp_imported_call`, it has no per-call permission check beyond that visibility rule.",
       ],

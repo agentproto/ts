@@ -6,7 +6,11 @@ export type NativeToolSurface = "mcp" | "rest" | "cli"
 export interface NativeToolDeclaration {
   /** The MCP tool name, as registered by the daemon. */
   readonly name: string
-  /** Same meaning as an app's `exposes.tools[].access` (AIP-53). */
+  /**
+   * Same meaning as an app's `exposes.tools[].access` (AIP-53). `approve`: a person is asked on every call, on every entry
+   * (`/mcp`, `POST /tools`, `agentproto call`, a cron job, a workflow step), and the approval binds the call's arguments.
+   * Observed only until the daemon runs with `AGENTPROTO_NATIVE_APPROVALS=enforce` (`approvals/native-approval/mode.ts`).
+   */
   readonly access: AppExposedToolAccess
   /** Surfaces this tool will not have, each with the reason why. */
   readonly exceptions?: Partial<Record<NativeToolSurface, string>>
@@ -18,6 +22,8 @@ export interface NativeToolDeclaration {
  * To declare a tool: add it here, then delete its name from that list.
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
+  { name: "app_setup_run", access: "write" },
+  { name: "app_setup_status", access: "read" },
   { name: "approval_rules_propose", access: "write" },
   { name: "cron_create", access: "write" },
   { name: "cron_delete", access: "write" },

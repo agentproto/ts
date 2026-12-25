@@ -32,7 +32,7 @@ export interface BridgeApprovalRecord {
   requestedAt: string
   expiresAt?: string
   /** Who asked. A spawned session, or the operator. */
-  requestedBy: { sessionId: string } | { operator: true }
+  requestedBy: { sessionId: string } | { operator: true } | { appDevice: { appId: string; deviceId: string } }
   taskId?: string
   appId?: string
   decision?: {

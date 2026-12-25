@@ -1,0 +1,42 @@
+name: Key store
+
+# Writes, reads and removes a made-up value in the real key store of each
+# system: the macOS Keychain, Windows DPAPI, and the Linux file fallback. The
+# unit tests replace all three.
+on:
+  pull_request:
+    paths:
+      - "packages/auth/src/token-store.ts"
+      - "packages/auth/src/*-token-store.ts"
+      - "packages/auth/src/store/keychain-store.ts"
+      - "packages/auth/src/__tests__/real-key-store.test.ts"
+      - ".github/workflows/key-store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  key-store:
+    name: Key store (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@agentproto/auth..."
+      - run: pnpm --filter @agentproto/auth exec vitest run real-key-store.test.ts
+        env:
+          AGENTPROTO_TEST_REAL_KEY_STORE: "1"

@@ -33,7 +33,7 @@
 
 import { copyFile, cp, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import matter from "gray-matter"
+import { writeFrontMatter } from "@agentproto/manifest/front-matter"
 import { defineAgent, renderAgentMd, type AgentDefinition } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { WorkspaceHandle } from "@agentproto/workspace"
@@ -265,7 +265,7 @@ export async function emitApp(app: EmitInput, dir: string): Promise<EmittedApp> 
 }
 
 /** Legacy flat array while only bare app ids are declared; object form once
- *  any host requirement (browser/fs/gpu/secrets) OR any per-dependency detail
+ *  any host requirement (agentproto/browser/fs/gpu/secrets) OR any per-dependency detail
  *  (a version range / workflow or tool allowlist) is set. Defaults are omitted.
  *  `apps` entries carrying no extra fields emit as bare ids (byte-stable with
  *  pre-object-form APP.md files). */
@@ -273,9 +273,9 @@ function requiresFrontmatter(app: EmitInput): Record<string, unknown> {
   const r = app.requirements
   const apps = appsFrontmatter(app)
   const hasAppDetail = (app.appRequirements ?? []).some(hasRequirementDetail)
-  if (r && (r.browser || r.fs || r.gpu || r.secrets.length > 0)) {
+  if (r && (r.agentproto !== undefined || r.browser || r.fs || r.gpu || r.secrets.length > 0)) {
     return {
-      requires: { browser: r.browser, fs: r.fs, gpu: r.gpu, secrets: r.secrets, apps },
+      requires: { ...(r.agentproto !== undefined ? { agentproto: r.agentproto } : {}), browser: r.browser, fs: r.fs, gpu: r.gpu, secrets: r.secrets, apps },
     }
   }
   if (hasAppDetail) {
@@ -298,5 +298,5 @@ function hasRequirementDetail(e: AppRequirement): boolean {
 
 function toManifest(handle: object, body: string): string {
   const data: Record<string, unknown> = JSON.parse(JSON.stringify(handle))
-  return matter.stringify(`\n${body}\n`, data)
+  return writeFrontMatter(`\n${body}\n`, data)
 }

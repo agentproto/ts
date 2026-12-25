@@ -10,14 +10,19 @@
  * tool) is a bare token string, not an envelope. `read` falls back to
  * treating the whole string as the value with kind `"pat"` — the only flow
  * that pre-dates this store — rather than failing on non-JSON content.
+ *
+ * A linked ref (`linked-ref.ts`) names a key another tool owns: `read` resolves
+ * it from that tool's own file, `write` refuses, `delete` leaves it alone.
  */
 
 import { z } from "zod"
 import {
   deleteKeychainToken,
+  hasKeychainToken,
   readKeychainToken,
   writeKeychainToken,
 } from "../token-store.js"
+import { isLinkedCredentialRef, readLinkedCredential } from "./linked-ref.js"
 import type { CredentialStore, StoreRef, StoredCredential } from "./types.js"
 
 const KNOWN_KINDS = ["pat", "assertion", "oat", "daemon"] as const
@@ -39,7 +44,14 @@ function normalizeKind(k: string): KnownKind {
 }
 
 export class KeychainStore implements CredentialStore {
+  /** `hermesHome` is where linked refs are resolved; default `hermesHomeDir()`. */
+  constructor(private readonly opts: { hermesHome?: string } = {}) {}
+
   async read(ref: StoreRef): Promise<StoredCredential | undefined> {
+    if (isLinkedCredentialRef(ref.path)) {
+      const value = await readLinkedCredential(ref.path, this.opts.hermesHome)
+      return value === undefined ? undefined : { value, kind: "pat" }
+    }
     const account = ref.account ?? ref.path
     const raw = await readKeychainToken(ref.path, account)
     if (raw === undefined) return undefined
@@ -65,7 +77,15 @@ export class KeychainStore implements CredentialStore {
     }
   }
 
+  async has(ref: StoreRef): Promise<boolean> {
+    if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
+    return hasKeychainToken(ref.path, ref.account ?? ref.path)
+  }
+
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {
+    if (isLinkedCredentialRef(ref.path)) {
+      throw new Error(`"${ref.path}" links to a key owned by another tool; it cannot be written here`)
+    }
     const account = ref.account ?? ref.path
     const envelope: z.infer<typeof envelopeSchema> = {
       v: cred.value,
@@ -73,10 +93,14 @@ export class KeychainStore implements CredentialStore {
       ...(cred.expiresAt !== undefined ? { e: cred.expiresAt } : {}),
       ...(cred.metadata !== undefined ? { m: cred.metadata } : {}),
     }
-    await writeKeychainToken(ref.path, account, JSON.stringify(envelope))
+    // ASCII only: `security -w` prints anything else as hex, and a Windows
+    // console re-encodes it, so the value would not come back as it went in.
+    const ascii = JSON.stringify(envelope).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    await writeKeychainToken(ref.path, account, ascii)
   }
 
   async delete(ref: StoreRef): Promise<void> {
+    if (isLinkedCredentialRef(ref.path)) return
     const account = ref.account ?? ref.path
     await deleteKeychainToken(ref.path, account)
   }

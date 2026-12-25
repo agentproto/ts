@@ -282,6 +282,7 @@ export function createInboundWatcher(opts: {
       // AGENTPROTO_SESSION_ID into the child's own env before the adapter
       // process ever exec's, then reused (not re-minted) on `spawnAgent`.
       const contactSessionId = mintSessionId()
+      // Given no session token, by design, and not noted as one that could not be given one.
       const agentSession = await resolved.startSession({
         cwd: state.input.cwd,
         configDir: adapterConfigDirFor(contactSessionId),

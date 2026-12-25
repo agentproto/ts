@@ -62,7 +62,43 @@ Add a `kind: approval` step to the manifest:
     approvers:
       - role: maintainer
     timeout_ms: 600000
+    on_reject:
+      next: $end
+    on_timeout: cancel
 ```
+
+What happens after the decision is up to these fields:
+
+| Field | Value | Effect |
+|---|---|---|
+| `on_approve`, `on_reject` | `next: <step id>` | Go to that step. |
+| | `next: $end` | End the workflow: the remaining steps are skipped and the run succeeds. |
+| `on_timeout` (needs `timeout_ms`) | `cancel` | Cancel the run. |
+| | `continue` | Go on with the next step. |
+| | `<step id>` | Go to that step. |
+
+**Without `on_reject`, a rejected run goes on with the next step**, as an
+approved one does. Declare it on any approval that guards what follows, or test
+`$steps.signoff.approved` in a `branch` step. A timeout without `on_timeout`
+counts as a rejection.
+
+A target must be a later step of the same list. Targets are exclusive, like the
+arms of a `branch` step: only the chosen one runs, up to the next target, then
+the run continues after the last target. Here a rejection runs `log-refusal`
+only, an approval runs `build` and `publish` only, and both end with `report`:
+
+```yaml
+  - { id: signoff, kind: approval, prompt: "Publish?", approvers: [{ role: editor }], on_reject: { next: log-refusal } }
+  - { id: build, kind: tool, tool: build }
+  - { id: publish, kind: tool, tool: publish }
+  - { id: log-refusal, kind: tool, tool: log }
+  - { id: report, kind: tool, tool: report }
+```
+
+`$end` only works for a step of the workflow's own list, not inside a `branch`
+arm, a `map`, `loop` or `parallel` body. An output file marked `required` is
+still checked when the workflow ends this way. Any other value, or an unknown
+step, is refused when the workflow is loaded.
 
 In a workflow that has an `entry.mjs` (like `review-fix-demo`), the entry is
 the source of truth for `agent` steps and the manifest only mirrors the step
@@ -80,8 +116,9 @@ answers it.
 agentproto workflow resolve <runId> --approve --who jeremy
 ```
 
-`--approve` resumes the run on the approve branch, `--reject` takes the reject
-branch, and `--note <text>` attaches a comment. `--who` defaults to "human".
+`--approve` resumes the run where `on_approve` leads, `--reject` where
+`on_reject` leads (the next step when the field is absent), and `--note <text>`
+attaches a comment. `--who` defaults to "human".
 
 ## Step 5: Inspect runs
 

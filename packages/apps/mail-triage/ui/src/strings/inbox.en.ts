@@ -1,3 +1,18 @@
 export const inboxEn = {
   "page.inbox.title": "To answer",
+  "inbox.col.from": "From",
+  "inbox.col.subject": "Subject",
+  "inbox.col.reason": "Why it stays",
+  "inbox.col.age": "Age",
+  "inbox.col.reply": "Reply",
+  "inbox.reply.none": "Nothing",
+  "inbox.age.today": "Today",
+  "inbox.age.one": "1 day",
+  "inbox.age.many": "days",
+  "inbox.empty.title": "Nobody is waiting for an answer",
+  "inbox.empty.body": "Every mail from a real person has been dealt with.",
+  "inbox.lastRun": "Last pass",
+  "inbox.noRun": "No pass has been recorded yet.",
+  "inbox.error.title": "The list could not be read",
+  "inbox.error.body": "Check that the app is running, then try again.",
 } as const

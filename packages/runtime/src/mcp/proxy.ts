@@ -33,7 +33,7 @@
 import { currentDetachContext, DETACHABLE_CALL_TIMEOUT_MS } from "../tool-jobs/detach-context.js"
 import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
+import { ErrorCode, McpError, NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 import { APP_EVENT_NOTIFICATION_METHOD } from "../apps/events.js"
 import { flattenLeafTypeUnions } from "./tool-schema.js"
@@ -123,6 +123,10 @@ export interface CallResult {
 export interface CallError {
   ok: false
   error: string
+  /** True when `error` is an answer to the call: the upstream's own error, a
+   *  call that outlasted its timeout, or a refusal by this registry (allowTools,
+   *  call guard). Unset when the upstream could not be reached. */
+  answered?: true
 }
 export type ProxyCallOutcome = CallResult | CallError
 
@@ -613,12 +617,13 @@ export class McpProxyRegistry {
       return {
         ok: false,
         error: `tool "${toolName}" is not available on import "${target.entry.alias}" (not in its allowTools)`,
+        answered: true,
       }
     }
     let callHeaders: Record<string, string> | undefined
     if (this.callGuard) {
       const verdict = await this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
-      if (!verdict.allow) return { ok: false, error: verdict.reason }
+      if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
       callHeaders = verdict.headers
     }
     const handle = await this.connectIfNeeded(alias)
@@ -718,7 +723,7 @@ export class McpProxyRegistry {
       } else if (DEAD_CONNECTION_RE.test(msg)) {
         await this.dropClient(handle, client, msg)
       }
-      return { ok: false, error: msg }
+      return { ok: false, error: msg, ...(isTransportFailure(err) ? {} : { answered: true as const }) }
     }
   }
 
@@ -751,6 +756,19 @@ export class McpProxyRegistry {
     )
     this.clients.clear()
   }
+}
+
+/**
+ * True when a failed `tools/call` never got an answer. The SDK throws an
+ * `McpError` for a JSON-RPC error reply, and also for a closed connection:
+ * that one is told apart by its message, since a server may pick the same code.
+ */
+function isTransportFailure(err: unknown): boolean {
+  if (!(err instanceof McpError)) return true
+  return (
+    err.code === ErrorCode.ConnectionClosed &&
+    err.message === `MCP error ${ErrorCode.ConnectionClosed}: Connection closed`
+  )
 }
 
 /**

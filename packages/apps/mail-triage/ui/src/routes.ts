@@ -21,9 +21,32 @@ export const ROUTES: Route[] = [
   { id: "more", nav: "nav.more", title: "page.more.title", icon: icon("M5 12h.01M12 12h.01M19 12h.01") },
 ]
 
+// Reachable by link, never in the bar: the bar keeps its four entries.
+export const HIDDEN_ROUTES: Route[] = [
+  { id: "thread", nav: "nav.inbox", title: "page.thread.title", icon: "" },
+  { id: "search", nav: "nav.search", title: "page.search.title", icon: "" },
+  { id: "agents", nav: "nav.more", title: "page.agents.title", icon: "" },
+  { id: "workflows", nav: "nav.more", title: "page.workflows.title", icon: "" },
+]
+
 export const DEFAULT_ROUTE = ROUTES[0]!.id
 
+function segments(hash: string): string[] {
+  return hash.replace(/^#\/?/, "").split("/")
+}
+
 export function routeFromHash(hash: string): Route {
-  const id = hash.replace(/^#\/?/, "")
-  return ROUTES.find(r => r.id === id) ?? ROUTES[0]!
+  const id = segments(hash)[0]
+  return ROUTES.find(r => r.id === id) ?? HIDDEN_ROUTES.find(r => r.id === id) ?? ROUTES[0]!
+}
+
+/** The part after the route name, e.g. the thread id of `#/thread/abc`. */
+export function routeParam(hash: string): string | undefined {
+  const raw = segments(hash)[1]
+  if (!raw) return undefined
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return undefined
+  }
 }

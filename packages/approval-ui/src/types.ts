@@ -21,6 +21,10 @@ export interface ApprovalSourceView {
 export type ApprovalRequester =
   | { kind: "session"; sessionId: string; agentId?: string; operator?: string }
   | { kind: "operator" }
+  /** A page of one app holding one browser key (a device grant): never the operator, never a session. `deviceShort` is for display only. */
+  | { kind: "appDevice"; appId: string; deviceShort: string }
+  /** The daemon named a requester this page does not know: it is shown as such, and the page offers no Approve. */
+  | { kind: "unrecognised" }
 
 /** One request, as the components need it. Every fact is optional: an absent one reads `unknown`. */
 export interface ApprovalItem {
@@ -28,6 +32,8 @@ export interface ApprovalItem {
   title: string
   /** The daemon's derived type. Any string: a future category is shown as it is. */
   category?: string
+  /** The kind the request was opened with, as the daemon stored it (`rules_change` for a change to the rules). Any string. */
+  kind?: string
   categoryVerified: boolean
   /** The derived state. Any string. The only thing the controls read: a record without a view has no known state, so no decision button. */
   state?: string

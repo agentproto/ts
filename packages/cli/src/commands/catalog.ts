@@ -22,7 +22,7 @@ import { join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 
 import { unpackApp } from "@agentproto/app"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   AppCatalogEntrySchema,
   catalogEntryReplaces,
@@ -414,7 +414,7 @@ async function verifyBundleOnDisk(
     )
 
     const appMdPath = join(dest, ".agentproto", "APP.md")
-    const front = matter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
+    const front = readFrontMatter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
     const id = typeof front.id === "string" ? front.id : undefined
     const version = typeof front.version === "string" ? front.version : undefined
     const ui = front.ui
@@ -510,6 +510,16 @@ function verifyReplaces(entry: AppCatalogEntry): VerifyCheck {
   return check("replaces", issues.length === 0, issues.join("; ") || undefined)
 }
 
+/** `dependencies`: an app cannot depend on itself, and a list names each app once. */
+function verifyDependencies(entry: AppCatalogEntry): VerifyCheck {
+  const ids = (entry.dependencies ?? []).map(d => d.id)
+  if (ids.length === 0) return check("dependencies", true)
+  const issues: string[] = []
+  if (ids.includes(entry.appId)) issues.push(`depends on its own id '${entry.appId}'`)
+  if (new Set(ids).size !== ids.length) issues.push("lists the same app twice")
+  return check("dependencies", issues.length === 0, issues.join("; ") || undefined)
+}
+
 async function verifyEntry(
   entry: AppCatalogEntry,
   file: string,
@@ -519,6 +529,7 @@ async function verifyEntry(
   try {
     checks.push(...(await verifyListing(entry, opts.localMedia)))
     checks.push(verifyReplaces(entry))
+    checks.push(verifyDependencies(entry))
     if (entry.source.kind === "git") {
       checks.push(
         opts.allowGit

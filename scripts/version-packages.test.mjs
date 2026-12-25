@@ -18,6 +18,7 @@ function simulate({ bumped, codes = {} }) {
     },
     runtimeVersion: () => (bumped && calls.includes(VERSION) ? '1.0.1' : '1.0.0'),
     log: (line) => logs.push(line),
+    propagate: () => [],
   })
   return { code, calls, logs }
 }

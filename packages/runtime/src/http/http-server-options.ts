@@ -137,9 +137,12 @@ export interface RuntimeHttpServerOptions {
    * reaches registration regardless of deferred status.
    */
   /**
-   * `allowTools`, when non-empty, is parsed from the request's
+   * `allowTools`, when present, is parsed from the request's
    * `?allowTools=a,b` query string (see `handleMcp` below) — an ALLOWLIST
-   * for this one request: only the named tools register. A workflow agent
+   * for this one request: only the named tools register. The parameter
+   * present but EMPTY (`?allowTools=`) admits no tool; absent, no allowlist
+   * applies. The authoring tools and `self_inspect` follow it and
+   * `denyTools` like any other tool. A workflow agent
    * step's session carries it, scoped to its AGENT.md `tools:` list (see
    * `agentStepMcpServers` in sessions-registry-agent-host.ts). Composes with
    * `denyTools` (a name on both is excluded).
@@ -183,7 +186,13 @@ export interface RuntimeHttpServerOptions {
     requestBaseUrl?: string,
     /** The app call token header of this request, as sent (`x-agentproto-app-call`). `app_call` uses it, and the permissions tools to tell an app from the operator. */
     appCallToken?: string,
+    /** `/tools` only: the caller named a session without proving it, so the grants its manifest carries are withheld. */
+    bareClaim?: boolean,
+    /** The external entry this server answers. Set, a caller with no session still meets the approval a tool declared `approve` asks for; unset (the daemon's own in-process server), the caller asks it itself. */
+    entry?: "mcp" | "rest",
   ) => Promise<McpServer>
+  /** The accesses of the app sessions (`apps/door`): told when the tools can be served, and when the server stops. */
+  appDoors?: import("../apps/door/doors.js").AppDoors
   /**
    * Optional — when wired, every `/mcp` request carrying a
    * `?callerSessionId=` has its `initialize` / `server/discover` /
@@ -623,6 +632,8 @@ export interface RuntimeHttpServerOptions {
   appRegistry?: AppRegistry
   /** Apps served on an origin of their own (`apps.isolated`, read strictly by the host) and the built-in ones that must be. Absent: none. */
   appIsolation?: import("./edge.js").IsolationInput
+  /** Device grants of apps served on their own origin (`POST /apps/<id>/device-grant/*`). Absent: those routes answer 503. */
+  deviceGrants?: import("../apps/device-grant/service.js").DeviceGrantService
   /** Counts which apps' pages call which app (`apps/cross-app-count.ts`); the gateway's own. Absent: nothing is counted. */
   pageCalls?: import("../apps/cross-app-count.js").PageCallCounter
   /** Optional — mirrors the install logic from app-tools.ts, threaded through
@@ -735,7 +746,7 @@ export interface RuntimeHttpServerOptions {
      *  runtime judgement ("workspace" | "published" | "unknown"). Version
      *  alone can't distinguish a workspace dist from the published tarball
      *  of the same release; this can. */
-    build?: { sha?: string; builtAt?: string; source?: string }
+    build?: { sha?: string; builtAt?: string; source?: string; release?: string }
     /** Effective `daemon.resumeSessionsOnBoot` knob (§5, PR-4). Kept in sync
      *  with the `daemon_health` MCP tool's field of the same name. */
     resumeSessionsOnBoot?: boolean

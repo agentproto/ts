@@ -98,6 +98,9 @@ export interface InstalledApp {
   readonly description?: string
   readonly agents: readonly InstalledAppRef[]
   readonly workflows: readonly InstalledAppRef[]
+  /** The digest of each declared workflow as it loaded at install, by absolute path (`apps/install/workflow-digest.ts`): only a
+   *  workflow that still has it runs as one the app declares. Absent on records written before the field existed. */
+  readonly workflowDigests?: Readonly<Record<string, string>>
   /** Agent-declared (AIP-14) tool refs — the adapter's business, never
    *  validated at install time. Surfaced for visibility only. */
   readonly unvalidatedAgentTools: readonly string[]
@@ -111,6 +114,9 @@ export interface InstalledApp {
    *  Absent on records written before the field existed; those keep working
    *  via `requires` alone (dependency checks) but declare no call surface. */
   readonly requiresApps?: readonly AppRequirement[]
+  /** `requires.agentproto`: the oldest agentproto release the app runs on
+   *  (`apps/install/minimum-release.ts`). Absent = no minimum. */
+  readonly requiresAgentproto?: string
   /** The app's `exposes` block — the surface OTHER apps may consume:
    *  `workflows` ids are what a consumer's `requires.apps[].workflows` may
    *  name and what `app_call` checks against. Absent = exposes nothing. */
@@ -223,12 +229,19 @@ export interface InstalledApp {
 export interface AppRunSession {
   readonly agentId: string
   readonly sessionId: string
+  /** Set when the app imposed no harness: the one the runtime chose for this
+   *  session, and why (`present-agent.ts`). */
+  readonly harness?: string
+  readonly harnessReason?: string
 }
 
 export interface AppRun {
   readonly appRunId: string
   readonly appId: string
   readonly sessions: AppRunSession[]
+  /** The agents a background sequence was asked to run, in order. While it has
+   *  more entries than `sessions`, some agent has not been started. */
+  readonly sequence?: readonly string[]
   readonly startedAt: string
   /**
    * AIP-58 §2 state machine, applied to an app run: `running` is the stored
@@ -328,6 +341,10 @@ export interface AppRegistryRepair {
 }
 
 export interface AppRegistry {
+  /** The agentproto release this host counts as when an app declares a
+   *  minimum. For a build made from a checkout, the release it is about to
+   *  become. Absent = unknown: an app that declares a minimum is refused. */
+  readonly hostRelease?: string
   /** Records that loaded partial or malformed, plus installed apps whose
    *  `dir` is gone (see {@link AppRegistryIssue}). */
   listIssues(): AppRegistryIssue[]
@@ -413,6 +430,7 @@ export interface AppRegistry {
   createRun(input: {
     appId: string
     sessions: readonly AppRunSession[]
+    sequence?: readonly string[]
     adapter?: string
     harness?: string
     model?: string
@@ -552,6 +570,8 @@ export function createAppRegistry(opts?: {
    *  non-persisting (test) registry: `stateDir` stays unset so ledgers
    *  keep falling back under the app's dataDir. */
   stateRoot?: string
+  /** See {@link AppRegistry.hostRelease}. */
+  hostRelease?: string
 }): AppRegistry {
   const persistPath = opts?.persistPath ?? DEFAULT_PERSIST_PATH()
   const shouldPersist = opts?.persist ?? opts?.persistPath !== undefined
@@ -612,6 +632,7 @@ export function createAppRegistry(opts?: {
   const dataAvailabilityIssues: AppRegistryIssue[] = []
 
   return {
+    ...(opts?.hostRelease !== undefined ? { hostRelease: opts.hostRelease } : {}),
     listIssues() {
       const dirMissing: AppRegistryIssue[] = state.apps
         .filter(a => !existsSync(a.dir))
@@ -785,6 +806,7 @@ export function createAppRegistry(opts?: {
         appRunId: `apprun_${randomUUID()}`,
         appId: input.appId,
         sessions: [...input.sessions],
+        ...(input.sequence !== undefined ? { sequence: [...input.sequence] } : {}),
         startedAt: new Date().toISOString(),
         status: "running",
         ...(input.adapter !== undefined ? { adapter: input.adapter } : {}),

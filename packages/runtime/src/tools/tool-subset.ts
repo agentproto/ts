@@ -28,6 +28,9 @@ function isAllowedBySubset(subset: ReadonlySet<string>, name: string): boolean {
   return false
 }
 
+/** Matches no tool name: an allowlist nothing survives must not read as "no allowlist". */
+export const NO_TOOL = "\u0000no-tool-admitted"
+
 /** The per-request `?denyTools=` / `?allowTools=` lists of a `/mcp` mount. */
 export interface ToolLists {
   readonly denyTools?: ReadonlySet<string> | undefined
@@ -46,10 +49,28 @@ export function toolListsAdmit(name: string, lists: ToolLists): boolean {
   return !lists.allowTools || isAllowedBySubset(lists.allowTools, name)
 }
 
+/**
+ * Remove the tools ALREADY registered on `server` that `lists` does not admit. A wrapper below only guards what is
+ * registered after it, so a tool registered earlier (the authoring and doctype tools, `self_inspect`) is dropped here.
+ */
+function pruneRegistered(server: McpServer, lists: ToolLists): void {
+  // `_registeredTools` is undeclared on the SDK's public type (tool-surface.ts reads it the same way): say so loudly if it moves.
+  const registered: Record<string, { remove?: () => void }> | undefined = Reflect.get(server, "_registeredTools")
+  if (typeof registered !== "object" || registered === null) throw new Error("MCP SDK internals changed: no _registeredTools map")
+  for (const [name, tool] of Object.entries(registered)) {
+    if (toolListsAdmit(name, lists)) continue
+    if (typeof tool.remove !== "function") throw new Error(`MCP SDK internals changed: registered tool "${name}" has no remove()`)
+    tool.remove()
+  }
+}
+
 export function withToolSubset(
   server: McpServer,
   subset: ReadonlySet<string>,
+  /** `prune`: also remove what is already registered and not admitted. */
+  opts?: { prune?: boolean },
 ): McpServer {
+  if (opts?.prune) pruneRegistered(server, { allowTools: subset })
   return new Proxy(server, {
     get(target, prop, receiver) {
       // Both SDK registration entry points must be guarded: `tool()` AND
@@ -88,7 +109,10 @@ export function withToolSubset(
 export function withToolExclusion(
   server: McpServer,
   excluded: ReadonlySet<string>,
+  /** `prune`: also remove what is already registered and excluded. */
+  opts?: { prune?: boolean },
 ): McpServer {
+  if (opts?.prune) pruneRegistered(server, { denyTools: excluded })
   return new Proxy(server, {
     get(target, prop, receiver) {
       // Guard BOTH `tool()` and `registerTool()` — see withToolSubset. The

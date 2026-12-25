@@ -13,8 +13,9 @@
  * (`protocol/print-arm.ts`).
  */
 
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import {
   loadAdapterSpawnSandboxConfig,
   resolveCommandSandbox,
@@ -23,6 +24,7 @@ import {
   type SandboxWriteScope,
   type SandboxZones,
 } from "@agentproto/command-sandbox"
+import { confinedNodeReadPaths } from "./confined-node-paths.js"
 
 /**
  * Directories OUTSIDE the workspace, under `$HOME`, that a confined adapter
@@ -159,6 +161,29 @@ export function resolveUnreadablePaths(paths: readonly string[], home: string = 
   })
 }
 
+/**
+ * bwrap shows only what is bound, so a link such as `<prefix>/bin/npx` does not
+ * exist in there even though the script it leads to does: name the script. Same
+ * for a link in the home to a program outside it. Names a path, opens none.
+ */
+export function visibleBin(bin: string, granted: readonly string[], home: string = homedir()): string {
+  if (!isAbsolute(bin)) return bin
+  let realHome = home
+  try {
+    realHome = realpathSync(home)
+  } catch {
+    // A home that does not exist changes nothing for what is granted.
+  }
+  try {
+    const target = realpathSync(bin)
+    const homes = [home, realHome].map(h => `${h.replace(/\/+$/, "")}/`)
+    const leavesHome = homes.some(h => bin.startsWith(h)) && !homes.some(h => target.startsWith(h))
+    return leavesHome || granted.some(p => target === p || target.startsWith(`${p}/`)) ? target : bin
+  } catch {
+    return bin
+  }
+}
+
 export interface WrapAgentCliSpawnOptions {
   /**
    * `undefined` ⇒ this call site didn't explicitly choose a mode — falls
@@ -209,6 +234,9 @@ export interface WrapAgentCliSpawnOptions {
   unreadable?: string[]
   /** Adapter/arm identifier for the fail-closed error message. */
   label: string
+  /** The child's PATH: tells which node it will run on (see
+   *  `confined-node-paths.ts`). Defaults to this process's. */
+  path?: string | undefined
 }
 
 function effectiveSpawnSandboxMode(
@@ -256,10 +284,13 @@ export async function willConfineAgentCliSpawn(
  * unconfined) still gets the loud warning, matching `command_execute`'s
  * reasoning that a live "off" state shouldn't fade into background noise.
  *
+ * With `opts.zones` (an app's session) the built-in toolchain defaults are left
+ * out, and only the caller's paths are granted.
+ *
  * Extra read/write paths (both the caller's `opts.extraReadPaths`/
  * `extraWritePaths` and the config file's `adapterSpawn.extraReadPaths`/
  * `extraWritePaths`) always merge in on top of the built-in toolchain
- * defaults whenever confinement is active, regardless of which side chose
+ * defaults (when they apply) whenever confinement is active, regardless of which side chose
  * the mode — they're workspace-level exceptions, not mode-selection.
  */
 export async function wrapAgentCliSpawn(
@@ -305,15 +336,25 @@ export async function wrapAgentCliSpawn(
     )
   }
   const fileCfg = opts.zones ? undefined : cfg
+  const nodePaths = confinedNodeReadPaths({
+    bin,
+    args,
+    path: opts.path ?? process.env.PATH,
+    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden, reopened: opts.zones.readOnly } : {}),
+  })
+  // An app's session (`zones`) gets none of the operator's shared toolchain
+  // and credential files: what it needs is granted by name.
+  const shared = opts.zones === undefined
   const policy: SandboxPolicy = {
     workspace: opts.cwd,
     extraReadPaths: [
-      ...defaultToolchainReadPaths(),
+      ...(shared ? defaultToolchainReadPaths() : []),
       ...(fileCfg?.extraReadPaths ?? []),
       ...(opts.extraReadPaths ?? []),
+      ...nodePaths,
     ],
     extraWritePaths: [
-      ...defaultToolchainWritePaths(),
+      ...(shared ? defaultToolchainWritePaths() : []),
       ...(fileCfg?.extraWritePaths ?? []),
       ...(opts.extraWritePaths ?? []),
     ],
@@ -322,6 +363,6 @@ export async function wrapAgentCliSpawn(
     ...(unreadable ? { unreadable } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
-  const wrapped = backend.wrap([bin, ...args], policy)
+  const wrapped = backend.wrap([backend.id === "bwrap" ? visibleBin(bin, nodePaths) : bin, ...args], policy)
   return [wrapped[0] ?? bin, wrapped.slice(1)]
 }

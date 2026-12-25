@@ -281,6 +281,54 @@ function withSubcommand(tool: string, rest: readonly string[]): string {
   return `${tool} ${sub}`
 }
 
+/** Script a JS runner's command line executes. First positional after the
+ *  runner; flags that take a value (`-r x`, `--import x`) are skipped so the
+ *  value isn't mistaken for the script. An inline eval has no script at all. */
+function runnerScriptIndex(tokens: readonly string[]): number | undefined {
+  const valueFlags = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"])
+  let i = 1
+  while (i < tokens.length) {
+    const t = tokens[i]!
+    if (t === "-e" || t === "-p" || t === "--eval" || t === "--print") return undefined
+    if (valueFlags.has(t)) i += 2
+    else if (t.startsWith("-")) i += 1
+    else return i
+  }
+  return undefined
+}
+
+/** Compilers, bundlers, test runners and dev servers: they run under a shell or
+ *  an agent, so one reparented to init has lost its parent. General-purpose
+ *  runners (`node`, `tsx`, `nodemon`) are left out: a user service may use them. */
+const BUILD_TOOLS = new Set([
+  "vitest", "jest", "jest-worker", "playwright", "playwright-core", "tsc", "tsserver", "tsup", "esbuild", "vite", "turbo", "eslint", "prettier", "biome",
+  "rollup", "webpack", "next", "next-server", "storybook", "astro", "nuxt", "remix", "parcel", "http-server",
+  "live-server", "wrangler", "expo",
+])
+const PM_BUILD_SUBS = new Set(["install", "i", "ci", "add", "build", "test", "lint", "check-types", "typecheck", "dev"])
+
+/** Whether a command line IS a build tool or dev server (or a package manager
+ *  running one). Judged on the program, never on its other arguments. Pure. */
+export function isBuildToolCommand(args: string): boolean {
+  const tokens = args.trim().split(/\s+/).filter(Boolean)
+  const nameOf = (t: string): string => stripExt(basename(t)).toLowerCase()
+  let at = 0
+  if (RUNNERS.has(nameOf(tokens[0] ?? ""))) {
+    const script = runnerScriptIndex(tokens)
+    if (script === undefined) return false
+    at = script
+  }
+  // A worker that set its title shows as `node (vitest 3)`.
+  const program = (tokens[at] ?? "").replace(/^\(/, "")
+  const name = nameOf(program)
+  // `corepack pnpm@10 install` is `pnpm install`.
+  if (name === "corepack") return isBuildToolCommand(tokens.slice(at + 1).join(" ").replace(/^(\w+)@\S+/, "$1"))
+  if (BUILD_TOOLS.has(name) || BUILD_TOOLS.has(packageOfScript(program)?.toLowerCase() ?? "")) return true
+  if (!PACKAGE_MANAGERS.has(name)) return false
+  const sub = withSubcommand(name, tokens.slice(at + 1)).split(" ").pop()!
+  return PM_BUILD_SUBS.has(sub.split(":")[0]!) || BUILD_TOOLS.has(sub)
+}
+
 /**
  * Collapse a raw command line to the short name an operator reads:
  * `node …/pnpm.cjs install` → `pnpm install`, a vitest fork worker →
@@ -298,27 +346,9 @@ export function normalizeCommand(args: string): string {
   const lower = argv0.toLowerCase()
 
   if (RUNNERS.has(lower)) {
-    // First positional after the runner is the script; flags that take a
-    // value (`-r x`, `--import x`) are skipped so the value isn't mistaken
-    // for the script. An inline eval has no script at all.
-    const valueFlags = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"])
-    let i = 1
-    while (i < tokens.length) {
-      const t = tokens[i]!
-      if (t === "-e" || t === "-p" || t === "--eval" || t === "--print") return lower
-      if (valueFlags.has(t)) {
-        i += 2
-        continue
-      }
-      if (t.startsWith("-")) {
-        i += 1
-        continue
-      }
-      break
-    }
-    const script = tokens[i]
-    if (!script) return lower
-    const tool = toolFromScript(script)
+    const i = runnerScriptIndex(tokens)
+    if (i === undefined) return lower
+    const tool = toolFromScript(tokens[i]!)
     if (!tool) return lower
     return withSubcommand(tool, tokens.slice(i + 1))
   }
@@ -736,7 +766,9 @@ export function parseVmStatAvailable(text: string): number | undefined {
 
 function execText(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 3000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+    // `ps -E` over hundreds of processes can pass the 1 MiB default, which
+    // would drop every env marker at once.
+    execFile(cmd, args, { timeout: 3000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
   })
 }
 
@@ -771,6 +803,20 @@ export const defaultHostInfoSource: HostInfoSource = async () => {
  *  is judged by its command line alone. Never throws. */
 export type EnvHintReader = (pids: readonly number[]) => Promise<Map<number, string>>
 
+/** `ps` arguments that print each pid's command line followed by its env. */
+export const psEnvArgs = (pids: readonly number[]): string[] => ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")]
+
+/** `ps -E` output to `pid → session id` for the processes that carry a marker. */
+export function parsePsEnvHints(text: string): Map<number, string> {
+  const hints = new Map<number, string>()
+  for (const line of text.split("\n")) {
+    const m = /^\s*(\d+)\s(.*)$/.exec(line)
+    const hint = m ? sessionHintFrom(m[2]!) : undefined
+    if (m && hint) hints.set(Number(m[1]), hint)
+  }
+  return hints
+}
+
 export const defaultEnvHintReader: EnvHintReader = async pids => {
   const hints = new Map<number, string>()
   if (pids.length === 0 || process.platform === "win32") return hints
@@ -789,12 +835,7 @@ export const defaultEnvHintReader: EnvHintReader = async pids => {
     return hints
   }
   try {
-    const out = await execText("ps", ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")])
-    for (const line of out.split("\n")) {
-      const m = /^\s*(\d+)\s(.*)$/.exec(line)
-      const hint = m ? sessionHintFrom(m[2]!) : undefined
-      if (m && hint) hints.set(Number(m[1]), hint)
-    }
+    return parsePsEnvHints(await execText("ps", psEnvArgs(pids)))
   } catch {
     // ps -E unsupported or blocked
   }

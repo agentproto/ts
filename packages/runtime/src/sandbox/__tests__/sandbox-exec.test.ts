@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer as RealMcpServer, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AuthProfile } from "@agentproto/auth"
 import type { BootedSandbox, SandboxBootOpts, SandboxSpec } from "@agentproto/sandbox"
 import type { SandboxProviderHandle } from "../providers/types.js"
@@ -897,5 +899,123 @@ describe("sandbox_exec tool envProfiles/files wiring", () => {
     })
     expect(result.isError).toBeUndefined()
     expect(result.content[0]!.text).not.toContain(SECRET)
+  })
+})
+
+// ── cancellation ─────────────────────────────────────────────────────────
+
+describe("sandbox_exec cancellation", () => {
+  const never = () => new Promise<never>(() => {})
+
+  it("destroys the ephemeral box when the call is cancelled during the command", async () => {
+    const procured = fakeBooted({ exec: never })
+    const abort = new AbortController()
+    const pending = execSandboxCommand(
+      { provider: "e2b", command: "sleep 999" },
+      { resolveSandboxProvider: resolverFor(fakeHandle({ boot: async () => procured.booted })), signal: abort.signal },
+    )
+    await vi.waitFor(() => expect(procured.exec).toHaveBeenCalled())
+    expect(procured.stop).not.toHaveBeenCalled()
+    abort.abort()
+
+    expect(await pending).toMatchObject({ ok: false, code: "sandbox_exec_cancelled" })
+    expect(procured.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it("destroys the ephemeral box when the call is cancelled during a file upload", async () => {
+    const procured = fakeBooted({ exec: never })
+    const writeFile = vi.fn(never)
+    const abort = new AbortController()
+    const pending = execSandboxCommand(
+      { provider: "e2b", command: "true", files: [{ path: "/a", content: "a" }] },
+      {
+        resolveSandboxProvider: resolverFor(fakeHandle({ boot: async () => ({ ...procured.booted, writeFile }) })),
+        signal: abort.signal,
+      },
+    )
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalled())
+    abort.abort()
+
+    expect(await pending).toMatchObject({ ok: false, code: "sandbox_exec_cancelled" })
+    expect(procured.exec).not.toHaveBeenCalled()
+    expect(procured.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it("forwards the signal to boot, and destroys a box a provider still returns after the cancel", async () => {
+    const procured = fakeBooted({ exec: never })
+    const abort = new AbortController()
+    let finishBoot = (_: BootedSandbox): void => {}
+    const boot = vi.fn(
+      (_spec: SandboxSpec, _opts: SandboxBootOpts) => new Promise<BootedSandbox>(resolve => (finishBoot = resolve)),
+    )
+    const pending = execSandboxCommand(
+      { provider: "e2b", command: "true" },
+      { resolveSandboxProvider: resolverFor(fakeHandle({ boot })), signal: abort.signal },
+    )
+    await vi.waitFor(() => expect(boot).toHaveBeenCalled())
+    expect(boot.mock.calls[0]![1].signal).toBe(abort.signal)
+    abort.abort()
+    finishBoot(procured.booted)
+
+    expect(await pending).toMatchObject({ ok: false, code: "sandbox_exec_cancelled" })
+    expect(procured.exec).not.toHaveBeenCalled()
+    expect(procured.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it("boots nothing when the call is already cancelled", async () => {
+    const boot = vi.fn(async () => fakeBooted({ exec: never }).booted)
+    const result = await execSandboxCommand(
+      { provider: "e2b", command: "true" },
+      { resolveSandboxProvider: resolverFor(fakeHandle({ boot })), signal: AbortSignal.abort() },
+    )
+    expect(result).toMatchObject({ ok: false, code: "sandbox_exec_cancelled" })
+    expect(boot).not.toHaveBeenCalled()
+  })
+
+  it.each(["connect", "connectForExec"] as const)(
+    "never destroys a caller-supplied box, nor hands the cancel to %s()",
+    async method => {
+      let finishExec = (): void => {}
+      const procured = fakeBooted({
+        sandboxId: "sbx_existing",
+        exec: () =>
+          new Promise(resolve => {
+            finishExec = () => resolve({ exitCode: 0, stdout: "", stderr: "", durationMs: 1 })
+          }),
+      })
+      const attach = vi.fn(async (_id: string, _spec: SandboxSpec, _opts: SandboxBootOpts) => procured.booted)
+      const abort = new AbortController()
+      const pending = execSandboxCommand(
+        { provider: "e2b", sandboxId: "sbx_existing", command: "true" },
+        { resolveSandboxProvider: resolverFor(fakeHandle({ [method]: attach })), signal: abort.signal },
+      )
+      await vi.waitFor(() => expect(procured.exec).toHaveBeenCalled())
+      abort.abort()
+      finishExec()
+
+      expect((await pending).ok).toBe(true)
+      expect(attach.mock.calls[0]![2].signal).toBeUndefined()
+      expect(procured.stop).not.toHaveBeenCalled()
+    },
+  )
+
+  it("MCP tool: a client that disconnects mid-call destroys the ephemeral box", async () => {
+    const procured = fakeBooted({ exec: never })
+    const server = new RealMcpServer({ name: "t", version: "0" })
+    registerSandboxExecTool(server, {
+      resolveSandboxProvider: resolverFor(fakeHandle({ boot: async () => procured.booted })),
+    })
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: "c", version: "0" })
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+
+    const call = client
+      .callTool({ name: "sandbox_exec", arguments: { provider: "e2b", command: "sleep 999" } })
+      .catch(() => undefined)
+    await vi.waitFor(() => expect(procured.exec).toHaveBeenCalled())
+    await client.close()
+
+    await vi.waitFor(() => expect(procured.stop).toHaveBeenCalledTimes(1))
+    await call
   })
 })

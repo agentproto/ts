@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/apps",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "@agentproto/apps — a home for ready-made agentproto apps (agents + their workflows), declared with @agentproto/app. Import an app (mail-triage, media-viewer, …) and use any of its agents/workflows from your own host: in-process via toMastraAgents(), or emit its manifests to disk.",
   "keywords": [
     "agentproto",
@@ -184,6 +184,7 @@
     "build:ui:store": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs",
     "build:ui:store:check": "tsc --noEmit -p src/store/ui/tsconfig.json && node scripts/build-store-ui.mjs --check",
     "build:ui:mail-triage": "tsc --noEmit -p mail-triage/ui/tsconfig.json && node scripts/build-mail-triage-ui.mjs",
+    "gen:mail-triage-manifest": "node scripts/mail-triage-manifest.mjs",
     "build:ui:mail-triage:check": "tsc --noEmit -p mail-triage/ui/tsconfig.json && node scripts/build-mail-triage-ui.mjs --check",
     "build:ui:reviews": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs",
     "build:ui:reviews:check": "tsc --noEmit -p src/review-panel/ui/tsconfig.json && node scripts/build-review-panel-ui.mjs --check",

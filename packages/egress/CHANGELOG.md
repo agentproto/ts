@@ -1,5 +1,11 @@
 # @agentproto/egress
 
+## 0.1.33
+
+### Patch Changes
+
+- @agentproto/secrets@2.6.3
+
 ## 0.1.32
 
 ### Patch Changes

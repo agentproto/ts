@@ -109,6 +109,7 @@ export const authProfileToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It refuses unless the credential is still discovered right now: re-run `auth_discover_credentials` if it fails.",
         "The method follows the origin: a subscription login is never stored as an API key.",
+        "A `hermes-config` key is linked, not copied: the profile stops working if the key leaves the Hermes `config.yaml` (in `$HERMES_HOME` when the daemon has it, else in the default Hermes folder). Only an `env` key is copied into the keychain.",
       ],
     },
     auth_profile_update: {

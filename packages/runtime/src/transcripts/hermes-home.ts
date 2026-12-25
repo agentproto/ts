@@ -8,8 +8,8 @@
  */
 
 import { existsSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { hermesHomeDir } from "@agentproto/auth"
 
 /** Written by the hermes adapter into every home it prepares. Same name as its
  *  `HERMES_SESSION_HOME_MARKER`: the runtime does not depend on adapters. */
@@ -36,14 +36,7 @@ export function hermesSessionHomeEnv(configDir: string): Record<string, string> 
   return { HERMES_HOME: configDir, ...(named ? {} : { HERMES_RUNTIME_DIR: realpathSync(store) }) }
 }
 
-/** The operator's own home, by the same rule as hermes and its adapter. */
-function operatorHermesHome(): string {
-  const explicit = process.env.HERMES_HOME
-  if (explicit?.trim()) return explicit
-  return join(homedir(), process.platform === "win32" ? "AppData/Local/hermes" : ".hermes")
-}
-
 export function hermesStateDbPath(configDir?: string): string {
   const own = configDir !== undefined && isHermesSessionHome(configDir)
-  return join(own ? configDir : operatorHermesHome(), "state.db")
+  return join(own ? configDir : hermesHomeDir(), "state.db")
 }

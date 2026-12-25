@@ -20,6 +20,21 @@
   <section id="rules" hidden>
     <div id="rules-note"></div>
     <div id="rules-out"></div>
+    <form id="draft-form" autocomplete="off">
+      <h2>Prepare a change</h2>
+      <p class="note" id="draft-note"></p>
+      <label>Action <select id="draft-kind"><option value="set">Set a rule</option><option value="remove">Remove a rule</option></select></label>
+      <label>For <select id="draft-layer-kind"><option value="">Choose…</option><option value="defaults">Every agent (defaults)</option><option value="group">A group</option><option value="agent">One agent</option></select></label>
+      <label>Group or agent name <input id="draft-layer-name" maxlength="120" /></label>
+      <label>Tool or pattern <input id="draft-target" maxlength="200" placeholder="app:crm/send_mail" required /></label>
+      <label>Verdict <select id="draft-verdict"><option value="ask">Ask</option><option value="allow">Allow</option><option value="deny">Refuse</option></select></label>
+      <label>Who is asked (with Ask; one per line) <textarea id="draft-responders" rows="2"></textarea></label>
+      <label>Exception (with Refuse; "none", or names) <input id="draft-exception" maxlength="400" /></label>
+      <label>Try it on this agent (optional) <input id="draft-preview-agent" maxlength="120" /></label>
+      <label>and this tool (optional) <input id="draft-preview-target" maxlength="200" /></label>
+      <button class="tbtn" id="draft-btn" type="submit">Prepare a draft</button>
+    </form>
+    <div id="draft-out"></div>
     <form id="preview-form" autocomplete="off">
       <h2>What would happen</h2>
       <label>Agent <input id="preview-agent" name="agent" required maxlength="120" placeholder="drafter" /></label>

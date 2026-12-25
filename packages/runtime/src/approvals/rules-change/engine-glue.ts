@@ -10,6 +10,12 @@ import { createHumanProof, type HumanProof } from "../rules/human-proof.js"
 import { ApprovalError, type ApprovalRecord } from "../types.js"
 import { RULES_CHANGE_KIND, type RulesChangeOutcome } from "./kind.js"
 import { isRulesChangeMark, type RulesChangeMark } from "./mark.js"
+import { isTerminalMark } from "./terminal-mark.js"
+
+/** The channel of a decision given at the terminal. Never enabled, never announced, never chosen by default, never named by a configuration or a rule: a request carries it only when the daemon opened it as a rules change. */
+export const OPERATOR_TERMINAL_CHANNEL = "operator_terminal"
+/** Who decided there. Only {@link createRulesChangeGlue}'s `actorFor` ever gives it, for a decision that carries the terminal mark. */
+export const OPERATOR_TERMINAL_ACTOR = "operator:terminal"
 
 export interface RulesChangeHooks {
   /** Write the approved proposal. */
@@ -30,6 +36,19 @@ export function createRulesChangeGlue(hooks: RulesChangeHooks | undefined) {
     noteOpened(input: { kind: string; ruleChangeMark?: RulesChangeMark }, record: ApprovalRecord): void {
       if (input.kind === RULES_CHANGE_KIND && isRulesChangeMark(input.ruleChangeMark)) opened.add(record.id)
     },
+    /**
+     * What a request opened as a rules change may use besides the channels the host enabled: the terminal is added, to the channels and to the ones the owner is recognised on.
+     * Any other request gets exactly what it had.
+     */
+    admitChannels(input: { kind: string; ruleChangeMark?: RulesChangeMark }, enabled: readonly string[], owner: readonly string[]): { enabledChannels: readonly string[]; ownerChannels: readonly string[] } {
+      if (input.kind !== RULES_CHANGE_KIND || !isRulesChangeMark(input.ruleChangeMark)) return { enabledChannels: enabled, ownerChannels: owner }
+      return { enabledChannels: [...enabled, OPERATOR_TERMINAL_CHANNEL], ownerChannels: [...owner, OPERATOR_TERMINAL_CHANNEL] }
+    },
+    /** The actor of a decision: the one the surface verified, except on the terminal, where it is the operator's and only for a decision that carries the mark (any other actor given there is dropped). */
+    actorFor(channel: string, evidence: { actorId?: string; terminal?: unknown }): string | undefined {
+      return channel === OPERATOR_TERMINAL_CHANNEL ? (isTerminalMark(evidence.terminal) ? OPERATOR_TERMINAL_ACTOR : undefined) : evidence.actorId
+    },
+    isTerminalOwner: (channel: string, actorId: string | undefined): boolean => channel === OPERATOR_TERMINAL_CHANNEL && actorId === OPERATOR_TERMINAL_ACTOR,
     /** The outcome to write on the record after the owner's yes, or `undefined` when this is not such a proposal. */
     async afterApproval(record: ApprovalRecord, payload: unknown, ownerDecided: boolean): Promise<RulesChangeOutcome | undefined> {
       if (record.kind !== RULES_CHANGE_KIND || !ownerDecided || record.decision === undefined) return undefined

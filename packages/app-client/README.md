@@ -55,6 +55,12 @@ present; otherwise the first text content block is `JSON.parse`d when
 possible, else returned as a string; no content resolves to `{}`. The
 caller supplies `TResult` — there's no runtime shape validation.
 
+To unwrap a raw `tools/call` result yourself (one fetched outside
+`callTool`), `parseToolResult(result)` applies the same rules and returns the
+value or throws: `isError` throws an `Error` with the text (or nested JSON
+error message), the daemon's over-cap marker throws `McpResultTruncatedError`,
+and a result with no text is returned unchanged rather than as `{}`.
+
 `sendMessage(text, { preferDraft })` sends a user turn through `ui/message`
 and resolves with the mode really used: `"draft"` when the host advertises
 `openai/message.draft` and you asked for a draft, otherwise `"send"`.

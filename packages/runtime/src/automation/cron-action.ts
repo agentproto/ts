@@ -393,6 +393,12 @@ export interface CronRun {
    * rows written before this field existed still parse.
    */
   reason?: string
+  /**
+   * The text of a failure the run's own session declared after the run was
+   * recorded as a failure for another cause (e.g. a timeout). It sits next to
+   * that cause and never replaces it.
+   */
+  declaredFailure?: string
 }
 
 export interface CronRunsPage {

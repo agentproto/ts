@@ -1,6 +1,6 @@
 /**
- * `defaults.identity.anonymousOperator`: which reserved acts a call without
- * operator proof may no longer perform (AIP-46 rule 5).
+ * `defaults.identity.anonymousOperator`: which acts (the reserved acts, `unclassified`
+ * and `local_read`) a call without operator proof may no longer perform (AIP-46 rule 5).
  *
  * `"allow"` (the default, and what an absent key means) changes nothing.
  * `{ "refuse": [<acts>] }` refuses those acts to every caller that is not a
@@ -24,7 +24,7 @@
  * changes the setting without an operator proof.
  */
 
-import { promises as fs } from "node:fs"
+import { promises as fs, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -66,15 +66,11 @@ export function parseAnonymousOperator(raw: unknown): ParsedSetting {
   return { refused, problems }
 }
 
-/** Read the setting out of the config file, strictly. */
-export async function readConfigStrict(): Promise<ConfigRead> {
-  let text: string
-  try {
-    text = await fs.readFile(CONFIG_FILE_PATH(), "utf8")
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" }
-    return { state: "unreadable", problem: "config file could not be read" }
-  }
+/** What a strict read of the config file found under `defaults.identity`. */
+export type IdentityRead = { state: "absent" } | { state: "ok"; identity: Record<string, unknown> | undefined } | { state: "unreadable"; problem: string }
+
+/** Pure: the text of the config file -> its `defaults.identity` object, or why it cannot be trusted. */
+export function identityOfConfigText(text: string): IdentityRead {
   let cfg: unknown
   try {
     cfg = JSON.parse(text)
@@ -83,12 +79,49 @@ export async function readConfigStrict(): Promise<ConfigRead> {
   }
   if (typeof cfg !== "object" || cfg === null || Array.isArray(cfg)) return { state: "unreadable", problem: "config file is not an object" }
   const defaults = (cfg as { defaults?: unknown }).defaults
-  if (defaults === undefined) return { state: "ok", value: undefined }
+  if (defaults === undefined) return { state: "ok", identity: undefined }
   if (typeof defaults !== "object" || defaults === null || Array.isArray(defaults)) return { state: "unreadable", problem: "config `defaults` is not an object" }
   const identity = (defaults as { identity?: unknown }).identity
-  if (identity === undefined) return { state: "ok", value: undefined }
+  if (identity === undefined) return { state: "ok", identity: undefined }
   if (typeof identity !== "object" || identity === null || Array.isArray(identity)) return { state: "unreadable", problem: "config `defaults.identity` is not an object" }
-  return { state: "ok", value: (identity as { anonymousOperator?: unknown }).anonymousOperator }
+  return { state: "ok", identity: identity as Record<string, unknown> }
+}
+
+/** Read `defaults.identity` out of the config file, strictly: an absent file is "no setting", a file that cannot be read or parsed is never "no setting". */
+export async function readIdentityStrict(): Promise<IdentityRead> {
+  let text: string
+  try {
+    text = await fs.readFile(CONFIG_FILE_PATH(), "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" }
+    return { state: "unreadable", problem: "config file could not be read" }
+  }
+  return identityOfConfigText(text)
+}
+
+/** Same, synchronously: for a caller that cannot wait (a sync gate). */
+export function readIdentityStrictSync(): IdentityRead {
+  let text: string
+  try {
+    text = readFileSync(CONFIG_FILE_PATH(), "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" }
+    return { state: "unreadable", problem: "config file could not be read" }
+  }
+  return identityOfConfigText(text)
+}
+
+/** Read the setting out of the config file, strictly. */
+export async function readConfigStrict(): Promise<ConfigRead> {
+  const read = await readIdentityStrict()
+  if (read.state !== "ok") return read
+  return { state: "ok", value: read.identity?.anonymousOperator }
+}
+
+/** Other settings of `defaults.identity` that must re-read when this daemon changes the config. */
+const changeListeners: Array<() => void> = []
+export function onIdentitySettingChange(fn: () => void): void {
+  changeListeners.push(fn)
 }
 
 const stateFile = (): string => join(agentprotoHome(), STATE_FILE)
@@ -198,6 +231,7 @@ export function peekRefusedActs(): ReadonlySet<ReservedAct> | undefined {
 
 /** The setting changed through this daemon: the next call reads it again, and a read already running is dropped. */
 export function noteAnonymousOperatorChange(): void {
+  for (const fn of changeListeners) fn()
   cached = undefined
   inflight = undefined
   epoch++

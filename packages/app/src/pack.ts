@@ -32,7 +32,7 @@ import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { spawn } from "node:child_process"
 
-import matter from "gray-matter"
+import { readFrontMatter, writeFrontMatter } from "@agentproto/manifest/front-matter"
 
 export const AGENTAPP_FORMAT = "agentapp/v1" as const
 const DEFAULT_VERSION = "0.1.0"
@@ -579,7 +579,7 @@ export async function packApp(input: {
   }
 
   const raw = await readFile(appMdPath, "utf8")
-  const parsedAppMd = matter(raw)
+  const parsedAppMd = readFrontMatter(raw)
   const front = parsedAppMd.data as Record<string, unknown>
   const meta = extractMeta(front)
   const rules = readPackageRules(front)
@@ -654,11 +654,11 @@ export async function packApp(input: {
     if (stripBuild) {
       const ui = front.ui
       if (ui && typeof ui === "object" && !Array.isArray(ui) && "build" in ui) {
-        // Clone: gray-matter caches parse results per input string, so the
-        // cached `data` object must not be mutated.
+        // Clone: `data` is the parsed front matter of `front` (shared with
+        // `parsedAppMd`), so it must not be mutated.
         const data = structuredClone(front)
         delete (data.ui as Record<string, unknown>).build
-        await writeFile(join(staging, appMdRel), matter.stringify(parsedAppMd.content, data), "utf8")
+        await writeFile(join(staging, appMdRel), writeFrontMatter(parsedAppMd.content, data), "utf8")
       }
     }
 

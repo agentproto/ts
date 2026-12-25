@@ -12,6 +12,11 @@
  * deprecated alias, with a warning), any OTHER unknown `auth` key is reported
  * and dropped, and a request that pins two DIFFERENT profiles is refused so a
  * typo can never bill an unintended account.
+ *
+ * The credential half of `auth` is held to the same rule: once a profile pays
+ * for the spawn, a credential or mode the request named in `auth` is refused
+ * (`authProfileConflict`), not dropped. Messages name fields and profile ids,
+ * never a credential value.
  */
 
 /** The subset of a spawn's `access` block this module reads or rewrites. */
@@ -36,6 +41,12 @@ export const AUTH_CREDENTIAL_KEYS: readonly string[] = [
   "loginFile",
 ]
 
+/** The keys `access` carries. */
+const ACCESS_KEYS: readonly string[] = ["profileRef", "profileRefs", "delegateProfileRefs"]
+
+/** The `auth` keys that name a credential, by value or by host source. */
+const AUTH_CREDENTIAL_SELECTORS = ["token", "apiKey", "source"] as const
+
 const AUTH_PROFILE_ALIAS_KEYS = ["profile", "profileRef"] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -54,17 +65,87 @@ export function unknownAuthKeys(auth: unknown): string[] {
   )
 }
 
+/** The `access` keys no spawn reads (`access.profile`, say). */
+export function unknownAccessKeys(access: unknown): string[] {
+  return isRecord(access) ? Object.keys(access).filter(key => !ACCESS_KEYS.includes(key)) : []
+}
+
+function isSet(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0
+}
+
+/** True when `auth` alone decides what is billed: a mode and the secret VALUE
+ *  for that mode. Such a request outranks a default preset's profile. `source`
+ *  never qualifies: it names a credential held by the host, so letting it
+ *  outrank a profile would let a caller step off the account it was given. */
+export function isCompleteExplicitCredential(auth: unknown): boolean {
+  if (!isRecord(auth) || isSet(auth.source)) return false
+  return (
+    (auth.mode === "api-key" && isSet(auth.apiKey)) ||
+    (auth.mode === "subscription" && isSet(auth.token))
+  )
+}
+
+/**
+ * Why the request's `auth` block cannot stand next to the profile that pays
+ * for the spawn, or undefined when it can. `method` is the resolved profile's
+ * method; leave it out to check the credential keys before resolving.
+ */
+export function authProfileConflict(
+  auth: unknown,
+  profile: { refs: readonly string[]; requested: boolean; method?: "oauth-bearer" | "api-key" },
+): string | undefined {
+  if (!isRecord(auth)) return undefined
+  const paidBy =
+    `profile ${profile.refs.map(ref => `"${ref}"`).join(", ")}` +
+    (profile.requested ? "" : " (from a preset, not from this request)")
+  const selectors = AUTH_CREDENTIAL_SELECTORS.filter(key => isSet(auth[key]))
+  if (selectors.length > 0) {
+    return (
+      `${selectors.map(key => `\`auth.${key}\``).join(", ")} would be ignored: this spawn bills ` +
+      `${paidBy}. To choose a profile pass only \`access.profileRef\`` +
+      (profile.requested
+        ? "; to bill an explicit credential drop `access`."
+        : isCompleteExplicitCredential(auth)
+          ? "; to bill an explicit credential drop the preset."
+          : "; to bill an explicit credential pass `auth.mode` with the matching `auth.token` or " +
+            "`auth.apiKey`, and no `auth.source`.")
+    )
+  }
+  if (profile.method === undefined || (auth.mode !== "subscription" && auth.mode !== "api-key")) return undefined
+  const profileMode = profile.method === "api-key" ? "api-key" : "subscription"
+  if (auth.mode === profileMode) return undefined
+  return (
+    `\`auth.mode\` asks for "${auth.mode}" but this spawn bills ${paidBy}, which is ` +
+    `"${profileMode}". Name a matching profile in \`access.profileRef\`, or drop \`auth.mode\`.`
+  )
+}
+
+/** A notice for the `auth` settings a profile replaces, or undefined. */
+export function authSettingsIgnoredByProfile(auth: unknown, profileRef: string): string | undefined {
+  if (!isRecord(auth)) return undefined
+  const ignored = ["provider", "credentialEnv", "extraEnv", "isolateDataHome"].filter(
+    key => auth[key] !== undefined,
+  )
+  if (ignored.length === 0) return undefined
+  return (
+    `${ignored.map(key => `\`auth.${key}\``).join(", ")} ignored: billing profile "${profileRef}" ` +
+    "(`access.profileRef`) supplies the credential and its settings."
+  )
+}
+
 export interface SpawnAuthIntent {
   /** The `auth` block with the profile alias and unknown keys removed; absent
    *  when the caller's block was already clean (or there was none). */
   auth?: Record<string, unknown>
-  /** The effective `access` block, with an `auth.profile` alias folded in;
-   *  absent when no alias was present (the caller's block is unchanged). */
+  /** The effective `access` block, with an `auth.profile` alias folded in
+   *  and unknown keys removed; the caller's own object when it was clean. */
   access?: SpawnAccessIntent
   /** Non-fatal notices (a deprecated alias, dropped unknown keys). */
   warnings: string[]
-  /** Set when the request names two different billing profiles; the spawn
-   *  must be refused rather than pick one. */
+  /** Set when the request names two different billing profiles, or an
+   *  `access` block that names none it understands; the spawn must be refused
+   *  rather than pick one. */
   error?: string
 }
 
@@ -79,13 +160,27 @@ export interface SpawnAuthIntent {
  * - `access.profileRef` present and different, or `auth.profile` and
  *   `auth.profileRef` different: refused (`error`), never silently chosen.
  * - Any other unknown `auth` key: warned about and stripped, never rejected.
+ * - An unknown `access` key: warned about and stripped next to a valid one;
+ *   refused when nothing else is there, since the block only names accounts.
  */
 export function resolveSpawnAuthIntent(
   auth: unknown,
   access: SpawnAccessIntent | undefined,
 ): SpawnAuthIntent {
   const warnings: string[] = []
-  if (!isRecord(auth)) return { warnings }
+  const strayAccess = unknownAccessKeys(access)
+  if (access !== undefined && strayAccess.length > 0) {
+    const named = strayAccess.map(key => `\`access.${key}\``).join(", ")
+    if (Object.keys(access).length === strayAccess.length) {
+      return {
+        warnings,
+        error: `unknown key(s) ${named}: no billing profile was named. Use \`access.profileRef\`.`,
+      }
+    }
+    warnings.push(`unknown key(s) ${named} ignored; \`access.profileRef\` selects the billing profile.`)
+    access = Object.fromEntries(Object.entries(access).filter(([key]) => !strayAccess.includes(key)))
+  }
+  if (!isRecord(auth)) return { warnings, ...(access !== undefined ? { access } : {}) }
 
   const aliases: { key: (typeof AUTH_PROFILE_ALIAS_KEYS)[number]; value: string }[] = []
   const presentAliasKeys: string[] = []
@@ -96,7 +191,10 @@ export function resolveSpawnAuthIntent(
     if (typeof raw === "string" && raw.trim().length > 0) {
       aliases.push({ key, value: raw })
     } else {
-      warnings.push(`\`auth.${key}\` was ignored: expected a non-empty auth-profile id string.`)
+      warnings.push(
+        `\`auth.${key}\` was ignored: expected a non-empty auth-profile id string. ` +
+          "Use `access.profileRef` to select a billing profile.",
+      )
     }
   }
 

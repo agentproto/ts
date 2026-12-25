@@ -104,11 +104,12 @@ describe("withReservedActCounting", () => {
     expect(reservedActsReport().reservedActs.unclassified).toMatchObject({ calls: 1, via: { tool_nobody_classified: 1 } })
   })
 
-  it("a proven session is not counted; outside a request and for a non-reserved tool nothing is counted", async () => {
+  it("a proven session is not counted; outside a request nothing is counted; a known read is counted under local_read only", async () => {
     await call({ kind: "session", sessionId: "s" })
     await call(undefined)
     await call({ kind: "anonymous" }, "session_list") // a known read
-    for (const c of Object.values(reservedActsReport().reservedActs)) expect(c.calls).toBe(0)
+    for (const [act, c] of Object.entries(reservedActsReport().reservedActs)) expect(c.calls, act).toBe(act === "local_read" ? 1 : 0)
+    expect(reservedActsReport().reservedActs.local_read).toMatchObject({ wouldBeRefused: 1, via: { session_list: 1 } })
   })
 
   it("the report holds counts only", () => {

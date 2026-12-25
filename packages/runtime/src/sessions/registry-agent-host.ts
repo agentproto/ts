@@ -9,8 +9,14 @@
  */
 
 import { launchIdentityOf } from "../approvals/native-lines/launch-identity.js"
+import { noteSessionTokenHandOver, revokeSessionTokens } from "./credentials.js"
+import { resolveIdentityDefaults } from "../config/identity-defaults.js"
+import { deliverSessionToken } from "./token-file/deliver.js"
+import { stepBelongsToApp } from "./step-token-gate.js"
+import { appSessionOf } from "../apps/session-refusals/lookup.js"
+import { currentRunApp } from "../orchestration/run-launchers-context.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveError, WORKSPACE_SLUG_ENV, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry } from "./contract.js"
-import { removedHarnessMessage } from "../harness-slug-hint.js"
+import { APP_HARNESS_UNSUPPORTED, appHarnessMessage, removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus } from "./event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
@@ -52,7 +58,9 @@ import {
 } from "../apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
+import { stageSpawningCaller } from "../spawn/caller-context.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
+import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
  *  so a step never revives a retired session. */
@@ -135,7 +143,9 @@ export function agentStepMcpServers(input: {
   const { adapter, daemonMcpUrl, sessionId, agentTools } = input
   if (!daemonMcpUrl) return undefined
   const params = new URLSearchParams()
-  if (agentTools !== undefined && agentTools.length > 0) {
+  // A declared EMPTY list mounts no gateway: the step's session gets no daemon tool.
+  if (agentTools !== undefined && agentTools.length === 0) return undefined
+  if (agentTools !== undefined) {
     params.set("allowTools", agentTools.join(","))
     params.set("deferred", "0")
   } else if (!shouldInjectDaemonSelfMount(adapter, undefined)) {
@@ -199,7 +209,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
        *  `meta.workflowId` / `meta.workflowStepId`, so they read as the run's
        *  steps instead of anonymous depth-0 roots. Omitted ⇒ the bare
        *  `agent-step:<adapter>` label. */
-      run?: { runId: string; workflowId: string; /** The sessions that started the run: their explicit tool refusals follow into the step session. */ launchers?: readonly RunLauncher[] | undefined }
+      run?: { runId: string; workflowId: string; /** The app the run is attributed to, and the app that called it. */ appId?: string | undefined; callerAppId?: string | undefined; appUnclear?: boolean | undefined; /** The sessions that started the run: their explicit tool refusals follow into the step session. */ launchers?: readonly RunLauncher[] | undefined }
       /**
        * Durable-suspend handler for an `escalate` policy: awaited instead of
        * throwing immediately, so the caller (WorkflowRunner) can pause the
@@ -302,6 +312,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       route?: string
       agentTools?: readonly string[]
       agentWarnings?: readonly string[]
+      agentNativeTools?: "none"
       stepKey?: string
     },
   ): Promise<string> {
@@ -387,6 +398,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
           ...(turnRetryInput !== undefined ? { turnRetry: turnRetryInput } : {}),
           label: this.stepLabel(adapter, opts),
           origin: "workflow",
+          // The step's own agent decides, as on this machine: a workflow's steps are not limited by who launched it.
+          nativeTools: opts.agentNativeTools ?? "harness",
           ...(this.opts?.parentSessionId !== undefined
             ? { parentSessionId: this.opts.parentSessionId }
             : {}),
@@ -439,8 +452,12 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
 
     const removed = removedHarnessMessage(adapter)
     if (removed) throw new Error(removed)
+    const appHarness = boundary ? appHarnessMessage(adapter) : undefined
+    if (appHarness) throw new Error(`agent step spawn refused (${APP_HARNESS_UNSUPPORTED}): ${appHarness}`)
     const resolved = await this.resolveAgentAdapter(adapter)
     if (!resolved) throw new Error(`adapter '${adapter}' not found`)
+    const toolRestrictions = sessionRestrictionsFor({ delegationDenied: false, allowTools: opts.agentTools, native: opts.agentNativeTools })
+    const nativeTools = nativeToolsStart(adapter, resolved, toolRestrictions)
     // Named billing profile (`AgentStep.access`): resolve it into the same
     // `ResolvedAuthSpec` `agent_start` uses, so a workflow reviewer pinned to
     // a profile bills THAT profile's credential instead of ambient auth. The
@@ -633,94 +650,128 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     })
     // Who this step is for the rules: one object, read before the descriptor exists and written on it below.
     const launchId = launchIdentityOf({ parentSessionId: this.opts?.parentSessionId })
-    const agentSession = await resolved.startSession({
-      cwd,
-      launchIdentity: launchId,
-      ...(fsZones ? { fsZones } : {}),
-      ...(isolateHostContext ? { isolateHostContext: true } : {}),
-      configDir: adapterConfigDirFor(stepSessionId),
-      env: await withSessionCommandGuardEnv({
-        // The worktree's session env file, same layering as
-        // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
-        // environment, below the identity vars.
-        ...loadWorktreeSessionEnv(cwd),
-        [SESSION_ID_ENV]: stepSessionId,
-        [WORKSPACE_SLUG_ENV]: workspaceSlug,
-        // The owning app's resolved data dir (AIP-53 data plan): a step
-        // session of an app-owned run never falls back to a hard-coded
-        // `<appDir>/data`. Beside the identity vars, so the ambient
-        // environment can never shadow it.
-        ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
-      }),
-      ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
-      ...(harness?.model !== undefined ? { model: harness.model } : {}),
-      ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
-      ...(authSpec !== undefined ? { auth: authSpec } : {}),
-      ...(mcpServers ? { mcpServers } : {}),
-      ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
-      ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
-    })
-    const toolRestrictions = sessionRestrictionsFor({ delegationDenied: false, allowTools: opts.agentTools })
-    const desc = this.registry.spawnAgent({
-      id: stepSessionId,
-      workspaceSlug,
-      cwd,
-      agentSession,
-      adapterSlug: adapter,
-      adapterConfigDir: adapterConfigDirFor(stepSessionId),
-      label: this.stepLabel(adapter, opts),
-      origin: "workflow",
-      ...launchId,
-      ...(this.opts?.run || boundary
+    // What the descriptor below is written with, read once: the daemon declares it from the start, before the descriptor exists.
+    const stepMeta: Record<string, string> | undefined =
+      this.opts?.run || boundary
         ? {
-            meta: {
-              ...(this.opts?.run
-                ? {
-                    workflowRunId: this.opts.run.runId,
-                    workflowId: this.opts.run.workflowId,
-                    ...(opts.stepKey ?? opts.stepId ? { workflowStepId: (opts.stepKey ?? opts.stepId)! } : {}),
-                  }
-                : {}),
-              ...(boundary ? boundaryMeta(boundary) : {}),
-              ...(this.opts?.appDataDir !== undefined
-                ? { [APP_DATA_DIR_META_KEY]: this.opts.appDataDir }
-                : {}),
-            },
+            ...(this.opts?.run
+              ? {
+                  workflowRunId: this.opts.run.runId,
+                  workflowId: this.opts.run.workflowId,
+                  ...(opts.stepKey ?? opts.stepId ? { workflowStepId: (opts.stepKey ?? opts.stepId)! } : {}),
+                }
+              : {}),
+            ...(boundary ? boundaryMeta(boundary) : {}),
+            ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_META_KEY]: this.opts.appDataDir } : {}),
           }
-        : {}),
-      ...(mcpServers ? { mcpServers } : {}),
-      // The step's declared tools follow the session, not only its mount URL.
+        : undefined
+    const unstage = stageSpawningCaller(stepSessionId, {
+      ...(stepMeta ? { meta: stepMeta } : {}),
       ...(toolRestrictions ? { toolRestrictions } : {}),
-      ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}), ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
-      ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
-      ...(turnRetryInput !== undefined
-        ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }
-        : {}),
-      // Recorded regardless of delivery path, like `spawnAgentSession`
-      // does, so a later restart/fresh-continuation still knows the text.
-      ...(harness?.systemPrompt !== undefined
-        ? { appendSystemPrompt: harness.systemPrompt }
-        : {}),
-      ...(resolved.commandPreview ? { commandPreview: resolved.commandPreview } : {}),
-      // Echo the pinned model/effort onto the descriptor the way agent_start
-      // does (session-spawn.ts), so a `wf:*` step session shows its model —
-      // `startSession` above already applied them; this is the display echo.
-      ...(harness?.model !== undefined ? { model: harness.model } : {}),
-      ...(harness?.effort !== undefined ? { effort: harness.effort as EffortLevel } : {}),
-      ...(accessAuth ? { accessProfile: accessAuth.accessProfileEcho } : {}),
-      ...(authEcho?.fingerprint
-        ? {
-            auth: {
-              mode: authEcho.authMode,
-              fingerprint: authEcho.fingerprint,
-              provider: authEcho.provider,
-              credentialSource: authEcho.credentialSource,
-              setEnv: authEcho.setEnv,
-            },
-          }
-        : {}),
-      ...(effectiveRoute !== undefined ? { route: effectiveRoute } : {}),
+      ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}),
+      ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
+      ...(launchId.parentSessionId ? { parentSessionId: launchId.parentSessionId } : {}),
+      ...(launchId.launchedBySessionId ? { launchedBySessionId: launchId.launchedBySessionId } : {}),
     })
+    let desc: ReturnType<SessionsRegistry["spawnAgent"]>
+    let tokenDelivered = false
+    try {
+      // The adapter's copy of the mounts carries the session's token; the descriptor below keeps the list as it was.
+      // A step with no daemon mount has no token to hand over and is noted as one that was given none, unless it declared an empty tool list (no daemon tool at all).
+      // A step of an app has none on purpose: its own access is the one of `apps.door`.
+      if (mcpServers === undefined && opts.agentTools?.length !== 0) noteSessionTokenHandOver(stepSessionId, false)
+      tokenDelivered = mcpServers !== undefined // before the call, so a failure inside it still revokes what was minted
+      const ofApp = stepBelongsToApp(
+        { boundary, appDataDir: this.opts?.appDataDir, runAppId: this.opts?.run?.appId, callerAppId: this.opts?.run?.callerAppId, appUnclear: this.opts?.run?.appUnclear, currentRunApp: currentRunApp(), launchers: this.opts?.run?.launchers, parentSessionId: this.opts?.parentSessionId },
+        id => appSessionOf(id) !== undefined,
+      )
+      const given = mcpServers
+        ? deliverSessionToken(mcpServers, {
+            mode: ofApp ? "off" : (await resolveIdentityDefaults()).sessionTokens, adapter, daemonMcpUrl: this.opts?.daemonMcpUrl,
+            sessionId: stepSessionId, configDir: adapterConfigDirFor(stepSessionId), cwd,
+          })
+        : undefined
+      const agentSession = await resolved.startSession({
+        cwd,
+        launchIdentity: launchId,
+        ...nativeTools,
+        ...(boundary ? { appSession: true } : {}),
+        ...(fsZones ? { fsZones } : {}),
+        ...(isolateHostContext ? { isolateHostContext: true } : {}),
+        configDir: adapterConfigDirFor(stepSessionId),
+        env: await withSessionCommandGuardEnv({
+          // The worktree's session env file, same layering as
+          // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
+          // environment, below the identity vars.
+          ...loadWorktreeSessionEnv(cwd),
+          [SESSION_ID_ENV]: stepSessionId,
+          [WORKSPACE_SLUG_ENV]: workspaceSlug,
+          // The owning app's resolved data dir (AIP-53 data plan): a step
+          // session of an app-owned run never falls back to a hard-coded
+          // `<appDir>/data`. Beside the identity vars, so the ambient
+          // environment can never shadow it.
+          ...(this.opts?.appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: this.opts.appDataDir } : {}),
+          ...(given?.env ?? {}), // last, with the identity vars
+        }),
+        ...(harnessOptions !== undefined ? { options: harnessOptions } : {}),
+        ...(harness?.model !== undefined ? { model: harness.model } : {}),
+        ...(harness?.effort !== undefined ? { effort: harness.effort } : {}),
+        ...(authSpec !== undefined ? { auth: authSpec } : {}),
+        ...(given?.mcpServers ? { mcpServers: given.mcpServers } : {}),
+        ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
+        ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
+      })
+      desc = this.registry.spawnAgent({
+        id: stepSessionId,
+        workspaceSlug,
+        cwd,
+        agentSession,
+        adapterSlug: adapter,
+        adapterConfigDir: adapterConfigDirFor(stepSessionId),
+        label: this.stepLabel(adapter, opts),
+        origin: "workflow",
+        ...launchId,
+        ...(stepMeta ? { meta: stepMeta } : {}),
+        ...(mcpServers ? { mcpServers } : {}),
+        // The step's declared tools follow the session, not only its mount URL.
+        ...(toolRestrictions ? { toolRestrictions } : {}),
+        ...(inherited.length > 0 ? { toolDenyGrants: inherited } : {}), ...(inheritedCopy.length > 0 ? { inheritedToolDenyGrants: inheritedCopy } : {}),
+        ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
+        ...(turnRetryInput !== undefined
+          ? { turnRetry: resolveTurnRetryPolicy(turnRetryInput === null ? { on: [] } : turnRetryInput) }
+          : {}),
+        // Recorded regardless of delivery path, like `spawnAgentSession`
+        // does, so a later restart/fresh-continuation still knows the text.
+        ...(harness?.systemPrompt !== undefined
+          ? { appendSystemPrompt: harness.systemPrompt }
+          : {}),
+        ...(resolved.commandPreview ? { commandPreview: resolved.commandPreview } : {}),
+        // Echo the pinned model/effort onto the descriptor the way agent_start
+        // does (session-spawn.ts), so a `wf:*` step session shows its model —
+        // `startSession` above already applied them; this is the display echo.
+        ...(harness?.model !== undefined ? { model: harness.model } : {}),
+        ...(harness?.effort !== undefined ? { effort: harness.effort as EffortLevel } : {}),
+        ...(accessAuth ? { accessProfile: accessAuth.accessProfileEcho } : {}),
+        ...(authEcho?.fingerprint
+          ? {
+              auth: {
+                mode: authEcho.authMode,
+                fingerprint: authEcho.fingerprint,
+                provider: authEcho.provider,
+                credentialSource: authEcho.credentialSource,
+                setEnv: authEcho.setEnv,
+              },
+            }
+          : {}),
+        ...(effectiveRoute !== undefined ? { route: effectiveRoute } : {}),
+      })
+    } catch (err) {
+      // A start that failed after the hand-over leaves no token behind.
+      if (tokenDelivered) revokeSessionTokens(stepSessionId)
+      throw err
+    } finally {
+      unstage()
+    }
     this.unreleased.add(desc.id)
     this.recordStepSession(opts, desc.id)
     await this.killIfCancelledDuringSpawn(desc.id)

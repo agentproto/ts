@@ -1,5 +1,11 @@
 # @agentproto/voice-qwen
 
+## 0.1.2
+
+### Patch Changes
+
+- @agentproto/voice@0.5.2
+
 ## 0.1.1
 
 ### Patch Changes

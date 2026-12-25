@@ -56,6 +56,28 @@ function collectToolIds(steps: readonly AnyStep[], out: Set<string>): void {
   }
 }
 
+/**
+ * The tool ids a workflow's steps reference, split by need: `required` has at
+ * least one step that is not `optional`; `optionalOnly` is referenced only by
+ * `optional` steps. An id a required step also cites is never optional-only.
+ */
+export function toolIdsByNeed(handle: WorkflowHandle): { required: Set<string>; optionalOnly: Set<string> } {
+  const required = new Set<string>()
+  const optional = new Set<string>()
+  const walk = (steps: readonly AnyStep[]): void => {
+    for (const step of steps) {
+      if (step.kind === "tool") {
+        const id = normalizeToolId(typeof step.tool === "string" ? step.tool : step.tool.entry)
+        ;(step.optional === true ? optional : required).add(id)
+      } else if (step.kind === "map" || step.kind === "loop") walk(step.steps)
+      else if (step.kind === "parallel") for (const branch of step.branches) walk(branch.steps)
+    }
+  }
+  walk(handle.steps)
+  walk((handle as { finally?: readonly AnyStep[] }).finally ?? [])
+  return { required, optionalOnly: new Set([...optional].filter(id => !required.has(id))) }
+}
+
 /** A no-schema contract: the dispatched daemon tool validates its own input/output. */
 function passthroughToolHandle(id: string): ToolHandle {
   return {
@@ -124,11 +146,12 @@ export function createDaemonToolRegistry(
   const execute: Record<string, ExecuteFn> = {}
   for (const id of toolIds) {
     tools[id] = passthroughToolHandle(id)
-    execute[id] = async ({ input }) => {
+    execute[id] = async ({ input, signal }) => {
       const args = (input ?? {}) as Record<string, unknown>
       const refusal = await refuse?.(id, args)
       if (refusal !== undefined) throw new Error(refusal)
-      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => withRunApp(runApp, () => dispatchTool(id, args))))
+      const launched = launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers
+      return unwrapDispatchResult(await withRunLaunchers(launched, () => withRunApp(runApp, () => dispatchTool(id, args))))
     }
   }
 

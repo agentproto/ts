@@ -50,6 +50,7 @@ export const joinTokensToolDoc = defineToolFamilyDoc({
         "`ttlMs` is in milliseconds (default 90 days), not a duration string; the CLI takes `30d`.",
         "The tool exists only when this daemon has a join-token registry wired. Failures come back as `{ ok: false, message }`.",
         "A token is reusable by design: anyone holding it can register a host on this daemon until it expires or is revoked.",
+        "Not available to a session of an app.",
       ],
       aip: [59],
     },

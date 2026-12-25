@@ -125,9 +125,16 @@ function clip(text: string, max: number, side: "head" | "tail"): string {
   return side === "head" ? `${text.slice(0, max)}…` : `…${text.slice(-max)}`
 }
 
-/** True when `text` opens with a continuation or relaunch resume block. */
+/**
+ * True when `text` opens with a continuation, relaunch or restart-handoff
+ * resume block (`[continued session`, `[resumed session`, `[restart handoff`).
+ */
 export function startsWithResumeBlock(text: string): boolean {
-  return text.startsWith("[continued session") || text.startsWith("[resumed session")
+  return (
+    text.startsWith("[continued session") ||
+    text.startsWith("[resumed session") ||
+    text.startsWith("[restart handoff")
+  )
 }
 
 /**
@@ -146,7 +153,9 @@ export function extractGoal(
   // A session bound to an agent manifest gets its role from the manifest, so its
   // launch prompt is not a goal; only a resume block injected at relaunch is.
   if (opts.agentBound && !startsWithResumeBlock(text)) return undefined
-  if (text.startsWith("[continued session")) {
+  // Continuation and restart-handoff frames both embed a rendered checkpoint,
+  // so the goal they carry is its `## goal` section.
+  if (text.startsWith("[continued session") || text.startsWith("[restart handoff")) {
     const m = /(?:^|\n)## goal(?:[ \t]+\([^\n]*)?[ \t]*\n([\s\S]*?)(?=\n## |\n*$)/.exec(text)
     const carried = m?.[1]?.trim()
     return carried ? clip(carried, GOAL_CHAR_CAP, "head") : undefined

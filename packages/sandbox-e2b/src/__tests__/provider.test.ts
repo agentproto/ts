@@ -111,6 +111,46 @@ describe("e2bSandboxProvider.boot", () => {
     expect(booted.sandboxId).toBe("sbx_abc")
   })
 
+  describe("cancelled boot (opts.signal)", () => {
+    it("kills the box at once when cancelled during a boot phase that never ends", async () => {
+      const run = vi.fn(() => new Promise<never>(() => {}))
+      const sandbox = fakeSandbox({ commands: { run } })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const abort = new AbortController()
+      const pending = e2bSandboxProvider.boot(spec, { env: {}, signal: abort.signal }).catch((err: unknown) => err)
+      await vi.waitFor(() => expect(run).toHaveBeenCalled())
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      abort.abort()
+
+      expect(await pending).toMatchObject({ name: "SandboxBootCancelledError", sandboxId: "sbx_abc" })
+      expect(sandbox.kill).toHaveBeenCalledTimes(1)
+    })
+
+    it("kills the box when cancelled while it was being created", async () => {
+      const sandbox = fakeSandbox()
+      const abort = new AbortController()
+      sandboxCreateMock.mockImplementation(async () => {
+        abort.abort()
+        return sandbox
+      })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(e2bSandboxProvider.boot(spec, { env: {}, signal: abort.signal })).rejects.toMatchObject({
+        name: "SandboxBootCancelledError",
+      })
+      expect(sandbox.commands.run).not.toHaveBeenCalled()
+      expect(sandbox.kill).toHaveBeenCalledTimes(1)
+    })
+
+    it("creates nothing when already cancelled", async () => {
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(e2bSandboxProvider.boot(spec, { env: {}, signal: AbortSignal.abort() })).rejects.toMatchObject({
+        name: "SandboxBootCancelledError",
+      })
+      expect(sandboxCreateMock).not.toHaveBeenCalled()
+    })
+  })
+
   describe("lifecycle.onTimeout", () => {
     const bootWith = async (bootSpec: SandboxSpec) => {
       sandboxCreateMock.mockResolvedValue(fakeSandbox())

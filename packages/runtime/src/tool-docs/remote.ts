@@ -48,6 +48,7 @@ export const remoteToolDoc = defineToolFamilyDoc({
         "With `targetPort` set to another service, bearer auth is OFF and anyone with the URL reaches that service. Run `remote_disable` when done.",
         "Phones do not need this: they pair end to end with `pair_offer`. `phoneLink: true` adds a `phoneUrl` with the bearer in the URL fragment, and Cloudflare can read that traffic.",
         "Only the `quick` provider (an ephemeral URL) exists.",
+        "Not available to a session of an app.",
       ],
       humanGate: {
         when: "in gateway mode (no `targetPort`)",

@@ -151,7 +151,7 @@ export class DaemonUpstream {
       fetch: (input, init) => {
         const body = init?.body
         if (typeof input === "string" || input instanceof URL) {
-          const extra = loopbackOperatorHeaders(String(input), init?.method ?? "GET", body === null ? undefined : (body as string | Uint8Array | undefined))
+          const extra = loopbackOperatorHeaders(String(input), init?.method ?? "GET", body === null ? undefined : (body as string | Uint8Array | undefined), init?.headers)
           if (Object.keys(extra).length > 0) {
             const headers = new Headers(init?.headers)
             for (const [k, v] of Object.entries(extra)) headers.set(k, v)

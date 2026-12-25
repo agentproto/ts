@@ -8,7 +8,7 @@
 
 import { describe, it, expect, afterEach } from "vitest"
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, symlinkSync } from "node:fs"
+import { existsSync, readFileSync, symlinkSync, realpathSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -700,6 +700,22 @@ describe.skipIf(!canRunSeatbelt)("seatbelt end-to-end: zones", () => {
     } finally {
       await rm(host, { recursive: true, force: true })
     }
+  })
+})
+
+describe("a hidden zone inside a system directory, under bwrap", () => {
+  // Any directory that exists there: nothing is written in it.
+  const inside = "/usr/bin"
+  const args = (hidden: string[]) =>
+    buildBwrapArgs(["true"], { workspace: "/ws", extraReadPaths: [], network: "allow", zones: { readOnly: [join(inside, "kept")], writable: [], hidden } })
+
+  it("is emptied after the system directories and before the grants; elsewhere it needs no mount", () => {
+    const out = args([inside, "/srv/elsewhere", "/usr/no-such-directory"])
+    const at = out.lastIndexOf("--tmpfs")
+    expect(out.slice(at, at + 2)).toEqual(["--tmpfs", realpathSync(inside)])
+    expect(at).toBeGreaterThan(out.lastIndexOf("/opt"))
+    expect(at).toBeLessThan(out.indexOf(join(inside, "kept")))
+    expect(args(["/srv/elsewhere"]).filter(a => a === "--tmpfs")).toHaveLength(1)
   })
 })
 

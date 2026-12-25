@@ -22,7 +22,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { renderAgentManifest } from "@agentproto/app"
 
 import { pathExists } from "./skill-install/shared.js"
@@ -119,7 +119,6 @@ export async function runAgentCreate(args: readonly string[]): Promise<number> {
         id: slug,
         description,
         model,
-        tools: [],
         ...(grants.length > 0 ? { actions: { granted: grants } } : {}),
         skills: [],
         workflows: [],
@@ -183,7 +182,7 @@ export async function listAgentsFromDir(dir: string): Promise<DiscoveredAgent[]>
     }
     let data: Record<string, unknown> = {}
     try {
-      const parsed = matter(raw).data
+      const parsed = readFrontMatter(raw).data
       if (parsed && typeof parsed === "object") data = parsed as Record<string, unknown>
     } catch {
       // Unparseable frontmatter — still surfaced (id + path), no name/version.

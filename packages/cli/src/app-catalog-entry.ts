@@ -4,7 +4,9 @@
  * the runtime's `AppCatalogEntrySchema` -- never duplicated here.
  */
 
-import { AppCatalogEntrySchema, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+import { AppCatalogEntrySchema, catalogDependencies, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+
+export { catalogDependencies }
 import type { ListingFields } from "./app-store-listing.js"
 
 /** Base URL of the public `agentproto/apps` GitHub Releases. */
@@ -31,6 +33,10 @@ export interface CatalogEntryInput {
   placement?: AppCatalogEntry["placement"]
   version: string
   publisher?: string
+  /** The app's `requires.agentproto`. */
+  minAgentprotoVersion?: string
+  /** Apps this app depends on, from {@link catalogDependencies}. */
+  dependencies?: AppCatalogDependency[]
   /** URL of the published `.agentapp` (GitHub Releases by default). */
   url: string
   /** Aggregate SHA-256 of the bundle, as verified by `unpackApp` /
@@ -62,6 +68,8 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
     ...(input.placement !== undefined ? { placement: input.placement } : {}),
     ...(input.publisher !== undefined ? { publisher: input.publisher } : {}),
     license: { kind: "free" },
+    ...(input.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: input.minAgentprotoVersion } : {}),
+    ...(input.dependencies !== undefined && input.dependencies.length > 0 ? { dependencies: input.dependencies } : {}),
     ...(input.listing ?? {}),
     ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
     source: {

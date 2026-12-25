@@ -195,7 +195,7 @@ agentproto auth profile rm work-anthropic
 ```
 
 Removes the profile and clears its keychain slot (when no other profile
-references the same slot).
+references the same slot). A key linked from the Hermes config is left there.
 
 ### `profile import <origin> <endpoint>`
 
@@ -205,13 +205,26 @@ agentproto auth profile import claude-code anthropic --id my-claude --label "Cla
 ```
 
 Materializes a credential discovered by `agentproto auth discover` into a
-named profile. Source-backed where the origin self-refreshes. Origins:
-`claude-code`, `hermes-config`, `env`, `codex`.
+named profile. Origins:
+
+- `claude-code`, `codex`: source-backed, no secret is stored.
+- `hermes-config`: linked. The key is read from `~/.hermes/config.yaml` each
+  time it is used and never copied; the profile stops working if the key is
+  removed from that file. With `HERMES_HOME` set, the file is
+  `$HERMES_HOME/config.yaml` (a leading `~` and variables are expanded, as
+  Hermes does): the daemon must have the same value, since it is the one that
+  reads the key. On Windows the default is `%LOCALAPPDATA%\hermes\config.yaml`.
+- `env`: the value is copied to the OS key store, since an environment variable
+  does not outlive its shell.
 
 | Flag | Description |
 |------|-------------|
 | `--id <id>` | Profile id to use instead of the auto-derived default. |
 | `--label <text>` | Human-readable label. |
+| `--replace-copy` | `hermes-config` only. Links an existing profile that still holds its own copy of the key, then removes the copy. The profile keeps its id, label, curation and budget. Refused, with nothing changed, if the two keys differ or the key is gone from the Hermes config. If the copy cannot be removed (a locked key store, for example), the error says the profile is already linked; run the same command again to finish. |
+
+`agentproto doctor` lists the profiles that still hold a copy, with the exact
+command to convert each one. Nothing is converted without running it.
 
 ### `profile set-models <id> <all|allow> [<ids…>]`
 

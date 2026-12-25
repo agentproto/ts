@@ -8,6 +8,7 @@ import type { ChildProcess } from "node:child_process"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import type { AgentCliDefinition } from "../types.js"
 import { hostContextExcludes } from "../host-context.js"
+import { withAppSettingSources } from "../protocol/setting-sources.js"
 import { wrapAgentCliSpawn } from "../command-sandbox-wrap.js"
 
 /**
@@ -17,6 +18,8 @@ import { wrapAgentCliSpawn } from "../command-sandbox-wrap.js"
  */
 
 const spawnCalls: Array<{ bin: string; args: string[]; env: Record<string, string> }> = []
+
+const sessionCalls: Array<{ call: "new" | "load"; meta: unknown }> = []
 
 // A real EventEmitter (not a plain object) so `spawned.once("spawn"|"error", ...)`
 // in define-agent-cli.ts's spawn guard works — emits "spawn" on the next
@@ -47,10 +50,12 @@ vi.mock("node:child_process", async (importOriginal) => {
 vi.mock("@agentproto/acp/client", () => ({
   createAcpClient: vi.fn(async () => ({
     agentCapabilities: {},
-    async newSession() {
+    async newSession(params: { meta?: unknown }) {
+      sessionCalls.push({ call: "new", meta: params.meta })
       return { sessionId: "sess-1" }
     },
-    async loadSession(params: { sessionId: string }) {
+    async loadSession(params: { sessionId: string; meta?: unknown }) {
+      sessionCalls.push({ call: "load", meta: params.meta })
       return { sessionId: params.sessionId }
     },
   })),
@@ -63,8 +68,9 @@ const claudeCodeLike = (): AgentCliDefinition => ({
   id: "claude-code",
   description: "test double",
   version: "0.1.0",
-  bin: "npx",
-  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+  // Not `npx`: an app's session would look for the installed package.
+  bin: "stand-in",
+  bin_args: ["acp"],
   install: [{ method: "npm", package: "@agentclientprotocol/claude-agent-acp" }],
   version_check: { cmd: "npm view x", parse: "(\\d+)", range: ">=0.0.0" },
   sandbox: "./SANDBOX.md",
@@ -90,6 +96,7 @@ describe("app boundary: claude-code isolated settings", () => {
   let base: string
   beforeEach(() => {
     spawnCalls.length = 0
+    sessionCalls.length = 0
     prevConfigDir = process.env.CLAUDE_CONFIG_DIR
     delete process.env.CLAUDE_CONFIG_DIR
     base = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-boundary-")))
@@ -116,6 +123,35 @@ describe("app boundary: claude-code isolated settings", () => {
     expect(excludes.some(e => e.startsWith(`${app}/`))).toBe(false)
   })
 
+  it("isolateHostContext leaves the project's local settings out, on a new session and a resumed one", async () => {
+    const runtime = createAgentCliRuntime(defineHarness(claudeCodeLike()))
+    const only = { claudeCode: { options: { settingSources: ["user", "project"] } } }
+    await runtime.start({ cwd: base, isolateHostContext: true })
+    await runtime.start({ cwd: base, isolateHostContext: true, resumeSessionId: "old" })
+    expect(sessionCalls).toEqual([{ call: "new", meta: only }, { call: "load", meta: only }])
+    // "user" is the session's own folder, never the operator's.
+    for (const { env } of spawnCalls) expect(env.CLAUDE_CONFIG_DIR).toContain("agentproto-claude-config-")
+
+    await runtime.start({ cwd: base, isolateHostContext: true, nativeSettings: { permissions: { deny: ["Bash(rm *)"] } } })
+    expect(sessionCalls[2]!.meta).toEqual({
+      claudeCode: { options: { settings: { permissions: { deny: ["Bash(rm *)"] } }, settingSources: ["user", "project"] } },
+    })
+  })
+
+  it("an ordinary session, and another harness, get no setting for it", async () => {
+    await createAgentCliRuntime(defineHarness(claudeCodeLike())).start({ cwd: base })
+    await createAgentCliRuntime(defineHarness({ ...claudeCodeLike(), id: "other", name: "other" })).start({ cwd: base, isolateHostContext: true })
+    expect(sessionCalls.map(c => c.meta)).toEqual([undefined, undefined])
+  })
+
+  it("keeps the other options and a shorter list of sources", () => {
+    const meta = { systemPrompt: { append: "x" }, claudeCode: { options: { tools: [], strictMcpConfig: true, settingSources: ["user", "local"] } } }
+    expect(withAppSettingSources(meta)).toEqual({
+      systemPrompt: { append: "x" },
+      claudeCode: { options: { tools: [], strictMcpConfig: true, settingSources: ["user"] } },
+    })
+  })
+
   it("does not write claudeMdExcludes unless isolation was requested", async () => {
     const runtime = createAgentCliRuntime(defineHarness(claudeCodeLike()))
     await runtime.start({ cwd: base })
@@ -123,6 +159,35 @@ describe("app boundary: claude-code isolated settings", () => {
     expect(JSON.parse(readFileSync(`${configDir}/settings.json`, "utf8"))).toEqual({
       attribution: { commit: "", pr: "", sessionUrl: false },
     })
+  })
+
+  it("does not start when this machine is closed and the daemon's own environment sends the agent to it", async () => {
+    const start = (localPorts?: number[], env?: Record<string, string>) =>
+      createAgentCliRuntime(defineHarness(claudeCodeLike())).start({ cwd: base, ...(env ? { env } : {}), ...(localPorts ? { fsZones: { readOnly: [], writable: [], localPorts } } : {}) })
+    vi.stubEnv("HTTPS_PROXY", "http://user:secret@127.0.0.1:3128")
+    try {
+      const refused = await start([]).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*HTTPS_PROXY/)
+      expect(refused).not.toContain("secret")
+      expect(spawnCalls).toEqual([])
+      // Judged on what the program receives: a launch that replaces the variable is not refused for it.
+      await expect(start([], { HTTPS_PROXY: "http://proxy.acme.test:3128", ANTHROPIC_BASE_URL: "http://localhost:4000" })).rejects.toThrow(/ and ANTHROPIC_BASE_URL \(/)
+      // With this machine open, nothing changes.
+      await start()
+      expect(spawnCalls[0]!.env.HTTPS_PROXY).toContain("127.0.0.1")
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("does not start either when the address that goes with its provider's key is on this machine", async () => {
+    const definition = { ...claudeCodeLike(), provider: "anthropic", auth: { state: { env: ["ANTHROPIC_API_KEY"] } } } as unknown as AgentCliDefinition
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key")
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://user:secret@localhost:4000")
+    try {
+      const refused = await createAgentCliRuntime(defineHarness(definition)).start({ cwd: base, fsZones: { readOnly: [], writable: [], localPorts: [] } }).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*ANTHROPIC_BASE_URL/)
+      expect(refused).not.toMatch(/secret|localhost|4000/)
+      expect(spawnCalls).toEqual([])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it.runIf(backendAvailable)(

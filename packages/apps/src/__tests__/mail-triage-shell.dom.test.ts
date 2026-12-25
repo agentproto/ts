@@ -109,12 +109,14 @@ describe("navigation", () => {
     expect(doc.querySelector(".as-tabbar")).not.toBeNull()
   })
 
-  it("gives every page its title and a not-measured slot", async () => {
-    for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"], ["more", "More"]] as const) {
+  it("gives every page its title", async () => {
+    for (const [route, title] of [["inbox", "To answer"], ["history", "History"], ["rules", "Rules"]] as const) {
       const { doc, text } = mount(connected({ mailboxes: [mailbox("box-one")] }), "en-US", `#/${route}`)
       await settle()
       expect(doc.querySelector("h1")?.textContent).toBe(title)
-      expect(doc.querySelector(`[data-slot="${route}"]`)?.textContent).toBe("Not measured")
+      // History is the real page now, not the shell's placeholder: with no
+      // run list from the app it says the history cannot be read.
+      if (route === "history") expect(text()).toContain("The history cannot be read")
       expect(text()).not.toContain("undefined")
     }
   })
@@ -341,7 +343,7 @@ describe("the mail module", () => {
       MAIL_TOOLS: readonly string[]
     }
     await expect(mail.callMail("any", "messaging_send")).rejects.toThrow(/closed list/)
-    await expect(mail.callMail("any", "mailbox_triage_apply")).rejects.toThrow(/closed list/)
+    await expect(mail.callMail("any", "messaging_approve")).rejects.toThrow(/closed list/)
     expect(mail.MAIL_TOOLS).toContain("mailbox_list")
     for (const file of sourceFiles(UI_SRC)) {
       if (file.endsWith("mail.ts")) continue

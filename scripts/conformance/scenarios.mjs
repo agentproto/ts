@@ -16,7 +16,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
-import { firstErrorLine } from "./contract.mjs"
+import { firstErrorLine, isQuota } from "./contract.mjs"
 
 const execFileAsync = promisify(execFile)
 
@@ -137,13 +137,14 @@ export async function sessionRecords(ctx, sessionId) {
 }
 
 /** Start a session for this lane. Returns { id, descriptor }. */
-export async function startSession(ctx, { label, model = ctx.lane.model, posture, withoutModel = false, auth, contextProfile } = {}) {
+export async function startSession(ctx, { label, model = ctx.lane.model, posture, withoutModel = false, full = false, auth, contextProfile } = {}) {
   const args = {
     adapter: ctx.lane.adapter,
     label: `conf-${ctx.lane.adapter}-${label}-${ctx.runId}`,
     maxCostUsd: ctx.maxCostUsd,
     allowSharedCwd: true,
     ...(withoutModel || !model ? {} : { model }),
+    ...(full ? { full: true } : {}),
     ...(posture ? { posture } : {}),
     ...(contextProfile ? { contextProfile } : {}),
     ...((auth ?? ctx.lane.auth) ? { auth: auth ?? ctx.lane.auth } : {}),
@@ -585,6 +586,49 @@ export async function c11TurnEnd(ctx) {
   return pass(evidence)
 }
 
+/**
+ * What a start answer says about a default model that gave way: which model was
+ * declared, why it was not applied, which one runs. The cause is read from the
+ * structured `modelApplyRejection` when the record has it, else from the
+ * warning. Null without a warning that names both models. Pure.
+ */
+export function readFallback(descriptor) {
+  for (const warning of Array.isArray(descriptor?.warnings) ? descriptor.warnings : []) {
+    const m = /^\[model\] requested "([^"]+)" was not applied by the adapter \((.*)\); the session is running "([^"]+)"\.$/s.exec(String(warning))
+    if (!m) continue
+    const { requested, reason } = descriptor.modelApplyRejection ?? { requested: m[1], reason: m[2] }
+    return { warning, named: m[1], requested, reason, running: m[3] }
+  }
+  return null
+}
+
+/**
+ * Judge a completed turn of a session started without a model. Two outcomes
+ * pass: the declared default ran, or the harness's own model ran and the session
+ * said so. The second one needs all of: a warning naming the declared and the
+ * running model; the turn reported the model the session recorded; the declared
+ * model does not exist here ("model not found", not a rate limit or a transport
+ * error). Anything short of that is the silent vendor default. Ids and cause
+ * are compared exactly, not with `sameModel`: "a/x" running as "b/x" is another
+ * provider, and an unknown wording must be looked at before it is trusted. Pure.
+ */
+export function judgeDefaultTurn({ declared, reported, descriptor }) {
+  if (!reported) return { error: `a model-less spawn completed a turn without reporting its model (declared default ${declared})` }
+  if (sameModel(reported, declared)) return {}
+  const fallback = readFallback(descriptor)
+  const recorded = descriptor?.activeModel ?? descriptor?.model
+  const notServed = [`model not found: ${declared}`, `Invalid params: model not found: ${declared}`]
+  const named =
+    declared &&
+    fallback?.named === declared &&
+    fallback.requested === declared &&
+    fallback.running === recorded &&
+    reported === recorded &&
+    notServed.includes(fallback.reason)
+  if (!named) return { error: `a model-less spawn ran ${reported}, not the declared default ${declared} (a silent vendor default)` }
+  return { fallback: { declared, ran: reported, warning: fallback.warning } }
+}
+
 export async function c12Model(ctx) {
   const turn = await mainTurn(ctx)
   const broken = turnFailure(turn)
@@ -594,15 +638,16 @@ export async function c12Model(ctx) {
   const evidence = { requested, ran, reportedModels: [...new Set(turn.models)] }
   if (!ran) return fail("no model reported for the turn (usage records carry none)", evidence)
   if (!sameModel(ran, requested)) return fail(`requested ${requested} but ${ran} ran`, evidence)
-  // A model-less spawn must run the manifest's declared default, or refuse
-  // clearly (e.g. no credential for the default's provider on this lane).
+  // A model-less spawn must run the manifest's declared default, refuse
+  // clearly (e.g. no credential for the default's provider on this lane), or
+  // say that the declared model does not exist here and name the one it runs.
   // What the HARNESS reports as having run decides, not the daemon's own
   // descriptor (which merely echoes the default it assumes).
   const defaultModel = ctx.caps.defaultModel
   evidence.defaultDeclared = defaultModel
   let bare
   try {
-    bare = await startSession(ctx, { label: "default-model", withoutModel: true })
+    bare = await startSession(ctx, { label: "default-model", withoutModel: true, full: true })
   } catch (error) {
     const message = error.message
     // The model guard can refuse before the first turn when the lane cannot
@@ -619,11 +664,13 @@ export async function c12Model(ctx) {
   evidence.defaultRan = t.reportedModel
   evidence.defaultTurn = t.turnEnds
   if (t.turnEnds.includes("completed")) {
-    if (!t.reportedModel) return fail(`a model-less spawn completed a turn without reporting its model (declared default ${ctx.caps.defaultModel})`, evidence)
-    if (!sameModel(t.reportedModel, ctx.caps.defaultModel)) {
-      return fail(`a model-less spawn ran ${t.reportedModel}, not the declared default ${ctx.caps.defaultModel} (a silent vendor default)`, evidence)
+    const { error, fallback } = judgeDefaultTurn({ declared: defaultModel, reported: t.reportedModel, descriptor: bare.descriptor })
+    if (error) return fail(error, evidence)
+    if (!fallback) return pass(evidence)
+    return {
+      ...pass({ ...evidence, defaultFallback: fallback }),
+      reason: `named fallback: declared ${fallback.declared}, ran ${fallback.ran}; warning: ${fallback.warning}`,
     }
-    return pass(evidence)
   }
   if (t.timedOut) {
     evidence.records = t.records.length
@@ -721,17 +768,38 @@ export async function c20Memory(ctx) {
   return pass(evidence)
 }
 
-const LONG_PROMPT = "Count from 1 to 300 in digits, one number per line. Output only the numbers."
+const LONG_PROMPT = "Count from 1 to 1000 in digits, one number per line. Output only the numbers."
 
 export async function c21Interrupt(ctx) {
-  // Its own session: an interrupt that wedges the harness must fail C21,
-  // not every T2 cell that runs after it on the shared session.
-  const s = await startSession(ctx, { label: "interrupt" })
-  try {
-    return await interruptOn(ctx, s)
-  } finally {
-    await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+  // Each attempt has its own session: an interrupt that wedges the harness
+  // must fail C21, not every T2 cell that runs after it on the shared session.
+  // One retry on a fresh session, only for a verdict that can be a lost race
+  // (see `interruptRetryable`): a durable defect fails both attempts.
+  let outcome
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    // A distinct label per attempt: the daemon dedupes a spawn on label + cwd
+    // and would hand back the session the previous attempt just killed.
+    const s = await startSession(ctx, { label: attempt === 1 ? "interrupt" : `interrupt-retry${attempt}` })
+    try {
+      outcome = await interruptOn(ctx, s)
+    } finally {
+      await ctx.daemon.call("agent_kill", { sessionId: s.id }).catch(() => {})
+    }
+    if (outcome.status !== "fail" || !outcome.retryable) break
+    outcome.evidence = { ...outcome.evidence, attempts: attempt }
   }
+  const { retryable: _retryable, ...rest } = outcome
+  return rest
+}
+
+/**
+ * Whether an interrupted turn's end reason may be a lost race rather than a
+ * real defect: the model finished before the interrupt landed ("completed"),
+ * or the harness reported a transient upstream error ("error").
+ */
+export function interruptRetryable(reason, errors) {
+  if (reason === "completed") return true
+  return reason === "error" && !isQuota(errors)
 }
 
 async function interruptOn(ctx, s) {
@@ -744,14 +812,19 @@ async function interruptOn(ctx, s) {
     },
   })
   const evidence = { turnEnds: turn.turnEnds, interruptedAfterFirstDelta: interruptedAt !== null }
+  // An exhausted free quota is not an interrupt defect: skip, as every other cell does.
+  if (isQuota(turn.errors)) return { status: "skipped", reason: `free quota: ${firstErrorLine(turn.errors)}`, evidence }
   if (interruptedAt === null) return fail(turnFailure(turn) ?? "the turn streamed no text to interrupt", evidence)
   if (turn.callbackError) return fail(`agent_interrupt failed, the turn was not cancelled: ${turn.callbackError}`, evidence)
   if (turn.timedOut) return fail("no turn-end after agent_interrupt", evidence)
   const reason = turn.turnEnds.at(-1)
   evidence.stoppedInMs = turn.records.find((r) => r.kind === "turn-end") ? Date.parse(turn.records.find((r) => r.kind === "turn-end").ts) - interruptedAt : null
-  if (!["cancelled", "interrupted"].includes(reason)) return fail(`interrupted turn ended "${reason}", not cancelled`, evidence)
+  if (!["cancelled", "interrupted"].includes(reason)) {
+    return { ...fail(`interrupted turn ended "${reason}", not cancelled`, evidence), retryable: interruptRetryable(reason, turn.errors) }
+  }
   const next = await promptTurn(ctx, s.id, "Reply with only the word READY.")
   evidence.nextReply = next.text.trim().slice(0, 60)
+  if (isQuota(next.errors)) return { status: "skipped", reason: `free quota: ${firstErrorLine(next.errors)}`, evidence }
   if (turnFailure(next)) return fail(`the prompt after the interrupt failed: ${turnFailure(next)}`, evidence)
   if (!/READY/.test(next.text)) return fail(`the prompt after the interrupt answered "${next.text.trim().slice(0, 60)}"`, evidence)
   return pass(evidence)

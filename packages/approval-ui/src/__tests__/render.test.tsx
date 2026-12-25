@@ -38,7 +38,7 @@ describe("every value the daemon can send is shown in words", () => {
 
 describe("unknown and future values", () => {
   it("shows `unknown` in words when the daemon sent nothing", () => {
-    render(<ApprovalCard approval={item({ category: undefined, control: undefined, reason: undefined, state: undefined, target: undefined, source: undefined })} />)
+    render(<ApprovalCard approval={item({ category: undefined, control: undefined, reason: undefined, state: undefined, target: undefined, source: undefined, requester: undefined })} />)
     expect(document.querySelector('[data-kind="type"]')?.textContent).toBe("unknown")
     const f = within(facts())
     expect(f.queryAllByText("Not stated").length).toBe(0)
@@ -301,7 +301,7 @@ describe("who asked", () => {
     expect(asked()).toBe("The operator (local request)")
   })
   it("unknown when the record does not say", () => {
-    render(<ApprovalCard approval={item()} />)
+    render(<ApprovalCard approval={item({ requester: undefined })} />)
     expect(asked()).toBe("unknown")
   })
   it("a session the sender named is shown as named, not as an identity", () => {
@@ -403,5 +403,77 @@ describe("a section with both body and a different text", () => {
     render(<ApprovalCard approval={item({ preview: withBoth("60 a minute", text) })} onOpen={open} onDecide={decide} />)
     expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
     expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+})
+
+describe("a page of an app holding a browser key", () => {
+  const asked = () => within(facts()).getByText("Asked by").nextElementSibling!.textContent!
+
+  it("is read from the daemon's record and named as a page of its app, never as the operator", () => {
+    const read = readApproval({ id: "apd_x", title: "t", requestedBy: { appDevice: { appId: "@acme/notes", deviceId: "ab".repeat(32) } }, view: { state: "pending" } })!
+    expect(read.requester).toEqual({ kind: "appDevice", appId: "@acme/notes", deviceShort: "abababababab" })
+    render(<ApprovalCard approval={read} onDecide={async () => ({ ok: true as const })} />)
+    expect(asked()).toBe("A page of the app @acme/notes, browser key abababababab (not the operator, not verified as you)")
+    expect(asked()).not.toContain("The operator (local request)")
+  })
+
+  it("a requester this page does not know is never read as the operator, and gets no Approve", () => {
+    for (const requestedBy of [{ appDevice: { appId: "@acme/notes", deviceId: "short" } }, { somethingNew: { id: "x" } }, { operator: true, appDevice: "x" }]) {
+      cleanup()
+      const read = readApproval({ id: "apd_y", title: "t", requestedBy, preview: { summary: "s" }, view: { state: "pending" } })!
+      expect(read.requester, JSON.stringify(requestedBy)).toEqual({ kind: "unrecognised" })
+      render(<ApprovalCard approval={read} onDecide={async () => ({ ok: true as const })} />)
+      expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+      expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+      expect(document.querySelector('[data-slot="unknown-requester"]')).not.toBeNull()
+    }
+  })
+})
+
+/** The preview the daemon writes for a device-grant request (`apps/device-grant/service.ts#deviceGrantPreview`). */
+const deviceGrantPreview = {
+  summary: "A page of the app @acme/notes asks that one browser may act for this app for 12 hours. Key fingerprint: abababababab.",
+  sections: [
+    { title: "App", text: "@acme/notes" },
+    { title: "Key fingerprint", text: "abababababab" },
+    { title: "Duration", text: "12 hours" },
+    { title: "Name given by the page (not verified)", text: "My laptop" },
+  ],
+}
+
+describe("a device-grant request, as the daemon writes it", () => {
+  const record = () =>
+    readApproval({
+      id: "apd_card", title: "Let one browser act for the app @acme/notes", kind: "app_device_grant", preview: deviceGrantPreview,
+      requestedBy: { appDevice: { appId: "@acme/notes", deviceId: "ab".repeat(32) } }, view: { state: "pending" },
+    })!
+
+  it("the full page shows every part, the label as not verified, and leaves nothing out", () => {
+    render(<ApprovalPage approval={record()} onDecide={async () => ({ ok: true as const })} />)
+    const text = document.body.textContent ?? ""
+    for (const part of ["@acme/notes", "abababababab", "12 hours", "Name given by the page (not verified)", "My laptop"]) expect(text).toContain(part)
+    expect(text).not.toContain("Not shown on this page")
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it("the compact card is complete too", () => {
+    render(<ApprovalCard approval={record()} onOpen={() => {}} onDecide={async () => ({ ok: true as const })} />)
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+})
+
+describe("no Approve when the page cannot tell who asked", () => {
+  it("a request with no requester gets Deny, not Approve", () => {
+    render(<ApprovalCard approval={item({ requester: undefined })} onDecide={async () => ({ ok: true as const })} />)
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+  })
+
+  it("a request whose content the daemon withheld gets no Approve, whatever requester it names", () => {
+    render(<ApprovalCard approval={item({ withheld: "app_isolated" })} onDecide={async () => ({ ok: true as const })} />)
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
   })
 })

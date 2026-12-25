@@ -50,7 +50,7 @@ export function effectiveToolLists(
   const narrow = (set: ReadonlySet<string> | undefined): void => {
     if (set) allow = allow ? intersectAllow(allow, set) : set
   }
-  narrow(recorded.allowTools?.length ? new Set(recorded.allowTools) : undefined)
+  narrow(recorded.allowTools ? new Set(recorded.allowTools) : undefined)
   if (only?.profile !== false) narrow(resolveToolProfileAllowSet(parseToolProfileList(recorded.profile)))
   return { denyTools: deny.size > 0 ? deny : undefined, allowTools: allow }
 }

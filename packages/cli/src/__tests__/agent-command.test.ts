@@ -58,7 +58,8 @@ describe("agentproto agent create", () => {
     expect(fm.id).toBe("reviewer")
     expect(fm.description).toBe("Agent reviewer.")
     expect(typeof fm.model).toBe("string")
-    expect(fm.tools).toEqual([])
+    // No `tools` key: a key is a declaration, and an empty one would give the agent no daemon tool.
+    expect(Object.hasOwn(fm, "tools")).toBe(false)
     expect(fm.skills).toEqual([])
   })
 

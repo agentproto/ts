@@ -1,0 +1,16 @@
+export const requestEn = {
+  "request.button": "Request a change",
+  "request.title": "Request a change",
+  "request.to": "Goes to the main agent of the app.",
+  "request.mail": "Mail",
+  "request.rule": "Rule",
+  "request.label": "What should change",
+  "request.placeholder": "For example: mail from this sender should stay in the inbox",
+  "request.send": "Send",
+  "request.cancel": "Cancel",
+  "request.sending": "Sending",
+  "request.sent": "Sent to the main agent.",
+  "request.session": "Session",
+  "request.failed.title": "The request was not sent",
+  "request.failed.body": "Check that the app is installed, then try again.",
+} as const

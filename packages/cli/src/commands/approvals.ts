@@ -1,6 +1,6 @@
 /**
  * `agentproto approvals routing <ls|get|set|unset|explain> [args]`
- * `agentproto approvals panel [--print]` (see `approvals-panel.ts`)
+ * `agentproto approvals panel [--print]` (see `approvals-panel.ts`) and `agentproto approvals confirm <id>` (see `approvals-confirm.ts`)
  *
  * The operator's path to `approvals.routing` (the delivery half of a
  * target's approval setting, `@agentproto/runtime`'s
@@ -30,6 +30,7 @@
  */
 
 import { parseArgs } from "node:util"
+import { runApprovalsConfirm } from "./approvals-confirm.js"
 import { runApprovalsPanel } from "./approvals-panel.js"
 import {
   discoverDaemon,
@@ -44,6 +45,7 @@ const USAGE = `agentproto approvals — the approvals panel, and where the daemo
 
 Usage:
   agentproto approvals panel   [--print]
+  agentproto approvals confirm <id>
   agentproto approvals routing ls      [--json] [--principal <p>]
   agentproto approvals routing get     <target> [--principal <p>] [--json]
   agentproto approvals routing set     <target> [--channels <a,b>]
@@ -146,8 +148,9 @@ export async function runApprovals(args: readonly string[]): Promise<number> {
     return 0
   }
   if (args[0] === "panel") return runApprovalsPanel(args.slice(1))
+  if (args[0] === "confirm") return runApprovalsConfirm(args.slice(1))
   if (args[0] !== "routing") {
-    process.stderr.write(`agentproto approvals: unknown subcommand "${args[0]}". The subcommands are "panel" and "routing".\n`)
+    process.stderr.write(`agentproto approvals: unknown subcommand "${args[0]}". The subcommands are "panel", "confirm" and "routing".\n`)
     return 2
   }
   const rest = args.slice(1)

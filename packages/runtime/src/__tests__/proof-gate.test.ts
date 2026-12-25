@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 import type { SessionDescriptor } from "../sessions/sessions.js"
-import { clearSessionCredentials, mintSessionToken } from "../sessions/credentials.js"
+import {
+  clearSessionCredentials,
+  mintSessionToken,
+  forgetNoTokenNotesOnExit,
+  noteSessionTokenHandOver,
+  revokeSessionTokens,
+  sessionStartedWithoutToken,
+} from "../sessions/credentials.js"
 import {
   claimClassOf,
   decideSpawnProof,
@@ -12,7 +20,7 @@ import {
 } from "../permissions/proof-gate.js"
 
 const descriptor = (entry: Partial<SessionDescriptor>): SessionDescriptor =>
-  ({ kind: "command", ...entry }) as SessionDescriptor
+  ({ kind: "agent-cli", status: "running", ...entry }) as SessionDescriptor
 
 describe("decideSpawnProof", () => {
   const base = {
@@ -101,28 +109,101 @@ describe("claimClassOf", () => {
     expect(claimClassOf("desk", descriptor({ kind: "external" }))).toBe("external")
   })
 
-  it("a token-delivered adapter with a live credential is delivered", () => {
+  it("a live token adapter handed a token is delivered", () => {
     mintSessionToken("sess_1")
+    noteSessionTokenHandOver("sess_1", true)
     expect(claimClassOf("sess_1", descriptor({ adapterSlug: "claude-code" }))).toBe("delivered")
   })
 
-  it("a token-delivered adapter with no live credential is undelivered", () => {
-    expect(claimClassOf("sess_1", descriptor({ adapterSlug: "claude-code" }))).toBe("undelivered")
+  // adapter x placement x token fact x state -> class. A session that is not alive is never undelivered.
+  const rows: Array<{
+    name: string
+    entry: Partial<SessionDescriptor>
+    fact: "handed" | "none" | "revoked" | "absent"
+    want: "delivered" | "undelivered"
+  }> = [
+    { name: "live, token handed", entry: { adapterSlug: "claude-code" }, fact: "handed", want: "delivered" },
+    { name: "live, hermes handed", entry: { adapterSlug: "hermes" }, fact: "handed", want: "delivered" },
+    { name: "live, starting, handed", entry: { adapterSlug: "claude-code", status: "starting" }, fact: "handed", want: "delivered" },
+    { name: "live, none handed (mode off, workflow step, judge, contact session)", entry: { adapterSlug: "claude-code" }, fact: "none", want: "undelivered" },
+    { name: "live, token handed then revoked", entry: { adapterSlug: "claude-code" }, fact: "revoked", want: "delivered" },
+    { name: "live, no fact at all", entry: { adapterSlug: "claude-code" }, fact: "absent", want: "delivered" },
+    { name: "live codex", entry: { adapterSlug: "codex" }, fact: "none", want: "undelivered" },
+    { name: "live codex, even with a token", entry: { adapterSlug: "codex" }, fact: "handed", want: "undelivered" },
+    { name: "live box", entry: { adapterSlug: "claude-code", sandboxId: "box_1" }, fact: "handed", want: "undelivered" },
+    { name: "live remote", entry: { adapterSlug: "claude-code", remote: true }, fact: "handed", want: "undelivered" },
+    { name: "live terminal", entry: { kind: "terminal", adapterSlug: undefined }, fact: "absent", want: "undelivered" },
+    { name: "live command row", entry: { kind: "command", adapterSlug: undefined }, fact: "absent", want: "undelivered" },
+    { name: "exited", entry: { adapterSlug: "claude-code", status: "exited" }, fact: "handed", want: "delivered" },
+    { name: "killed, token revoked", entry: { adapterSlug: "claude-code", status: "killed" }, fact: "revoked", want: "delivered" },
+    { name: "error", entry: { adapterSlug: "claude-code", status: "error" }, fact: "none", want: "delivered" },
+    { name: "killed codex", entry: { adapterSlug: "codex", status: "killed" }, fact: "none", want: "delivered" },
+    { name: "killed box", entry: { adapterSlug: "claude-code", sandboxId: "box_1", status: "killed" }, fact: "none", want: "delivered" },
+    { name: "exited terminal", entry: { kind: "terminal", status: "exited", adapterSlug: undefined }, fact: "absent", want: "delivered" },
+  ]
+  for (const row of rows) {
+    it(`${row.name} is ${row.want}`, () => {
+      if (row.fact === "handed" || row.fact === "revoked") {
+        mintSessionToken("sess_1")
+        noteSessionTokenHandOver("sess_1", true)
+      }
+      if (row.fact === "none") noteSessionTokenHandOver("sess_1", false)
+      if (row.fact === "revoked") revokeSessionTokens("sess_1")
+      expect(claimClassOf("sess_1", descriptor(row.entry))).toBe(row.want)
+    })
+  }
+
+  it("a revocation clears the note: a start that was given none, then a token that was revoked, reads as handed", () => {
+    noteSessionTokenHandOver("sess_1", false)
+    revokeSessionTokens("sess_1")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+  })
+})
+
+describe("the note of a start that handed no token, at the end of a session", () => {
+  beforeEach(() => clearSessionCredentials())
+  afterEach(() => clearSessionCredentials())
+
+  const setup = () => {
+    const bus = createSessionEventBus()
+    const status = new Map<string, string>()
+    const stop = forgetNoTokenNotesOnExit(bus, id => status.get(id) === "running")
+    const exit = (id: string, to: string) => {
+      status.set(id, to)
+      bus.emit({ type: "session:exited", sessionId: id, status: to as "exited", ts: new Date().toISOString() })
+    }
+    return { status, exit, stop }
+  }
+
+  it("is dropped once the session has left running", () => {
+    const { status, exit, stop } = setup()
+    status.set("sess_1", "running")
+    noteSessionTokenHandOver("sess_1", false)
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+    stop()
   })
 
-  it("an adapter that cannot carry a token is undelivered even with a credential", () => {
-    mintSessionToken("sess_1")
-    expect(claimClassOf("sess_1", descriptor({ adapterSlug: "codex" }))).toBe("undelivered")
+  it("is kept for a row that is alive again by the time the exit is seen, and a new start notes it again", () => {
+    const { status, exit, stop } = setup()
+    noteSessionTokenHandOver("sess_1", false)
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(false)
+    // resumed under the same id: the start notes it again
+    noteSessionTokenHandOver("sess_1", false)
+    status.set("sess_1", "running")
+    // a late exit event of the earlier run, seen while the row is running again
+    exit("sess_1", "running")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(true)
+    stop()
   })
 
-  it("a sandboxed or remote placement is undelivered even on a token adapter", () => {
-    mintSessionToken("sess_1")
-    expect(
-      claimClassOf("sess_1", descriptor({ adapterSlug: "claude-code", sandboxId: "box_1" })),
-    ).toBe("undelivered")
-    expect(
-      claimClassOf("sess_1", descriptor({ adapterSlug: "claude-code", remote: true })),
-    ).toBe("undelivered")
+  it("stops listening once unsubscribed", () => {
+    const { exit, stop } = setup()
+    stop()
+    noteSessionTokenHandOver("sess_1", false)
+    exit("sess_1", "exited")
+    expect(sessionStartedWithoutToken("sess_1")).toBe(true)
   })
 })
 

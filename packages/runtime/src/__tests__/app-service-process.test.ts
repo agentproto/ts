@@ -13,6 +13,7 @@ import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import EventEmitter from "node:events"
+import { PassThrough } from "node:stream"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import {
@@ -29,6 +30,7 @@ import {
   assessRecordedServicePid,
   cleanupLegacyServicePidFile,
 } from "../apps/service-process.js"
+import { stderrTailLines, trackServiceStderr } from "../apps/service-exit-report.js"
 import { SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, createSessionsRegistry } from "../sessions/sessions.js"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { AppService } from "@agentproto/app"
@@ -663,5 +665,143 @@ describe("startAppServiceProcess: singleAttempt (on-demand activation)", () => {
     fx.spawned[0]!.child.emit("error", new Error("spawn node ENOENT"))
     expect(exits).toHaveLength(1)
     expect(fx.restarts).toEqual([])
+  })
+})
+
+describe("the daemon log says why a service died", () => {
+  const warnings: string[] = []
+  beforeEach(() => {
+    warnings.length = 0
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => void warnings.push(args.join(" ")))
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  async function runToExit(
+    name: string,
+    script: string,
+    opts: Partial<Parameters<typeof startAppServiceProcess>[0]> = {},
+  ): Promise<string> {
+    const res = startAppServiceProcess({
+      registry: createSessionsRegistry({ persist: false }),
+      appId: APP_ID,
+      dir: tmpdir(),
+      service: { name, command: process.execPath, args: ["-e", script] },
+      restart: { maxAttempts: 1 },
+      ...opts,
+    })
+    if (!res.ok) throw new Error(res.error)
+    const report = (): string | undefined => warnings.find(w => w.includes(`:${name}" exited`))
+    await vi.waitFor(() => expect(report()).toBeDefined(), { timeout: 10_000, interval: 20 })
+    return report()!
+  }
+
+  it("reports the exit code and the last stderr lines, and the give-up names the last exit", async () => {
+    const report = await runToExit("why-code", "console.error('cannot open the database'); process.exitCode = 7")
+    expect(report).toContain(`service "${APP_ID}:why-code" exited (code 7)`)
+    expect(report).toContain("  | cannot open the database")
+    expect(warnings.find(w => w.includes("gave up"))).toContain("last exit: code 7")
+  }, 15_000)
+
+  it("reports the signal that killed the service", async () => {
+    expect(await runToExit("why-signal", "process.kill(process.pid, 'SIGKILL')")).toContain("exited (signal SIGKILL)")
+  }, 15_000)
+
+  it("reports a command that cannot be spawned", async () => {
+    const report = await runToExit("why-enoent", "", { service: { name: "why-enoent", command: "no-such-command-here" } })
+    expect(report).toContain("spawn no-such-command-here ENOENT")
+  }, 15_000)
+
+  it("reports the exit of an on-demand attempt too", async () => {
+    const report = await runToExit("why-single", "console.error('port refused'); process.exitCode = 3", {
+      singleAttempt: { onExit: () => undefined },
+    })
+    expect(report).toContain("(code 3)")
+    expect(report).toContain("port refused")
+  }, 15_000)
+
+  it("still reports when a descendant keeps stderr open", async () => {
+    const script =
+      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).unref();" +
+      "console.error('parent gone'); process.exitCode = 4"
+    const started = Date.now()
+    expect(await runToExit("why-held", script)).toContain("parent gone")
+    expect(Date.now() - started).toBeLessThan(2_900)
+  }, 15_000)
+
+  it("never shows the output of a service that receives credentials", async () => {
+    const report = await runToExit("why-quiet", "console.error('private text'); process.exitCode = 5", { suppressOutput: true })
+    expect(report).toContain("(code 5); stderr not captured")
+    expect(warnings.join("\n")).not.toContain("private text")
+  }, 15_000)
+
+  it("says nothing when the service is stopped on purpose", async () => {
+    const { fx, start } = startFixture({ service: { name: "why-stopped", command: "node" } })
+    const res = start()
+    if (!res.ok) throw new Error(res.error)
+    await res.handle.stop()
+    fx.exit(0, 143)
+    expect(warnings).toEqual([])
+  })
+
+  it("bounds the text to its last lines", async () => {
+    const report = await runToExit(
+      "why-long",
+      "for (let i = 0; i < 5000; i++) console.error('line ' + i); console.error('x'.repeat(5000)); console.error('the end')",
+    )
+    expect(report).toContain("  | the end")
+    expect(report).not.toContain("line 100\n")
+    expect(report.split("\n")).toHaveLength(21)
+    expect(report.length).toBeLessThan(7_000)
+  }, 15_000)
+
+  it("masks secrets: values of the environment, known shapes, credentials in a URL", async () => {
+    const script =
+      "console.error('env ' + process.env.MY_SERVICE_TOKEN);" +
+      "console.error('Authorization: Bearer abcdefghijklmnop');" +
+      "console.error('connect postgres://admin:hunter2@db.local/main');" +
+      "console.error('\\x1b[31mfatal\\x1b[0m'); process.exitCode = 1"
+    const report = await runToExit("why-secret", script, { env: { MY_SERVICE_TOKEN: "plain-looking-value" } })
+    for (const secret of ["plain-looking-value", "abcdefghijklmnop", "hunter2"]) expect(report).not.toContain(secret)
+    expect(report).toContain("db.local/main")
+    expect(report).toContain("  | fatal")
+  }, 15_000)
+
+  it("shows no piece of a secret whose start fell out of the kept text", () => {
+    expect(stderrTailLines("rest-of-a-token\nthe reason", {}, true)).toEqual(["the reason"])
+    expect(stderrTailLines("cut\nMIIkeybody\n-----END PRIVATE KEY-----\nthe reason", {}, true)).toEqual(["[redacted]", "the reason"])
+    expect(stderrTailLines("one endless line", {}, true)).toEqual([])
+  })
+
+  it("masks a password variable, and a long value under any name, but keeps paths readable", () => {
+    const env = { DB_PASS: "hunter2", MYSQL_PWD: "s3same", LICENSE: "abcd-efgh-ijkl-mnop", PWD: "/srv/apps/some-long-directory" }
+    const text = "pass hunter2\npwd s3same\nlicense abcd-efgh-ijkl-mnop\nat /srv/apps/some-long-directory/server.js:3"
+    expect(stderrTailLines(text, env)).toEqual([
+      "pass <redacted>",
+      "pwd <redacted>",
+      "license <redacted>",
+      "at /srv/apps/some-long-directory/server.js:3",
+    ])
+  })
+
+  it("masks what is left of a multi-line secret or of a private key after a cut", () => {
+    const env = { SIGNING_KEY: "first-part\nsecond-part\nthird-part" }
+    expect(stderrTailLines("cut\nsecond-part\nthird-part\nthe reason", env, true)).toEqual(["<redacted>", "<redacted>", "the reason"])
+    const body = `${"A1b/".repeat(16)}\n${"C2d+".repeat(16)}\nshortEnd==`
+    expect(stderrTailLines(`cut\n${body}\nthe reason`, {}, true)).toEqual(["[redacted]", "the reason"])
+    // Text between a cut key and a later whole one is kept.
+    const whole = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
+    expect(stderrTailLines(`cut\nabc\n-----END PRIVATE KEY-----\nthe reason\n${whole}`, {}, true)).toEqual(["[redacted]", "the reason", "[redacted]"])
+  })
+
+  it("stops following stderr once the report is written, even if the pipe stays open", async () => {
+    const child = fakeChild(FAKE_PID_BASE)
+    const stderr = new PassThrough()
+    ;(child as { stderr: unknown }).stderr = stderr
+    const before = ["data", "end", "close"].map(e => stderr.listenerCount(e))
+    const report = trackServiceStderr(child, {})
+    stderr.write("the reason\n")
+    const message = await new Promise<string>(resolve => report("exited", resolve))
+    expect(message).toContain("  | the reason")
+    expect(["data", "end", "close"].map(e => stderr.listenerCount(e))).toEqual(before)
   })
 })

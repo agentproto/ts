@@ -1,5 +1,13 @@
 # @agentproto/connector
 
+## 0.1.38
+
+### Patch Changes
+
+- Updated dependencies [053219d]
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/secrets@2.6.3
+
 ## 0.1.37
 
 ### Patch Changes

@@ -402,10 +402,37 @@ export function buildPushCommand(target: SandboxDeliveryTarget): string {
 
 /** Force-push the snapshot: each checkpoint replaces the previous one.
  *  `refPrefix` — see {@link checkpointBranchOf}. */
-export function buildCheckpointPushCommand(target: SandboxDeliveryTarget, refPrefix?: string): string {
+export function buildCheckpointPushCommand(
+  target: SandboxDeliveryTarget,
+  refPrefix?: string,
+  policy: CheckpointPushPolicy = "private-only",
+): string {
   const refspec = shellQuote(`+${SNAPSHOT_REF}:refs/heads/${checkpointBranchOf(target.branch, refPrefix)}`)
-  return `git -C ${shellQuote(target.checkoutDir)} ${PUSH} origin ${refspec}`
+  const push = `git -C ${shellQuote(target.checkoutDir)} ${PUSH} origin ${refspec}`
+  if (policy === "always") return push
+  // Visibility is read from the host's public API with NO credentials: an
+  // anonymous 200 means public, an anonymous 404 means the repository is not
+  // world-readable. Anything else (another host, no network, a rate limit,
+  // no origin) is "unknown" and withholds the push.
+  return (
+    `url=$(git -C ${shellQuote(target.checkoutDir)} remote get-url origin 2>/dev/null) || url=""; ` +
+    `slug=$(printf '%s' "$url" | sed -E -n 's#^(https?://([^/@]*@)?|ssh://[^/@]*@|[A-Za-z0-9._-]+@)github\\.com[:/]+([^/]+/[^/]+)$#\\3#p' | sed -E 's#(\\.git)?/*$##'); ` +
+    `vis=unknown; if [ -n "$slug" ]; then ` +
+    `code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://api.github.com/repos/$slug" 2>/dev/null); ` +
+    `case "$code" in 200) vis=public;; 404) vis=private;; esac; fi; ` +
+    `if [ "$vis" = private ]; then ${push}; else echo "${CHECKPOINT_PUSH_WITHHELD_MARKER}: repository visibility is $vis"; fi`
+  )
 }
+
+/** Whether a checkpoint snapshot may be force-pushed to the origin remote.
+ *  `"private-only"` (default): only when the host's API says the repository
+ *  is not public; unknown visibility withholds the push. `"always"`: an
+ *  explicit opt-in, no visibility check. `"never"`: the snapshot stays in the
+ *  box / is bundled to the host. */
+export type CheckpointPushPolicy = "private-only" | "always" | "never"
+
+/** Printed by the gated checkpoint push when it did not push (exit 0). */
+export const CHECKPOINT_PUSH_WITHHELD_MARKER = "checkpoint-push-withheld"
 
 /** Marker {@link buildCheckpointDeleteCommand} prints when the remote no
  *  longer has the checkpoint ref — the delete then still exits 0, but the
@@ -440,6 +467,10 @@ export function buildBundleCommand(
   )
 }
 
+/** Printed by the provenance stamp when it added no commit because the
+ *  branch is already published. */
+export const PROVENANCE_STAMP_SKIPPED_MARKER = "provenance-stamp-skipped"
+
 /** The empty provenance commit's subject (see {@link buildProvenanceStampCommand}). */
 export const PROVENANCE_COMMIT_SUBJECT = "agentproto: delivered work"
 
@@ -460,11 +491,21 @@ export function buildProvenanceStampCommand(target: SandboxDeliveryTarget, sessi
   const ref = shellQuote(`refs/heads/${target.branch}`)
   const trailer = shellQuote(`Agentproto-Session: ${sessionId}`)
   const message = shellQuote(commitMessageWithSessionTrailer(PROVENANCE_COMMIT_SUBJECT, sessionId))
+  const remoteRef = shellQuote(`refs/heads/${target.branch}`)
   return (
     `cd ${shellQuote(target.checkoutDir)} && ref=${ref} && ` +
+    // A branch the remote already has (a PR branch, an earlier delivery) gets
+    // no extra commit: it would only re-trigger CI. When the remote cannot be
+    // asked, the command fails (and is retried) instead of guessing; a
+    // checkout with no origin is stamped.
+    `{ if git remote get-url origin >/dev/null 2>&1; then ` +
+    `git ls-remote --exit-code --heads origin ${remoteRef} >/dev/null 2>&1; rc=$?; ` +
+    `else rc=2; fi; ` +
+    `if [ "$rc" -eq 0 ]; then echo ${PROVENANCE_STAMP_SKIPPED_MARKER}; ` +
+    `elif [ "$rc" -ne 2 ]; then echo "could not ask the remote whether the branch is published (git exit $rc)" >&2; exit 1; else ` +
     `{ git log -1 --format=%B "$ref" | grep -qxF ${trailer} || ` +
     `{ old=$(git rev-parse "$ref") && new=$(git commit-tree "$ref^{tree}" -p "$old" -m ${message}) && ` +
-    `git update-ref "$ref" "$new" "$old"; }; }`
+    `git update-ref "$ref" "$new" "$old"; }; }; fi; }`
   )
 }
 
@@ -493,7 +534,11 @@ async function runProvenanceStamp(
         (timeoutMs) => exec({ command: buildProvenanceStampCommand(target, sessionId), timeoutMs }),
         reserveMs,
       )
-      if (result.exitCode === 0) return { status: "stamped" }
+      if (result.exitCode === 0) {
+        return result.stdout.includes(PROVENANCE_STAMP_SKIPPED_MARKER)
+          ? { status: "skipped", detail: "the branch is already published; no commit was added" }
+          : { status: "stamped" }
+      }
       detail = describeExecFailure(result)
     } catch (err) {
       detail = errorText(err)
@@ -557,6 +602,9 @@ export interface RunSandboxDeliveryInput {
   snapshotUncommitted?: boolean
   /** Remote branch namespace for the checkpoint push — see {@link checkpointBranchOf}. */
   refPrefix?: string
+  /** Whether the checkpoint snapshot may be pushed to origin — see
+   *  {@link CheckpointPushPolicy}. Default `"private-only"`. */
+  checkpointPush?: CheckpointPushPolicy
   /** Turn count to stamp on the record/commit message — see {@link SandboxDeliveryRecord.turn}. */
   turn?: number
   /** True when a checkpoint was pushed to the remote earlier in this session.
@@ -795,19 +843,36 @@ export async function runSandboxDelivery(input: RunSandboxDeliveryInput): Promis
 
   if (probe.snapshot !== undefined) {
     const ref = checkpointBranchOf(target.branch, input.refPrefix)
+    const pushPolicy = input.checkpointPush ?? "private-only"
     try {
-      const result = await withinDeadline(deadlineAt, PUSH_TIMEOUT_MS, (timeoutMs) =>
-        exec({
-          command: buildCheckpointPushCommand(target, input.refPrefix),
-          env: { GIT_TERMINAL_PROMPT: "0" },
-          timeoutMs,
-        }),
-        input.readFile ? bundleReserveMs : 0,
-      )
-      record.checkpoint =
-        result.exitCode === 0
-          ? { status: "pushed", ref, sha: probe.snapshot }
-          : { status: "failed", ref, sha: probe.snapshot, detail: describeExecFailure(result) }
+      if (pushPolicy === "never") {
+        record.checkpoint = {
+          status: "skipped",
+          ref,
+          sha: probe.snapshot,
+          detail: "checkpoint push disabled by configuration; the snapshot is kept on the host",
+        }
+      } else {
+        const result = await withinDeadline(deadlineAt, PUSH_TIMEOUT_MS, (timeoutMs) =>
+          exec({
+            command: buildCheckpointPushCommand(target, input.refPrefix, pushPolicy),
+            env: { GIT_TERMINAL_PROMPT: "0" },
+            timeoutMs,
+          }),
+          input.readFile ? bundleReserveMs : 0,
+        )
+        record.checkpoint =
+          result.exitCode !== 0
+            ? { status: "failed", ref, sha: probe.snapshot, detail: describeExecFailure(result) }
+            : result.stdout.includes(CHECKPOINT_PUSH_WITHHELD_MARKER)
+              ? {
+                  status: "skipped",
+                  ref,
+                  sha: probe.snapshot,
+                  detail: `${result.stdout.trim()}; the snapshot is kept on the host`,
+                }
+              : { status: "pushed", ref, sha: probe.snapshot }
+      }
     } catch (err) {
       record.checkpoint = { status: "failed", ref, sha: probe.snapshot, detail: errorText(err) }
     }
@@ -1042,6 +1107,12 @@ export interface SandboxCheckpointConfig {
    * changing this only affects a FUTURE checkpoint; see
    * {@link checkpointBranchOf}. */
   refPrefix?: string
+  /** Whether the snapshot may be pushed to the origin remote. Default
+   *  `"private-only"`: pushed only when the host's API says the repository
+   *  is not public; with unknown visibility nothing is pushed and the
+   *  snapshot is saved as a bundle on the host. `"always"` opts in without a
+   *  check; `"never"` never pushes. */
+  push?: CheckpointPushPolicy
   /** Periodic-checkpoint timer interval (replaces
    *  `AGENTPROTO_SANDBOX_CHECKPOINT_INTERVAL_MS`). Default
    *  {@link DEFAULT_CHECKPOINT_INTERVAL_MS}. */
@@ -1068,6 +1139,7 @@ export interface ResolvedSandboxCheckpointConfig {
    *  runs the periodic-checkpoint timer (every {@link .intervalMs}). */
   onInterval: boolean
   refPrefix: string
+  push: CheckpointPushPolicy
   minIntervalMs: number
   /** Effective periodic-checkpoint interval — `intervalMs ?? minIntervalMs`
    *  (config layers) then the legacy env seed. */
@@ -1100,6 +1172,7 @@ export function resolveSandboxCheckpointConfig(
       ? (global?.[key] as T | undefined)
       : ((perSpawn?.[key] as T | undefined) ?? (global?.[key] as T | undefined))
   const refPrefix = pick<string>("refPrefix")
+  const push = pick<CheckpointPushPolicy>("push") ?? "private-only"
   const minIntervalMs = pick<number>("minIntervalMs")
   const intervalMs = pick<number>("intervalMs") ?? minIntervalMs ?? resolveCheckpointIntervalMs(env)
   const timeoutMs = pick<number>("timeoutMs") ?? DEFAULT_CHECKPOINT_DEADLINE_MS
@@ -1110,6 +1183,7 @@ export function resolveSandboxCheckpointConfig(
       onTeardown: false,
       onInterval: false,
       refPrefix: refPrefix ?? CHECKPOINT_BRANCH_PREFIX,
+      push,
       minIntervalMs: minIntervalMs ?? intervalMs,
       intervalMs,
       timeoutMs,
@@ -1131,6 +1205,7 @@ export function resolveSandboxCheckpointConfig(
     // is for a timer WITHOUT the per-turn hook.
     onInterval: enabled && intervalMs > 0 && (on.includes("interval") || on.includes("turn-end")),
     refPrefix: refPrefix ?? CHECKPOINT_BRANCH_PREFIX,
+    push,
     minIntervalMs: minIntervalMs ?? intervalMs,
     intervalMs,
     timeoutMs,
@@ -1176,7 +1251,7 @@ export function diskFreeFraction(disk: { totalBytes: number; freeBytes: number }
  *  neither the per-turn hook (`config.onTurnEnd`) nor the periodic timer
  *  (`config.onInterval`) is on. Shared by the spawn and restart paths. */
 export function sandboxCheckpointOpts(
-  input: Omit<Parameters<typeof createSandboxCheckpointer>[0], "deadlineMs" | "refPrefix">,
+  input: Omit<Parameters<typeof createSandboxCheckpointer>[0], "deadlineMs" | "refPrefix" | "checkpointPush">,
   config: ResolvedSandboxCheckpointConfig,
 ): {
   checkpoint?: {
@@ -1194,6 +1269,7 @@ export function sandboxCheckpointOpts(
     ...input,
     deadlineMs: config.timeoutMs,
     refPrefix: config.refPrefix,
+    checkpointPush: config.push,
   })
   return {
     checkpoint: {
@@ -1270,6 +1346,8 @@ export function trackedSandboxDeliveryOpts(input: {
       ...base,
       target,
       snapshotUncommitted: input.config.onTeardown,
+      refPrefix: input.config.refPrefix,
+      checkpointPush: input.config.push,
       ...(input.onDelivery ? { onDelivery: input.onDelivery } : {}),
     })()
   if (!checkpoint) return { onBeforeTeardown }

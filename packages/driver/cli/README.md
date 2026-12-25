@@ -41,6 +41,28 @@ DRIVER.md's `metadata.cli.cwd` overrides it — itself resolved relative to the
 app root, and rejected at load time if it would resolve outside the app
 root.
 
+## Input on stdin
+
+By default a tool's input reaches the subprocess only through its `argv`
+template, and the child's stdin is closed. One argument cannot carry much:
+past about 128 KiB on Linux the launch fails with `E2BIG` before the binary
+runs. A tool that takes a large input sets `input: stdin` next to its `argv`:
+
+```yaml
+implements:
+  - tool: report.record
+    version: "*"
+    metadata:
+      cli:
+        argv: [scripts/record.mjs, "${input.run_id}"]
+        input: stdin
+```
+
+The whole tool input is then written to the child's stdin as one JSON
+document and stdin is closed; `argv` is still expanded as usual. `argv` (the
+default) keeps the old behaviour. Any other value is refused when the driver
+is defined.
+
 ## Completion, timeouts, and orphaned children
 
 A call completes on the spawned subprocess's own `exit`, never on its stdio

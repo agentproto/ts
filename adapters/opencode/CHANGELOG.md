@@ -1,5 +1,40 @@
 # @agentproto/adapter-opencode
 
+## 1.14.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+
+### Patch Changes
+
+- 3287630: A new setting, `apps.door` (off by default, applied when the daemon restarts), gives each session of an app an access to the daemon of its own.
+
+  - The session gets a fresh local address and a secret for each start. Both end with the session, its program or the daemon, and a restarted session gets new ones.
+  - Through it the session is offered a short list of tools, and only for its own app.
+  - The other network addresses of this machine are closed to the session and to the commands it runs. A session that cannot be closed this way (no sandbox for it, a harness that cannot do it such as OpenCode, which talks to a local server of its own, or a proxy or a model served on this machine, also when the daemon's own environment names it) does not start.
+  - `@agentproto/command-sandbox`: zones accept `localPorts`, the only ports of this machine a confined program may reach. It needs the macOS sandbox; elsewhere the call is refused unless the network is closed.
+  - With it on, the daemon does no pull request, workflow run or git status lookup for such a session.
+
+  With the setting off, nothing changes.
+
+- df8cc7a: A harness launched through a version-pinned `npx` command now runs the copy installed with `npm install -g` when it is that exact version, instead of downloading the package a second time. On a small machine that download could exhaust memory and outlast the start timeout of the first OpenCode session. Any other installed version, and Windows, still go through `npx`.
+- Updated dependencies [dba8709]
+- Updated dependencies [0a15f7c]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [053219d]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [8c234b5]
+- Updated dependencies [209fea0]
+- Updated dependencies [df8cc7a]
+  - @agentproto/harness@4.7.0
+  - @agentproto/auth@2.3.0
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/model-catalog@0.22.0
+
 ## 1.13.0
 
 ### Minor Changes

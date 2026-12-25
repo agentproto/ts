@@ -131,6 +131,10 @@ export function Requester({ approval, labels }: { approval: ApprovalItem; labels
     )
   } else if (by?.kind === "operator") {
     parts.push(label(labels, "requester.local"))
+  } else if (by?.kind === "appDevice") {
+    parts.push(fill(label(labels, "requester.appDevice"), { app: cleanText(by.appId, 120), key: cleanText(by.deviceShort, 12) }))
+  } else if (by?.kind === "unrecognised") {
+    parts.push(label(labels, "requester.unrecognised"))
   } else if (!approval.forSession) {
     parts.push(label(labels, "unknown"))
   }

@@ -109,6 +109,7 @@ own `tools:`.
   most. `telegramUserId`, `botAlias`, `sessionTtlMs`, `exp`, `kind`, `appId`
   (and the audit stamps `authIp`, `authUaHash`) are reserved and refused, and
   `sessionId` must come through its own argument, not through `claims`.
+  The `approvalId` claim is only accepted for the approval page app.
 
 At least one of `sessionId` or a non-empty `claims` is required. A link with
 no `sessionId` claim reads no session over HTTP; it only calls the tools the
@@ -151,7 +152,7 @@ What a link-SESSION token can reach, and nothing more:
   for such an id either. A token may carry both `sessionId` and
   `browserSessionId`; each keeps its own rule.
 - **One daemon approval**, for a token with an `approvalId` claim (pass it
-  through `claims`): `GET /approvals/<approvalId>` reads that approval (the
+  through `claims`; the token's app must be the approval page app): `GET /approvals/<approvalId>` reads that approval (the
   same record the route returns to the operator, no card ticket) and
   `POST /approvals/<approvalId>/decision/telegram` with
   `{"decision":"approve"|"deny"}` decides it through the `telegram` channel.
@@ -221,9 +222,11 @@ adapter runs it (`packages/runtime/src/agent-projection.ts`):
 | AGENT.md field | Becomes | When the harness can't take it |
 | --- | --- | --- |
 | body + `persona` (inline) + `boundaries` + `traits` | one instructions text (the same rendering mastra-agent uses) — on the adapter's system-prompt channel when its manifest declares one: claude-code via ACP `_meta.systemPrompt.append`, opencode via an `instructions` file, codex via `developer_instructions` in `CODEX_CONFIG`, pi via `--append-system-prompt` (an argv value, so the text is visible in the process list), hermes via the bundled agentproto plugin while that plugin is installed + enabled (`agentproto adapters hermes-plugin install --enable`, ≤ 7500 chars — re-checked on every spawn, so installing takes effect without a daemon restart) | every adapter with no declared channel — and hermes without its plugin, or with text over its 7500-char limit — the text rides the first prompt's prefix and a `session:harness-warning` says so (the hermes warning names the install command / the limit) — same for a sandbox spawn, whose box starts its own adapter build |
-| `tools` (string ids) | the daemon gateway mount, scoped with `?allowTools=` (deferred loading off) — mounted for ANY adapter | the harness's own native tools stay available (warned); no daemon `/mcp` URL or a caller-supplied `mcpServers` ⇒ warned as not applied |
+| `tools` (string ids) | the daemon gateway mount, scoped with `?allowTools=` (deferred loading off) — mounted for ANY adapter. A `tools` key is a declaration whatever its value. A list that admits no daemon tool (`tools: []`, `allow: []` on the daemon server, every listed name denied, or only entries with no gateway name) gives the session no daemon tool and no gateway mount, with a warning. A list that names only another MCP server leaves the default gateway, and no `tools` key leaves it too | the harness's own native tools stay available (warned) unless the card [turns them off](#an-agent-without-built-in-tools); no daemon `/mcp` URL or a caller-supplied `mcpServers` ⇒ warned as not applied |
 | `skills` (string ids) | the spawn's `skills` — session-skill delivery (claude-code, opencode) or the adapter's `skills` option (hermes) | warned as not delivered |
 | `model` | the spawn model (`app_run`'s `model` arg wins) | — |
+
+**Tool names written with dots.** An app's exposed tool is `<prefix>_<name>` (for example `ledger_list`), and a manifest may name it with dots (`ledger.list`, or `ledger.*` for a family). The daemon matches such a name, when the mount is built, to the exposed tool it stands for, with the same rule that spells the exposed names. In an allow list, exactly one match admits that tool; none, or several, admit no exposed tool and the daemon warns with the name. In a deny list every match is refused, so a refusal holds whichever way the name is written. A `*` entry written with dots stands for the exposed tools it covers, never for a daemon tool. The entry as written is kept too (it names only itself), a name with no dot or a `skill.<name>` entry is unchanged, and an empty list still admits nothing. The refusals an agent's `deny` entries produce are resolved the same way, so a refusal holds at the mount, on the app route and at the `app_tool_call` door. Opting in to a `write` or `approve` exposed tool is not changed: it takes the exact exposed name under `{ kind: mcp, server: agentproto, allow }`, so a dotted name never opens one.
 
 Structured `{ ref }` tool/skill entries have no id to pass on and are warned
 about. Nothing is dropped silently: every gap is a `session:harness-warning`
@@ -233,6 +236,104 @@ The daemon hands the AGENT.md **path** only to an adapter whose manifest
 declares `metadata.agentManifestOption` (the id of the option that takes the
 path). An option merely *named* `agent` is not enough — antigravity's `agent`
 is an `agy` agent name, and gets the projection like any other harness.
+
+## An agent without built-in tools
+
+A coding agent comes with tools of its own (shell, file edits, web access),
+which the `tools` list does not cover. An agent that only needs daemon tools can
+drop them all:
+
+```yaml
+---
+schema: agent/v1
+id: clerk
+description: Files the inbox.
+model: auto
+tools: [app_data_read, app_data_write]
+metadata:
+  agentproto:
+    nativeTools: none
+---
+```
+
+- `none` is the only value, and it needs a `tools` list in the same card
+  (`tools: []` is one). Anything else is refused when the agent starts.
+- The daemon either starts the harness that way or refuses with
+  `native_tools_unenforceable` (status 400 over HTTP); it never starts it with its
+  tools on. This holds
+  for `app_run`, `agent_start`, workflow steps and scheduled starts, and stays
+  with the session when it is restarted, resumed, continued or handed off. A
+  session it opens with `agent_start` is held to the same setting.
+- Claude Code, Codex and OpenCode support it, each on the exact version its
+  adapter pins, and Codex not on Windows for now. With `model: auto`, a harness
+  that cannot do it is skipped for the next one.
+- It works on this machine only, not in a sandbox or a cloud agent.
+- The harness also leaves aside configuration that could bring tools back: Codex
+  starts from its own fresh `config.toml` instead of yours, and OpenCode ignores
+  the project's `opencode.json` and the servers of `OPENCODE_CONFIG_CONTENT`. A
+  server from your global OpenCode config may still start, but the agent cannot
+  call its tools.
+
+## Letting the machine choose the harness
+
+An app meant for other people's machines should not name a harness, a model or
+an account. AIP-42 requires `model`, so write `model: auto` and leave
+`metadata.harness` out:
+
+```yaml
+---
+schema: agent/v1
+id: auditor
+description: Audits a site.
+model: auto
+---
+```
+
+When `app_run` is also called without `harness`, `model` or `access`, the
+daemon tries these in order and keeps the first that is installed and starts:
+
+1. the harnesses you gave a default preset (`harness_preset_set_default`);
+2. Claude Code, then Codex, when you are signed in (its own login, an enabled
+   auth profile, or `defaults.harnesses.<slug>.auth`);
+3. an API key alone: Claude Code (stored Anthropic key or profile), Codex
+   (OpenAI key), then the Claude Agent SDK (Anthropic key, stored, in a profile
+   or in the daemon's environment). Claude Code does not use a key found only in
+   the environment.
+
+App sessions are confined, so a harness that works in your terminal may not
+start for an app. It is then skipped for the next one, before any prompt is
+sent; so is a harness whose login no longer resolves. Any other refusal, such as
+a default preset whose profile is disabled, stops the run with its own message
+instead of moving to another account. Each entry of `sessions[]` in the `app_run` and `app_status` results
+carries the chosen `harness` and a `harnessReason`, which also names what was
+skipped. If nothing starts, the error says what to sign in to or store.
+Credentials are only checked for presence; no token is copied or logged.
+
+App sessions do not run on Hermes for now, because a Hermes session shares state
+from the user's own Hermes home. An app or a workflow step that names it gets an
+error asking for another agent, and a default Hermes preset is skipped for the
+next harness. Support returns once an app session gets its own state. Hermes
+sessions you start yourself are not affected.
+
+App sessions do not receive your shared toolchain and credential files. Two
+consequences:
+
+- **The agent must be installed.** `agentproto install claude-code` (or `codex`,
+  `opencode`) installs the version an app runs. When it is missing,
+  the session is refused with the command to run, or skipped for the next
+  harness if the machine was choosing.
+- **Your git, GitHub and npm settings and logins are not there.** `git` works on
+  the app's own files, but has no author name unless the app sets one, and a
+  `git push`, a `gh` command or a private npm package that relied on your login
+  fails. A package manager needs a cache in the app's data directory.
+
+Sessions you start yourself are not affected.
+
+Naming any harness, model or account, in the AGENT.md or in the call, turns
+this off and keeps the resolution described above. An adapter that reads the
+AGENT.md itself (`mastra-agent`) is never chosen, because it needs a real model
+there. Workflow steps do not choose a harness yet: a step or its agent must
+still name one.
 
 ## See also
 

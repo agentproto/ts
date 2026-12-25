@@ -1754,3 +1754,31 @@ describe("buildCatalogModels — harness that authenticates itself (own CLI logi
     expect(widened?.runnable).toBe(false)
   })
 })
+
+describe("buildCatalogModels — OpenCode's free models need no credential", () => {
+  const models = [
+    { id: "opencode/big-pickle", provider: "opencode" },
+    { id: "opencode/claude-fable-5", provider: "opencode" },
+  ]
+  const authDescriptor = { modelDerivedApiKey: true }
+  const runnable = (slug: string, adapter?: string) =>
+    buildCatalogModels({
+      adapters: [{ slug, models, authDescriptor }],
+      profiles: [],
+      query: { ...(adapter ? { adapter } : {}), runnableOnly: true },
+    }).vendors.flatMap(v => v.products.flatMap(p => p.routes.map(r => ({ product: p.product, ...r }))))
+
+  it("a free model is runnable with no profile, a paid one is not", () => {
+    const rows = runnable("opencode", "opencode")
+    expect(rows.map(r => r.product)).toEqual(["big-pickle"])
+    expect(rows[0]?.eligibleProfiles).toEqual([])
+  })
+
+  it("does not extend to another harness on the same endpoint", () => {
+    expect(runnable("other-harness", "other-harness")).toEqual([])
+  })
+
+  it("does not make the row runnable in a listing that names no harness", () => {
+    expect(runnable("opencode")).toEqual([])
+  })
+})

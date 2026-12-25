@@ -356,7 +356,7 @@ describe("the page says what it showed", () => {
     const res: { status?: number; body?: string } = {}
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: "POST", url: `/approvals/${id}/decision`, headers: { "content-type": "application/json" }, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage
     const r = { writeHead(st: number) { res.status = st; return r }, getHeader: () => undefined, setHeader() {}, end(t?: string) { res.body = t } }
-    const link = { action: "decide", approvalId: id, auth: { appId: "app", telegramUserId: "owner", claims: { approvalId: id } }, actorId: "owner" }
+    const link = { action: "decide", approvalId: id, auth: { appId: "@agentproto/session-chat", telegramUserId: "owner", claims: { approvalId: id } }, actorId: "owner" }
     await handleApprovals(req, r as unknown as ServerResponse, "/approvals", e, { token: "tok", webOrigins: [], link: link as never, linkActorIds: ["owner"], linkChannel: WEB_CLICK_CHANNEL })
     return res
   }

@@ -21,11 +21,13 @@
  * Timeout: 10 s per attempt. All errors are swallowed — the notifier never
  * throws into the session's hot path.
  *
- * Of the daemon-scoped `cron:*` events, ONLY `cron:unhealthy` is relayed (to
- * the global URL — cron events carry no sessionId). `cron:fired` /
- * `cron:succeeded` / `cron:failed` stay filtered: relaying every fire would
- * spam whatever the operator's global URL feeds (e.g. a Telegram relay) on a
- * schedule that can be every 20 minutes.
+ * Of the daemon-scoped `cron:*` events, only `cron:unhealthy` and a
+ * `cron:failed` marked `declared` are relayed (to the global URL — cron events
+ * carry no sessionId). A `declared` failure is one the run's own session
+ * announced with `message_parent` kind "blocker" that no live owner or creator
+ * heard. `cron:fired` / `cron:succeeded` and any other `cron:failed` stay
+ * filtered: relaying every fire would spam whatever the operator's global URL
+ * feeds (e.g. a Telegram relay) on a schedule that can be every 20 minutes.
  */
 
 import { agentprotoHome } from "./agentproto-home.js"
@@ -34,6 +36,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { SessionEvent, SessionAwaitingQuestion } from "./sessions/event-bus.js"
 import { decodeWhsecSecret, signWebhook } from "./webhook-egress/signing.js"
+import { setOperatorChannelProbe } from "./automation/declared-failure.js"
 
 export interface WebhookNotifier {
   /** Register a per-session URL (called from agent_start), with an optional
@@ -127,6 +130,10 @@ export function createWebhookNotifier(opts?: {
     return opts?.globalUrl ? buildGlobalTarget(opts.globalUrl, opts.globalSecret || undefined) : undefined
   }
 
+  // Lets a scheduled run's failure declaration tell its session whether the
+  // operator will hear it (the latest notifier built is the daemon's).
+  setOperatorChannelProbe(() => resolveGlobalTarget() !== undefined)
+
   const post = async (target: Target, payload: NotifyPayload): Promise<void> => {
     // `body` stays the plain string fetch always sent — only the signature
     // (when there's a secret) is computed over its exact UTF-8 bytes, so
@@ -201,6 +208,20 @@ export function createWebhookNotifier(opts?: {
           consecutiveFailures: ev.consecutiveFailures,
           outcome: ev.lastOutcome,
           reason: ev.reason,
+        })
+        return
+      }
+
+      if (ev.type === "cron:failed" && ev.declared) {
+        const globalTarget = resolveGlobalTarget()
+        if (!globalTarget) return
+        void post(globalTarget, {
+          event: ev.type,
+          jobId: ev.jobId,
+          label: ev.label,
+          ts: ev.ts,
+          reason: "declared-failure",
+          error: ev.error,
         })
         return
       }

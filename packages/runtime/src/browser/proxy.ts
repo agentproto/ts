@@ -28,8 +28,8 @@
  * `maxHeight`; Bureau's recorder is driven by `fps` and `format`).
  *
  * Every successful proxied result carries the `deprecated` marker in `_meta`
- * (never in a `structuredContent` the upstream did not send); a Bureau tool error
- * is returned unchanged (a caller relies on its own code, e.g.
+ * (never in a `structuredContent` the upstream did not send); a Bureau tool error,
+ * returned or thrown, is passed unchanged (a caller relies on its own code, e.g.
  * `browser:not_owner`).
  */
 
@@ -346,7 +346,7 @@ type BureauCall =
 /**
  * Call one Bureau tool on behalf of a daemon tool. A transport failure (no
  * import, not connected) becomes an error naming Bureau; a Bureau tool error
- * is handed back unchanged as `error`.
+ * (an `isError` result or a thrown one) is handed back unchanged as `error`.
  */
 async function callBureau(input: {
   proxy: BrowserProxyCaller
@@ -363,6 +363,7 @@ async function callBureau(input: {
     input.callerSessionId ? { callerSessionId: input.callerSessionId } : undefined,
   )
   if (!outcome.ok) {
+    if (outcome.answered) return { ok: false, error: errorResult(outcome.error) }
     return { ok: false, error: errorResult(bureauUnavailableMessage(input.toolName, input.alias, outcome.error)) }
   }
   // A Bureau tool error is the caller's evidence (browser:not_owner,

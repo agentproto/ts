@@ -37,8 +37,6 @@
  */
 
 import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
-import { join } from "node:path"
-import { rmSync } from "node:fs"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
@@ -70,14 +68,16 @@ import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
-import { createRulesChangeGlue, type RulesChangeHooks } from "./rules-change/engine-glue.js"
+import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
+import { createDeviceGrantGlue, sameAppDevice, type DeviceGrantMark } from "./device-grant/engine-glue.js"
+import { auditActorOf } from "./requester.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
 import {
   defaultApprovalsHomeDir,
-  loadAllApprovals,
+  loadAllApprovals, removeApprovalDir,
   loadAllCardTickets,
   hasRelayedMarker,
   loadAllRelayOutbox,
@@ -172,8 +172,8 @@ export interface ApprovalRequestInput {
   /** One call, one request: the operation, subjects, repeat and refusal rules. Daemon code only;
    *  absent, the request opens as it always did (`request-intake/admit.ts`). */
   intake?: RequestIntake
-  /** Only the daemon's rules-proposal tool holds one; the kind `rules_change` opens with nothing else. */
-  ruleChangeMark?: RulesChangeMark
+  /** Only the daemon's rules-proposal tool holds the first, and its device-grant routes the second; `rules_change` and `app_device_grant` open with nothing else. */
+  ruleChangeMark?: RulesChangeMark; deviceGrantMark?: DeviceGrantMark
 }
 
 export interface ApprovalsEngineOptions {
@@ -269,7 +269,7 @@ export interface ApprovalCancelOptions {
 function sameRequester(a: ApprovalRequester, b: ApprovalRequester): boolean {
   // Known gap: the shared `claude-desktop` name compares equal across Desktop conversations.
   if ("sessionId" in a && "sessionId" in b) return a.sessionId === b.sessionId
-  return "operator" in a && "operator" in b
+  return ("operator" in a && "operator" in b) || sameAppDevice(a, b)
 }
 
 const normalizeAgent = (raw: string | undefined): string | undefined => {
@@ -288,6 +288,8 @@ export interface ApprovalDecideEvidence {
   actorId?: string
   /** The surface showed the whole request (the approval page). A request that needs it cannot be approved without. */
   fullView?: true
+  /** The mark of a decision given at the terminal (`rules-change/terminal-mark.ts`); the engine reads it through its rules glue and nothing else. */
+  terminal?: unknown
   /** Why the person refused. Read on a refusal only; anything but text is ignored, and the text is masked and bounded ({@link refusalReason}). */
   reason?: string
 }
@@ -485,7 +487,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   // never widens it.
   const enabledChannels: ApprovalChannel[] = []
   for (const channel of opts.channels ?? []) {
-    if (!enabledChannels.includes(channel)) enabledChannels.push(channel)
+    // The terminal is never enabled by a list: a request carries it only when the daemon opened it as a rules change.
+    if (channel !== OPERATOR_TERMINAL_CHANNEL && !enabledChannels.includes(channel)) enabledChannels.push(channel)
   }
 
   const { ticketChannel } = opts
@@ -524,10 +527,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     for (const resolve of list) resolve(record)
   }
 
+  const deviceGlue = createDeviceGrantGlue() // before `emit`, which tells it a request ended
   const emit = (
     type: "approval:requested" | "approval:decided" | "approval:consumed" | "approval:expired" | "approval:cancelled",
     record: ApprovalRecord,
   ): void => {
+    if (type === "approval:expired" || type === "approval:cancelled" || type === "approval:decided") deviceGlue.forget(record.id) // every decision path emits after its glue step
     const ts = new Date().toISOString()
     const base = { approvalId: record.id, ...(record.taskId ? { taskId: record.taskId } : {}), ts }
     if (type === "approval:requested") {
@@ -627,7 +632,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   /** The decision is the owner's only when the host says so. */
   const isOwnerDecision = (channel: ApprovalChannel, actorId: string | undefined): boolean =>
-    opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId)
+    rulesGlue.isTerminalOwner(channel, actorId) || (opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId))
 
   /** The enabled channels on which the owner can be recognised. */
   const ownerChannels = (): ApprovalChannel[] => enabledChannels.filter(c => opts.owner?.channels.includes(c) === true)
@@ -659,7 +664,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
-    rulesGlue.assertMayOpen(input)
+    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -667,7 +672,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: liveRecords(), recognisedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
+        { records: liveRecords(), recognisedOperatorOfSession, ...rulesGlue.admitChannels(input, enabledChannels, ownerChannels()), ownerHint: opts.ownerHint },
         input.intake,
         requester,
         {
@@ -694,7 +699,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       throw new ApprovalError("no_agent_identity", "consumableByAgent needs a requesting session that carries an agent identity (label)")
     }
     if ("sessionId" in requester) requester = agentId ? { sessionId: requester.sessionId, agentId } : { sessionId: requester.sessionId }
-    const id = `apr_${randomUUID().replace(/-/g, "").slice(0, 20)}`
+    const id = `${deviceGlue.idPrefixOf(input.kind)}${randomUUID().replace(/-/g, "").slice(0, 20)}`
     const requestedChannels =
       approverOperator !== undefined ? [] : channelsOverride ? [...channelsOverride] : input.channels && input.channels.length > 0
         ? input.channels.filter(c => enabledChannels.includes(c))
@@ -807,7 +812,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       writePayload(homeDir, id, canonicalJson)
       writeApprovalRecord(homeDir, record)
     } catch (error) {
-      rmSync(join(homeDir, id), { recursive: true, force: true })
+      removeApprovalDir(homeDir, id)
       throw error
     }
     approvals.set(id, record)
@@ -955,7 +960,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         final = { ...final, consents: [...(final.consents ?? []), consent] }
       }
       const rulesOutcome = signaturePath && record.decision ? await rulesGlue.afterApproval(final, getPayload(final.id), isOwnerDecision(record.decision.channel, record.decision.actorId)) : undefined
-      if (rulesOutcome) final = { ...(approvals.get(final.id) ?? final), rulesOutcome }
+      final = deviceGlue.afterDecision(rulesOutcome ? { ...(approvals.get(final.id) ?? final), rulesOutcome } : final, signaturePath !== undefined && record.decision !== undefined && isOwnerDecision(record.decision.channel, record.decision.actorId))
       approvals.set(final.id, final)
       writeApprovalRecord(homeDir, final)
       emit("approval:decided", final)
@@ -1004,7 +1009,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
       if (out) return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
     }
-    const record = decideCore(id, decision, channel, evidence.actorId, decision === "deny" ? refusalReason(evidence.reason) : undefined)
+    const record = decideCore(id, decision, channel, rulesGlue.actorFor(channel, evidence), decision === "deny" ? refusalReason(evidence.reason) : undefined)
     return finishDecide(record, evidence, signedUrlToken)
   }
 
@@ -1281,7 +1286,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
     // The local operator principal may withdraw anyone's pending request; a
     // session still only its own (`approval_cancel` never sets the override).
-    const operatorOverride = opts?.operatorOverride === true && "operator" in requester
+    const operatorOverride = opts?.operatorOverride === true && "operator" in requester && !("appDevice" in existing.requestedBy)
     if (!operatorOverride && !sameRequester(existing.requestedBy, requester)) {
       throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
     }
@@ -1303,9 +1308,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     emit("approval:cancelled", record)
     notifyWaiters(record)
     await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      ...("sessionId" in requester
-        ? { actorKind: "agent" as const, actorId: requester.sessionId }
-        : { actorKind: "operator" as const, actorId: "local" }),
+      ...auditActorOf(requester),
       entityType: "approval",
       entityId: payloadRelativePath(record.id),
       // The audit grammar is `<entity>.<verb>` (like `approval.denied`): the
@@ -1418,7 +1421,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     request: (input, requester) => publicRecord(request(input, requester)),
     openRequest: (input, requester) => {
       const out = openRequest(input, requester)
-      rulesGlue.noteOpened(input, out.record)
+      rulesGlue.noteOpened(input, out.record); deviceGlue.noteOpened(input, out.record)
       return { record: publicRecord(out.record), reused: out.reused }
     },
     findReusable: query => publicRecord(findReusable(liveRecords(), query)),

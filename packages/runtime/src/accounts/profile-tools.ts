@@ -556,12 +556,13 @@ export function registerAuthProfileTools(server: McpServer): void {
     "Import a credential DISCOVERED by `auth_discover_credentials` into a " +
       "named auth profile (WS6). Materializes source-backed where possible " +
       "(claude-code → the self-refreshing `claude-code-oauth` source; " +
-      "codex → its external file-based login source), else COPIES " +
-      "the located api-key (env / `~/.hermes/config.yaml`) into the keychain. " +
+      "codex → its external file-based login source); a Hermes api-key is " +
+      "LINKED to the Hermes `config.yaml` and read from there at use, never " +
+      "copied; only an api-key from the environment is COPIED into the keychain. " +
       "The method is fixed by `origin` — a subscription bearer can never be " +
       "stored as an api-key. Refuses unless the credential is STILL discovered " +
       "right now. The secret is INPUT-only: the response carries non-secret " +
-      "metadata + a one-way `fingerprint` and the stamped `origin` (never the " +
+      "metadata (plus a one-way `fingerprint` for a copied key) and the stamped `origin` (never the " +
       "credential). Rejects a duplicate id.",
     {
       origin: z

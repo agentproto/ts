@@ -11,6 +11,8 @@ import { withRunApp } from "../../../orchestration/run-launchers-context.js"
 import { withReservedActCounting } from "../../../operator-proof/reserved-acts.js"
 import { APP_DOORS, appDoorRefusal, earlyInstallRefusal, hideIsolatedRuns, installRefusal, installRoutines, installRunApps, installIsolation, isolatedAppRefusal, runWithReach } from "../reach.js"
 import { labelOfApp, readIsolationSetting } from "../settings.js"
+import { installAppSessionSource } from "../../session-refusals/lookup.js"
+import { boundaryMeta } from "../../boundary.js"
 
 const RULES = "@acme/rules-desk"
 const OTHER = "@acme/other-desk"
@@ -104,7 +106,7 @@ describe("the tools", () => {
       ["app_data_read", { appId: RULES }], ["app_data_write", { appId: RULES }], ["app_data_list", { appId: RULES }],
       ["app_data_migrate", { appId: RULES }], ["app_data_relocate", { appId: RULES }], ["app_external_list", { appId: RULES }],
       ["app_external_read", { appId: RULES }], ["app_link_mint", { appId: RULES }], ["app_apply", { appId: RULES }],
-      ["app_unapply", { appId: RULES }], ["app_uninstall", { appId: RULES }], ["app_resync", { appId: RULES }], ["app_run", { appId: RULES }],
+      ["app_unapply", { appId: RULES }], ["app_uninstall", { appId: RULES }], ["app_resync", { appId: RULES }], ["app_setup_run", { appId: RULES }], ["app_setup_status", { appId: RULES }], ["app_run", { appId: RULES }],
       ["app_status", { appRunId: "run-1" }], ["app_stop", { appRunId: "run-1" }], ["app_state_get", { appId: RULES }],
       ["app_state_list", { appId: RULES }], ["app_state_append", { appId: RULES }], ["app_artifact_get", { appId: RULES }],
       ["app_skill_get", { appId: RULES }], ["app_updates", { appId: RULES }], ["approval_request", { appId: RULES }],
@@ -176,12 +178,13 @@ describe("the event log of a run follows the run", () => {
 })
 
 describe("the routines and jobs of an app are judged on the app they were made for", () => {
-  const lookup = (settled: boolean) => ({ appsOfRoutine: (ref: string) => (ref === `${RULES}/nightly` ? [RULES] : []), appsOfJob: (id: string) => (id === "job-1" ? [RULES] : []), routineOfJob: () => undefined, settled: () => settled })
+  const lookup = (settled: boolean) => ({ appsOfRoutine: (ref: string) => (ref === `${RULES}/nightly` ? [RULES] : []), appsOfJob: (id: string) => (id === "job-1" ? [RULES] : []), routineOfJob: () => undefined, settled: () => settled, jobOf: () => undefined })
   it("routine_set_enabled, cron_update and cron_delete: a page is refused for the app's routine and job, an operator with no Origin is not, other jobs are unchanged", () => {
     isolate()
     const undo = installRoutines(lookup(true))
     try {
-      const calls: Array<[string, Record<string, unknown>]> = [["routine_set_enabled", { ref: `${RULES}/nightly`, enabled: true }], ["cron_update", { jobId: "job-1", active: true }], ["cron_delete", { jobId: "job-1" }]]
+      const calls: Array<[string, Record<string, unknown>]> = [["routine_set_enabled", { ref: `${RULES}/nightly`, enabled: true }], ["cron_update", { jobId: "job-1", active: true }], ["cron_delete", { jobId: "job-1" }],
+        ["cron_update", { id: "job-1", active: true }], ["cron_delete", { id: "job-1" }], ["cron_delete", { jobId: "other-job", id: "job-1" }]]
       for (const [tool, args] of calls) {
         expect(asRequest("http://evil.example", undefined, () => appDoorRefusal(tool, args))?.code, tool).toBe("app_isolated")
         expect(asRequest(undefined, proofs.operator, () => appDoorRefusal(tool, args)), tool).toBeUndefined()
@@ -247,6 +250,17 @@ describe("the other doors named by the review", () => {
       writeFileSync(join(dir, ".agentproto", "APP.md"), `---\nschema: app/v1\nid: "${OTHER}"\n---\n`)
       expect(await asRequest("http://evil.example", undefined, () => earlyInstallRefusal(dir, () => undefined))).toBeUndefined()
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it("a session of an app names an installed app by its old id too", () => {
+    isolate()
+    const meta = boundaryMeta({ appId: OTHER, root: "/apps/other", readOnly: [], writable: [], hidden: [], enforce: "best-effort" })
+    const sessions = { get: (id: string) => (id === "of-other" ? { meta } : undefined) }
+    installAppSessionSource({ sessions, declaringApp: () => undefined, appOfRun: () => undefined, appOfAppRun: () => undefined, isInstalled: () => true, maintenanceAppDir: () => undefined })
+    const status = (appId: string) => asRequest(undefined, { kind: "session", sessionId: "of-other" }, () => appDoorRefusal("app_setup_status", { appId })?.code)
+    for (const id of ["@agentproto/session-chat", "@agentik/session-chat"]) expect(status(id), id).toBeUndefined()
+    for (const id of [RULES, "@acme/ghosts"]) expect(status(id), id).toBe("app_isolated")
+    restore?.(); isolate(["@agentproto/session-chat"])
+    for (const id of ["@agentproto/session-chat", "@agentik/session-chat"]) expect(status(id), `${id}, isolated`).toBe("app_isolated")
   })
   it("what a stop puts back is only its own installation", () => {
     const a = installIsolation(input([RULES]))

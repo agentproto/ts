@@ -29,7 +29,7 @@
 import { createHash } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { extname, join, relative, sep } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import type { Grant } from "@agentproto/policy"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
@@ -272,8 +272,8 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
     }
     let data: Record<string, unknown>
     try {
-      // matter() caches by content; a copy keeps the cached object untouched.
-      data = JSON.parse(JSON.stringify(matter(skillText).data)) as Record<string, unknown>
+      // A JSON round trip keeps plain data only.
+      data = JSON.parse(JSON.stringify(readFrontMatter(skillText).data)) as Record<string, unknown>
     } catch {
       return { ok: false, id: entry.id, reason: `${SKILL_FILE} frontmatter is not valid YAML` }
     }

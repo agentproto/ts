@@ -2,14 +2,20 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import type { SandboxSpec } from "@agentproto/sandbox"
 import { isSandboxBoxGoneError, SandboxBoxGoneError } from "@agentproto/sandbox"
 
-const { sandboxCreateMock, sandboxConnectMock, sandboxGetInfoMock } = vi.hoisted(() => ({
+const { sandboxCreateMock, sandboxConnectMock, sandboxGetInfoMock, sandboxPauseMock } = vi.hoisted(() => ({
   sandboxCreateMock: vi.fn(),
   sandboxConnectMock: vi.fn(),
   sandboxGetInfoMock: vi.fn(),
+  sandboxPauseMock: vi.fn(),
 }))
 
 vi.mock("e2b", () => ({
-  Sandbox: { create: sandboxCreateMock, connect: sandboxConnectMock, getInfo: sandboxGetInfoMock },
+  Sandbox: {
+    create: sandboxCreateMock,
+    connect: sandboxConnectMock,
+    getInfo: sandboxGetInfoMock,
+    pause: sandboxPauseMock,
+  },
   SandboxNotFoundError: class SandboxNotFoundError extends Error {
     constructor(message?: string) {
       super(message)
@@ -42,6 +48,7 @@ describe("e2bSandboxProvider.connect", () => {
   beforeEach(() => {
     sandboxCreateMock.mockReset()
     sandboxConnectMock.mockReset()
+    sandboxGetInfoMock.mockReset()
     fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
   })
@@ -202,25 +209,102 @@ describe("e2bSandboxProvider.connect", () => {
     expect(resumed.lifetimeMs).toBe(10 * 60_000)
   })
 
-  it("never leaks the box when a reconnect's daemon never becomes healthy (kills, then rethrows)", async () => {
-    const sandbox = fakeSandbox()
-    sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockRejectedValue(new Error("connect refused")) // never healthy
-
-    const { e2bSandboxProvider } = await import("../provider.js")
-    const reconnectSpec: SandboxSpec = {
+  describe("a failed connect never destroys the box", () => {
+    const failFast: SandboxSpec = {
       provider: "e2b",
-      config: {
-        healthProbeTimeoutMs: 0,
-        daemonReadyTimeoutMs: 5,
-        pollIntervalMs: 5,
-        updateCliOnBoot: false,
-      },
+      config: { healthProbeTimeoutMs: 0, daemonReadyTimeoutMs: 5, pollIntervalMs: 5, updateCliOnBoot: false },
     }
+    const failConnect = async (sandbox: ReturnType<typeof fakeSandbox>): Promise<Error> => {
+      sandboxConnectMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValue(new Error("connect refused")) // never healthy
+      const { e2bSandboxProvider } = await import("../provider.js")
+      return e2bSandboxProvider.connect!("sbx_abc", failFast, { env: {} }).then(
+        () => expect.unreachable("connect should have failed"),
+        (err: Error) => err,
+      )
+    }
+
+    it("leaves a box that was running as it is, and says it is still there", async () => {
+      sandboxGetInfoMock.mockResolvedValue({ state: "running" })
+      const sandbox = fakeSandbox()
+      const err = await failConnect(sandbox)
+
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      expect(sandbox.pause).not.toHaveBeenCalled()
+      expect(err.message).toMatch(/did not become healthy/)
+      expect(err.message).toMatch(/"sbx_abc" was not destroyed and still exists/)
+      expect(err.message).toMatch(/up to 45 min/)
+      expect(isSandboxBoxGoneError(err)).toBe(false)
+    })
+
+    it("pauses again a box this connect woke up", async () => {
+      sandboxGetInfoMock.mockResolvedValue({ state: "paused" })
+      const sandbox = fakeSandbox()
+      const err = await failConnect(sandbox)
+
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      expect(sandbox.pause).toHaveBeenCalledWith({ keepMemory: true })
+      expect(err.message).toMatch(/still exists.*paused again/)
+    })
+
+    it("says the box is still running when it could not be paused again", async () => {
+      sandboxGetInfoMock.mockResolvedValue({ state: "paused" })
+      const sandbox = fakeSandbox({ pause: vi.fn(async () => Promise.reject(new Error("e2b API 503"))) })
+      const err = await failConnect(sandbox)
+
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      expect(err.message).toMatch(/did not become healthy/)
+      expect(err.message).toMatch(/up to 45 min/)
+    })
+
+    it("does not pause a box whose earlier state is unknown", async () => {
+      sandboxGetInfoMock.mockRejectedValue(new Error("e2b API 503"))
+      const sandbox = fakeSandbox()
+      await failConnect(sandbox)
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      expect(sandbox.pause).not.toHaveBeenCalled()
+    })
+
+    it("keeps the box when re-arming its lifetime fails", async () => {
+      const sandbox = fakeSandbox({ setTimeout: vi.fn(async () => Promise.reject(new Error("e2b API 503"))) })
+      const err = await failConnect(sandbox)
+      expect(sandbox.kill).not.toHaveBeenCalled()
+      expect(err.message).toMatch(/503.*"sbx_abc" was not destroyed/s)
+    })
+
+    it("reports a box that vanished during the connect as gone, not as still there", async () => {
+      const { SandboxNotFoundError } = await import("e2b")
+      const sandbox = fakeSandbox({
+        setTimeout: vi.fn(async () => Promise.reject(new SandboxNotFoundError("Sandbox sbx_abc not found"))),
+      })
+      expect(isSandboxBoxGoneError(await failConnect(sandbox))).toBe(true)
+    })
+  })
+
+  it("a failed boot still destroys the box it created", async () => {
+    const sandbox = fakeSandbox()
+    sandboxCreateMock.mockResolvedValue(sandbox)
+    fetchMock.mockRejectedValue(new Error("connect refused"))
+    const { e2bSandboxProvider } = await import("../provider.js")
     await expect(
-      e2bSandboxProvider.connect!("sbx_abc", reconnectSpec, { env: {} }),
+      e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0, daemonReadyTimeoutMs: 5, pollIntervalMs: 5 } },
+        { env: {} },
+      ),
     ).rejects.toThrow(/did not become healthy/)
     expect(sandbox.kill).toHaveBeenCalledTimes(1)
+  })
+
+  it("pause(id) pauses through the control plane, without connecting", async () => {
+    const { SandboxNotFoundError } = await import("e2b")
+    const { e2bSandboxProvider } = await import("../provider.js")
+    sandboxPauseMock.mockResolvedValueOnce(true)
+    await e2bSandboxProvider.pause!("sbx_abc")
+    expect(sandboxPauseMock).toHaveBeenCalledWith("sbx_abc", expect.objectContaining({ keepMemory: true }))
+    expect(sandboxConnectMock).not.toHaveBeenCalled()
+
+    sandboxPauseMock.mockRejectedValueOnce(new SandboxNotFoundError("Sandbox sbx_abc not found"))
+    expect(isSandboxBoxGoneError(await e2bSandboxProvider.pause!("sbx_abc").catch(e => e))).toBe(true)
   })
 
   describe("expose: \"private\" (attachSandbox's token-gated path)", () => {

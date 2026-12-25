@@ -1,6 +1,7 @@
 /**
  * Shared wording for a harness slug that can't be used: a harness agentproto
- * removed ({@link removedHarnessMessage}), or one that didn't resolve because
+ * removed ({@link removedHarnessMessage}), one that cannot run an app's
+ * sessions ({@link appHarnessMessage}), or one that didn't resolve because
  * it's actually an auth-profile id (`~/.agentproto/auth-profiles.json`), e.g.
  * `harness: "claude-team"` where `access.profileRef` was meant.
  * Used by both the cron create-time check (`cron-scheduler.ts`) and
@@ -13,6 +14,9 @@
  * `adapter_not_found` until the next major, so this wording is the only place
  * that has to say the right word.
  */
+
+import { APP_BOUNDARY_META_KEY } from "./apps/boundary.js"
+import { APP_AGENT_META_KEY } from "./sessions/env.js"
 
 /**
  * Harnesses agentproto used to ship, by slug. The ONE list of removed slugs:
@@ -42,6 +46,55 @@ export function removedHarnessMessage(slug: string): string | undefined {
     `harness "${slug}" (${removed.was}) was removed from agentproto. ` +
     `Use harness "${removed.replacedBy}" instead. ${removed.note}`
   )
+}
+
+/**
+ * Harnesses that cannot run an app's sessions yet, by slug, with the reason
+ * the refusal gives. Only app sessions are concerned: a session the user starts
+ * runs on them as usual.
+ */
+const APP_UNSUPPORTED_HARNESSES: ReadonlyMap<string, string> = new Map([
+  [
+    "hermes",
+    "a Hermes session shares state from the user's own Hermes home. " +
+      "Support returns once an app session gets its own",
+  ],
+])
+
+/** Refusal code of a spawn that {@link appHarnessMessage} refuses. */
+export const APP_HARNESS_UNSUPPORTED = "app_harness_unsupported"
+
+/** Why an app's session cannot run on this harness and what to use instead, or
+ *  undefined when it can. For a caller that already knows it serves an app. */
+export function appHarnessMessage(slug: string): string | undefined {
+  const reason = APP_UNSUPPORTED_HARNESSES.get(slug)
+  if (reason === undefined) return undefined
+  return (
+    `app sessions do not run on harness "${slug}": ${reason}. ` +
+    'Choose another agent for this app, for example harness "claude-code" or "codex".'
+  )
+}
+
+/**
+ * {@link appHarnessMessage} for a recorded session, read from its `meta`.
+ * Reads the presence of the keys, not their content: a session whose recorded
+ * boundary no longer parses is still an app's, and so is one whose zones the
+ * host could not enforce.
+ */
+export function recordedAppHarnessMessage(
+  slug: string,
+  meta: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  const ofApp = meta?.[APP_BOUNDARY_META_KEY] !== undefined || meta?.[APP_AGENT_META_KEY] !== undefined
+  return ofApp ? appHarnessMessage(slug) : undefined
+}
+
+/** Why a recorded session cannot be started again on its harness, or undefined. */
+export function unusableHarnessMessage(
+  slug: string,
+  meta: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  return removedHarnessMessage(slug) ?? recordedAppHarnessMessage(slug, meta)
 }
 
 export type AuthProfileLookup = (id: string) => Promise<{ endpoint?: string } | undefined>

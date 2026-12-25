@@ -135,6 +135,11 @@ describe("the daemon's answer", () => {
     expect(a).toMatchObject({ id: "appr_9", category: "secret", categoryVerified: true, state: "pending", control: "host", reason: "declared-default", target: record.view.target })
     expect(a.source).toEqual({ type: "app", id: "forge", verified: true })
   })
+  it("reads the kind a request was opened with, and nothing when there is none", () => {
+    expect(readApproval({ ...record, kind: "rules_change" })!.kind).toBe("rules_change")
+    expect(readApproval({ ...record, kind: 4 })!.kind).toBeUndefined()
+    expect(readApproval({ ...record, kind: undefined })!.kind).toBeUndefined()
+  })
   it("a record with no view is kept, every fact absent (shown as unknown)", () => {
     const a = readApproval({ id: "old", status: "approved", category: "money", title: "t" }) as ApprovalItem
     expect(a.category).toBeUndefined()
@@ -200,7 +205,9 @@ describe("who asked, read from the record", () => {
   it("nothing recorded reads as absent", () => {
     expect(readApproval({ ...base })!.requester).toBeUndefined()
     expect(readApproval({ ...base, requestedBy: "x" })!.requester).toBeUndefined()
-    expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toBeUndefined()
+  })
+  it("a record that names a requester this page cannot read is unrecognised, never the operator", () => {
+    expect(readApproval({ ...base, requestedBy: { sessionId: "" } })!.requester).toEqual({ kind: "unrecognised" })
   })
 })
 

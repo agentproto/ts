@@ -16,6 +16,7 @@ import {
 } from "../apps/external.js"
 import type { AppRegistry } from "../apps/registry.js"
 import { appOperatorEnabled } from "../apps/app-operator.js"
+import { edgeVetted } from "./edge.js"
 import { injectStandaloneAppBridge } from "../apps/ui-apps.js"
 import { resolveAppUiBuildState } from "../apps/ui-build.js"
 import {
@@ -198,7 +199,8 @@ export async function handleAppUiPage(
   try {
     if (app?.ui) {
       const uiPath = app.ui.path
-      const operatorEnabled = appOperatorEnabled(app.appId)
+      // Never on an app's own host (`edge.ts`): an operator session is not offered there, whatever the app's setting.
+      const operatorEnabled = appOperatorEnabled(app.appId) && !edgeVetted(req)
       const st = await stat(uiPath)
       // Installable UI: tags depend on the request's path prefix and on the
       // app's icon list, so they ride in the cache key.
