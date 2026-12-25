@@ -367,9 +367,13 @@ describe("catalog build: paid catalog members (experimental)", () => {
   })
 
   it("a rebuild over such a base changes nothing, and --check agrees", async () => {
+    // An installable entry is written in the schema's key order (the build
+    // re-serialises what it parsed), so the base holds it in that order; keys,
+    // latestCoveredUrl and showcases are what is carried as written.
+    const canonicalEntry = AppCatalogEntrySchema.parse(entry({ appId: "alpha", version: "1.0.0" }))
     const { root, basePath, out } = await withBase({ keys: [{ keyId: "k1", publicKey: spki() }], latestCoveredUrl: "https://shop.example.test/latest" }, [
       showcase,
-      entry({ appId: "alpha", version: "1.0.0" }),
+      canonicalEntry,
     ])
     const e = await writeEntry(root, "alpha.entry.json", entry({ appId: "alpha", version: "1.0.0" }))
     expect((await runBuild([e, "--base", basePath, "--out", out])).code).toBe(0)
