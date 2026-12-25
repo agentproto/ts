@@ -126,8 +126,10 @@ export class McpToolError extends ToolError {
   /** Concatenated text content of the error result, if any. */
   readonly detail?: string
 
-  constructor(toolName: string, mode: McpConnectionMode, detail?: string, status?: number) {
-    const parsed = parseErrorText(detail)
+  constructor(toolName: string, mode: McpConnectionMode, detail?: string, status?: number, payload?: string) {
+    // `payload` is the raw error body when `detail` is only its message, so
+    // the code and retryable of the body are not lost.
+    const parsed = parseErrorText(payload ?? detail)
     super(
       parsed.code,
       `MCP tool "${toolName}" failed in ${mode} mode${detail ? `: ${detail}` : ""}`,
@@ -464,7 +466,7 @@ async function fetchBridgeEnvelope(
   }
 
   if (!res.ok) {
-    throw new McpToolError(name, "bridge", extractErrorMessage(body) ?? `HTTP ${res.status}`, res.status)
+    throw new McpToolError(name, "bridge", extractErrorMessage(body) ?? `HTTP ${res.status}`, res.status, JSON.stringify(body))
   }
   return { downgrade: false, envelope: body }
 }

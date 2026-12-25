@@ -277,6 +277,13 @@ describe("bridge → standalone downgrade", () => {
     expect(err400).toMatchObject({ status: 400, retryable: false })
   })
 
+  it("keeps the code and payload retryable of a bridge failure body", async () => {
+    const body = { error: "rate_limited", message: "slow down", retryable: true }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 400 })))
+    const err = await (await connectMcpApp()).callTool("t").catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: "rate_limited", retryable: true, status: 400, detail: "slow down" })
+  })
+
   it("openLink/onTeardown work without a host (no-op-safe), updateModelContext resolves with no host", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("refused")))
     const conn = await connectMcpApp()
