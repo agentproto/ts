@@ -50,7 +50,8 @@ export async function launcherRefusal(input: {
 /**
  * A workflow tool step (a daemon tool or a tool an app bundles) outside the recorded lists (allowTools, denyTools, profile) of a
  * session that started the run is refused, as the same session calling the tool through `createGuardedToolCall` would be. A tool
- * reachable under several names (`names`) is admitted when one of them is. A session that is gone is refused too; with no starting
+ * reachable under several names (`names`) is refused when any of them is denied, and otherwise admitted by the allow list and the
+ * profile when one of them is: denying one name is enough to refuse the tool. A session that is gone is refused too; with no starting
  * session at all, nothing is refused.
  *
  * A workflow an installed app declares (`declared`) was not written by the session that launched it: its steps are the path the app
@@ -67,12 +68,17 @@ export function listsRefusal(input: { tool: string; /** The names the tool is re
     if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
     const recorded = row.toolRestrictions
     const lists = effectiveToolLists({}, recorded === undefined || input.apps === undefined ? recorded : resolveDottedRecord(recorded, input.apps))
-    // A declared workflow: the deny list still refuses, the allow list and the profile give way to the app's declared steps.
-    if (input.declared === true && (input.names ?? [input.tool]).some(n => toolListsAdmit(n, { denyTools: lists.denyTools }))) {
-      if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) input.note?.(`tool "${input.tool}" is outside the allow list or profile of the session that started this run (${l.sessionId}); the step runs, because the workflow is one an installed app declares`)
+    const names = input.names ?? [input.tool]
+    // A deny on any of the names refuses the tool: it is the same tool under each of them.
+    const denied = names.find(n => lists.denyTools?.has(n))
+    if (denied !== undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): "${denied}" is in the deny list recorded for the session (denyTools)`
+    if (names.some(n => toolListsAdmit(n, { allowTools: lists.allowTools }))) continue
+    // A declared workflow: the allow list and the profile give way to the app's declared steps.
+    if (input.declared === true) {
+      input.note?.(`tool "${input.tool}" is outside the allow list or profile of the session that started this run (${l.sessionId}); the step runs, because the workflow is one an installed app declares`)
       continue
     }
-    if (!(input.names ?? [input.tool]).some(n => toolListsAdmit(n, lists))) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
+    return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): is outside the tool lists recorded for the session (allowTools/denyTools/profile)`
   }
   return undefined
 }

@@ -565,13 +565,14 @@ describe("the call token of a step when a launcher goes away", () => {
 })
 
 describe("a workflow started by a session whose tool lists exclude a bundled app tool", () => {
-  const stepFor = async (toolRestrictions: Record<string, unknown>) => {
+  const stepFor = async (toolRestrictions: Record<string, unknown>, declared?: boolean) => {
     const out = join(home, `probe-${Math.random().toString(36).slice(2)}.json`)
     const dir = await buildApp({ id: "@test/crm", prefix: "crm", script: `require("fs").writeFileSync(${JSON.stringify(out)},"ran");console.log(JSON.stringify({listed:true}))` })
     const { resolveAppToolsForWorkflow } = await import("../apps/workflow-tools.js")
     const reg = await resolveAppToolsForWorkflow({ listApps: () => [{ appId: "@test/crm", dir, workflows: [] }] } as never, "list-flow", join(dir, ".agentproto", "workflows", "list-flow", "WORKFLOW.md"), {
       launchers: [{ sessionId: "sess_narrow", proved: true }],
       sessions: { get: (id: string) => (id === "sess_narrow" ? { id, toolRestrictions } : undefined) } as never,
+      ...(declared === undefined ? {} : { declared }),
     })
     const execute = Object.values(reg!.candidates[0]!.execute)[0]!
     const ran = async () => { try { await readFile(out, "utf8"); return true } catch { return false } }
@@ -588,6 +589,19 @@ describe("a workflow started by a session whose tool lists exclude a bundled app
     const { step, ran } = await stepFor({ denyTools: ["file_read"] })
     await step()
     expect(await ran()).toBe(true)
+  })
+
+  it("cannot run it when the deny list names the tool under any one of its names, in a declared workflow or an ad-hoc one", async () => {
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    const names = reachableNames(undefined, "crm.list", "@test/crm")
+    expect(names).toHaveLength(3)
+    for (const name of names) {
+      for (const declared of [true, false]) {
+        const { step, ran } = await stepFor({ denyTools: [name] }, declared)
+        await expect(step(), `${name} declared=${declared}`).rejects.toThrow(/refused to the session that started this run \(sess_narrow\)/)
+        expect(await ran(), `${name} declared=${declared}`).toBe(false)
+      }
+    }
   })
 })
 

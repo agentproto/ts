@@ -499,8 +499,9 @@ it is never read from the workflow's inputs or from an environment.
   written rule that names the tool) apply as if each of them called the tool itself. A refusal fails the step with a message that names
   the tool. A step is never allowed more than the sessions behind the run.
 - The tool lists recorded for a session (`allowTools`, `denyTools`, a profile) refuse a tool step (a daemon tool or a tool an app
-  bundles) outside them, as the same session calling the tool would be refused. An app tool is admitted when one of the names it is
-  reachable under is in the lists. A tool step of a run whose starting session is gone is refused, since its lists can no longer be read.
+  bundles) outside them, as the same session calling the tool would be refused. An app tool is reachable under several names (for a
+  tool the app does not expose: `app_tool_call`, its target and its id): it is refused when any one of them is in `denyTools`, and
+  otherwise admitted by the allow list and the profile when one of them is. A tool step of a run whose starting session is gone is refused, since its lists can no longer be read.
 - A workflow an installed app declares in its manifest (`workflows` in APP.md), however it is started (`app_call`, `workflow_run_file`,
   a step of another run), is the path that app sanctions, not something the session wrote. An app's own agent is often limited on
   purpose to launching such workflows. For those runs only the deny list (`denyTools`) refuses a step: a step outside the allow list
