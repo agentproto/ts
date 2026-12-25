@@ -352,6 +352,14 @@ describe("A2A task ingress", () => {
       expect(await get({ state: "error", reason: "timeout" })).toMatchObject({
         state: "TASK_STATE_FAILED", message: { parts: [{ text: "agent run failed" }] },
       })
+      // After a migration the text is the new session's, not the old row's.
+      const activity = { state: "error", reason: "turn-error", message: "new session error" }
+      runs.set("run-1", {
+        status: "running", activity,
+        sessions: [{ agentId: "solo", sessionId: "s-run-1", activity, descriptor: { status: "killed", turnsCompleted: 1, lastTurnReason: "error", lastTurnErrorMessage: "old session error" } }],
+      })
+      const res = await rpc(APP_ID, { jsonrpc: "2.0", id: 3, method: "GetTask", params: { id: "run-1" } })
+      expect((res.json.result as A2aTask).status).toMatchObject({ message: { parts: [{ text: "new session error" }] } })
     })
   })
 
@@ -1355,7 +1363,12 @@ describe("a2a-tasks mapping", () => {
     const moved = { descriptor: { ...done, lastTurnReason: "error" }, activity: { state: "succeeded" } }
     expect(mapRunState({ status: "running", activity: { state: "succeeded" }, sessions: [moved] })).toBe("TASK_STATE_COMPLETED")
     expect(state("interrupted", [aborted, moved])).toBe("TASK_STATE_COMPLETED")
+    // What is reported for the session that took over wins over the old row, both ways.
+    const cutOldRow = { descriptor: { status: "killed", killedMidTurn: true, turnsCompleted: 1 }, activity: { state: "error", reason: "interrupted" } }
+    expect(state("interrupted", [cutOldRow])).toBe("TASK_STATE_COMPLETED")
+    expect(state("interrupted", [aborted, { descriptor: done, activity: { state: "error", reason: "killed-mid-turn" } }])).toBe("TASK_STATE_FAILED")
     // No session yet.
+    expect(state("no-session", [])).toBe("TASK_STATE_SUBMITTED")
     expect(state("sequence-interrupted", [])).toBe("TASK_STATE_FAILED")
     expect(mapRunState({ status: "running", activity: { state: "busy", reason: "sequence" }, sessions: [] })).toBe("TASK_STATE_WORKING")
   })

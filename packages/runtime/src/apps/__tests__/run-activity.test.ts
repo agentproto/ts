@@ -58,11 +58,13 @@ describe("sessionActivity", () => {
     ["restart policy, just crashed", { ...idle, status: "error", restartPolicy: {}, endedAt: ago(500) }, { state: "busy", reason: "retry" }],
     ["process gone mid-turn, row still running", { ...idle, busy: true, processAlive: false }, { state: "error", reason: "failed" }],
     ["process gone after a clean turn, row still running", { ...idle, processAlive: false }, { state: "error", reason: "failed" }],
-    ["process gone, restart policy", { ...idle, processAlive: false, restartPolicy: {} }, { state: "busy", reason: "retry" }],
+    ["process just gone, restart policy", { ...idle, processAlive: false, restartPolicy: {}, lastActivityAt: ago(500) }, { state: "busy", reason: "retry" }],
+    ["process gone for good, restart policy", { ...idle, processAlive: false, restartPolicy: {}, lastActivityAt: ago(11_000) }, { state: "error", reason: "failed" }],
+    ["process gone, restart policy, no sign of life", { status: "running", processAlive: false, restartPolicy: {} }, { state: "error", reason: "failed" }],
     ["crashed", { ...idle, status: "error", lastError: "process gone" }, { state: "error", reason: "failed", message: "process gone" }],
     ["stopped by the user after a clean turn", { ...idle, status: "killed" }, { state: "error", reason: "stopped" }],
     ["stopped by the operator", { ...idle, status: "killed", endedReason: "operator-stopped" }, { state: "error", reason: "stopped" }],
-    ["stopped mid-turn by a daemon restart", { ...idle, status: "killed", endedReason: "daemon-restart", killedMidTurn: true }, { state: "error", reason: "interrupted" }],
+    ["stopped mid-turn by a daemon restart", { ...idle, status: "killed", endedReason: "daemon-restart", killedMidTurn: true }, { state: "error", reason: "killed-mid-turn" }],
     ["retired while idle after a clean turn", { ...idle, status: "killed", endedReason: "idle-reaped" }, OK],
     ["exited before any turn", { status: "exited" }, { state: "error", reason: "no-turn" }],
     ["gone", undefined, { state: "error", reason: "gone" }],
@@ -144,11 +146,11 @@ describe("activityMessage", () => {
     expect(text).toContain("https://example.com/docs/errors (and/or retry)")
     for (const path of [
       "/etc/passwd", "C:\\Users\\someone\\x.json", "d:/work/someone", "file:///Users/someone/x", "FILE:///home/someone",
-      "~/x", "~someone/x", "\\\\server\\someone\\x",
+      "~/x", "~someone/x", "\\\\server\\someone\\x", "//server/someone", "//server/someone/x",
     ]) {
       for (const before of ["", "open ", "ENOENT:", "(", "'"]) expect(activityMessage(`${before}${path}`)).toBe(`${before.trim()}${before === "open " ? " " : ""}[path]`)
     }
-    for (const kept of ["Please run /login", "and/or", "./src/a/b.ts", "http://localhost:8080/a/b?c=/d", "1/2/3"]) expect(activityMessage(kept)).toBe(kept)
+    for (const kept of ["Please run /login", "and/or", "./src/a/b.ts", "http://localhost:8080/a/b?c=/d", "wss://host/a/b", "1/2/3"]) expect(activityMessage(kept)).toBe(kept)
     expect(activityMessage("x".repeat(5_000))).toHaveLength(200)
     expect(activityMessage(" \n ")).toBeUndefined()
   })

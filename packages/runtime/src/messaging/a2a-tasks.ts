@@ -274,11 +274,12 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** True when an ended session failed. Someone's interruption of a turn is not a
- *  failure; a session killed in the middle of one is. */
-function sessionBroke(desc: A2aSessionDescriptor, activity: Activity): boolean {
-  if (activity.state !== "error") return false
-  if (activity.reason === "interrupted") return desc.killedMidTurn === true
-  if (activity.reason === "no-turn") return sessionTurnFailed(desc)
+ *  failure; a session killed in the middle of one is (`killed-mid-turn`).
+ *  Reported `activity` wins over the descriptor: after a restart or a migration
+ *  it follows the new session, the descriptor still shows the old one. */
+function sessionBroke(s: A2aRunSession, desc: A2aSessionDescriptor, activity: Activity): boolean {
+  if (activity.state !== "error" || activity.reason === "interrupted") return false
+  if (activity.reason === "no-turn" && s.activity === undefined) return sessionTurnFailed(desc)
   return true
 }
 
@@ -306,7 +307,8 @@ export function mapRunState(run: { status?: string; activity?: Activity; session
       if (run.activity?.state === "busy" || run.activity?.state === "waiting") return "TASK_STATE_WORKING"
       if (run.activity?.state === "succeeded") return "TASK_STATE_COMPLETED"
       // An interruption is judged per session below: it must not hide another session's failure.
-      if (run.activity?.state === "error" && run.activity.reason !== "interrupted") return "TASK_STATE_FAILED"
+      // A run with no session yet is only submitted.
+      if (run.activity?.state === "error" && !["interrupted", "no-session"].includes(run.activity.reason ?? "")) return "TASK_STATE_FAILED"
       if (sessions.length === 0) return "TASK_STATE_SUBMITTED"
       let failed = false
       for (const s of sessions) {
@@ -315,7 +317,7 @@ export function mapRunState(run: { status?: string; activity?: Activity; session
         // The rule `app_status.activity` uses: still working, or idle with a wake-up pending.
         const activity = (s as A2aRunSession).activity ?? sessionActivity(desc)
         if (activity.state === "busy" || activity.state === "waiting") return "TASK_STATE_WORKING"
-        if (sessionBroke(desc, activity)) failed = true
+        if (sessionBroke(s as A2aRunSession, desc, activity)) failed = true
       }
       return failed ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
     }
@@ -431,12 +433,14 @@ export function buildTask(input: {
 
 /** Text for a FAILED task whose sessions' turns ended in error: the
  *  `lastTurnErrorMessage` values (joined `[agentId] <msg>` when several
- *  sessions carry one); `"agent turn failed"` when none is present. */
+ *  sessions carry one); `"agent turn failed"` when none is present. A session
+ *  that reports its `activity` is read there, like in `sessionBroke`. */
 function failedTurnText(run: A2aRunView): string | undefined {
-  const errored = (run.sessions ?? []).filter(s => s.descriptor && sessionTurnFailed(s.descriptor))
+  const errored = (run.sessions ?? []).filter(s =>
+    s.activity ? s.activity.reason === "turn-error" : s.descriptor && sessionTurnFailed(s.descriptor))
   if (errored.length === 0) return undefined
   const texts = errored.flatMap(s => {
-    const msg = s.descriptor?.lastTurnErrorMessage
+    const msg = s.activity ? s.activity.message : s.descriptor?.lastTurnErrorMessage
     return typeof msg === "string" && msg !== "" ? [{ agentId: s.agentId, msg }] : []
   })
   if (texts.length === 0) return "agent turn failed"

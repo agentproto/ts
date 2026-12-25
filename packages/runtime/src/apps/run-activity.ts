@@ -50,6 +50,8 @@ export interface SessionActivityInput
   turnRetry?: unknown
   restartPolicy?: unknown
   endedAt?: string
+  lastActivityAt?: string
+  lastOutputAt?: string
 }
 
 /** How long after a failure an automatic retry may still be on its way. The
@@ -73,11 +75,12 @@ const MESSAGE_MAX = 200
 
 /** An absolute path: `file://…`, `C:\…`, `~/…`, or `/a/b`, also right after a label (`ENOENT:/a/b`).
  *  A single `/word` stays: it is a command to type (`/login`), and names nothing private.
+ *  A network share is masked in both forms (`\\server\share`, `//server/share`).
  *  URLs (`https://…`), `and/or` and relative paths stay too. */
 const ABSOLUTE_PATH = (() => {
   const char = "[^\\s\"'`<>|:;,()]"
   return new RegExp(
-    `(?<![\\w/.~\\\\])(?:file://${char}+|[A-Za-z]:[\\\\/]${char}+|~[\\w.-]*[\\\\/]${char}+|(?:/|\\\\{1,2})[^\\s"'\`<>|:;,()/\\\\]+[\\\\/]${char}*)`,
+    `(?<![\\w/.~\\\\])(?:file://${char}+|[A-Za-z]:[\\\\/]${char}+|~[\\w.-]*[\\\\/]${char}+|(?:(?<!\\b(?:https?|wss?):)//|/|\\\\{1,2})[^\\s"'\`<>|:;,()/\\\\]+[\\\\/]${char}*)`,
     "gi",
   )
 })()
@@ -112,12 +115,13 @@ export function sessionActivity(s: SessionActivityInput | undefined, now: number
   const crashed = s.status === "running" && s.processAlive === false
   const live = !crashed && (s.status === "running" || s.status === "starting")
   if (!live) {
-    if (crashed && s.restartPolicy !== undefined) return { state: "busy", reason: "retry" }
     if (crashed || s.status === "error" || (s.status === "exited" && (s.exitCode ?? 0) > 0)) {
-      if (s.restartPolicy !== undefined && within(s.endedAt, now)) return { state: "busy", reason: "retry" }
+      // A row still "running" has no end time: its last sign of life bounds the wait.
+      const endedAt = s.endedAt ?? (crashed ? s.lastActivityAt ?? s.lastOutputAt ?? s.lastTurnEndedAt : undefined)
+      if (s.restartPolicy !== undefined && within(endedAt, now)) return { state: "busy", reason: "retry" }
       return failure("failed", s.lastTurnErrorMessage ?? s.lastError)
     }
-    if (s.killedMidTurn === true) return failure("interrupted")
+    if (s.killedMidTurn === true) return failure("killed-mid-turn")
     const quiet = s.endedReason === undefined ? s.status === "exited" : QUIET_ENDS.has(s.endedReason)
     if (!quiet) return failure("stopped")
     if ((s.turnsCompleted ?? 0) === 0) return failure("no-turn")
