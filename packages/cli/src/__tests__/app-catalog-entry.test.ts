@@ -11,6 +11,7 @@ import {
   APP_RELEASES_BASE,
   buildCatalogEntry,
   bundleReleaseAssetUrl,
+  catalogDependencies,
   catalogSlug,
 } from "../app-catalog-entry.js"
 
@@ -94,5 +95,49 @@ describe("buildCatalogEntry", () => {
 
   it("rejects a non-positive size", () => {
     expect(() => buildCatalogEntry({ ...base, size: -1 })).toThrow(/invalid catalog entry/)
+  })
+})
+
+describe("catalogDependencies", () => {
+  it("turns requires.apps into id, version and optional only", () => {
+    expect(
+      catalogDependencies([
+        "@acme/base",
+        { id: "@acme/provider", version: "^1.2", workflows: ["sync"], tools: ["acme_lookup"] },
+        { id: "@acme/extra", optional: true },
+        { id: "@acme/never", optional: false },
+      ]),
+    ).toEqual([
+      { id: "@acme/base" },
+      { id: "@acme/provider", version: "^1.2" },
+      { id: "@acme/extra", optional: true },
+      { id: "@acme/never" },
+    ])
+  })
+
+  it("gives nothing for an absent or empty list", () => {
+    expect(catalogDependencies(undefined)).toBeUndefined()
+    expect(catalogDependencies([])).toBeUndefined()
+  })
+})
+
+describe("buildCatalogEntry dependencies", () => {
+  const input = {
+    appId: "@acme/app",
+    version: "1.0.0",
+    url: bundleReleaseAssetUrl("app", "1.0.0"),
+    sha256: "a".repeat(64),
+    size: 10,
+  }
+
+  it("writes the dependencies of an app that declares @acme/provider", () => {
+    const entry = buildCatalogEntry({ ...input, dependencies: [{ id: "@acme/provider", version: "^1" }, { id: "@acme/base", optional: true }] })
+    expect(entry.dependencies).toEqual([{ id: "@acme/provider", version: "^1" }, { id: "@acme/base", optional: true }])
+    expect(AppCatalogEntrySchema.safeParse(entry).success).toBe(true)
+  })
+
+  it("writes no field without dependencies", () => {
+    expect("dependencies" in buildCatalogEntry(input)).toBe(false)
+    expect("dependencies" in buildCatalogEntry({ ...input, dependencies: [] })).toBe(false)
   })
 })

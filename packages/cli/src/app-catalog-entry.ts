@@ -4,7 +4,7 @@
  * the runtime's `AppCatalogEntrySchema` -- never duplicated here.
  */
 
-import { AppCatalogEntrySchema, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+import { AppCatalogEntrySchema, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
 import type { ListingFields } from "./app-store-listing.js"
 
 /** Base URL of the public `agentproto/apps` GitHub Releases. */
@@ -22,6 +22,32 @@ export function bundleReleaseAssetUrl(slug: string, version: string): string {
   return `${APP_RELEASES_BASE}/${encodeURIComponent(`${slug}@${version}`)}/${slug}-${version}.agentapp`
 }
 
+/**
+ * The catalog `dependencies` of an app from its APP.md `requires.apps`: each
+ * entry is a bare id or an object; only `id`, `version` and `optional` are
+ * published (never the workflows or tools it may call). Empty or absent
+ * gives `undefined`, so the entry carries no field.
+ */
+export function catalogDependencies(requiresApps: unknown): AppCatalogDependency[] | undefined {
+  if (!Array.isArray(requiresApps)) return undefined
+  const out: AppCatalogDependency[] = []
+  for (const raw of requiresApps) {
+    if (typeof raw === "string") {
+      if (raw.trim() !== "") out.push({ id: raw.trim() })
+      continue
+    }
+    if (raw === null || typeof raw !== "object") continue
+    const e = raw as { id?: unknown; version?: unknown; optional?: unknown }
+    if (typeof e.id !== "string" || e.id.trim() === "") continue
+    out.push({
+      id: e.id.trim(),
+      ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version.trim() } : {}),
+      ...(e.optional === true ? { optional: true } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 export interface CatalogEntryInput {
   appId: string
   name?: string
@@ -33,6 +59,8 @@ export interface CatalogEntryInput {
   publisher?: string
   /** The app's `requires.agentproto`. */
   minAgentprotoVersion?: string
+  /** Apps this app depends on, from {@link catalogDependencies}. */
+  dependencies?: AppCatalogDependency[]
   /** URL of the published `.agentapp` (GitHub Releases by default). */
   url: string
   /** Aggregate SHA-256 of the bundle, as verified by `unpackApp` /
@@ -65,6 +93,7 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
     ...(input.publisher !== undefined ? { publisher: input.publisher } : {}),
     license: { kind: "free" },
     ...(input.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: input.minAgentprotoVersion } : {}),
+    ...(input.dependencies !== undefined && input.dependencies.length > 0 ? { dependencies: input.dependencies } : {}),
     ...(input.listing ?? {}),
     ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
     source: {

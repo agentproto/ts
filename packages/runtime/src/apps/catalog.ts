@@ -46,6 +46,16 @@ export interface AppCatalogRequires {
   secrets?: string[]
 }
 
+/** An app the entry's app depends on (`requires.apps` of its APP.md), so a
+ *  store can list it before anything is downloaded. */
+export interface AppCatalogDependency {
+  id: string
+  /** Version range the dependency must satisfy (exact, `^` or `~`). */
+  version?: string
+  /** An optional dependency: the app works without it. */
+  optional?: boolean
+}
+
 /** Remote catalog entry (`app-catalog/v1`). `source` lets a store call
  *  `app_install {url, ref, subdir, sha}` (git) or `app_install {url, sha256}`
  *  (`.agentapp`). Every field but `appId` + `source` is optional, so
@@ -66,6 +76,8 @@ export interface AppCatalogEntry {
   license?: AppCatalogLicense
   minAgentprotoVersion?: string
   requires?: AppCatalogRequires
+  /** Apps this app depends on (`requires.apps`). Absent = none declared. */
+  dependencies?: AppCatalogDependency[]
   featured?: boolean
   /** Listing fields for a store page (agentproto.sh/apps/<slug>, the
    *  daemon's /store). Shapes only here; `agentproto app pack --entry` and
@@ -167,6 +179,15 @@ export const AppCatalogEntrySchema: z.ZodType<AppCatalogEntry> = z.object({
       fs: z.boolean().optional(),
       secrets: z.array(z.string()).optional(),
     })
+    .optional(),
+  dependencies: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        version: z.string().min(1).optional(),
+        optional: z.boolean().optional(),
+      }),
+    )
     .optional(),
   featured: z.boolean().optional(),
   tagline: z.string().min(1).optional(),
