@@ -1,12 +1,12 @@
 import type { AppCatalogEntry } from "../catalog.js"
-import type { InstallLicensing } from "../entitled/licensing.js"
+import type { InstalledForUpdate, InstallLicensing } from "../entitled/licensing.js"
 import { stageAgentApp, stageGitApp, type StagedApp } from "../remote-install.js"
 
 /** Fetch the package of a catalog entry into a temporary folder, with the
  *  entitlement when the app is paid. Nothing is installed. */
 export async function stageCatalogEntry(
   { entry, catalogUrl }: { readonly entry: AppCatalogEntry; readonly catalogUrl: string },
-  { appsDir, licensing, update }: { readonly appsDir: string; readonly licensing: InstallLicensing; /** An installed app: only the listed version will do. */ readonly update?: boolean },
+  { appsDir, licensing, update }: { readonly appsDir: string; readonly licensing: InstallLicensing; /** The installed app this is an update of. */ readonly update?: InstalledForUpdate },
 ): Promise<StagedApp> {
   const { appId, source: s } = entry
   if (entry.entitlement !== undefined) {

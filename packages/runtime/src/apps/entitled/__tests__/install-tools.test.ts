@@ -388,7 +388,7 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
       await licensed()
       const res = await install(listed)
       expect(res.isError, res.text).toBe(false)
-      expect(res.body).toMatchObject({ version: "2.0.0", insteadOf: { version: "3.0.0" } })
+      expect(res.body).toMatchObject({ version: "2.0.0", insteadOf: { version: "3.0.0" }, renewal: RENEWAL })
       expect(latestAsked).toEqual([`Bearer ${token}`])
       expect(downloads.map(d => d.path)).toEqual(["/reports-2.0.0.agentapp"])
       expect(elsewhere).toEqual([])
@@ -396,26 +396,131 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
 
       // From then on it is an installed app: it stays, and is told what is not covered.
       const before = appRegistry.getApp(APP)
-      expect((await call("app_updates", {})).body).toMatchObject({
-        updates: [{ appId: APP, to: { version: "3.0.0" }, covered: false, code: "entitlement-version-not-covered", renewal: RENEWAL }],
-      })
+      const said = (await call("app_updates", {})).body
+      expect(said).toMatchObject({ updates: [{ appId: APP, to: { version: "3.0.0" }, covered: false, code: "entitlement-version-not-covered", renewal: RENEWAL }] })
+      expect(said.updates[0]).not.toHaveProperty("coveredVersion")
       const resync = await call("app_resync", { appId: APP })
       expect(resync).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
       expect(resync.body.error).toContain(`${HOME}/buy`)
       expect(resync.body.error).toContain("lic_0001")
       expect(await install(listed)).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
-      expect(latestAsked).toHaveLength(1)
+      expect((await call("app_provision", { appId: APP })).body).toMatchObject({ action: "kept", refusal: { code: "entitlement-version-not-covered" } })
+      // Asked by the installation, the list and the update; never to replace an installed app by other means.
+      expect(latestAsked).toHaveLength(3)
       expect(downloads).toHaveLength(1)
       expect(appRegistry.getApp(APP)).toEqual(before)
     })
 
-    it("a plan pins the listed version, so it says no", async () => {
+    /** Version `installed` in place with a data file; the listed 3.0.0 is not covered. */
+    const installedThenUncovered = async (installed = "1.0.0") => {
+      const v = await release(installed)
+      publish(v)
+      await licensed()
+      expect((await install(v)).isError).toBe(false)
+      const before = appRegistry.getApp(APP)
+      const note = join(before?.dataDir as string, "note.txt")
+      await mkdir(before?.dataDir as string, { recursive: true })
+      await writeFile(note, "mine")
+      await publishUncovered()
+      downloads.length = 0
+      return {
+        before,
+        dataStays: async () => expect(await readFile(note, "utf8")).toBe("mine"),
+        untouched: async () => {
+          expect(appRegistry.getApp(APP)).toEqual(before)
+          expect(await readFile(join(before?.dir as string, ".agentproto", "APP.md"), "utf8")).toContain(`version: ${installed}`)
+          expect(await readFile(note, "utf8")).toBe("mine")
+          expect((await readdir(join(root, "state", "apps"))).filter(n => n.startsWith(".tmp"))).toEqual([])
+        },
+      }
+    }
+
+    it("an installed app is updated to the latest covered version when it is newer, and keeps its data", async () => {
+      const { dataStays } = await installedThenUncovered()
+      const covered = await release("1.5.0")
+      latest = { body: JSON.stringify(entryOf(covered)) }
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ appId: APP, to: expect.objectContaining({ version: "3.0.0" }), covered: false, coveredVersion: "1.5.0", renewal: RENEWAL })])
+      expect(downloads).toEqual([])
+
+      const res = await call("app_resync", { appId: APP })
+      expect(res.body, res.text).toMatchObject({ changed: true, version: "1.5.0", to: covered.sha256, insteadOf: { version: "3.0.0" }, renewal: RENEWAL })
+      expect(downloads.map(d => d.path)).toEqual(["/reports-1.5.0.agentapp"])
+      expect(appRegistry.getApp(APP)).toMatchObject({ version: "1.5.0", license: { licenseId: "lic_0001" }, source: { sha256: covered.sha256, catalogId: { url: CATALOG } } })
+      await dataStays()
+
+      // Once there, nothing newer is covered.
+      expect((await call("app_updates", {})).body.updates[0]).not.toHaveProperty("coveredVersion")
+      expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+      expect(downloads).toHaveLength(1)
+    })
+
+    it.each(["1.5.0", "1.4.9", "1.5.0-beta", "1.5", "latest"])("an installed 1.5.0 is never replaced by a covered %s", async version => {
+      const { untouched } = await installedThenUncovered("1.5.0")
+      const other = version === "1.5.0" ? { version, releasedAt: "2027-06-02", url: `${HOME}/other.agentapp`, sha256: "c".repeat(64), archiveSha256: "c".repeat(64) } : await release(version)
+      latest = { body: JSON.stringify(entryOf(other)) }
+      const [row] = (await call("app_updates", {})).body.updates
+      expect(row).toMatchObject({ covered: false, renewal: RENEWAL })
+      expect(row).not.toHaveProperty("coveredVersion")
+      expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+      expect(latestAsked).toHaveLength(2)
+      expect(downloads).toEqual([])
+      await untouched()
+    })
+
+    it.each([
+      ["unavailable", { status: 503 }],
+      ["unreadable", { body: "<html>" }],
+      ["a redirect", { status: 302, location: "https://cdn.example/latest" }],
+    ])("an address that fails (%s) breaks neither the list nor the installed app", async (_name, answer) => {
+      const { untouched } = await installedThenUncovered()
+      latest = answer
+      const list = await call("app_updates", {})
+      expect(list.isError).toBe(false)
+      expect(list.body.updates).toEqual([expect.objectContaining({ appId: APP, covered: false, reason: expect.stringMatching(/cannot be used/), renewal: RENEWAL })])
+      expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+      expect([downloads, elsewhere]).toEqual([[], []])
+      await untouched()
+    })
+
+    it("an update to the covered version that fails leaves the app and its data", async () => {
+      const { untouched } = await installedThenUncovered()
+      const covered = await release("1.5.0")
+      const wrong = await release("1.6.0")
+      for (const [answer, why] of [
+        [{ ...covered, sha256: "b".repeat(64) }, /digest mismatch/],
+        [{ ...covered, archiveSha256: "b".repeat(64) }, /It was not opened/],
+        // The package is not the version announced.
+        [{ ...wrong, version: "1.5.0" }, /announces/],
+        [{ ...covered, url: `${HOME}/gone.agentapp` }, /404/],
+      ] as const) {
+        latest = { body: JSON.stringify(entryOf(answer)) }
+        const res = await call("app_resync", { appId: APP })
+        expect(res.isError).toBe(true)
+        expect(res.text).toMatch(why)
+        await untouched()
+      }
+    })
+
+    it("the publisher is asked only when the listed version is not covered", async () => {
+      const v1 = await release("1.0.0")
+      publish(v1, [acme], { latestCoveredUrl: `${HOME}/latest-covered` })
+      await licensed()
+      await install(v1)
+      publish(await release("2.0.0"), [acme], { latestCoveredUrl: `${HOME}/latest-covered` })
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: true })])
+      expect((await call("app_resync", { appId: APP })).body).toMatchObject({ changed: true, version: "2.0.0" })
+      expect(outputs.at(-1)).not.toMatch(/insteadOf|renewal/)
+      expect(latestAsked).toEqual([])
+    })
+
+    it("app_provision does the same for an app that is not there; a plan pins the listed version, so it says no", async () => {
       await publishUncovered()
       latest = { body: JSON.stringify(entryOf(await release("2.0.0"))) }
       await licensed()
       expect((await call("app_install_plan", { appId: APP })).body).toMatchObject({ installable: false, problems: [{ refusalCode: "entitlement-version-not-covered", message: expect.stringMatching(/installing the app on its own/) }] })
       expect(latestAsked).toEqual([])
       expect(outputs.at(-1)).not.toContain("lic_0001")
+      expect((await call("app_provision", { appId: APP })).body).toMatchObject({ action: "installed", offeredVersion: "2.0.0" })
     })
 
     it("an update it covers is said to be covered, a free app says nothing", async () => {

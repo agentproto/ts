@@ -1,6 +1,7 @@
 /**
  * EXPERIMENTAL. Ask a publisher for the latest version an entitlement covers,
- * for an app whose listed version came out after its update window.
+ * for an app whose listed version came out after its update window. Whether that
+ * version may replace the installed one is for the caller to say.
  *
  * The answer is one catalog entry. The catalog document does not hold that
  * version, so its digest comes from this answer: it is worth as much as the
@@ -19,7 +20,7 @@ import type { EntitlementCredential } from "./credential.js"
 const TIMEOUT_MS = 15_000
 const MAX_BYTES = 256 * 1024
 
-export type LatestCovered = { readonly ok: true; readonly entry: AppCatalogEntry } | { readonly ok: false; readonly reason: string }
+export type LatestCovered = { readonly ok: true; readonly entry: AppCatalogEntry; readonly version: string } | { readonly ok: false; readonly reason: string }
 
 const no = (reason: string): LatestCovered => ({ ok: false, reason })
 const UNUSABLE = "the publisher's answer about the latest covered version cannot be used"
@@ -69,5 +70,5 @@ export async function fetchLatestCovered(
   if (entry.releasedAt === undefined || !coversRelease(entitlement, entry.releasedAt)) {
     return no("the version the publisher offers came out after the update window of the entitlement recorded here; if the license was renewed, record it again")
   }
-  return { ok: true, entry }
+  return { ok: true, entry, version: source.version }
 }

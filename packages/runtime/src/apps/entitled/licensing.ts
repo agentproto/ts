@@ -8,7 +8,7 @@
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { isSameApp } from "@agentproto/apps"
-import type { AppCatalogEntry, AppCatalogSource, RemoteCatalogClient } from "../catalog.js"
+import { compareCatalogVersions, type AppCatalogEntry, type AppCatalogSource, type RemoteCatalogClient } from "../catalog.js"
 import { httpsUrl } from "../entitlement-keys.js"
 import { ENTITLEMENT_MAX_CHARS } from "../entitlement.js"
 import type { InstallPreflightCheck } from "../install/preflight.js"
@@ -31,16 +31,25 @@ export class EntitlementRefusedError extends Error {
   }
 }
 
-export type AppCoverage = { readonly covered: true } | ({ readonly covered: false } & Omit<AppEntitlementRefusal, "appId">)
+export type AppCoverage =
+  | { readonly covered: true }
+  | ({ readonly covered: false; /** An earlier version than the listed one that it covers, newer than the installed one. */ readonly coveredVersion?: string } & Omit<AppEntitlementRefusal, "appId">)
+
+/** An installed app to update. Without a version that can be compared, only the listed one will do. */
+export interface InstalledForUpdate {
+  readonly version?: string
+}
 
 export interface InstallLicensing {
   /** Check, then download the package a catalog lists. When the entitlement does
-   *  not cover it and the app is not installed, the latest version it covers is
-   *  staged; never with `update`. Throws `EntitlementRefusedError`. */
-  stage(input: { appsDir: string; appId: string; version?: string; catalogUrl: string; update?: boolean }): Promise<StagedApp>
+   *  not cover it, the latest version it covers is staged if the app is not
+   *  installed or, with `update`, if that version is newer than the installed
+   *  one. Throws `EntitlementRefusedError`. */
+  stage(input: { appsDir: string; appId: string; version?: string; catalogUrl: string; update?: InstalledForUpdate }): Promise<StagedApp>
   /** Whether the listed version of a paid app may be installed as an update;
-   *  `undefined` for a free one. */
-  coverage(input: { appId: string; version?: string; catalogUrl: string }): Promise<AppCoverage | undefined>
+   *  `undefined` for a free one. With `update`, the publisher is asked for a
+   *  covered version when the listed one is not. */
+  coverage(input: { appId: string; version?: string; catalogUrl: string; update?: InstalledForUpdate }): Promise<AppCoverage | undefined>
   /** What the catalog at an address lists, configured or not. */
   entries(catalogUrl: string): Promise<readonly AppCatalogEntry[]>
   /** Record an entitlement. Publisher keys count once `confirmed`. */
@@ -80,14 +89,18 @@ export function createInstallLicensing(deps: {
       isPaid(catalog, appId) ? checkAppEntitlement({ appId, ...(version !== undefined ? { version } : {}), catalog }, store()) : { ok: true, free: true },
     )
   /** The catalog reduced to the latest version the entitlement covers, for an
-   *  app that is not there; else the refusal, completed with why. */
-  const coveredCatalog = async (appId: string, catalogUrl: string, refused: Extract<EntitlementCheck, { ok: false }>): Promise<{ catalog: PublisherCatalog } | { refusal: AppEntitlementRefusal }> => {
+   *  app that is not there or, with `update`, for one that has an earlier
+   *  version; else the refusal, completed with why. */
+  const coveredCatalog = async (appId: string, catalogUrl: string, refused: Extract<EntitlementCheck, { ok: false }>, update?: InstalledForUpdate): Promise<{ catalog: PublisherCatalog; version: string } | { refusal: AppEntitlementRefusal }> => {
     const { refusal, held } = refused
-    if (held === undefined || deps.hasApp?.(appId) !== false) return { refusal }
+    if (held === undefined || (update === undefined ? deps.hasApp?.(appId) !== false : update.version === undefined)) return { refusal }
     const catalog = await catalogAt(catalogUrl)
     const listedVersion = held.entry.source.kind === "agentapp" ? held.entry.source.version : held.entry.version
     const found = await fetchLatestCovered({ appId, catalog, listedVersion, ...held }, deps.fetchImpl)
-    return found.ok ? { catalog: { ...catalog, entries: [found.entry] } } : { refusal: { ...refusal, reason: `${refusal.reason}; ${found.reason}` } }
+    if (!found.ok) return { refusal: { ...refusal, reason: `${refusal.reason}; ${found.reason}` } }
+    // Strictly newer than the installed one: never the same, an earlier one, or one that cannot be compared.
+    if (update?.version !== undefined && compareCatalogVersions(found.version, update.version) !== 1) return { refusal }
+    return { catalog: { ...catalog, entries: [found.entry] }, version: found.version }
   }
   /** Nothing to say of an app the catalog does not sell: `stage` checks again. */
   const refusalOf = async (appId: string, version: string | undefined, catalogUrl: string): Promise<AppEntitlementRefusal | undefined> => {
@@ -99,14 +112,14 @@ export function createInstallLicensing(deps: {
       const stageFrom = (catalog: PublisherCatalog, version = input.version): Promise<StagedEntitledApp> =>
         stageEntitledApp({ appsDir: input.appsDir, appId: input.appId, ...(version !== undefined ? { version } : {}), catalog }, { store: store(), ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) })
       let result = await settled(catalogUrl, catalog => stageFrom(catalog))
-      let insteadOf: string | undefined
-      if (!result.ok && update !== true) {
-        const covered = await coveredCatalog(input.appId, catalogUrl, result)
+      let insteadOf: StagedApp["insteadOf"]
+      if (!result.ok) {
+        const covered = await coveredCatalog(input.appId, catalogUrl, result, update)
         if ("refusal" in covered) throw new EntitlementRefusedError(covered.refusal)
-        const listed = result.held?.entry
-        insteadOf = listed?.source.kind === "agentapp" ? listed.source.version : listed?.version
-        const [entry] = covered.catalog.entries
-        result = await stageFrom(covered.catalog, entry?.source.kind === "agentapp" ? entry.source.version : undefined)
+        const { refusal: { renewal }, held } = result
+        const version = held?.entry.source.kind === "agentapp" ? held.entry.source.version : held?.entry.version
+        if (version !== undefined) insteadOf = { version, ...(renewal !== undefined ? { renewal } : {}) }
+        result = await stageFrom(covered.catalog, covered.version)
       }
       if (!result.ok) throw new EntitlementRefusedError(result.refusal)
       return {
@@ -115,11 +128,12 @@ export function createInstallLicensing(deps: {
         ...(insteadOf !== undefined ? { insteadOf } : {}),
       }
     },
-    async coverage({ appId, version, catalogUrl }) {
+    async coverage({ appId, version, catalogUrl, update }) {
       const check = await checked(appId, version, catalogUrl)
       if (check.ok) return "free" in check || check.entitlement === undefined ? undefined : { covered: true }
-      const { appId: _appId, ...refusal } = check.refusal
-      return { covered: false, ...refusal }
+      const found = update === undefined ? { refusal: check.refusal } : await coveredCatalog(appId, catalogUrl, check, update)
+      const { appId: _appId, ...refusal } = "refusal" in found ? found.refusal : check.refusal
+      return { covered: false, ...refusal, ...("version" in found ? { coveredVersion: found.version } : {}) }
     },
     entries: async url => (await catalogAt(url)).entries,
     // The live catalog: a key added a minute ago must be seen.
@@ -136,7 +150,13 @@ export function createInstallLicensing(deps: {
       )
     },
     // A folder comes from no catalog: there is nothing to check.
-    provisionCheck: async ({ appId, version, catalogUrl }) => (catalogUrl === undefined ? undefined : refusalOf(appId, version, catalogUrl)),
+    provisionCheck: async ({ appId, version, catalogUrl }) => {
+      if (catalogUrl === undefined) return undefined
+      const check = await checked(appId, version, catalogUrl)
+      if (check.ok) return undefined
+      const covered = await coveredCatalog(appId, catalogUrl, check)
+      return "refusal" in covered ? covered.refusal : undefined
+    },
     refusal: ({ appId, version, catalogUrl }) => refusalOf(appId, version, catalogUrl),
   }
 }

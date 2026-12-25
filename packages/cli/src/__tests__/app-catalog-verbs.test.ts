@@ -295,6 +295,22 @@ describe("app update", () => {
     expect(h.calls.filter(c => c.name === "app_resync").map(c => c.arguments.appId)).toEqual(["@acme/free", "@acme/kept"])
   })
 
+  it("--all installs the covered version when there is one, and the list names it", async () => {
+    h.responses.app_updates = result([{ updates: [PAID, { ...PAID, appId: "@acme/older", from: { version: "1.0.0" }, coveredVersion: "2.5.0" }] }])
+    h.responses.app_resync = result([{ changed: true, version: "2.5.0", insteadOf: { version: "3.0.0" } }])
+    const listed = await of(m => m.runAppUpdate([]))
+    expect(listed.out).toContain("Its license covers 2.5.0, which can be installed.")
+    expect(listed.out.match(/can be installed/g)).toHaveLength(1)
+
+    h.calls.length = 0
+    const all = await of(m => m.runAppUpdate(["--all"]))
+    expect(all.code).toBe(0)
+    expect(h.calls.filter(c => c.name === "app_resync").map(c => c.arguments.appId)).toEqual(["@acme/older"])
+    expect(all.err).toContain("@acme/reports was left as it is")
+    expect(all.err).not.toContain("@acme/older")
+    expect(all.out).toContain('"insteadOf":{"version":"3.0.0"}')
+  })
+
   const UPDATES = result([
     {
       updates: [

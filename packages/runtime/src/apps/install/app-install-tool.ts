@@ -18,7 +18,7 @@ import type { AppRegistry, InstalledApp } from "../registry.js"
 import type { PerformInstallOptions, performInstall as PerformInstall, installPayload as InstallPayload } from "../tools.js"
 import { isCopyableAppId, licenseAddAdvice } from "../entitled/copyable-command.js"
 import { EntitlementRefusedError, readEntitlementFile, type InstallLicensing } from "../entitled/licensing.js"
-import { errorResult, textResult } from "./tool-result.js"
+import { errorResult, textResult, insteadOfPayload } from "./tool-result.js"
 import type { ImportedToolLookup } from "./ui-tool-check.js"
 
 /** What the install tool reads from the registration closure of `registerAppTools`. */
@@ -284,9 +284,7 @@ export function registerAppInstallTool(
       opts.onAppsChanged?.()
       return textResult({
         ...installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }),
-        ...(staged.insteadOf !== undefined
-          ? { insteadOf: { version: staged.insteadOf, reason: "The license does not cover the listed version, released after its update window; the latest version it covers was installed." } }
-          : {}),
+        ...insteadOfPayload(staged),
       })
     },
   )

@@ -322,12 +322,15 @@ again.
 #### When the update window is over
 
 An installed app keeps working: nothing is checked when it starts.
-`app_updates` says `covered: false` for a version released after the window,
-and `app_resync` refuses it. Both give `renewal`: the entry's `purchaseUrl` and
-the license id to name there.
+`app_updates` says `covered: false` for a version released after the window. If
+the entitlement covers another version that is newer than the installed one, it
+is named in `coveredVersion`, and `app_resync` installs it. Otherwise
+`app_resync` refuses, and the installed version stays: an app never goes back to
+an earlier version. Both give `renewal`: the entry's `purchaseUrl` and the
+license id to name there.
 
-A new installation gets the latest version the entitlement covers. agentproto
-sends `GET <latestCoveredUrl>` with `Authorization: Bearer <entitlement>`.
+A new installation also gets the latest version the entitlement covers. To find
+it, agentproto sends `GET <latestCoveredUrl>` with `Authorization: Bearer <entitlement>`.
 Answer 200 with one catalog entry, in the same form as in `entries`, for an
 older version than the listed one, with its `releasedAt` and its own `sha256` and
 `archiveSha256`;

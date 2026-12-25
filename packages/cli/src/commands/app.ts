@@ -831,6 +831,8 @@ interface AppUpdateRow {
   stale?: boolean
   /** Paid app: whether its license covers the new version. */
   covered?: boolean
+  /** Not covered: an earlier version that is, newer than the installed one. */
+  coveredVersion?: string
   reason?: string
   renewal?: { url?: string; licenseId?: string }
 }
@@ -845,7 +847,8 @@ function pinLabel(pin: AppUpdatePin | undefined): string | undefined {
 /** Why the license does not cover an update. The words come from a catalog. */
 function notCovered(update: AppUpdateRow): string {
   const id = update.renewal?.licenseId
-  return plain(`Not covered by its license: ${update.reason ?? "no reason given"}.${id !== undefined ? ` License to renew: ${id}.` : ""}`)
+  const instead = update.coveredVersion !== undefined ? ` Its license covers ${update.coveredVersion}, which can be installed.` : ""
+  return plain(`Not covered by its license: ${update.reason ?? "no reason given"}.${id !== undefined ? ` License to renew: ${id}.` : ""}${instead}`)
 }
 
 /** `update available` plus whichever version/sha transition or replacement
@@ -1253,9 +1256,11 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
   if (all) {
     const listed = await callUpdates()
     if (listed.code !== 0) return listed.code
-    // Asking again would be refused each time: said, and not a failure.
-    for (const u of listed.updates) if (u.covered === false) process.stderr.write(`agentproto app update: ${u.appId} was left as it is. ${notCovered(u)}\n`)
-    targets = listed.updates.filter(u => u.covered !== false).map(u => u.appId)
+    // Not covered, and no covered version to install instead: asking again would
+    // be refused each time. Said, and not a failure.
+    const refused = (u: AppUpdateRow): boolean => u.covered === false && u.coveredVersion === undefined
+    for (const u of listed.updates) if (refused(u)) process.stderr.write(`agentproto app update: ${u.appId} was left as it is. ${notCovered(u)}\n`)
+    targets = listed.updates.filter(u => !refused(u)).map(u => u.appId)
   } else {
     targets = [appId as string]
   }

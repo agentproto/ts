@@ -92,7 +92,7 @@ export interface StagedApp {
   readonly license?: InstalledAppLicense
   /** The version the catalog lists, when the license does not cover it and an
    *  earlier one was staged. */
-  readonly insteadOf?: string
+  readonly insteadOf?: { readonly version: string; readonly renewal?: { readonly url: string; readonly licenseId: string } }
   /** Remove the staged tree (idempotent) — call when the stage is not swapped in. */
   discard(): Promise<void>
 }
