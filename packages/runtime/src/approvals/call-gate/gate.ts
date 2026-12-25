@@ -204,6 +204,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     // A copy: the array belongs to rules the reader keeps between calls, and this call may add its own report.
     const reports = [...settled.reports]
     let resolution: PolicyResolution | undefined = settled.resolution
+    let noticeFailed = false
     const tell = (r: RuleReport): void => {
       if (!reported.has(r.message)) { reported.add(r.message); deps.onReport?.(r) }
     }
@@ -265,6 +266,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
         const passed = passes(base, verdict, resolution.ruleIds)
         if (!isReport(passed)) return passed
         // No notice, no passage: the call is asked, and never goes through as if it were allowed.
+        noticeFailed = true
         reports.push(passed)
         tell(passed)
         resolution = { ...resolution, verdict: "ask", responders: OWNER, delegable: false }
@@ -285,7 +287,8 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     }
     // Where the question comes from is what the rules engine says about every origin, never a comparison of text.
     // An agent the engine cannot name has its answer folded into one origin (`unidentified`): `reason` then says whether a rule or only the fallback spoke.
-    const fromDefaults = resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
+    // A question raised because a notice could not be written is not the default asking: nothing may answer it in the owner's place.
+    const fromDefaults = !noticeFailed && resolution.source === "sealed" && (resolution.reason === "no-rule" || resolution.reason === "declared-default") && resolution.origins.length > 0
       && resolution.origins.every(o => (o.kind === "star" || o.kind === "declared-default" || o.kind === "unidentified") && o.copy === "sealed")
     return { ...base, kind: "ask", open, ...(fromDefaults ? { fromDefaults: true as const } : {}) }
   }

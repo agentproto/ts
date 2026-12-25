@@ -44,9 +44,15 @@ function dl(rows: Array<[string, string]>): string {
 
 export function renderRule(r: RuleLine): string {
   const rows: Array<[string, string]> = [["Layer", `${r.layer} (${r.layerKind})`]]
-  rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
-  if (r.exception !== undefined) rows.push(["Exception", exceptionText(r.exception)])
-  if (r.timeoutMs !== undefined) rows.push(["Times out after", `${Math.round(r.timeoutMs / 1000)} s`])
+  // Only an `ask` asks: an `allow` or a `notify` asks nobody, and a `deny` shows the responders only when some are written on it.
+  if (r.verdict === "ask" || (r.verdict === "deny" && r.responders !== undefined)) rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
+  if (r.verdict === "notify") {
+    rows.push(["Notifies", `you, with a notice; nobody is asked. ${NOTIFY_UNSEEN_NOTE}`])
+    if (r.responders !== undefined || r.exception !== undefined || r.timeoutMs !== undefined) rows.push(["No effect", "the responders, exception or timeout written on a notify"])
+  } else {
+    if (r.exception !== undefined) rows.push(["Exception", exceptionText(r.exception)])
+    if (r.timeoutMs !== undefined) rows.push(["Times out after", `${Math.round(r.timeoutMs / 1000)} s`])
+  }
   const flags = [...(r.legacy ? ["read from an older setting, not written as a rule"] : []), ...(!r.understood ? ["not understood: kept as written, never applied"] : [])]
   if (flags.length > 0) rows.push(["Note", flags.join("; ")])
   // A rule written as a rule (not read from an older setting) can be removed: this prepares a draft to read, and removes nothing.

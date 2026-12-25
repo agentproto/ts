@@ -114,7 +114,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
         {
           label: "Read the sealed rules",
           args: { rules: true },
-          outcome: "Returns `{ ok, provenance, layers, rules, handWritten, reports, state }`: one row per sealed rule (layer, target, verdict, responders, exception), the author, channel and date of the seal for the whole block (`author` and `writtenAt` per rule are `unknown`), the rules written by hand outside the seal, apart, each with its real effect (`effectKind`: none, ask, deny or ignored; the responders and exceptions written on such a rule are not shown, the gate ignores them), and `state` (an unreadable configuration or a vanished seal, in words).",
+          outcome: "Returns `{ ok, provenance, layers, rules, handWritten, reports, state }`: one row per sealed rule (layer, target, verdict: `allow`, `notify`, `ask` or `deny`, responders, exception; responders and exception have no effect on a `notify`), the author, channel and date of the seal for the whole block (`author` and `writtenAt` per rule are `unknown`), the rules written by hand outside the seal, apart, each with its real effect (`effectKind`: none, ask, deny or ignored; a hand-written `notify` is `none`, never applied; the responders and exceptions written on such a rule are not shown, the gate ignores them), and `state` (an unreadable configuration or a vanished seal, in words).",
         },
       ],
       returns: "`decision` and the `action` description; with `target`, `policy` and `source` instead, and an `identity` block: `{ identified: false, reason }`, or `{ identified: true, operator, proved }` with `unprovedBecause` (`launched_without_proof` or `predates_proof`) when the operator was not proved at launch.",

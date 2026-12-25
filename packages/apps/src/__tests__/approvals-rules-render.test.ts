@@ -183,6 +183,20 @@ describe("the notify verdict", () => {
     expect(decisionText(readPreview(previewBody({ decision: { kind: "pass", ruleIds: ["defaults:*"] } }))!)).not.toContain("notice")
   })
 
+  it("says who a notify tells, and shows no asking for a rule that asks nobody", () => {
+    const [first, second] = rulesBody().rules as Record<string, unknown>[]
+    const shownFor = (rule: Record<string, unknown>) => renderRules(readRules(rulesBody({ rules: [rule], layers: [], handWritten: { state: "none" }, reports: [] }))!)
+    const notify = shownFor({ ...second, verdict: "notify" })
+    expect(notify).not.toMatch(/<dt>(Asks|Exception|Times out after)<\/dt>/)
+    expect(notify).toContain(`<dt>Notifies</dt><dd>you, with a notice; nobody is asked. ${NOTIFY_UNSEEN_NOTE}</dd>`)
+    expect(notify).toContain("<dt>No effect</dt>")
+    expect(shownFor({ ...first, verdict: "notify" })).not.toContain("<dt>No effect</dt>")
+    expect(shownFor({ ...first, verdict: "allow" })).not.toContain("<dt>Asks</dt>")
+    expect(shownFor({ ...first, verdict: "deny" })).not.toContain("<dt>Asks</dt>")
+    expect(shownFor(second!)).toContain("<dt>Asks</dt>")
+    expect(shownFor(first!)).toContain("no responder of its own")
+  })
+
   it("says in the draft that nothing shows the notices yet", () => {
     const draft = (verdict: "notify" | "allow") => draftSections({ gesture: { kind: "set", layer: { kind: "defaults" }, target: "app:crm/send_mail", verdict }, diff: { loosens: [], tightens: [], other: [], wide: [], more: 0 }, notJudged: [], block: "{}", cut: false, id: "d", expiresAt: 0 })
     expect(draft("notify").find(s => s.title === "The change")?.lines).toContain(NOTIFY_UNSEEN_NOTE)

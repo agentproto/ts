@@ -16,6 +16,7 @@ import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import type { SessionsRegistry } from "../../../sessions/sessions.js"
 import { answerCallProof } from "../../app-calls/proof.js"
 import { clearCallTokens, mintCallToken } from "../../app-calls/tokens.js"
+import { installDaemonMounts } from "../../call-gate/daemon-served.js"
 import { createCallGate, type CallGate, type CallGateDeps } from "../../call-gate/gate.js"
 import { gateHarnessPrompt, type HarnessPrompt } from "../../call-gate/harness.js"
 import { expectHookGate, settleHookGate } from "../../call-gate/hook-gate.js"
@@ -333,6 +334,15 @@ describe("at the gate", () => {
     expect(await gate({ writeNotice: undefined }).check(call())).toMatchObject({ kind: "ask" })
   })
 
+  it("a question raised by a failed notice is not one from the defaults; a written default `ask` still is", async () => {
+    rules = sealed({ defaults: { "*": "notify" } })
+    const failed = await gate({ writeNotice: undefined }).check(call())
+    expect(failed).toMatchObject({ kind: "ask" })
+    expect(failed).not.toHaveProperty("fromDefaults")
+    rules = sealed({ defaults: { "*": "ask" } })
+    expect(await gate().check(call())).toMatchObject({ kind: "ask", fromDefaults: true })
+  })
+
   it("a failed write reports on its own call only: the rules kept between calls are not changed", async () => {
     const loaded = { input: { ...rules, reports: [] }, sealMissing: false }
     let broken = true
@@ -402,6 +412,22 @@ describe("at the gate", () => {
       }
     }
     beforeEach(() => { rules = sealed(rule(BASH, "notify")) })
+
+    it.each([
+      ["a notice that cannot be written leaves a daemon tool's prompt held", "notify", []],
+      ["a default `ask` is left to the daemon's own door", "ask", [{ option: "once", noticed: 0 }]],
+    ] as const)("%s", async (_, star, answers) => {
+      installDaemonMounts(() => ["agentproto"])
+      try {
+        // The daemon tool needs a rule of its own name for the daemon to be in control: its declared default comes before `"*"`.
+        rules = sealed({ defaults: { "*": star, rules: { "agentproto/agent_sessions_list": "allow" } } })
+        const port = io()
+        await gateHarnessPrompt(gate({ writeNotice: undefined }), prompt({ toolName: "mcp__agentproto__agent_sessions_list", command: undefined, rawInput: {} }), port)
+        expect(port.seen.answers).toEqual(answers)
+      } finally {
+        installDaemonMounts(undefined)
+      }
+    })
 
     it("is answered `allow once`, after the notice is written", async () => {
       const port = io()
