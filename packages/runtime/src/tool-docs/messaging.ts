@@ -54,6 +54,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
         "`interrupt: true` cancels the parent's turn only when `defaults.messaging.agentInterrupt` is `allow`; otherwise it is delivered as `steer`.",
         "During compaction, even granted interrupts and steers wait for the next turn.",
         "A dead parent's report goes to its live successor, else the nearest live ancestor, and you are re-parented onto it.",
+        "A session started by a schedule (a cron job or a routine) has no parent. `kind: \"blocker\"` there declares that the run failed: the run is recorded as `errored` (`reason: \"declared-failure\"`) and the job's live owner, else its creator session, else the operator webhook is told once (`delivered`: `owner`, `creator`, `operator` or `none`). Another kind is delivered to a live owner or creator, and is refused when there is none.",
       ],
     },
     message_send: {

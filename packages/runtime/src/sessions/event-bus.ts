@@ -982,6 +982,7 @@ export interface CronFailedEvent {
   label?: string
   error: string
   ts: string
+  declared?: boolean // the run's session declared it and no live session heard: the operator webhook relays it
 }
 
 /**
@@ -991,8 +992,7 @@ export interface CronFailedEvent {
  * instead of letting it keep firing into a wall. `lastOutcome` is the run
  * that tripped it; `consecutiveFailures` is the count at trip time (mirrors
  * the job's own counter and `cron_list`'s `health`). Rides the same bus
- * fan-out as every other cron event (`session_events_poll`, the webhook
- * notifier), so an existing global notify URL relays it with no new channel.
+ * fan-out as every other cron event, so a global notify URL relays it.
  */
 export interface CronUnhealthyEvent {
   type: "cron:unhealthy"
