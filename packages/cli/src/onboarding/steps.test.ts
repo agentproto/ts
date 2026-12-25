@@ -674,6 +674,25 @@ describe("auth", () => {
     expect(byId(checks, "auth.discover").status).toBe("ok")
   })
 
+  it("a profile holding its own copy of a Hermes key warns with the command that links it", async () => {
+    const base = { endpoint: "openrouter", method: "api-key" as const, origin: "hermes-config" }
+    const checks = await authStep.detect(
+      createFakeContext({
+        sources: {
+          listAuthProfiles: async () => [
+            { ...base, id: "copied", credentialRef: "agentproto.auth.openrouter" },
+            { ...base, id: "linked", credentialRef: "hermes-config:OPENROUTER_API_KEY" },
+          ],
+        },
+      }),
+    )
+    expect(byId(checks, "auth.copied.copied")).toMatchObject({
+      status: "warn",
+      fix: "agentproto auth profile import hermes-config openrouter --id copied --replace-copy",
+    })
+    expect(checks.some((c) => c.id === "auth.copied.linked")).toBe(false)
+  })
+
   it("discovery failure degrades to not checked", async () => {
     const checks = await authStep.detect(
       createFakeContext({ sources: { discoverCredentials: async () => { throw new Error("keychain locked") } } }),

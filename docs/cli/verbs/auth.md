@@ -195,7 +195,7 @@ agentproto auth profile rm work-anthropic
 ```
 
 Removes the profile and clears its keychain slot (when no other profile
-references the same slot).
+references the same slot). A key linked from the Hermes config is left there.
 
 ### `profile import <origin> <endpoint>`
 
@@ -205,13 +205,23 @@ agentproto auth profile import claude-code anthropic --id my-claude --label "Cla
 ```
 
 Materializes a credential discovered by `agentproto auth discover` into a
-named profile. Source-backed where the origin self-refreshes. Origins:
-`claude-code`, `hermes-config`, `env`, `codex`.
+named profile. Origins:
+
+- `claude-code`, `codex`: source-backed, no secret is stored.
+- `hermes-config`: linked. The key is read from `~/.hermes/config.yaml` each
+  time it is used and never copied; the profile stops working if the key is
+  removed from that file.
+- `env`: the value is copied to the OS key store, since an environment variable
+  does not outlive its shell.
 
 | Flag | Description |
 |------|-------------|
 | `--id <id>` | Profile id to use instead of the auto-derived default. |
 | `--label <text>` | Human-readable label. |
+| `--replace-copy` | `hermes-config` only. Links an existing profile that still holds its own copy of the key, then removes the copy. The profile keeps its id, label, curation and budget. Refused, with nothing changed, if the two keys differ or the key is gone from the Hermes config. |
+
+`agentproto doctor` lists the profiles that still hold a copy, with the exact
+command to convert each one. Nothing is converted without running it.
 
 ### `profile set-models <id> <all|allow> [<ids…>]`
 

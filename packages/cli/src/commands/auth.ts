@@ -50,6 +50,7 @@ import {
   listAuthProfiles,
   findSubaccountProvider,
   getSubaccountProvider,
+  isLinkedCredentialRef,
   listSubaccountProviders,
   parseSubaccountPin,
   refreshAuthProfileModels,
@@ -185,6 +186,7 @@ Usage:
                                 its parent's, never a token)
                           rm <id>
                           import <origin> <endpoint> [--id <id>] [--label <text>]
+                                 [--replace-copy]
                           set-models <id> <all|allow> [<ids…>]
                           set-enabled <id> <true|false>
                           refresh-models <id> [--json]
@@ -797,6 +799,7 @@ Usage:
   agentproto auth profile list|ls [--endpoint <e>] [--json]
   agentproto auth profile rm|remove|delete <id>
   agentproto auth profile import <origin> <endpoint> [--id <id>] [--label <text>]
+                                 [--replace-copy]
   agentproto auth profile opencode-orgs …   (deprecated: use \`auth subaccounts list\`)
   agentproto auth profile set-models <id> <all|allow> [<ids…>]
   agentproto auth profile set-enabled <id> <true|false>
@@ -832,8 +835,11 @@ and, for a stored secret, a one-way fingerprint + last4. Never the secret.
 
 import <origin> materializes a credential discovered by
 \`agentproto auth discover\` (origins: claude-code, hermes-config, env,
-codex) into a named profile — source-backed where the origin self-refreshes,
-a keychain COPY otherwise. The method is fixed by the origin.
+codex) into a named profile. claude-code and codex are source-backed, a
+hermes-config key is linked (read from ~/.hermes/config.yaml at use, never
+copied), and an env key is COPIED to the keychain. The method is fixed by the
+origin. --replace-copy converts a hermes-config profile that still holds its own
+copy of the key: it keeps the profile and removes the copy.
 
 --subaccount <kind>:<id> pins the profile to one sub-account (org, workspace,
 project…) of its account, so a spawn on it bills THAT sub-account's quota. The
@@ -1473,7 +1479,9 @@ async function runProfileRm(args: readonly string[]): Promise<number> {
     process.stdout.write(
       result.deleted
         ? `agentproto auth: ✓ removed auth profile "${result.id}"${
-            result.credentialRef ? ` (keychain slot ${result.credentialRef} cleared when no other profile references it)` : " (source-backed — no stored secret to clear)"
+            result.credentialRef && isLinkedCredentialRef(result.credentialRef)
+              ? " (the key itself stays in ~/.hermes/config.yaml)"
+              : result.credentialRef ? ` (keychain slot ${result.credentialRef} cleared when no other profile references it)` : " (source-backed — no stored secret to clear)"
           }\n`
         : `agentproto auth: no auth profile with id "${id}"\n`,
     )
@@ -1492,12 +1500,17 @@ async function runProfileImport(args: readonly string[]): Promise<number> {
     args: [...args],
     strict: true,
     allowPositionals: true,
-    options: { id: { type: "string" }, label: { type: "string" }, json: { type: "boolean" } },
+    options: {
+      id: { type: "string" },
+      label: { type: "string" },
+      json: { type: "boolean" },
+      "replace-copy": { type: "boolean" },
+    },
   })
   const [origin, endpoint] = positionals
   if (!origin || !endpoint || positionals.length > 2) {
     process.stderr.write(
-      `agentproto auth profile import: usage: import <origin> <endpoint> [--id <id>] [--label <text>]\n` +
+      `agentproto auth profile import: usage: import <origin> <endpoint> [--id <id>] [--label <text>] [--replace-copy]\n` +
         `  origins: ${IMPORT_ORIGINS.join(", ")} (run \`agentproto auth discover\` to see what's present)\n`,
     )
     return 2
@@ -1515,6 +1528,7 @@ async function runProfileImport(args: readonly string[]): Promise<number> {
         endpoint,
         ...(values.id ? { id: values.id } : {}),
         ...(values.label ? { label: values.label } : {}),
+        ...(values["replace-copy"] ? { replaceCopy: true } : {}),
       },
       localProfileProvisionDeps(),
     )
@@ -1523,10 +1537,12 @@ async function runProfileImport(args: readonly string[]): Promise<number> {
       return 0
     }
     process.stdout.write(
-      `agentproto auth: ✓ imported "${created.id}" (${created.endpoint}, ${created.method}, origin ${created.origin})\n` +
+      `agentproto auth: ✓ ${values["replace-copy"] ? "linked" : "imported"} "${created.id}" (${created.endpoint}, ${created.method}, origin ${created.origin})\n` +
         (created.fingerprint
           ? `  credential fingerprint ${created.fingerprint}\n`
-          : `  source-backed — no stored secret\n`) +
+          : created.credentialRef
+            ? `  read from ~/.hermes/config.yaml at use — no copy kept\n`
+            : `  source-backed — no stored secret\n`) +
         `  bill spawns through it: agentproto sessions start <adapter> --access-profile ${created.id}\n`,
     )
     return 0

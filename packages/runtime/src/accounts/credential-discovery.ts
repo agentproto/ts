@@ -46,11 +46,17 @@ import { isAbsolute } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
   createAuthProfile,
+  HERMES_CONFIG_KEYS,
+  hermesConfigRef,
+  linkAuthProfile,
   listAuthProfiles,
+  readYamlKeyValue,
   type CreateAuthProfileInput,
   type CreatedAuthProfile,
   type ProfileProvisionDeps,
 } from "@agentproto/auth"
+
+export { readYamlKeyValue } from "@agentproto/auth"
 
 /** Where a discovered credential came from. Stable, non-secret provenance. */
 export type CredentialOrigin =
@@ -149,33 +155,6 @@ export function jsonFieldPresent(raw: string, path: string): boolean {
 }
 
 /**
- * Extract a `KEY: <value>` value from `~/.hermes/config.yaml` text — a minimal,
- * dependency-free reader (no YAML parser pulled in): the first top-levelish
- * `key:` line, quotes stripped. Returns `undefined` when the key is absent or
- * its value is blank/empty-quotes.
- *
- * Used TWO ways: the discovery scanner only asks {@link yamlKeyPresent}
- * (boolean, never the value); the import path calls this directly to COPY the
- * value into the keychain. The value it returns is a SECRET — callers must
- * pass it straight to the credential store and never echo it.
- */
-export function readYamlKeyValue(raw: string, key: string): string | undefined {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const re = new RegExp(`^\\s*${escaped}\\s*:\\s*(.*)$`, "m")
-  const m = re.exec(raw)
-  if (!m) return undefined
-  // Strip surrounding quotes; an empty remainder = no value.
-  let value = (m[1] ?? "").trim()
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    value = value.slice(1, -1)
-  }
-  return value.length > 0 ? value : undefined
-}
-
-/**
  * Does `~/.hermes/config.yaml` carry a non-empty value for `key`? Presence
  * only — returns a boolean, NEVER the value (the discovery invariant).
  */
@@ -201,10 +180,6 @@ const FILE_OAUTH_PROBES: ReadonlyArray<{
 
 /** `~/.hermes/config.yaml` gateway keys — presence only. */
 const HERMES_FILE = "~/.hermes/config.yaml"
-const HERMES_KEYS: ReadonlyArray<{ key: string; endpoint: string }> = [
-  { key: "OPENROUTER_API_KEY", endpoint: "openrouter" },
-  { key: "OPENAI_API_KEY", endpoint: "openai" },
-]
 
 /** Provider API-key env vars — presence only. */
 const ENV_KEYS: ReadonlyArray<{ env: string; endpoint: string }> = [
@@ -383,7 +358,7 @@ function probeHermes(d: ResolvedDeps, out: DiscoveredCredential[]): void {
     if (!isMissingFile(err)) d.warn(`skipping ${HERMES_FILE}: ${errText(err)}`)
     return
   }
-  for (const { key, endpoint } of HERMES_KEYS) {
+  for (const { key, endpoint } of HERMES_CONFIG_KEYS) {
     try {
       if (yamlKeyPresent(raw, key)) {
         out.push({
@@ -420,8 +395,10 @@ function errText(err: unknown): string {
 // ─────────────────────────────────────────────────────────────────────────
 // IMPORT — materialize a discovered credential into a named auth profile.
 //
-// Discovery only LOCATES a credential; import COPIES it into agentproto's own
-// storage (or wires a self-refreshing source). The two invariants that keep it
+// Discovery only LOCATES a credential; import wires a profile to the place it
+// already lives (a login source, or a link to the key in the Hermes config).
+// Only an environment variable, which has no lasting home to point at, is
+// COPIED into agentproto's own storage. The two invariants that keep it
 // money-safe:
 //
 //  - The method is bound by ORIGIN, never by caller input, so a subscription
@@ -454,14 +431,12 @@ const SOURCE_BACKED_ORIGINS: Record<string, { source: string; endpoint: string }
 }
 
 /** How a chosen `{ origin, endpoint }` becomes a profile. Discriminated: a
- *  `source`-backed oauth-bearer, or an api-key COPIED from a located value. */
+ *  `source`-backed oauth-bearer, an api-key LINKED to the file that holds it,
+ *  or an api-key COPIED from the environment. */
 export type ImportMaterialization =
   | { method: "oauth-bearer"; endpoint: string; source: string }
-  | {
-      method: "api-key"
-      endpoint: string
-      copy: { via: "env" | "hermes"; key: string }
-    }
+  | { method: "api-key"; endpoint: string; link: { via: "hermes"; key: string } }
+  | { method: "api-key"; endpoint: string; copy: { via: "env"; key: string } }
 
 /**
  * Decide how to materialize a profile for a discovered `{ origin, endpoint }`.
@@ -493,13 +468,13 @@ export function planCredentialImport(
     return { method: "api-key", endpoint: wanted, copy: { via: "env", key: entry.env } }
   }
   if (origin === "hermes-config") {
-    const entry = HERMES_KEYS.find((h) => h.endpoint === wanted)
+    const entry = HERMES_CONFIG_KEYS.find((h) => h.endpoint === wanted)
     if (!entry) {
       throw new CredentialImportError(
         `no known ~/.hermes/config.yaml key maps to endpoint "${wanted}"`,
       )
     }
-    return { method: "api-key", endpoint: wanted, copy: { via: "hermes", key: entry.key } }
+    return { method: "api-key", endpoint: wanted, link: { via: "hermes", key: entry.key } }
   }
   throw new CredentialImportError(`unknown credential origin "${origin}"`)
 }
@@ -511,25 +486,12 @@ export function planCredentialImport(
  * than importing an empty credential.
  */
 function resolveCopyValue(
-  copy: { via: "env" | "hermes"; key: string },
+  copy: { via: "env"; key: string },
   d: ResolvedDeps,
 ): string {
-  if (copy.via === "env") {
-    const value = d.env[copy.key]?.trim()
-    if (!value) {
-      throw new CredentialImportError(`no ${copy.key} in the environment to import`)
-    }
-    return value
-  }
-  let raw: string
-  try {
-    raw = d.readFile(expandHome(d.homeDir, HERMES_FILE))
-  } catch (err) {
-    throw new CredentialImportError(`cannot read ${HERMES_FILE} to import ${copy.key}: ${errText(err)}`)
-  }
-  const value = readYamlKeyValue(raw, copy.key)
+  const value = d.env[copy.key]?.trim()
   if (!value) {
-    throw new CredentialImportError(`no ${copy.key} value in ${HERMES_FILE} to import`)
+    throw new CredentialImportError(`no ${copy.key} in the environment to import`)
   }
   return value
 }
@@ -552,6 +514,10 @@ export interface ImportCredentialArgs {
   /** Codex only: import the login found in this home (absolute or `~/…`) as a
    *  profile carrying `codexHome`, instead of the default login. */
   codexHome?: string
+  /** Origin `hermes-config` only: the profile already exists and holds its own
+   *  copy of the key. Link it to the Hermes config in place (same id, label,
+   *  curation and budget) and remove the copy. Refuses if the two keys differ. */
+  replaceCopy?: boolean
 }
 
 /**
@@ -604,6 +570,25 @@ export async function importDiscoveredCredential(
 
   const id = args.id?.trim() || defaultImportId(args.origin, plan.endpoint)
   const label = args.label?.trim()
+
+  if (args.replaceCopy) {
+    if (!("link" in plan)) {
+      throw new CredentialImportError(`replacing a copy only applies to origin "hermes-config", not "${args.origin}"`)
+    }
+    const existing = await provisionDeps.getProfile(id)
+    if (!existing || existing.origin !== args.origin || existing.endpoint !== plan.endpoint) {
+      throw new CredentialImportError(`no profile "${id}" imported from ${args.origin} for ${plan.endpoint}`)
+    }
+    const d = resolveDeps(ioDeps)
+    let value: string | undefined
+    try {
+      value = readYamlKeyValue(d.readFile(expandHome(d.homeDir, HERMES_FILE)), plan.link.key)
+    } catch (err) {
+      throw new CredentialImportError(`cannot read ${HERMES_FILE} to link ${plan.link.key}: ${errText(err)}`)
+    }
+    return linkAuthProfile(id, hermesConfigRef(plan.link.key), value, provisionDeps)
+  }
+
   const base: CreateAuthProfileInput = {
     id,
     endpoint: plan.endpoint,
@@ -617,6 +602,9 @@ export async function importDiscoveredCredential(
       { ...base, source: plan.source, ...(codexHome !== undefined ? { codexHome } : {}) },
       provisionDeps,
     )
+  }
+  if ("link" in plan) {
+    return createAuthProfile({ ...base, linkedRef: hermesConfigRef(plan.link.key) }, provisionDeps)
   }
   // api-key COPY — resolve the plaintext at the daemon, hand it straight to the
   // store, never return it.

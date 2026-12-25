@@ -10,6 +10,9 @@
  * tool) is a bare token string, not an envelope. `read` falls back to
  * treating the whole string as the value with kind `"pat"` — the only flow
  * that pre-dates this store — rather than failing on non-JSON content.
+ *
+ * A linked ref (`linked-ref.ts`) names a key another tool owns: `read` resolves
+ * it from that tool's own file, `write` refuses, `delete` leaves it alone.
  */
 
 import { z } from "zod"
@@ -18,6 +21,7 @@ import {
   readKeychainToken,
   writeKeychainToken,
 } from "../token-store.js"
+import { isLinkedCredentialRef, readLinkedCredential } from "./linked-ref.js"
 import type { CredentialStore, StoreRef, StoredCredential } from "./types.js"
 
 const KNOWN_KINDS = ["pat", "assertion", "oat", "daemon"] as const
@@ -39,7 +43,14 @@ function normalizeKind(k: string): KnownKind {
 }
 
 export class KeychainStore implements CredentialStore {
+  /** `homeDir` is where linked refs are resolved; default `os.homedir()`. */
+  constructor(private readonly opts: { homeDir?: string } = {}) {}
+
   async read(ref: StoreRef): Promise<StoredCredential | undefined> {
+    if (isLinkedCredentialRef(ref.path)) {
+      const value = await readLinkedCredential(ref.path, this.opts.homeDir)
+      return value === undefined ? undefined : { value, kind: "pat" }
+    }
     const account = ref.account ?? ref.path
     const raw = await readKeychainToken(ref.path, account)
     if (raw === undefined) return undefined
@@ -66,6 +77,9 @@ export class KeychainStore implements CredentialStore {
   }
 
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {
+    if (isLinkedCredentialRef(ref.path)) {
+      throw new Error(`"${ref.path}" links to a key owned by another tool; it cannot be written here`)
+    }
     const account = ref.account ?? ref.path
     const envelope: z.infer<typeof envelopeSchema> = {
       v: cred.value,
@@ -77,6 +91,7 @@ export class KeychainStore implements CredentialStore {
   }
 
   async delete(ref: StoreRef): Promise<void> {
+    if (isLinkedCredentialRef(ref.path)) return
     const account = ref.account ?? ref.path
     await deleteKeychainToken(ref.path, account)
   }

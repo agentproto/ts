@@ -61,6 +61,12 @@ export {
 } from "./token-store.js"
 export { KeychainStore } from "./store/keychain-store.js"
 export {
+  HERMES_CONFIG_KEYS,
+  hermesConfigRef,
+  isLinkedCredentialRef,
+  readYamlKeyValue,
+} from "./store/linked-ref.js"
+export {
   detectLinuxSecretBackend,
   linuxFile,
   linuxFileDir,
@@ -138,6 +144,7 @@ export {
 export {
   createAuthProfile,
   deleteAuthProfile,
+  linkAuthProfile,
   setAuthProfileEnabled,
   setAuthProfileModels,
   updateAuthProfile,
