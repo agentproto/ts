@@ -186,6 +186,8 @@ export interface RuntimeHttpServerOptions {
     requestBaseUrl?: string,
     /** The app call token header of this request, as sent (`x-agentproto-app-call`). `app_call` uses it, and the permissions tools to tell an app from the operator. */
     appCallToken?: string,
+    /** `/tools` only: the caller named a session without proving it, so the grants its manifest carries are withheld. */
+    bareClaim?: boolean,
   ) => Promise<McpServer>
   /**
    * Optional — when wired, every `/mcp` request carrying a

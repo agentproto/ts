@@ -42,6 +42,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto auth`](./verbs/auth.md) — credentials: provider API keys, auth profiles, host login (RFC 8628 device flow)
 - [`agentproto brain`](./verbs/brain.md) — fuzzy (BM25) search over a workspace's ingested session transcripts
 - [`agentproto browser`](./verbs/browser.md) — manage browser service sessions (Camofox, Bureau, Chromium)
+- [`agentproto call`](./verbs/call.md): call a daemon tool by its MCP name, with options derived from its input schema (REST twin: `POST /tools/<name>`)
 - [`agentproto chat` / `chat-tui`](./verbs/chat.md) — interactive REPL on a daemon agent session
 - [`agentproto config`](./verbs/config.md) — read/write `~/.agentproto/config.json`
 - [`agentproto conversation`](./verbs/conversation.md) — locate the native transcript behind a session, or the session behind a native transcript
@@ -79,6 +80,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto sessions`](./verbs/sessions.md) — browse/start/attach/stop daemon sessions
 - [`agentproto setup`](./verbs/setup.md) — onboarding wizard (no slug), or re-run an adapter's post-install pipeline (`setup <slug>`)
 - [`agentproto task`](./verbs/task.md) — create/list/claim/update tasks on the daemon's Task ledger
+- [`agentproto tools`](./verbs/tools.md): list the daemon tools this caller may call (REST twin: `GET /tools`)
 - [`agentproto tunnel`](./verbs/tunnel.md) — manage public Cloudflare/Ngrok tunnels
 - [`agentproto usage`](./verbs/usage.md) — local-derived, provider-agnostic spend estimate over a rolling window
 - [`agentproto workflow`](./verbs/workflow.md) — start, inspect, and cancel background workflow runs on the daemon

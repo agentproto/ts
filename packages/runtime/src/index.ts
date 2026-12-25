@@ -4813,7 +4813,7 @@ export async function createGateway(
     surface?: string,
     credentialSessionId?: string,
     profileOverride?: readonly string[],
-    requestBaseUrl?: string, appCallToken?: string,
+    requestBaseUrl?: string, appCallToken?: string, bareClaim?: boolean,
   ) => {
     // Public base of THIS request (tunnel, rendezvous, link-guard), falling
     // back to the boot-time value for callers with no request (internal tool
@@ -4847,13 +4847,15 @@ export async function createGateway(
     // lists these tools once, during that start.
     const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
+    // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
+    const callerMeta = bareClaim ? undefined : callerContext?.meta
     const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate, inheritedFor(sessions, callerSessionId)) : rawServer), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
-      ...(callerContext?.meta?.agentId ? { agentId: callerContext.meta.agentId } : {}),
-      ...(callerContext?.meta?.agentManifestPath ? { manifestPath: callerContext.meta.agentManifestPath } : {}),
+      ...(callerMeta?.agentId ? { agentId: callerMeta.agentId } : {}),
+      ...(callerMeta?.agentManifestPath ? { manifestPath: callerMeta.agentManifestPath } : {}),
     })
     // AIP-14/AIP-30 tool authoring (`create_tool` / `delete_tool`). A NEW
     // primitive, gated by the AUTHENTICATED CALLER'S own AIP-42
@@ -4863,14 +4865,12 @@ export async function createGateway(
     // descriptor `meta` at spawn — see `session-spawn.ts`), NEVER from a
     // caller-supplied tool argument. A caller with no resolvable manifest
     // fails closed.
-    const callerAgentId = callerContext?.meta?.agentId
-    const callerAgentManifestPath = callerContext?.meta?.agentManifestPath
     registerCreateToolTools(gatedServer, {
       workspace,
       approvals: approvalsEngine,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
-      ...(callerAgentId ? { agentId: callerAgentId } : {}),
-      ...(callerAgentManifestPath ? { manifestPath: callerAgentManifestPath } : {}),
+      ...(callerMeta?.agentId ? { agentId: callerMeta.agentId } : {}),
+      ...(callerMeta?.agentManifestPath ? { manifestPath: callerMeta.agentManifestPath } : {}),
     })
     // Read `defaults.agentPromptInterrupt` / `defaults.messaging.*` fresh on
     // every call (this factory runs once per `/mcp` request — the SDK's
@@ -5054,7 +5054,7 @@ export async function createGateway(
     // never decide); `approval_decide_delegated` only on `?profile=delegate`.
     // `callerSessionId` attributes a spawned session's requests to it.
     if (activeProfiles?.includes("sudo") && credentialSessionId && credentialSessionId === callerSessionId &&
-        sudoService.admitsAgent(callerContext?.meta?.agentId)) {
+        sudoService.admitsAgent(callerMeta?.agentId)) {
       registerSudoTools(server, sudoService, `session:${credentialSessionId}`)
     }
     registerApprovalTools(server, {
@@ -5594,8 +5594,8 @@ export async function createGateway(
         ? {
             caller: {
               sessionId: callerSessionId,
-              optIn: callerContext?.exposedToolOptIn,
-              grants: exposedToolGrantsFor(appRegistry, callerContext?.meta),
+              optIn: bareClaim ? undefined : callerContext?.exposedToolOptIn,
+              grants: bareClaim ? undefined : exposedToolGrantsFor(appRegistry, callerMeta),
             },
           }
         : {}),
