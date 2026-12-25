@@ -12484,7 +12484,7 @@
   },
   {
     "name": "review_run",
-    "description": "Run a REVIEW.md review over a git range and return its attestation. Resolves the range (default: merge-base(<target.base>, HEAD)..HEAD), runs the binding's prepare steps, FREEZES the range, runs the binding's check lanes in parallel (command lanes as subprocesses, agent lanes as child reviewer sessions under a harness preset), and folds a verdict: pass | block | incomplete (a lane that timed out or couldn't run is never a pass). The attestation is written to the daemon's review ledger keyed by (repoRemote, manifestSha, binding, rangeSha); a prior clean pass/block for the same key is returned with `cached: true` unless `nocache`. Blocks until done by default; pass `wait: false` for a runId to poll with `review_status`.",
+    "description": "Run a REVIEW.md review over a git range and return its attestation. Resolves the range (default: merge-base(<target.base>, HEAD)..HEAD), runs the binding's prepare steps, FREEZES the range, runs the binding's check lanes in parallel (command lanes as subprocesses, agent lanes as child reviewer sessions under a harness preset), and folds a verdict: pass | block | incomplete (a lane that timed out or couldn't run is never a pass). The attestation is written to the daemon's review ledger keyed by (repoRemote, manifestSha, binding, rangeSha); a prior clean pass/block for the same key is returned with `cached: true` unless `nocache`. Blocks until done by default; pass `wait: false` for a runId to poll with `review_status`. With `loop`, a `block` sends the findings to the author session and reviews its new commits, round after round, each round reading the whole range. `loop` requires `wait: false`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12517,7 +12517,7 @@
           "type": "boolean"
         },
         "wait": {
-          "description": "Block until the review finishes (default true). false ⇒ return a runId immediately.",
+          "description": "Block until the review finishes (default true). false ⇒ return a runId immediately. Must be false with `loop`.",
           "type": "boolean"
         },
         "requesterSessionId": {
@@ -12557,6 +12557,27 @@
         "supersede": {
           "description": "Cancel in-flight reviews of the same repo + binding + base whose head DIFFERS (an older push) on the same line of work: the same checkout, or the same branch with an ancestor head. Sibling/stacked branches are left alone. Cancelled runs write no verdict. Default false — gates that re-run on every push should pass true.",
           "type": "boolean"
+        },
+        "loop": {
+          "description": "Loop until `pass`: on `block`, send the findings to the author and review its new head. Every round reads the whole range. Any other stop opens one inbox request. Requires `wait: false`; not with `head` or `compose: true`.",
+          "type": "object",
+          "properties": {
+            "maxRounds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "description": "Most reviews the loop runs."
+            },
+            "workerSessionId": {
+              "type": "string",
+              "description": "The author session: you must be allowed to `agent_prompt` it, and it must work in this checkout."
+            }
+          },
+          "required": [
+            "maxRounds",
+            "workerSessionId"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -12567,13 +12588,13 @@
   },
   {
     "name": "review_status",
-    "description": "Poll a review started with `review_run` (`wait: false`). While running, reports the lanes settled so far; once done, the verdict and full attestation. Falls back to the ledger for a run that finished before a daemon restart.",
+    "description": "Poll a review started with `review_run` (`wait: false`). While running, reports the lanes settled so far; once done, the verdict and full attestation. Falls back to the ledger for a run that finished before a daemon restart. Also takes a review loop id (`review_run` with `loop`), which reports the loop's status, phase and rounds.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "runId": {
           "type": "string",
-          "description": "Run id returned by `review_run`."
+          "description": "Run id returned by `review_run`, a loop id, or the run id of a loop round."
         }
       },
       "required": [
@@ -12584,13 +12605,13 @@
   },
   {
     "name": "review_cancel",
-    "description": "Cancel a running review. Lanes not yet started are skipped; running command lanes are killed and running reviewer sessions are killed through the session lifecycle. The run ends `cancelled` and writes NO verdict to the ledger.",
+    "description": "Cancel a running review. Lanes not yet started are skipped; running command lanes are killed and running reviewer sessions are killed through the session lifecycle. The run ends `cancelled` and writes NO verdict to the ledger. A review loop id, or the run id of any round of a running loop, cancels the whole loop.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "runId": {
           "type": "string",
-          "description": "Run id to cancel."
+          "description": "Run id, review loop id or loop round run id to cancel."
         }
       },
       "required": [
