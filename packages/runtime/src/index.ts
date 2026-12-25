@@ -426,6 +426,7 @@ import { configDelegationHolders, configDelegationResolver, delegateCallerOfSess
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
+import { wireRefusalFeedback } from "./approvals/refusal-feedback.js"
 import {
   createAgentWakeHost,
   createFollowupLedger,
@@ -4184,12 +4185,11 @@ export async function createGateway(
   startToolJobs(sessions, sessionEvents)
   waitingOnSources.listHeldApprovals = heldApprovalSources(() => approvalsEngine.list({ status: "pending" }))
 
-  // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
-  // (`notifyParentOnCrash`) — delivers a `[child-crashed] …` notice into a
-  // crashed child's live parent, without ever interrupting a busy one. See
-  // supervisor-notify.ts's header doc for the full contract.
+  // Supervisor crash-notification: opt-in per child (`notifyParentOnCrash`), a `[child-crashed]` notice into
+  // the live parent that never interrupts a busy one. Full contract: supervisor-notify.ts.
   wireSupervisorNotify({ registry: sessions, sessionEvents })
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
+  wireRefusalFeedback({ sessionEvents, approvals: approvalsEngine, sessions }) // a refusal that says why becomes a memory proposal (`memory.captureRefusals`)
   // Follow-up ledger (followups/): durable commitments and waits owned by an
   // agent identity. Every pending approval is projected as a wait, and the
   // ledger arms its own timers from its records, so they survive a restart.

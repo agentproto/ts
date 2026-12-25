@@ -26,6 +26,7 @@ import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./b
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"
+import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"
@@ -38,7 +39,6 @@ import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairi
 import type {
   AgentprotoConfig,
   AcpAgentConfigEntry, AgentsMdConfig,
-  MemoryStoreConfig,
   CatalogConfig,
   DaemonConfig,
   FeaturesConfig,
@@ -633,13 +633,6 @@ const sessionsConfigSchema: z.ZodType<SessionsConfig> = z
 
 const agentsMdConfigSchema: z.ZodType<AgentsMdConfig> = z
   .object({ inlineMaxKb: z.number().optional() })
-  .passthrough()
-
-const memoryConfigSchema: z.ZodType<MemoryStoreConfig> = z
-  .object({
-    root: z.string().optional(),
-    harnessAutoMemory: z.enum(["keep", "off"]).optional(),
-  })
   .passthrough()
 
 /** `pairing.pairPage`: a plain http(s) URL, or a template with `{fp}` in the
@@ -1747,26 +1740,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help: "Name the daemon gives for XTVERSION when it answers for a PTY with no attached terminal. Some programs enable a feature only for terminals they know by name (Claude Code draws images only for kitty, Ghostty or iTerm2, on top of sessions.terminalGraphics).",
     default: "agentproto",
   },
-  {
-    path: "memory.root",
-    schema: str,
-    apply: "restart",
-    writable: true,
-    section: "daemon",
-    label: "Memory store root",
-    help: "Root directory of the default AIP-72 memory store (items/<type>/<id>.md, proposals/<id>.md), read by the memory_* tools and the spawn digest. An agent's AIP-42 memory.store wins when it names a files root.",
-    default: "~/.agentproto/memory",
-  },
-  {
-    path: "memory.harnessAutoMemory",
-    schema: z.enum(["keep", "off"]),
-    apply: "hot",
-    writable: true,
-    section: "daemon",
-    label: "Harness auto memory (sessions without bound memory)",
-    help: "What a harness's own auto memory does in a session that binds no AIP-72 memory. keep: the harness keeps writing private notes that die with the session. off: auto memory is switched off for those sessions so a lesson goes through memory_write. claude-code only. Read at each spawn.",
-    default: "keep",
-  },
+  ...MEMORY_CONFIG_KEYS,
   {
     path: "delivery.apply.types",
     schema: z.record(z.string(), z.boolean()),

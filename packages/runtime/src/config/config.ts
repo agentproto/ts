@@ -940,29 +940,8 @@ export interface SessionsConfig {
   terminalName?: string
 }
 
-/**
- * Where the daemon's AIP-72 memory store lives (`memory-stores.ts`). The
- * `memory_*` MCP tools and the spawn digest read the store at this root
- * unless an agent's AIP-42 `memory.store` names its own files root.
- */
-export interface MemoryStoreConfig {
-  /**
-   * Root of the default reference-layout store (`items/<type>/<id>.md`,
-   * `proposals/<id>.md`). Absolute, `~/`, or relative to the home
-   * directory. Read at boot; unset means `~/.agentproto/memory`.
-   */
-  root?: string
-  /**
-   * What the harness's own auto memory does in a session that binds no
-   * AIP-72 memory (so nothing is projected into, or captured back from, its
-   * native dir). `"keep"` (default): the harness keeps writing its private
-   * notes, which die with the session's config dir. `"off"`: the harness's
-   * auto memory is switched off for those sessions, so a lesson goes through
-   * the shared `memory_write` tool instead of a file nobody reads again.
-   * Only claude-code has an auto memory to switch off today. Read at spawn.
-   */
-  harnessAutoMemory?: "keep" | "off"
-}
+import type { MemoryStoreConfig } from "./memory-config.js"
+export type { MemoryStoreConfig }
 
 /**
  * Policy for the daemon's own AGENTS.md resolution + injection (WP-R2) —
