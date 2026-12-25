@@ -47,17 +47,34 @@ export interface SetupDeps {
   toolAllowed?: (id: string) => boolean
   /** Run a shell command; only ever called with explicit consent. */
   runCommand?: (cmd: string) => Promise<{ exitCode: number }>
+  /** The host-served field for a `secret` prompt. Absent: a secret prompt is unsupported. */
+  protectedField?: ProtectedFieldDeps
   now?: () => Date
+}
+
+/**
+ * What the engine needs of the host-served protected field. The engine never
+ * sees a secret value: it asks whether a slot can be served, whether it
+ * already holds a value, and where the page lives.
+ */
+export interface ProtectedFieldDeps {
+  /** Whether this host can store a value under that `persist.secret_slug`. */
+  supports(slug: string): boolean
+  /** Whether the slot already holds a value (existence only, never the value). */
+  isStored(slug: string): Promise<boolean>
+  /** Path of the page that collects the value, for this app and step. */
+  pageUrl(appId: string, stepId: string): string
 }
 
 /** What a surface must show or collect to move a pending step on. */
 export interface SetupNeeds {
-  /** `answer`: a value; `confirm`: the user acts elsewhere and confirms (`answers[id] = true`). */
-  type: "answer" | "confirm"
+  /** `answer`: a value; `confirm`: the user acts elsewhere and confirms (`answers[id] = true`);
+   *  `protected`: a secret, typed by the person in a page the daemon serves, never passed to a tool. */
+  type: "answer" | "confirm" | "protected"
   prompt?: string
   options?: readonly { value: string; label: string }[]
   default?: unknown
-  /** `external`: the full URL, shown before anything is opened. */
+  /** `external`: the full URL, shown before anything is opened. `protected`: the host page path where the value is typed. */
   url?: string
 }
 

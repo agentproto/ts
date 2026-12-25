@@ -5306,7 +5306,7 @@ export async function startHttpServer(
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
-          if (handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning)) return
+          if (handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning) || (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) }))) return
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)
@@ -8995,7 +8995,7 @@ import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
 import { handleDevices } from "./routes/devices.js"
-import { crossAppCallRoute, handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./routes/apps.js"
+import { crossAppCallRoute, handleAppUiToolCall, handleAppLinkAuth, handleApps, handleSetupFieldRoute } from "./routes/apps.js"
 import {  } from "./routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./routes/shared.js"
 export type { SentinelHttpDeps } from "./routes/shared.js"

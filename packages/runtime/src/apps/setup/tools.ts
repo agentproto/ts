@@ -15,7 +15,9 @@ import { makeSetupLedger, type SetupLedger } from "@agentproto/provider-kit"
 import type { AppRegistry, InstalledApp } from "../registry.js"
 import { appDataDir } from "../data.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../../permissions/caller-scope.js"
+import { makeTelegramBotCredsStore, type TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { runAppSetup } from "./engine.js"
+import { makeSecretSlotStore, protectedFieldDeps } from "./protected-field.js"
 import { appSetupRunSchema, appSetupStatusSchema, parseSetupRunInput } from "./input.js"
 import { makeAppSetupStore, withSetupLock, type AppSetupKey } from "./ledger.js"
 import { SetupInputError, type SetupDeps, type SetupInput, type SetupRunResult } from "./types.js"
@@ -36,6 +38,8 @@ export interface RegisterAppSetupToolsOptions {
   userId?: string
   /** Host capabilities, overridable (tests). */
   deps?: SetupDeps
+  /** Where a bot token slot lands (the daemon's own store by default). */
+  telegramCreds?: TelegramBotCredsStore
 }
 
 const DEFAULT_WORKSPACE_ID = "default"
@@ -54,10 +58,11 @@ function keyFor(appId: string, o: { workspaceId?: string; userId?: string }): Ap
  */
 export const CHECK_SAFE_TOOLS: readonly string[] = ["daemon_health", "harness_list", "adapter_list", "tunnel_status"]
 
-function defaultDeps(opts: { dispatchTool?: RegisterAppSetupToolsOptions["dispatchTool"] }): SetupDeps {
+function defaultDeps(opts: { dispatchTool?: RegisterAppSetupToolsOptions["dispatchTool"]; telegramCreds?: TelegramBotCredsStore }): SetupDeps {
   const allowed = new Set(CHECK_SAFE_TOOLS)
   return {
     listAuthProfiles: async () => (await listAuthProfiles()).map(p => ({ id: p.id, ...(p.disabled ? { disabled: true } : {}) })),
+    protectedField: protectedFieldDeps(makeSecretSlotStore(opts.telegramCreds ?? makeTelegramBotCredsStore())),
     ...(opts.dispatchTool ? { callTool: opts.dispatchTool, toolAllowed: (id: string) => allowed.has(id) } : {}),
     runCommand: cmd =>
       new Promise((resolve, reject) => {
@@ -84,11 +89,11 @@ export async function readSetupSteps(app: Pick<InstalledApp, "dir">): Promise<re
   return handle.setup && handle.setup.length > 0 ? handle.setup : undefined
 }
 
-async function runFor(
+export async function runFor(
   app: InstalledApp,
   steps: readonly AppSetupStep[],
   input: SetupInput,
-  opts: Pick<RegisterAppSetupToolsOptions, "ledger" | "workspaceId" | "userId" | "deps" | "dispatchTool">,
+  opts: Pick<RegisterAppSetupToolsOptions, "ledger" | "workspaceId" | "userId" | "deps" | "dispatchTool" | "telegramCreds">,
 ): Promise<SetupRunResult> {
   const store = makeAppSetupStore(keyFor(app.appId, opts), opts.ledger ?? makeSetupLedger())
   const deps = opts.deps ?? defaultDeps(opts)
@@ -189,7 +194,7 @@ export function registerAppSetupTools(server: McpServer, opts: RegisterAppSetupT
         "Run an installed app's setup steps (AIP-53 `setup[]`), one, some (`only`) or all, and record the outcome in " +
         "the app's setup ledger. Answers are injected: `answers {<stepId>: value}` for a `prompt` or `choice`, `true` " +
         "to confirm an `external` step; `yes` applies every default; `decline` declines optional steps; `force` re-runs " +
-        "recorded steps; `dryRun` records nothing. Handles `prompt` (no secret), `choice`, `external`, `check` and " +
+        "recorded steps; `dryRun` records nothing. Handles `prompt` (a secret is typed in a page the daemon serves, never passed here), `choice`, `external`, `check` and " +
         "`auth-profile`; any other step kind fails with `setup_unsupported_step` and the other steps still run. " +
         "A command-bearing step needs `allowSetupCmd`. Never returns or records a secret.",
       inputSchema: appSetupRunSchema as never,

@@ -477,6 +477,10 @@ export interface AppSetupPromptStep extends AppSetupStepBase {
   readonly type?: "text" | "select" | "boolean" | "secret"
   readonly prompt: string
   readonly default?: unknown
+  /** Ordered short instructions for whoever fills the field. Plain text: a
+   *  host shows each item as text, never as markup or a link. 1 to 12 items
+   *  of at most 280 characters. */
+  readonly guide?: readonly string[]
   readonly options?: readonly AppSetupOption[]
   readonly skip_if?: AppSetupSkipIf
   readonly persist?: AppSetupPersist

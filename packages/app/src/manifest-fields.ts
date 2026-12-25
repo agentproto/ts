@@ -435,7 +435,7 @@ const SETUP_COMMON_STEP_KEYS = new Set(["id", "kind", "title", "description", "o
  *  (`additionalProperties: false` per kind in `$defs.setupStep`). */
 const SETUP_KIND_KEYS: Readonly<Record<string, readonly string[]>> = {
   cmd: ["cmd", "skip_if", "persist"],
-  prompt: ["type", "prompt", "default", "options", "skip_if", "persist"],
+  prompt: ["type", "prompt", "default", "guide", "options", "skip_if", "persist"],
   choice: ["prompt", "options", "default", "persist"],
   "auth-profile": ["min", "harnesses"],
   pairing: ["channel", "display", "timeout_sec", "persist"],
@@ -484,6 +484,27 @@ function setupSkipIf(raw: unknown, path: string, fail: Fail): AppSetupSkipIf {
     throw fail(`'${path}.exit_code' must be an integer.`)
   }
   return { cmd, ...(exitCode !== undefined ? { exit_code: exitCode } : {}) }
+}
+
+const SETUP_GUIDE_MAX_ITEMS = 12
+const SETUP_GUIDE_MAX_CHARS = 280
+/** An HTML tag or a markdown link: a guide is plain text, a host never renders either. */
+const SETUP_GUIDE_MARKUP_RE = /<\/?[A-Za-z!][^>]*>|\]\(/
+
+/** `prompt.guide`: 1..12 non-empty plain-text strings of at most 280 characters. */
+function setupGuide(raw: unknown, path: string, fail: Fail): string[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > SETUP_GUIDE_MAX_ITEMS) {
+    throw fail(`'${path}' must be an array of 1 to ${SETUP_GUIDE_MAX_ITEMS} strings.`)
+  }
+  raw.forEach((item, i) => {
+    if (typeof item !== "string" || item.trim() === "" || item.length > SETUP_GUIDE_MAX_CHARS) {
+      throw fail(`'${path}[${i}]' must be a non-empty string of at most ${SETUP_GUIDE_MAX_CHARS} characters.`)
+    }
+    if (SETUP_GUIDE_MARKUP_RE.test(item)) {
+      throw fail(`'${path}[${i}]' must be plain text: no HTML tag and no markdown link.`)
+    }
+  })
+  return [...(raw as string[])]
 }
 
 function setupPersist(raw: unknown, path: string, fail: Fail): AppSetupPersist {
@@ -812,6 +833,7 @@ function setupStep(entry: unknown, path: string, fail: Fail): AppSetupStep {
         ...(type !== undefined ? { type: type as "text" | "select" | "boolean" | "secret" } : {}),
         // `default` is ANY JSON value (schema: `"default": {}`) — carried verbatim.
         ...("default" in entry ? { default: entry.default } : {}),
+        ...(entry.guide !== undefined ? { guide: setupGuide(entry.guide, `${path}.guide`, fail) } : {}),
         ...(entry.options !== undefined
           ? { options: setupOptionList(entry.options, `${path}.options`, fail, 1) }
           : {}),

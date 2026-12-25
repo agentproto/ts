@@ -59,6 +59,12 @@ function validateInput(steps: readonly AppSetupStep[], input: SetupInput): void 
   unknown("only", input.only ?? [])
   unknown("decline", input.decline ?? [])
   unknown("answers", Object.keys(input.answers ?? {}))
+  // A secret is typed in the page the host serves, never passed as an answer:
+  // refused before any step runs, whatever the ledger or `only` say.
+  const secrets = steps.filter(s => s.kind === "prompt" && (s as AppSetupPromptStep).type === "secret" && input.answers?.[s.id] !== undefined)
+  if (secrets.length > 0) {
+    throw new SetupInputError(`answers: step ${secrets.map(s => `'${s.id}'`).join(", ")} is a secret and is never accepted as an answer; it is typed in the page the host serves (see needs.url).`)
+  }
 }
 
 export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
@@ -149,7 +155,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     }
 
     // 2. unsupported kind or option: named error, the other steps carry on
-    const unsupported = unsupportedReason(step)
+    const unsupported = unsupportedReason(step, deps)
     if (unsupported) {
       finish("failed")
       report.error = { code: "setup_unsupported_step", message: unsupported }
@@ -220,12 +226,14 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     // 5. live probe: converge when the ledger was lost
     if (!force && !isCheck && !stale && kind.probe) {
       // A probe that throws is no proof of anything: fall through to the step's own action.
-      const found = await kind.probe({ step, input, deps, answers, answerKey: key, current: answers[key] }).catch(() => null)
+      const found = await kind.probe({ appId, step, input, deps, answers, answerKey: key, current: answers[key] }).catch(() => null)
       if (found) {
         if (found.answer !== undefined) answers[key] = found.answer
         finish("done")
         report.satisfiedBy = "probe"
-        record(step, "done", persistedToOf(step))
+        const persistedTo = persistedToOf(step).persistedTo
+        if (persistedTo) report.persistedTo = persistedTo
+        record(step, "done", persistedTo ? { persistedTo } : {})
         continue
       }
     }
@@ -233,7 +241,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
     // 6. the kind's own action
     let result: KindResult
     try {
-      result = await kind.run({ step, input, deps, answers, answerKey: key, current: answers[key] })
+      result = await kind.run({ appId, step, input, deps, answers, answerKey: key, current: answers[key] })
     } catch (err) {
       result = { status: "failed", code: "setup_failed", message: err instanceof Error ? err.message : String(err) }
     }
@@ -304,6 +312,7 @@ export async function runAppSetup(args: RunSetupArgs): Promise<SetupRunResult> {
 }
 
 function persistedToOf(step: AppSetupStep): { persistedTo?: string } {
-  const answer = (step as { persist?: { answer?: string } }).persist?.answer
-  return answer !== undefined ? { persistedTo: `answers.${answer}` } : {}
+  const persist = (step as { persist?: { answer?: string; secret_slug?: string } }).persist
+  if (persist?.secret_slug !== undefined) return { persistedTo: `secret:${persist.secret_slug}` }
+  return persist?.answer !== undefined ? { persistedTo: `answers.${persist.answer}` } : {}
 }
