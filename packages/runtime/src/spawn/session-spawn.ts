@@ -83,6 +83,7 @@ import { commandGuardHookEnv, withSessionCommandGuardEnv } from "../command-guar
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"; import { SESSION_TOKEN_FILE_ENV } from "../sessions/token-file/shape.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { boxBlindEnv, openBlindBoxSecrets, type BlindBoxSecrets } from "../secrets/sandbox-relay/session.js"
 import { delegatedProfileRefsFor } from "./session-spawn/delegated-profiles.js"
@@ -1058,23 +1059,20 @@ async function spawnAgentSessionOnce(
     // Independent of cwd/the worktree — safe to resolve before either the
     // async or the synchronous provisioning branch below needs it.
     const resolvedMcpServers = await resolveMcpCredentialHeaders(ctx.mcpServers)
-    // SESSION IDENTITY TOKEN (ts#2165 step 5, shadow): two copies of the
-    // mounts from here on. The DESCRIPTOR copy is persisted and served by
-    // read surfaces (`session_list full`, `GET /sessions/...`,
-    // `session_capabilities`), so it never carries a session token, not even
-    // one a caller supplied. The ADAPTER copy gets a freshly minted token on
-    // the daemon self-mount and goes only to `startSession`. The mint is
-    // lazy: it runs right before `startSession`, so a spawn that is refused
-    // or fails while the worktree is provisioned never leaves a credential
-    // behind (one that fails AT `startSession` is revoked by the catches).
+    // SESSION IDENTITY TOKEN (ts#2165 step 5, shadow): two copies of the mounts from here on. The DESCRIPTOR
+    // copy is persisted and served by read surfaces, so it never carries a token, not even one a caller
+    // supplied. The ADAPTER copy gets a freshly minted token on the daemon self-mount, and the same token goes
+    // in an owner-only file whose path is in the child env (`deliverSessionToken`). The mint is lazy, right
+    // before `startSession`: a spawn refused earlier leaves no credential (a failure AT it is revoked by the catches).
     const descriptorMcpServers = stripSessionTokenHeaders(resolvedMcpServers)
-    const adapterMcpServersForStart = (): AcpMcpServer[] | undefined =>
-      withSessionToken(resolvedMcpServers, {
+    const adapterMcpServersForStart = (configDir: string, cwd: string) =>
+      deliverSessionToken(resolvedMcpServers, {
         mode: sessionTokenModeOf(configDefaults),
         adapter: ctx.input.adapter,
         sandbox: ctx.input.sandbox,
         daemonMcpUrl,
         sessionId: mintedSessionId,
+        configDir, cwd,
       })
     // The driver env for a LOCAL spawn, shared by the async-worktree branch
     // below and the synchronous one. Both must hand the child the same
@@ -1195,7 +1193,7 @@ async function spawnAgentSessionOnce(
     let sessionConfigDir = adapterConfigDirFor(mintedSessionId)
     const localStartOptions = async (startCwd: string, onActivity: () => void) => {
       const startConfigDir = (sessionConfigDir = resumeTarget?.configDir ?? sessionConfigDir)
-      const adapterMcpServers = adapterMcpServersForStart()
+      const { mcpServers: adapterMcpServers, env: tokenEnv } = adapterMcpServersForStart(startConfigDir, startCwd)
       return {
         cwd: startCwd,
         launchIdentity: ctx.launchIdentity,
@@ -1231,7 +1229,7 @@ async function spawnAgentSessionOnce(
         ...(preCompactCommand ? { preCompactCommand } : {}),
         // Per-label permission grants (`defaults.permissionGrants`).
         ...(permissionAllow ? { permissionAllow } : {}),
-        env: await localSpawnEnv(startConfigDir, startCwd),
+        env: { ...(await localSpawnEnv(startConfigDir, startCwd)), ...tokenEnv }, // the token file path last, like the identity vars
         // Exact-file AGENTS.md read grant — the driver derives the
         // AGENTPROTO_ADDITIONAL_READ_PATHS env var (and the confinement
         // extra read paths) from this option itself, so the option is the
@@ -1251,11 +1249,8 @@ async function spawnAgentSessionOnce(
         onActivity,
       }
     }
-    // Start the local driver with `localStartOptions`, shared by both branches
-    // for the same reason. `resumed` is true only when the adapter accepted the
-    // resume id. When it rejected it, or its transport died mid-load, retry once
-    // without it, with a warning (as `session_restart` does, restart-core.ts).
-    // Never retried without a resume id: that would loop the original error.
+    // Start the local driver with `localStartOptions`, shared by both branches. `resumed` only when the adapter took the resume id; when it
+    // rejected it or its transport died mid-load, retry once without it, with a warning (as restart-core.ts). Never retried without one.
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
@@ -1270,9 +1265,12 @@ async function spawnAgentSessionOnce(
           throw err
         }
         spawnWarnings.push(`agent_start: conversation "${startArgs.resumeSessionId}" could not be loaded (${msg.split("\n")[0]}): started blank, without its context`)
-        const { resumeSessionId: _dropped, ...freshStartArgs } = startArgs
+        const { resumeSessionId: _dropped, env: { [SESSION_TOKEN_FILE_ENV]: _oldFile, ...envNoFile }, ...freshStartArgs } = startArgs
+        const resumeDir = sessionConfigDir
         sessionConfigDir = adapterConfigDirFor(mintedSessionId)
-        const agentSession = await resolved!.startSession({ ...freshStartArgs, configDir: sessionConfigDir })
+        // The session now records a new dir: its token file goes there (a new mint; the failed start held the old token).
+        const again = sessionConfigDir === resumeDir ? undefined : adapterMcpServersForStart(sessionConfigDir, startArgs.cwd)
+        const agentSession = await resolved!.startSession({ ...freshStartArgs, env: again ? { ...envNoFile, ...again.env } : startArgs.env, ...(again?.mcpServers ? { mcpServers: again.mcpServers } : {}), configDir: sessionConfigDir })
         return { agentSession, resumed: false }
       }
     }

@@ -177,7 +177,27 @@ export function hasSessionCredential(sessionId: string): boolean {
   return false
 }
 
-/** Drop every token minted for `sessionId`. Returns how many were dropped. */
+/** Listeners told when a session's tokens are revoked (the token file module removes the file). */
+const revokeListeners = new Set<(sessionId: string) => void>()
+
+export function onSessionTokensRevoked(listener: (sessionId: string) => void): void {
+  revokeListeners.add(listener)
+}
+
+/** Drop every token of `sessionId` but the one `keepRaw` names (a new start replaces the old token). */
+export function revokeOtherSessionTokens(sessionId: string, keepRaw: string): void {
+  const keep = hashSessionToken(keepRaw)
+  let revoked = 0
+  for (const [hash, c] of credentials) {
+    if (c.sessionId === sessionId && hash !== keep) {
+      credentials.delete(hash)
+      revoked++
+    }
+  }
+  if (revoked > 0) persistCredentials()
+}
+
+/** Drop every token minted for `sessionId`, and its token file. Returns how many were dropped. */
 export function revokeSessionTokens(sessionId: string): number {
   let revoked = 0
   for (const [hash, c] of credentials) {
@@ -189,6 +209,7 @@ export function revokeSessionTokens(sessionId: string): number {
   if (revoked > 0) persistCredentials()
   // The call tokens of the session's running app tools die with it.
   revokeCallTokensOf(sessionId)
+  for (const listener of revokeListeners) listener(sessionId)
   return revoked
 }
 

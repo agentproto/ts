@@ -158,7 +158,8 @@ import { createIdentityModeReader, resolveIdentityDefaults } from "./config/iden
 import { identityObservationsFile } from "./identity-observations.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permissions/permission-grants.js"
-import { withSessionToken } from "./spawn/session-spawn.js"
+import { deliverSessionToken } from "./sessions/token-file/deliver.js"
+import { sweepStaleSessionTokenFiles } from "./sessions/token-file/files.js"
 import {
   DEFAULT_KEEPALIVE_BOOT_RESUME_MAX_IDLE_MS,
   runEagerResumePass,
@@ -3407,6 +3408,10 @@ export async function createGateway(
                 adapter: adapterSlug,
                 label: descriptor.label,
               })
+              const resumeToken = deliverSessionToken(mcpServers, {
+                mode: (await resolveIdentityDefaults()).sessionTokens, adapter: adapterSlug, daemonMcpUrl,
+                sessionId: descriptor.id, configDir: descriptor.adapterConfigDir, cwd,
+              })
               return await adapter.startSession(withSandboxEcho(descriptor, {
                 cwd,
                 ...(hasNativeConversation(descriptor) ? { resumeSessionId } : {}),
@@ -3428,21 +3433,10 @@ export async function createGateway(
                 ...(descriptor.adapterConfigDir
                   ? { configDir: descriptor.adapterConfigDir }
                   : {}),
-                // Re-mount the persisted spawn-time toolset on resume
-                // (orchestrator WP1) — closes the gap where re-spawn
-                // dropped mcpServers. The persisted list carries no session
-                // token; the revived adapter gets a FRESH one for the same
-                // id (shadow mode, see `withSessionToken`).
-                ...(mcpServers
-                  ? {
-                      mcpServers: withSessionToken(mcpServers, {
-                        mode: (await resolveIdentityDefaults()).sessionTokens,
-                        adapter: adapterSlug,
-                        daemonMcpUrl,
-                        sessionId: descriptor.id,
-                      }),
-                    }
-                  : {}),
+                // Re-mount the persisted spawn-time toolset on resume (orchestrator WP1). The persisted list
+                // carries no session token; the revived adapter gets a FRESH one for the same id (and the old one
+                // stops working), see `deliverSessionToken`.
+                ...(resumeToken.mcpServers ? { mcpServers: resumeToken.mcpServers } : {}),
                 // Re-deliver the persisted imported-skill folders on resume
                 // (skill imports) — the same set the original spawn delivered,
                 // so a revived session keeps its skills.
@@ -3464,9 +3458,11 @@ export async function createGateway(
                   [SESSION_ID_ENV]: descriptor.id,
                   [WORKSPACE_SLUG_ENV]: descriptor.workspaceSlug,
                   ...resumeCloudEnv,
+                  ...resumeToken.env,
                 }),
               }))
             } catch (err) {
+              revokeSessionTokens(descriptor.id) // a start that failed leaves no token and no file
               console.warn(
                 `[agentproto] resumeAgent('${adapterSlug}', ${resumeSessionId}) failed: ${
                   err instanceof Error ? err.message : String(err)
@@ -3505,6 +3501,7 @@ export async function createGateway(
         },
       })
     : undefined
+  if (persist) sweepStaleSessionTokenFiles() // a file whose session retired while the daemon was down
   const unsubscribeSessionCredentials = sessions.onSessionRetired(ev => {
     revokeSessionTokens(ev.sessionId)
   })
