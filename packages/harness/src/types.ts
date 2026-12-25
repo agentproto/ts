@@ -1758,6 +1758,11 @@ export interface AgentCliNativeToolsOff {
   provenOn: Readonly<Record<string, string>>
   /** Env vars that substitute the harness's program. One that is set ⇒ refused. */
   binaryEnv?: readonly string[]
+  /**
+   * Platforms where it is refused. An adapter whose `provenOn` names a
+   * dependency lists `win32`: the installed version is not looked up there.
+   */
+  notOn?: readonly "win32"[]
 }
 
 /** See {@link AgentCliDefinition.stateHome}. */

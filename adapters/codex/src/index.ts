@@ -239,6 +239,8 @@ export const codex: AgentCliHandle = defineHarness({
       via: "codex-config",
       provenOn: { "@agentclientprotocol/codex-acp": "2.17.0", "@openai/codex": "0.179.0" },
       binaryEnv: ["CODEX_PATH"],
+      // The installed version of the second package is not looked up on Windows.
+      notOn: ["win32"],
     },
     streaming: true,
     tool_calls: true,

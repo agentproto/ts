@@ -418,6 +418,7 @@ const capabilitiesSchema = z.object({
       via: z.enum(["claude-options", "codex-config", "opencode-config"]),
       provenOn: z.record(z.string().min(1), z.string().regex(/^\d+\.\d+\.\d+(-[\w.-]+)?$/)),
       binaryEnv: z.array(z.string().min(1)).optional(),
+      notOn: z.array(z.literal("win32")).optional(),
     })
     .strict()
     .optional(),

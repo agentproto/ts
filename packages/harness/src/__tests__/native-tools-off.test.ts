@@ -82,6 +82,7 @@ const codex = (): AgentCliDefinition => ({
   ...base("codex", "@acme/codex-acp@1.0.0", {
     via: "codex-config",
     provenOn: { "@acme/codex-acp": "1.0.0", "@acme/codex": "2.0.0" },
+    notOn: ["win32"],
   }),
   stateHome: { env: "CODEX_HOME", defaultDir: ".codex", share: ["auth.json"], seed: { "config.toml": "project_root_markers = []\n" } },
 })
@@ -141,7 +142,8 @@ describe("refusals: nothing is started", () => {
   it("Codex on Windows: says so, not to install it", () => {
     expect(nativeToolsOffProblem(codex(), "win32")).toBe("codex cannot run without its built-in tools on Windows for now.")
     expect(nativeToolsOffProblem(codex(), "linux")).toBeUndefined()
-    for (const harness of [claude(), opencode()]) expect(nativeToolsOffProblem(harness, "win32")).toBeUndefined()
+    const twoPackages = base("two", "@acme/two@1.0.0", { via: "claude-options", provenOn: { "@acme/two": "1.0.0", "@acme/dep": "1.0.0" } })
+    for (const harness of [claude(), opencode(), twoPackages]) expect(nativeToolsOffProblem(harness, "win32")).toBeUndefined()
   })
   it.runIf(process.platform !== "win32")("a dependency whose version is not known yet: says to install", async () => {
     expect(await refusal(codex())).toContain("Run `agentproto install codex`")

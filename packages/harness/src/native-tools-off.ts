@@ -48,8 +48,7 @@ export function nativeToolsOffProblem(definition: Pick<AgentCliDefinition, "id" 
   if (!pin || support.provenOn[pin.name] !== pin.version) {
     return `${label} cannot run without its built-in tools in this version.`
   }
-  // The version of a dependency is read where npm installed the package, which is not looked up on Windows.
-  if (platform === "win32" && Object.keys(support.provenOn).length > 1) {
+  if (platform === "win32" && support.notOn?.includes(platform)) {
     return `${label} cannot run without its built-in tools on Windows for now.`
   }
   return undefined

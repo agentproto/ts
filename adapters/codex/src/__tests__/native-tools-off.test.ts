@@ -12,6 +12,7 @@ describe("codex without built-in tools", () => {
     expect(provenOn[pin.slice(0, at)]).toBe(pin.slice(at + 1))
     expect(codex.install).toContainEqual({ method: "npm", package: pin, global: true })
     expect(nativeToolsOffProblem(codex, "linux")).toBeUndefined()
+    expect(nativeToolsOffProblem(codex, "win32")).toContain("on Windows")
   })
 
   it("names the Codex version too, which the wrapper leaves open", () => {
