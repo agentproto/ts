@@ -381,6 +381,42 @@ describe("a scheduled session with no parent declares a failed run", () => {
     expect(w2.events.filter(e => e.type === "cron:failed")[0]).toMatchObject({ declared: true })
   })
 
+  it("a late declaration finds its own pass by run id, even when two passes start in the same millisecond", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"))
+    try {
+      let pass = 0
+      const w = world(async () => (pass++ === 0 ? { outcome: "errored", error: "pass one broke by itself" } : { outcome: "produced", tokensOut: 3 }))
+      const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, maxConsecutiveFailures: 5 })
+      const first = await w.scheduler.run(job.id, { wait: true })
+      w.reuse.id = first.sessionId! // pass two gets the same session back, same instant
+      await w.scheduler.run(job.id, { wait: true })
+
+      await callParent(w.registry, first.sessionId!, { message: "late, from pass one", kind: "blocker" })
+      const runs = w.scheduler.runs({ jobId: job.id }).runs
+      expect(runs).toHaveLength(2)
+      expect(runs[0]!.startedAt).toBe(runs[1]!.startedAt)
+      // Pass one was already an error; pass two's clean run is not rewritten.
+      expect(runs.filter(r => r.ok && r.outcome === "produced")).toHaveLength(1)
+      expect(runs.filter(r => r.reason === "declared-failure")).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("falls back to a fixed text when masking leaves nothing", async () => {
+    const w = world()
+    const owner = spawnNode(w.registry)
+    const job = await w.scheduler.create({ schedule: "0 0 1 1 *", action: agentAction, ownedBy: owner.id })
+    const { sessionId } = await w.scheduler.run(job.id, { wait: true })
+    await callParent(w.registry, sessionId!, { message: "   ", kind: "done" })
+    await callParent(w.registry, sessionId!, { message: "   ", kind: "blocker" })
+    const texts = toOwner(w.sent, owner.id).map(m => m.text)
+    expect(texts).toHaveLength(2)
+    expect(texts[0]).toContain("(empty report)")
+    expect(texts[1]).toContain("the run declared a failure")
+  })
+
   it("an operator stop stays a stop even if the session had declared a failure", async () => {
     const gate = deferred()
     const w = world(async () => {

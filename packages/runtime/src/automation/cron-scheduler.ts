@@ -867,6 +867,7 @@ export function createCronScheduler(opts: {
     sessionId: string | undefined,
     spawnError: string | undefined,
     fallbackSummary?: string,
+    runId: string = `run_${randomUUID()}`,
   ): void => {
     // The run is over: nothing in flight for `runState()` to report anymore.
     state.runningSessionId = undefined
@@ -882,7 +883,7 @@ export function createCronScheduler(opts: {
     )
     const runError = outcome === "errored" ? (obs.error ?? spawnError ?? summary) : undefined
     appendRun({
-      runId: `run_${randomUUID()}`,
+      runId,
       jobId: job.id,
       startedAt,
       endedAt,
@@ -937,7 +938,7 @@ export function createCronScheduler(opts: {
   const MAX_TRACKED_SESSIONS = 2000
   const MAX_FORWARDED_REPORTS = 5
   /** Sessions this scheduler created (not reused ones), with the pass that created them. */
-  const launchedBy = new Map<string, { jobId: string; startedAt: string }>()
+  const launchedBy = new Map<string, { jobId: string; runId: string }>()
   /** Sessions whose declaration has its delivery decided. */
   const decided = new Map<string, true>()
   const declarations = new Map<string, DeclaredFailure>()
@@ -998,7 +999,7 @@ export function createCronScheduler(opts: {
   const amendFinishedRun = (state: JobState, sessionId: string, decl: DeclaredFailure): void => {
     if (state.runningSessionId === sessionId) return
     const history = runHistory.get(state.job.id)
-    const run = history?.find(r => r.sessionId === sessionId && r.startedAt === launchedBy.get(sessionId)?.startedAt && r.ok)
+    const run = history?.find(r => r.runId === launchedBy.get(sessionId)?.runId && r.ok)
     if (!history || !run) return
     run.ok = false
     run.outcome = "errored"
@@ -1067,7 +1068,7 @@ export function createCronScheduler(opts: {
       const sentSoFar = forwarded.get(sessionId) ?? 0
       if (sentSoFar >= MAX_FORWARDED_REPORTS) return undefined
       const k = (["report", "question", "done", "notice"] as const).find(x => x === kind) ?? "report"
-      const sent = await tellJobRecipient(state.job, sessionId, k, await sanitizeDeclaration(rawText), `cron-report:${state.job.id}:${sessionId}:${sentSoFar}`)
+      const sent = await tellJobRecipient(state.job, sessionId, k, (await sanitizeDeclaration(rawText)) || "(empty report)", `cron-report:${state.job.id}:${sessionId}:${sentSoFar}`)
       if (sent) {
         forwarded.set(sessionId, sentSoFar + 1)
         trim(forwarded)
@@ -1094,6 +1095,8 @@ export function createCronScheduler(opts: {
 
     const { job } = state
     const startedAt = new Date().toISOString()
+    // Names this pass in the ledger, so a late declaration finds its own row.
+    const runId = `run_${randomUUID()}`
     job.lastRunAt = startedAt
     sessionEvents.emit({ type: "cron:fired", jobId: job.id, label: job.label, ts: startedAt })
 
@@ -1105,7 +1108,7 @@ export function createCronScheduler(opts: {
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
       if (result.sessionId && (result.observe ?? true) && !result.reused) {
-        launchedBy.set(result.sessionId, { jobId: job.id, startedAt })
+        launchedBy.set(result.sessionId, { jobId: job.id, runId })
         trim(launchedBy)
       }
     } catch (err) {
@@ -1160,7 +1163,7 @@ export function createCronScheduler(opts: {
         if (declared && obs.reason !== "stopped") {
           obs = { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
         }
-        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error)
+        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId)
       })()
       return { fired: true, sessionId, done }
     }
@@ -1177,6 +1180,7 @@ export function createCronScheduler(opts: {
       sessionId,
       error,
       result.summary,
+      runId,
     )
     return { fired: true, ...(sessionId ? { sessionId } : {}), done: Promise.resolve() }
   }
