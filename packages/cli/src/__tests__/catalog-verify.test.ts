@@ -263,6 +263,24 @@ describe("catalog verify", () => {
     expect((await verify("empty.json", [])).code).toBe(1)
   })
 
+  it("accepts `dependencies`; an entry that depends on itself or names an app twice fails", async () => {
+    const root = await mktmp()
+    const { entry, bundle } = await packFixture(root)
+    const verify = async (name: string, dependencies: unknown) =>
+      runVerify([await writeEntry(root, name, { ...entry, dependencies }), "--offline-file", `verify-app=${bundle}`])
+
+    const ok = await verify("deps.json", [{ id: "@acme/provider", version: "^1" }, { id: "@acme/base", optional: true }])
+    expect(ok.code).toBe(0)
+    expect(ok.stdout).toContain("[ok] dependencies")
+
+    const self = await verify("deps-self.json", [{ id: "verify-app" }])
+    expect(self.code).toBe(1)
+    expect(self.stderr).toContain("depends on its own id")
+    const twice = await verify("deps-dup.json", [{ id: "@acme/provider" }, { id: "@acme/provider", optional: true }])
+    expect(twice.code).toBe(1)
+    expect(twice.stderr).toContain("lists the same app twice")
+  })
+
   it("an invalid entry file fails schema with the path named", async () => {
     const root = await mktmp()
     const p = await writeEntry(root, "bad.json", { appId: "oops" })

@@ -115,6 +115,18 @@ describe("catalogDependencies", () => {
     ])
   })
 
+  it("keeps ids and versions as written, like the APP.md reader, and drops blank ones", () => {
+    expect(catalogDependencies([" @acme/a ", { id: " @acme/b", version: " ^1" }, "  ", { id: " " }])).toEqual([
+      { id: " @acme/a " },
+      { id: " @acme/b", version: " ^1" },
+    ])
+  })
+
+  it("reads both the direct list and the `{ apps }` form", () => {
+    expect(catalogDependencies(["@acme/a"])).toEqual([{ id: "@acme/a" }])
+    expect(catalogDependencies({ apps: ["@acme/a"], browser: true })).toEqual([{ id: "@acme/a" }])
+  })
+
   it("gives nothing for an absent or empty list", () => {
     expect(catalogDependencies(undefined)).toBeUndefined()
     expect(catalogDependencies([])).toBeUndefined()

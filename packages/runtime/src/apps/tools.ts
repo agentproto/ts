@@ -4131,7 +4131,7 @@ export function registerAppTools(
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
       "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|" +
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
-      "requires, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
+      "requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
       "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
       "content block, never as an error. Installed apps absent from the catalog are included " +
@@ -4202,7 +4202,7 @@ export function registerAppTools(
           ...(entry.publisher ? { publisher: entry.publisher } : {}),
           ...(entry.publisherUrl ? { publisherUrl: entry.publisherUrl } : {}),
           ...(entry.license ? { license: entry.license } : {}),
-          ...(entry.requires ? { requires: entry.requires } : {}),
+          ...(entry.requires ? { requires: entry.requires } : {}), ...(entry.dependencies ? { dependencies: entry.dependencies } : {}),
           ...(entry.minAgentprotoVersion ? { minAgentprotoVersion: entry.minAgentprotoVersion } : {}),
           ...(entry.featured ? { featured: true } : {}),
           ...(entry.replaces !== undefined ? { replaces: entry.replaces } : {}),

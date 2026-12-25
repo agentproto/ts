@@ -68,15 +68,15 @@ export function catalogDependencies(requires: unknown): AppCatalogDependency[] |
   const out: AppCatalogDependency[] = []
   for (const raw of requiresApps) {
     if (typeof raw === "string") {
-      if (raw.trim() !== "") out.push({ id: raw.trim() })
+      if (raw.trim() !== "") out.push({ id: raw })
       continue
     }
     if (raw === null || typeof raw !== "object") continue
     const e = raw as { id?: unknown; version?: unknown; optional?: unknown }
     if (typeof e.id !== "string" || e.id.trim() === "") continue
     out.push({
-      id: e.id.trim(),
-      ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version.trim() } : {}),
+      id: e.id,
+      ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version } : {}),
       ...(e.optional === true ? { optional: true } : {}),
     })
   }
