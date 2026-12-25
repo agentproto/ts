@@ -49,12 +49,15 @@ let prevHome: string | undefined
 let t: number
 let engine: ApprovalsEngine
 let service: DeviceGrantService
+/** Every tool the server dispatched or forwarded, for the cases that must call none. */
+let toolCalls: string[]
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "device-grant-http-"))
   prevHome = process.env.AGENTPROTO_HOME
   process.env.AGENTPROTO_HOME = join(dir, "home")
   ensureOperatorCredentialFile()
   t = Date.now()
+  toolCalls = []
   engine = createApprovalsEngine({
     homeDir: join(dir, "approvals"), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
     owner: { channels: [WEB_CLICK_CHANNEL], isOwner: (_c, actor) => actor === "owner" },
@@ -84,7 +87,7 @@ async function withServer<T>(fn: (rig: Rig) => Promise<T>): Promise<T> {
     conversations, events: createRuntimeEvents(), heartbeat, meta: { workspace: process.cwd(), registered: [] }, sessions: registry,
     resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
     appRegistry, appLinkKeyPath: join(dir, "key"),
-    appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async () => ({ content: [] }), dispatchTool: async (tool, args) => ({ tool, args }) },
+    appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async (...a: unknown[]) => { toolCalls.push(String(a[0])); return { content: [] } }, dispatchTool: async (tool, args) => { toolCalls.push(tool); return { tool, args } } },
     appIsolation: isolation, deviceGrants: service,
   } satisfies RuntimeHttpServerOptions)
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
@@ -207,6 +210,29 @@ describe("a device token", () => {
         expect(a.status, p).toBe(403)
         expect(a.body, p).toMatch(/device_token_refused/)
       }
+    })
+  })
+
+  it("even valid, cannot act through its own app's tool-call, link-auth or external-blob yet: 403, and no tool is called", async () => {
+    await withServer(async rig => {
+      const { token } = await grantAndToken(rig, keyPair())
+      const own = { host: rig.label(NOTES), headers: { origin: rig.own(NOTES), [APP_DEVICE_HEADER]: token } }
+      const cases: Array<[string, Init]> = [
+        ["tool-call", { method: "POST", ...own, body: JSON.stringify({ name: "app_data_read", args: {} }) }],
+        ["link-auth", { method: "POST", ...own, body: JSON.stringify({}) }],
+        ["link-auth", { ...own }],
+        ["external-blob", { ...own }],
+        ["external-blob", { method: "POST", ...own, body: JSON.stringify({}) }],
+      ]
+      for (const [step, init] of cases) {
+        const a = await rig.call(`/apps/${enc(NOTES)}/${step}`, init)
+        expect(a.status, `${step} ${init.method ?? "GET"}`).toBe(403)
+        expect(a.json.error, `${step} ${init.method ?? "GET"}`).toBe("device_token_not_supported_here")
+      }
+      expect(toolCalls).toEqual([])
+      // The same tool call without the header reaches the tool: the refusal is the token's, not the route's.
+      const plain = await rig.call(`/apps/${enc(NOTES)}/tool-call`, { method: "POST", host: rig.label(NOTES), headers: { origin: rig.own(NOTES) }, body: JSON.stringify({ name: "app_data_read", args: {} }) })
+      expect(plain.json.error).not.toBe("device_token_not_supported_here")
     })
   })
 

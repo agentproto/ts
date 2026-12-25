@@ -8,7 +8,9 @@
  *
  * `refuseUnusableDeviceToken` runs for EVERY request right after the edge, before any route and before `/mcp`: a request
  * that carries the device header and is not, by `callerProof`, an `app-device` caller of the app it is addressed to is
- * refused with 403 `device_token_refused`. It never falls back to an anonymous call or to another credential.
+ * refused with 403 `device_token_refused`. It never falls back to an anonymous call or to another credential. A VALID token
+ * is refused too on the routes that act (`tool-call`, `link-auth`, `external-blob`), with 403
+ * `device_token_not_supported_here`: they do not name this caller yet.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -22,6 +24,8 @@ import { edgeVetted } from "../edge.js"
 
 const ROUTE = /^\/apps\/(.+)\/device-grant\/(request|exchange|revoke)$/
 const BODY_LIMIT = 8 * 1024
+/** The routes through which a page acts with the app's tools or links: closed to a device token, valid or not, for now. */
+const ACTING_ROUTE = /^\/apps\/.+\/(tool-call|link-auth|external-blob)(\/|$)/
 
 const send = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
@@ -88,7 +92,14 @@ export function refuseUnusableDeviceToken(req: IncomingMessage, res: ServerRespo
   if (req.headers[APP_DEVICE_HEADER] === undefined) return false
   const proof = currentCallerProof()
   const appId = requestAppOf(req)
-  if (proof?.kind === "app-device" && appId !== undefined && proof.appId === appId) return false
+  if (proof?.kind === "app-device" && appId !== undefined && proof.appId === appId) {
+    // A valid token does not act through the app's tools yet: the tool routes do not know this caller and would read it
+    // as the operator. Refused, and nothing is called, until they name it.
+    if (!ACTING_ROUTE.test((req.url ?? "").split("?")[0] ?? "")) return false
+    sharedDeviceGrants()?.noteTokenRefused(appId, "device_token_not_supported_here")
+    send(res, 403, { error: "device_token_not_supported_here", message: "a device token cannot call this route yet" })
+    return true
+  }
   sharedDeviceGrants()?.noteTokenRefused(appId)
   send(res, 403, { error: "device_token_refused", message: "the device token of this request is not valid here: ask for a new one" })
   return true

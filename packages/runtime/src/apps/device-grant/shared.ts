@@ -10,7 +10,7 @@ export interface DeviceTokenVerifier {
   /** What a token stands for right now, or undefined. Re-reads the grant on every call. */
   verifyToken(token: string): { appId: string; deviceId: string; grantId: string } | undefined
   /** A request carried a device token that is not usable here: written in the journal. */
-  noteTokenRefused(appId: string | undefined): void
+  noteTokenRefused(appId: string | undefined, reason?: string): void
 }
 
 let shared: DeviceTokenVerifier | undefined
