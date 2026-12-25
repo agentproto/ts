@@ -39,9 +39,14 @@ function linkOrConsigne(url: string | undefined): string {
   return `<p><a class="btn" href="${escapeHtml(url)}" data-action="open-connections">${escapeHtml(t("settings.link.open"))}</a></p>`
 }
 
+/** Where the app's agents and workflows are listed. */
+function appSection(): string {
+  return `<h3>${escapeHtml(t("settings.section.app"))}</h3><p class="muted">${escapeHtml(t("settings.app.help"))}</p><p data-slot="app-links"><a class="btn" href="#/agents" data-action="go-agents">${escapeHtml(t("settings.app.agents"))}</a> <a class="btn" href="#/workflows" data-action="go-workflows">${escapeHtml(t("settings.app.workflows"))}</a></p>`
+}
+
 export function renderSettings(state: SettingsState): string {
   if (state.kind === "loading") return renderSkeleton()
-  if (state.kind === "error") return note("settings.loadError.title", "settings.loadError.body", retry)
+  if (state.kind === "error") return `${note("settings.loadError.title", "settings.loadError.body", retry)}${appSection()}`
   const { model } = state
   const parts: string[] = [`<h3>${escapeHtml(t("settings.section.mailboxes"))}</h3>`]
   if (state.saveFailed) parts.push(note("settings.error.title", "settings.error.body"))
@@ -73,5 +78,6 @@ export function renderSettings(state: SettingsState): string {
     }
   }
   parts.push(linkOrConsigne(model.connectionsUrl))
+  parts.push(appSection())
   return `<section class="as-section" data-slot="settings">${parts.join("")}</section>`
 }
