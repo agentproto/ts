@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport, nativeApprovalsReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, configureOpenRoutes, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport, nativeApprovalsReport } from "../permissions/proof-gate.js"; import { serveEdge, edgeUpgradeRefusal, edgeVetted, frameAncestorsFor } from "./edge.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -1283,7 +1283,7 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
-  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId)
+  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId); configureOpenRoutes({ appLinkKeyPath: opts.appLinkKeyPath, sandbox: r => mcpSandbox.classifyHost(r.headers.host) !== null || mcpSandbox.isSandboxRequest(r) })
   if (opts.identity?.operatorCredential) ensureOperatorCredential() // set by a real daemon start; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt

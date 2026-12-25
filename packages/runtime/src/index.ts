@@ -4834,22 +4834,21 @@ export async function createGateway(
       query: profileOverride,
       config: opts.mcpProfile,
     })
-    const { server: rawServer } = await createMcpServer({
+    // A caller whose driver is still starting has no descriptor yet, but its spawn staged the same fields (spawning-caller-context.ts).
+    const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
+    const callerDenyGrants = callerContext?.toolDenyGrants
+    // Deny gate (tool-deny-gate.ts) innermost, reserved-act counting on top: both are put on the server BEFORE `createMcpServer` registers its own tools
+    // (specs, `self_inspect`), so every tool is judged. The detach wrapper (tool-jobs/) goes last: a refusal never becomes a job. No caller: the raw server, but an external one (`entry`) still asks for a tool declared `approve`.
+    const { server: countedServer } = await createMcpServer({
       specs: opts.specs,
       workspace,
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
+      wrap: s => withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined })),
     })
-    // Deny gate (tool-deny-gate.ts) innermost, the detach wrapper (tool-jobs/) on top: a refusal never
-    // becomes a job. No caller: the raw server, but an external one (`entry`) still asks for a tool declared `approve`.
-    // A caller whose driver is still starting has no descriptor yet, but its
-    // spawn staged the same fields (spawning-caller-context.ts): its adapter
-    // lists these tools once, during that start.
-    const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
-    const callerDenyGrants = callerContext?.toolDenyGrants
     // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
     const callerMeta = bareClaim ? undefined : callerContext?.meta
-    const gatedServer = detachServer(withReservedActCounting(gateServerFor(rawServer, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined })), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
+    const gatedServer = detachServer(countedServer, callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,

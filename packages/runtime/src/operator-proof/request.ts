@@ -18,7 +18,9 @@ import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
 import { runWithProof, type ProofHandle } from "./context.js"
 import { sharedOperatorCredentialStore } from "./credential.js"
 import { countCallerProof, resolveRequestClaim } from "./counts.js"
-import { httpReservedActOf } from "./http-routes.js"
+import { httpReservedActOf, type HttpReservedRoute } from "./http-routes.js"
+import { openRouteOf } from "./open-routes.js"
+import { clientKindOf } from "./client-kind.js"
 import { isLoopbackDirect } from "./loopback.js"
 import { plausibleProof } from "./proof.js"
 import { runWithReach } from "../apps/isolated/reach.js"
@@ -60,6 +62,21 @@ function boundHost(req: IncomingMessage): { host: string; port: number } | undef
   return { host, port }
 }
 
+/**
+ * The route this request counts and may be refused under, or undefined. A
+ * route that proves its caller by its own means (`open-routes.ts`) is never
+ * closed: an open read is not counted at all, an open write is counted and
+ * never refused.
+ */
+function routeOf(req: IncomingMessage, method: string, path: string, isMcp: boolean): HttpReservedRoute | undefined {
+  if (isMcp) return path.startsWith("/mcp/imported/") ? { method, path: /./, label: `${method} /mcp/imported/:id`, act: "unclassified" } : undefined
+  const route = httpReservedActOf(method, path)
+  if (!route || route.proven) return route
+  // The open list applies to reads and unclassified calls only: a reserved act of the route table is never opened by it.
+  if ((route.act !== "local_read" && route.act !== "unclassified") || openRouteOf(req, method, path) === undefined) return route
+  return route.act === "local_read" ? undefined : { ...route, proven: true }
+}
+
 const scoped = new WeakSet<IncomingMessage>()
 
 /** The host verified an orchestrator scope token on this request: its proof is `scope`. */
@@ -90,7 +107,9 @@ function proofHandle(req: IncomingMessage, hold = false): ProofHandle & { tap: B
   const tap = presented === undefined || doomed ? undefined : tapBody(req, hold)
   const digest = tap?.digest
   let memo: CallerProof | undefined
+  const client = clientKindOf(req)
   return {
+    client,
     tap,
     presented: tap !== undefined,
     current() {
@@ -143,7 +162,9 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
   return (req, res) => {
     const path = (req.url ?? "").split("?")[0] ?? ""
     const isMcp = path === "/mcp" || path.startsWith("/mcp/")
-    const route = isMcp ? undefined : httpReservedActOf(req.method ?? "GET", path)
+    const method = req.method ?? "GET"
+    // `/mcp/imported/<id>` is a passthrough to an imported server: nothing judges a call there per tool, so the route is.
+    const route = routeOf(req, method, path, isMcp)
     // No reserved HTTP route takes an orchestrator scope token: it is verified only in `handleOrchestratorMcp`, and
     // `/mcp/orchestrator` is a `/mcp` path, judged per tool after `markScopedRequest` and never by this gate
     // (pinned by `anonymous-refusal.test.ts`). So a scope never needs to be known before the gate.
@@ -151,14 +172,14 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     const gated = route !== undefined && !ownChannel && maybeClosed(route.act)
     const handle = proofHandle(req, gated)
     const run = (): void => runWithProof(handle, () => runWithReach(req, () => handler(req, res)))
-    if (isMcp) {
+    if (isMcp && !route) {
       res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
       return run()
     }
     if (!route) return run()
     // Counted for every reserved route, a channel route (proven by its own channel, never refused here) included.
     let refused = false
-    res.once("finish", () => safely(() => (!refused && res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined)))
+    res.once("finish", () => safely(() => (!refused && res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label, handle.client) : undefined)))
     if (ownChannel || !gated) return run()
     // The gate cannot throw into the server: a failure of the gate (or of the route it let through) is a plain 500.
     admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented)
@@ -166,7 +187,7 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
         if (allowed) return run()
         refused = true
         // A body over the held limit was answered 413: no proof was judged, it is not a reserved-act call.
-        if (!handle.tap?.overflowed()) safely(() => observeReservedAct(route.act, handle.current(), route.label))
+        if (!handle.tap?.overflowed()) safely(() => observeReservedAct(route.act, handle.current(), route.label, handle.client))
       })
       .catch(() => (res.headersSent ? undefined : sendRefusalError(res)))
   }
@@ -190,5 +211,5 @@ export async function admitUpgrade(req: IncomingMessage): Promise<{ message: str
  * evaluation as an HTTP request.
  */
 export function countAcceptedUpgrade(req: IncomingMessage): void {
-  safely(() => observeReservedAct("session_drive", proofHandle(req).current(), "GET /sessions/:id/pty (upgrade)"))
+  safely(() => observeReservedAct("session_drive", proofHandle(req).current(), "GET /sessions/:id/pty (upgrade)", clientKindOf(req)))
 }

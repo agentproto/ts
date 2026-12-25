@@ -409,7 +409,11 @@ describe("reserved acts on HTTP routes", () => {
     expect(at("POST", "/something/new")).toBe("unclassified")
     expect(at("POST", "/auth/profiles")).toBe("host_exec_and_auth")
     expect(at("DELETE", "/cron/c1")).toBe("host_exec_and_auth")
-    expect(at("GET", "/sessions")).toBeUndefined()
+    expect(at("GET", "/sessions")).toBe("local_read")
+    expect(at("HEAD", "/sessions/s1/artifacts")).toBe("local_read")
+    expect(at("OPTIONS", "/sessions")).toBeUndefined()
+    // `/mcp` and `/tools` are judged per tool, not by route
+    for (const [m, p] of [["POST", "/mcp"], ["GET", "/mcp/caller/s1"], ["POST", "/tools/session_list"], ["GET", "/tools"], ["GET", "/tools/jobs/j1"]] as const) expect(at(m, p), `${m} ${p}`).toBeUndefined()
     expect(HTTP_RESERVED_ROUTES.length).toBeGreaterThan(10)
   })
 })

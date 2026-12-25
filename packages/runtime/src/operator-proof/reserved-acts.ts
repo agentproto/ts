@@ -2,7 +2,7 @@
  * Reserved acts: calls that only the operator should make, and that today
  * work for any caller who proves no session (AIP-46 rules 5 and 7).
  *
- * This module counts, and refuses what the operator closed. For each reserved act, reached through an MCP
+ * This module counts, and refuses what the operator closed (reads and unclassified calls included). For each reserved act, reached through an MCP
  * tool, an HTTP route or an accepted terminal WebSocket upgrade (counted once
  * per accepted connection, under `session_drive`), it counts the call by caller proof, and counts
  * separately the calls a host that stopped serving unproven callers as the
@@ -19,9 +19,13 @@
  * Counts are per boot, in memory.
  *
  * Many tools and routes are deliberately left `unclassified`: each one shows
- * under its own name in `via`, so nothing is hidden, and the PR that starts
- * refusing classifies them act by act. A test that pinned the list would break
- * at every new tool.
+ * under its own name in `via` (at most `MAX_VIA_LABELS` per act, the rest under
+ * `other`), so nothing is hidden. The operator can close `unclassified` as a
+ * whole. A test that pinned the list would break at every new tool.
+ *
+ * A known read (read-only tool, GET/HEAD route, MCP resource read) is counted
+ * under `local_read`, and can be closed like the other acts. `byClient` says
+ * which kind of client called, as its headers declare it: a label, never a proof.
  *
  * The counter and the refusal share one decision (`callVerdict`), so they
  * cannot disagree. The operator closes acts one at a time; a zero or a low
@@ -33,7 +37,8 @@
  *
  * A tool that is neither in the table nor a known read (the action gate's
  * read list) is counted as `unclassified`, and so is an HTTP route with a
- * method other than GET/HEAD/OPTIONS that the route table does not know.
+ * method other than GET/HEAD/OPTIONS that the route table does not know. A GET
+ * or HEAD route is a `local_read`, except the open routes (`open-routes.ts`).
  */
 
 import { appDoorRefusal } from "../apps/isolated/reach.js"
@@ -43,7 +48,8 @@ import { actsAsOperatorToday, type CallerProof, type CallerProofKind } from "./c
 import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
 import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
 import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
-import { currentCallerProof } from "./context.js"
+import { currentCallerProof, currentClientKind } from "./context.js"
+import type { ClientKind } from "./client-kind.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
 export { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
@@ -170,7 +176,16 @@ export function actOfCall(tool: string, args?: unknown): ReservedAct | undefined
   return reservedActOf(tool, args) ?? (KNOWN_READS.has(tool) ? undefined : "unclassified")
 }
 
+/** The act a tool call is judged under: its own act, else `local_read` for a known read. */
+export function gateActOf(tool: string, args?: unknown): ReservedAct {
+  return actOfCall(tool, args) ?? "local_read"
+}
+
 export const isKnownRead = (tool: string): boolean => KNOWN_READS.has(tool)
+
+/** The most distinct `via` labels kept per act; a call from further labels is counted under `other`. A refused call counts whatever path was asked for. */
+export const MAX_VIA_LABELS = 64
+export const OTHER_VIA = "other"
 
 interface ActCounts {
   calls: number
@@ -181,21 +196,25 @@ interface ActCounts {
   claimClasses: Partial<Record<ClaimClass, number>>
   /** Calls through a paired device's channel, by origin (`paired:<short code>`). */
   pairedOrigins: Record<string, number>
+  /** Which kind of client called, as the client declares it (a count label, never a proof). */
+  byClient: Partial<Record<ClientKind, number>>
   /** Where the calls came from: a tool name or `METHOD /route`. */
   via: Record<string, number>
 }
 
-const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, pairedOrigins: {}, via: {} })
+const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, pairedOrigins: {}, byClient: {}, via: {} })
 const counts = new Map<ReservedAct, ActCounts>()
 const registered = new Set<string>()
 
 /** Count one reserved act reached by a call of this proof. */
-export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string): void {
+export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string, client?: ClientKind): void {
   if (!proof || !actsAsOperatorToday(proof)) return
   const c = counts.get(act) ?? fresh()
   c.calls++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
-  c.via[via] = (c.via[via] ?? 0) + 1
+  const label = Object.prototype.hasOwnProperty.call(c.via, via) || Object.keys(c.via).length < MAX_VIA_LABELS ? via : OTHER_VIA
+  c.via[label] = (c.via[label] ?? 0) + 1
+  if (client) c.byClient[client] = (c.byClient[client] ?? 0) + 1
   if (proof.kind === "paired") c.pairedOrigins[proof.origin] = (c.pairedOrigins[proof.origin] ?? 0) + 1
   const verdict = callVerdict(proof)
   if (verdict.claimClass) {
@@ -234,13 +253,28 @@ export function withReservedActCounting(server: McpServer): McpServer {
               // An app served on its own origin is reached from its own origin only: before anything is counted, created or detached.
               const door = appDoorRefusal(name, args[0])
               if (door) return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] }
-              const act = actOfCall(name, args)
-              if (act) {
-                const proof = currentCallerProof()
-                observeReservedAct(act, proof, name)
-                const refusal = await refusalFor(act, proof)
-                if (refusal) return refusedToolResult(refusal)
-              }
+              const act = gateActOf(name, args)
+              const proof = currentCallerProof()
+              observeReservedAct(act, proof, name, currentClientKind())
+              const refusal = await refusalFor(act, proof)
+              if (refusal) return refusedToolResult(refusal)
+              return (handler as (...a: unknown[]) => unknown)(...args)
+            }
+          }
+          return (Reflect.get(target, prop, receiver) as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
+        }
+      }
+      if (prop === "resource" || prop === "registerResource") {
+        // A resource read can carry a panel's credentials: it is judged like a read, before the handler renders anything.
+        return (name: string, ...rest: unknown[]): unknown => {
+          const last = rest.length - 1
+          const handler = rest[last]
+          if (typeof handler === "function") {
+            rest[last] = async (...args: unknown[]): Promise<unknown> => {
+              const proof = currentCallerProof()
+              observeReservedAct("local_read", proof, "resources/read", currentClientKind())
+              const refusal = await refusalFor("local_read", proof)
+              if (refusal) throw new Error(JSON.stringify(refusal))
               return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
@@ -268,7 +302,7 @@ export function reservedActsReport(): {
   const reservedActs: Record<string, ActCounts> = {}
   for (const act of RESERVED_ACT_IDS) {
     const c = counts.get(act)
-    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, pairedOrigins: { ...c.pairedOrigins }, via: { ...c.via } } : fresh()
+    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, pairedOrigins: { ...c.pairedOrigins }, byClient: { ...c.byClient }, via: { ...c.via } } : fresh()
   }
   return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt, anonymousOperatorRefusals: refusalCounts() }
 }

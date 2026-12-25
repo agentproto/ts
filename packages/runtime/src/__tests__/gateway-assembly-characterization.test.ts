@@ -75,7 +75,8 @@ function registeringFamily(stack: string): string {
       // Windows paths use `\\`: compare and print with `/` only.
       return { fn: at?.[1]?.split(".").at(-1), file: (at?.[2] ?? "").replaceAll("\\", "/") }
     })
-    .filter(f => f.file !== "" && !f.file.includes("/node_modules/") && !f.file.includes("/__tests__/"))
+    // The wrappers that count and gate the calls (reserved-acts, tool-deny-gate) sit between a registration and its caller: their frames are not the caller.
+    .filter(f => f.file !== "" && !f.file.includes("/node_modules/") && !f.file.includes("/__tests__/") && !/\/(?:operator-proof\/reserved-acts|tools\/tool-deny-gate)\.ts$/.test(f.file))
   const chain = frames.filter(f => f.fn && /^register[A-Z]\w*Tools?$/.test(f.fn)).map(f => f.fn as string)
   if (chain.length > 0) return [...new Set(chain.reverse())].join(" > ")
   // Anonymous frames are the server wrappers (a Proxy's `tool` trap), not the caller.

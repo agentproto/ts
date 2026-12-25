@@ -136,7 +136,6 @@ export async function admitHttpAct(
 
 /** Does this act need the gate (is it closed, or is the setting not known fresh)? */
 export function maybeClosed(act: ReservedAct): boolean {
-  if (act === "unclassified") return false
   const known = peekRefusedActs()
   return known === undefined || known.has(act)
 }

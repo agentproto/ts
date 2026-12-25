@@ -48,6 +48,8 @@ export interface RulesGrants {
   /** Spends `code` and gives the token for it. Synchronous: two presentations of one code cannot both win. */
   exchange(code: string): CodeExchange
   check(token: string): TokenCheck
+  /** Would `exchange(code)` succeed now? Spends nothing. */
+  codeUsable(code: string): boolean
 }
 
 export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number; tokenTtlMs?: number } = {}): RulesGrants {
@@ -83,6 +85,11 @@ export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number
       const token = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`
       tokens.push({ hash: hashOf(token), expiresAt: t + tokenTtl, spent: false })
       return { ok: true, token, expiresInMs: tokenTtl }
+    },
+    codeUsable(code) {
+      if (!CODE_RE.test(code)) return false
+      const entry = find(codes, code)
+      return entry !== undefined && !entry.spent && entry.expiresAt > now()
     },
     check(token) {
       if (!TOKEN_RE.test(token)) return "grant_invalid"
