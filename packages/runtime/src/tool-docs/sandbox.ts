@@ -104,6 +104,7 @@ export const sandboxToolDoc = defineToolFamilyDoc({
         "The command is limited to 16 KB, at most 32 `files` of 25 MB each are accepted, and env is limited to 32 KB: ship a large script with `files`.",
         "Put secrets in `envProfiles` (an auth profile id per env name), not in `env`, which passes through your context. A name present in both is rejected, and device targets do not support `envProfiles`.",
         "A non-zero exit code is a normal result, not a tool error. Without `timeoutMs` the command runs as long as the box lives.",
+        "Cancelling the call (or disconnecting) destroys the ephemeral box it booted. A box named by `sandboxId` is never destroyed, and a command already started there keeps running.",
         "Not available to a session of an app.",
       ],
     },
