@@ -18,12 +18,17 @@ export interface Demandeur {
   shared: boolean
   /** The local operator principal (HTTP twins, root `/mcp`). */
   operatorPrincipal: boolean
+  /** A page key of one app (`<appId> <whole deviceId>`): never the operator, never a session. */
+  device?: string
 }
+
+const deviceKey = (r: { appDevice: { appId: string; deviceId: string } }): string => `${r.appDevice.appId} ${r.appDevice.deviceId}`
 
 export function demandeurOfRequester(
   requester: ApprovalRequester,
   recognisedOperatorOfSession: (sessionId: string) => string | undefined,
 ): Demandeur {
+  if ("appDevice" in requester) return { device: deviceKey(requester), shared: false, operatorPrincipal: false }
   if (!("sessionId" in requester)) return { shared: false, operatorPrincipal: true }
   if (requester.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
   const operator = recognisedOperatorOfSession(requester.sessionId)
@@ -32,6 +37,7 @@ export function demandeurOfRequester(
 
 export function demandeurOfRecord(record: Pick<ApprovalRecord, "requestedBy" | "originOperator" | "declaredOperator">): Demandeur {
   const by = record.requestedBy
+  if ("appDevice" in by) return { device: deviceKey(by), shared: false, operatorPrincipal: false }
   if (!("sessionId" in by)) return { shared: false, operatorPrincipal: true }
   if (by.sessionId === SHARED_CLAUDE_DESKTOP_ID) return { shared: true, operatorPrincipal: false }
   const { proven } = recordIdentityOf(record)
@@ -40,6 +46,8 @@ export function demandeurOfRecord(record: Pick<ApprovalRecord, "requestedBy" | "
 
 /** Both proven to be the same requester. The operator principal and the shared name never are. */
 export function isSameDemandeur(a: Demandeur, b: Demandeur): boolean {
+  // A page key is the same only as itself: never the operator, a session or another key.
+  if (a.device !== undefined || b.device !== undefined) return a.device !== undefined && a.device === b.device
   if (a.shared || b.shared || a.operatorPrincipal || b.operatorPrincipal) return false
   if (a.sessionId !== undefined && a.sessionId === b.sessionId) return true
   return a.operator !== undefined && a.operator === b.operator
@@ -47,7 +55,7 @@ export function isSameDemandeur(a: Demandeur, b: Demandeur): boolean {
 
 /** Can a repeat of a call find a request of this requester at all? */
 export function canBeRecognised(d: Demandeur): boolean {
-  return !d.shared && !d.operatorPrincipal && (d.sessionId !== undefined || d.operator !== undefined)
+  return !d.shared && !d.operatorPrincipal && (d.sessionId !== undefined || d.operator !== undefined || d.device !== undefined)
 }
 
 /** A refusal binds the strictest group the requester belongs to: the proven requester, or everyone

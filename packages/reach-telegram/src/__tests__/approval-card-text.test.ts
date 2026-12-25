@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest"
 
-import { describeApprovalFull, htmlToPlain, splitCardMessages } from "../approval-card-text.js"
+import { describeApproval, describeApprovalFull, htmlToPlain, splitCardMessages } from "../approval-card-text.js"
 
 function plain(html: string): string {
   return html
@@ -40,5 +40,16 @@ describe("describeApprovalFull", () => {
     expect(text).toContain("T\nB1")
     expect(text).not.toContain("ignored")
     expect(text).not.toContain("presentation")
+  })
+})
+
+describe("who asked, on the card", () => {
+  it("a page of an app holding a device key is named as such, never as the operator", () => {
+    const text = plain(describeApproval({
+      id: "apr_d", title: "t", kind: "app_device_grant", channels: ["web_click"], status: "pending", preview: { summary: "S" },
+      requestedBy: { appDevice: { appId: "@acme/notes", deviceId: "ab".repeat(32) } },
+    } as never))
+    expect(text).toContain("Requested by a page of the app @acme/notes (key abababababab), not by the operator")
+    expect(text).not.toContain("Requested by the operator")
   })
 })

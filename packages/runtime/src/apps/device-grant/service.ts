@@ -207,8 +207,8 @@ export class DeviceGrantService implements DeviceTokenVerifier {
           // The mark carries the one function that writes the grant, after the owner's yes only (`approvals/device-grant/engine-glue.ts`).
           deviceGrantMark: mintDeviceGrantMark(approved => this.applyApproved(approved)),
         },
-        // The daemon opens it for the page; the page is named in the payload, never as the requester.
-        { operator: true },
+        // The requester is the page that asked: its app and its whole key fingerprint. Never the operator or a session.
+        { appDevice: { appId, deviceId } },
       ).record
     } catch (err) {
       if (err instanceof ApprovalError && err.code === "owner_unknown") {

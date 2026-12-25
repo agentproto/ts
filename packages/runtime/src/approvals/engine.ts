@@ -72,7 +72,7 @@ import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
-import { createDeviceGrantGlue, type DeviceGrantMark } from "./device-grant/engine-glue.js"
+import { createDeviceGrantGlue, sameAppDevice, type DeviceGrantMark } from "./device-grant/engine-glue.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
@@ -270,7 +270,7 @@ export interface ApprovalCancelOptions {
 function sameRequester(a: ApprovalRequester, b: ApprovalRequester): boolean {
   // Known gap: the shared `claude-desktop` name compares equal across Desktop conversations.
   if ("sessionId" in a && "sessionId" in b) return a.sessionId === b.sessionId
-  return "operator" in a && "operator" in b
+  return ("operator" in a && "operator" in b) || sameAppDevice(a, b)
 }
 
 const normalizeAgent = (raw: string | undefined): string | undefined => {
@@ -663,7 +663,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
     }
-    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input)
+    rulesGlue.assertMayOpen(input); deviceGlue.assertMayOpen(input, requester)
     const canonicalJson = canonicalPayloadFor(input.payload)
     const payloadHash = sha256Hex(canonicalJson)
     let intakeFields: Partial<ApprovalRecord> = {}
@@ -1285,7 +1285,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
     // The local operator principal may withdraw anyone's pending request; a
     // session still only its own (`approval_cancel` never sets the override).
-    const operatorOverride = opts?.operatorOverride === true && "operator" in requester
+    const operatorOverride = opts?.operatorOverride === true && "operator" in requester && !("appDevice" in existing.requestedBy)
     if (!operatorOverride && !sameRequester(existing.requestedBy, requester)) {
       throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
     }

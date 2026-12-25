@@ -4,12 +4,14 @@
  *    with no responder sequence, no approver other than a human, no designated operator and no reopening. So no rule,
  *    delegate, timer or session ever answers it: a personal request is decided on the owner's own channels only, a
  *    delegated answer never touches it, and its expiry only ends it;
+ *  - its requester is the page that asked (`{ appDevice: { appId, deviceId } }`), never the operator or a session, and that
+ *    requester opens no other kind: no line written for the owner or the operator reaches it;
  *  - the engine remembers, in memory, which requests it opened that way, with the function their mark carries; a
  *    request it did not open (or one that survived a restart) writes nothing;
  *  - after the owner's yes, and only then, that function writes the grant, once.
  */
 
-import { ApprovalError, type ApprovalRecord } from "../types.js"
+import { ApprovalError, type ApprovalRecord, type ApprovalRequester } from "../types.js"
 import { APP_DEVICE_GRANT_KIND, type DeviceGrantOutcome } from "./kind.js"
 import { applyOfMark, type DeviceGrantApply } from "./mark.js"
 
@@ -23,6 +25,11 @@ interface OpenInput {
   consumableByAgent?: boolean
   facts?: { responders?: unknown }
   intake?: { personal?: true; reopens?: unknown }
+}
+
+/** Both are the same page key of the same app, compared whole. */
+export function sameAppDevice(a: ApprovalRequester, b: ApprovalRequester): boolean {
+  return "appDevice" in a && "appDevice" in b && a.appDevice.appId === b.appDevice.appId && a.appDevice.deviceId === b.appDevice.deviceId
 }
 
 export function createDeviceGrantGlue() {
@@ -40,15 +47,22 @@ export function createDeviceGrantGlue() {
     }
   }
   return {
-    /** Refuse the reserved kind without the daemon's mark, and any shape of it someone other than the owner could answer. */
-    assertMayOpen(input: OpenInput): void {
-      if (input.kind !== APP_DEVICE_GRANT_KIND) return
+    /** Refuse the reserved kind without the daemon's mark, any shape of it someone other than the owner could answer, and any requester but the page of its app. */
+    assertMayOpen(input: OpenInput & { appId?: string }, requester: ApprovalRequester): void {
+      const device = "appDevice" in requester ? requester.appDevice : undefined
+      if (input.kind !== APP_DEVICE_GRANT_KIND) {
+        if (device !== undefined) throw new ApprovalError("field_not_allowed", `a page holding a device key opens the kind "${APP_DEVICE_GRANT_KIND}" only`)
+        return
+      }
       if (applyOfMark(input.deviceGrantMark) === undefined) {
         throw new ApprovalError("field_not_allowed", `the kind "${APP_DEVICE_GRANT_KIND}" is reserved to the daemon's device-grant routes`)
       }
       const ownerOnly = input.intake?.personal === true && input.intake.reopens === undefined && input.facts?.responders === undefined &&
         (input.approver === undefined || input.approver === "human") && input.approverOperator === undefined && input.consumableByAgent !== true
       if (!ownerOnly) throw new ApprovalError("field_not_allowed", `the kind "${APP_DEVICE_GRANT_KIND}" is answered by the owner in person only`)
+      if (device === undefined || device.appId === "" || device.appId !== input.appId || !/^[0-9a-f]{64}$/.test(device.deviceId)) {
+        throw new ApprovalError("field_not_allowed", `the kind "${APP_DEVICE_GRANT_KIND}" is requested by the page of its app, named with its whole key fingerprint, never by the operator or a session`)
+      }
     },
     noteOpened(input: { kind: string; deviceGrantMark?: unknown }, record: ApprovalRecord): void {
       const apply = applyOfMark(input.deviceGrantMark)

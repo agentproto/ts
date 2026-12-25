@@ -31,7 +31,8 @@ export function openWakeFor(
   if (requested === false) return undefined
   const own = provenOriginOf(requester)
   if (own !== undefined) return { sessionId: own }
-  if ("sessionId" in requester) return undefined
+  // A page key proves no conversation either, and no code names a target for it.
+  if ("sessionId" in requester || "appDevice" in requester) return undefined
   return requested
 }
 

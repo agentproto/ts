@@ -456,7 +456,7 @@ function plainPreviewHtml(
 /** The footer every card ends with: who asked, and when it expires. */
 function cardTailHtml(record: BridgeApprovalRecord): string {
   const by = record.requestedBy
-  const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "Requested by the operator"]
+  const footer = ["", "sessionId" in by ? `Session: ${escapeHtml(by.sessionId)}` : "appDevice" in by ? `Requested by a page of the app ${escapeHtml(by.appDevice.appId)} (key ${escapeHtml(by.appDevice.deviceId.slice(0, 12))}), not by the operator` : "Requested by the operator"]
   if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
   return footer.join("\n")
 }

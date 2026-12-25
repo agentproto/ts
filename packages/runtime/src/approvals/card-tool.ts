@@ -168,7 +168,9 @@ const cardListTool = defineTool<CardListInput, CardListOutput, CardDecideContext
 })
 
 export function requestedByText(record: ApprovalRecord): string {
-  return "sessionId" in record.requestedBy ? record.requestedBy.sessionId : "operator"
+  const by = record.requestedBy
+  if ("appDevice" in by) return `a page of the app ${by.appDevice.appId} (key ${by.appDevice.deviceId.slice(0, 12)}, not the operator)`
+  return "sessionId" in by ? by.sessionId : "operator"
 }
 
 function cardListDriver(): DriverHandle {

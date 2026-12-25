@@ -94,7 +94,7 @@ export interface WaitingOnApprovalSource {
   id: string
   title?: string
   status: string
-  requestedBy: { sessionId: string } | { operator: true }
+  requestedBy: { sessionId: string } | { operator: true } | { appDevice: { appId: string; deviceId: string } }
   requestedAt?: string
   expiresAt?: string
 }

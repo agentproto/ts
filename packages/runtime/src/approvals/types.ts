@@ -54,7 +54,17 @@ export type ApprovalChannel = string
 export type ApprovalDecision = "approve" | "deny"
 
 /** Who asked. A spawned session, or the operator (root `/mcp`, HTTP twins). */
-export type ApprovalRequester = { sessionId: string; agentId?: string } | { operator: true }
+export type ApprovalRequester = { sessionId: string; agentId?: string } | { operator: true } | AppDeviceRequester
+
+/**
+ * A page of one app, holding one browser key (`apps/device-grant`): the app the edge let the request through to and the
+ * whole sha256 of the key. Only the daemon's device-grant routes open a request with it, and only of the kind
+ * `app_device_grant`. It is never the operator, a session or the owner: no line written for the owner or the operator
+ * matches it, the operator cannot consume or withdraw its request, and its refusals bind no one else.
+ */
+export interface AppDeviceRequester {
+  appDevice: { appId: string; deviceId: string }
+}
 
 /** Who to re-prompt when the approval is decided: the session that opened
  *  it, or an agent label (resolved at decision time, like a cron's `agent`

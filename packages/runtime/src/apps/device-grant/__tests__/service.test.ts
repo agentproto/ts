@@ -15,7 +15,9 @@ import { mintDeviceGrantMark } from "../../../approvals/device-grant/mark.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../../../approvals/engine.js"
 import { WEB_CLICK_CHANNEL } from "../../../approvals/registry.js"
 import { newOperationId } from "../../../approvals/request-intake/operation-id.js"
-import type { ApprovalRecord } from "../../../approvals/types.js"
+import type { ApprovalRecord, ApprovalRequester } from "../../../approvals/types.js"
+import { demandeurOfRequester } from "../../../approvals/request-intake/demandeur.js"
+import { targetOfRecord } from "../../../approvals/classification.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { deviceIdOf } from "../proof.js"
 import { DEVICE_GRANT_MAX_MS, DeviceGrantRegistry } from "../registry.js"
@@ -86,6 +88,8 @@ describe("a device grant exists only after the owner's yes", () => {
     if (!r.ok) return
     const record = engine.get(r.requestId)!
     expect(record).toMatchObject({ kind: APP_DEVICE_GRANT_KIND, personal: true, status: "pending", appId: APP })
+    // The page that asked is the requester, with its whole key: never the operator, never a session.
+    expect(record.requestedBy).toEqual({ appDevice: { appId: APP, deviceId: k.deviceId } })
     expect(record.responders ?? [{ who: "owner" }]).toEqual([{ who: "owner" }])
     expect(record.title).toContain(APP)
     expect(record.title).toContain(k.deviceId.slice(0, 12))
@@ -282,5 +286,49 @@ describe("exchange", () => {
     expect(service.verifyToken(a.token)?.appId).toBe(APP)
     expect(service.verifyToken("x".repeat(43))).toBeUndefined()
     expect(service.verifyToken("short")).toBeUndefined()
+  })
+})
+
+describe("no line written for the owner or the operator reaches this request", () => {
+  const OPERATOR: ApprovalRequester = { operator: true }
+  const attempt = (fn: () => unknown) => Promise.resolve().then(fn)
+  const operatorDemandeur = () => demandeurOfRequester(OPERATOR, () => undefined)
+
+  it("is opened only by the page of its app, with its whole key; that requester opens nothing else", () => {
+    const mark = () => mintDeviceGrantMark(() => ({ granted: true }))
+    const input = (over: Record<string, unknown> = {}) => ({ kind: APP_DEVICE_GRANT_KIND, title: "t", preview: {}, payload: {}, appId: APP, intake: { operationId: newOperationId(), personal: true as const }, deviceGrantMark: mark(), ...over })
+    const device = (appId = APP, deviceId = "a".repeat(64)): ApprovalRequester => ({ appDevice: { appId, deviceId } })
+    expect(() => engine.openRequest(input(), OPERATOR)).toThrow(/never by the operator/)
+    expect(() => engine.openRequest(input(), { sessionId: "sess_x" })).toThrow(/never by the operator/)
+    expect(() => engine.openRequest(input(), device(OTHER))).toThrow(/never by the operator/)
+    expect(() => engine.openRequest(input(), device(APP, "a".repeat(12)))).toThrow(/never by the operator/)
+    expect(() => engine.openRequest({ kind: "app_tool_call", title: "t", preview: {}, payload: {}, appId: APP }, device())).toThrow(/opens the kind/)
+    expect(engine.list()).toEqual([])
+  })
+
+  it("the operator, the owner without proof and another key can neither use nor withdraw it", async () => {
+    const k = keyPair()
+    const r = ask(k)
+    if (!r.ok) throw new Error(r.error)
+    const payload = engine.getPayload(r.requestId)
+    // Withdrawing: not the operator, even with its override, nor another key of the same app.
+    await expect(attempt(() => engine.cancel(r.requestId, OPERATOR, { operatorOverride: true }))).rejects.toThrow(/not requested by this caller/)
+    await expect(attempt(() => engine.cancel(r.requestId, { appDevice: { appId: APP, deviceId: keyPair().deviceId } }))).rejects.toThrow(/not requested by this caller/)
+    expect(engine.get(r.requestId)?.status).toBe("pending")
+    const approved = await answer(r.requestId, "approve")
+    // An operator's call does not find this yes, and cannot spend it.
+    expect(engine.findApprovalForCall({ demandeur: operatorDemandeur(), target: targetOfRecord(approved), payloadHash: approved.payloadHash, subjects: [] })).toBeUndefined()
+    expect(engine.findReusable({ demandeur: operatorDemandeur(), target: targetOfRecord(approved), payloadHash: approved.payloadHash, subjects: [], class: "personal" })).toBeUndefined()
+    await expect(attempt(() => engine.consume(r.requestId, OPERATOR, payload))).rejects.toThrow(/not requested by this caller/)
+    await expect(attempt(() => engine.consume(r.requestId, { sessionId: "sess_any" }, payload))).rejects.toThrow(/not requested by this caller/)
+    expect(engine.get(r.requestId)?.status).toBe("approved")
+  })
+
+  it("a no it got binds no one else: not the operator's calls, not the owner's lines", async () => {
+    const r = ask(keyPair())
+    if (!r.ok) throw new Error(r.error)
+    const denied = await answer(r.requestId, "deny")
+    expect(engine.findRefusal({ demandeur: operatorDemandeur(), target: targetOfRecord(denied), payloadHash: denied.payloadHash })).toBeUndefined()
+    expect(engine.findRefusal({ demandeur: demandeurOfRequester({ sessionId: "sess_any" }, () => "operator://someone"), target: targetOfRecord(denied), payloadHash: denied.payloadHash })).toBeUndefined()
   })
 })
