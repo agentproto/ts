@@ -102,9 +102,9 @@ export function confinedNodeReadPaths(launch: ConfinedNodeLaunch): string[] {
     if (node === undefined || basename(node) !== "node" || !isFile(node)) continue
     grants.add(node)
     if (basename(dirname(node)) !== "bin") continue
-    const modules = real(join(dirname(dirname(node)), "lib", "node_modules"))
-    // A link that leads somewhere else is not a prefix's module directory.
-    if (modules?.endsWith(join(sep, "lib", "node_modules"))) grants.add(modules)
+    const modules = join(dirname(dirname(node)), "lib", "node_modules")
+    // A link that leads somewhere else is not this Node's module directory.
+    if (real(modules) === modules) grants.add(modules)
   }
 
   const npm = join(agentproto, "npm")

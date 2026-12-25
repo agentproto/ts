@@ -127,11 +127,21 @@ describe("confinedNodeReadPaths", () => {
     // ~/.agentproto itself is the module directory of the node that runs.
     const odd = join(root, "odd")
     mkdirSync(join(odd, "p/bin"), { recursive: true })
-    mkdirSync(join(odd, "p/lib"), { recursive: true })
+    mkdirSync(join(odd, "p/lib/node_modules"), { recursive: true })
     copyFileSync(cli, join(odd, "p/bin/node"))
-    mkdirSync(join(odd, "home/.agentproto/lib/node_modules/.agentproto"), { recursive: true })
-    symlinkSync(join(odd, "home/.agentproto/lib/node_modules"), join(odd, "p/lib/node_modules"))
-    expect(paths({ home: join(odd, "home/.agentproto/lib/node_modules"), execPath: "/none/node", bin: "/bin/sh", path: join(odd, "p/bin") })).toEqual([])
+    mkdirSync(join(odd, "home"))
+    symlinkSync(join(odd, "p/lib/node_modules"), join(odd, "home/.agentproto"))
+    expect(paths({ home: join(odd, "home"), execPath: "/none/node", bin: "/bin/sh", path: join(odd, "p/bin") })).toEqual([])
+  })
+
+  it("does not follow a module directory that is a link, wherever it leads", () => {
+    const linkedNode = join(home, "linked-node")
+    mkdirSync(join(linkedNode, "bin"), { recursive: true })
+    mkdirSync(join(linkedNode, "lib"))
+    mkdirSync(join(home, "private/lib/node_modules"), { recursive: true })
+    copyFileSync(cli, join(linkedNode, "bin/node"))
+    symlinkSync(join(home, "private/lib/node_modules"), join(linkedNode, "lib/node_modules"))
+    expect(paths({ execPath: "/none/node", bin: "/bin/sh", path: join(linkedNode, "bin") })).toEqual([join(linkedNode, "bin/node")])
   })
 
   it("~/.agentproto linked to another place: the same files, by both names, and never the whole of it", () => {

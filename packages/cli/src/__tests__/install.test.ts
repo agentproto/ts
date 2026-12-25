@@ -500,6 +500,39 @@ describe("agentproto install — version_check presence gating", () => {
     io.restore()
   })
 
+  it("does not call an agent installed when its own command does not answer, even if the package is there", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-silent-"))
+    const pkg = join(root, "lib/node_modules/@acme/agent")
+    mkdirSync(pkg, { recursive: true })
+    mkdirSync(join(root, "bin"))
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@acme/agent", version: "1.0.0", bin: { agent: "cli.js" } }))
+    writeFileSync(join(pkg, "cli.js"), "")
+    symlinkSync("../lib/node_modules/@acme/agent/cli.js", join(root, "bin/agent"))
+    vi.stubEnv("PATH", join(root, "bin"))
+    try {
+      resolveAdapterMock.mockResolvedValue({
+        ...fakeHandle("agent"),
+        handle: {
+          name: "agent", bin: "npx", bin_args: ["-y", "@acme/agent@1.0.0"],
+          install: [{ method: "npm", package: "@acme/agent@1.0.0", global: true }],
+          version_check: { cmd: "agent --version", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=1.0.0" },
+        },
+      })
+      spawnDispatch({ code: 127, stdout: "" })
+      const io = captureStdio()
+
+      expect(await runInstall(["agent"])).toBe(0)
+
+      expect(io.out.join("")).toContain("'agent' does not answer (check exited 127). Installing it again.")
+      expect(io.out.join("")).not.toContain("already installed")
+      expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(true)
+      io.restore()
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("an npx adapter is installed when its exact npm package is, whatever command answers the version check", async () => {
     const root = mkdtempSync(join(tmpdir(), "install-pin-"))
     const npm = (name: string, version: string): string => {

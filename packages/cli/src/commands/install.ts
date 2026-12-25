@@ -347,6 +347,10 @@ export async function runInstall(
       process.stdout.write(
         `agentproto: '${slug}' is there, but not the npm package it runs, ${pin.name}@${pin.version}. Installing that one.\n`
       )
+    } else if (pin?.installed && !checked.ok && adapter.handle.version_check) {
+      process.stdout.write(
+        `agentproto: ${pin.name}@${pin.version} is installed, but '${slug}' does not answer (${checked.message}). Installing it again.\n`
+      )
     } else if (checked.ok || pin?.installed) {
       process.stdout.write(
         `agentproto: '${slug}' already installed (${pin?.installed ? `version ${pin.version}` : checked.message}). Pass --force to reinstall.\n`
