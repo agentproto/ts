@@ -85,7 +85,7 @@ type EntrySpec = { ref?: unknown; file?: unknown; inline?: unknown }
 function entrySpec(item: unknown): EntrySpec | undefined {
   const spec: EntrySpec | undefined =
     typeof item === "string" ? (item.startsWith("@") ? { ref: item } : { file: item }) : item && typeof item === "object" ? (item as EntrySpec) : undefined
-  return spec && spec.file === undefined && typeof spec.ref === "string" && spec.ref.startsWith("./") ? { ...spec, file: spec.ref } : spec
+  return spec && (spec.file === undefined || spec.file === "") && typeof spec.ref === "string" && spec.ref.startsWith("./") ? { ...spec, file: spec.ref } : spec
 }
 
 async function resolveEntryFile(ref: string, cardDir: string, root: string, manifest = "ROUTINE.md"): Promise<string> {

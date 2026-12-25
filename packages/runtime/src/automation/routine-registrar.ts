@@ -169,6 +169,8 @@ export type RoutineListEntry = RoutineFrontmatter & {
   consentRevoked?: string
   /** An agent or app routine: what a person consents to now. Pass it back to `routine_set_enabled` to switch on exactly this version. */
   fingerprint?: string
+  /** An agent or app routine a person switched on that does not run because its file says `enabled: false` (the consent is kept). */
+  pausedByFile?: true
 }
 
 export interface ReconcileResult {
@@ -725,6 +727,19 @@ export function createRoutineRegistrar(opts: {
           removed.push(job.id)
         }
 
+        // An app routine no installed app declares any more (uninstalled): its consent and its revoked entry go with it.
+        // Only after a pass that could read the app list, so an app that could not be listed keeps both.
+        if (opts.appRoutines && !appsUnreadable) {
+          for (const map of [consents.consent, consents.revoked]) {
+            for (const name of [...map.keys()]) {
+              if (!name.startsWith("agent:") && !declared.has(name)) {
+                map.delete(name)
+                consentChanged = true
+              }
+            }
+          }
+        }
+
         lastEventBindings = eventBindings.slice()
         const nextOwners = new Map<string, string>(keptJobs)
         for (const id of registered) {
@@ -798,12 +813,19 @@ export function createRoutineRegistrar(opts: {
       const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
       if (!known) throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
       await exclusive(async () => {
-        // Switching on binds the app routine to what it is now (or to the fingerprint the person read, if it still is).
-        const found = enabled ? (await parseAll()).parsed.find(p => p.app && p.frontmatter.id === ref) : undefined
-        if (found?.fingerprint !== undefined) checkFingerprint(ref, setOpts?.fingerprint, found.fingerprint)
+        // Switching on binds the app routine to what it is now (or to the fingerprint the person read, if it still is),
+        // so it needs a routine that reads and a target that resolves, as for an agent routine.
+        let current: string | undefined
+        if (enabled) {
+          const found = (await parseAll()).parsed.find(p => p.app && p.frontmatter.id === ref)
+          if (!found?.fingerprint) throw new Error(`routine '${ref}' not found: its routine file could not be read or is not valid, so there is nothing to switch on`)
+          current = found.fingerprint
+          checkFingerprint(ref, setOpts?.fingerprint, current)
+          if (current.endsWith(":unresolved")) throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+        }
         if (!opts.persistAppRoutineEnabled?.(ref, enabled)) throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
         consents.consent.delete(ref)
-        if (found?.fingerprint !== undefined && !found.fingerprint.endsWith(":unresolved")) consents.consent.set(ref, { fingerprint: found.fingerprint, at: new Date().toISOString() })
+        if (current !== undefined) consents.consent.set(ref, { fingerprint: current, at: new Date().toISOString() })
         consents.revoked.delete(ref)
         saveAgentRoutineConsent(opts.agentConsentPath, consents)
       })
@@ -827,9 +849,9 @@ export function createRoutineRegistrar(opts: {
             : `routine '${routineId}' not found`,
         )
       }
-      // A trigger must not run an agent routine that is off, or whose card changed since it was switched on.
-      if (found.agent && !consented(found)) {
-        throw new Error(`routine '${routineId}' is an agent routine that is switched off; switch it on with routine_set_enabled first`)
+      // A trigger must not run an agent or app routine that is off, or that changed since it was switched on.
+      if ((found.agent || found.app) && !consented(found)) {
+        throw new Error(`routine '${routineId}' is an ${found.agent ? "agent" : "app"} routine that is switched off; switch it on with routine_set_enabled first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)
@@ -847,6 +869,7 @@ export function createRoutineRegistrar(opts: {
         source: p.agent ? "agent" : p.app ? "app" : "workspace",
         ...((p.agent || p.app) && p.fingerprint !== undefined ? { fingerprint: p.fingerprint } : {}),
         ...((p.agent || p.app) && consents.revoked.has(p.frontmatter.id) ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason } : {}),
+        ...((p.agent || p.app) && p.frontmatter.enabled === false && consented(p) ? { pausedByFile: true as const } : {}),
       }))
     },
 

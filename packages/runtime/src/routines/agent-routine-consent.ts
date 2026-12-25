@@ -10,6 +10,12 @@
  * An app routine is switched on with the app (`routineState`); here it only carries the fingerprint it was
  * switched on for.
  *
+ * Two limits of the `v2:` move, both known: a `v1:` consent is upgraded when its schedule, target and file still
+ * match, so an `identity` change made while a daemon of the `v1:` format was stopped is absorbed by the upgrade;
+ * and `identity` is fingerprinted, but the cron job still runs as the identity the host derives (the owning agent,
+ * or the system for an app routine) until the cron side reads `identity` too.
+ * A daemon downgraded to the `v1:` format reads every `v2:` consent as changed and switches those routines off.
+ *
  * File shape: `{ consent: { [name]: { fingerprint, at } }, revoked: { [name]: { at, reason } } }`,
  * written atomically (temp file + rename), like the reconciler state.
  */

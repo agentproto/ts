@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest"
 import { join } from "node:path"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { Readable } from "node:stream"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -90,6 +90,15 @@ function agentSetup(routines: unknown[] = [{ inline: routine("daily") }]) {
       agentConsentPath,
     })
   return { workspace, cron, agentConsentPath, make, registrar: make() }
+}
+
+async function postEnabled(ref: string, body: unknown, registrar: RoutineRegistrar): Promise<{ status: number; body: { message?: string } }> {
+  const req = Object.assign(Readable.from([JSON.stringify(body)]), { method: "POST", headers: {} }) as unknown as IncomingMessage
+  let status = 0
+  let out = ""
+  const res = { writeHead: (s: number) => void (status = s), end: (t: string) => void (out = t) } as unknown as ServerResponse
+  expect(await handleRoutineDefs(req, res, `/routine-defs/${encodeURIComponent(ref)}/enabled`, registrar)).toBe(true)
+  return { status, body: JSON.parse(out) as { message?: string } }
 }
 
 /** The `v1:` fingerprint a consent stored before `v2:` holds for this inline routine (parsed as the card reader parses it). */
@@ -182,14 +191,7 @@ describe("the consent fingerprint is v2 and binds the trigger identity", () => {
   it("refuses a stale v1 fingerprint on REST with 409", async () => {
     const f = agentSetup()
     await f.registrar.reconcile()
-    const post = async (body: unknown, registrar: RoutineRegistrar) => {
-      const req = Object.assign(Readable.from([JSON.stringify(body)]), { method: "POST", headers: {} }) as unknown as IncomingMessage
-      let status = 0
-      let out = ""
-      const res = { writeHead: (s: number) => void (status = s), end: (t: string) => void (out = t) } as unknown as ServerResponse
-      expect(await handleRoutineDefs(req, res, `/routine-defs/${encodeURIComponent(NAME)}/enabled`, registrar)).toBe(true)
-      return { status, body: JSON.parse(out) as { message?: string } }
-    }
+    const post = (body: unknown, registrar: RoutineRegistrar) => postEnabled(NAME, body, registrar)
     const stale = await post({ enabled: true, fingerprint: v1Of(routine("daily")) }, f.registrar)
     expect(stale.status).toBe(409)
     expect(stale.body.message).toMatch(/older fingerprint format/)
@@ -202,7 +204,7 @@ describe("the consent fingerprint is v2 and binds the trigger identity", () => {
 
 const HOST_ID = "@acme/batch-runner/nightly"
 
-function appSetup(opts: { persist?: boolean; enabled?: boolean } = {}) {
+function appSetup(opts: { persist?: boolean; enabled?: boolean; dispatch?: (tool: string) => void } = {}) {
   const appDir = tmp()
   const workspace = tmp()
   const state = tmp()
@@ -212,6 +214,8 @@ function appSetup(opts: { persist?: boolean; enabled?: boolean } = {}) {
   writeRoutine()
   write(wfPath, { schema: "workflow/v1", id: "nightly-report", description: "v1" })
   const source: AppRoutineSource = { appId: "@acme/batch-runner", id: "nightly", file, appDir, workflows: [{ id: "nightly-report", path: wfPath }] }
+  const installed: AppRoutineSource[] = [source]
+  const appsThrow = { value: false }
   const enabledState = new Map<string, boolean>(opts.enabled ? [[HOST_ID, true]] : [])
   const cron = fakeCron()
   const agentConsentPath = join(state, "routine-consent.json")
@@ -219,19 +223,24 @@ function appSetup(opts: { persist?: boolean; enabled?: boolean } = {}) {
     createRoutineRegistrar({
       workspace,
       cronScheduler: cron,
-      dispatchTool: async () => ({}),
-      appRoutines: () => [source],
+      dispatchTool: async (tool: string) => (opts.dispatch?.(tool), { content: [{ text: "ok" }] }),
+      appRoutines: () => {
+        if (appsThrow.value) throw new Error("apps not readable")
+        return installed
+      },
       appRoutineEnabled: id => enabledState.get(id) === true,
       ...(opts.persist === false ? {} : { persistAppRoutineEnabled: (id: string, on: boolean) => (enabledState.set(id, on), true) }),
       agentConsentPath,
     })
-  return { appDir, file, wfPath, writeRoutine, enabledState, cron, agentConsentPath, make, registrar: make() }
+  const existsConsent = (): boolean => existsSync(agentConsentPath) && readConsent(agentConsentPath).consent[HOST_ID] !== undefined
+  return { appDir, file, wfPath, writeRoutine, enabledState, cron, agentConsentPath, installed, appsThrow, existsConsent, make, registrar: make() }
 }
 
 describe("an app routine switched on is bound to what it was switched on for", () => {
   const changes: Array<[string, (f: ReturnType<typeof appSetup>) => void]> = [
     ["schedule", f => void f.writeRoutine({ schedule: { kind: "cron", cron: "0 5 * * *" } })],
     ["target", f => void f.writeRoutine({ target: { tool: "ping" } })],
+    ["identity", f => void f.writeRoutine({ identity: { kind: "agent", id: "researcher" } })],
     ["workflow file", f => void write(f.wfPath, { schema: "workflow/v1", id: "nightly-report", description: "v2" })],
   ]
   it.each(changes)("an app update that changes its %s switches it off and removes its cron", async (_what, change) => {
@@ -291,6 +300,95 @@ describe("an app routine switched on is bound to what it was switched on for", (
     expect(f.cron.list()).toEqual([])
   })
 
+  it("is not on from enabled: true in its file, and switching it off is not consent either", async () => {
+    const f = appSetup()
+    f.writeRoutine({ enabled: true })
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+    await f.registrar.setAppRoutineEnabled(HOST_ID, false)
+    expect(f.cron.list()).toEqual([])
+    expect(f.registrar.list()[0]!.enabled).toBe(false)
+    expect(f.existsConsent()).toBe(false)
+  })
+
+  it("refuses to switch on an app routine whose target does not resolve, or whose file cannot be read, even with a fingerprint", async () => {
+    const f = appSetup()
+    f.writeRoutine({ target: { workflow: { ref: "not-bundled" } } })
+    await f.registrar.reconcile()
+    const seen = f.registrar.list()[0]!.fingerprint!
+    expect(seen).toMatch(/:unresolved$/)
+    await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true)).rejects.toThrow(/its target does not resolve/)
+    await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: seen })).rejects.toThrow(/its target does not resolve/)
+    writeFileSync(f.file, "not a routine")
+    await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: seen })).rejects.toThrow(/not found/)
+    expect(f.enabledState.get(HOST_ID)).toBeUndefined()
+    expect(f.existsConsent()).toBe(false)
+    // The file comes back with a target that resolves: still off, nothing was bound meanwhile.
+    f.writeRoutine()
+    await f.registrar.reconcile()
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("the tool and REST refuse those too (422 for a target that does not resolve, 404 for an unreadable file)", async () => {
+    const f = appSetup()
+    f.writeRoutine({ target: { workflow: { ref: "not-bundled" } } })
+    await f.registrar.reconcile()
+    const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js")
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
+    const { registerRoutineSetEnabled } = await import("../routines/routine-set-enabled-tool.js")
+    const server = new McpServer({ name: "binding-app-test", version: "0.0.0" })
+    registerRoutineSetEnabled(server, f.registrar)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await server.connect(b)
+    const client = new Client({ name: "binding-app-test-client", version: "0.0.0" })
+    await client.connect(a)
+    const call = async () => (await client.callTool({ name: "routine_set_enabled", arguments: { ref: HOST_ID, enabled: true } })) as { isError?: boolean; content?: Array<{ text?: string }> }
+    const unresolved = await call()
+    expect(unresolved.isError).toBe(true)
+    expect(unresolved.content?.[0]?.text).toMatch(/its target does not resolve/)
+    expect((await postEnabled(HOST_ID, { enabled: true }, f.registrar)).status).toBe(422)
+    writeFileSync(f.file, "not a routine")
+    const unreadable = await call()
+    expect(unreadable.isError).toBe(true)
+    expect(unreadable.content?.[0]?.text).toMatch(/not found/)
+    expect((await postEnabled(HOST_ID, { enabled: true }, f.registrar)).status).toBe(404)
+    expect(f.enabledState.get(HOST_ID)).toBeUndefined()
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("refuses to trigger an app routine that is off or was revoked, and fires one that is on", async () => {
+    const calls: string[] = []
+    const f = appSetup({ dispatch: tool => void calls.push(tool) })
+    await expect(f.registrar.trigger(HOST_ID)).rejects.toThrow(/app routine that is switched off/)
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true)
+    expect((await f.registrar.trigger(HOST_ID)).ok).toBe(true)
+    f.writeRoutine({ target: { tool: "ping" } })
+    await expect(f.registrar.trigger(HOST_ID)).rejects.toThrow(/app routine that is switched off/)
+    await f.registrar.reconcile()
+    await expect(f.registrar.trigger(HOST_ID)).rejects.toThrow(/app routine that is switched off/)
+    expect(calls).toEqual(["workflow_run_file"])
+  })
+
+  it("forgets the consent and the revoked entry of an uninstalled app's routine", async () => {
+    const f = appSetup()
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true)
+    f.writeRoutine({ target: { tool: "ping" } })
+    await f.registrar.reconcile()
+    expect(readConsent(f.agentConsentPath).revoked[HOST_ID]).toBeDefined()
+    f.installed.length = 0
+    await f.registrar.reconcile()
+    expect(readConsent(f.agentConsentPath)).toEqual({ consent: {}, revoked: {} })
+  })
+
+  it("keeps them while the app list cannot be read", async () => {
+    const f = appSetup()
+    await f.registrar.setAppRoutineEnabled(HOST_ID, true)
+    f.appsThrow.value = true
+    await f.registrar.reconcile()
+    expect(readConsent(f.agentConsentPath).consent[HOST_ID]).toBeDefined()
+  })
+
   it("refuses a stale fingerprint when switching an app routine on", async () => {
     const f = appSetup()
     await f.registrar.reconcile()
@@ -316,6 +414,7 @@ describe("enabled: false in the routine file pauses it and keeps the consent", (
     expect(listed.enabled).toBe(false)
     expect(listed.consentRevoked).toBeUndefined()
     expect(listed.fingerprint).toBe(fingerprint)
+    expect(listed.pausedByFile).toBe(true)
     expect(readConsent(f.agentConsentPath).consent[NAME]?.fingerprint).toBe(fingerprint)
     // `enabled: true` back runs the same consent, with no new switch-on.
     writeCard(f.workspace, [{ inline: routine("daily", { enabled: true }) }])
@@ -340,9 +439,13 @@ describe("enabled: false in the routine file pauses it and keeps the consent", (
     expect(f.enabledState.get(HOST_ID)).toBe(true)
     expect(f.registrar.list()[0]!.fingerprint).toBe(fingerprint)
     expect(f.registrar.list()[0]!.consentRevoked).toBeUndefined()
+    expect(f.registrar.list()[0]!.pausedByFile).toBe(true)
+    const { projectRoutineCompact } = await import("../routines/routine-list.js")
+    expect(projectRoutineCompact(f.registrar.list()[0]!)).toMatchObject({ enabled: false, pausedByFile: true })
     f.writeRoutine()
     await f.registrar.reconcile()
     expect(f.cron.list()).toHaveLength(1)
+    expect(f.registrar.list()[0]!.pausedByFile).toBeUndefined()
   })
 
   it("a paused routine that changes meanwhile is still revoked", async () => {
@@ -358,6 +461,18 @@ describe("enabled: false in the routine file pauses it and keeps the consent", (
 })
 
 describe("a card entry { ref: \"./…\" } is a path", () => {
+  it("reads { ref: './x', file: '' } as the path, and keeps { ref: '/abs' } and { ref: '../x' } as registry refs", async () => {
+    const workspace = tmp()
+    const cardDir = join(workspace, ".agents", "coach")
+    write(join(cardDir, "a.md"), routine("from-ref"))
+    write(join(workspace, ".agents", "x.md"), routine("parent"))
+    writeCard(workspace, [{ ref: "./a.md", file: "" }, { ref: join(cardDir, "a.md") }, { ref: "../x.md" }])
+    const registrar = createRoutineRegistrar({ workspace, cronScheduler: fakeCron(), dispatchTool: async () => ({}), agentRoutines: createAgentRoutineReader({ workspace }) })
+    const r = await registrar.reconcile()
+    expect(registrar.list().map(x => x.id)).toEqual(["agent:coach/from-ref"])
+    expect(r.errors.filter(e => e.error.includes("routine_ref_unresolvable"))).toHaveLength(2)
+  })
+
   it("resolves { ref: './x' } like './x', for a routine and for a workflow", async () => {
     const workspace = tmp()
     const cardDir = join(workspace, ".agents", "coach")
