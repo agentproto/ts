@@ -6,7 +6,7 @@
 import { EventEmitter } from "node:events"
 import type { ChildProcess } from "node:child_process"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { devNull, tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -143,6 +143,15 @@ describe("an app's agent on a machine with no OS sandbox", () => {
     const kept = (model: string) => Object.keys(appSessionEnv(pi, { env: { MOONSHOT_API_KEY: "k", ANTHROPIC_API_KEY: "k" }, model, accountChosen: false }))
     expect(kept(listed(pi, "moonshot", /^moonshotai\//))).toEqual(["MOONSHOT_API_KEY"])
     expect(kept(listed(pi, "anthropic", /./))).toEqual(["ANTHROPIC_API_KEY"])
+  })
+
+  it("runs git without the user's global settings, which a session of the user keeps", async () => {
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/acme/gitconfig")
+    await received(manyProviders, undefined)
+    expect(spawns[0]!.GIT_CONFIG_GLOBAL).toBe(devNull)
+    spawns.length = 0
+    await received(manyProviders, undefined, false)
+    expect(spawns[0]!.GIT_CONFIG_GLOBAL).toBe("/acme/gitconfig")
   })
 
   it("while a session of the user keeps them all", async () => {

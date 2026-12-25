@@ -748,9 +748,9 @@ export function createAgentCliRuntime(
       // An app's session only ever runs the installed package.
       const installed = opts?.fsZones ? resolveInstalledLaunch(definition.id, resolvedBin, composed.binArgs, env) : undefined
       const npxFast = installed ?? resolveNpxFastPath(resolvedBin, composed.binArgs, env)
-      // It does not read the operator's git config either, and git refuses to run
-      // when that file exists and is closed: give it an empty one.
-      if (opts?.fsZones && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
+      // It does not read the operator's git config either, confined or not, and git
+      // refuses to run when that file exists and is closed: give it an empty one.
+      if ((opts?.appSession || opts?.fsZones) && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
       if (npxFast && "binDir" in npxFast && npxFast.binDir) {
         // Runs AFTER ensureExecDirOnPath, so this only adds to its append —
         // matches what npx itself would have put first on the child's PATH.
