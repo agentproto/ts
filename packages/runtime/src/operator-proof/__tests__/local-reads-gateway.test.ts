@@ -20,7 +20,7 @@ import { mintAppLinkSessionToken } from "../../apps/link-token.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
 import { configureOpenRoutes, OPEN_ROUTES, openRouteOf, PANEL_PATHS_OPENED_ON_GRANT, PANEL_PATHS_STAYING_CLOSED } from "../open-routes.js"
 import { noteAnonymousOperatorChange, resetAnonymousOperatorPolicy } from "../policy.js"
-import { actOfCall, gateActOf, MAX_VIA_LABELS, observeReservedAct, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
+import { actOfCall, countedToolNames, gateActOf, MAX_VIA_LABELS, observeReservedAct, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 
 let home: string
 let prev: string | undefined
@@ -68,7 +68,7 @@ describe("what is a read, what is unclassified", () => {
   it("the list of open routes is short and each entry says why", () => {
     expect(OPEN_ROUTES.map(r => r.id)).toEqual([
       "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "parent-relay", "credential-relay",
-      "device-token-tool-call", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
+      "device-token-tool-call", "link-session-tool-call", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
       "link-session-approval-read",
     ])
     for (const r of OPEN_ROUTES) expect(r.reason.length, r.id).toBeGreaterThan(20)
@@ -77,6 +77,24 @@ describe("what is a read, what is unclassified", () => {
   it("every path the approvals panel declares on its own host is opened on a grant, or named as staying closed", () => {
     const declared = [...Object.values(OWN_ORIGIN_PANEL_READS), ...Object.values(OWN_ORIGIN_PANEL_POSTS)].flat()
     for (const p of declared) expect([...PANEL_PATHS_OPENED_ON_GRANT, ...PANEL_PATHS_STAYING_CLOSED], p).toContain(p)
+  })
+})
+
+describe("every tool the gateway lists went through the wrapper", () => {
+  it("`self_inspect` and the spec tools too: closed without proof, served signed, by /mcp and /tools", async () => {
+    const g = await boot()
+    const signed = await connect(g.url, true)
+    const listed = (await signed.listTools()).tools.map(t => t.name)
+    expect(listed).toContain("self_inspect")
+    expect(listed.filter(n => !countedToolNames().has(n)), "tools the wrapper never saw").toEqual([])
+    await setting(CLOSED)
+    const bare = await connect(g.url, false)
+    expect(refusedText(toolText(await bare.callTool({ name: "self_inspect", arguments: {} })))).toBe(true)
+    expect(refusedText(toolText(await signed.callTool({ name: "self_inspect", arguments: {} })))).toBe(false)
+    expect(refusedText((await http(g.url, "POST", "/tools/self_inspect", { body: "{}" })).text)).toBe(true)
+    expect(refusedText((await http(g.url, "POST", "/tools/self_inspect", { signed: true, body: "{}" })).text)).toBe(false)
+    await bare.close()
+    await signed.close()
   })
 })
 
@@ -305,6 +323,20 @@ describe("on a real gateway", () => {
     expect(gateRefusal(patch.text, "config_write")).toBe(true)
     // and what the list may open, it opens: that probe opens a read
     expect((await http(g.url, "GET", "/sessions")).status).toBe(200)
+  })
+})
+
+describe("a link session opens the tool-call route of its own app only", () => {
+  it("the right app is open; a link of another app and no link stay closed", () => {
+    const keyPath = join(home, "link-key")
+    configureOpenRoutes({ appLinkKeyPath: keyPath })
+    const mint = (appId: string): IncomingMessage => ({ headers: { authorization: `Bearer ${mintAppLinkSessionToken({ appId, claims: { sessionId: "s1" }, ttlMs: 60_000, keyPath }).token}` }, url: "/" }) as unknown as IncomingMessage
+    expect(openRouteOf(mint("some-app"), "POST", "/apps/some-app/tool-call")).toBe("link-session-tool-call")
+    expect(openRouteOf(mint("other-app"), "POST", "/apps/some-app/tool-call")).toBeUndefined()
+    expect(openRouteOf({ headers: {}, url: "/" } as unknown as IncomingMessage, "POST", "/apps/some-app/tool-call")).toBeUndefined()
+    // only that route, only POST
+    expect(openRouteOf(mint("some-app"), "POST", "/apps/some-app/apply")).toBeUndefined()
+    expect(openRouteOf(mint("some-app"), "GET", "/apps/some-app/tool-call")).toBeUndefined()
   })
 })
 

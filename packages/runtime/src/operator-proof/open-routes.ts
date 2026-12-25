@@ -15,7 +15,7 @@ import type { IncomingMessage } from "node:http"
 import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER, RULES_PATH, RULES_PREVIEW_PATH } from "../approvals/rules-read/route.js"
 import { rulesGrants } from "../approvals/rules-read/grants.js"
 import { RULES_DRAFT_PATH, RULES_DRAFT_PATHS } from "../approvals/rules-draft/route.js"
-import { appLinkApprovalRequest, appLinkSessionReadAuth, SESSION_READ_RE } from "../apps/link-gate.js"
+import { appLinkApprovalRequest, appLinkSessionReadAuth, appLinkToolCallAuth, SESSION_READ_RE } from "../apps/link-gate.js"
 import { deviceMaySessionRead, deviceRoute } from "../devices/access-http.js"
 import { extractDeviceToken } from "../devices/access.js"
 import { isAppUiShellRequest } from "../http/http-app-ui.js"
@@ -67,6 +67,13 @@ function approvalOfLink(req: IncomingMessage, method: string, path: string): boo
   return link !== undefined && link.action !== "decide" && link.auth.claims.approvalId === link.approvalId
 }
 
+/** The app of `POST /apps/<id>/tool-call`, and a link session that is valid and bound to that very app. */
+function toolCallOfLink(req: IncomingMessage, path: string): boolean {
+  const m = /^\/apps\/(.+)\/tool-call$/.exec(path)
+  if (!m?.[1]) return false
+  return appLinkToolCallAuth(req, decodeURIComponent(m[1]), linkKeyPath) !== undefined
+}
+
 export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "health", reason: "public probe for uptime checks; returns no state beyond liveness", match: (_r, m, p) => m === "GET" && p === "/health" },
   { id: "app-ui-shell", reason: "static page shell and its flat asset files: no state; the phone link cannot carry a credential at load time", match: (_r, m, p) => isAppUiShellRequest(m, p) },
@@ -76,6 +83,7 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "parent-relay", reason: "per-session relay token, checked by the route", match: (_r, m, p) => m === "POST" && p === PARENT_RELAY_PATH },
   { id: "credential-relay", reason: "per-grant relay token, checked by the route", match: (_r, m, p) => m === "POST" && p === CREDENTIAL_RELAY_PATH },
   { id: "device-token-tool-call", reason: "an app tool call carrying a device token: grant, revocation and origin are judged by the route", match: (r, m, p) => m === "POST" && /^\/apps\/(.+)\/tool-call$/.test(p) && extractDeviceToken(r) !== undefined },
+  { id: "link-session-tool-call", reason: "an app tool call carrying a link session verified and bound to that very app (the route and the app's tool scope judge the call again)", match: (r, m, p) => m === "POST" && toolCallOfLink(r, p) },
   { id: "device-token-session-read", reason: "a session read by a device whose grant allows it (judged by the route)", match: (r, m, p) => (m === "GET" || m === "HEAD") && SESSION_READ_RE.test(p) && extractDeviceToken(r) !== undefined && deviceMaySessionRead(r) },
   { id: "link-session-read", reason: "a link session reads its own session (the route compares the session id)", match: (r, m, p) => appLinkSessionReadAuth(r, p, m, linkKeyPath) !== undefined },
   { id: "mcp-sandbox-origin", reason: "a request to an MCP App sandbox host, or carrying a sandbox Origin: answered by the sandbox handler or refused by the edge, never by a daemon route", match: (r) => sandboxRequest?.(r) === true },
