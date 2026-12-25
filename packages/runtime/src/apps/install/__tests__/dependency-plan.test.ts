@@ -176,4 +176,44 @@ describe("computeInstallPlan", () => {
     expect(p.problems.map(x => x.code)).toEqual(["too-large"])
     expect(p.installable).toBe(false)
   })
+  it("a local catalog dir whose APP.md declares another id is unreadable, naming both ids", async () => {
+    const p = await plan({ appId: "@acme/app" }, [ref(entry("@acme/app", "1.0.0", [{ id: "@acme/local" }]))], {
+      localEntries: [{ appId: "@acme/local", dir: "/apps/local" }],
+      readLocalRequirements: async () => ({ appId: "@acme/other", version: "1.0.0", dependencies: [] }),
+    })
+    expect(p.problems).toEqual([
+      { code: "unreadable", appId: "@acme/local", message: 'The local catalog lists "@acme/local" at "/apps/local", but its APP.md declares "@acme/other".' },
+    ])
+    expect(p.steps).toEqual([])
+    expect(p.installable).toBe(false)
+  })
+
+  it("an id mismatch inside a loop gives one problem, with no duplicate step and no run up to the cap", async () => {
+    const p = await plan({ appId: "@acme/app" }, [ref(entry("@acme/app", "1.0.0", [{ id: "@acme/local" }]))], {
+      localEntries: [{ appId: "@acme/local", dir: "/apps/local" }],
+      installed: [{ appId: "@acme/other", version: "1.0.0" }],
+      readLocalRequirements: async () => ({ appId: "@acme/other", version: "1.0.0", dependencies: [{ id: "@acme/local" }, { id: "@acme/app" }] }),
+    })
+    expect(p.problems.map(x => x.code)).toEqual(["unreadable"])
+    expect(new Set(ids(p)).size).toBe(ids(p).length)
+    expect(p.steps.length).toBeLessThan(MAX_PLAN_APPS)
+  })
+
+  it.each([
+    ["optional declared first", [{ id: "@acme/shared", optional: true }], [{ id: "@acme/shared" }]],
+    ["required declared first", [{ id: "@acme/shared" }], [{ id: "@acme/shared", optional: true }]],
+  ])("an app optional for one app and required by another is a step, not an optional (%s)", async (_label, first, second) => {
+    const entries = [
+      ref(entry("@acme/app", "1.0.0", [{ id: "@acme/one" }, { id: "@acme/two" }])),
+      ref(entry("@acme/one", "1.0.0", first)),
+      ref(entry("@acme/two", "1.0.0", second)),
+      ref(entry("@acme/shared", "1.0.0")),
+    ]
+    const p = await plan({ appId: "@acme/app" }, entries)
+    expect(ids(p)).toContain("@acme/shared")
+    expect(p.optional).toEqual([])
+    const installed = await plan({ appId: "@acme/app" }, entries, { installed: [{ appId: "@acme/shared", version: "1.0.0" }] })
+    expect(installed.optional).toEqual([])
+    expect(installed.alreadyInstalled.map(a => a.appId)).toEqual(["@acme/shared"])
+  })
 })

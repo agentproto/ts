@@ -152,12 +152,16 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     }
     const local = input.localEntries.find(e => e.appId === appId)
     if (local === undefined) return undefined
-    return fromDir(local.dir, "local catalog file", local.name)
+    const found = await fromDir(local.dir, "local catalog file", local.name)
+    if (!("unreadable" in found) && found.appId !== appId) {
+      return { unreadable: `The local catalog lists "${appId}" at "${local.dir}", but its APP.md declares "${found.appId}".` }
+    }
+    return found
   }
 
   async function fromDir(dir: string, origin: string, name?: string): Promise<Found | { unreadable: string }> {
     const req = await input.readLocalRequirements(dir)
-    if (req === undefined) return { unreadable: dir }
+    if (req === undefined) return { unreadable: `Cannot read the app at "${dir}".` }
     const shownName = req.name ?? name
     return {
       appId: req.appId,
@@ -212,10 +216,12 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     }
   }
 
+  const isFound = (r: Found | { unreadable: string } | undefined): boolean => r !== undefined && !("unreadable" in r)
+
   async function noteOptional(dep: AppCatalogDependency, by: string): Promise<void> {
     const state: PlanOptionalDependency["state"] = installedById.has(dep.id)
       ? "installed"
-      : (await lookup(dep.id)) !== undefined
+      : isFound(await lookup(dep.id))
         ? "available"
         : "absent-from-catalog"
     const seen = optional.get(dep.id) ?? { appId: dep.id, requiredBy: [], state, ...(dep.version !== undefined ? { range: dep.version } : {}) }
@@ -244,7 +250,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
       return
     }
     if ("unreadable" in found) {
-      problems.push({ code: "unreadable", appId, message: `Cannot read the app at "${found.unreadable}".` })
+      problems.push({ code: "unreadable", appId, message: found.unreadable })
       return
     }
     const step: PlanStep = {
@@ -292,7 +298,8 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     root: rootId,
     steps,
     alreadyInstalled: [...alreadyInstalled.values()],
-    optional: [...optional.values()],
+    // An app a requester needs is not "optional" for the screen: it is in the steps or already installed.
+    optional: [...optional.values()].filter(o => !done.has(o.appId) && !alreadyInstalled.has(o.appId)),
     problems,
     installable: problems.length === 0 && steps.length > 0,
   }

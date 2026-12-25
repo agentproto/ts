@@ -22,10 +22,12 @@ export interface InstallPlanToolsDeps {
   readonly preflightChecks: readonly InstallPreflightCheck[]
 }
 
-/** The id, name, version and `requires` of an app directory's APP.md, or undefined when unreadable. */
-async function readLocalRequirements(dir: string): Promise<LocalRequirements | undefined> {
+/** The id, name, version and `requires` of an app directory's APP.md, or undefined when unreadable. Only YAML front matter is read. */
+export async function readLocalRequirements(dir: string): Promise<LocalRequirements | undefined> {
   try {
-    const { data } = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")) as { data: Record<string, unknown> }
+    const text = await readFile(join(dir, ".agentproto", "APP.md"), "utf8")
+    if (!/^---\r?\n/.test(text)) return undefined
+    const { data } = matter(text) as { data: Record<string, unknown> }
     const id = typeof data.id === "string" && data.id.trim() !== "" ? data.id.trim() : typeof data.slug === "string" ? data.slug.trim() : ""
     if (id === "") return undefined
     return {
