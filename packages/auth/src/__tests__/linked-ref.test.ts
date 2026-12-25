@@ -100,6 +100,13 @@ describe("linked credential refs", () => {
     expect(read("# no value yet")).toBeUndefined()
   })
 
+  it("gives unsupported forms back as written: escapes and block values", () => {
+    const read = (text: string) => readYamlKeyValue(`OPENAI_API_KEY: ${text}\n`, "OPENAI_API_KEY")
+    expect(read('"a\\"b"')).toBe('"a\\"b"')
+    expect(read("'it''s'")).toBe("'it''s'")
+    expect(read("|\n  dummy-value")).toBe("|")
+  })
+
   it("a blank key does not take the next line as its value", () => {
     expect(readYamlKeyValue("OPENAI_API_KEY:\nmodel: x\n", "OPENAI_API_KEY")).toBeUndefined()
   })

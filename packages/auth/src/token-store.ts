@@ -113,9 +113,19 @@ export function runSecurityWrite(args: string[], input?: string): Promise<void> 
  *  callers that never look again, that does not rely on the exit status. `-w`
  *  prints a value that is not printable ASCII as hex. */
 export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
-  const held = await readKeychainToken(service, account)
+  let held: string | undefined
+  try {
+    held = (await exec("security", ["find-generic-password", "-s", service, "-a", account, "-w"])).stdout.replace(/\n$/, "")
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    // 44 is errSecItemNotFound: nothing there. Anything else says nothing about the value.
+    if (code !== 44) {
+      const detail = String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`
+      throw new Error(`agentproto auth: the value was sent to the macOS Keychain but could not be read back to check it: ${detail}`)
+    }
+  }
   if (held === token || held?.toLowerCase() === Buffer.from(token, "utf8").toString("hex")) return
-  throw new Error("agentproto auth: the macOS Keychain did not give back the value that was written (is it locked?)")
+  throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
 }
 
 /** Write a token to the platform key store (upsert). On macOS it goes to

@@ -138,9 +138,24 @@ describe("writeKeychainToken", () => {
     for (const held of ["", "previous-secret"]) {
       mockSecurity(held)
       const err = await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e)
-      expect(String(err)).toContain("did not give back the value")
+      expect(String(err)).toContain("did not keep the value")
       expect(String(err)).not.toMatch(/new-secret|previous-secret/)
     }
+  })
+
+  it("tells an entry that cannot be read back from one that was not kept", async () => {
+    const readFails = (error: object) =>
+      execFileMock.mockImplementation((_cmd: string, args: string[], cb: (e: unknown, o?: unknown, s?: string) => void) => {
+        const reading = args[0] === "find-generic-password"
+        queueMicrotask(() => (reading ? cb(Object.assign(new Error("x"), error)) : cb(null, "", "")))
+        return { stdin: { on: () => {}, end: () => {} } }
+      })
+    readFails({ code: 36, stderr: "User interaction is not allowed." })
+    const locked = String(await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e))
+    expect(locked).toContain("could not be read back to check it: User interaction is not allowed.")
+    expect(locked).not.toMatch(/did not keep|new-secret/)
+    readFails({ code: 44 })
+    await expect(writeKeychainToken("svc", "acct", "new-secret")).rejects.toThrow(/did not keep/)
   })
 
   it("accepts a value that security prints back as hex", async () => {

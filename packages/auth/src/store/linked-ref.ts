@@ -41,9 +41,9 @@ export function linkedRefServes(ref: string, endpoint: string): boolean {
 /**
  * Extract a `KEY: <value>` value from YAML text: a minimal, dependency-free
  * reader (the first `key:` line, without its quotes or a trailing comment).
- * Escapes inside quotes and multi-line values are not supported: an API key has
- * neither. `undefined` when the key is
- * absent or blank. The value is a SECRET: callers must never echo it.
+ * Not supported, since an API key needs neither: escapes inside quotes (`"a\"b"`,
+ * `'it''s'`) and block values (`key: |`) come back as they are written on the
+ * line. `undefined` when the key is absent or blank. The value is a SECRET: callers must never echo it.
  */
 export function readYamlKeyValue(raw: string, key: string): string | undefined {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
