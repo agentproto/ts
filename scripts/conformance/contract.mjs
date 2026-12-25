@@ -123,7 +123,7 @@ export const SCENARIOS = Object.freeze([
   {
     id: "C12",
     tier: "T1",
-    title: "model: the requested model is the one that ran; a model-less spawn runs the declared default or refuses it explicitly",
+    title: "model: the requested model is the one that ran; a model-less spawn runs the declared default, refuses it explicitly, or names the model it runs because the declared one does not exist there",
     gate: (caps) => declared(caps.models, "no models declared (models.default / models.allowed / a model option)"),
     gateSource: "manifest: models, options[model]",
     step: 1,
@@ -399,7 +399,7 @@ export function renderMatrix(result) {
   const adapters = [...new Set(result.cells.map((c) => c.adapter))]
   const scenarios = SCENARIO_IDS.filter((id) => result.cells.some((c) => c.scenario === id))
   const icon = { pass: "pass", fail: "**FAIL**", "n/a": "n/a", skipped: "skipped" }
-  const label = (c) => (c.status === "pass" && c.flaky ? "pass (flaky)" : c.knownIssue ? `**FAIL** (known: ${c.knownIssue.split("/").pop()})` : icon[c.status])
+  const label = (c) => (c.status === "pass" && c.flaky ? "pass (flaky)" : c.status === "pass" && c.reason ? "pass (see note)" : c.knownIssue ? `**FAIL** (known: ${c.knownIssue.split("/").pop()})` : icon[c.status])
   const lines = []
   lines.push(`## Harness conformance (${result.placement})`)
   lines.push("")
@@ -417,7 +417,7 @@ export function renderMatrix(result) {
     })
     lines.push(`| ${id} ${scenarioById(id).title.split(":")[0]} | ${row.join(" | ")} |`)
   }
-  const notes = result.cells.filter((c) => c.status !== "pass" || c.flaky)
+  const notes = result.cells.filter((c) => c.status !== "pass" || c.flaky || c.reason)
   if (notes.length > 0) {
     lines.push("")
     lines.push("| adapter | scenario | status | why |")
