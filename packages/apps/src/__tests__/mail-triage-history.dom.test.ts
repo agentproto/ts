@@ -313,7 +313,7 @@ describe("pass detail and undo", () => {
     const { doc, calls, click } = mount(handlers({ rights: READ_ONLY }), "#/run/run-a")
     await settle()
     const button = doc.querySelector("[data-action=undo]")!
-    expect(button.hasAttribute("disabled")).toBe(true)
+    expect(button.getAttribute("disabled") !== null).toBe(true)
     click("[data-action=undo]")
     await settle()
     expect(doc.querySelector("[data-slot=undo-confirm]")).toBeNull()
