@@ -5,12 +5,16 @@
  * the route table does not name counts as `unclassified`: a route absent from
  * this list is covered, so a new route needs no change here to be closed. A
  * route is listed only when it proves its caller by its own means, or when it
- * serves nothing that is state. Keep the list short; `open-routes.test.ts`
- * pins it.
+ * serves nothing that is state. Keep the list short; `local-reads-gateway.test.ts`
+ * pins it. A route is never opened by its host or its `Origin` alone: where a
+ * right is needed, the entry checks that the right is presented and valid.
  */
 
 import type { IncomingMessage } from "node:http"
 
+import { RULES_GRANT_CODE_HEADER, RULES_GRANT_HEADER, RULES_PATH, RULES_PREVIEW_PATH } from "../approvals/rules-read/route.js"
+import { rulesGrants } from "../approvals/rules-read/grants.js"
+import { RULES_DRAFT_PATH, RULES_DRAFT_PATHS } from "../approvals/rules-draft/route.js"
 import { appLinkSessionReadAuth, presentsAppLinkSession, SESSION_READ_RE } from "../apps/link-gate.js"
 import { deviceMaySessionRead, deviceRoute } from "../devices/access-http.js"
 import { extractDeviceToken } from "../devices/access.js"
@@ -27,11 +31,33 @@ export interface OpenRoute {
 }
 
 let linkKeyPath: string | undefined
+let sandboxRequest: ((req: IncomingMessage) => boolean) | undefined
 
-/** The host's link-session key file, needed to recognise a link session on a read. */
-export function configureOpenRoutes(opts: { appLinkKeyPath?: string | undefined }): void {
+/** The host's link-session key file, and the probe that tells a request of the MCP App sandbox origins. */
+export function configureOpenRoutes(opts: { appLinkKeyPath?: string | undefined; sandbox?: (req: IncomingMessage) => boolean }): void {
   linkKeyPath = opts.appLinkKeyPath
+  sandboxRequest = opts.sandbox
 }
+
+const headerOf = (req: IncomingMessage, name: string): string | undefined => {
+  const v = req.headers[name]
+  return Array.isArray(v) ? v[0] : v
+}
+
+/** The approvals panel's read grant, presented and valid now: a live token, or (where `code` is allowed) a code that has not been spent. Spends nothing. */
+function panelGrantValid(req: IncomingMessage, allowCode: boolean): boolean {
+  const token = headerOf(req, RULES_GRANT_HEADER)
+  if (token !== undefined) return rulesGrants().check(token) === "ok"
+  const code = headerOf(req, RULES_GRANT_CODE_HEADER)
+  return allowCode && code !== undefined && rulesGrants().codeUsable(code)
+}
+
+/**
+ * The paths the approvals panel declares on its own host (`OWN_ORIGIN_PANEL_READS`/`_POSTS`) that are NOT opened here, because their handler asks for no
+ * grant: `GET /approvals/inbox` is judged by the edge (same origin) and the upstream approvals gate only.
+ */
+export const PANEL_PATHS_STAYING_CLOSED: readonly string[] = ["/approvals/inbox"]
+export const PANEL_PATHS_OPENED_ON_GRANT: readonly string[] = [RULES_PATH, RULES_PREVIEW_PATH, RULES_DRAFT_PATH, ...RULES_DRAFT_PATHS]
 
 const APPROVAL_LINK_READ_RE = /^\/approvals\/[^/]+(?:\/attachments(?:\/[^/]+)?)?$/
 
@@ -46,6 +72,9 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "device-token-tool-call", reason: "an app tool call carrying a device token: grant, revocation and origin are judged by the route", match: (r, m, p) => m === "POST" && /^\/apps\/(.+)\/tool-call$/.test(p) && extractDeviceToken(r) !== undefined },
   { id: "device-token-session-read", reason: "a session read by a device whose grant allows it (judged by the route)", match: (r, m, p) => (m === "GET" || m === "HEAD") && SESSION_READ_RE.test(p) && extractDeviceToken(r) !== undefined && deviceMaySessionRead(r) },
   { id: "link-session-read", reason: "a link session reads its own session (the route compares the session id)", match: (r, m, p) => appLinkSessionReadAuth(r, p, m, linkKeyPath) !== undefined },
+  { id: "mcp-sandbox-origin", reason: "a request to an MCP App sandbox host, or carrying a sandbox Origin: answered by the sandbox handler or refused by the edge, never by a daemon route", match: (r) => sandboxRequest?.(r) === true },
+  { id: "panel-grant-read", reason: "the approvals panel's own-host reads of the rules and drafts: their handlers (rules-read/route.ts, rules-draft/route.ts) require the panel's read grant, checked here as valid and unspent", match: (r, m, p) => (m === "GET" || m === "HEAD") && (p === RULES_PATH || p === RULES_PREVIEW_PATH || p === RULES_DRAFT_PATH) && panelGrantValid(r, p === RULES_PATH) },
+  { id: "panel-grant-post", reason: "the approvals panel's draft calls: the handler (rules-draft/route.ts) requires the panel's read token, checked here as valid", match: (r, m, p) => m === "POST" && RULES_DRAFT_PATHS.includes(p) && panelGrantValid(r, false) },
   { id: "link-session-approval-read", reason: "a link session reads one approval and its files (the approvals handler checks the approval id)", match: (r, m, p) => (m === "GET" || m === "HEAD") && APPROVAL_LINK_READ_RE.test(p) && presentsAppLinkSession(r, linkKeyPath) },
 ]
 

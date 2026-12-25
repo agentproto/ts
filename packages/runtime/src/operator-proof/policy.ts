@@ -1,6 +1,6 @@
 /**
- * `defaults.identity.anonymousOperator`: which reserved acts a call without
- * operator proof may no longer perform (AIP-46 rule 5).
+ * `defaults.identity.anonymousOperator`: which acts (the reserved acts, `unclassified`
+ * and `local_read`) a call without operator proof may no longer perform (AIP-46 rule 5).
  *
  * `"allow"` (the default, and what an absent key means) changes nothing.
  * `{ "refuse": [<acts>] }` refuses those acts to every caller that is not a

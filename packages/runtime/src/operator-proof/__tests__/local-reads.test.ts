@@ -2,59 +2,22 @@
  * Reads and unclassified acts under `defaults.identity.anonymousOperator`:
  * the decision table (proof x act x setting) and the route classification.
  */
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import type { ReservedAct } from "../acts.js"
 import type { CallerProof } from "../caller.js"
 import { configureClaimClassifier } from "../counts.js"
 import { refusalFor } from "../decision.js"
 import { httpReservedActOf } from "../http-routes.js"
 import { resetAnonymousOperatorPolicy } from "../policy.js"
-import type { ReservedAct } from "../acts.js"
 
-let home: string
-let prev: string | undefined
-const dirs: string[] = []
-
-beforeEach, describe, expect, it } from "vitest"
-
-import type { CallerProof } from "../caller.js"
-import { configureClaimClassifier } from "../counts.js"
-import { refusalFor } from "../decision.js"
-import { httpReservedActOf } from "../http-routes.js"
-import { resetAnonymousOperatorPolicy } from "../policy.js"
-import type { ReservedAct } from "../acts.js"
-
-let home: string
-let prev: string | undefined
-const dirs: string[] = []
-
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const srv = createServer()
-    srv.once("error", reject)
-    srv.listen(0, "127.0.0.1", () => {
-      const port = (srv.address() as AddressInfo).port
-      srv.close(() => resolve(port))
-    })
-  })
-
-beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "op-reads-"))
-  dirs.push(home)
-  prev = process.env.AGENTPROTO_HOME
-  process.env.AGENTPROTO_HOME = home
+beforeEach(() => {
   resetAnonymousOperatorPolicy()
   configureClaimClassifier(id => (id === "undelivered-id" ? "undelivered" : "external"))
 })
-afterEach(async () => {
-  if (prev === undefined) delete process.env.AGENTPROTO_HOME
-  else process.env.AGENTPROTO_HOME = prev
+afterEach(() => {
   resetAnonymousOperatorPolicy()
   configureClaimClassifier(() => "unknown")
-  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true })
 })
 
 const PROOFS: ReadonlyArray<{ name: string; proof: CallerProof; served: boolean }> = [
@@ -86,7 +49,6 @@ describe("the decision, as a table: proof x act x setting", () => {
     }
   }
 })
-
 
 describe("what is a read, what is unclassified", () => {
   it("GET and HEAD are reads, an unknown write is unclassified, OPTIONS and the per-tool paths are neither", () => {

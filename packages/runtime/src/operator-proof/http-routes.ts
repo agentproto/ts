@@ -1,4 +1,4 @@
-/** Reserved acts reached through HTTP routes: method + path -> act. Observation only. */
+/** Reserved acts reached through HTTP routes: method + path -> act, for the counts and for the refusal of what the operator closed. */
 
 import { routeTemplate } from "../http/request-timing.js"
 import type { ReservedAct } from "./reserved-acts.js"

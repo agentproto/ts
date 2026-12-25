@@ -1,20 +1,25 @@
 /**
  * Reads and unclassified acts under `defaults.identity.anonymousOperator`, on a real gateway:
- * `/mcp`, `/tools`, GET routes, writes the route table does not know, and MCP resources.
+ * `/mcp`, `/tools`, GET routes, writes the route table does not know, MCP resources and the panel's own routes.
+ * Home and workspace are temporary directories, the port is a free one: never the real daemon.
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { IncomingMessage } from "node:http"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS } from "../../apps/builtin-apps.js"
+import { rulesGrants } from "../../approvals/rules-read/grants.js"
+import { stableAppEmbedToken } from "../../embed-tokens.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
-import { OPEN_ROUTES } from "../open-routes.js"
+import { configureOpenRoutes, OPEN_ROUTES, openRouteOf, PANEL_PATHS_OPENED_ON_GRANT, PANEL_PATHS_STAYING_CLOSED } from "../open-routes.js"
 import { noteAnonymousOperatorChange, resetAnonymousOperatorPolicy } from "../policy.js"
-import { actOfCall, gateActOf, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
+import { actOfCall, gateActOf, MAX_VIA_LABELS, observeReservedAct, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 
 let home: string
 let prev: string | undefined
@@ -46,6 +51,7 @@ afterEach(async () => {
   if (prev === undefined) delete process.env.AGENTPROTO_HOME
   else process.env.AGENTPROTO_HOME = prev
   resetAnonymousOperatorPolicy()
+  configureOpenRoutes({})
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true })
 })
 
@@ -61,11 +67,63 @@ describe("what is a read, what is unclassified", () => {
   it("the list of open routes is short and each entry says why", () => {
     expect(OPEN_ROUTES.map(r => r.id)).toEqual([
       "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "parent-relay", "credential-relay",
-      "device-token-tool-call", "device-token-session-read", "link-session-read", "link-session-approval-read",
+      "device-token-tool-call", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
+      "link-session-approval-read",
     ])
     for (const r of OPEN_ROUTES) expect(r.reason.length, r.id).toBeGreaterThan(20)
   })
+
+  it("every path the approvals panel declares on its own host is opened on a grant, or named as staying closed", () => {
+    const declared = [...Object.values(OWN_ORIGIN_PANEL_READS), ...Object.values(OWN_ORIGIN_PANEL_POSTS)].flat()
+    for (const p of declared) expect([...PANEL_PATHS_OPENED_ON_GRANT, ...PANEL_PATHS_STAYING_CLOSED], p).toContain(p)
+  })
 })
+
+describe("the counts stay small", () => {
+  it("a count keeps a bounded number of labels; the rest is counted under `other`", () => {
+    for (let i = 0; i < MAX_VIA_LABELS + 20; i++) observeReservedAct("unclassified", { kind: "anonymous" }, `GET /route_${i}`)
+    const via = reservedActsReport().reservedActs.unclassified!.via
+    expect(Object.keys(via).length).toBe(MAX_VIA_LABELS + 1)
+    expect(via.other).toBe(20)
+    // a label already kept keeps counting under its own name
+    observeReservedAct("unclassified", { kind: "anonymous" }, "GET /route_0")
+    expect(reservedActsReport().reservedActs.unclassified!.via["GET /route_0"]).toBe(2)
+  })
+})
+
+describe("the open routes that need a right do not open on host or Origin alone", () => {
+  const req = (headers: Record<string, string>): IncomingMessage => ({ headers, url: "/" }) as unknown as IncomingMessage
+
+  it("the panel's own-host reads open on a valid, unspent grant and on nothing else", () => {
+    const grants = rulesGrants()
+    const minted = grants.mintCode()!
+    const exchanged = grants.exchange(grants.mintCode()!.code)
+    if (!exchanged.ok) throw new Error("exchange failed")
+    const origin = { origin: "http://approvals.localhost:1", "sec-fetch-site": "same-origin" }
+    expect(openRouteOf(req(origin), "GET", "/approvals/rules")).toBeUndefined()
+    expect(openRouteOf(req({ ...origin, "x-approvals-grant": "art_" + "x".repeat(43) }), "GET", "/approvals/rules")).toBeUndefined()
+    expect(openRouteOf(req({ ...origin, "x-approvals-grant": exchanged.token }), "GET", "/approvals/rules")).toBe("panel-grant-read")
+    expect(openRouteOf(req({ ...origin, "x-approvals-grant": exchanged.token }), "GET", "/approvals/rules/draft")).toBe("panel-grant-read")
+    expect(openRouteOf(req({ "x-approvals-grant": exchanged.token }), "POST", "/approvals/rules/draft/send")).toBe("panel-grant-post")
+    // a code opens the rules read only, and only while unspent
+    expect(openRouteOf(req({ "x-approvals-code": minted.code }), "GET", "/approvals/rules")).toBe("panel-grant-read")
+    expect(openRouteOf(req({ "x-approvals-code": minted.code }), "GET", "/approvals/rules/preview")).toBeUndefined()
+    expect(openRouteOf(req({ "x-approvals-code": minted.code }), "POST", "/approvals/rules/draft")).toBeUndefined()
+    grants.exchange(minted.code)
+    expect(openRouteOf(req({ "x-approvals-code": minted.code }), "GET", "/approvals/rules")).toBeUndefined()
+    // the inbox asks for no grant: a grant does not open it
+    expect(openRouteOf(req({ "x-approvals-grant": exchanged.token }), "GET", "/approvals/inbox")).toBeUndefined()
+  })
+
+  it("the MCP App sandbox hosts open through the host's own probe, and never without it", () => {
+    const r = req({ host: "sandbox.example" })
+    expect(openRouteOf(r, "GET", "/anything")).toBeUndefined()
+    configureOpenRoutes({ sandbox: x => x.headers.host === "sandbox.example" })
+    expect(openRouteOf(r, "GET", "/anything")).toBe("mcp-sandbox-origin")
+    expect(openRouteOf(req({ host: "127.0.0.1:1" }), "GET", "/anything")).toBeUndefined()
+  })
+})
+
 async function boot(): Promise<GatewayHandle> {
   const workspace = await mkdtemp(join(tmpdir(), "op-reads-ws-"))
   dirs.push(workspace)
@@ -78,14 +136,10 @@ const setting = async (value: unknown): Promise<void> => {
   noteAnonymousOperatorChange()
 }
 
-const signedHeaders = (url: string, method: string, body?: string): Record<string, string> => ({
-  ...(body !== undefined ? { "content-type": "application/json" } : {}),
-  ...operatorCredentialHeaders({ url, method, ...(body !== undefined ? { body } : {}), env: {} }),
-})
-
-async function http(base: string, method: string, path: string, signed: boolean, body?: string): Promise<{ status: number; text: string }> {
+async function http(base: string, method: string, path: string, how: { signed?: boolean; body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; text: string }> {
   const url = `${base}${path}`
-  const res = await fetch(url, { method, ...(body !== undefined ? { body } : {}), headers: signed ? signedHeaders(url, method, body) : body !== undefined ? { "content-type": "application/json" } : {} })
+  const signed = how.signed ? operatorCredentialHeaders({ url, method, ...(how.body !== undefined ? { body: how.body } : {}), env: {} }) : {}
+  const res = await fetch(url, { method, ...(how.body !== undefined ? { body: how.body, } : {}), headers: { ...(how.body !== undefined ? { "content-type": "application/json" } : {}), ...(how.headers ?? {}), ...signed } })
   return { status: res.status, text: await res.text() }
 }
 
@@ -107,20 +161,29 @@ async function connect(base: string, signed: boolean): Promise<Client> {
 
 const CLOSED = { refuse: ["local_read", "unclassified"] }
 const refusedText = (text: string): boolean => text.includes("operator_proof_required")
+const gateRefusal = (text: string, act: string): boolean => {
+  try {
+    const b = JSON.parse(text) as { error?: string; act?: string }
+    return b.error === "operator_proof_required" && b.act === act
+  } catch {
+    return false
+  }
+}
 type ToolResult = { isError?: boolean; content?: Array<{ text?: string }> }
 const toolText = (r: unknown): string => ((r as ToolResult).content ?? []).map(c => c.text ?? "").join("")
 
 describe("on a real gateway", () => {
-  it("with no setting nothing is refused, and the reads are counted", async () => {
+  it("with no setting nothing is refused, and the reads are counted with the kind of client", async () => {
     const g = await boot()
-    expect((await http(g.url, "GET", "/sessions", false)).status).toBe(200)
-    expect((await http(g.url, "POST", "/something/new", false, "{}")).status).toBe(404)
+    expect((await http(g.url, "GET", "/sessions")).status).toBe(200)
+    expect((await http(g.url, "POST", "/something/new", { body: "{}" })).status).toBe(404)
     const bare = await connect(g.url, false)
     expect(refusedText(toolText(await bare.callTool({ name: "session_list", arguments: {} })))).toBe(false)
     await bare.close()
     const r = reservedActsReport().reservedActs.local_read!
     expect(r.via["GET /sessions"]).toBeGreaterThanOrEqual(1)
     expect(r.via.session_list).toBeGreaterThanOrEqual(1)
+    expect(r.byClient.program).toBeGreaterThanOrEqual(1)
     // counted by tool name or route template, never an identifier
     expect(Object.keys(r.via).every(k => !/[0-9a-f]{8,}/.test(k))).toBe(true)
   })
@@ -128,54 +191,83 @@ describe("on a real gateway", () => {
   it("closed: GET routes, MCP tools and REST tools refuse a call without proof and serve the signed one", async () => {
     const g = await boot()
     await setting(CLOSED)
-    const refusedGet = await http(g.url, "GET", "/sessions", false)
+    const refusedGet = await http(g.url, "GET", "/sessions")
     expect(refusedGet.status).toBe(403)
-    expect(JSON.parse(refusedGet.text)).toMatchObject({ error: "operator_proof_required", act: "local_read" })
-    expect((await http(g.url, "GET", "/sessions", true)).status).toBe(200)
-    // an unknown write is unclassified
-    const refusedPost = await http(g.url, "POST", "/something/new", false, "{}")
+    expect(gateRefusal(refusedGet.text, "local_read")).toBe(true)
+    expect((await http(g.url, "GET", "/sessions", { signed: true })).status).toBe(200)
+    const refusedPost = await http(g.url, "POST", "/something/new", { body: "{}" })
     expect(refusedPost.status).toBe(403)
-    expect(JSON.parse(refusedPost.text)).toMatchObject({ act: "unclassified" })
-    expect((await http(g.url, "POST", "/something/new", true, "{}")).status).toBe(404)
-    // the health probe stays open
-    expect((await http(g.url, "GET", "/health", false)).status).toBe(200)
-    // /mcp: a read tool and an unclassified tool
+    expect(gateRefusal(refusedPost.text, "unclassified")).toBe(true)
+    expect((await http(g.url, "POST", "/something/new", { signed: true, body: "{}" })).status).toBe(404)
+    expect((await http(g.url, "GET", "/health")).status).toBe(200)
     const bare = await connect(g.url, false)
     const signed = await connect(g.url, true)
     for (const name of ["session_list", "tool_modes_get"]) {
       expect(refusedText(toolText(await bare.callTool({ name, arguments: {} }))), name).toBe(true)
       expect(refusedText(toolText(await signed.callTool({ name, arguments: {} }))), name).toBe(false)
     }
-    // /tools/<name> goes through the same wrapper
-    const viaTools = await http(g.url, "POST", "/tools/session_list", false, "{}")
-    expect(refusedText(viaTools.text)).toBe(true)
-    expect(refusedText((await http(g.url, "POST", "/tools/session_list", true, "{}")).text)).toBe(false)
+    // /tools/<name> and /tools/jobs/<id> go through the same wrapper (the second one reads through `tool_job_get`)
+    expect(refusedText((await http(g.url, "POST", "/tools/session_list", { body: "{}" })).text)).toBe(true)
+    expect(refusedText((await http(g.url, "POST", "/tools/session_list", { signed: true, body: "{}" })).text)).toBe(false)
+    expect(refusedText((await http(g.url, "GET", "/tools/jobs/nope")).text)).toBe(true)
+    expect(refusedText((await http(g.url, "GET", "/tools/jobs/nope", { signed: true })).text)).toBe(false)
     await bare.close()
     await signed.close()
   })
 
-  it("closed: an MCP resource is not read without proof (a panel resource carries a credential)", async () => {
+  it("closed: a panel resource that carries a page token is not read without proof, and the refusal holds no token", async () => {
     const g = await boot()
     const signed0 = await connect(g.url, true)
-    const uri = (await signed0.listResources()).resources[0]?.uri
+    const carrying: Array<{ uri: string; token: string }> = []
+    for (const { uri } of (await signed0.listResources()).resources) {
+      const id = /^ui:\/\/([^/]+)\//.exec(uri)?.[1]
+      if (!id) continue
+      const text = JSON.stringify(await signed0.readResource({ uri }).catch(() => ({})))
+      const token = stableAppEmbedToken(id)
+      if (text.includes(token)) carrying.push({ uri, token })
+    }
     await signed0.close()
-    expect(uri, "the gateway lists at least one resource").toBeDefined()
+    expect(carrying.length, "at least one panel resource carries its page token").toBeGreaterThan(0)
     await setting(CLOSED)
     const bare = await connect(g.url, false)
     const signed = await connect(g.url, true)
-    await expect(bare.readResource({ uri: uri! })).rejects.toThrow(/operator_proof_required/)
-    await expect(signed.readResource({ uri: uri! })).resolves.toBeDefined()
+    for (const { uri, token } of carrying) {
+      const err = await bare.readResource({ uri }).then(() => undefined, (e: unknown) => String(e))
+      expect(err, uri).toMatch(/operator_proof_required/)
+      expect(err, uri).not.toContain(token)
+      expect(JSON.stringify(await signed.readResource({ uri })), uri).toContain(token)
+    }
     await bare.close()
     await signed.close()
+  })
+
+  it("closed: the panel's own routes open on a valid grant only; the inbox stays closed", async () => {
+    const g = await boot()
+    await setting(CLOSED)
+    const own = { origin: "http://approvals.localhost:1", "sec-fetch-site": "same-origin" }
+    // no grant: the gate refuses, and says which act
+    expect(gateRefusal((await http(g.url, "GET", "/approvals/rules", { headers: own })).text, "local_read")).toBe(true)
+    expect(gateRefusal((await http(g.url, "POST", "/approvals/rules/draft", { body: "{}", headers: own })).text, "unclassified")).toBe(true)
+    // a grant that is not valid opens nothing
+    expect(gateRefusal((await http(g.url, "GET", "/approvals/rules", { headers: { ...own, "x-approvals-grant": "art_" + "x".repeat(43) } })).text, "local_read")).toBe(true)
+    // a valid grant passes the gate: whatever the route answers next, it is not the gate's refusal
+    const ex = rulesGrants().exchange(rulesGrants().mintCode()!.code)
+    if (!ex.ok) throw new Error("exchange failed")
+    const open = await http(g.url, "GET", "/approvals/rules", { headers: { ...own, "x-approvals-grant": ex.token } })
+    expect(gateRefusal(open.text, "local_read")).toBe(false)
+    const post = await http(g.url, "POST", "/approvals/rules/draft", { body: "{}", headers: { ...own, "x-approvals-grant": ex.token } })
+    expect(gateRefusal(post.text, "unclassified")).toBe(false)
+    // the inbox asks for no grant: it stays closed
+    expect(gateRefusal((await http(g.url, "GET", "/approvals/inbox", { headers: { ...own, "x-approvals-grant": ex.token } })).text, "local_read")).toBe(true)
   })
 
   it("only the listed acts close: unclassified alone leaves reads open, local_read alone leaves unknown tools open", async () => {
     const g = await boot()
     await setting({ refuse: ["unclassified"] })
-    expect((await http(g.url, "GET", "/sessions", false)).status).toBe(200)
-    expect((await http(g.url, "POST", "/something/new", false, "{}")).status).toBe(403)
+    expect((await http(g.url, "GET", "/sessions")).status).toBe(200)
+    expect((await http(g.url, "POST", "/something/new", { body: "{}" })).status).toBe(403)
     await setting({ refuse: ["local_read"] })
-    expect((await http(g.url, "GET", "/sessions", false)).status).toBe(403)
-    expect((await http(g.url, "POST", "/something/new", false, "{}")).status).toBe(404)
+    expect((await http(g.url, "GET", "/sessions")).status).toBe(403)
+    expect((await http(g.url, "POST", "/something/new", { body: "{}" })).status).toBe(404)
   })
 })

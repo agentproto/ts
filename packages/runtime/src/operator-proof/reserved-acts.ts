@@ -2,7 +2,7 @@
  * Reserved acts: calls that only the operator should make, and that today
  * work for any caller who proves no session (AIP-46 rules 5 and 7).
  *
- * This module counts, and refuses what the operator closed. For each reserved act, reached through an MCP
+ * This module counts, and refuses what the operator closed (reads and unclassified calls included). For each reserved act, reached through an MCP
  * tool, an HTTP route or an accepted terminal WebSocket upgrade (counted once
  * per accepted connection, under `session_drive`), it counts the call by caller proof, and counts
  * separately the calls a host that stopped serving unproven callers as the
@@ -19,9 +19,13 @@
  * Counts are per boot, in memory.
  *
  * Many tools and routes are deliberately left `unclassified`: each one shows
- * under its own name in `via`, so nothing is hidden, and the PR that starts
- * refusing classifies them act by act. A test that pinned the list would break
- * at every new tool.
+ * under its own name in `via` (at most `MAX_VIA_LABELS` per act, the rest under
+ * `other`), so nothing is hidden. The operator can close `unclassified` as a
+ * whole. A test that pinned the list would break at every new tool.
+ *
+ * A known read (read-only tool, GET/HEAD route, MCP resource read) is counted
+ * under `local_read`, and can be closed like the other acts. `byClient` says
+ * which kind of client called, as its headers declare it: a label, never a proof.
  *
  * The counter and the refusal share one decision (`callVerdict`), so they
  * cannot disagree. The operator closes acts one at a time; a zero or a low
@@ -33,7 +37,8 @@
  *
  * A tool that is neither in the table nor a known read (the action gate's
  * read list) is counted as `unclassified`, and so is an HTTP route with a
- * method other than GET/HEAD/OPTIONS that the route table does not know.
+ * method other than GET/HEAD/OPTIONS that the route table does not know. A GET
+ * or HEAD route is a `local_read`, except the open routes (`open-routes.ts`).
  */
 
 import { appDoorRefusal } from "../apps/isolated/reach.js"
@@ -178,6 +183,10 @@ export function gateActOf(tool: string, args?: unknown): ReservedAct {
 
 export const isKnownRead = (tool: string): boolean => KNOWN_READS.has(tool)
 
+/** The most distinct `via` labels kept per act; a call from further labels is counted under `other`. A refused call counts whatever path was asked for. */
+export const MAX_VIA_LABELS = 64
+export const OTHER_VIA = "other"
+
 interface ActCounts {
   calls: number
   wouldBeRefused: number
@@ -203,7 +212,8 @@ export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefi
   const c = counts.get(act) ?? fresh()
   c.calls++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
-  c.via[via] = (c.via[via] ?? 0) + 1
+  const label = Object.prototype.hasOwnProperty.call(c.via, via) || Object.keys(c.via).length < MAX_VIA_LABELS ? via : OTHER_VIA
+  c.via[label] = (c.via[label] ?? 0) + 1
   if (client) c.byClient[client] = (c.byClient[client] ?? 0) + 1
   if (proof.kind === "paired") c.pairedOrigins[proof.origin] = (c.pairedOrigins[proof.origin] ?? 0) + 1
   const verdict = callVerdict(proof)
