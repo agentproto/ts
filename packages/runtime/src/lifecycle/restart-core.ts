@@ -1119,6 +1119,9 @@ async function restartAgentSessionOnce(
   prevRow: SessionDescriptor,
   opts: RestartAgentSessionOptions,
 ): Promise<RestartAgentSessionResult> {
+  // First: a refused restart leaves the recorded session as it was.
+  const appHarness = recordedAppHarnessMessage(prevRow.adapterSlug ?? "", prevRow.meta)
+  if (appHarness) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${appHarness}`, { reason: appHarness, status: 400 })
   const prev = healRestartParent(registry, prevRow)
   // Sandbox gate — BEFORE any local strategy decision: a sandbox descriptor's
   // `cwd` is a path INSIDE the box (`/home/user`, …), so the local branches
@@ -1192,9 +1195,6 @@ async function restartAgentSessionOnce(
   if (!adapterSlug) {
     throw new SessionRestartError("adapter_not_found", "restartAgentSession: internal error — agent resume strategy without adapterSlug")
   }
-  // Before the adapter, the session dir and the token of the restarted id.
-  const appHarness = recordedAppHarnessMessage(adapterSlug, prev.meta)
-  if (appHarness) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${appHarness}`, { reason: appHarness, status: 400 })
 
   const removed = removedHarnessMessage(adapterSlug)
   const resolved = removed ? null : await resolveAgentAdapter(adapterSlug)

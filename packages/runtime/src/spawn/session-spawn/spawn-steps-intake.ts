@@ -673,7 +673,9 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   }
   appBoundary = appBoundary ?? ctx.input.appBoundary
   // Before the worktree, the box, the session dir and any billing side effect.
-  const appHarness = appBoundary || ctx.input.appId !== undefined ? appHarnessMessage(ctx.input.adapter) : undefined
+  // Both keys, like the removed-harness check above.
+  const ofApp = appBoundary !== undefined || ctx.input.appId !== undefined
+  const appHarness = ofApp ? (appHarnessMessage(ctx.input.adapter) ?? appHarnessMessage(ctx.input.harness ?? "")) : undefined
   if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {

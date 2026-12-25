@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { cloudSessionMetaFilePath, encodeCloudSessionMeta } from "@agentproto/cloud-agent"
 import { withNativeLines } from "../../approvals/native-lines/wrap.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import {
@@ -95,6 +96,15 @@ describe("spawn", () => {
     expect(sessionDirs()).toEqual(before)
   })
 
+  it("refuses it when only the harness name says so", async () => {
+    const result = await spawnAgentSession(
+      { registry, resolveAgentAdapter: resolver },
+      { adapter: "claude-code", harness: "hermes", cwd: appDir, appBoundary: boundary },
+    )
+    expect(result).toMatchObject({ ok: false, code: "app_harness_unsupported", message: expect.stringMatching(REFUSED) })
+    expect(started).toEqual([])
+  })
+
   it("refuses a child of an app's session", async () => {
     const parent = recorded("claude-code", boundaryMeta(boundary))
     const result = await spawnAgentSession(
@@ -142,6 +152,20 @@ describe("restart", () => {
     }
     expect(started).toEqual([])
     expect(sessionDirs()).toEqual(before)
+  })
+
+  it("leaves the recorded session as it was", async () => {
+    const adapterConfigDir = join(base, "config")
+    mkdirSync(adapterConfigDir)
+    writeFileSync(join(adapterConfigDir, ".agentproto-hermes-home.json"), "")
+    writeFileSync(cloudSessionMetaFilePath(adapterConfigDir), JSON.stringify({ vendor: "cursor", sessionId: "remote-1" }))
+    // Without the refusal, a restart learns the remote id and records it.
+    const old = recorded("hermes", { ...boundaryMeta(boundary), cloud: encodeCloudSessionMeta({ vendor: "cursor" }) }, {
+      adapterConfigDir,
+    })
+    const before = structuredClone(registry.get(old.id))
+    await expect(restartAgentSession(registry, resolver, old, { forceAgentResume: true })).rejects.toThrow(REFUSED)
+    expect(registry.get(old.id)).toEqual(before)
   })
 
   it("leaves the user's own session alone", async () => {
