@@ -28,6 +28,9 @@ import { stageSpawningCaller } from "../spawn/caller-context.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import type { AgentSessionLike } from "../sessions/sessions.js"
 
+// Each test makes dozens of calls to a real daemon, each on a connection of its own: on a loaded machine the usual 5 s is too close.
+vi.setConfig({ testTimeout: 20_000 })
+
 const APP = "@acme/app"
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -73,7 +76,7 @@ beforeEach(async () => {
   outside = await mkdtemp(join(home, "outside-"))
   await mkdir(join(workspace, ".agentproto"), { recursive: true })
   await writeFile(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
-  for (const f of ["config.json", "apps.json"]) await rm(join(process.env.AGENTPROTO_HOME as string, f), { force: true })
+  for (const f of ["config.json", "apps.json", "presets.json"]) await rm(join(process.env.AGENTPROTO_HOME as string, f), { force: true })
   const { initDataRoot } = await import("../apps/data-markers.js")
   initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
   appDir = await mkdtemp(join(home, "app-"))
@@ -502,32 +505,41 @@ describe("the session of an app on a real daemon", () => {
     expect((await callAll(both(own), appSession)).map(([, r]) => refusedToApp(r))).toEqual([false, false])
   })
 
-  it("the posture a start gets from a saved preset follows the same rule", async () => {
-    const save = (id: string, more: Record<string, unknown>) => call("user_preset_save", { id, label: id, harness: "mock", ...more }, plainSession)
-    for (const [id, more] of [["loose", { posture: "bypass" }], ["loose-option", { options: { dangerously_skip_permissions: true } }], ["reads", { posture: "read-only" }], ["none", {}]] as const) jsonOf(await save(id, more))
+  describe("the posture a start gets from a saved preset follows the same rule", () => {
+    const save = async (id: string, more: Record<string, unknown>) => jsonOf(await call("user_preset_save", { id, label: id, harness: "mock", ...more }, plainSession))
     const start = (presetId: string | undefined, session: string) => call("agent_start", { harness: "mock", prompt: "x", cwd: appDir, ...(presetId === undefined ? {} : { presetId }) }, session)
-    for (const id of ["loose", "loose-option"]) {
-      expect(await start(id, appSession), id).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
-      expect(await start(id, plainSession), id).toMatchObject({ isError: false })
-      // From a cron job, in its two forms: refused when the job fires.
+    const LOOSE = [["loose", { posture: "bypass" }], ["loose-option", { options: { dangerously_skip_permissions: true } }]] as const
+
+    it("when the start names the preset", async () => {
+      for (const [id, more] of [...LOOSE, ["reads", { posture: "read-only" }], ["none", {}]] as const) await save(id, more)
+      for (const [id] of LOOSE) {
+        expect(await start(id, appSession), id).toMatchObject({ isError: true, text: expect.stringMatching(/without asking the user/) })
+        expect(await start(id, plainSession), id).toMatchObject({ isError: false })
+      }
+      // Only the daemon says that a session replaces another.
+      expect((await call("agent_start", { harness: "mock", prompt: "x", cwd: appDir, presetId: "loose", replaces: appSession }, appSession)).text).toMatch(/without asking the user/)
+      for (const id of ["reads", "none"]) expect(await start(id, appSession), id).toMatchObject({ isError: false })
+      const off = { harness: "mock", prompt: "x", cwd: appDir, options: { dangerously_skip_permissions: false } }
+      expect(await call("agent_start", off, appSession)).toMatchObject({ isError: false })
+    })
+
+    it("when the preset is the default of the harness", async () => {
+      await save("loose", { posture: "bypass", defaultFor: "mock" })
+      expect((await start(undefined, appSession)).text).toMatch(/without asking the user/)
+      expect(await start(undefined, plainSession)).toMatchObject({ isError: false })
+    })
+
+    // In the two forms of a cron job: refused when the job fires. Two waits of 10 s at most, and the calls around them.
+    it.each(LOOSE)("when a cron job names the preset (%s)", async (id, more) => {
+      await save(id, more)
       for (const action of [{ kind: "agent", harness: "mock", prompt: "x", presetId: id }, { kind: "tool", tool: "agent_start", inputs: { harness: "mock", prompt: "x", cwd: appDir, presetId: id } }]) {
         const { jobId } = jsonOf<{ jobId: string }>(await call("cron_create", { schedule: "0 0 1 1 *", action }, appSession))
         const before = gateway.sessions.list().length
         await call("cron_run", { jobId, wait: false }, appSession)
-        await vi.waitFor(async () => expect((await call("cron_runs", { jobId }, appSession)).text, `${id} ${action.kind}`).toMatch(/without asking the user/), { timeout: 10_000, interval: 100 })
-        expect(gateway.sessions.list(), `${id} ${action.kind}`).toHaveLength(before)
+        await vi.waitFor(async () => expect((await call("cron_runs", { jobId }, appSession)).text, action.kind).toMatch(/without asking the user/), { timeout: 10_000, interval: 100 })
+        expect(gateway.sessions.list(), action.kind).toHaveLength(before)
       }
-    }
-    // Only the daemon says that a session replaces another.
-    expect((await call("agent_start", { harness: "mock", prompt: "x", cwd: appDir, presetId: "loose", replaces: appSession }, appSession)).text).toMatch(/without asking the user/)
-    for (const id of ["reads", "none"]) expect(await start(id, appSession), id).toMatchObject({ isError: false })
-    const off = { harness: "mock", prompt: "x", cwd: appDir, options: { dangerously_skip_permissions: false } }
-    expect(await call("agent_start", off, appSession)).toMatchObject({ isError: false })
-    // The user runs the app: nothing of this applies, also when the preset is the default of the harness.
-    jsonOf(await save("loose", { posture: "bypass", defaultFor: "mock" }))
-    expect((await start(undefined, appSession)).text).toMatch(/without asking the user/)
-    expect(await start(undefined, plainSession)).toMatchObject({ isError: false })
-    await rm(join(process.env.AGENTPROTO_HOME as string, "presets.json"), { force: true })
+    }, 30_000)
   })
 
   it("a session that may only read is not restarted in a looser posture", async () => {
