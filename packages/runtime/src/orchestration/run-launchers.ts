@@ -15,13 +15,16 @@ import { inheritedRefusalsOf } from "../sessions/inherited-refusals.js"
 
 /** One session as the daemon knows it now. */
 export function launcherOf(registry: Pick<SessionsRegistry, "get">, sessionId: string): RunLauncher {
-  const grants = registry.get(sessionId)?.toolDenyGrants
+  const row = registry.get(sessionId)
+  const grants = row?.toolDenyGrants
   const inherited = inheritedRefusalsOf(sessionId, id => registry.get(id))
+  const denyTools = row?.toolRestrictions?.denyTools
   return {
     sessionId,
     proved: sessionProvedForLaunch(sessionId),
     ...(grants !== undefined && grants.length > 0 ? { denyGrants: grants } : {}),
     ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}),
+    ...(denyTools !== undefined && denyTools.length > 0 ? { denyTools: [...denyTools] } : {}),
   }
 }
 

@@ -701,6 +701,23 @@ describe("a declared workflow whose launcher retired before the next step", () =
     await expect(step()).rejects.toThrow(/refused to the session that started this run \(sess_retired\)/)
     expect(await ran()).toBe(false)
   })
+  it("still applies the deny list the launcher carried, under any of the tool's names", async () => {
+    const { reachableNames } = await import("../apps/reachable-names.js")
+    for (const name of reachableNames(undefined, "crm.list", "@test/crm")) {
+      const { step, ran } = await appStep({ declared: true, launcher: { denyTools: [name] } })
+      await expect(step(), name).rejects.toThrow(/refused to the session that started this run \(sess_retired\): .* is in the deny list the session carried/)
+      expect(await ran(), name).toBe(false)
+    }
+    const { listsRefusal } = await import("../tools/launcher-gate.js")
+    expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true, denyTools: ["daemon_health"] }], sessions: { get: () => undefined }, declared: true })).toMatch(/deny list the session carried/)
+    expect(listsRefusal({ tool: "daemon_health", launchers: [{ sessionId: "sess_retired", proved: true, denyTools: ["file_read"] }], sessions: { get: () => undefined }, declared: true })).toBeUndefined()
+  })
+  it("the launcher keeps the deny list its session had when it started the run", async () => {
+    const { launcherOf } = await import("../orchestration/run-launchers.js")
+    const sessions = { get: (id: string) => (id === "sess_l" ? ({ id, toolRestrictions: { allowTools: ["app_call"], denyTools: ["agent_start"] } } as never) : undefined) }
+    expect(launcherOf(sessions, "sess_l").denyTools).toEqual(["agent_start"])
+    expect(launcherOf({ get: () => ({ id: "sess_l" }) as never }, "sess_l").denyTools).toBeUndefined()
+  })
   it("refuses it for a workflow the launcher supplied", async () => {
     const { step, ran } = await appStep({ declared: false })
     await expect(step()).rejects.toThrow(/no longer exists/)

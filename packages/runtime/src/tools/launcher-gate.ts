@@ -14,7 +14,7 @@ import { gateDaemonCall, toolDenyRefusal } from "./tool-deny-gate.js"
 import { grantsJudgedFor, launchersNow } from "../sessions/launcher-grants.js"
 import { toolListsAdmit } from "./tool-subset.js"
 import { effectiveToolLists } from "./session-restrictions/restrictions.js"
-import { resolveDottedRecord, type ExposingApp } from "./session-restrictions/dotted-names.js"
+import { resolveDottedNames, resolveDottedRecord, type ExposingApp } from "./session-restrictions/dotted-names.js"
 
 /** Why the step must not run, or undefined when every launcher may call the tool. Waits when a rule asks a person. */
 export async function launcherRefusal(input: {
@@ -57,18 +57,26 @@ export async function launcherRefusal(input: {
  * A workflow an installed app declares (`declared`) was not written by the session that launched it: its steps are the path the app
  * sanctions, and an app's own agent is often limited on purpose to launching them. For such a run only the deny list refuses a step;
  * a step outside the allow list or the profile is reported through `note` and runs, and a launcher that is gone does not refuse it
- * (the explicit refusals it carried are still applied by `launcherRefusal`).
+ * for its lists: the deny list it carried at launch (`RunLauncher.denyTools`) still refuses here, and the explicit refusals it
+ * carried are still applied by `launcherRefusal`.
  */
 export function listsRefusal(input: { tool: string; /** The names the tool is reachable under; defaults to `tool`. */ names?: readonly string[]; launchers: readonly RunLauncher[] | undefined; sessions: Pick<SessionsRegistry, "get">; /** The apps a name written with dots is resolved against, as the gateway resolves a session's lists. */ apps?: () => readonly ExposingApp[]; /** The run's workflow is one an installed app declares; `note` is told of a step it lets through. */ declared?: boolean; note?: (line: string) => void }): string | undefined {
   for (const l of input.launchers ?? []) {
     const row = input.sessions.get(l.sessionId)
-    // A declared workflow outlives the agent that launched it: the refusals it carried still apply (`launcherRefusal`).
-    if (row === undefined && input.declared === true) continue
+    const names = input.names ?? [input.tool]
+    // A declared workflow outlives the agent that launched it: the deny list it carried at launch still refuses (the explicit
+    // refusals are applied by `launcherRefusal`), the rest of its lists can no longer be read.
+    if (row === undefined && input.declared === true) {
+      // A name written with dots is resolved against the apps, as for a session still here.
+      const carried = l.denyTools === undefined ? undefined : input.apps === undefined ? new Set(l.denyTools) : resolveDottedNames(new Set(l.denyTools), input.apps, "deny")
+      const denied = names.find(n => carried?.has(n))
+      if (denied !== undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): "${denied}" is in the deny list the session carried when it started the run (denyTools)`
+      continue
+    }
     // A session that is gone has no recorded lists to apply: refused, as a cron created by it is.
     if (row === undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): the session no longer exists, so its tool lists cannot be read`
     const recorded = row.toolRestrictions
     const lists = effectiveToolLists({}, recorded === undefined || input.apps === undefined ? recorded : resolveDottedRecord(recorded, input.apps))
-    const names = input.names ?? [input.tool]
     // A deny on any of the names refuses the tool: it is the same tool under each of them.
     const denied = names.find(n => lists.denyTools?.has(n))
     if (denied !== undefined) return `tool "${input.tool}" is refused to the session that started this run (${l.sessionId}): "${denied}" is in the deny list recorded for the session (denyTools)`
