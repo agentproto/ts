@@ -55,7 +55,7 @@
           "adapter": { "type": "string" },
           "scenario": { "type": "string", "pattern": "^C[0-9]{2}$" },
           "status": { "enum": ["pass", "fail", "n/a", "skipped"] },
-          "reason": { "type": ["string", "null"], "description": "Required for n/a and skipped." },
+          "reason": { "type": ["string", "null"], "description": "Required for n/a and skipped. On a pass: an optional note on how it passed." },
           "error": { "type": ["string", "null"], "description": "First error line. Required for fail." },
           "probe": { "type": ["string", "null"], "description": "\"undeclared but works\" when an n/a scenario passed in probe mode." },
           "flaky": { "type": "boolean", "description": "A pass on the one retry allowed after a known transient harness error." },

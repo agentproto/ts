@@ -557,7 +557,8 @@ export interface SandboxProvider {
    *  booting a fresh one — the reuse path (`agent_start.sandbox.reuse`).
    *  Optional: providers that can't reconnect (e.g. the `local` passthrough,
    *  which tears down its temp workspace on `stop()`) omit it; the runtime
-   *  errors clearly when reuse is requested against such a provider. */
+   *  errors clearly when reuse is requested against such a provider.
+   *  A connect that fails must never destroy the box: it did not create it. */
   connect?(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox>
   /**
    * Open an existing box for a ONE-SHOT command (`sandbox_exec`) without
@@ -607,6 +608,14 @@ export interface SandboxProvider {
    * route omit it; callers fall back to `connect()` + `stop()`.
    */
   remove?(sandboxId: string, opts?: { force?: boolean }): Promise<void>
+  /**
+   * Pause the box on the provider control plane WITHOUT connecting to it, so
+   * the gc can pause a box whose daemon is broken and never wakes a paused
+   * one. Already paused is success; a box that no longer exists throws
+   * `SandboxBoxGoneError`. Optional: callers fall back to `connect()` +
+   * `pause()`.
+   */
+  pause?(sandboxId: string): Promise<void>
   /**
    * Release ONE session's provider-side claim on a box WITHOUT connecting to
    * it (connecting resumes a suspended box, which needs capacity). The gc

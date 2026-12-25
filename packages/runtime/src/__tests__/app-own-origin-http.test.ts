@@ -25,7 +25,7 @@ import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { installIsolation, installRoutines, installRunApps } from "../apps/isolated/reach.js"
 import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from "../http/edge.js"
-const isolatedInput = (reg: { getApp(id: string): unknown }, i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
+const isolatedInput = (reg: Parameters<typeof isolationInputOf>[0], i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
@@ -266,6 +266,58 @@ describe("the usual host, for an app served on its own origin", () => {
         expect(a.status, p).toBe(403)
         expect(a.body, p).toMatch(/app_isolated_not_here/)
       }
+    })
+  })
+  it("a page navigation from a tunnel gets a short page, not the JSON, with nothing of the app in it", async () => {
+    await withServer(isolated, async rig => {
+      const tunnel = { "x-forwarded-for": "1.2.3.4", accept: "text/html,application/xhtml+xml" }
+      const cases: Array<[string, Init, string]> = [
+        ["usual host", { headers: tunnel }, "app_isolated_not_here"],
+        ["own host", { host: rig.label(RULES), headers: tunnel }, "app_isolated_unreachable"],
+      ]
+      for (const [name, init, code] of cases) {
+        const a = await rig.call(ui(RULES), init)
+        expect(a.status, name).toBe(403)
+        expect(a.headers["content-type"], name).toMatch(/^text\/html/)
+        expect(a.headers["x-agentproto-refusal"], name).toBe(code)
+        expect(a.headers["cache-control"], name).toBe("no-store")
+        expect(a.headers["x-content-type-options"], name).toBe("nosniff")
+        expect(String(a.headers["content-security-policy"]), name).toMatch(/default-src 'none'/)
+        expect(String(a.headers["content-security-policy"]), name).not.toMatch(/script-src|unsafe-eval/)
+        expect(a.body, name).toMatch(/This app opens on your Mac/)
+        expect(a.body, name).not.toMatch(/<script/i)
+        for (const secret of [RULES, "rules-desk", "acme", labelOfApp(RULES), "/apps/", "ui", String(rig.port)]) expect(a.body.toLowerCase().includes(secret.toLowerCase()) && secret !== "ui", `${name}: ${secret}`).toBe(false)
+      }
+      const head = await rig.call(ui(RULES), { method: "HEAD", headers: tunnel })
+      expect(head.status).toBe(403)
+      expect(head.body).toBe("")
+    })
+  })
+  it("anything but a page navigation from a tunnel keeps the JSON refusal", async () => {
+    await withServer(isolated, async rig => {
+      const via = { "x-forwarded-for": "1.2.3.4" }
+      const cases: Array<[string, string, Init, string]> = [
+        ["tool-call", tool(RULES), { ...post, headers: { ...via, accept: "text/html" } }, "app_isolated_not_here"],
+        ["tool-call GET", tool(RULES), { headers: { ...via, accept: "text/html" } }, "app_isolated_not_here"],
+        ["POST page", ui(RULES), { ...post, headers: { ...via, accept: "text/html" } }, "app_isolated_not_here"],
+        ["json GET", ui(RULES), { headers: { ...via, accept: "application/json" } }, "app_isolated_not_here"],
+        ["no accept", ui(RULES), { headers: via }, "app_isolated_not_here"],
+        ["asset", `${ui(RULES)}/assets/app.js`, { headers: { ...via, accept: "text/html" } }, "app_isolated_not_here"],
+        ["own host json", ui(RULES), { host: rig.label(RULES), headers: { ...via, accept: "application/json" } }, "app_isolated_unreachable"],
+      ]
+      for (const [name, path, init, code] of cases) {
+        const a = await rig.call(path, init)
+        expect(a.status, name).toBe(403)
+        expect(a.headers["content-type"], name).toBe("application/json")
+        expect(JSON.parse(a.body).error, name).toBe(code)
+      }
+    })
+  })
+  it("on the Mac directly a page navigation still redirects to the own host", async () => {
+    await withServer(isolated, async rig => {
+      const a = await rig.call(ui(RULES), { headers: { accept: "text/html" } })
+      expect(a.status).toBe(302)
+      expect(String(a.headers.location)).toContain(`${labelOfApp(RULES)}.localhost:${rig.port}`)
     })
   })
   it("a built-in app marked as requiring it is never served here, whatever the setting says", async () => {

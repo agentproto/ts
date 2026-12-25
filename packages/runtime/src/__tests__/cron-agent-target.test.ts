@@ -216,7 +216,7 @@ describe("cron prompt-session — agent label target", () => {
     expect(enqueue).toHaveBeenCalledWith(
       live.id,
       "ping",
-      expect.objectContaining({ queue: true, dedupeKey: expect.stringContaining(`cron:${job.id}:`) }),
+      expect.objectContaining({ queue: true, coalesceKey: `cron:${job.id}` }),
     )
   })
 

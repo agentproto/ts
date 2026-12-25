@@ -196,6 +196,11 @@ const setupStepSchema = z.discriminatedUnion("kind", [
     .strict(),
 ])
 
+/** A path relative to the session's own directory, which it cannot leave. */
+const sessionRelativePath = z.string().min(1).refine(p => !/^([\\/]|[A-Za-z]:)/.test(p) && !p.split(/[\\/]/).includes(".."), {
+  message: "paths are relative to the session's directory and stay inside it",
+})
+
 const authSchema = z.object({
   ref: z.string().optional(),
   state: z.object({
@@ -412,6 +417,16 @@ const capabilitiesSchema = z.object({
    * daemon's `tool_search`. Defaults to false (conservative).
    */
   nativeToolSearch: z.boolean().optional(),
+  /** Harness can run with none of its own built-in tools, on these exact package versions only. */
+  nativeToolsOff: z
+    .object({
+      via: z.enum(["claude-options", "codex-config", "opencode-config"]),
+      provenOn: z.record(z.string().min(1), z.string().regex(/^\d+\.\d+\.\d+(-[\w.-]+)?$/)),
+      binaryEnv: z.array(z.string().min(1)).optional(),
+      notOn: z.array(z.literal("win32")).optional(),
+    })
+    .strict()
+    .optional(),
   /**
    * Harness can call an MCP tool that was never present in its last
    * `tools/list`, after discovering it through the daemon's `tool_search`
@@ -652,8 +667,15 @@ export const agentCliFrontmatterSchema = z
         message: "disposable paths are relative to the data home and stay inside it",
       })).optional(),
     }).strict().optional(),
+    appSessionEnv: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).optional(),
+    appSessionHome: z.object({
+      dirs: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), sessionRelativePath),
+      unset: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).optional(),
+      disposable: z.array(sessionRelativePath).optional(),
+    }).strict().optional(),
     confinedReadPaths: z.array(z.string().min(1)).optional(),
     confinedWritePaths: z.array(z.string().min(1)).optional(),
+    needsLocalServer: z.boolean().optional(),
     smallModel: z.object({
       env: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
       key: z.string().min(1),

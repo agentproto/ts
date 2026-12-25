@@ -2,7 +2,7 @@
 schema: agentproto/driver/v1
 id: mailtriage-runs-cli
 name: Mail Triage runs driver
-description: Runs the run.open, run.record and run.list scripts against the app data directory.
+description: Runs the run.open, run.record, run.undo.record and run.list scripts against the app data directory.
 version: 0.3.0
 kind: cli
 implements:
@@ -23,6 +23,15 @@ implements:
           - scripts/run-record.mjs
           - "${input.run_id}"
           - "${input.report | json()}"
+        outputFormat: json
+  - tool: mailtriage.run.undo.record
+    version: "*"
+    metadata:
+      cli:
+        argv:
+          - scripts/run-undo-record.mjs
+          - "${input.run_id}"
+          - "${input.families | json()}"
         outputFormat: json
   - tool: mailtriage.run.list
     version: "*"

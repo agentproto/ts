@@ -5,6 +5,7 @@
  */
 
 import type { SessionDescriptor } from "./descriptor.js"
+import { isRecordedProcessAlive } from "./pid-identity.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 
 /** Stamp the derived `desc.alive` liveness signal (§SessionDescriptor.alive):
@@ -28,7 +29,8 @@ export function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedger
 /** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
  *  "signal 0" check — `process.kill(pid, 0)` throws `ESRCH` (or
  *  `EPERM`, treated as "exists but not ours") when the process is
- *  dead, and is a no-op (no actual signal delivered) when it succeeds.
+ *  dead, and is a no-op (no actual signal delivered) when it succeeds,
+ *  plus the recorded `pidIdentity`, so a reused pid reads as dead.
  *  Mutates `desc` in place; called at read time (list()/get()) rather
  *  than persisted, since it's a live OS query that goes stale the
  *  instant it's written to disk. Also stamps the status-derived
@@ -40,12 +42,7 @@ export function stampProcessAlive(desc: SessionDescriptor): void {
     delete desc.processAlive
     return
   }
-  try {
-    process.kill(desc.pid, 0)
-    desc.processAlive = true
-  } catch {
-    desc.processAlive = false
-  }
+  desc.processAlive = isRecordedProcessAlive(desc.pid, desc.pidIdentity)
 }
 
 /** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,

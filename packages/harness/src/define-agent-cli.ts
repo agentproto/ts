@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { devNull, tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
 import type { Readable } from "node:stream"
+import { localServiceSettings } from "@agentproto/command-sandbox"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
 import {
@@ -14,14 +15,17 @@ import {
 } from "./protocol/acp-client.js"
 import { createPrintSession } from "./protocol/print-arm.js"
 import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
+import { withAppSettingSources } from "./protocol/setting-sources.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
 import { sandboxChromeEnv } from "./sandbox-chrome.js"
 import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome, startOnStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
-import { hostContextExcludes } from "./host-context.js"
+import { agentCliSupportsHostContextIsolation, hostContextExcludes } from "./host-context.js"
 import { resolveSmallModelEnv } from "./small-model.js"
+import { appSessionEnv } from "./app-session-env.js"
+import { assertAppSessionCredential, insideRoots, prepareAppSessionHome, type AppSessionHome } from "./app-session-home.js"
 import {
   mergeOpencodePermission,
   OPENCODE_SPAWN_ENFORCED_POSTURES,
@@ -40,16 +44,27 @@ import {
   readNativeMemorySnapshot,
   writeNativeMemorySnapshot,
 } from "./native-memory.js"
+import {
+  assertNativeToolsOff,
+  claudeWithoutNativeTools,
+  codexHomeWithoutNativeTools,
+  codexWithoutNativeTools,
+  isOpencodeAgentWithoutNativeTools,
+  opencodeWithoutNativeTools,
+  withNativeToolsOffHint,
+} from "./native-tools-off.js"
 import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
-import { resolveNpxFastPath } from "./npx-fast-path.js"
+import { outsideHidden } from "./confined-node-paths.js"
+import { findPinnedPackage, resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
 import {
   applyModelCommand,
   createArmSessionControls,
   parseStderrStreamError,
   promptTurn,
+  type ArmSessionControls,
 } from "./session-controls.js"
 import type {
   AgentCliClient,
@@ -264,9 +279,9 @@ export function redactStderrLine(line: string): string {
 export function createAgentCliRuntime(
   definition: AgentCliHandle,
 ): AgentCliRuntime {
-  const runtime: AgentCliRuntime = {
-    definition,
-    async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
+  const driver = {
+    /** `cleanups` collects what goes away with the session, or at once when it does not start. */
+    async start(opts: AgentCliStartOptions | undefined, cleanups: Array<() => void>): Promise<AgentCliRuntimeSession> {
       // Before anything is spawned: a refusal must leave nothing to clean up.
       if (opts?.startTimeoutMs !== undefined) assertStartTimeoutMs(opts.startTimeoutMs)
       const cwd = opts?.cwd ?? process.cwd()
@@ -303,8 +318,12 @@ export function createAgentCliRuntime(
         opencodeBin ? { ...definition, bin_args: definition.bin_args!.slice(2) } : definition,
         config,
       )
+      const ambientEnv = filterStringEnv(process.env)
+      // An app's session does not follow the user's own settings of this CLI.
+      const appHomeDecl = opts?.fsZones ? definition.appSessionHome : undefined
+      for (const k of appHomeDecl?.unset ?? []) delete ambientEnv[k]
       const env: Record<string, string> = {
-        ...filterStringEnv(process.env),
+        ...ambientEnv,
         ...composed.env,
       }
       // Mode-declared env scrub (AgentCliMode.env_unset): delete AFTER the
@@ -316,6 +335,19 @@ export function createAgentCliRuntime(
       // opts.env is applied after so an operator who explicitly forwards a
       // scrubbed key takes responsibility for it (operator intent wins).
       for (const k of composed.envUnset) delete env[k]
+
+      // `nativeTools: "none"`: refused here, before anything is created, when this exact harness cannot do it.
+      const nativeToolsOff = opts?.nativeTools === "none"
+      if (nativeToolsOff) {
+        const probe: Record<string, string> = { ...env, ...opts?.env }
+        ensureExecDirOnPath(probe)
+        // The copy that will run: an app's session starts the installed package, never the one in npm's cache.
+        const installedBin = opts?.fsZones
+          ? findPinnedPackage(resolvedBin, composed.binArgs, probe)?.installed?.bin
+          : resolveNpxFastPath(resolvedBin, composed.binArgs, probe)?.bin
+        assertNativeToolsOff(definition, { env: { ...process.env, ...probe }, ...(installedBin ? { installedBin } : {}) })
+      }
+      const nativeToolsOffVia = nativeToolsOff ? definition.capabilities?.nativeToolsOff?.via : undefined
 
       // Deterministic billing-auth (AgentCliStartOptions.auth). MECHANICAL:
       // the runtime resolver already decided the provider, mode, env var to
@@ -387,6 +419,17 @@ export function createAgentCliRuntime(
         !hasGatewayAuthToken &&
         (resolverCoupledGateway || !hasGatewayBaseUrl) &&
         (authSpec.enforce === "always" || authSpec.explicit === true)
+      if (opts?.appSession || opts?.fsZones) {
+        // An app's session gets a closed list of the daemon's variables. What
+        // the launch adds below, and `opts.env`, come on top of it.
+        const kept = appSessionEnv(definition, {
+          env: ambientEnv,
+          model: config?.options?.model,
+          routeKey: authSpec?.setEnv,
+          accountChosen: engageAuth || authSpec?.explicit === true || hasGatewayAuthToken,
+        })
+        for (const key of Object.keys(env)) if (!Object.hasOwn(kept, key) && !Object.hasOwn(composed.env, key)) delete env[key]
+      }
       if (authSpec && engageAuth) {
         // Scrub the conflicting credential(s)/toggles BEFORE setting this
         // mode's own credential. A key this spawn's own mode/option patch
@@ -489,7 +532,7 @@ export function createAgentCliRuntime(
         // data dir) overrides an env credential gets a login-less data dir
         // for exactly this credential-injecting spawn, so the credential it
         // was handed is the one that bills.
-        if (definition.credentialDataHome && authSpec.isolateDataHome !== false) {
+        if (definition.credentialDataHome && authSpec.isolateDataHome !== false && !appHomeDecl) {
           credentialDataDir = isolatedCredentialDataHome(opts?.configDir)
           env[definition.credentialDataHome.env] = credentialDataDir
         }
@@ -498,6 +541,18 @@ export function createAgentCliRuntime(
       }
 
       Object.assign(env, opts?.env ?? {})
+      // Before anything reads the CLI's config files: from here on, an app's
+      // session has its own (see `app-session-home.ts`).
+      let appHome: AppSessionHome | undefined
+      const mayRead = opts?.fsZones ? insideRoots([cwd, ...opts.fsZones.readOnly, ...opts.fsZones.writable]) : undefined
+      if (appHomeDecl && mayRead) {
+        assertAppSessionCredential(definition, { auth: authSpec, model: config?.options?.model, env, cwd, mayRead })
+        const made = prepareAppSessionHome(appHomeDecl, opts?.configDir)
+        appHome = made
+        if (made.temporary) cleanups.push(() => rmSync(made.dir, { recursive: true, force: true }))
+        Object.assign(env, appHome.env)
+        credentialDataDir = definition.credentialDataHome && appHome.env[definition.credentialDataHome.env]
+      }
       // After every env layer, so an inline config any of them carries (lean
       // mode, a console-org block, the host's own) is merged into — and a
       // `small_model` it already sets wins. See `small-model.ts`.
@@ -506,6 +561,7 @@ export function createAgentCliRuntime(
         ...(config?.options ? { options: config.options } : {}),
         env,
         cwd,
+        ...(mayRead ? { mayRead } : {}),
       })
       if (smallModelEnv) Object.assign(env, smallModelEnv)
       // ── System-prompt channel (AgentCliDefinition.systemPrompt) ──────
@@ -524,9 +580,6 @@ export function createAgentCliRuntime(
       // absolute path (hermes' agentproto plugin reads
       // `AGENTPROTO_SYSTEM_PROMPT_FILE`).
       const systemPromptDecl = definition.systemPrompt
-      // A private temp dir holding the file-list text when the host gave no
-      // config dir — removed with the session (see `close()` below).
-      let systemPromptTmpDir: string | undefined
       // ── AIP-72 native memory (section 9 inject, native-dir path) ──────
       // Decided here, before the system-prompt channel, because the fallback
       // rides that channel: a claude-code session whose auto memory is
@@ -560,14 +613,13 @@ export function createAgentCliRuntime(
             : memoryDigestFallback
           : opts?.appendSystemPrompt
       // Write the system-prompt text to `<config dir>/agentproto-system-prompt.md`
-      // — or a private temp dir when the host gave no config dir (tracked in
-      // `systemPromptTmpDir` for removal in `close()`) — and return the file's
+      // — or a private temp dir when the host gave no config dir (removed
+      // through `cleanups`) — and return the file's
       // absolute path. Shared by the `inline-config` file-list shape and the
       // `env-file` channel.
       const writeSystemPromptFile = (text: string): string => {
-        const dir =
-          opts?.configDir ??
-          (systemPromptTmpDir = mkdtempSync(join(tmpdir(), "agentproto-system-prompt-")))
+        const dir = opts?.configDir ?? mkdtempSync(join(tmpdir(), "agentproto-system-prompt-"))
+        if (!opts?.configDir) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
         mkdirSync(dir, { recursive: true })
         const file = join(dir, "agentproto-system-prompt.md")
         writeFileSync(file, text)
@@ -680,19 +732,26 @@ export function createAgentCliRuntime(
       let nativeLinesReport: OpencodeAskReport | undefined
       const askKeys = definition.id === "opencode" ? opts?.nativeSettings?.permissions.ask : undefined
       if (askKeys && askKeys.length > 0) {
-        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env), opencodeBuiltinAgents(composed.binArgs, env))
+        const done = withOpencodeAskLines(env.OPENCODE_CONFIG_CONTENT, askKeys, readOpencodeConfigs(definition.smallModel?.userConfig, cwd, env, mayRead), opencodeBuiltinAgents(composed.binArgs, env))
         if (done.env !== undefined) env.OPENCODE_CONFIG_CONTENT = done.env
         nativeLinesReport = done.report
       }
+      // The last layer of all: nothing written above can give a built-in tool back.
+      if (nativeToolsOffVia === "opencode-config") opencodeWithoutNativeTools(env, (opts?.mcpServers ?? []).map(s => s.name))
       // After ALL env layers (ambient, mode/option patches, billing-auth,
       // opts.env) so the append lands on the final PATH — see the helper's
       // doc for why even an absolute-path npx needs this.
       ensureExecDirOnPath(env)
-      // Pinned `npx -y pkg@x.y.z` already in the npx cache ⇒ exec the cached
-      // bin directly; npm's own pre-run tree scans made spawns wait minutes
+      // Pinned `npx -y pkg@x.y.z` already in the npx cache, or installed
+      // globally at that version ⇒ exec that bin directly; npm's own pre-run tree scans made spawns wait minutes
       // behind unrelated disk load (see `resolveNpxFastPath`'s doc).
-      const npxFast = resolveNpxFastPath(resolvedBin, composed.binArgs, env)
-      if (npxFast) {
+      // An app's session only ever runs the installed package.
+      const installed = opts?.fsZones ? resolveInstalledLaunch(definition.id, resolvedBin, composed.binArgs, env) : undefined
+      const npxFast = installed ?? resolveNpxFastPath(resolvedBin, composed.binArgs, env)
+      // It does not read the operator's git config either, confined or not, and git
+      // refuses to run when that file exists and is closed: give it an empty one.
+      if ((opts?.appSession || opts?.fsZones) && opts.env?.GIT_CONFIG_GLOBAL === undefined) env.GIT_CONFIG_GLOBAL = devNull
+      if (npxFast && "binDir" in npxFast && npxFast.binDir) {
         // Runs AFTER ensureExecDirOnPath, so this only adds to its append —
         // matches what npx itself would have put first on the child's PATH.
         env.PATH = [npxFast.binDir, ...(env.PATH ?? "").split(delimiter).filter(Boolean)].join(delimiter)
@@ -939,6 +998,7 @@ export function createAgentCliRuntime(
       // own home instead of opening the operator's (see `state-home.ts`).
       const extraWritePaths = claudeConfigDir ? [claudeConfigDir] : []
       if (credentialDataDir) extraWritePaths.push(credentialDataDir)
+      if (appHome?.temporary) extraWritePaths.push(appHome.dir)
       if (sessionSkillsTargetDir) extraWritePaths.push(sessionSkillsTargetDir)
       if (nativeMemoryWritePath) extraWritePaths.push(nativeMemoryWritePath)
       // #3164: an app-boundary spawn denies all of $HOME, but every real
@@ -955,8 +1015,9 @@ export function createAgentCliRuntime(
       // OPENCODE_CONFIG_CONTENT set). Those are adapter-declared, READ-only
       // grants, never writes; mutable state belongs in `stateHome`.
       const extraReadPaths = [
-        ...resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env),
+        ...(appHome ? [] : resolveConfinedReadPaths(definition.confinedReadPaths, undefined, env)),
         ...(opts?.additionalReadPaths ?? []),
+        ...outsideHidden(installed?.readPaths ?? [], opts?.fsZones?.hidden),
       ]
       let confinedSpawn: boolean | undefined
       const willConfine = async (): Promise<boolean> =>
@@ -996,7 +1057,10 @@ export function createAgentCliRuntime(
           extraWritePaths.push(p)
         }
       }
-      const stateHome = definition.stateHome
+      const stateHome =
+        nativeToolsOffVia === "codex-config"
+          ? codexHomeWithoutNativeTools(definition.stateHome ?? { env: "CODEX_HOME", defaultDir: ".codex" })
+          : definition.stateHome
       let started = false
       let releaseStateHome = async (): Promise<void> => {}
       if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
@@ -1044,6 +1108,9 @@ export function createAgentCliRuntime(
       // config file it reads is the one this spawn will use.
       const codexConfig = definition.id === "codex" ? codexGuardedPathConfig(opts?.env, env) : undefined
       if (codexConfig !== undefined) env[CODEX_CONFIG_ENV] = codexConfig
+      // Codex knows its workspace by its real path: a link to it reads as another directory.
+      const sessionCwd = nativeToolsOffVia === "codex-config" ? realpathSync(cwd) : cwd
+      if (nativeToolsOffVia === "codex-config") codexWithoutNativeTools(env, sessionCwd)
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
       // build a fresh one per session. Link those caches back to the
@@ -1064,6 +1131,18 @@ export function createAgentCliRuntime(
             ),
           )
         }
+      }
+
+      // `fsZones.localPorts` closes this machine's own addresses. Judged on the
+      // env the child really gets, inherited variables included: a proxy or a
+      // model served here would only fail later, with no clear reason.
+      const local = opts?.fsZones?.localPorts ? localServiceSettings(env) : []
+      if (local.length > 0) {
+        await releaseStateHome()
+        throw new Error(
+          `agent-cli '${definition.id}': not started: this machine's own addresses are closed to this session, and ` +
+            `${local.join(", ")} (from the daemon's environment or the launch) sends it to one of them.`,
+        )
       }
 
       // The print arm spawns a fresh subprocess per turn — no
@@ -1146,6 +1225,7 @@ export function createAgentCliRuntime(
             // writes: adapter-declared config paths + exact-file grants.
             ...(extraReadPaths.length ? { extraReadPaths } : {}),
             label: definition.id,
+            path: env.PATH,
           },
         ).catch(async (err: unknown) => {
           await releaseStateHome()
@@ -1243,7 +1323,7 @@ export function createAgentCliRuntime(
       const arm = await buildProtocolArm(
         definition,
         child,
-        cwd,
+        sessionCwd,
         // The canonical posture is resolved to `permissionMode` above; a
         // `plan` posture must pick the plan-aware permission handler exactly
         // like the legacy `config.mode: "plan"` does. Without this the arm
@@ -1352,7 +1432,7 @@ export function createAgentCliRuntime(
       try {
         await startBudget.within(
           arm.connect({
-            cwd,
+            cwd: sessionCwd,
             env,
             abortSignal: abortController.signal,
             ...(opts?.resumeSessionId
@@ -1371,6 +1451,11 @@ export function createAgentCliRuntime(
             ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
             ...(opts?.permissionHold ? { permissionHold: true } : {}),
             ...(opts?.nativeSettings && definition.id !== "opencode" ? { nativeSettings: opts.nativeSettings } : {}),
+            // Both can apply to one session: each adds its own options and keeps the other's.
+            sessionMeta: meta => {
+              const scoped = opts?.isolateHostContext && agentCliSupportsHostContextIsolation(definition.id) ? withAppSettingSources(meta) : meta
+              return nativeToolsOffVia === "claude-options" ? claudeWithoutNativeTools(scoped) : scoped
+            },
           }),
           "the protocol handshake",
         )
@@ -1380,7 +1465,8 @@ export function createAgentCliRuntime(
         // step names the real cause instead of only the transport's "ACP
         // connection closed".
         await abandonStart()
-        throw spawnErrorWithStderr(err, stderrBuf, definition.id)
+        const startError = spawnErrorWithStderr(err, stderrBuf, definition.id)
+        throw nativeToolsOff ? withNativeToolsOffHint(startError, definition) : startError
       }
 
       // Derived-from-model guard: when the ACP server REJECTED the
@@ -1398,7 +1484,10 @@ export function createAgentCliRuntime(
       if (
         configModel &&
         definition.routeSelection === "derived-from-model" &&
-        arm.modelApplyRejection
+        arm.modelApplyRejection &&
+        // A default nobody asked for, absent from this machine: keep the CLI's
+        // own. Any other reason (rate limit, transport) still refuses.
+        !(opts?.modelIsDefault && MODEL_NOT_SERVED_RE.test(arm.modelApplyRejection.reason))
       ) {
         const { requested, reason } = arm.modelApplyRejection
         await abandonStart()
@@ -1412,7 +1501,8 @@ export function createAgentCliRuntime(
       // the command-apply case today) the SAME guard as the config path
       // above applies: an unacknowledged/failed switch means the session is
       // on a model — and a bill — the operator didn't name, so refuse the
-      // spawn instead of continuing silently.
+      // spawn instead of continuing silently. `modelIsDefault` does not relax
+      // it here, see that option's doc.
       if (optModel && modelApply === "command") {
         // A failed switch is reported, never thrown; only the deadline throws,
         // and it is fatal for every adapter: a CLI that stopped answering here
@@ -1467,7 +1557,7 @@ export function createAgentCliRuntime(
         // all pure arm delegation — shared with every host that builds
         // its own session over another transport. See session-controls.ts.
         // Snapshotted after `arm.connect()` above resolved.
-        ...createArmSessionControls(arm, definition),
+        ...withOwnAgentsOnly(createArmSessionControls(arm, definition), nativeToolsOffVia === "opencode-config"),
         ...(spawnEnforcedPostures(definition).length > 0
           ? { spawnEnforcedPostures: spawnEnforcedPostures(definition) }
           : {}),
@@ -1554,9 +1644,34 @@ export function createAgentCliRuntime(
             if (child) await terminateChildTree(child)
             // After the tree: a client still attached could restart what this stops.
             await releaseStateHome()
-            if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
           }
         },
+      }
+    },
+  }
+  const runtime: AgentCliRuntime = {
+    definition,
+    async start(opts) {
+      // One place for every protocol, whichever way the session ends.
+      const cleanups: Array<() => void> = []
+      const cleanUp = (): void => cleanups.forEach(undo => undo())
+      try {
+        const session = await driver.start(opts, cleanups)
+        if (cleanups.length === 0) return session
+        const { close } = session
+        // Not a copy: `sessionId` may be a getter.
+        return Object.assign(session, {
+          async close() {
+            try {
+              await close.call(session)
+            } finally {
+              cleanUp()
+            }
+          },
+        })
+      } catch (err) {
+        cleanUp()
+        throw err
       }
     },
   }
@@ -1575,6 +1690,19 @@ export function createAgentCliRuntime(
       }
       return runtime.start(opts)
     },
+  }
+}
+
+/** An OpenCode session without built-in tools stays on the agents whose rules it wrote. */
+function withOwnAgentsOnly(controls: ArmSessionControls, only: boolean): ArmSessionControls {
+  if (!only) return controls
+  return {
+    ...controls,
+    availableModes: controls.availableModes.filter(mode => isOpencodeAgentWithoutNativeTools(mode.id)),
+    setSessionMode: async modeId =>
+      isOpencodeAgentWithoutNativeTools(modeId)
+        ? controls.setSessionMode(modeId)
+        : { applied: false, reason: `this session runs without built-in tools: only "build" and "plan" are available, not "${modeId}"` },
   }
 }
 
@@ -1697,6 +1825,9 @@ function filterStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   }
   return out
 }
+
+/** A model-apply rejection meaning "this id does not exist here". */
+const MODEL_NOT_SERVED_RE = /\b(model not found|unknown model)\b/i
 
 /**
  * The spawn-refusal error for a derived-from-model adapter whose explicitly

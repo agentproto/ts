@@ -109,6 +109,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It runs a global package install (or the workspace install pipeline) on the daemon's host.",
         "An ordinary failure comes back as `ok: false` with a `message`, not as a tool error: read the result.",
+        "Not available to a session of an app.",
       ],
     },
     adapter_list: {
@@ -147,7 +148,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`ok`, `message`, `warnings`.",
-      pitfalls: ["Deprecated: use `harness_install`; it runs the same install on the daemon's host."],
+      pitfalls: ["Deprecated: use `harness_install`; it runs the same install on the daemon's host.", "Not available to a session of an app."],
     },
   },
 })

@@ -14,8 +14,8 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"
-import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
+import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
+import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
@@ -151,7 +151,7 @@ import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
 import {
   attachSessionCredentialStore,
-  revokeSessionTokens,
+  revokeSessionTokens, forgetNoTokenNotesOnExit,
   sessionCredentialsFile,
 } from "./sessions/credentials.js"
 import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
@@ -165,10 +165,7 @@ import {
   runEagerResumePass,
   type EagerResumeSummary,
 } from "./lifecycle/eager-resume.js"
-import {
-  runSandboxReattachPass,
-  type SandboxReattachSummary,
-} from "./sandbox/reattach.js"
+import { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox/reattach.js"
 import { bootResumeConcurrency, bootSandboxReattachTimeoutMs } from "./lifecycle/boot-env.js"
 import {
   runContinueOnBootPass,
@@ -221,7 +218,8 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
-import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"
+import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"; import { hostReleaseOf } from "./apps/install/minimum-release.js"
+import { nativeToolsStart, rethrowNativeToolsRefusal } from "./tools/native-tools/enforce.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
 import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "./sessions/attested-identity.js"
@@ -341,7 +339,7 @@ import {
 import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
-import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
+import { createActionGate, createFileActionJournal, installActionGate, installedActionGate } from "./permissions/action-gate.js"
 export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
 export * from "./permissions/index.js"
 import { createImportedCallGuard, installDaemonCallGate } from "./permissions/imported-call-gate.js"
@@ -383,9 +381,11 @@ export {
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
-import { denyGrantsWithInherited, inheritedFor, withReservedActCounting, withToolDenyGate } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"
+import { denyGrantsWithInherited, gateServerFor, inheritedFor, withReservedActCounting } from "./tools/tool-deny-gate.js"; import { callerRefusalsNow } from "./tools/inherit-deny.js"; import { createGuardedToolCall } from "./tools/guarded-call/guarded-call.js"; import { inProcessTools, type InProcessTools } from "./tools/guarded-call/in-process-tools.js"
 import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
+import { appSessionOf } from "./apps/session-refusals/lookup.js"
+import { installAppSessionRefusals } from "./apps/session-refusals/install.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./git/provenance-reconciler.js"
@@ -2015,7 +2015,7 @@ export interface CreateGatewayOptions {
     builtAt?: string
     /** "workspace" (a checkout's dist), "published" (npm/npx install), or
      *  "unknown". */
-    source?: string
+    source?: string; /** For a build made from a checkout with unreleased changes: the release they will become, used only for an app's `requires.agentproto`. */ release?: string
   }
   /**
    * Run BOOT.md once at startup. Pass `false` to disable. Defaults to
@@ -2492,7 +2492,7 @@ export async function createGateway(
   givenOpts: CreateGatewayOptions,
 ): Promise<GatewayHandle> {
   // Every session this gateway starts goes through its adapter resolver: the native lines are applied there, once.
-  const opts = withNativeLinesOptions(givenOpts)
+  const appDoors = createAppDoors(); const opts = appDoors.options(withNativeLinesOptions(givenOpts))
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
@@ -2886,7 +2886,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3413,7 +3413,7 @@ export async function createGateway(
                 sessionId: descriptor.id, configDir: descriptor.adapterConfigDir, cwd,
               })
               return await adapter.startSession(withSandboxEcho(descriptor, {
-                cwd,
+                cwd, ...nativeToolsStart(adapterSlug, adapter, descriptor.toolRestrictions),
                 ...(hasNativeConversation(descriptor) ? { resumeSessionId } : {}),
                 // Clamped to the caller's ceiling by the registry.
                 ...(posture !== undefined ? { posture } : {}),
@@ -3462,7 +3462,9 @@ export async function createGateway(
                 }),
               }))
             } catch (err) {
-              revokeSessionTokens(descriptor.id) // a start that failed leaves no token and no file
+              // A start that failed leaves no token and no file.
+              revokeSessionTokens(descriptor.id)
+              rethrowNativeToolsRefusal(err)
               console.warn(
                 `[agentproto] resumeAgent('${adapterSlug}', ${resumeSessionId}) failed: ${
                   err instanceof Error ? err.message : String(err)
@@ -3502,9 +3504,9 @@ export async function createGateway(
       })
     : undefined
   if (persist) sweepStaleSessionTokenFiles() // a file whose session retired while the daemon was down
-  const unsubscribeSessionCredentials = sessions.onSessionRetired(ev => {
-    revokeSessionTokens(ev.sessionId)
-  })
+  const unsubscribeRetired = sessions.onSessionRetired(ev => revokeSessionTokens(ev.sessionId))
+  const unsubscribeExited = forgetNoTokenNotesOnExit(sessionEvents, id => { const st = sessions.get(id)?.status; return st === "running" || st === "starting" })
+  const unsubscribeSessionCredentials = () => { unsubscribeRetired(); unsubscribeExited() }
 
   // `agentproto:session-completed` host event: derived after `session:exited`
   // from the descriptor outcome or a recorded `policy:passed`. The bus has no
@@ -3728,12 +3730,15 @@ export async function createGateway(
   // the `model_roles` tool serves (active workspace + daemon config + defaults).
   const resolveModelRoleId = async (role: string): Promise<string | undefined> =>
     (await modelRoles({ roles: [role] })).roles[0]?.model
-  const dispatchToolBox: { fn?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>; hint?: (name: string) => Promise<boolean | undefined> } = {}
+  const inProcessBox: { tools?: InProcessTools } = {}
+  const notReady = (name: string): Error => new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
   const dispatchTool = async (name: string, inputs: Record<string, unknown>): Promise<unknown> => {
-    if (!dispatchToolBox.fn) throw new Error(`routine/cron tool dispatch: not ready yet (daemon still booting) — tool "${name}"`)
-    return dispatchToolBox.fn(name, inputs)
+    if (!inProcessBox.tools) throw notReady(name)
+    return inProcessBox.tools.call(name, inputs)
   }
-  const dispatchToolHint = (name: string): Promise<boolean | undefined> => dispatchToolBox.hint?.(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
+  const dispatchToolHint = (name: string): Promise<boolean | undefined> => inProcessBox.tools?.hint(name) ?? Promise.resolve(undefined) // the hint a tool was registered with, for the callers that judge it
+  // The call a session's cron job or a principal-bound caller makes: restrictions recorded on the session, then the call gate.
+  const guardedToolCall = createGuardedToolCall({ tools: { call: dispatchTool, hint: dispatchToolHint }, sessions, actionGate: () => installedActionGate() })
 
   // AIP-41 event routines: the registrar resolves them, the wiring converts
   // each one to a reaction binding and swaps the runner's live set on every
@@ -3763,10 +3768,10 @@ export async function createGateway(
     },
   })
 
-  // Same forward-reference trick as `dispatchToolBox` above, for `app_install`'s
+  // Same forward-reference trick as `inProcessBox` above, for `app_install`'s
   // WORKFLOW.md tool-step validation (app-tools.ts) — it needs the SET of
   // dispatchable tool ids, not a dispatcher. Wired to the real internal
-  // McpServer's `_registeredTools` keys alongside `dispatchToolBox.fn` below.
+  // McpServer's registered tool names (`inProcessTools`).
   const listToolIdsBox: { fn?: () => Promise<string[]> } = {}
   const invalidateInternalToolServerBox: { fn?: () => void } = {}
   const invalidateInternalToolServer = (): void => {
@@ -3789,6 +3794,7 @@ export async function createGateway(
     ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}),
     getAuthProfile,
     dispatchTool,
+    toolGuard: guardedToolCall,
     workspace,
     persist,
     waitingOnSources,
@@ -3864,10 +3870,10 @@ export async function createGateway(
   // share the one instance — same persistence defaults as before this WP.
   const appStateRoot = configuredAppStateRoot()
   const appRegistry = createAppRegistry({
-    persist,
+    persist, ...hostReleaseOf(opts),
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
-  appRegistryBox.registry = appRegistry; const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
+  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry, () => appDoors.isOn()); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -4171,7 +4177,7 @@ export async function createGateway(
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
-  })
+  }); const deviceGrants = startDeviceGrants(() => approvalsEngine, persist) // device grants of apps served on their own origin (`apps/device-grant/service.ts`)
   // An approval a session requested and a human has not decided yet:
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
   const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id), undefined, toolJobs.holds)
@@ -4809,7 +4815,7 @@ export async function createGateway(
     surface?: string,
     credentialSessionId?: string,
     profileOverride?: readonly string[],
-    requestBaseUrl?: string, appCallToken?: string,
+    requestBaseUrl?: string, appCallToken?: string, bareClaim?: boolean, entry?: "mcp" | "rest",
   ) => {
     // Public base of THIS request (tunnel, rendezvous, link-guard), falling
     // back to the boot-time value for callers with no request (internal tool
@@ -4830,26 +4836,27 @@ export async function createGateway(
       query: profileOverride,
       config: opts.mcpProfile,
     })
-    const { server: rawServer } = await createMcpServer({
+    // A caller whose driver is still starting has no descriptor yet, but its spawn staged the same fields (spawning-caller-context.ts).
+    const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
+    const callerDenyGrants = callerContext?.toolDenyGrants
+    // Deny gate (tool-deny-gate.ts) innermost, reserved-act counting on top: both are put on the server BEFORE `createMcpServer` registers its own tools
+    // (specs, `self_inspect`), so every tool is judged. The detach wrapper (tool-jobs/) goes last: a refusal never becomes a job. No caller: the raw server, but an external one (`entry`) still asks for a tool declared `approve`.
+    const { server: countedServer } = await createMcpServer({
       specs: opts.specs,
       workspace,
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
+      wrap: s => withDoorTools(withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined }))),
     })
-    // Deny gate (tool-deny-gate.ts) innermost, the detach wrapper (tool-jobs/) on top: a refusal never
-    // becomes a job. No caller: the raw server.
-    // A caller whose driver is still starting has no descriptor yet, but its
-    // spawn staged the same fields (spawning-caller-context.ts): its adapter
-    // lists these tools once, during that start.
-    const callerContext = callerSessionId ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId)) : undefined
-    const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = detachServer(withReservedActCounting(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate, inheritedFor(sessions, callerSessionId)) : rawServer), callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
+    // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
+    const callerMeta = bareClaim ? undefined : callerContext?.meta
+    const gatedServer = detachServer(countedServer, callerSessionId, { grants: await denyGrantsWithInherited(callerDenyGrants, sessions, callerSessionId), imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
-      ...(callerContext?.meta?.agentId ? { agentId: callerContext.meta.agentId } : {}),
-      ...(callerContext?.meta?.agentManifestPath ? { manifestPath: callerContext.meta.agentManifestPath } : {}),
+      ...(callerMeta?.agentId ? { agentId: callerMeta.agentId } : {}),
+      ...(callerMeta?.agentManifestPath ? { manifestPath: callerMeta.agentManifestPath } : {}),
     })
     // AIP-14/AIP-30 tool authoring (`create_tool` / `delete_tool`). A NEW
     // primitive, gated by the AUTHENTICATED CALLER'S own AIP-42
@@ -4859,14 +4866,12 @@ export async function createGateway(
     // descriptor `meta` at spawn — see `session-spawn.ts`), NEVER from a
     // caller-supplied tool argument. A caller with no resolvable manifest
     // fails closed.
-    const callerAgentId = callerContext?.meta?.agentId
-    const callerAgentManifestPath = callerContext?.meta?.agentManifestPath
     registerCreateToolTools(gatedServer, {
       workspace,
       approvals: approvalsEngine,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
-      ...(callerAgentId ? { agentId: callerAgentId } : {}),
-      ...(callerAgentManifestPath ? { manifestPath: callerAgentManifestPath } : {}),
+      ...(callerMeta?.agentId ? { agentId: callerMeta.agentId } : {}),
+      ...(callerMeta?.agentManifestPath ? { manifestPath: callerMeta.agentManifestPath } : {}),
     })
     // Read `defaults.agentPromptInterrupt` / `defaults.messaging.*` fresh on
     // every call (this factory runs once per `/mcp` request — the SDK's
@@ -4944,9 +4949,7 @@ export async function createGateway(
     // session descriptor. Recovered here from the trusted callerSessionId so
     // fs tools and command_execute confine an app-spawned session. Raw PTY
     // terminals run unconfined shells, so they are not mounted for it.
-    const boundary = callerSessionId
-      ? boundaryFromMeta(sessions.get(callerSessionId)?.meta)
-      : undefined
+    const boundary = appSessionOf(callerSessionId)?.boundary
     // AIP-34 node scope of THIS request's caller: no id is a host call, an id
     // the daemon does not know is refused by every scoped read below. Derived
     // from the session's own ground, never from server config.
@@ -5050,7 +5053,7 @@ export async function createGateway(
     // never decide); `approval_decide_delegated` only on `?profile=delegate`.
     // `callerSessionId` attributes a spawned session's requests to it.
     if (activeProfiles?.includes("sudo") && credentialSessionId && credentialSessionId === callerSessionId &&
-        sudoService.admitsAgent(callerContext?.meta?.agentId)) {
+        sudoService.admitsAgent(callerMeta?.agentId)) {
       registerSudoTools(server, sudoService, `session:${credentialSessionId}`)
     }
     registerApprovalTools(server, {
@@ -5590,8 +5593,8 @@ export async function createGateway(
         ? {
             caller: {
               sessionId: callerSessionId,
-              optIn: callerContext?.exposedToolOptIn,
-              grants: exposedToolGrantsFor(appRegistry, callerContext?.meta),
+              optIn: bareClaim ? undefined : callerContext?.exposedToolOptIn,
+              grants: bareClaim ? undefined : exposedToolGrantsFor(appRegistry, callerMeta),
             },
           }
         : {}),
@@ -5731,7 +5734,7 @@ export async function createGateway(
     // `?callerSessionId=` names a session caller, otherwise the single
     // operator bearer (plan §1 — no per-caller auth-profile principal in v1).
     const eventsPrincipal = callerSessionId ? sessionPrincipal(callerSessionId) : daemonBearerPrincipal()
-    registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
+    if (!cameThroughDoor()) registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
     return server
   }
 
@@ -5768,32 +5771,16 @@ export async function createGateway(
   // Wire `dispatchTool` to a real in-process McpServer now that
   // `mcpServerFactory` exists. Lazily built + cached on first use (not
   // here) so a daemon that never fires a `kind:"tool"` cron/routine job
-  // pays nothing extra at boot — see `dispatchToolBox`'s declaration above.
+  // pays nothing extra at boot — see `inProcessBox`'s declaration above.
   let internalToolServerPromise: ReturnType<typeof mcpServerFactory> | undefined
   invalidateInternalToolServerBox.fn = () => {
     internalToolServerPromise = undefined
   }
-  // `_registeredTools` is undeclared on `McpServer`'s public type: reached into here to CALL a handler in-process (no transport) and to read the `readOnlyHint` a tool was registered with.
-  const registeredTools = async (): Promise<Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> | undefined> => {
+  inProcessBox.tools = inProcessTools(async () => {
     if (!internalToolServerPromise) internalToolServerPromise = import("./orchestration/run-launchers-context.js").then(m => m.outsideRunLaunchers(() => mcpServerFactory())) // built out of any run's context: it lives longer than the first step that asks
-    const internalServer = await internalToolServerPromise
-    return (internalServer as unknown as { _registeredTools?: Record<string, { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }> })._registeredTools
-  }
-  dispatchToolBox.fn = async (name, inputs) => {
-    const tool = (await registeredTools())?.[name]
-    if (!tool) {
-      throw new Error(`routine/cron tool dispatch: unknown daemon tool "${name}"`)
-    }
-    return tool.handler(inputs, {})
-  }
-  // The `readOnlyHint` a daemon tool was registered with: what `withToolDenyGate` reads at registration, for a call that does not go through `/mcp`.
-  dispatchToolBox.hint = async name => (await registeredTools())?.[name]?.annotations?.readOnlyHint
-  listToolIdsBox.fn = async () => {
-    if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
-    const internalServer = await internalToolServerPromise
-    const internal = internalServer as unknown as { _registeredTools?: Record<string, unknown> }
-    return Object.keys(internal._registeredTools ?? {})
-  }
+    return internalToolServerPromise
+  })
+  listToolIdsBox.fn = () => inProcessBox.tools!.names()
 
   // AIP-41 routine registrar's first pass — scans `.routines/*/ROUTINE.md`
   // and registers a live cron job for every enabled cron-scheduled routine.
@@ -6134,7 +6121,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }),
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }), appDoors,
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),
@@ -6217,7 +6204,7 @@ export async function createGateway(
     ...(approvalWiring.linkChannel ? { approvalsLinkChannel: approvalWiring.linkChannel } : {}),
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
-    appRegistry, appIsolation: isolationInput, pageCalls,
+    appRegistry, appIsolation: isolationInput, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),
     performAppInstall: performInstall,
     listRegisteredToolIds,
     // Same dispatch pair registerAppTools gets above — the REST
@@ -6908,7 +6895,7 @@ export async function createGateway(
       // persisting the store exists to prevent.
       inboundEndpointStore.flushSync()
       // Stop the cron scheduler tick loop before sessions shut down.
-      stopRoutineReconcile(); restoreRoutines(); restoreRunApps(); restoreIsolation()
+      stopRoutineReconcile(); restoreRoutines(); restoreRunApps(); restoreIsolation(); deviceGrants.stop()
       cronScheduler.shutdown()
       // Stop the app-backup interval tick before shutdown.
       stopAppBackupScheduler()

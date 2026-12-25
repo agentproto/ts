@@ -82,7 +82,7 @@ export interface RegisterDaemonHealthToolsOptions {
    *  at build time, source judged at serve time) — see GatewayOptions.build.
    *  Mirrors `/health`'s field of the same name; version alone can't
    *  distinguish a workspace dist from the published tarball. */
-  build?: { sha?: string; builtAt?: string; source?: string }
+  build?: { sha?: string; builtAt?: string; source?: string; release?: string }
   /** Sandbox-session restart bookkeeping — `attached` is what a restart now
    *  would DETACH (box keeps running), `reattach` is how the last boot's
    *  reattach pass went. Mirrors `/health`'s `sandboxSessions`. */

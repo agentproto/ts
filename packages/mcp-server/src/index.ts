@@ -51,6 +51,13 @@ export interface CreateMcpServerOptions {
   name?: string
   /** Server version advertised over MCP. Default `0.1.0-alpha`. */
   version?: string
+  /**
+   * Wraps the server BEFORE any tool is registered on it, and the wrapped
+   * server is the one returned: a wrapper that judges or counts registrations
+   * (`tool` / `registerTool`) then sees every tool, the spec verbs and
+   * `self_inspect` included, not only those added afterwards.
+   */
+  wrap?: (server: McpServer) => McpServer
 }
 
 export interface CreateMcpServerResult {
@@ -67,10 +74,11 @@ export interface CreateMcpServerResult {
 export async function createMcpServer(
   opts: CreateMcpServerOptions,
 ): Promise<CreateMcpServerResult> {
-  const server = new McpServer({
+  const base = new McpServer({
     name: opts.name ?? "agentproto-mcp-server",
     version: opts.version ?? "0.1.0-alpha",
   })
+  const server = opts.wrap ? opts.wrap(base) : base
 
   const allSpecs: AnySpec[] = [...opts.specs]
 

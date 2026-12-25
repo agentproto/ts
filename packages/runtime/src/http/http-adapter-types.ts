@@ -71,6 +71,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  newSession (the ACP wrapper does not forward CLI args to claude).
      *  Adapters that don't support model selection ignore it. */
     model?: string
+    /** `model` is the manifest's default, not a request: the driver may keep
+     *  the CLI's own default when the id is not served on this machine. */
+    modelIsDefault?: boolean
     /** Effort level forwarded from `agent_start`. Effort is
      *  model-dependent — same label ≠ same budget across models; defaults
      *  differ by model. Omit to keep the model's own default. Applied
@@ -102,6 +105,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
     permissionHold?: boolean
     /** Who the session is for the rules, when its descriptor does not exist yet (a launch, a restart): read by the wrapper that computes the native lines and never passed on to an adapter. */
     launchIdentity?: import("../approvals/native-lines/launch-identity.js").LaunchIdentity
+    /** `"none"`: the harness runs without any of its built-in tools, only `mcpServers`. Passed only to an adapter that
+     *  reports `nativeToolsOff` (`tools/native-tools/enforce.ts`); the driver refuses the start when it cannot hold it. */
+    nativeTools?: "none"
     /** Native permission lines for the session (Claude Code's `permissions` block), computed by the daemon from its rules and sent in `_meta.claudeCode.options.settings`. Absent: nothing is sent. */
     nativeSettings?: { permissions: { ask?: string[]; deny?: string[]; allow?: string[] } }
     /** Hold by rules, for a session that does not hold its permission requests: `true` holds the request (a written rule speaks about it), `false` leaves the answer it always had. Never a verdict. */
@@ -157,7 +163,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  `commandSandbox: "off"`) and, on claude-code, registers the writable
      *  zones as `additionalDirectories`. Only passed to adapters whose
      *  resolver entry sets `supportsFsZones`. */
-    fsZones?: { readOnly: string[]; writable: string[]; hidden?: string[]; unreadable?: string[] }
+    fsZones?: { readOnly: string[]; writable: string[]; hidden?: string[]; unreadable?: string[]; localPorts?: number[] }
+    /** The session belongs to an app: the driver gives it a closed list of the
+     *  daemon's variables, whether or not `fsZones` could be enforced. */
+    appSession?: boolean
     /** Don't load the host repo's CLAUDE.md/AGENTS.md above the session cwd
      *  (claude-code: `claudeMdExcludes`). Only passed to adapters whose
      *  resolver entry sets `supportsHostContextIsolation`. */
@@ -204,6 +213,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    *  an explicit `session:harness-warning` (or is refused when the app
    *  declares `boundaries.enforce: "required"`). */
   supportsFsZones?: boolean
+  /** True when `startSession` honours `fsZones.localPorts` (this machine's own
+   *  addresses closed to the adapter's process). Omitted/false: an app's
+   *  session does not start on this adapter while `apps.door` is on. */
+  closesLocalPorts?: boolean
   /** True when `startSession` honours `commandSandboxWrites` and
    *  `commandSandboxUnreadable` (the adapter's
    *  own spawn goes through the OS sandbox write scope). Omitted/false ⇒ a
@@ -211,6 +224,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
   supportsCommandSandboxWrites?: boolean
   /** True when `startSession` honours `isolateHostContext`. */
   supportsHostContextIsolation?: boolean
+  /** True when `startSession` honours `nativeTools: "none"` with the version this
+   *  adapter pins. Omitted/false ⇒ a session that needs it is refused. */
+  nativeToolsOff?: true
   /** True when this adapter declares a real system-prompt channel for
    *  `startSession({ appendSystemPrompt })` — i.e. its AIP-45 manifest has
    *  `systemPrompt` (`acp-meta` / `inline-config` / `argv` / `env-file`),

@@ -34,9 +34,9 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { parseArgs } from "node:util"
-import type { AgentCliHandle, AgentCliInstallMethod } from "@agentproto/harness"
+import { findPinnedPackage, type AgentCliHandle, type AgentCliInstallMethod } from "@agentproto/harness"
 import { resolveAdapter } from "../registry/resolve.js"
 import { CATALOG } from "../registry/catalog.js"
 import {
@@ -50,6 +50,7 @@ import { runSetup } from "./setup.js"
 import { runInstallProfile } from "./install-profile.js"
 import { runInstallSkill } from "./install-skill.js"
 import { binOnPath } from "../registry/acp-generic.js"
+import { npmGlobalPrefixForCli } from "../util/npm-prefix.js"
 import { COMPANION_CLIS } from "../onboarding/steps/companion-clis.js"
 import {
   addAdapterToConfig,
@@ -126,22 +127,24 @@ export function unknownAdapterSlugMessage(slug: string): string {
   )
 }
 
-const CLAUDE_CODE_INSTALL_ARGS = ["install", "-g", "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code"]
-
 const HARNESS_LOGIN_COMMANDS: Readonly<Record<string, string>> = {
   "claude-code": "claude auth login",
   opencode: "opencode auth login",
+  codex: "codex login",
 }
 
-/** Print the follow-up commands for this harness. */
-export function installNextSteps(slug: string, missing?: { bin: string; install: string }): string {
+/** Print the follow-up commands for this harness. `installedIn`: `missing` was
+ *  just installed there, but this shell does not see that directory. */
+export function installNextSteps(slug: string, missing?: { bin: string; install: string }, installedIn?: string): string {
   const cmd = process.platform === "win32" ? "agentproto.cmd" : "agentproto"
   const login = HARNESS_LOGIN_COMMANDS[slug]
   const loginHint = login
     ? `  ${process.platform === "win32" ? `cmd /c ${login}` : login}   sign in to a provider\n` +
       (slug === "claude-code" ? `  ${cmd} config set defaults.harnesses.claude-code.auth.source ${CLAUDE_CODE_OAUTH_SOURCE}   use the Claude subscription\n` : "")
     : ""
-  const warn = missing
+  const warn = missing && installedIn
+    ? `agentproto: ⚠ \`${missing.bin}\` was installed in ${installedIn}, which is not on PATH in this terminal. Open a new one, or add that directory to PATH.\n`
+    : missing
     ? `agentproto: ⚠ \`${missing.bin}\` is not on PATH. The '${slug}' adapter needs it. Install it: ${missing.install}\n`
     : ""
   return warn + "Next:\n" + loginHint +
@@ -173,16 +176,20 @@ export async function loginClaudeSubscription(): Promise<number> {
 async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
   const companion = COMPANION_CLIS[slug]
   let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
-  if (slug === "claude-code" && missing) {
-    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${CLAUDE_CODE_INSTALL_ARGS.join(" ")}\n`)
+  let installedIn: string | undefined
+  if (missing) {
+    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${missing.npmArgs.join(" ")}\n`)
     if (dryRun) return 0
-    const code = await spawnNpmInherit(CLAUDE_CODE_INSTALL_ARGS)
+    const code = await spawnNpmInherit(missing.npmArgs)
     if (code !== 0) return code
+    const prefix = npmGlobalPrefixForCli()
     if (await binOnPath(missing.bin)) missing = undefined
+    else if (!prefix) installedIn = "npm's global directory (see `npm prefix -g`)" // CLI run from npx or a checkout
+    else installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
   }
 
   if (showNext && !dryRun) {
-    process.stdout.write(installNextSteps(slug, missing))
+    process.stdout.write(installNextSteps(slug, missing, installedIn))
     const login = HARNESS_LOGIN_COMMANDS[slug]
     if (offerLogin && login && !missing && process.stdin.isTTY && process.stdout.isTTY) {
       const { confirm } = await import("@clack/prompts")
@@ -327,13 +334,40 @@ export async function runInstall(
     return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
   }
 
+  // "Installed" means what an app's session looks for: the exact npm package the
+  // adapter runs, not any command of that name (another version, another
+  // installer). npm's Windows layout is not read, so the version check decides there.
+  const pinnedPackage = () =>
+    process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
+  // The exact package answers, but the adapter's own check does not see it: it looks
+  // in another npm prefix, or on a PATH without this one. Installing again changes nothing.
+  const warnMisplaced = (checked: { ok: boolean; message: string }, pin: { name: string; version: string }) => {
+    if (checked.ok || !adapter.handle.version_check) return
+    process.stderr.write(
+      `agentproto: ${pin.name}@${pin.version} is installed and starts, but the version check of '${slug}' does not find it (${checked.message}). ` +
+        `Its directory is probably not on your PATH, or npm uses another prefix.\n`
+    )
+  }
   let alreadyInstalled = false
+  // Set when the steps ran but the agent still cannot start: the command then fails.
+  let incomplete = false
   if (!values.force) {
     const checked = await runVersionCheck(adapter.handle.version_check)
-    if (checked.ok) {
+    const pin = pinnedPackage()
+    const program = pin?.installed ? await startsAlone(pin.installed.bin) : undefined
+    if (checked.ok && pin && !pin.installed) {
       process.stdout.write(
-        `agentproto: '${slug}' already installed (${checked.message}). Pass --force to reinstall.\n`
+        `agentproto: '${slug}' is there, but not the npm package it runs, ${pin.name}@${pin.version}. Installing that one.\n`
       )
+    } else if (pin && program && !program.ok) {
+      process.stdout.write(
+        `agentproto: ${pin.name}@${pin.version} is installed, but does not start (${program.message}). Installing it again.\n`
+      )
+    } else if (checked.ok || pin?.installed) {
+      process.stdout.write(
+        `agentproto: '${slug}' already installed (${pin?.installed ? `version ${pin.version}` : checked.message}). Pass --force to reinstall.\n`
+      )
+      if (pin?.installed) warnMisplaced(checked, pin)
       alreadyInstalled = true
     }
   }
@@ -385,7 +419,20 @@ export async function runInstall(
       )
       return 1
     }
-    process.stdout.write(`agentproto: '${slug}' installed.\n`)
+    const pin = values["dry-run"] ? undefined : pinnedPackage()
+    const program = pin?.installed ? await startsAlone(pin.installed.bin) : undefined
+    incomplete = pin !== undefined && !program?.ok
+    if (!incomplete) process.stdout.write(`agentproto: '${slug}' installed.\n`)
+    if (pin && program) {
+      if (program.ok) warnMisplaced(await runVersionCheck(adapter.handle.version_check), pin)
+      else process.stderr.write(`agentproto install: ${pin.name}@${pin.version} is installed but does not start (${program.message}).\n`)
+    }
+    if (pin && !pin.installed) {
+      process.stderr.write(
+        `agentproto: ${pin.name}@${pin.version} is not in an npm directory on your PATH, so apps cannot start '${slug}'. ` +
+          `Add the "bin" directory of \`npm prefix -g\` to your PATH, or run \`npm i -g ${pin.name}@${pin.version}\` if npm failed above.\n`
+      )
+    }
   }
 
   // `install` and `adapters install` must leave the SAME state: both add the
@@ -409,7 +456,8 @@ export async function runInstall(
     if (setupCode !== 0) return setupCode
   }
 
-  return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  const finished = await finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  return finished === 0 && incomplete ? 1 : finished
 }
 
 /**
@@ -514,7 +562,8 @@ async function runStep(
       }
       const argv = ["install"]
       if (step.global) argv.push("-g")
-      if (/^opencode-ai(?:@|$)/.test(step.package)) argv.push("--allow-scripts=opencode-ai")
+      const scripted = /^(opencode-ai|@opencode\/cli)(?:@|$)/.exec(step.package)?.[1]
+      if (scripted) argv.push(`--allow-scripts=${scripted}`)
       argv.push(step.package)
       // npm is a `.cmd` shim on Windows — spawn through cmd.exe there (see
       // adapter-bootstrap.ts's spawnNpmInherit; a shell-less npm spawn is
@@ -862,6 +911,33 @@ async function runVersionCheck(
     child.once("error", () => resolve({ ok: false, message: "check failed" }))
     child.once("exit", (code) => {
       resolve(interpretVersionCheck(check, code, buf))
+    })
+  })
+}
+
+/** Does an installed program run at all? Asked to the file itself, so neither
+ *  PATH nor npm's prefix decides. One that is still running at the end started.
+ *  Assumes that an adapter's program exits 0 on `--version`, as every pinned one
+ *  does: one that fails on it would be reported as not starting, and one that
+ *  ignores it is only known to have started after the whole timeout. */
+async function startsAlone(bin: string): Promise<{ ok: boolean; message: string }> {
+  return new Promise(resolve => {
+    const child = spawn(bin, ["--version"], {
+      stdio: "ignore",
+      // Its first line names `node`: this one serves when PATH has none.
+      env: { ...process.env, PATH: [process.env.PATH, dirname(process.execPath)].filter(Boolean).join(delimiter) },
+    })
+    const timer = setTimeout(() => {
+      child.kill()
+      resolve({ ok: true, message: "still running" })
+    }, 15_000)
+    child.once("error", err => {
+      clearTimeout(timer)
+      resolve({ ok: false, message: err.message })
+    })
+    child.once("exit", code => {
+      clearTimeout(timer)
+      resolve({ ok: code === 0, message: `exit ${code}` })
     })
   })
 }

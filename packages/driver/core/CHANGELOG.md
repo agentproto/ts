@@ -1,5 +1,12 @@
 # @agentproto/driver
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+
 ## 0.6.0
 
 ### Minor Changes

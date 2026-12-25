@@ -31,7 +31,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { createHash, randomBytes } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 
 export const IMPORTED_SKILLS_PATH = (): string =>
@@ -254,7 +254,7 @@ export function resolveSessionSkills(
 export function parseSkillFrontmatter(raw: string): { name: string; description: string } {
   let data: unknown
   try {
-    data = matter(raw).data
+    data = readFrontMatter(raw).data
   } catch (err) {
     throw new Error(
       `${SKILL_FILE} frontmatter is not valid YAML (${

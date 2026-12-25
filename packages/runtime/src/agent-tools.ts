@@ -23,7 +23,9 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"; import { compactAgentSessionItem, provisioningView } from "./session-tools/helpers.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"
+import { nativeToolsRefusalBody } from "./tools/native-tools/enforce.js"
+import { compactAgentSessionItem, provisioningView } from "./session-tools/helpers.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,
@@ -68,6 +70,7 @@ import {
   type LineageHandoverOutcome,
 } from "./orchestration/lineage-handover.js"
 import { promptInputSchema } from "./spawn/field-schemas.js"
+import { answerParentlessReport } from "./automation/declared-failure.js"
 import { opaqueSchema } from "./tools/tool-schema-opaque.js"
 import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
@@ -170,7 +173,7 @@ export function stripAnsi(s: string): string {
 // session routes).
 
 /** The compact `agent_start` answer, identity/routing + counters. */
-export interface AgentStartCompactDescriptor extends Pick<SessionDescriptor, "worktreePreparation"> {
+export interface AgentStartCompactDescriptor extends Pick<SessionDescriptor, "worktreePreparation" | "modelApplyRejection"> {
   id: string
   kind: SessionDescriptor["kind"]
   slug?: string
@@ -293,7 +296,7 @@ export const compactAgentStartDescriptor = (
   ...((desc.harness ?? desc.adapterSlug) ? { harness: desc.harness ?? desc.adapterSlug } : {}),
   ...(desc.adapterProvider ? { adapterProvider: desc.adapterProvider } : {}),
   ...(desc.model ? { model: desc.model } : {}),
-  ...(desc.activeModel ? { activeModel: desc.activeModel } : {}),
+  ...(desc.activeModel ? { activeModel: desc.activeModel } : {}), ...(desc.modelApplyRejection ? { modelApplyRejection: desc.modelApplyRejection } : {}),
   ...(desc.mode ? { mode: desc.mode } : {}),
   ...(desc.effort ? { effort: desc.effort } : {}),
   ...(desc.posture !== undefined ? { posture: desc.posture } : {}),
@@ -1229,7 +1232,7 @@ export function registerAgentTools(
         result.code === "orchestrator_child_quota_exceeded" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
-        result.code === "resume_conversation_unavailable" ||
+        result.code === "resume_conversation_unavailable" || result.code === "resume_cwd_missing" ||
         result.code === "operator_unresolvable" ||
         result.code === "delegation_denied" ||
         result.code === "auth_profile_denied" ||
@@ -1396,9 +1399,10 @@ export function registerAgentTools(
           ],
         }
       } catch (err) {
-        if (err instanceof SessionRetiredError) {
+        const refused = err instanceof SessionRetiredError ? retiredErrorWire(err) : nativeToolsRefusalBody(err)
+        if (refused !== undefined) {
           return {
-            content: [{ type: "text", text: JSON.stringify({ ok: false, ...retiredErrorWire(err) }) }],
+            content: [{ type: "text", text: JSON.stringify({ ok: false, ...refused }) }],
             isError: true,
           }
         }
@@ -1414,10 +1418,7 @@ export function registerAgentTools(
         }
         return {
           content: [
-            {
-              type: "text",
-              text: `agent_prompt: ${message}`,
-            },
+            { type: "text", text: `agent_prompt: ${message}` },
           ],
           isError: true,
         }
@@ -1539,10 +1540,9 @@ export function registerAgentTools(
       }
       let parentId = self.parentSessionId
       if (!parentId || parentId === selfId) {
-        return fail(
-          "message_parent: this session has no recorded parent — it was " +
-            "spawned at the root, so there is no one to report up to."
-        )
+        const sched = await answerParentlessReport(registry, selfId, input)
+        if (sched) return sched.ok ? { content: [{ type: "text" as const, text: sched.text }] } : fail(sched.text)
+        return fail("message_parent: this session has no recorded parent — it was spawned at the root, so there is no one to report up to.")
       }
       let parent = registry.get(parentId)
       if (!parent) {

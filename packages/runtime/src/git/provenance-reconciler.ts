@@ -51,6 +51,7 @@ import { readRecentTurnsSync } from "../sessions/evidence.js"
 import { parsePrUrl } from "../review/pr.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
 import { OUTPUT_SCAN_ADAPTER } from "../sessions/contract.js"
+import { isClosedSession } from "../apps/door/closed-session.js"
 
 /**
  * Resolve the OPEN pull request for a session's working directory — i.e. the
@@ -447,6 +448,7 @@ export function createPrProvenanceReconciler(opts: {
 
   const unsubscribes: Array<() => void> = [
     opts.sessionEvents.on("session:turn-end", ev => {
+      if (isClosedSession(ev.sessionId)) return
       // A silent no-op turn (zero output, zero tool calls) can't have opened
       // a NEW PR, so the discovery lanes are skipped — but it CAN be the
       // turn that finally reports the session's cost (see
@@ -458,6 +460,7 @@ export function createPrProvenanceReconciler(opts: {
       safeReconcile(ev.sessionId, false)
     }),
     opts.sessionEvents.on("session:exited", ev => {
+      if (isClosedSession(ev.sessionId)) return
       safeReconcile(ev.sessionId, true)
     }),
   ]

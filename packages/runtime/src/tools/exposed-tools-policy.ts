@@ -161,18 +161,18 @@ export function unexposedRequiredTools(
  * spawn, never taken from a request. A child the session spawns runs its own
  * manifest, so it is not the app's agent.
  */
-export function consumerAppOf(
-  appRegistry: AppRegistry,
+export function consumerAppOf<Got, Listed extends { readonly agents?: readonly { readonly path: string }[] }>(
+  appRegistry: { getApp(appId: string): Got | undefined; listApps?(): readonly Listed[] },
   meta: Readonly<Record<string, string>> | undefined,
-): InstalledApp | undefined {
+): Got | Listed | undefined {
   const appId = meta?.[APP_AGENT_META_KEY]
   if (appId !== undefined) return appRegistry.getApp(appId)
   const manifest = meta?.agentManifestPath
   if (manifest === undefined) return undefined
   const target = resolve(manifest)
   return appRegistry
-    .listApps()
-    .find(app => app.agents.some(a => resolve(a.path) === target || resolve(join(a.path, "AGENT.md")) === target))
+    .listApps?.()
+    .find(app => app.agents?.some(a => resolve(a.path) === target || resolve(join(a.path, "AGENT.md")) === target))
 }
 
 /** The key of one granted exposed tool: the provider app id and its MCP name. */

@@ -14,7 +14,6 @@ import { DEFAULT_REMOTE_CATALOG_TIMEOUT_MS } from "@agentproto/runtime/app-catal
 import { loadWorkspacesConfig } from "@agentproto/runtime/workspaces-config"
 import { fetchLatestCliVersion } from "@agentproto/runtime/release-check"
 import { discoverCredentials } from "@agentproto/runtime/credential-discovery"
-import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { readPairingsSnapshot, readHostsSnapshot } from "@agentproto/runtime"
 import { activeSecretBackend, listAuthProfiles } from "@agentproto/auth"
 import { globalNodeModulesDir, probeLoginShellPath } from "../commands/daemon.js"
@@ -139,7 +138,7 @@ export function createStepContext(cliVersion: string): StepContext {
         }
       },
       listAuthProfiles: () => listAuthProfiles(),
-      discoverCredentials: async () => discoverCredentials({ keychainLookup: quietKeychainLookup }),
+      discoverCredentials: async () => discoverCredentials(),
       detectClients: () => detectAgents(),
       loadMcpInstallState: () => loadInstallState(),
       loadDevices: async () => {

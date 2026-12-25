@@ -19,8 +19,54 @@ import {
   type CronJobHealth,
   type CronScheduler,
 } from "../automation/cron-scheduler.js"
+import { appJobRefusal, appJobRunsRefusal, jobsForCaller } from "../apps/session-refusals/cron.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { detachedAgentStartSchema } from "../spawn/agent-start-schema.js"
+import { currentDetachContext } from "../tool-jobs/detach-context.js"
+
+// `cron_create` returns `jobId` but a `cron_list` / `cron_get` row carries `id`:
+// the tools that take a job accept either, as the session tools do with `sessionId` / `id`.
+const jobIdShape = {
+  jobId: z.string().min(1).optional().describe("Job id returned by cron_create or cron_list. Alias: `id`."),
+  id: z.string().min(1).optional().describe("Alias for `jobId`: the `id` field of a cron_list row."),
+}
+
+/** Coalesce the `jobId` / `id` pair; throws when they name different jobs. */
+function jobIdArg(tool: string, input: { jobId?: string; id?: string }): string | undefined {
+  if (input.jobId !== undefined && input.id !== undefined && input.jobId !== input.id) {
+    throw new Error(`${tool}: \`jobId\` and \`id\` name different jobs; pass only one of them.`)
+  }
+  return input.jobId ?? input.id
+}
+
+/** The same, for a tool that needs a job. */
+function requiredJobId(tool: string, input: { jobId?: string; id?: string }): string {
+  const jobId = jobIdArg(tool, input)
+  if (jobId === undefined) throw new Error(`${tool}: missing job id, pass \`jobId\` (or its alias \`id\`).`)
+  return jobId
+}
+
+/** Longest a `cron_run` call blocks: under the 60 s at which MCP clients usually give up. */
+const CRON_RUN_WAIT_MS = 45_000
+
+const RUN_IN_PROGRESS_HINT =
+  "The run is still in progress in the daemon: do not call cron_run again for it. " +
+  "Read cron_get until `running` is false, then cron_runs with this jobId for the outcome."
+
+/** `run`, or undefined when it outlives the bound. The run itself is never stopped. */
+async function settledInTime<T>(run: Promise<T>): Promise<T | undefined> {
+  // Under the detach wrapper a long call becomes a tool job that reports the real outcome.
+  if (currentDetachContext() !== undefined) return await run
+  let timer: NodeJS.Timeout | undefined
+  const bound = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), CRON_RUN_WAIT_MS)
+  })
+  try {
+    return await Promise.race([run, bound])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export function registerCronTools(
   server: McpServer,
@@ -38,6 +84,12 @@ export function registerCronTools(
   },
 ): void {
   const { cronScheduler, callerScope, credentialSessionId, registry } = opts
+  const caller = callerScope?.ownerSessionId ?? opts.callerSessionId
+  /** Throws when the caller is the session of an app and the job is not one of that app. */
+  const assertJobReachable = (jobId: string): void => {
+    const why = appJobRefusal(caller, () => cronScheduler.get(jobId), registry)
+    if (why !== undefined) throw new Error(why)
+  }
 
   // ── Cron scheduler tools (optional — only registered when cronScheduler is provided) ──
   // NOT in DEFAULT_ORCHESTRATOR_TOOLS: installing host-level recurring jobs is a
@@ -197,7 +249,7 @@ export function registerCronTools(
     inputSchema: cronListSchema,
     // `health` is a computed projection, not persisted on the job — attach it
     // here so `full: true` surfaces it too.
-    handler: async () => cronScheduler.list().map(j => ({ ...j, health: cronJobHealth(j) })),
+    handler: async () => jobsForCaller(caller, cronScheduler.list(), registry).map(j => ({ ...j, health: cronJobHealth(j) })),
     transformers: [
       catchErrors(),
       paginated({
@@ -209,9 +261,7 @@ export function registerCronTools(
     ],
   })
 
-  const cronGetSchema = z.object({
-    jobId: z.string().min(1).describe("Job id returned by cron_create or cron_list."),
-  })
+  const cronGetSchema = z.object(jobIdShape)
   type CronGetInput = z.infer<typeof cronGetSchema>
   type CronGetOutput = CronJob & {
     health: CronJobHealth
@@ -226,7 +276,9 @@ export function registerCronTools(
         "or the one it re-prompts, as soon as it is known. " +
         "An unknown id is an error.",
     inputSchema: cronGetSchema,
-    handler: async ({ jobId }) => {
+    handler: async input => {
+      const jobId = requiredJobId("cron_get", input)
+      assertJobReachable(jobId)
       const job = cronScheduler.get(jobId)
       if (!job) throw new Error(`cron job not found: ${jobId}`)
       return {
@@ -273,7 +325,7 @@ export function registerCronTools(
     "Edit a cron job's schedule, label, timezone, recurrence, action, or active state. Set active false to pause and true to resume. " +
       "A partial `action` patch is merged onto the stored action when its `kind` is unchanged; a different kind replaces the action whole.",
     {
-      jobId: z.string().min(1),
+      ...jobIdShape,
       schedule: z.string().min(1).optional(),
       label: z.string().nullable().optional(),
       timezone: z.string().nullable().optional(),
@@ -301,7 +353,9 @@ export function registerCronTools(
         if (input.action?.kind === "tool" && input.action.tool && opts.toolSubset && !opts.toolSubset.has(input.action.tool)) {
           throw new Error(`cron action kind "tool" cannot dispatch '${input.action.tool}': not in this server's tool subset`)
         }
-        const { jobId, ...patch } = input
+        const { jobId: _jobId, id: _id, ...patch } = input
+        const jobId = requiredJobId("cron_update", input)
+        assertJobReachable(jobId)
         const job = await cronScheduler.update(jobId, patch)
         return { content: [{ type: "text", text: JSON.stringify(job) }] }
       } catch (err) {
@@ -314,13 +368,17 @@ export function registerCronTools(
     "cron_runs",
     "Read cron fire history, newest first. Use nextCursor for the next page.",
     {
-      jobId: z.string().min(1).optional(),
+      ...jobIdShape,
       limit: z.number().int().min(1).max(200).optional(),
       cursor: z.string().min(1).optional(),
     },
     async input => {
       try {
-        return { content: [{ type: "text", text: JSON.stringify(cronScheduler.runs(input)) }] }
+        const { id: _id, ...query } = input
+        const jobId = jobIdArg("cron_runs", input)
+        const why = appJobRunsRefusal(caller, jobId === undefined ? undefined : cronScheduler.get(jobId), registry)
+        if (why !== undefined) throw new Error(why)
+        return { content: [{ type: "text", text: JSON.stringify(cronScheduler.runs({ ...query, jobId })) }] }
       } catch (err) {
         return { content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }], isError: true }
       }
@@ -330,13 +388,13 @@ export function registerCronTools(
   server.tool(
     "cron_delete",
     "Permanently remove a cron job. Throws if the job is not found.",
-    {
-      jobId: z.string().min(1).describe("Job id returned by cron_create or cron_list."),
-    },
+    jobIdShape,
     async input => {
       try {
-        cronScheduler.delete(input.jobId)
-        return { content: [{ type: "text", text: JSON.stringify({ ok: true, jobId: input.jobId }) }] }
+        const jobId = requiredJobId("cron_delete", input)
+        assertJobReachable(jobId)
+        cronScheduler.delete(jobId)
+        return { content: [{ type: "text", text: JSON.stringify({ ok: true, jobId }) }] }
       } catch (err) {
         return {
           content: [
@@ -357,22 +415,29 @@ export function registerCronTools(
       "Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; " +
       "`wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the " +
       "observation and the ledger write finish in the background. `fired` is false when a run is " +
-      "already in progress: no second run is started.",
+      "already in progress: no second run is started. A run that outlasts the call (45 s) goes on: the " +
+      "answer then carries `running: true` and no outcome. Do not fire it again; read it with `cron_runs`.",
     {
-      jobId: z.string().min(1).describe("Job id returned by cron_create or cron_list."),
+      ...jobIdShape,
       wait: z.boolean().optional().describe(
-        "Wait for the run's outcome. Default true (carries `result`); false returns right after dispatch.",
+        "Wait for the run's outcome, 45 s at most. Default true (carries `result`); false returns right after dispatch.",
       ),
     },
     async input => {
       try {
-        const outcome = await cronScheduler.run(
-          input.jobId,
-          input.wait === undefined ? undefined : { wait: input.wait },
+        const jobId = requiredJobId("cron_run", input)
+        assertJobReachable(jobId)
+        const outcome = await settledInTime(
+          cronScheduler.run(jobId, input.wait === undefined ? undefined : { wait: input.wait }),
         )
-        return {
-          content: [{ type: "text", text: JSON.stringify({ jobId: input.jobId, ...outcome }) }],
+        const { running, runningSessionId } = cronScheduler.runState(jobId)
+        const body = {
+          jobId,
+          // Only a run this call started can outlive the bound: a refused one answers at once.
+          ...(outcome ?? { fired: true, ...(runningSessionId ? { sessionId: runningSessionId } : {}) }),
+          ...(outcome === undefined || running ? { running: true, hint: RUN_IN_PROGRESS_HINT } : {}),
         }
+        return { content: [{ type: "text", text: JSON.stringify(body) }] }
       } catch (err) {
         return {
           content: [

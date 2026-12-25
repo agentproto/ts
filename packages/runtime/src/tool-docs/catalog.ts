@@ -45,7 +45,7 @@ export const catalogToolDoc = defineToolFamilyDoc({
       ],
       returns: "`routes[].ref` (accepted as a model by spawn tools), `runnable`, `eligibleProfiles` and `adapters`.",
       pitfalls: [
-        "`runnable` depends on the profiles configured on this host, not just on the catalog.",
+        "`runnable` depends on the profiles configured on this host, not just on the catalog. A row can be runnable with no `eligibleProfiles`: with `harness` set, that harness logs in by itself or serves the model without a credential.",
         "Rows are compact by default; `full: true` adds pricing and limits. `limit` is capped at 200.",
         "It needs a catalog lister wired into the daemon; otherwise it returns an error saying it is not enabled.",
       ],

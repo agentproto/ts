@@ -47,7 +47,18 @@ early; see "What's live vs. roadmap" below.
 
 ## Quick start
 
-Before you start: Node.js 20.9 or newer. `agentproto install <harness>`
+On a machine with nothing installed (macOS or Linux, no Homebrew or sudo
+needed; on Windows use [`install.ps1`](./scripts/bootstrap/install.ps1)):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
+```
+
+The [getting started guide](./docs/cli/getting-started.md) goes on from there,
+including a [first session on a free model](./docs/cli/getting-started.md#try-it-for-free),
+with no account.
+
+With npm instead, you need Node.js 20.9 or newer. `agentproto install <harness>`
 installs that harness's CLI when missing — `claude-code` when `claude` is
 absent, `opencode` at the version its adapter pins — then the agentproto
 adapter and its ACP bridge; when run interactively it offers to sign you in.
@@ -125,9 +136,7 @@ agentproto policy ack <policyId> --approve    # or --reject
 ```
 
 See [docs/cli/guides/gates.md](./docs/cli/guides/gates.md) for gates in depth
-and [agentproto.sh](https://agentproto.sh) for the pitch. A one-line bootstrap
-script also exists (`scripts/bootstrap/install.sh` on macOS/Linux — no
-Homebrew or sudo needed, `install.ps1` on Windows).
+and [agentproto.sh](https://agentproto.sh) for the pitch.
 
 ## What's live vs. roadmap
 

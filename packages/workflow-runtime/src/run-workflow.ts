@@ -188,6 +188,17 @@ export class WorkflowCancelledError extends Error {
   }
 }
 
+/**
+ * An approval with `on_timeout: cancel` timed out: the run is over. Unlike any
+ * other failure of an item, a tolerant fan-out does not collect it.
+ */
+class ApprovalTimeoutCancelError extends WorkflowCancelledError {
+  constructor(stepId: string, timeoutMs: number | undefined) {
+    super(stepId)
+    this.message = `approval step '${stepId}' timed out after ${timeoutMs}ms: run cancelled (on_timeout: cancel)`
+  }
+}
+
 interface RunState {
   readonly input: unknown
   readonly steps: Record<string, unknown>
@@ -808,6 +819,7 @@ async function spawnOrResolveSession(
         ...(route !== undefined ? { route } : {}),
         ...(step.agentTools !== undefined ? { agentTools: step.agentTools } : {}),
         ...(step.agentWarnings !== undefined ? { agentWarnings: step.agentWarnings } : {}),
+        ...(step.agentNativeTools !== undefined ? { agentNativeTools: step.agentNativeTools } : {}),
         ...(b.index !== undefined ? { stepKey: `${step.id}[${b.index}]` } : {}),
       })
     } catch (err) {
@@ -1513,7 +1525,7 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: out } : out
           breaker.settle()
         } catch (err) {
-          if (!tolerant) {
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) {
             failed = true
             throw err
           }
@@ -1569,7 +1581,8 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: prev } : prev
           breaker.settle()
         } catch (err) {
-          if (!tolerant) throw err
+          if (err instanceof ApprovalTimeoutCancelError) next = items.length // no new item starts
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) throw err
           results[idx] = { status: "rejected", index: idx, item: items[idx], error: errorMessage(err) }
           reportItemFailure(err, wrapped, stageId)
           breaker.settle(err)
@@ -1675,6 +1688,7 @@ async function execStepBody(
             ...(step.artifacts !== undefined ? { artifacts: step.artifacts } : {}),
             ...(card !== undefined ? { card } : {}),
             ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+            ...(step.onTimeout !== undefined ? { onTimeout: step.onTimeout } : {}),
           })
         : true
       // A bare boolean is a host that doesn't record who decided — normalize
@@ -1682,6 +1696,9 @@ async function execStepBody(
       // `who`.
       const decision: ApprovalDecision =
         typeof raw === "boolean" ? { approved: raw, who: "host" } : raw
+      if (step.onTimeout === "cancel" && !decision.approved && decision.who === "timeout") {
+        throw new ApprovalTimeoutCancelError(step.id, step.timeoutMs)
+      }
       const approved = decision.approved
       const followups = approved
         ? (step.onApprove ?? [])
@@ -1982,7 +1999,7 @@ async function runWorkflowInner(
   let lastId: string | undefined
   let bodyFailed = false
   try {
-    for (const step of workflow.steps) {
+    for (const [i, step] of workflow.steps.entries()) {
       const out = await execStep(step, ctx, undefined, undefined)
       state.steps[step.id] = out
       completeStep(ctx, step.id, out)
@@ -1990,6 +2007,12 @@ async function runWorkflowInner(
       // rather than holding them until the run ends (or an approval resolves).
       if (ownsScope && workflow.reusesSessions === false) await releaseScope(ctx)
       lastId = step.id
+      if (step.kind === "approval" && step.endsWorkflow?.(out as ApprovalDecision)) {
+        for (const id of new Set(skippableStepIds(workflow.steps.slice(i + 1)))) {
+          ctx.onStepSkipped?.(id, { reason: "branch-not-taken", branchId: step.id })
+        }
+        break
+      }
     }
     await checkOutputsFiles(workflow.outputsFiles, ctx, workflow.id, lastId)
   } catch (err) {

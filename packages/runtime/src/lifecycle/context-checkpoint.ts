@@ -36,7 +36,9 @@ import {
   type HandoffRegistry,
   type HandoffReply,
 } from "./checkpoint-extract.js"
+import { boundaryFromMeta } from "../apps/boundary.js"
 import type { SessionDescriptor } from "../sessions/types.js"
+import { isClosedSession } from "../apps/door/closed-session.js"
 import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "../transcripts/transcript-export.js"
 import { sessionEventsPath, sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
@@ -382,7 +384,9 @@ export async function buildContextCheckpoint(
   const checkpointId = `ckpt_${desc.id}_${Date.now()}`
   const checkpointPath = checkpointFilePath(desc.id, checkpointId, opts.baseDir)
 
-  const gitStatus = sectionsReq.gitStatus ? await captureGitStatus(desc.cwd) : undefined
+  // The session of an app works on the app's own files: its checkpoint has no git status.
+  const wantsGitStatus = sectionsReq.gitStatus && boundaryFromMeta(desc.meta) === undefined && !isClosedSession(desc.id)
+  const gitStatus = wantsGitStatus ? await captureGitStatus(desc.cwd) : undefined
   // Read BEFORE the handoff turn so the digest and extraction describe the
   // work itself, not the handoff exchange.
   const { messages, digest: recentDigest } = await readTranscript(desc.id, opts.baseDir, opts.untilSeq)
@@ -404,7 +408,7 @@ export async function buildContextCheckpoint(
         : "(no changed files captured)",
     )
   }
-  if (sectionsReq.gitStatus) put("gitStatus", gitStatus ?? "(not a git repository)")
+  if (wantsGitStatus) put("gitStatus", gitStatus ?? "(not a git repository)")
   if (sectionsReq.tests) put("tests", buildTestsSection(messages, desc, reply, opts.sources))
   if (sectionsReq.errors) {
     put("errors", extractLastError(messages) ?? desc.lastTurnErrorMessage ?? desc.lastError)

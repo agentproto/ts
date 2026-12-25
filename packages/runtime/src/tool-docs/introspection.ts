@@ -21,7 +21,18 @@ export const introspectionToolDoc = defineToolFamilyDoc({
     "Call `role_list` before spawning with a role, and `capabilities_inventory` to see MCP servers and skills.",
     "Call `tool_calls_list` with a `sessionId` to see what that session ran, or with no session for the latest calls across sessions.",
   ],
-  cliCommands: [],
+  cliCommands: [
+    {
+      verb: "tools",
+      command: "agentproto tools --json",
+      note: "Lists the daemon tools this caller may call, with `name`, `description`, `inputSchema` and `access`: the same list `/mcp` gives the same caller. Needs a running daemon.",
+    },
+    {
+      verb: "call",
+      command: "agentproto call tool_help --name agent_start",
+      note: "Calls one daemon tool by its MCP name through the same per-caller path as `/mcp`. One `--<field>` option per scalar input field; `--input <@file.json|json>` for the rest; `agentproto call <name> --help` lists the options.",
+    },
+  ],
   seeAlso: ["ap-tool-index", "agent", "session-lifecycle", "ap-import-mcp"],
   tools: {
     tool_help: {

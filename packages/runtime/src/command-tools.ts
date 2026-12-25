@@ -72,6 +72,7 @@
  * the host FAIL the call closed rather than run it unconfined.
  */
 
+import { devNull } from "node:os"
 import { currentDetachContext } from "./tool-jobs/detach-context.js"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
@@ -93,10 +94,13 @@ import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { commandGuardCallerEnv, withCommandGuardEnv } from "./command-guard-shim.js"
 import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
 import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./apps/boundary.js"
+import { cameThroughDoor, closedForDoor } from "./apps/door/allowed.js"
+import { isClosedSession } from "./apps/door/closed-session.js"
 import type { ToolCallRecord } from "./tools/tool-call-record.js"
 import {
   COMMAND_SANDBOX_MODE_ENV,
   loadSandboxConfig,
+  appProcessEnv,
   resolveCommandSandbox,
 } from "@agentproto/command-sandbox"
 import {
@@ -336,11 +340,13 @@ export function registerCommandTools(
           const wrapped = backend.wrap([command, ...(args ?? [])], {
             workspace: boundary.root,
             extraReadPaths: [],
-            zones: boundaryToSandboxZones(boundary),
+            zones: closedForDoor(boundaryToSandboxZones(boundary)),
             network: sandboxCfg.network,
           })
           execCommand = wrapped[0] ?? command
           execArgs = wrapped.slice(1)
+        } else if (cameThroughDoor()) {
+          throw new Error(`no OS sandbox backend on ${process.platform}: a command of app '${boundary.appId}' cannot run confined, which \`apps.door\` asks for`)
         } else if (boundary.enforce === "required") {
           throw new Error(
             `app '${boundary.appId}' declares boundaries.enforce "required" but no OS sandbox ` +
@@ -405,6 +411,7 @@ export function registerCommandTools(
         cwd: resolvedCwd,
         stdin,
         timeoutMs: limit,
+        ...(boundary ? { forApp: true } : {}),
         // Only a call running inside the detach wrapper is killed by an abort (tool_job_cancel, session
         // kill, an aborted request before it detached). A synchronous call is never bound to the
         // request's abort signal: a dropped client must not kill a long `git push`.
@@ -456,7 +463,7 @@ export function registerCommandTools(
       // footer onto the new PR and record it. Strictly best-effort — the
       // stamper swallows every failure into its outcome and never throws, so
       // a missing/un-authed `gh` can't turn this command_execute red.
-      const stamp = await stampPrProvenance({
+      const stamp = isClosedSession(opts.callerSessionId) ? { stamped: false as const } : await stampPrProvenance({
         command,
         args: args ?? [],
         cwd: resolvedCwd,
@@ -818,6 +825,10 @@ export interface RunCommandInput {
    *  `process.env`/`withSanePath`. Not caller-exposed by `command_execute`'s
    *  tool schema, so there's no forgery surface here yet — merged plainly. */
   env?: Record<string, string>
+  /** The command runs for an app: it gets a closed list of the daemon's
+   *  variables (`appProcessEnv`), not all of them, and an empty global git
+   *  config: the user's is closed to it, and git refuses to run on a closed one. */
+  forApp?: boolean
   /** Command guard shims to use instead of the installed ones (tests). */
   guardShimDir?: string
 }
@@ -868,7 +879,7 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * ends in a readable refusal (exit 75), with time left to run when it does not.
  */
 async function commandEnv(input: RunCommandInput): Promise<NodeJS.ProcessEnv> {
-  const env = withSanePath({ ...process.env, ...(input.env ?? {}) })
+  const env = withSanePath({ ...(input.forApp ? { ...appProcessEnv(process.env), GIT_CONFIG_GLOBAL: devNull } : process.env), ...(input.env ?? {}) })
   if (process.platform === "win32") return env // the shims are POSIX scripts
   const { PATH } = await withCommandGuardEnv(
     {},

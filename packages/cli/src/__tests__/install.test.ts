@@ -12,9 +12,9 @@
  *   - `./setup.js` → `runSetup` (no-op; we don't exercise the setup pipeline)
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 
 const { resolveAdapterMock, spawnMock, runSetupMock, binOnPathMock, commandOnPathMock } =
   vi.hoisted(() => ({
@@ -429,7 +429,8 @@ function fakeClaudeCodeHandle() {
 /** spawn stub dispatching on the invoked command: the version_check probe
  *  runs `bash -lc <cmd>` (stdio pipes); the install step runs `npm install`.
  */
-function spawnDispatch(bash: { code: number; stdout?: string }) {
+/** `program`: the exit code of the installed program, run by its own path. */
+function spawnDispatch(bash: { code: number; stdout?: string }, program = 0) {
   spawnMock.mockImplementation((cmd: string) => {
     if (cmd === "bash") {
       return {
@@ -449,7 +450,7 @@ function spawnDispatch(bash: { code: number; stdout?: string }) {
     const child = {
       on: () => {},
       once: (event: string, cb: (c: number) => void) => {
-        if (event === "exit") queueMicrotask(() => cb(0))
+        if (event === "exit") queueMicrotask(() => cb(cmd.startsWith("/") ? program : 0))
         return child
       },
       stdout: { on: () => {} },
@@ -498,6 +499,103 @@ describe("agentproto install — version_check presence gating", () => {
     expect(spawnMock.mock.calls.find(([c]) => c === "npm")).toBeUndefined()
     expect(io.out.join("")).toMatch(/already installed \(version 0\.75\.1\)/)
     io.restore()
+  })
+
+  it("installs again only a package whose own program does not start, whatever the version check says", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-silent-"))
+    // Where the bootstrap installer puts it; its commands are not on PATH here.
+    const prefix = join(root, ".agentproto/npm")
+    const pkg = join(prefix, "lib/node_modules/@acme/agent")
+    mkdirSync(pkg, { recursive: true })
+    mkdirSync(join(prefix, "bin"))
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@acme/agent", version: "1.0.0", bin: { agent: "cli.js" } }))
+    writeFileSync(join(pkg, "cli.js"), "")
+    symlinkSync("../lib/node_modules/@acme/agent/cli.js", join(prefix, "bin/agent"))
+    vi.stubEnv("PATH", "/usr/bin")
+    vi.stubEnv("HOME", root)
+    try {
+      resolveAdapterMock.mockResolvedValue({
+        ...fakeHandle("agent"),
+        handle: {
+          name: "agent", bin: "npx", bin_args: ["-y", "@acme/agent@1.0.0"],
+          install: [{ method: "npm", package: "@acme/agent@1.0.0", global: true }],
+          version_check: { cmd: "agent --version", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=1.0.0" },
+        },
+      })
+      const install = async (check: number, program: number) => {
+        spawnMock.mockReset()
+        spawnDispatch({ code: check, stdout: check === 0 ? "1.0.0" : "" }, program)
+        const io = captureStdio()
+        const code = await runInstall(["agent"])
+        io.restore()
+        return { code, out: io.out.join(""), err: io.err.join(""), npm: spawnMock.mock.calls.some(([c]) => c === "npm") }
+      }
+      // The check looks elsewhere: said, and never a reason to install again.
+      for (let run = 0; run < 2; run++) {
+        const misplaced = await install(127, 0)
+        expect(misplaced).toMatchObject({ code: 0, npm: false })
+        expect(misplaced.out).toContain("already installed")
+        expect(misplaced.err).toContain("is installed and starts, but the version check of 'agent' does not find it (check exited 127)")
+      }
+      // The program does not start, before nor after the steps: a failure, even with a check that passes.
+      for (const check of [127, 0]) {
+        const broken = await install(check, 1)
+        expect(broken).toMatchObject({ code: 1, npm: true })
+        expect(broken.out).toContain("does not start (exit 1). Installing it again.")
+        expect(broken.out).not.toContain("'agent' installed.")
+        expect(broken.err).toContain("is installed but does not start (exit 1)")
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("an npx adapter is installed when its exact npm package is, whatever command answers the version check", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-pin-"))
+    const npm = (name: string, version: string): string => {
+      const prefix = join(root, name)
+      const pkg = join(prefix, "lib/node_modules/@opencode/cli")
+      mkdirSync(join(pkg, "bin"), { recursive: true })
+      mkdirSync(join(prefix, "bin"))
+      writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version, bin: { opencode: "bin/x", opencode2: "bin/x" } }))
+      writeFileSync(join(pkg, "bin/x"), "")
+      symlinkSync("../lib/node_modules/@opencode/cli/bin/x", join(prefix, "bin/opencode"))
+      return join(prefix, "bin")
+    }
+    const curl = join(root, "curl/bin")
+    mkdirSync(curl, { recursive: true })
+    writeFileSync(join(curl, "opencode"), "")
+    const [good, stale] = [npm("good", "2.6.7"), npm("stale", "2.6.6")]
+    vi.stubEnv("HOME", root)
+    try {
+      for (const [path, installs] of [[[curl], true], [[stale], true], [[good], false], [[curl, good], false], [[stale, good], false]] as const) {
+        vi.stubEnv("PATH", path.join(delimiter))
+        spawnMock.mockReset()
+        resolveAdapterMock.mockResolvedValue({
+          ...fakeHandle("opencode"),
+          handle: {
+            name: "opencode", bin: "npx", bin_args: ["-y", "@opencode/cli@2.6.7", "acp"],
+            install: [{ method: "npm", package: "@opencode/cli@2.6.7", global: true }],
+            version_check: { cmd: "opencode --version", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=2.6.7" },
+          },
+        })
+        // The check always answers with the right version: the curl binary does too.
+        spawnDispatch({ code: 0, stdout: "2.6.7\n" })
+        const io = captureStdio()
+
+        // The mocked npm installs nothing: still out of reach is a failure.
+        expect(await runInstall(["opencode"])).toBe(installs ? 1 : 0)
+
+        expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(installs)
+        expect(io.out.join("").includes("not the npm package it runs, @opencode/cli@2.6.7")).toBe(installs)
+        expect(io.err.join("").includes("apps cannot start 'opencode'")).toBe(installs)
+        io.restore()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
@@ -618,13 +716,68 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(io.out.join("")).toContain("auth.source claude-code-oauth")
   })
 
+  it("installs the missing Codex CLI too, and offers its sign-in command", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    spawnExits(0)
+    const io = captureStdio()
+
+    const code = await runInstall(["codex"])
+    io.restore()
+
+    expect(code).toBe(0)
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain("install -g @openai/codex")
+    expect(io.out.join("")).toContain("codex login")
+    expect(io.out.join("")).not.toContain("not on PATH")
+  })
+
+  it("leaves a Codex CLI that is already there alone, and installs nothing on --dry-run", async () => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+    binOnPathMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const io = captureStdio()
+
+    await runInstall(["codex"])
+    await runInstall(["codex", "--dry-run"])
+    io.restore()
+
+    expect(spawnMock).not.toHaveBeenCalled()
+    expect(io.out.join("")).toContain("would run npm install -g @openai/codex")
+  })
+
+  it.each([
+    { from: "a global install", entry: "/p/lib/node_modules/@agentproto/cli/dist/cli.mjs", where: "/p/bin" },
+    { from: "npx or a checkout", entry: "/work/cli.mjs", where: "npm's global directory (see `npm prefix -g`)" },
+  ])("says where the CLI went when this terminal does not see it, run from $from", async ({ entry, where }) => {
+    resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+    binOnPathMock.mockResolvedValue(false)
+    spawnExits(0)
+    const io = captureStdio()
+    const argv1 = process.argv[1]!
+    process.argv[1] = entry
+    try {
+      expect(await runInstall(["codex"])).toBe(0)
+    } finally {
+      process.argv[1] = argv1
+      io.restore()
+    }
+    expect(io.out.join("")).toContain(`\`codex\` was installed in ${where}`)
+    expect(io.out.join("")).not.toContain("Install it:")
+  })
+
+  it("installNextSteps: a CLI just installed outside this terminal's PATH is not called missing", () => {
+    const text = installNextSteps("codex", { bin: "codex", install: "npm i -g @openai/codex" }, "/p/bin")
+    expect(text).toContain("`codex` was installed in /p/bin")
+    expect(text).not.toContain("Install it:")
+  })
+
   it("installs the missing OpenCode CLI at the adapter's pinned version", async () => {
     const adapter = fakeHandle("opencode")
     resolveAdapterMock.mockResolvedValue({
       ...adapter,
       handle: {
         ...adapter.handle,
-        install: [{ method: "npm", package: "opencode-ai@1.19.6", global: true }],
+        install: [{ method: "npm", package: "@opencode/cli@2.6.7", global: true }],
       },
     })
     spawnExits(0)
@@ -636,7 +789,7 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(code).toBe(0)
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain(
-      "install -g --allow-scripts=opencode-ai opencode-ai@1.19.6",
+      "install -g --allow-scripts=@opencode/cli @opencode/cli@2.6.7",
     )
     expect(io.out.join("")).toContain("opencode auth login")
   })

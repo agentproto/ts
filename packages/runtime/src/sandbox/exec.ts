@@ -17,8 +17,8 @@
  * implemented seam yet) and are expected to return a non-zero exit as a
  * RESULT, not a throw. This module is the tool layer only: resolve the
  * provider, procure the box handle (attach when `sandboxId` is given, an
- * EPHEMERAL box otherwise — always stopped at the end of the call, success
- * or failure, so a sandboxId-less exec never leaks a live box), run, then
+ * EPHEMERAL box otherwise — always stopped at the end of the call, success,
+ * failure or cancel, so a sandboxId-less exec never leaks a live box), run, then
  * truncate the streams for display before returning.
  */
 
@@ -117,6 +117,7 @@ export type SandboxExecResult =
         | "sandbox_provider_not_found"
         | "sandbox_no_exec"
         | "sandbox_exec_failed"
+        | "sandbox_exec_cancelled"
         | "sandbox_no_connect"
         | "sandbox_exec_invalid_input"
         | "sandbox_exec_env_profile"
@@ -142,6 +143,22 @@ export interface ExecSandboxCommandOptions extends EnvProfilesDeps {
   /** Injectable resolver — defaults to the same creds-backed resolver
    *  `sandbox_attach` uses. Override for tests. */
   resolveSandboxProvider?: SandboxProviderResolver
+  /** Aborted when the caller gives up on the call (client disconnect, job
+   *  cancel). Destroys the EPHEMERAL box this call booted. Ignored when
+   *  `sandboxId` is given: that box is not this call's to destroy. */
+  signal?: AbortSignal
+}
+
+/** Settle like `work`, or reject as soon as `signal` aborts. `work` itself is
+ *  not stopped; its late outcome is ignored. */
+function orAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new Error("cancelled"))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener("abort", onAbort, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
 }
 
 const kb = (bytes: number): string => `${Math.ceil(bytes / 1024)} KB`
@@ -292,6 +309,17 @@ export async function execSandboxCommand(
 
   const spec: SandboxSpec = { provider: opts.provider, config: {} }
 
+  // Ephemeral ownership: a box booted here is stopped before every return.
+  // Only then does a cancel apply. It is never handed to connect(), whose
+  // failure path may destroy the box on some providers.
+  const ephemeral = opts.sandboxId === undefined
+  const signal = ephemeral ? deps.signal : undefined
+  const cancelled: SandboxExecResult = {
+    ok: false,
+    code: "sandbox_exec_cancelled",
+    message: "sandbox_exec: the call was cancelled before the command finished.",
+  }
+
   // Procure the box. sandboxId given → attach (connect, never stop). None →
   // boot an ephemeral box and own its teardown for the rest of this call.
   let booted
@@ -339,9 +367,13 @@ export async function execSandboxCommand(
         message: `sandbox_exec: provider "${opts.provider}" has no boot() — cannot procure an ephemeral box for the command.`,
       }
     }
+    if (signal?.aborted) return cancelled
     try {
-      booted = await handle.provider.boot(spec, { env: {} })
+      // Awaited to its end even when cancelled: until boot() settles, only the
+      // provider knows the box, and it reclaims it if boot() throws.
+      booted = await handle.provider.boot(spec, { env: {}, ...(signal ? { signal } : {}) })
     } catch (err) {
+      if (signal?.aborted) return cancelled
       return {
         ok: false,
         code: "sandbox_exec_failed",
@@ -352,10 +384,6 @@ export async function execSandboxCommand(
       }
     }
   }
-
-  // Ephemeral ownership: whatever happens from here (missing exec
-  // capability, throwing exec) the box is stopped before the return.
-  const ephemeral = opts.sandboxId === undefined
 
   if (!booted.exec) {
     const message =
@@ -376,10 +404,12 @@ export async function execSandboxCommand(
   }
 
   try {
+    if (signal?.aborted) return cancelled
     for (const f of files) {
       try {
-        await booted.writeFile!(f.path, f.data)
+        await orAborted(booted.writeFile!(f.path, f.data), signal)
       } catch (err) {
+        if (signal?.aborted) return cancelled
         return {
           ok: false,
           code: "sandbox_exec_failed",
@@ -390,12 +420,15 @@ export async function execSandboxCommand(
         }
       }
     }
-    const result = await booted.exec({
-      command: opts.command,
-      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-      ...(env !== undefined ? { env } : {}),
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    })
+    const result = await orAborted(
+      booted.exec({
+        command: opts.command,
+        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+        ...(env !== undefined ? { env } : {}),
+        ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+      }),
+      signal,
+    )
     // Redact BEFORE truncating, so a secret straddling the cut isn't half-shown.
     const stdout = truncateStream(redact(result.stdout))
     const stderr = truncateStream(redact(result.stderr))
@@ -412,6 +445,7 @@ export async function execSandboxCommand(
       },
     }
   } catch (err) {
+    if (signal?.aborted) return cancelled
     return {
       ok: false,
       code: "sandbox_exec_failed",
@@ -527,7 +561,7 @@ export function registerSandboxExecTool(
       "code plus captured stdout/stderr to the host session — without moving the whole " +
       "agent session into the box (that is `agent_start({ sandbox })`). Without " +
       "`sandboxId`, boots a fresh EPHEMERAL box, runs the command, then ALWAYS tears " +
-      "it down, success or non-zero exit or failure. With `sandboxId`, attaches to the " +
+      "it down, success, non-zero exit, failure or cancelled call. With `sandboxId`, attaches to the " +
       "existing box and leaves it exactly as found (never stops or pauses it). " +
       "`cwd` is absolute INSIDE the box, `env` applies to this command only (use " +
       "`envProfiles` to inject a stored credential by auth profile id without ever seeing it; " +
@@ -538,12 +572,13 @@ export function registerSandboxExecTool(
       "errors, and errors show at most 200 chars of the command. Use `list_sandbox_providers` to see " +
       "available providers and `setup_sandbox_provider` to configure credentials first.",
     sandboxExecInputShape,
-    async input => {
+    async (input, extra) => {
       const result = await execSandboxCommand(
         sandboxExecChoicesFromInput(input),
         {
           ...(opts.resolveSandboxProvider ? { resolveSandboxProvider: opts.resolveSandboxProvider } : {}),
           ...opts.envProfiles,
+          ...(extra?.signal ? { signal: extra.signal } : {}),
         },
       )
       if (!result.ok) {

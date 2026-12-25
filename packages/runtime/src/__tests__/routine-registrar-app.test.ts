@@ -231,6 +231,7 @@ describe("app routines in the routine registrar", () => {
         return { content: [{ text: "ok" }] }
       },
       appRoutines: () => [f.source],
+      appRoutineEnabled: () => true,
     })
     expect((await registrar.trigger("@acme/batch-runner/nightly")).ok).toBe(true)
     expect(calls[0]?.[0]).toBe("workflow_run_file")

@@ -20,6 +20,7 @@
  * caller left unspecified.
  */
 
+import { isHostChosenModel } from "../apps/host-chosen-model.js"
 import { isAbsolute, join, resolve as resolvePath } from "node:path"
 import { existsSync } from "node:fs"
 import { loadAgent } from "@agentproto/agent"
@@ -27,7 +28,8 @@ import { exposedToolOptIn, toolDenyGrants } from "@agentproto/operator"
 import type { Grant } from "@agentproto/policy"
 import { stripOwner } from "@agentproto/app"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
+import { projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps, type AgentSpawnProjection } from "../agent-projection.js"
+import { NativeToolsDeclarationError } from "../tools/native-tools/declared.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "../action-hooks/clerk-on-entry.js"
 import { parseAgentMemoryBinding, type AgentMemoryBinding } from "../memory/stores.js"
@@ -48,7 +50,7 @@ export interface ResolvedAgentManifestPath {
 
 export interface AgentManifestRefError {
   readonly ok: false
-  readonly code: "no_agent_ref" | "agent_manifest_unresolved" | "agent_manifest_unreadable"
+  readonly code: "no_agent_ref" | "agent_manifest_unresolved" | "agent_manifest_unreadable" | "agent_native_tools_invalid"
   readonly message: string
 }
 
@@ -107,6 +109,8 @@ export interface AgentManifestSpawnDefaults {
   readonly skills?: string[]
   /** Gateway allowlist (`?allowTools=`). */
   readonly tools?: string[]
+  /** The manifest gives the agent none of the harness's built-in tools. */
+  readonly nativeTools?: "none"
   /** Filters on the manifest's non-daemon MCP servers, mounted on the matching
    *  imports at spawn (`importMountsForToolFilters`). */
   readonly importToolFilters?: Record<string, { allowTools?: string[]; denyTools?: string[] }>
@@ -161,16 +165,18 @@ export async function loadAgentManifestDefaults(
   const caps = await projectionCapsFor(opts.resolveAgentAdapter, opts.adapter)
   const manifestHooks = manifestClerkHook(loaded.handle.metadata, loaded.handle.on)
   const memory = parseAgentMemoryBinding(loaded.handle.memory)
-  const model = typeof loaded.handle.model === "string" ? loaded.handle.model : undefined
+  const model = typeof loaded.handle.model === "string" && !isHostChosenModel(loaded.handle.model) ? loaded.handle.model : undefined
   const denyGrants = toolDenyGrants(loaded.handle.tools ?? [])
   const optIn = exposedToolOptIn(loaded.handle.tools ?? [])
   const delegatesTo = resolveManifestDelegatesTo(loaded.handle.delegates_to)
-  const projected = projectAgentToSpawn(
-    await withToolsDeclared({ path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) }),
-    caps,
-    opts.modelOverride,
-    { importFiltersApplied: true },
-  )
+  const input = await withToolsDeclared({ path, handle: loaded.handle, body: loaded.body, ...(model !== undefined ? { model } : {}) })
+  let projected: AgentSpawnProjection
+  try {
+    projected = projectAgentToSpawn(input, caps, opts.modelOverride, { importFiltersApplied: true })
+  } catch (err) {
+    if (err instanceof NativeToolsDeclarationError) return { ok: false, code: err.code, message: `agent_start: ${err.message}` }
+    throw err
+  }
   const importToolFilters = Object.fromEntries(
     Object.entries(projected.servers ?? {}).filter(([server]) => server !== "agentproto"),
   )
@@ -185,6 +191,7 @@ export async function loadAgentManifestDefaults(
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
+      ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(Object.keys(importToolFilters).length > 0 ? { importToolFilters } : {}),
       ...(manifestHooks !== undefined ? { hooks: manifestHooks } : {}),
       ...(memory !== undefined ? { memory } : {}),

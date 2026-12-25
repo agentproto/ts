@@ -28,7 +28,7 @@ import type {
   AppSetupWhen,
 } from "./types.js"
 import { APP_APPROVAL_CATEGORIES } from "./types.js"
-import { parseVersionRange } from "./version-range.js"
+import { isRelease, parseVersionRange } from "./version-range.js"
 import { EXPOSED_TOOL_NAME_MAX, parseExposedTools } from "./exposed-tools.js"
 
 export const APP_PLACEMENTS: readonly AppPlacement[] = ["local", "box", "any", "split"]
@@ -93,7 +93,7 @@ function bool(v: unknown, key: string, fail: Fail): boolean {
 }
 
 const REQUIREMENT_KEYS = new Set(["id", "version", "workflows", "tools", "optional"])
-const REQUIRES_KEYS = new Set(["browser", "fs", "gpu", "secrets", "apps"])
+const REQUIRES_KEYS = new Set(["agentproto", "browser", "fs", "gpu", "secrets", "apps"])
 // Verbatim `requires.apps[].tools` item pattern from AIP-53 APP.schema.json: `<prefix>_<n>`.
 const REQUIRED_TOOL_NAME_RE = /^[a-z][a-z0-9]{1,15}_[a-zA-Z0-9-](?:[a-zA-Z0-9_-]*[a-zA-Z0-9-])?$/
 
@@ -976,7 +976,7 @@ export function normalizeManifestFields(
   if (r !== undefined) {
     if (Array.isArray(r)) {
       if (!r.every(e => typeof e === "string")) {
-        throw fail("'requires' must be an array of strings or an object { browser, fs, gpu, secrets, apps }.")
+        throw fail("'requires' must be an array of strings or an object { agentproto, browser, fs, gpu, secrets, apps }.")
       }
       requires = [...r] as string[]
       requirements = { ...requirements, apps: requires }
@@ -987,7 +987,14 @@ export function normalizeManifestFields(
         throw fail(`'requires.${extra}' is not a supported requires field (expected ${[...REQUIRES_KEYS].join(", ")}).`)
       }
       const apps = appRequirementList(r.apps, "requires.apps", fail)
+      const agentproto = r.agentproto
+      if (agentproto !== undefined && (typeof agentproto !== "string" || !isRelease(agentproto))) {
+        throw fail(
+          `'requires.agentproto' must be a quoted release such as "2.1.0" (the oldest one the app runs on, not a range), got ${JSON.stringify(agentproto)}.`,
+        )
+      }
       requirements = {
+        ...(agentproto !== undefined ? { agentproto } : {}),
         browser: bool(r.browser, "requires.browser", fail),
         fs: bool(r.fs, "requires.fs", fail),
         gpu: bool(r.gpu, "requires.gpu", fail),
@@ -999,7 +1006,7 @@ export function normalizeManifestFields(
       const hard = apps.filter(e => e.optional !== true).map(e => e.id)
       if (hard.length > 0) requires = hard
     } else {
-      throw fail("'requires' must be an array of strings or an object { browser, fs, gpu, secrets, apps }.")
+      throw fail("'requires' must be an array of strings or an object { agentproto, browser, fs, gpu, secrets, apps }.")
     }
   }
 

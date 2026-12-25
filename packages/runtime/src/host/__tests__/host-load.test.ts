@@ -615,6 +615,70 @@ describe("buildHostLoadReport", () => {
     expect(r.processes![0]!.memoryBytes).toBeGreaterThanOrEqual(r.processes!.at(-1)!.memoryBytes)
   })
 
+  describe("orphan ownership", () => {
+    async function owners(rows: ProcRow[], over: Partial<HostProbes> = {}) {
+      const sample = await collectHostSample(
+        fakeProbes({ table: async () => [...TABLE, ...rows], cwds: async () => new Map(), ...over }),
+        SESSIONS,
+        { uid: 501, daemonPid: 10 },
+      )
+      const r = buildHostLoadReport(sample, { sessions: SESSIONS, detail: "full", uid: 501, daemonPid: 10, homeDir: "/Users/me" })
+      return { r, kind: new Map(r.processes!.map(p => [p.pid, p.owner.kind])) }
+    }
+    const DAY = 86_400
+
+    it("does not count unrelated launchd daemons and apps as orphans, even old and busy ones", async () => {
+      const unrelated = [
+        "/opt/homebrew/opt/postgresql@16/bin/postgres -D /opt/homebrew/var/postgresql@16",
+        "/opt/homebrew/bin/ollama serve",
+        "/opt/homebrew/bin/syncthing serve --no-browser",
+        "/opt/homebrew/bin/node /Users/me/tools/bot/server.js",
+        "/opt/homebrew/bin/python3 /Users/me/next/sync.py",
+        "/Users/me/.local/bin/updater --watch vite",
+        "-zsh",
+      ].map((args, i) => row(1000 + i, 1, args, { elapsedSec: DAY, cpuPercent: 50 }))
+      const { r, kind } = await owners(unrelated, { listeners: async () => "p1001\nn*:11434\n" })
+      for (const u of unrelated) expect([u.args, kind.get(u.pid)]).toEqual([u.args, "other"])
+      const flagged = r.warnings.filter(w => w.kind === "orphan").flatMap(w => w.pids ?? [])
+      expect(flagged.filter(pid => pid >= 1000)).toEqual([])
+    })
+
+    it("still counts what a dead session left behind and orphaned build tools", async () => {
+      const { kind } = await owners(
+        [
+          row(2000, 1, "node /Users/me/.agentproto/adapter-config/sess_dead/cli.js"),
+          row(2001, 2000, "/bin/sleep 999"),
+          row(2002, 1, "/opt/homebrew/bin/node /Users/me/tools/server.js"),
+          row(2003, 1, "node (vitest 3)"),
+          row(2004, 1, "node /r/node_modules/typescript/bin/tsc --noEmit"),
+          row(2005, 1, "/r/node_modules/@esbuild/darwin-arm64/bin/esbuild --service=0.25.0 --ping"),
+          row(2006, 1, "next-server (v15.1.0)"),
+          row(2007, 1, "node /opt/homebrew/bin/pnpm install"),
+        ],
+        { envHints: async pids => new Map(pids.includes(2002) ? [[2002, "sess_gone"]] : []) },
+      )
+      for (let pid = 2000; pid <= 2007; pid++) expect([pid, kind.get(pid)]).toEqual([pid, "orphan"])
+    })
+
+    it("counts a reparented process whose cwd was deleted", async () => {
+      const { kind } = await owners([row(2100, 1, "node loop.js")], {
+        cwds: async () => new Map([[2100, { path: "/tmp/gone", deleted: true }]]),
+      })
+      expect(kind.get(2100)).toBe("orphan")
+    })
+
+    it("reads the env of a small leftover hidden behind many larger launchd processes", async () => {
+      const crowd = Array.from({ length: 400 }, (_, i) =>
+        row(3000 + i, 1, i % 2 ? `/System/Library/agent${i}` : `/opt/homebrew/bin/svc${i}`, { rssKib: 50_000 }),
+      )
+      const { kind } = await owners([...crowd, row(2200, 1, "node leftover.js", { rssKib: 10 })], {
+        envHints: async pids => new Map(pids.includes(2200) ? [[2200, "sess_gone"]] : []),
+      })
+      expect(kind.get(2200)).toBe("orphan")
+      expect([...kind].filter(([pid, k]) => pid >= 3000 && k === "orphan")).toEqual([])
+    })
+  })
+
   it("scopes to the visible sessions and drops other processes' warnings", async () => {
     const r = await report("full", new Set(["sess_a"]))
     expect(r.scoped).toBe(true)

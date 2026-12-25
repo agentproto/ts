@@ -1,4 +1,4 @@
-/** Reserved acts reached through HTTP routes: method + path -> act. Observation only. */
+/** Reserved acts reached through HTTP routes: method + path -> act, for the counts and for the refusal of what the operator closed. */
 
 import { routeTemplate } from "../http/request-timing.js"
 import type { ReservedAct } from "./reserved-acts.js"
@@ -43,17 +43,18 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "DELETE", path: /^\/(?:remote|tunnels)(?:\/.*)?$/, label: "DELETE /remote|tunnels/*", act: "host_exec_and_auth" },
 ]
 
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
-
 /**
- * The act of an HTTP call. A route in the table is its act; any other method
- * than GET/HEAD/OPTIONS (except `/mcp`, counted by proof elsewhere) is
- * `unclassified`, labelled with the route template (never an identifier), so a
- * new or renamed route stays visible without a change to the table.
+ * The act of an HTTP call. A route in the table is its act; a GET or HEAD is a
+ * `local_read`; any other method than OPTIONS (except `/mcp` and `/tools`, judged per tool
+ * elsewhere) is `unclassified`. Labelled with the route template (never an
+ * identifier), so a new or renamed route stays visible without a change to the
+ * table. The routes that are never closed are in `open-routes.ts`.
  */
 export function httpReservedActOf(method: string, path: string): HttpReservedRoute | undefined {
   const known = HTTP_RESERVED_ROUTES.find(r => r.method === method && r.path.test(path))
   if (known) return known
-  if (SAFE_METHODS.has(method) || path === "/mcp" || path.startsWith("/mcp/")) return undefined
+  // `/mcp` and `/tools` run the same tools: each call is judged per tool, where the tool is known.
+  if (method === "OPTIONS" || path === "/mcp" || path.startsWith("/mcp/") || path === "/tools" || path.startsWith("/tools/")) return undefined
+  if (method === "GET" || method === "HEAD") return { method, path: /./, label: `${method} ${routeTemplate(path)}`, act: "local_read" }
   return { method, path: /./, label: `${method} ${routeTemplate(path)}`, act: "unclassified" }
 }

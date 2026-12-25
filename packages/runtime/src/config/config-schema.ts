@@ -25,12 +25,12 @@ import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-conf
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
-import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"
+import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
-import { ANONYMOUS_OPERATOR_CONFIG_KEYS, ANONYMOUS_OPERATOR_SCHEMA } from "../operator-proof/config-key.js"
+import { ANONYMOUS_OPERATOR_CONFIG_KEYS, ANONYMOUS_OPERATOR_SCHEMA, ORIGIN_AS_TOKEN_SCHEMA } from "../operator-proof/config-key.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
@@ -309,7 +309,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
     identity: z
       .object({
         sessionTokens: z.enum(["off", "shadow", "enforce"]).optional(),
-        requireProof: z.array(z.literal("session:spawn")).optional(), anonymousOperator: ANONYMOUS_OPERATOR_SCHEMA.optional(),
+        requireProof: z.array(z.literal("session:spawn")).optional(), anonymousOperator: ANONYMOUS_OPERATOR_SCHEMA.optional(), originAsToken: ORIGIN_AS_TOKEN_SCHEMA.optional(),
       })
       .passthrough()
       .optional(),
@@ -752,7 +752,7 @@ const appsConfigSchema = z
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
     dataDirs: z.record(z.string(), z.string()).optional(),
-    isolated: appsIsolatedValueSchema.optional(), // validated by readIsolationSetting, not here
+    isolated: appsIsolatedValueSchema.optional(), door: appsDoorValueSchema.optional(), // read by readIsolationSetting and readDoorSetting, not validated here
     dataBinds: appDataBindsSchema.optional(),
     backup: z
       .object({
@@ -1423,7 +1423,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
@@ -2730,7 +2730,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "Per-session identity tokens",
-    help: "\"shadow\" (default): each spawned session gets a daemon-minted token on its daemon self-mount, and the daemon counts verified, claim-only, mismatching and anonymous callers (GET /identity) without refusing anything. \"enforce\": the same token, and the daemon refuses (403) a request with an unknown, malformed or revoked token (identity_unverified), a token naming another session than its claim (identity_mismatch), and a claim without token naming a session the token was delivered to (identity_unverified); anonymous callers, external identifiers and sessions on adapters or placements that get no token are never refused. The refusal applies per request; the token is minted at spawn. \"off\": no token, no observation. Minting applies to sessions spawned after the change.",
+    help: "\"shadow\" (default): each spawned session gets a daemon-minted token on its daemon self-mount, and the daemon counts verified, claim-only, mismatching and anonymous callers (GET /identity) without refusing anything. \"enforce\": the same token, and the daemon refuses (403) a request with an unknown, malformed or revoked token (identity_unverified), a token naming another session than its claim (identity_mismatch), and a claim without token naming a session other than one that could not be given a token (identity_unverified); anonymous callers, external identifiers and live sessions that could not be given a token (an adapter, a placement or a start that hands none) are never refused. The refusal applies per request; the token is minted at spawn. \"off\": no token, no observation. Minting applies to sessions spawned after the change.",
     default: "shadow",
   },
   {

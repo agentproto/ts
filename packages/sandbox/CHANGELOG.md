@@ -1,5 +1,21 @@
 # @agentproto/sandbox
 
+## 1.0.19
+
+### Patch Changes
+
+- ff5d4ba: A failed `connect()` to an existing e2b box no longer destroys it. The box is kept, and the error names it and says it still exists: a box the connect woke up is paused again, a box that was already running is left running until its lifetime ends. Only a failed `boot()` destroys the box it just created.
+
+  Providers can now implement `pause(sandboxId)`, a control-plane pause that needs no healthy daemon. The sandbox gc uses it when a dead session's box must be paused, so a box with a broken daemon is not woken again on every pass.
+
+- Updated dependencies [dba8709]
+- Updated dependencies [d5d564c]
+- Updated dependencies [57c159d]
+- Updated dependencies [659292b]
+  - @agentproto/workflow-runtime@0.25.0
+  - @agentproto/worktree@0.30.1
+  - @agentproto/secrets@2.6.3
+
 ## 1.0.18
 
 ### Patch Changes

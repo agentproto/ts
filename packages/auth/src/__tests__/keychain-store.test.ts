@@ -8,6 +8,7 @@ const { readKeychainTokenMock, writeKeychainTokenMock, deleteKeychainTokenMock }
   }))
 
 vi.mock("../token-store.js", () => ({
+  hasKeychainToken: vi.fn(),
   readKeychainToken: readKeychainTokenMock,
   writeKeychainToken: writeKeychainTokenMock,
   deleteKeychainToken: deleteKeychainTokenMock,
@@ -18,6 +19,16 @@ import { KeychainStore } from "../store/keychain-store.js"
 describe("KeychainStore", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it("stores ASCII only, and gives several lines and accents back unchanged", async () => {
+    const value = '{\n  "name": "Zoé 🔑"\n}\n'
+    const store = new KeychainStore()
+    await store.write({ path: "svc", account: "acct" }, { value, kind: "pat" })
+    const raw = writeKeychainTokenMock.mock.calls[0]?.[2] as string
+    expect(raw).toMatch(/^[\x20-\x7e]+$/)
+    readKeychainTokenMock.mockResolvedValue(raw)
+    await expect(store.read({ path: "svc", account: "acct" })).resolves.toMatchObject({ value })
   })
 
   it("unwraps an envelope slot whose kind is a foreign label (e.g. k=api-key)", async () => {

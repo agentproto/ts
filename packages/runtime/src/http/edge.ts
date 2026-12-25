@@ -6,11 +6,13 @@
  *  2. a request that carries a sandbox origin is refused (403);
  *  3. `apps.isolated` present but invalid: every `/apps/*` page and route answers 503 naming the setting;
  *  4. a request addressed to the host of an app served on its own origin (`<label>.localhost:<the port the request arrived on>`, from a direct loopback request):
- *     only the routes of THAT app go on (page, assets, manifest, icons, tool-call, link-auth, external-blob), with that origin and no other as `Origin`;
+ *     only the routes of THAT app go on (page, assets, manifest, icons, tool-call, link-auth, external-blob, and the three POSTs of a device grant
+ *     `device-grant/request|exchange|revoke`), with that origin and no other as `Origin`;
  *     plus, for a required panel only, the exact GET paths it declared (`OWN_ORIGIN_PANEL_READS`), on proof of the same origin;
  *     everything else (another app, `/mcp`, `/approvals`, `/sessions`, `?crossApp=`) is refused here. A request that goes on is marked: the later
  *     host and origin checks are written to let a marked request through, and only a marked one (`edgeVetted`);
- *  5. a request to the usual host for an app served on its own origin: its page redirects to its host; its tool routes refuse any `Origin` but its own
+ *  5. a request to the usual host for an app served on its own origin: its page redirects to its host; its device-grant routes are refused (they exist
+ *     on the app's own host only); its tool routes refuse any `Origin` but its own
  *     and, with no `Origin`, accept only a proven operator (`kind === "operator"` of `operator-proof/caller.ts`: not a claim, an anonymous call,
  *     a session, a scope or a paired device); from a tunnel or a proxy nothing of it is served;
  *  6. anything else goes on to CORS, then `validateHost`, then `guardBrowserOrigin`, exactly as before.
@@ -27,6 +29,8 @@ import { canonicalAppId, resolveInstalledAppId } from "@agentproto/apps"
 import { labelTable, labelOfApp, type IsolationSetting } from "../apps/isolated/settings.js"
 import { parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { consumerAppOf } from "../tools/exposed-tools-policy.js"
+import { markRequestApp } from "../apps/device-grant/request-app.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import { isLoopbackDirect } from "../operator-proof/loopback.js"
 import type { McpAppSandbox } from "../sandbox/mcp-app.js"
@@ -49,6 +53,8 @@ export interface IsolationInput {
   appOfRun?: (runId: string) => string | undefined
   /** The installed apps that own a workflow with this id (`workflow_start`). */
   appsOfWorkflow?: (workflowId: string) => readonly string[]
+  /** The installed app whose own agent runs the session of this record (`consumerAppOf`). */
+  agentApp?: (meta: Readonly<Record<string, string>> | undefined) => string | undefined
   /** The installed apps whose folder is this one, is inside it or contains it, by real path (`app_tunnel`). */
   appsOfDir?: (dir: string) => readonly string[]
 }
@@ -75,12 +81,13 @@ function related(a: string, b: string): boolean {
 }
 
 /** The input with the daemon's own reading of app ids (`resolveInstalledAppId`, as the routes use) and of which ids are apps. */
-export function isolationInputOf(registry: { getApp(id: string): unknown; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string }[] }, input: IsolationInput): IsolationInput {
+export function isolationInputOf(registry: { getApp(id: string): { appId?: string } | undefined; getRun?(id: string): { appId: string } | undefined; listApps?(): readonly { appId: string; dir: string; agents?: readonly { path: string }[] }[] }, input: IsolationInput): IsolationInput {
   return {
     ...input,
     appOfRun: id => registry.getRun?.(id)?.appId,
     appsOfWorkflow: id => (registry.listApps?.() ?? []).filter(a => (a as { workflows?: readonly { id: string }[] }).workflows?.some(w => w.id === id)).map(a => a.appId),
     appsOfDir: dir => (registry.listApps?.() ?? []).filter(a => related(dir, a.dir)).map(a => a.appId),
+    agentApp: meta => consumerAppOf(registry, meta)?.appId,
     canonical: id => resolveInstalledAppId(registry, id) ?? canonicalAppId(id),
     known: id => registry.getApp(id) !== undefined || resolveBuiltinPanelUi(id, "http://daemon.invalid") !== undefined,
   }
@@ -175,10 +182,45 @@ export const canonicalOf = (input: IsolationInput | undefined, id: string): stri
 export const appOfRunIn = (input: IsolationInput | undefined, runId: string): string | undefined => input?.appOfRun?.(runId)
 export const appsOfWorkflowIn = (input: IsolationInput | undefined, id: string): readonly string[] => input?.appsOfWorkflow?.(id) ?? []
 export const appsOfDirIn = (input: IsolationInput | undefined, dir: string): readonly string[] => input?.appsOfDir?.(dir) ?? []
+export const agentAppIn = (input: IsolationInput | undefined, meta: Readonly<Record<string, string>> | undefined): string | undefined => {
+  const app = input?.agentApp?.(meta)
+  return app === undefined ? undefined : canonicalOf(input, app)
+}
+export const isKnownIn = (input: IsolationInput | undefined, id: string): boolean => isolationOf(input).known(canonicalOf(input, id))
 export const ownOrigin = (id: string, port: number): string => `http://${labelOfApp(id)}.localhost:${port}`
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}): true => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
   res.end(JSON.stringify({ error, message, ...extra }))
+  return true
+}
+
+/** What a browser shows for a page of an app that opens on this machine only. It names nothing of the app: no id, no label, no route. */
+const OFF_HOST_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>This app opens on your Mac</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#222}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}}h1{font-size:1.4rem}</style></head>
+<body><h1>This app opens on your Mac</h1><p>It cannot be shown from this address. Open it on the Mac where it is installed.</p></body></html>
+`
+
+/** True for a request a browser makes to open a page: GET or HEAD asking for HTML, on the page of an app (not its assets, icons, manifest or tool routes). */
+const isPageNavigation = (req: IncomingMessage, rest: string): boolean => {
+  if (req.method !== "GET" && req.method !== "HEAD") return false
+  const accept = req.headers.accept
+  if (typeof accept !== "string" || !/text\/html/i.test(accept)) return false
+  return (rest === "/ui" || rest === "/ui/" || rest.startsWith("/ui/")) && !rest.startsWith("/ui/assets/") && permitted(rest) === "page"
+}
+
+/** The answer for an app that is served on this machine only, asked for from elsewhere: a short page for a navigation, the usual JSON for anything else. The code stays in `x-agentproto-refusal`. */
+const refuseOffHost = (req: IncomingMessage, res: ServerResponse, error: string, message: string, rest: string | undefined): true => {
+  if (rest === undefined || !isPageNavigation(req, rest)) return refuse(res, 403, error, message)
+  res.writeHead(403, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-agentproto-refusal": error,
+  })
+  res.end(req.method === "HEAD" ? undefined : OFF_HOST_PAGE)
   return true
 }
 
@@ -198,11 +240,14 @@ function appPrefixes(path: string): Array<{ id: string; rest: string }> {
   return out
 }
 
-type Allowed = "page" | "tool" | undefined
+type Allowed = "page" | "tool" | "grant" | undefined
 const SUB = /^[A-Za-z0-9._-]{1,64}$/
-/** What follows the id of an isolated app, if the edge permits it: its page (the server's own page grammar), manifest, icons, and its three tool routes. */
+/** The three routes of a device grant: POST, from the app's own origin, on the app's own host only. */
+const DEVICE_GRANT_ROUTES: readonly string[] = ["/device-grant/request", "/device-grant/exchange", "/device-grant/revoke"]
+/** What follows the id of an isolated app, if the edge permits it: its page (the server's own page grammar), manifest, icons, its three tool routes and the three device-grant routes. */
 function permitted(rest: string): Allowed {
   if (rest === "/tool-call" || rest === "/link-auth" || rest === "/external-blob") return "tool"
+  if (DEVICE_GRANT_ROUTES.includes(rest)) return "grant"
   if (rest === "/manifest.webmanifest") return "page"
   if (rest === "/ui" || rest === "/ui/" || rest.startsWith("/ui/")) return parseAppUiPagePath(`/apps/x${rest}`) !== undefined || /^\/ui\/assets\/[A-Za-z0-9._-]{1,128}$/.test(rest) ? "page" : undefined
   const m = /^\/icons\/(.+)$/.exec(rest)
@@ -234,6 +279,12 @@ function onLocalhostName(req: IncomingMessage): boolean {
   return h !== null && h.port === String(req.socket?.localPort) && canonName(h.name).endsWith(".localhost")
 }
 
+/** What follows the own app's id in the path, when exactly that app is named; undefined when another app of the daemon could be read from the path too. */
+const ownRest = (iso: Isolation, prefixes: readonly { id: string; rest: string }[], ownId: string): string | undefined => {
+  const mine = iso.canonical(ownId)
+  const hit = prefixes.find(p => iso.canonical(p.id) === mine)
+  return hit && !prefixes.some(p => iso.canonical(p.id) !== mine && iso.known(iso.canonical(p.id))) ? hit.rest : undefined
+}
 /** Is this raw path one that some panel declared as a read? */
 const isPanelReadPath = (iso: Isolation, path: string): boolean => [...iso.reads.values(), ...iso.posts.values()].some(paths => paths.includes(path))
 
@@ -255,7 +306,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const url = req.url ?? "/"
   const path = url.split("?")[0] ?? "/"
   const prefixes = appPrefixes(path)
-  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob)(\/|$)/.test(path)
+  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob|device-grant)(\/|$)/.test(path)
   // The read a panel makes on its own host is refused the same way while the setting cannot be read (only on a `*.localhost` name: the usual host is not asked).
   if (iso.invalid !== undefined && (appRoute || (onLocalhostName(req) && isPanelReadPath(iso, path)))) {
     return refuse(res, 503, "apps_isolated_setting_invalid", `the setting apps.isolated is not valid, so apps are not served: ${iso.invalid}`, { setting: "apps.isolated" })
@@ -265,7 +316,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const crossIsolated = crossTarget !== null && crossTarget !== "" && isolatedIds.has(iso.canonical(crossTarget))
   const own = hostApp(req, iso)
   if (own) {
-    if (!own.direct) return refuse(res, 403, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly")
+    if (!own.direct) return refuseOffHost(req, res, "app_isolated_unreachable", "an app served on its own origin is reachable only from this machine, directly", ownRest(iso, prefixes, own.id))
     const ownId = iso.canonical(own.id)
     const hit = prefixes.find(p => iso.canonical(p.id) === ownId)
     const route = hit ? permitted(hit.rest) : undefined
@@ -290,7 +341,11 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       return false
     }
     if (!hit || !route || ambiguous || crossTarget !== null) return refuse(res, 403, "forbidden_isolated_route", "this origin serves the routes of its own app only")
-    if (route === "tool" && req.method !== "GET") {
+    if (route === "grant") {
+      // A device grant is asked, exchanged and revoked by the app's own page: POST, and the browser's `Origin` of this host, nothing else.
+      if (req.method !== "POST") return refuse(res, 405, "method_not_allowed", "a device-grant route is called with POST")
+      if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a device grant is asked from the app's own origin only")
+    } else if (route === "tool" && req.method !== "GET") {
       // The browser sets `Origin` on a POST and a page cannot forge it. No proof of an operator is valid on this host (its name is not a loopback name).
       if (origin !== mine) return refuse(res, 403, "forbidden_origin", "a call to the routes of an app served on its own origin must come from that origin")
     } else if (origin !== undefined && origin !== mine) {
@@ -300,6 +355,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
       return refuse(res, 403, "forbidden_origin", "a read of the data of an app served on its own origin must come from that origin")
     }
     vetted.set(req, mine)
+    markRequestApp(req, ownId)
     return false
   }
   const hits = prefixes.filter(p => isolatedIds.has(iso.canonical(p.id)))
@@ -309,12 +365,14 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   }
   // A request addressed to a loopback socket under some other name is `validateHost`'s to refuse, not ours to serve or redirect.
   if (isLoopbackDirect(req) && !usualHost(req)) return false
-  if (!isLoopbackDirect(req)) return refuse(res, 403, "app_isolated_not_here", "this app is served on its own origin, which is not available here")
+  if (!isLoopbackDirect(req)) return refuseOffHost(req, res, "app_isolated_not_here", "this app is served on its own origin, which is not available here", hits.length === 1 ? hits[0]!.rest : undefined)
   // Under an isolated app: only what is explicitly permitted goes on, and only when no other reading of the path names another app.
   const hit = hits[0]!
   const route = hits.length === 1 ? permitted(hit.rest) : undefined
   const ambiguous = prefixes.some(p => !isolatedIds.has(iso.canonical(p.id)) && iso.known(iso.canonical(p.id)))
   if (!route || ambiguous) return refuse(res, 403, "forbidden_isolated_route", "this app is served on its own origin; this route is not available here")
+  // No proof of any kind opens a device-grant route on the usual host: a grant is asked from the app's own origin only.
+  if (route === "grant") return refuse(res, 403, "forbidden_isolated_route", "a device grant is asked on the app's own origin only")
   const listed = iso.ids.find(id => iso.canonical(id) === iso.canonical(hit.id)) ?? hit.id
   const port = req.socket.localPort!
   const target = ownOrigin(listed, port)

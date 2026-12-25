@@ -82,6 +82,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         "A step needs `harness` (spawns a new session) or `sessionRef` (reuses an earlier step's session by its `label`); `sessionRef` is ignored when `harness` is set.",
         "`cacheable` steps replay their cached output only when the run carries a `cacheKey` and the step's inputs are unchanged; mark idempotent steps only.",
         "Without a `policy`, a step whose session asks for input is not answered by anyone: set `awaiting` to `auto-allow`, `escalate` or `fail`.",
+        "Started by a session of an app, the run belongs to that app and its agents are held in the app's directories.",
       ],
       aip: [58],
     },
@@ -95,7 +96,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`runId` and `status`, same as `workflow_start`.",
-      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`."],
+      pitfalls: ["A calling session is prompted at the end; `workflow_status` reads progress. A retry of a run started from a file can override `input` through `workflow_retry`.", "A session of an app can only run the workflows its app declares in its manifest. A workflow of an app whose `requires.agentproto` is newer than this daemon is refused."],
       aip: [15, 58],
     },
     workflow_list: {
@@ -108,7 +109,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Rows and `nextCursor`; per-stage detail needs `full: true`.",
-      pitfalls: ["Only active runs plus the newest finished ones are listed; read an older run by `runId` through `workflow_status`."],
+      pitfalls: ["Only active runs plus the newest finished ones are listed; read an older run by `runId` through `workflow_status`.", "A session of an app only sees the runs of that app."],
     },
     workflow_status: {
       effect: "read",
@@ -126,7 +127,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`status`, `stages[].steps[]` with `sessionId` (read a step's reply with `agent_output`), `awaitingApproval`, `awaitingSuspend`, `artifacts`.",
-      pitfalls: ["An unknown `runId` is an error result."],
+      pitfalls: ["An unknown `runId` is an error result.", "A session of an app only reaches the runs of that app: this holds for every tool that takes a `runId`."],
     },
     workflow_cancel: {
       effect: "write",
@@ -161,6 +162,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Refused on a `done` or still running run: there is nothing to retry from.",
         "The new workspace is a copy of the old run's `scratch/` and `artifacts/`, so a fix made in the old workspace carries over.",
+        "A session of an app only reaches the runs of that app, and a run whose app is no longer installed, or needs a newer agentproto (`requires.agentproto`), cannot be retried.",
       ],
       aip: [58],
     },
@@ -179,7 +181,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The published artifact and its destination.",
-      pitfalls: ["Refused unless the run finished successfully: publishing is never implicit, and never after a failure or cancel."],
+      pitfalls: ["Refused unless the run finished successfully: publishing is never implicit, and never after a failure or cancel.", "A session of an app only reaches the runs of that app, and `to` must be an absolute path it can write itself."],
       aip: [58],
     },
     workflow_artifact_get: {

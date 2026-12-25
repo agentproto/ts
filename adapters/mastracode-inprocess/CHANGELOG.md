@@ -1,5 +1,21 @@
 # @agentproto/adapter-mastracode-inprocess
 
+## 0.6.20
+
+### Patch Changes
+
+- Updated dependencies [dba8709]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [053219d]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [df8cc7a]
+  - @agentproto/harness@4.7.0
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/model-catalog@0.22.0
+
 ## 0.6.19
 
 ### Patch Changes

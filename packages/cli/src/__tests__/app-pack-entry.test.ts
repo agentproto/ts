@@ -117,6 +117,22 @@ describe("app pack --release --entry", () => {
     expect(entry.source.sha256).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it("copies the minimum agentproto release, and refuses one that is not a release", async () => {
+    const root = await mktmp()
+    const appMd = (minimum: string) =>
+      `---\nid: "@acme/shop-app"\nname: Shop App\nversion: 2.0.1\ndescription: A shop\nrequires:\n  agentproto: ${minimum}\nui:\n  path: .agentproto/ui/index.html\n---\n`
+    const outDir = join(root, "dist")
+    const pack = async (minimum: string) => runPack([await buildFixture(root, appMd(minimum)), "--release", "--entry", "--out", outDir])
+    for (const wrong of [`"^2.1.0"`, `"2.1"`, "2.1"]) {
+      const res = await pack(wrong)
+      expect(res.code).toBe(1)
+      expect(res.stderr).toContain("requires.agentproto")
+    }
+    expect(existsSync(join(outDir, "shop-app-2.0.1.entry.json"))).toBe(false)
+    expect((await pack(`"2.1.0"`)).code).toBe(0)
+    expect(JSON.parse(await readFile(join(outDir, "shop-app-2.0.1.entry.json"), "utf8")).minAgentprotoVersion).toBe("2.1.0")
+  })
+
   it("entry sha256 is the manifest digest verified by unpack (app_install contract)", async () => {
     const root = await mktmp()
     const appDir = await buildFixture(root)

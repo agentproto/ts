@@ -549,6 +549,27 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     })
   })
 
+  it("app_catalog rides the `dependencies` of a remote entry, and omits the field when there are none", async () => {
+    const files = new Map<string, Buffer | string>()
+    const base = await serveFiles(files)
+    catalogConfig = { defaultSource: false, sources: [{ url: `${base}/catalog.json` }] }
+    const v1 = await publishBundle(files, base, "0.1.0")
+    const dependencies = [{ id: "@acme/provider", version: "^1.2" }, { id: "@acme/base", optional: true }]
+    files.set(
+      "/catalog.json",
+      JSON.stringify({
+        schema: "app-catalog/v1",
+        entries: [
+          { appId: "@test/with-deps", version: "0.1.0", source: v1, dependencies },
+          { appId: "@test/no-deps", version: "0.1.0", source: v1 },
+        ],
+      }),
+    )
+    const listing = parse(await call("app_catalog", { refresh: true }))
+    expect(listing.find((e: any) => e.appId === "@test/with-deps").dependencies).toEqual(dependencies)
+    expect("dependencies" in listing.find((e: any) => e.appId === "@test/no-deps")).toBe(false)
+  })
+
   it("a lower catalog version is not an update; another catalog's entry is ignored; untracked installs are listed", async () => {
     const files = new Map<string, Buffer | string>()
     const base = await serveFiles(files)

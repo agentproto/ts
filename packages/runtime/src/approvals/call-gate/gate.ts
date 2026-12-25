@@ -146,7 +146,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, ...rest } = call
     return rest
   }
 
@@ -215,7 +215,9 @@ export function createCallGate(deps: CallGateDeps): CallGate {
 
     // No rule names this call and no `"*"` was written: the answer is only the default of AIP-7, `ask`. A site that already holds the call itself (the harness prompt) keeps the path it follows today.
     const onlyImpliedAsk = call.pathWithoutRule === true && resolution?.impliedDefault === true
-    if (resolution === undefined || resolution.verdict === undefined || call.hardenOnly === true || onlyImpliedAsk) return { ...base, kind: "path" }
+    // A tool declared `approve` is asked every time: a rule that asks keeps its own responders, anything looser (no block, no rule, `allow`) asks the owner.
+    if (call.alwaysAsk === true && resolution?.verdict !== "ask") resolution = { ...askOwner(reports), reason: "declared-default" }
+    if (resolution === undefined || resolution.verdict === undefined || (call.alwaysAsk !== true && (call.hardenOnly === true || onlyImpliedAsk))) return { ...base, kind: "path" }
     if (resolution.verdict === "allow") {
       // Every origin is judged, not the first: one subject that rests on rules nobody can read or nobody sealed is not an allow.
       const doubtful = resolution.origins.some(o => o.kind === "unreadable" || o.copy === "unsealed")

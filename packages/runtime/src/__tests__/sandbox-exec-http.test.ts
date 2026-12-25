@@ -53,6 +53,9 @@ describe("POST /sandboxes/exec", () => {
       async boot() {
         return { mcpUrl: "m", sandboxId: "sbx_http", stop: async () => {}, ...booted } as BootedSandbox
       },
+      async connect() {
+        return { mcpUrl: "m", sandboxId: "sbx_http", stop: async () => {}, ...booted } as BootedSandbox
+      },
     }
     const port = await freePort()
     const http = await startHttpServer({
@@ -116,6 +119,37 @@ describe("POST /sandboxes/exec", () => {
       })
       expect(res.status).toBe(422)
       expect(await res.json()).toMatchObject({ ok: false, code: "sandbox_exec_env_profile" })
+    })
+  })
+
+  it.each([
+    { target: "the ephemeral box is destroyed", sandboxId: undefined, stops: 1 },
+    { target: "a caller-supplied box is left alone", sandboxId: "sbx_http", stops: 0 },
+  ])("client disconnects mid-command: $target", async ({ sandboxId, stops }) => {
+    let finishExec = (): void => {}
+    let settled = false
+    const exec = vi.fn(async () => {
+      await new Promise<void>(resolve => (finishExec = resolve))
+      settled = true
+      return { exitCode: 0, stdout: "", stderr: "", durationMs: 1 }
+    })
+    const stop = vi.fn(async () => {})
+    await withServer({ exec, stop }, async base => {
+      const abort = new AbortController()
+      const pending = fetch(`${base}/sandboxes/exec`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "fake", command: "sleep 999", ...(sandboxId ? { sandboxId } : {}) }),
+        signal: abort.signal,
+      }).catch(() => undefined)
+      await vi.waitFor(() => expect(exec).toHaveBeenCalled())
+      abort.abort()
+      await pending
+      if (stops > 0) await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(stops))
+      else await new Promise(resolve => setTimeout(resolve, 100))
+      finishExec()
+      await vi.waitFor(() => expect(settled).toBe(true))
+      expect(stop).toHaveBeenCalledTimes(stops)
     })
   })
 

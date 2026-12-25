@@ -40,7 +40,7 @@ will be removed in a later change.
 
 These are recommendations for the operator, not rules the app enforces.
 `mailtriage.rules.get`, `mailtriage.run.open`, `mailtriage.run.record` and
-`mailtriage.run.list` and `mailtriage.settings.set` are bundled. The other
+`mailtriage.run.list`, `mailtriage.run.undo.record` and `mailtriage.settings.set` are bundled. The other
 `mailtriage.*` tools below are planned, not shipped yet.
 
 - `mailtriage.rules.get` (read): no agreement needed.
@@ -50,6 +50,8 @@ These are recommendations for the operator, not rules the app enforces.
   suggestion that the operator accepts or declines.
 - `mailtriage.run.open` and `mailtriage.run.record` (write): proposed
   `auto`; they only keep the report of a pass inside the app data.
+- `mailtriage.run.undo.record` (write): proposed `auto`; it only notes, in the
+  app data, that the operator's own screen put a pass's mails back.
 - `mailtriage.run.list` (read): no agreement needed.
 - `mailtriage.settings.set` (write): proposed `auto`; it is the operator's own
   Settings page choosing the connection and mailbox.
@@ -74,6 +76,13 @@ committed) on top of `@agentproto/app-shell`.
   `src/strings/<page>.en.ts` and `<page>.fr.ts`, English by default and French
   when the browser language is French.
 - The screen shows the rule in force for each tool, never a proposed level.
+- `src/manifest.gen.ts` is what the Agents and Workflows pages show: the
+  agents, workflows, routines and tools the app declares. It is generated
+  from APP.md and the files it names by `gen:mail-triage-manifest`, and
+  committed; a test fails when it no longer matches them. The first agent
+  APP.md lists is the main agent (`@agentproto/assistant`): "Request a change"
+  on a filed mail starts its session with the request, the mail and the rule,
+  through `app_run`. It reads the rules and changes nothing itself.
 
 ## Layout
 
@@ -90,7 +99,7 @@ committed) on top of `@agentproto/app-shell`.
   `stale_after_min` reads as failed. Not-measured values are `null`, never 0.
 
 An agent names these tools by their exposed MCP name: `mailtriage_run_open`,
-`mailtriage_run_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
+`mailtriage_run_record`, `mailtriage_run_undo_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
 
 `mailtriage.settings.set` patches `settings.json` field by field (connection,
 mailbox, connections link, default cap, stale-pass delay) and refuses unknown

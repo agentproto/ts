@@ -1,5 +1,8 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
+import { registerAppInstallTool } from "./install/app-install-tool.js"
+import { errorResult, textResult } from "./install/tool-result.js"
+export { errorResult, textResult }
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -31,7 +34,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
@@ -40,7 +43,8 @@ import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.j
 import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
-import { parseModelRoleRef } from "../model-roles.js"
+import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
+import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -50,23 +54,18 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
-  killServiceProcess,
-  startAppServiceProcess,
-  stopAppServiceSupervisor,
-  cleanupLegacyServicePidFile,
-  appServiceLogPath,
-  assessRecordedServicePid,
-  isAppServicePendingRestart,
-  isAppServiceSupervised,
+  killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
+  appServiceLogPath, assessRecordedServicePid, isAppServicePendingRestart, isAppServiceSupervised,
 } from "./service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./service-on-demand.js"
 import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
 import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
+import { declaredNativeTools } from "../tools/native-tools/declared.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
@@ -93,30 +92,22 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
-import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
+import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
 import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
 import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
-  appVersionProblem,
-  planExposedTools,
-  unexposedRequiredTools,
-  unmetRequires,
-  type ExposedToolCaller,
-  type ExposedToolsMode,
-  type UnmetRequirement,
+  appVersionProblem, planExposedTools, unexposedRequiredTools, unmetRequires,
+  type ExposedToolCaller, type ExposedToolsMode, type UnmetRequirement,
 } from "../tools/exposed-tools-policy.js"
 import {
-  APP_INSTALL_EXCLUSIVE_ERROR,
   pickAppInstallSourceFields,
-  appInstallInputSchema,
   isAgentappUrl,
   remoteGitSha,
   stageAgentApp,
   stageGitApp,
-  swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
 import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
@@ -125,18 +116,14 @@ import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataDir, appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
+import { readRunActivity, trackSequence } from "./run-activity.js"
 import { isSessionTerminal, runSequentially, sequenceEnd, waitForSessionTerminal } from "./run-sequence.js"
 import { currentDetachContext } from "../tool-jobs/detach-context.js"
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./state.js"
 import {
-  loadAppCatalogFile,
-  createRemoteCatalogClient,
-  isCatalogUpdate,
-  catalogEntryReplaces,
-  resolveCatalogSources,
-  type AppCatalogEntry,
-  type RemoteCatalogClient,
+  loadAppCatalogFile, createRemoteCatalogClient, isCatalogUpdate, catalogEntryReplaces,
+  resolveCatalogSources, type AppCatalogEntry, type RemoteCatalogClient,
 } from "./catalog.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "../first-party-catalog.js"
 import { loadConfig, type CatalogConfig } from "../config/config.js"
@@ -182,94 +169,6 @@ export function sanitizeOutputBlocks(
     type: b.type,
     text: b.text ?? "",
   }))
-}
-
-/** F26 model-based adapter route: a `claude-*` model id (bare, or after a
- *  `provider/` prefix — AIP-42's `modelRef` allows either shorthand) runs on
- *  `claude-code`, matching the daemon's own routing rule that Claude models
- *  run on claude-code. */
-export const MODEL_ROUTED_ADAPTER = "claude-code"
-
-/** Resolves a model ROLE (`review.large`) to a model id — see `model-roles.ts`. */
-export type ModelRoleResolver = (role: string) => Promise<string | undefined>
-
-/**
- * An AGENT.md `model:` may be `role:<name>` (see `model-roles.ts`) instead of
- * a model id: resolve it now, before adapter selection or spawn. A role that
- * cannot be resolved yields `undefined` (no model route — the agent then
- * needs `metadata.adapter` or a caller-passed `adapter`) rather than leaking
- * the raw `role:` string to a model API.
- */
-export async function resolveAgentModelRef(
-  model: string | undefined,
-  resolveRole?: ModelRoleResolver,
-): Promise<string | undefined> {
-  if (model === undefined) return undefined
-  const role = parseModelRoleRef(model)
-  if (role === undefined) return model
-  return resolveRole ? resolveRole(role) : undefined
-}
-
-/** Model-route adapter mapping (see {@link MODEL_ROUTED_ADAPTER}): a
- *  `claude-*` bare id routes to claude-code; `opencode/`/`opencode-go/`
- *  models route to opencode. Anything else — including no model at all —
- *  has NO model-based route: the agent must declare
- *  `metadata.adapter`/`metadata.harness`, or the caller must pass `adapter`
- *  to `app_run`, rather than silently falling back to mastra-agent. */
-function defaultAdapterForModel(model: string | undefined): string | undefined {
-  if (model === undefined) return undefined
-  if (model.startsWith("opencode/") || model.startsWith("opencode-go/")) return "opencode"
-  const bare = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
-  return bare.startsWith("claude-") ? MODEL_ROUTED_ADAPTER : undefined
-}
-
-/**
- * F26 spec gap: AIP-42's AGENT.schema.json (`specs/resources/aip-42/draft/
- * AGENT.schema.json`) has no `adapter`/`harness` field — its frontmatter is
- * `.strict()` (`packages/agent/src/schema.ts`), so a bare top-level
- * `adapter:`/`harness:` key fails `app_install`'s manifest validation before
- * this ever runs. `metadata` is the only `additionalProperties: true` escape
- * hatch AIP-42 offers today, so that's where an app author's adapter/harness
- * override has to live (`metadata.adapter` or `metadata.harness`, either
- * name). This should probably become a first-class AIP-42 field; flagged
- * here rather than fixed, since editing the spec is a bigger, separate
- * change than this bug fix.
- */
-function agentMetadataAdapter(metadata: { [k: string]: unknown } | undefined): string | undefined {
-  const value = metadata?.harness ?? metadata?.adapter
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined
-}
-
-/**
- * The F26 per-agent adapter order, in one place, shared by
- * {@link resolveAgentRefsForWorkflow} (workflow agent refs) and `app_run`
- * (one spawn per agent): the agent's OWN AGENT.md `metadata.adapter`/
- * `metadata.harness` override > a model-based route (see
- * {@link defaultAdapterForModel}). There is NO blanket fallback: an agent
- * that resolves to nothing here fails with {@link noAdapterError} instead
- * of silently running on mastra-agent.
- *
- * Takes the already-loaded AGENT.md facts instead of a path so neither caller
- * reads the file twice: `model` is the agent's declared model AFTER
- * {@link resolveAgentModelRef} role resolution, `metadata` its raw
- * frontmatter `metadata`, and `modelOverride` a caller-pinned model (app_run's
- * `input.model`) which — when set — decides the model-based route INSTEAD of
- * the agent's own.
- */
-function resolveAgentSpawnAdapter(
-  model: string | undefined,
-  metadata: { [k: string]: unknown } | undefined,
-  modelOverride?: string,
-): string | undefined {
-  return agentMetadataAdapter(metadata) ?? defaultAdapterForModel(modelOverride ?? model)
-}
-
-/** The shared failure for an agent whose adapter cannot be resolved: no
- *  `metadata.adapter`/`metadata.harness` and no model route. Callers either
- *  put this in an `app_run` run's `errors` list (per-agent) or throw it
- *  (workflow agent-ref resolution). */
-function noAdapterError(agentId: string): string {
-  return `agent "${agentId}" has no harness: set metadata.harness in its AGENT.md, use a claude-*, opencode/* or opencode-go/* model, or pass harness to app_run`
 }
 
 /** The shared failure for an installed app's AGENT.md that cannot be read at
@@ -418,6 +317,7 @@ export async function resolveAgentRefsForWorkflow(
       ...(projected.options !== undefined ? { options: projected.options } : {}),
       ...(projected.model !== undefined ? { model: projected.model } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
+      ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.instructions !== undefined ? { instructions: projected.instructions } : {}),
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
@@ -428,6 +328,7 @@ export async function resolveAgentRefsForWorkflow(
 }
 
 export { resolveAppToolsForWorkflow } from "./workflow-tools.js"
+export { MODEL_ROUTED_ADAPTER, resolveAgentModelRef, type ModelRoleResolver } from "./agent-harness.js"
 
 /**
  * The owning app's resolved data dir as `runTool`'s `hostEnv` for a
@@ -463,6 +364,8 @@ export async function loadAgentPromptDefaults(
   resolveRole?: ModelRoleResolver,
 ): Promise<LoadedAgentManifest> {
   const { handle, body } = await loadAgent(agentPath)
+  // A wrong value is a broken card.
+  declaredNativeTools(handle, (await withToolsDeclared({ path: agentPath })).toolsDeclared)
   const model = await resolveAgentModelRef(typeof handle.model === "string" ? handle.model : undefined, resolveRole)
   return {
     path: agentPath,
@@ -499,17 +402,6 @@ async function projectionCapsFor(
   }
 }
 
-function textResult(body: unknown): { content: { type: "text"; text: string }[] } {
-  return { content: [{ type: "text", text: JSON.stringify(body) }] }
-}
-
-function errorResult(text: string, errorCode?: string): {
-  content: { type: "text"; text: string }[]
-  isError: true
-} {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
-}
-
 function notEnabled(tool: string): ReturnType<typeof errorResult> {
   return errorResult(
     `${tool} is not enabled — the daemon was started without an adapter resolver. ` +
@@ -522,6 +414,8 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
+  /** Why the app's own and imported tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
+  hostProblem?: string | undefined
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // the hint of a daemon tool, beside `dispatchTool` (see DaemonToolHint)
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
    *  server (Bureau binds tab ownership to it). */
@@ -900,6 +794,7 @@ async function dispatchAllowlistedAppTool(
   }
   try {
     if (input.tool.startsWith("imported:") && !pageOnly) {
+      if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
       const rest = input.tool.slice("imported:".length)
       const slash = rest.indexOf("/")
@@ -909,8 +804,7 @@ async function dispatchAllowlistedAppTool(
         )
       }
       const result = await deps.callImportedTool(
-        rest.slice(0, slash),
-        rest.slice(slash + 1),
+        rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
         deps.caller?.sessionId,
       )
@@ -930,7 +824,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1001,7 +895,8 @@ export async function performAppToolCall(
   const linkScope: AppLinkScope | undefined = linkClaims
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
-  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir, installed)
+  const hostProblem = hostProblemOf(appRegistry, installed)
+  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, { ...deps, hostProblem }, installed.dir, linkScope, installed.dataDir, installed)
 }
 
 /**
@@ -1061,6 +956,7 @@ async function dispatchExposedEntry(
   if (isPageOnly(installed, entry.id)) return { result: errorResult(pageOnlyRefusal(installed, entry.id, false) ?? "") } // never served as an exposed tool
   const args = input.args ?? {}
   try {
+    assertHostRecentEnough(appRegistry, installed)
     if (entry.id.startsWith("imported:")) {
       if (!deps.callImportedTool) return { result: notEnabled("exposed tool") }
       const rest = entry.id.slice("imported:".length)
@@ -1138,6 +1034,7 @@ export async function performBuiltinPanelToolCall(
  *   2. caller declares a dependency on `appId` (requires.apps) → `not-declared`
  *   3. workflow ∈ the caller's declared `workflows` for that dependency → `workflow-not-allowed`
  *   4. provider app installed           → `provider-not-installed`
+ *   4a. provider runs on this agentproto release (`requires.agentproto`) → `host-too-old`
  *   4b. provider's data/state roots are the ones the host knows → `data-unavailable` (AIP-53 markers)
  *   5. workflow ∈ provider `exposes.workflows` → `workflow-not-exposed`
  *   6. provider's installed version satisfies the declared `version` range, when both are present → `version-mismatch`
@@ -1149,6 +1046,7 @@ export type AppCallErrorCode =
   | "not-declared"
   | "workflow-not-allowed"
   | "provider-not-installed"
+  | "host-too-old"
   | "data-unavailable"
   | "workflow-not-exposed"
   | "version-mismatch"
@@ -1233,6 +1131,9 @@ export async function performAppCall(
       error: `app_call: provider app "${input.appId}" is not installed.`,
     }
   }
+  // 4a. The provider must run on this release of agentproto.
+  const hostProblem = hostProblemOf(appRegistry, provider)
+  if (hostProblem !== undefined) return { ok: false, errorCode: "host-too-old", error: `app_call: ${hostProblem}` }
   // 4b. AIP-53 availability guard: the workflow runs on the provider, so
   // the provider's data root and state root must be the ones the host
   // knows - a start through an unavailable root is refused and creates
@@ -1389,7 +1290,7 @@ async function readAppRefs(
 ): Promise<{ agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
   const appPath = join(dir, ".agentproto", "APP.md")
   const source = await readFile(appPath, "utf8")
-  const { data } = matter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
+  const { data } = readFrontMatter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
   const toRefs = (v: unknown): InstalledAppRef[] =>
     Array.isArray(v)
       ? v
@@ -1441,14 +1342,15 @@ export interface RegisterAppToolsOptions {
   resolveAgentAdapter?: AgentAdapterResolver
   /**
    * Every daemon tool id currently dispatchable in-process (the internal
-   * McpServer's `_registeredTools` keys — same reach-in `dispatchTool`
-   * uses). `app_install` cross-checks every WORKFLOW.md `tool` step's id
+   * registered tool names — `inProcessTools`). `app_install` cross-checks every WORKFLOW.md `tool` step's id
    * against this set, listing every unknown one at once instead of
    * failing one step at a time deep into a run.
    */
   listRegisteredToolIds: () => Promise<string[]>
   /** Resolves an AGENT.md `model: role:<name>` at `app_run` time. */
   resolveModelRole?: ModelRoleResolver
+  /** Test seam for the reads behind the harness choice (`present-agent.ts`). */
+  presentAgentDeps?: PresentAgentDeps
   /** When wired, `app_status` folds in workflow runs whose `workflowId`
    *  belongs to the app — any run of one of its bundled WORKFLOW.md files,
    *  however it was started (`workflow_run_file`, `workflow_start`, …).
@@ -1728,7 +1630,7 @@ export async function performInstall(
   // exactly the case a declared `ui.build` exists to recover from. Peek the
   // frontmatter first (no html read) and build BEFORE the real load, so a
   // missing-but-buildable bundle installs instead of failing.
-  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir); if (early) return { ok: false, error: `app_install: ${early}` }
+  let uiPeek: Awaited<ReturnType<typeof peekAppUi>>; const early = await earlyInstallRefusal(dir, id => appRegistry.getApp(id)?.dir) ?? await earlyMinimumReleaseProblem(dir, appRegistry); if (early) return { ok: false, error: `app_install: ${early}` }
   try {
     uiPeek = await peekAppUi(dir)
   } catch (err) {
@@ -1769,7 +1671,8 @@ export async function performInstall(
 
   if (!handle.id) return { ok: false, error: "the app has no `id` — set one in defineApp()/APP.md frontmatter to install it." }
   const takeover = installRefusal(handle.id, dir, appRegistry.getApp(handle.id)?.dir)
-  if (takeover) return { ok: false, error: `app_install: ${takeover}` }
+  const tooOld = takeover ?? minimumReleaseProblem({ appId: handle.id, minimum: handle.requirements.agentproto, release: appRegistry.hostRelease })
+  if (tooOld) return { ok: false, error: `app_install: ${tooOld}` }
 
   // AIP-53 `data.config`: the EXAMPLE belongs in code and must exist there;
   // the REAL file is resolved in the data dir (seeded below). Refuse the
@@ -1934,7 +1837,7 @@ export async function performInstall(
     } catch {
       return { ok: false, error: `app_install: skill directory "${refs.skill.path}" is missing SKILL.md.` }
     }
-    const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+    const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
     if (typeof skillFm.name !== "string" || skillFm.name.trim() === "") {
       return { ok: false, error: `app_install: skill SKILL.md frontmatter must have a non-empty 'name' field.` }
     }
@@ -1981,9 +1884,9 @@ export async function performInstall(
     ...(handle.name ? { name: handle.name } : {}),
     ...(handle.description ? { description: handle.description } : {}),
     agents: refs.agents,
-    workflows: refs.workflows,
+    workflows: refs.workflows, ...(await declaredWorkflowDigests(refs.workflows)),
     unvalidatedAgentTools,
-    ...(handle.requires ? { requires: handle.requires } : {}),
+    ...(handle.requires ? { requires: handle.requires } : {}), ...(handle.requirements.agentproto !== undefined ? { requiresAgentproto: handle.requirements.agentproto } : {}),
     ...(handle.appRequirements.length > 0 ? { requiresApps: handle.appRequirements } : {}),
     ...(handle.exposes.agents.length > 0 ||
     handle.exposes.workflows.length > 0 ||
@@ -2160,7 +2063,7 @@ function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unme
 }
 
 /** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-function installPayload(result: {
+export function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
@@ -2486,6 +2389,7 @@ export function buildAppServiceEnsurer(
     // callers report the throw their own way (an install warns, the boot
     // re-ensure collects it per app, the periodic sweep retries when the
     // root comes back).
+    assertHostRecentEnough(deps.appRegistry, app)
     await assertAppStartable(deps.appRegistry, app)
     const workspaceSlug = await ensureAppWorkspace({
       appId: app.appId,
@@ -2810,181 +2714,19 @@ export function registerAppTools(
     return { remoteEntries, warnings: remote.warnings }
   }
 
-  /** Swap a staged remote tree in at `<appsDir>/<slug>` and run the normal
-   *  `performInstall` on it; a failed install puts the previous tree back. */
-  const installStaged = async (
-    staged: StagedApp,
-    dataDir?: string,
-    allowBuild?: boolean,
-    catalogUrl?: string,
-  ): Promise<Awaited<ReturnType<typeof performInstall>>> => {
-    const target = join(appsDir, staged.slug)
-    const appDir = staged.subdir === "" ? target : join(target, staged.subdir)
-    const previousDataDir = appRegistry.listApps().find(a => a.dir === appDir)?.dataDir
-    let swap: Awaited<ReturnType<typeof swapInStaged>>
-    try {
-      swap = await swapInStaged({
-        tmpDir: staged.tmpDir,
-        target,
-        ...(previousDataDir !== undefined ? { previousDataDir } : {}),
-      })
-    } catch (err) {
-      await staged.discard()
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-    let result: Awaited<ReturnType<typeof performInstall>>
-    try {
-      result = await performInstall(appDir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-        ...(dataDir !== undefined ? { dataDir } : {}),
-        ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-        source: staged.source,
-        // Only a git source may build, and only with explicit consent.
-        allowUiBuild: staged.source.kind === "git" && allowBuild === true,
-        ...(catalogUrl !== undefined ? { catalogUrl } : {}),
-        ensureServices, ...(importedTools ? { importedTools } : {}),
-      })
-    } catch (err) {
-      await swap.rollback()
-      throw err
-    }
-    if (!result.ok) {
-      await swap.rollback()
-      return result
-    }
-    await swap.commit()
-    return result
-  }
-
-  const stageFromUrl = (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }): Promise<StagedApp> =>
-    isAgentappUrl(input.url)
-      ? stageAgentApp({ appsDir, url: input.url, ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}) })
-      : stageGitApp({
-          appsDir,
-          url: input.url,
-          ...(input.ref !== undefined ? { ref: input.ref } : {}),
-          ...(input.subdir !== undefined ? { subdir: input.subdir } : {}),
-          ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
-        })
-
-  server.tool(
-    "app_install",
-    "Install an @agentproto/app app. Exactly one source: `{dir}` — an emitted app " +
-      "directory on disk (`<dir>/.agentproto/APP.md`, see `defineApp().emit(dir)`); " +
-      "`{url, ref?, subdir?}` — a git repo (shallow-cloned into `<daemon state dir>/apps/<slug>`, " +
-      "the installed commit pinned in `source.sha`); `{url}` ending in `.agentapp` — a packed " +
-      "bundle fetched over https/file (digest-verified, pinned in `source.sha256`); `{file}` — a " +
-      "local `.agentapp` path. " +
-      "Integrity: pass the expected `sha` (git commit) or `sha256` (bundle digest, as in a catalog entry) " +
-      "and any mismatch is refused before anything is installed. A remote app's `ui.build` command is NOT " +
-      "run unless `allowBuild: true` (git only; a `.agentapp` never builds) — without it the UI bundle must " +
-      "already be in the source. " +
-      "Remote installs are kept current with `app_resync`. A `requires.apps[].tools` name the installed " +
-      "provider does not expose refuses the install; a provider that is missing or unmet does not, and is " +
-      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An `optional: true` entry never refuses. Validates every " +
-      "WORKFLOW.md `tool` step's id against the daemon's dispatchable tools (missing " +
-      "ids are reported ALL at once, instead of failing one at a time at " +
-      "STEP-DISPATCH time). Agent-" +
-      "declared tool refs (workspace tools like `read_file`) are the adapter's own " +
-      "business and are never validated here — see `unvalidatedAgentTools` on the " +
-      "result. Re-installing the same appId upserts (and keeps its existing " +
-      "`dataDir` unless a new one is passed); a failed remote re-install leaves the " +
-      "previous install untouched.",
-    {
-      dir: z.string().optional().describe("Absolute path to the app's directory (local install)."),
-      url: z
-        .string()
-        .optional()
-        .describe("Git URL (https://…, git@…, file://…) or a .agentapp URL (https://…/x.agentapp, file:///…/x.agentapp)."),
-      ref: z.string().optional().describe("Git branch or tag to install (with a git `url`). Default: the remote HEAD."),
-      subdir: z.string().optional().describe("Path of the app inside the git repo (with a git `url`). Default: the repo root."),
-      file: z.string().optional().describe("Absolute path to a local .agentapp bundle."),
-      sha: z.string().optional().describe("Expected git commit (full sha) for a git `url`. Install is refused on mismatch."),
-      sha256: z
-        .string()
-        .optional()
-        .describe("Expected `.agentapp` digest (manifest sha256, as in a catalog entry) for a bundle `url`/`file`. Refused on mismatch."),
-      allowBuild: z
-        .boolean()
-        .optional()
-        .describe("Git `url` only: allow running the app's APP.md `ui.build` shell command from the cloned repo. Default false."),
-      catalogUrl: z
-        .string()
-        .optional()
-        .describe(
-          "Remote installs only: URL of the catalog this install comes from (the entry's `catalogUrl` in " +
-            "`app_catalog`). Recorded as `source.catalogId` so `app_updates` / `app_resync` follow that catalog's entry.",
-        ),
-      repoint: z
-        .boolean()
-        .optional()
-        .describe(
-          "`dir` installs only: allow re-pointing an app that is already installed from a live dir at a `dir` " +
-            "inside a linked git worktree. Default false (refused: the worktree is removed with its branch).",
-        ),
-      dataDir: z
-        .string()
-        .optional()
-        .describe(
-          "Where the app's durable data (`app_data_*`) lives. Absolute or `~`-relative; a " +
-            "relative path is taken relative to `dir`. Wins over every other source. The default " +
-            "chain: the operator's `apps.dataDirs.<appId>` config key, else the previously " +
-            "installed dataDir, else `<data root>/<encoded appId>` — the data root being " +
-            "`apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else `<daemon state dir>/app-data`.",
-        ),
-    },
-    async rawInput => {
-      const present = Object.fromEntries(Object.entries(rawInput).filter(([, v]) => v !== undefined))
-      const parsed = appInstallInputSchema.safeParse(present)
-      if (!parsed.success) return errorResult(`app_install: ${APP_INSTALL_EXCLUSIVE_ERROR}`)
-      const input = parsed.data
-      if ("dir" in input) {
-        const result = await performInstall(input.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-          ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}),
-          ...(input.repoint === true ? { allowWorktreeRepoint: true } : {}),
-          ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-          ensureServices, ...(importedTools ? { importedTools } : {}),
-        })
-        if (!result.ok) return errorResult(`app_install: ${result.error}`)
-        const importBinding = await bindImportsAfterInstall(result.record)
-        opts.onAppsChanged?.()
-        return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-      }
-      if ("url" in input && isAgentappUrl(input.url)) {
-        if (input.ref !== undefined || input.subdir !== undefined || input.sha !== undefined) {
-          return errorResult("app_install: `ref`/`subdir`/`sha` only apply to git URLs, not a .agentapp (use `sha256`).")
-        }
-        if (input.allowBuild !== undefined) {
-          return errorResult("app_install: `allowBuild` only applies to git URLs — a .agentapp never runs ui.build.")
-        }
-      }
-      if ("url" in input && !isAgentappUrl(input.url) && input.sha256 !== undefined) {
-        return errorResult("app_install: `sha256` only applies to a .agentapp; pin a git URL with `sha`.")
-      }
-      let staged: StagedApp
-      try {
-        staged =
-          "file" in input
-            ? await stageAgentApp({
-                appsDir,
-                file: input.file,
-                ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}),
-              })
-            : await stageFromUrl(input)
-      } catch (err) {
-        return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}`)
-      }
-      const result = await installStaged(
-        staged,
-        input.dataDir,
-        "url" in input ? input.allowBuild : undefined,
-        input.catalogUrl,
-      )
-      if (!result.ok) return errorResult(`app_install: ${result.error}`)
-      const importBinding = await bindImportsAfterInstall(result.record)
-      opts.onAppsChanged?.()
-      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-    },
-  )
+  const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
+    appRegistry,
+    appsDir,
+    listRegisteredToolIds,
+    resolveAgentAdapter,
+    ensureServices,
+    importedTools,
+    bindImportsAfterInstall,
+    workspacesConfigPath: opts.workspacesConfigPath,
+    onAppsChanged: opts.onAppsChanged,
+    performInstall,
+    installPayload,
+  })
 
   server.tool(
     "app_resync",
@@ -3372,7 +3114,8 @@ export function registerAppTools(
         .describe(
           "Harness slug. Omitted: each agent resolves its own (AGENT.md " +
             "`metadata.harness`, or the deprecated `metadata.adapter`, then the model " +
-            "prefix). Given: used for every agent and recorded on the run + each session.",
+            "prefix; with `model: auto` and none of these, the first harness installed and " +
+            "signed in here, reported per session). Given: used for every agent and recorded on the run + each session.",
         ),
       adapter: z
         .string()
@@ -3418,7 +3161,7 @@ export function registerAppTools(
       // must be the ones the host knows - nothing is created on an
       // unavailable or unknown root.
       try {
-        await assertAppStartable(appRegistry, installed)
+        assertHostRecentEnough(appRegistry, installed); await assertAppStartable(appRegistry, installed)
       } catch (err) {
         return errorResult(`app_run: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -3511,11 +3254,9 @@ export function registerAppTools(
         )
       }
 
-      const sessions: { agentId: string; sessionId: string }[] = []
+      const sessions: AppRunSession[] = []
       const errors: { agentId: string; error: string }[] = []
-      const spawnOne = async (
-        agentId: string,
-      ): Promise<{ agentId: string; sessionId: string } | null> => {
+      const spawnOne = async (agentId: string): Promise<AppRunSession | null> => {
         const agentPath = app.agents.find(a => a.id === agentId)!.path
 
         // AGENT.md is read once per agent: adapter selection needs its
@@ -3529,30 +3270,50 @@ export function registerAppTools(
           return null
         }
 
-        let adapterSlug: string
-        let harnessSlug: string
-        if (callerAdapter === undefined) {
-          const resolved = resolveAgentSpawnAdapter(loaded.model, loaded.metadata, model)
-          if (resolved === undefined) {
-            // No metadata adapter/harness and no model route — fail THIS
-            // agent like any other spawn failure, never a silent
-            // mastra-agent fallback the author never asked for.
-            errors.push({ agentId, error: noAdapterError(agentId) })
+        // Nothing imposed (no harness, model or account, by the call or by the
+        // AGENT.md): run on an agent this machine has and is signed in to.
+        if (appRunChoosesHarness(input, loaded)) {
+          const ran = await runOnPresentAgent(agentId, resolveAgentAdapter, opts.presentAgentDeps, pick =>
+            spawnOn(agentId, loaded, pick.harness, pick.harness, pick))
+          if (!ran.ok) {
+            errors.push({ agentId, error: ran.error })
             return null
           }
-          adapterSlug = resolved
-          harnessSlug = resolved
-        } else {
-          adapterSlug = callerAdapter
-          harnessSlug = callerHarness ?? callerAdapter
+          runAdapter ??= ran.harness
+          runHarness ??= ran.harness
+          return { agentId, sessionId: ran.sessionId, harness: ran.harness, harnessReason: ran.reason }
         }
+
+        const adapterSlug = callerAdapter ?? resolveAgentSpawnAdapter(loaded.model, loaded.metadata, model)
+        if (adapterSlug === undefined) {
+          // No metadata adapter/harness and no model route — fail THIS
+          // agent like any other spawn failure, never a silent
+          // mastra-agent fallback the author never asked for.
+          errors.push({ agentId, error: noAdapterError(agentId) })
+          return null
+        }
+        const harnessSlug = callerHarness ?? adapterSlug
         if (runAdapter === undefined) {
           runAdapter = adapterSlug
           runHarness = harnessSlug
         }
 
+        const result = await spawnOn(agentId, loaded, adapterSlug, harnessSlug)
+        if (result.ok) return { agentId, sessionId: result.sessionId }
+        errors.push({ agentId, error: result.message })
+        return null
+      }
+
+      /** Spawn one agent's session on one harness; `pick` when the runtime chose it. */
+      const spawnOn = async (
+        agentId: string,
+        loaded: LoadedAgentManifest,
+        adapterSlug: string,
+        harnessSlug: string,
+        pick?: PresentAgent,
+      ): Promise<PresentAgentStart> => {
         const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await capsFor(adapterSlug), model, { importFiltersApplied: true })
-        const spawnModel = projected.model
+        const spawnModel = projected.model ?? pick?.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
         // adapter's text goes through `appendSystemPrompt` instead, so it
         // never duplicates here.
@@ -3583,12 +3344,14 @@ export function registerAppTools(
             ...(projected.options ? { options: projected.options } : {}),
             ...(projected.skills ? { skills: projected.skills } : {}),
             ...(projected.tools ? { allowTools: projected.tools } : {}),
+            ...(projected.nativeTools ? { nativeTools: projected.nativeTools } : {}),
             ...(Object.keys(importFilters).length > 0 ? { importToolFilters: importFilters } : {}),
             ...(projected.systemPrompt !== undefined
               ? { appendSystemPrompt: projected.systemPrompt }
               : {}),
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
-            ...(input.access ? { access: input.access } : {}),
+            ...(input.access ? { access: input.access } : pick?.access ? { access: pick.access } : {}),
+            ...(pick?.auth ? { auth: pick.auth } : {}), ...(pick?.turnRetry !== undefined ? { turnRetry: pick.turnRetry } : {}),
             ...(input.bundles !== undefined ? { bundles: input.bundles } : {}),
             appId: app.appId,
             // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
@@ -3611,10 +3374,9 @@ export function registerAppTools(
               `app_run: session "${result.descriptor.id}" (agent "${agentId}") completed with empty output`,
             )
           }
-          return { agentId, sessionId: result.descriptor.id }
+          return { ok: true, sessionId: result.descriptor.id }
         }
-        errors.push({ agentId, error: result.message })
-        return null
+        return { ok: false, code: result.code, message: result.message }
       }
 
       const waitForTerminal = (sessionId: string, signal?: AbortSignal): Promise<void> =>
@@ -3637,6 +3399,7 @@ export function registerAppTools(
           const run = appRegistry.createRun({
             appId: app.appId,
             sessions,
+            sequence,
             ...reportedRunner(),
             ...(model !== undefined ? { model } : {}),
           })
@@ -3659,7 +3422,7 @@ export function registerAppTools(
               })
             }
           }
-          void continueSequence().catch(err => {
+          void trackSequence(run.appRunId, continueSequence()).catch(err => {
             console.error(
               `app_run: background sequence "${run.appRunId}" failed: ${err instanceof Error ? err.message : String(err)}`,
             )
@@ -3733,9 +3496,11 @@ export function registerAppTools(
     "Status of an app_run: its sessions' live descriptors, plus any workflow runs " +
       "belonging to the app (any run of one of its bundled WORKFLOW.md files, " +
       "however it was started). COMPACT BY DEFAULT (AIP-58 §9): sessions carry a " +
-      "slim {agentId, sessionId, status} instead of the full session descriptor, " +
+      "slim {agentId, sessionId, status, activity} (plus harness, harnessReason when the runtime chose it) instead of the full session descriptor, " +
       "and each workflowRuns entry omits step outputs / gate-report bodies — pass " +
-      "`full: true` for everything. `dirMissing: true` is present when the app's " +
+      "`full: true` for everything. To know whether the work is over read `activity.state` " +
+      "(busy | waiting | succeeded | error), not `status`: a session stays open after its turn, so `status` " +
+      "can stay `running`. `dirMissing: true` is present when the app's " +
       "installed `dir` no longer exists on disk.",
     { appRunId: z.string(), full: z.boolean().optional().describe("Include full session descriptors and workflow-run step outputs. Defaults to false (compact).") },
     async input => {
@@ -3743,29 +3508,24 @@ export function registerAppTools(
       if (!run) return errorResult(`app_status: no app run "${input.appRunId}".`)
       const app = appRegistry.getApp(run.appId)
       const descriptors = run.sessions.map(s => ({ ...s, descriptor: registry.get(s.sessionId) }))
-      const sessions = input.full === true
-        ? descriptors
-        : descriptors.map(s => ({ agentId: s.agentId, sessionId: s.sessionId, status: s.descriptor?.status }))
       const allWorkflowRuns =
         workflowRunner && app
           ? workflowRunner.list().filter(r => app.workflows.some(w => w.id === r.workflowId))
           : []
-      // AIP-58 §2 terminal-state reconciliation (F8/F14): a concurrent run's
-      // STORED status is only ever flipped by `app_stop` or the liveness
-      // sweep (see `sweepAppRuns`), so a run whose sessions (and any
-      // workflow runs it owns) have all reached a terminal fate would
-      // otherwise report "running" forever. Reconcile lazily here (never
-      // persisted — the sweep is the sole writer) so a poll between sweep
-      // ticks still reads truthfully.
-      const ownWorkflowRunStatuses = allWorkflowRuns
-        .filter(r => r.appRunId === run.appRunId)
-        .map(r => r.status)
+      // AIP-58 §2 (F8/F14): the stored status is only flipped by `app_stop` or the
+      // sweep (`sweepAppRuns`). Reconcile here too, never persisted, so a poll
+      // between two sweep ticks still reads truthfully.
+      const ownWorkflowRuns = allWorkflowRuns.filter(r => r.appRunId === run.appRunId)
+      const activity = readRunActivity(run, registry, ownWorkflowRuns)
+      const sessions = descriptors.map(({ descriptor, ...s }, i) =>
+        ({ ...s, ...(input.full === true ? { descriptor } : { status: descriptor?.status }), activity: activity.sessions[i] }),
+      )
       const reconciled =
         run.status !== "running"
           ? { status: run.status }
           : reconcileAppRunStatus({
               sessions: descriptors.map(s => ({ status: s.descriptor?.status })),
-              workflowRunStatuses: ownWorkflowRunStatuses,
+              workflowRunStatuses: ownWorkflowRuns.map(r => r.status),
             })
       const reconciledStatus = reconciled.status
       const workflowRuns =
@@ -3842,6 +3602,7 @@ export function registerAppTools(
         appId: run.appId,
         ...(app?.source !== undefined ? { source: app.source } : {}),
         status: reconciledStatus,
+        activity: activity.run,
         startedAt: run.startedAt,
         ...(reconciledStatus !== "running" && run.endedAt
           ? { endedAt: run.endedAt }
@@ -4107,7 +3868,7 @@ export function registerAppTools(
       "`callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session " +
       "behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to " +
       "the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / " +
-      "provider-not-installed / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
+      "provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
       "caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     {
       callerAppId: z.string().optional().describe("The installed consumer app making the call. Optional with a valid call token (header x-agentproto-app-call), which names the app itself; a different value is refused."),
@@ -4197,7 +3958,7 @@ export function registerAppTools(
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
       "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|" +
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
-      "requires, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
+      "requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
       "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
       "content block, never as an error. Installed apps absent from the catalog are included " +
@@ -4268,7 +4029,7 @@ export function registerAppTools(
           ...(entry.publisher ? { publisher: entry.publisher } : {}),
           ...(entry.publisherUrl ? { publisherUrl: entry.publisherUrl } : {}),
           ...(entry.license ? { license: entry.license } : {}),
-          ...(entry.requires ? { requires: entry.requires } : {}),
+          ...(entry.requires ? { requires: entry.requires } : {}), ...(entry.dependencies ? { dependencies: entry.dependencies } : {}),
           ...(entry.minAgentprotoVersion ? { minAgentprotoVersion: entry.minAgentprotoVersion } : {}),
           ...(entry.featured ? { featured: true } : {}),
           ...(entry.replaces !== undefined ? { replaces: entry.replaces } : {}),
@@ -4371,7 +4132,7 @@ export function registerAppTools(
             `${err instanceof Error ? err.message : String(err)}`,
         )
       }
-      const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+      const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
       const name = typeof skillFm.name === "string" ? skillFm.name : installed.skill.title ?? "untitled"
       const description = typeof skillFm.description === "string" ? skillFm.description : installed.skill.description
 

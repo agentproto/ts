@@ -70,6 +70,11 @@
       "file": "aip-53/draft/APP.schema.json",
       "field": "$defs.setupStep.oneOf.1.properties.guide",
       "reason": "prompt step guide: ordered plain-text instructions a host shows beside a field it serves itself; pending upstream spec PR"
+    },
+    {
+      "file": "aip-53/draft/APP.schema.json",
+      "field": "properties.requires.oneOf.1.properties.agentproto",
+      "reason": "requires.agentproto states the oldest agentproto release an app runs on; pending upstream spec PR"
     }
   ]
 }

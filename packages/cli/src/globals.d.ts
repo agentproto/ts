@@ -12,6 +12,13 @@ declare const __CLI_BUILD_SHA__: string
  *  published tarball of the same release. */
 declare const __CLI_BUILT_AT__: string
 
+/** Injected by tsup `define` at build time: the release a build made from a
+ *  checkout with pending changesets will become, "" for a published build
+ *  (`scripts/pending-release.mjs`). Only for an app's `requires.agentproto`:
+ *  everything else, the CLI version installed in a sandbox included, uses
+ *  `__CLI_VERSION__`. */
+declare const __CLI_RELEASE__: string
+
 /** `qrcode-terminal` ships no types. We only use `generate`. */
 declare module "qrcode-terminal" {
   export function generate(

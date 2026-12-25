@@ -10,6 +10,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileDurableSync } from "../../durable-file.js"
+import { approvalDirOf } from "../store.js"
 
 export interface DeliveryEntry {
   approvalId: string
@@ -41,7 +42,7 @@ export interface DeliveryEntry {
   manualReason?: string
 }
 
-const pathOf = (homeDir: string, approvalId: string): string => join(homeDir, approvalId, "delivery.json")
+const pathOf = (homeDir: string, approvalId: string): string => join(approvalDirOf(homeDir, approvalId), "delivery.json")
 
 export function readDelivery(homeDir: string, approvalId: string): DeliveryEntry | undefined {
   const file = pathOf(homeDir, approvalId)

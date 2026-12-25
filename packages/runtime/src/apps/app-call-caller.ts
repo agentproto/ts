@@ -12,18 +12,15 @@
 import { verifyCallToken } from "../approvals/app-calls/tokens.js"
 import { readConfigStrict } from "../approvals/call-gate/daemon.js"
 import { CONFIG_FILE_PATH } from "../config/config.js"
-import { dirname, resolve } from "node:path"
 import { launcherOf } from "../orchestration/run-launchers.js"
 import { currentRunApp, currentRunLaunchers, withRunLaunchers, type ContextLauncher } from "../orchestration/run-launchers-context.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { RunLauncher } from "@agentproto/run"
 import { launcherRefusal } from "../tools/launcher-gate.js"
-import { grantsJudgedFor, launchersNow, refreshedLauncher } from "../sessions/launcher-grants.js"
+import { grantsJudgedFor, launchersNow, mergedLauncher, refreshedLauncher } from "../sessions/launcher-grants.js"
 import { toolDenyRefusal } from "../tools/tool-deny-refusal.js"
 import { callerRefusalsNow } from "../tools/inherit-deny.js"
 import { daemonToolRefusalFor } from "./daemon-tool-door.js"
-import { findAppRootFromFile } from "./path-helpers.js"
-import type { AppRegistry } from "./registry.js"
 
 export type AppCallDeclaredMode = "report" | "on"
 
@@ -145,15 +142,6 @@ export function callerAppEnv(callerApp: { appId: string; proved: boolean } | und
 }
 
 /**
- * The installed app whose directory holds the workflow file, or undefined (a file outside every installed app, whatever id it
- * carries). Worked out from the file's own location, never from an input: this is what makes the app of a step "proved".
- */
-export function ownerAppOfWorkflowFile(appRegistry: Pick<AppRegistry, "listApps">, workflowPath: string): string | undefined {
-  const root = findAppRootFromFile(dirname(resolve(workflowPath)))
-  return root === undefined ? undefined : appRegistry.listApps().find(a => resolve(a.dir) === root)?.appId
-}
-
-/**
  * What one `app_call` runs as: the calling app, and a function that runs the call with the session behind the token added to the
  * sessions behind the run (so the provider's tools are judged for it as if it called them, however deep the chain of apps goes).
  * The session's own explicit refusal of `app_call`, and the rules written for it, are judged first, as if it had called the tool.
@@ -196,7 +184,11 @@ export async function appCallVia(input: {
   // Every session behind the run the calling tool is a step of stays behind the run this call starts: the ones of the run's context, the ones the token kept, and the token's own session (if it has one).
   const behind: ContextLauncher[] = []
   const add = (l: RunLauncher): void => {
-    if (!behind.some(x => x.sessionId === l.sessionId)) behind.push({ ...refreshedLauncher(l, input.sessions), gone: input.sessions.get(l.sessionId) === undefined })
+    const i = behind.findIndex(x => x.sessionId === l.sessionId)
+    const fresh = refreshedLauncher(i === -1 ? l : mergedLauncher(behind[i]!, l), input.sessions)
+    const entry = { ...fresh, gone: input.sessions.get(l.sessionId) === undefined }
+    if (i === -1) behind.push(entry)
+    else behind[i] = entry
   }
   for (const l of context) add(l)
   for (const l of caller.launchers ?? []) add(l)

@@ -146,11 +146,12 @@ export function createDaemonToolRegistry(
   const execute: Record<string, ExecuteFn> = {}
   for (const id of toolIds) {
     tools[id] = passthroughToolHandle(id)
-    execute[id] = async ({ input }) => {
+    execute[id] = async ({ input, signal }) => {
       const args = (input ?? {}) as Record<string, unknown>
       const refusal = await refuse?.(id, args)
       if (refusal !== undefined) throw new Error(refusal)
-      return unwrapDispatchResult(await withRunLaunchers(launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers, () => withRunApp(runApp, () => dispatchTool(id, args))))
+      const launched = launchers !== undefined && refresh !== undefined ? () => refresh(launchers) : launchers
+      return unwrapDispatchResult(await withRunLaunchers(launched, () => withRunApp(runApp, () => dispatchTool(id, args))))
     }
   }
 

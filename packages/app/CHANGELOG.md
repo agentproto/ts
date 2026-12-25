@@ -1,5 +1,25 @@
 # @agentproto/app-kit
 
+## 2.13.0
+
+### Minor Changes
+
+- 97178ad: An app can declare the oldest agentproto release it runs on: `requires: { agentproto: "2.1.0" }` in APP.md. An older daemon refuses to install it, to update to it or to run it or its workflows, and says to update agentproto; an app that is already installed stays, with its data. `agentproto app pack --entry` copies it to the catalog entry. A daemon built from a checkout counts as the release its pending changes will become, shown by `agentproto --version` and `agentproto daemon status`.
+- 659194a: A secret setup step is now typed in a page the daemon serves, never passed through a tool. For a `prompt` step of `type: secret`, `GET /apps/:appId/setup/steps/:stepId` shows the step's title, description, numbered guide and a masked field (drawn with the `@agentproto/app-shell` tokens); `POST` on the same path with a single-use, expiring token stores the value in the declared `persist.secret_slug` and nowhere else. The page is isolated from the page that frames it (CSP `sandbox` without `allow-same-origin`, `frame-ancestors` limited to the daemon, its known embedders and the app's declared `ui.csp.frameDomains`, COOP and CORP `same-origin`, no cache, no referrer) and tells its frame only whether the engine recorded the step as done. `app_setup_status` and `app_setup_run` return the page path as `needs: { type: "protected", url }` instead of `setup_unsupported_step`, refuse a secret passed in `answers` up front as bad input, and record the step `done` with `persistedTo: secret:<slug>` and no value. This host stores a Telegram bot token slot (`[<owner>/]telegram-bot-token`); any other slot stays `setup_unsupported_step`. `@agentproto/app` gains the optional `guide` field on a `prompt` step: 1 to 12 plain-text strings of at most 280 characters, no HTML tag and no markdown link.
+
+### Patch Changes
+
+- Updated dependencies [53d74b9]
+- Updated dependencies [d5d564c]
+- Updated dependencies [c87d68b]
+  - @agentproto/driver-cli@0.4.0
+  - @agentproto/workflow@0.9.0
+  - @agentproto/tool@0.9.3
+  - @agentproto/workflow-loader@0.2.16
+  - @agentproto/driver@0.6.1
+  - @agentproto/driver-http@0.3.8
+  - @agentproto/bridge@0.3.11
+
 ## 2.12.0
 
 ### Minor Changes

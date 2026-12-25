@@ -40,6 +40,11 @@ export type CallerProof =
    * shorten it for display only.
    */
   | { kind: "app-device"; appId: string; deviceId: string; grantId: string }
+  /**
+   * The call came through the access the daemon opened for one session of one app (`apps/door`). Only that access builds it. It is
+   * never `session`, never served as the operator, and reaches its own app only.
+   */
+  | { kind: "app"; appId: string; sessionId: string }
   | { kind: "session"; sessionId: string }
   | { kind: "scope" }
   | { kind: "claim"; claimedSessionId: string }
@@ -107,19 +112,20 @@ export function callerProof(e: CallerEvidence): CallerProof {
  */
 export function actsAsOperatorToday(p: CallerProof): boolean {
   if (p.kind === "invalid" && p.of === "app-device-token") return false
-  return p.kind !== "session" && p.kind !== "scope" && p.kind !== "app-device"
+  return p.kind !== "session" && p.kind !== "scope" && p.kind !== "app-device" && p.kind !== "app"
 }
 
 /**
  * Would a host that stopped serving unproven callers as the operator refuse
- * this call? Everything except a proven operator, a paired device, a proven session and a verified scope.
+ * this call? Everything except a proven operator, a paired device, a proven session, a verified scope
+ * and an app's own access, whose short list of tools is judged before (`apps/door/allowed.ts`).
  *
  * Read the counts with care: this is what a closed act WOULD refuse, act by
  * act. A zero here for one act does not make the next one safe to close; the
  * next step closes acts one at a time, each after its own count, and a claim
- * from a session whose token was never deliverable (`undelivered`, rule 8)
+ * from a live session that could not be given a token (`undelivered`, rule 8)
  * is never refused whatever the count says.
  */
 export function wouldBeRefused(p: CallerProof): boolean {
-  return p.kind !== "operator" && p.kind !== "paired" && p.kind !== "session" && p.kind !== "scope"
+  return p.kind !== "operator" && p.kind !== "paired" && p.kind !== "session" && p.kind !== "scope" && p.kind !== "app"
 }

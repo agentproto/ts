@@ -34,6 +34,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { canonicalizePath, resolveCommandSandbox, type SandboxMode } from "@agentproto/command-sandbox"
+import { daemonHomeZones } from "./daemon-home-zones.js"
 import { findSecretsInTree, isSecretFileName } from "./read-grants.js"
 
 export const APP_BOUNDARY_META_KEY = "appBoundary"
@@ -394,10 +395,11 @@ export function boundaryToSandboxZones(b: AppBoundary): {
   hidden: string[]
   unreadable?: string[]
 } {
+  const daemonHome = daemonHomeZones()
   return {
-    readOnly: [...b.readOnly],
+    readOnly: [...b.readOnly, ...daemonHome.reopened],
     writable: [...b.writable],
-    hidden: [...b.hidden],
+    hidden: [...new Set([...b.hidden, ...daemonHome.hidden])],
     ...(b.unreadable?.length ? { unreadable: [...b.unreadable] } : {}),
   }
 }
@@ -470,6 +472,7 @@ export function boundaryRestartOptions(
 ): {
   fsZones?: ReturnType<typeof boundaryToSandboxZones>
   isolateHostContext?: true
+  appSession: true
 } {
   const enforcement = assessBoundaryEnforcement({
     harnessSupportsFsZones: caps.supportsFsZones === true,
@@ -479,6 +482,7 @@ export function boundaryRestartOptions(
     throw new FsZoneError(`${APP_BOUNDARY_UNENFORCEABLE}: ${unenforceableMessage(b, enforcement.reasons)}`)
   }
   return {
+    appSession: true,
     ...(enforcement.enforced ? { fsZones: boundaryToSandboxZones(b) } : {}),
     ...(caps.supportsHostContextIsolation ? { isolateHostContext: true as const } : {}),
   }

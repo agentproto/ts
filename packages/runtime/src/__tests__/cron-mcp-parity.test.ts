@@ -25,6 +25,7 @@ import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessi
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { agentStartInputShape } from "../spawn/agent-start-schema.js"
+import { runWithDetachMode } from "../tool-jobs/detach-context.js"
 
 type DispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
 
@@ -906,5 +907,129 @@ describe("cron_run wait and cron_update action merge", () => {
       sessionId: "sess_1",
       prompt: "new",
     })
+  })
+})
+
+describe("cron tools accept `id` as an alias of `jobId`", () => {
+  const TOOLS = ["cron_get", "cron_update", "cron_run", "cron_runs", "cron_delete"] as const
+
+  async function setup() {
+    const { scheduler } = makeScheduler({ dispatchTool: async () => okResult({ ok: true }) })
+    const client = await buildClient(scheduler)
+    const create = async (): Promise<string> => {
+      const created = await call(client, "cron_create", {
+        schedule: "0 9 * * 1-5",
+        action: { kind: "tool", tool: "session_list" },
+      })
+      return (JSON.parse(created.text) as { jobId: string }).jobId
+    }
+    return { scheduler, client, create }
+  }
+
+  it("takes the `id` of a cron_list row, alone or equal to `jobId`", async () => {
+    const { scheduler, client, create } = await setup()
+    await create()
+    const other = await create()
+    await call(client, "cron_run", { jobId: other })
+    const { jobs } = JSON.parse((await call(client, "cron_list", {})).text) as { jobs: Array<{ id: string }> }
+    const id = jobs.find(j => j.id !== other)!.id
+
+    for (const args of [{ id }, { id, jobId: id }]) {
+      const got = await call(client, "cron_get", args)
+      expect(got.isError, got.text).toBe(false)
+      expect(JSON.parse(got.text)).toMatchObject({ id })
+    }
+    const updated = await call(client, "cron_update", { id, label: "renamed" })
+    expect(updated.isError, updated.text).toBe(false)
+    expect(JSON.parse(updated.text)).toMatchObject({ id, label: "renamed" })
+    const ran = await call(client, "cron_run", { id })
+    expect(ran.isError, ran.text).toBe(false)
+    expect(JSON.parse(ran.text)).toMatchObject({ jobId: id, fired: true })
+    // Filtered on the job, not the history of every job.
+    const { runs } = JSON.parse((await call(client, "cron_runs", { id })).text) as { runs: Array<{ jobId: string }> }
+    expect(runs.map(r => r.jobId)).toEqual([id])
+    const deleted = await call(client, "cron_delete", { id })
+    expect(JSON.parse(deleted.text)).toEqual({ ok: true, jobId: id })
+    expect(scheduler.get(id)).toBeUndefined()
+  })
+
+  it("names both fields when neither is given", async () => {
+    const { client } = await setup()
+    for (const tool of TOOLS.filter(t => t !== "cron_runs")) {
+      const res = await call(client, tool, {})
+      expect(res.isError, tool).toBe(true)
+      expect(res.text, tool).toContain(`${tool}: missing job id`)
+      expect(res.text, tool).toMatch(/`jobId`.*`id`/)
+    }
+  })
+
+  it("refuses two different ids and touches neither job", async () => {
+    const { scheduler, client, create } = await setup()
+    const [a, b] = [await create(), await create()]
+    for (const tool of TOOLS) {
+      const res = await call(client, tool, { jobId: a, id: b })
+      expect(res.isError, tool).toBe(true)
+      expect(res.text, tool).toContain("`jobId` and `id` name different jobs")
+    }
+    expect(scheduler.list()).toHaveLength(2)
+    expect(scheduler.runs({}).runs).toHaveLength(0)
+  })
+})
+
+describe("cron_run answers before the client gives up on a long run", () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  async function longRun() {
+    let finish: () => void = () => {}
+    const dispatchTool = vi.fn<DispatchTool>(
+      () => new Promise(resolve => { finish = () => resolve(okResult({ ok: true })) }),
+    )
+    const { scheduler } = makeScheduler({ dispatchTool })
+    const client = await buildClient(scheduler)
+    const created = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: { kind: "tool", tool: "session_list" },
+    })
+    const { jobId } = JSON.parse(created.text) as { jobId: string }
+    return { scheduler, client, dispatchTool, jobId, finish: () => finish() }
+  }
+
+  // An action that never spawns holds the dispatch itself, so `wait: false` needs the bound too.
+  for (const wait of [undefined, false]) {
+    it(`wait: ${wait}: says the run goes on, where to read it, and a second call starts nothing`, async () => {
+      const { scheduler, client, dispatchTool, jobId, finish } = await longRun()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const args = { jobId, ...(wait === undefined ? {} : { wait }) }
+      const pending = call(client, "cron_run", args)
+      await vi.advanceTimersByTimeAsync(50_000)
+      const first = await pending
+      expect(first.isError, first.text).toBe(false)
+      const body = JSON.parse(first.text) as { hint: string; result?: unknown }
+      expect(body).toMatchObject({ jobId, fired: true, running: true })
+      expect(body.result).toBeUndefined()
+      expect(body.hint).toContain("cron_runs")
+
+      const again = await call(client, "cron_run", args)
+      expect(JSON.parse(again.text)).toMatchObject({ jobId, fired: false, running: true })
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+
+      vi.useRealTimers()
+      finish()
+      await vi.waitFor(() => expect(scheduler.runs({ jobId }).runs).toHaveLength(1))
+      const { runs } = JSON.parse((await call(client, "cron_runs", { jobId })).text) as { runs: unknown[] }
+      expect(runs).toHaveLength(1)
+    })
+  }
+
+  it("leaves the whole wait to the detach wrapper when the call runs under it", async () => {
+    const { client, jobId, finish } = await longRun()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const signal = new AbortController().signal
+    const pending = runWithDetachMode({ mode: "auto", signal }, () => call(client, "cron_run", { jobId }))
+    await vi.advanceTimersByTimeAsync(50_000)
+    finish()
+    const body = JSON.parse((await pending).text) as { running?: boolean; result?: unknown }
+    expect(body.running).toBeUndefined()
+    expect(body.result).toMatchObject({ ok: true })
   })
 })

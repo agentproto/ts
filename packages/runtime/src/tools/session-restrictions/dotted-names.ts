@@ -7,7 +7,9 @@
  *  - allow: exactly one match admits that exposed tool; zero or several admit no exposed tool, with a warning naming the entry.
  *  - deny: every match is refused (refusing more is the safe side), with a warning when there is not exactly one.
  *  - a `*` entry (`app.items.*`) stands for every exposed tool whose name starts with the spelled prefix; it is
- *    expanded to those names, never turned into a prefix that could also cover a daemon tool.
+ *    expanded to those names, never turned into a prefix that could also cover a daemon tool. Several matches are what a
+ *    prefix is for, so only a `*` entry that matches none warns; a deny grant on such an entry follows the same rule
+ *    as a deny list ({@link expandDottedGrants}).
  *  - the entry as written is kept too: it names only itself, so it widens nothing, and a tool registered under that exact
  *    name (an imported tool, for instance) or an existing refusal keeps its effect. An entry with no dot, or a
  *    `skill.<name>` opt-in, is left alone and never resolved.
@@ -35,8 +37,11 @@ export interface ExposingApp {
 export type DottedWarn = (line: string) => void
 
 const printed = new Set<string>()
+/** Bound on the lines remembered, as `REPORTED_MAX` in `inherit-deny.ts`: past it the memory restarts and a line may print again. */
+const PRINTED_MAX = 5000
 const printOnce: DottedWarn = line => {
   if (printed.has(line)) return
+  if (printed.size >= PRINTED_MAX) printed.clear()
   printed.add(line)
   console.warn(`[tool-names] ${line}`)
 }
@@ -165,7 +170,9 @@ export function expandDottedGrants(grants: readonly Grant[], apps: () => readonl
       const name = dottedScopeName((action as { scope?: unknown }).scope)
       if (name === undefined) continue
       const found = matchDotted(name, known)
-      if (found.length !== 1) warn(`"${name}" in a deny matches ${found.length === 0 ? "no exposed tool: it refuses nothing but a tool of that exact name" : `several exposed tools (${found.join(", ")}): all of them are refused`}.`)
+      // The rule of a deny list: none warns, several warn unless the entry is a `*` prefix. Every match is refused either way.
+      if (found.length === 0) warn(`"${name}" in a deny matches no exposed tool: it refuses nothing but a tool of that exact name.`)
+      else if (found.length > 1 && !name.endsWith("*")) warn(`"${name}" in a deny matches several exposed tools (${found.join(", ")}): all of them are refused.`)
       for (const n of found) extra.push({ ...g, actions: [{ ...action, scope: `agentproto/${n}` }] } as Grant)
     }
   }

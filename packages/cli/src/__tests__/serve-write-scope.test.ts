@@ -34,6 +34,20 @@ describe("serve.ts start options (native lines)", () => {
   })
 })
 
+describe("serve.ts start options (default model)", () => {
+  it("forwards modelIsDefault, and omits it for a requested model", () => {
+    expect(buildRuntimeStartOptions({ cwd: "/w", model: "a/b", modelIsDefault: true }, {})).toMatchObject({ modelIsDefault: true })
+    expect("modelIsDefault" in buildRuntimeStartOptions({ cwd: "/w", model: "a/b" }, {})).toBe(false)
+  })
+})
+
+describe("serve.ts start options (built-in tools)", () => {
+  it("forwards nativeTools, and omits it when not requested", () => {
+    expect(buildRuntimeStartOptions({ cwd: "/w", nativeTools: "none" }, {})).toMatchObject({ nativeTools: "none" })
+    expect("nativeTools" in buildRuntimeStartOptions({ cwd: "/w" }, {})).toBe(false)
+  })
+})
+
 describe("serve.ts start options (closed paths)", () => {
   it("forwards commandSandboxUnreadable, and omits it when not requested", () => {
     const on = buildRuntimeStartOptions({ cwd: "/w", commandSandbox: "workspace", commandSandboxUnreadable: ["/a", "~/b"] }, {})
@@ -51,6 +65,11 @@ describe("serve.ts start options", () => {
     expect(on).toMatchObject({ commandSandbox: "workspace", commandSandboxWrites: "workspace" })
     const off = buildRuntimeStartOptions({ cwd: "/w", commandSandbox: "workspace" }, {})
     expect("commandSandboxWrites" in off).toBe(false)
+  })
+
+  it("forwards the app-session mark, zones or not", () => {
+    expect(buildRuntimeStartOptions({ cwd: "/w", appSession: true }, {})).toMatchObject({ appSession: true })
+    expect("appSession" in buildRuntimeStartOptions({ cwd: "/w" }, {})).toBe(false)
   })
 })
 

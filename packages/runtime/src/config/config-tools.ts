@@ -920,7 +920,7 @@ export function registerConfigTools(server: McpServer, deps: ConfigToolsDeps, ca
       "this. A session caller cannot write `defaults.messaging.*`, " +
       "`defaults.identity.*` or `defaults.tasks.operatorDelegates` " +
       "(`operator_only`): only the operator may. " +
-      "`defaults.identity.anonymousOperator` also needs the operator " +
+      "`defaults.identity.anonymousOperator` and `originAsToken` also need the operator " +
       "proof, so an anonymous local call cannot change it either.",
     {
       key: z.string().describe("Dotted registry path, e.g. \"daemon.label\"."),

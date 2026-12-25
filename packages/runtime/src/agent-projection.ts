@@ -19,7 +19,9 @@
  *    prefix — said out loud as a warning, never silently.
  *  - `tools` (string ids) → the daemon gateway's `allowTools` scope, for
  *    every adapter (manifest-native included). The harness's OWN native
- *    tools are not filtered by that; warned. A structured
+ *    tools are not filtered by that; warned, unless the manifest turns them
+ *    off (`metadata.agentproto.nativeTools: none` → `nativeTools`, which the
+ *    launch then enforces or refuses). A structured
  *    `{ kind: mcp, server, allow?, deny? }` item (AIP-42 §Tools) becomes that
  *    server's `allowTools`/`denyTools` (`servers`); a bare string is a legacy
  *    daemon built-in, so it joins the `agentproto` server. Deny wins over
@@ -38,9 +40,10 @@
  */
 
 import { readFile } from "node:fs/promises"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
 import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
+import { declaredNativeTools } from "./tools/native-tools/declared.js"
 
 /** What the resolved adapter can take — straight from its resolver entry
  *  (`ResolvedAgentAdapter`). */
@@ -85,7 +88,7 @@ export interface AgentProjectionInput {
  *  read counts as declared (an empty handle list then gives no daemon tool), never as "no list", and is reported. */
 export async function withToolsDeclared<T extends { path: string }>(loaded: T): Promise<T & { toolsDeclared: boolean; toolsUnverified?: true }> {
   try {
-    return { ...loaded, toolsDeclared: Object.hasOwn(matter(await readFile(loaded.path, "utf8")).data as object, "tools") }
+    return { ...loaded, toolsDeclared: Object.hasOwn(readFrontMatter(await readFile(loaded.path, "utf8")).data as object, "tools") }
   } catch {
     return { ...loaded, toolsDeclared: true, toolsUnverified: true }
   }
@@ -114,6 +117,8 @@ export interface AgentSpawnProjection {
    *  name (`agentproto` = the daemon's own built-ins). `allowTools` absent =
    *  every tool of the server; `denyTools` always wins over it. */
   servers?: Record<string, ServerToolFilter>
+  /** The manifest gives the agent none of the harness's built-in tools. */
+  nativeTools?: "none"
   /** Everything the harness cannot honour as declared — each becomes a
    *  `session:harness-warning`, never a silent drop. */
   warnings: string[]
@@ -260,6 +265,7 @@ export function prefixPrompt(instructions: string | undefined, prompt: string | 
   return prompt ? `${head}\n\n${prompt}` : head
 }
 
+/** Throws `NativeToolsDeclarationError` for a `nativeTools` it does not know. */
 export function projectAgentToSpawn(
   agent: AgentProjectionInput,
   caps: AgentProjectionCaps,
@@ -278,10 +284,13 @@ export function projectAgentToSpawn(
   const tools = projectToolServers(agent.handle.tools)
   // A declared list that admits nothing (`tools: []`, or only entries with no gateway name) is an
   // EMPTY allowlist, never an absent one: the session gets no daemon tool. An absent `tools` is unchanged.
-  const declared = (agent.toolsDeclared ?? (agent.handle.tools?.length ?? 0) > 0) ? agent.handle.tools ?? [] : undefined
+  const toolsDeclared = agent.toolsDeclared ?? (agent.handle.tools?.length ?? 0) > 0
+  const declared = toolsDeclared ? agent.handle.tools ?? [] : undefined
   const namesNothing = declared !== undefined && (declared.length === 0 || (Object.keys(tools.servers).length === 0 && tools.unprojected > 0))
   const gatewayAllow = namesNothing ? [] : tools.servers[BUILTIN_SERVER]?.allowTools
+  const nativeTools = declaredNativeTools(agent.handle, toolsDeclared)
   const toolsField = {
+    ...(nativeTools !== undefined ? { nativeTools } : {}),
     ...(gatewayAllow !== undefined ? { tools: gatewayAllow } : {}),
     ...(Object.keys(tools.servers).length > 0 ? { servers: tools.servers } : {}),
   }
@@ -317,7 +326,7 @@ export function projectAgentToSpawn(
     )
   }
 
-  if (Object.keys(tools.servers).length > 0) {
+  if (Object.keys(tools.servers).length > 0 && nativeTools === undefined) {
     warnings.push(
       `agent "${id}": declared tools scope the daemon gateway only — this harness's own ` +
         "native tools stay available (no native tool allowlist).",

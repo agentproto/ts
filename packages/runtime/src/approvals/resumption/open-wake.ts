@@ -12,6 +12,7 @@
  */
 
 import { SHARED_CLAUDE_DESKTOP_ID } from "../../messaging/session-message.js"
+import { byRequester } from "../requester.js"
 import type { ApprovalRequester, ApprovalResumeContract, ApprovalWakeTarget } from "../types.js"
 
 /** The requester's own session when it is a proven conversation, else undefined. */
@@ -29,10 +30,16 @@ export function openWakeFor(
   requested: ApprovalWakeTarget | false | undefined,
 ): ApprovalWakeTarget | undefined {
   if (requested === false) return undefined
-  const own = provenOriginOf(requester)
-  if (own !== undefined) return { sessionId: own }
-  if ("sessionId" in requester) return undefined
-  return requested
+  return byRequester<ApprovalWakeTarget | undefined>(requester, {
+    // Its own conversation, or none (the shared Desktop name).
+    session: () => {
+      const own = provenOriginOf(requester)
+      return own !== undefined ? { sessionId: own } : undefined
+    },
+    operator: () => requested,
+    // A page key proves no conversation, and no code names a target for it.
+    appDevice: () => undefined,
+  })
 }
 
 /** The durable-delivery contract for a request that opens with this wake target, or undefined for none. */

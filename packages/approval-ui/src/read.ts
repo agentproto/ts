@@ -35,7 +35,15 @@ function readRequester(raw: Record<string, unknown>): ApprovalRequester | undefi
       ...(operator ? { operator } : {}),
     }
   }
-  return by.operator === true ? { kind: "operator" } : undefined
+  if (isRecord(by.appDevice)) {
+    const appId = str(by.appDevice.appId)
+    const deviceId = str(by.appDevice.deviceId)
+    if (appId !== undefined && appId !== "" && deviceId !== undefined && /^[0-9a-f]{64}$/.test(deviceId)) return { kind: "appDevice", appId, deviceShort: deviceId.slice(0, 12) }
+    return { kind: "unrecognised" }
+  }
+  if (by.operator === true && Object.keys(by).length === 1) return { kind: "operator" }
+  // Anything else is a requester this page does not know: never read as the operator.
+  return { kind: "unrecognised" }
 }
 
 /** One record of `GET /approvals` or `GET /approvals/:id`, or `undefined` when it has no id. */
@@ -51,6 +59,7 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   const reason = str(view.reason)
   const target = str(view.target) ?? str(raw.target)
   const requester = readRequester(raw)
+  const kind = str(raw.kind)
   // A request a session opened stores that session's own id in `originSessionId`: it is the requester,
   // not a second session. Only a request no session opened can be "for" a session the sender named.
   const forSession = requester?.kind === "session" ? undefined : str(raw.originSessionId)
@@ -63,6 +72,7 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
     title: str(raw.title) ?? "",
     categoryVerified: view.categoryVerified === true,
     ...(category !== undefined ? { category } : {}),
+    ...(kind !== undefined && kind !== "" ? { kind } : {}),
     ...(state !== undefined ? { state } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(reason !== undefined ? { reason } : {}),

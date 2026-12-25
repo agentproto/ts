@@ -34,6 +34,9 @@ export interface StoreRef {
 export interface CredentialStore {
   /** Read the credential at `ref`, or `undefined` if none is stored. */
   read(ref: StoreRef): Promise<StoredCredential | undefined>
+  /** Whether a credential is stored at `ref`, without reading it. Throws when
+   *  the backend cannot tell, where `read` may answer `undefined`. */
+  has?(ref: StoreRef): Promise<boolean>
   /** Write (or overwrite) the credential at `ref`. */
   write(ref: StoreRef, cred: StoredCredential): Promise<void>
   /** Remove the credential at `ref`, if the backend supports deletion. */

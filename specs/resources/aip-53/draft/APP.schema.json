@@ -100,6 +100,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "agentproto": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+              "description": "Oldest agentproto release the app runs on, for example 2.1.0. That release and every later one satisfy it."
+            },
             "browser": {
               "type": "boolean",
               "default": false,

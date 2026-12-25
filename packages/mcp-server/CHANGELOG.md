@@ -1,5 +1,17 @@
 # @agentproto/mcp-server
 
+## 0.10.0
+
+### Minor Changes
+
+- d3cf1a1: `createMcpServer` takes a `wrap` option: it wraps the server before any tool is registered, and the wrapped server is the one returned. The daemon puts its tool deny gate and its reserved-act counting there, so the spec tools and `self_inspect` go through them like every other tool (they were registered before the wrapper existed). A link session verified and bound to its own app can call that app's `POST /apps/:id/tool-call` while reads are closed.
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
 ## 0.9.7
 
 ### Patch Changes

@@ -167,7 +167,10 @@ export function ApprovalRequest({
   const compact = !full && onOpen !== undefined
   const model = describePreview(approval.preview, approval.title, compact ? COMPACT : FULL)
   // Nobody approves what they have not read: a compact card with anything left out offers no Approve.
-  const canApprove = !compact || model.complete
+  // Nor what it cannot tell who asked for: a requester absent or of a kind this page does not know never gets an Approve
+  // here, and neither does a request whose content the daemon withheld from this reader.
+  const knowsRequester = approval.requester !== undefined && approval.requester.kind !== "unrecognised" && approval.withheld === undefined
+  const canApprove = (!compact || model.complete) && knowsRequester
   const pending = approval.state === "pending"
   const busy = phase.kind === "sending" || phase.kind === "sent" || (phase.kind === "error" && phase.locked)
   const level = headingLevel ?? (full ? 1 : 3)
@@ -244,8 +247,8 @@ export function ApprovalRequest({
       ) : null}
 
       {hasControls && onDecide && !canApprove ? (
-        <p className="apui-note" data-slot="approve-on-page">
-          {label(labels, "preview.approveOnPage")}
+        <p className="apui-note" data-slot={knowsRequester ? "approve-on-page" : "unknown-requester"}>
+          {label(labels, knowsRequester ? "preview.approveOnPage" : "preview.unknownRequester")}
         </p>
       ) : null}
 

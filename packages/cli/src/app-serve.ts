@@ -47,7 +47,7 @@ import { parseArgs } from "node:util"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
 import { loadConfig } from "@agentproto/runtime/config"
 import { appDataPlanDir } from "@agentproto/runtime/app-data-plan"
@@ -605,7 +605,7 @@ export async function readDeclaredUIPort(appDir: string): Promise<number | undef
   if (!(await pathExists(appMdPath))) return undefined
   try {
     const raw = await readFile(appMdPath, "utf8")
-    const data = matter(raw).data as Record<string, unknown>
+    const data = readFrontMatter(raw).data as Record<string, unknown>
     const ui = data.ui
     if (!ui || typeof ui !== "object") return undefined
     const port = (ui as Record<string, unknown>).port
@@ -632,7 +632,7 @@ export async function readDeclaredUITools(appDir: string): Promise<string[] | un
   if (!(await pathExists(appMdPath))) return undefined
   try {
     const raw = await readFile(appMdPath, "utf8")
-    const data = matter(raw).data as Record<string, unknown>
+    const data = readFrontMatter(raw).data as Record<string, unknown>
     const ui = data.ui
     if (!ui || typeof ui !== "object") return undefined
     const tools = (ui as Record<string, unknown>).tools
@@ -657,7 +657,7 @@ export async function readDeclaredExposedTools(appDir: string): Promise<Resolved
   if (!(await pathExists(appMdPath))) return undefined
   let data: Record<string, unknown>
   try {
-    data = matter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
+    data = readFrontMatter(await readFile(appMdPath, "utf8")).data as Record<string, unknown>
   } catch {
     return undefined
   }
@@ -686,7 +686,7 @@ export async function readDeclaredCategory(appDir: string): Promise<string | und
   if (!(await pathExists(appMdPath))) return undefined
   try {
     const raw = await readFile(appMdPath, "utf8")
-    const data = matter(raw).data as Record<string, unknown>
+    const data = readFrontMatter(raw).data as Record<string, unknown>
     return typeof data.category === "string" && data.category.length > 0 ? data.category : undefined
   } catch {
     return undefined
@@ -706,7 +706,7 @@ export async function readDeclaredLibraryBookIds(appDir: string): Promise<string
   if (!(await pathExists(appMdPath))) return []
   try {
     const raw = await readFile(appMdPath, "utf8")
-    const data = matter(raw).data as Record<string, unknown>
+    const data = readFrontMatter(raw).data as Record<string, unknown>
     const library = data.library
     if (!library || typeof library !== "object") return []
     const books = (library as Record<string, unknown>).books

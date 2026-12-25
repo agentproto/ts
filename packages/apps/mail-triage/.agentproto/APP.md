@@ -2,13 +2,15 @@
 schema: app/v1
 id: '@agentproto/mail-triage'
 name: Mail Triage
-version: 0.3.0
+version: 0.4.0
 description: >-
   Files low-value mail by rule. The rules are data: families of mail, a
   guard that protects what must stay in the inbox, an order and a cap. One
   tool composes every query from that data, so what a screen shows is what
   an agent runs.
 agents:
+  - id: '@agentproto/assistant'
+    path: .agentproto/agents/assistant/AGENT.md
   - id: '@agentproto/triager'
     path: .agentproto/agents/triager/AGENT.md
   - id: '@agentproto/reply-writer'
@@ -37,6 +39,12 @@ exposes:
       description: >-
         Completes a pass with its report, updates the index and the waiting
         list.
+    - id: mailtriage.run.undo.record
+      mcpName: run_undo_record
+      access: write
+      description: >-
+        Notes that a pass was undone in the mailbox, in the pass file and the
+        index; nothing is erased.
     - id: mailtriage.run.list
       mcpName: run_list
       access: read
@@ -77,3 +85,6 @@ data:
 
 Files low-value mail by rule. See README.md for the principles the app
 follows and the level of agreement each write tool recommends.
+
+The first agent listed is the app's main agent: change requests from the
+screen go to it, and the screen lists it first.

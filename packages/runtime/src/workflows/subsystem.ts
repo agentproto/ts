@@ -8,8 +8,10 @@ import { withHiddenOutput } from "../automation/cron-redact.js"
 import { routineJobGuards } from "./routine-job-app.js"
 import { refreshedLauncher } from "../sessions/launcher-grants.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
-import { callerAppEnv, ownerAppOfWorkflowFile } from "../apps/app-call-caller.js"
-import { launcherRefusal, surfaceNote } from "../tools/launcher-gate.js"
+import { callerAppEnv } from "../apps/app-call-caller.js"
+import { declaringAppOfWorkflowFile, ownerAppOfWorkflowFile } from "../apps/workflow-file-owner.js"
+import { launcherRefusal, listsRefusal } from "../tools/launcher-gate.js"
+import { isWorkflowAsInstalled } from "../apps/install/workflow-digest.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import type { CronAdapterCheckDeps } from "../automation/cron-action.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
@@ -24,6 +26,7 @@ import {
   resolveWorkflowToolHostEnv,
 } from "../apps/tools.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
+import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { createLazyWorkflowRequests } from "../approvals/workflow-requests/requests.js"
@@ -78,6 +81,7 @@ export interface CronAndRoutinesDeps {
   listAgentAdapters?: AgentAdapterLister
   getAuthProfile: NonNullable<CronAdapterCheckDeps["getAuthProfile"]>
   dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
+  toolGuard: GuardedToolCall
   workspace: string
   persist: boolean
   waitingOnSources: WaitingOnSources
@@ -120,6 +124,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
   const guards = routineJobGuards(() => registrarRef, id => innerScheduler.get(id))
   const innerScheduler = createCronScheduler({
     runForJob: guards.runForJob,
+    keepOutput: guards.kept,
     sessionEvents: guards.announceOn(deps.sessionEvents),
     registry: deps.sessions,
     daemonMcpUrl: deps.daemonMcpUrl,
@@ -128,6 +133,7 @@ export function createCronAndRoutines(deps: CronAndRoutinesDeps): {
     ...(deps.listAgentAdapters ? { listAgentAdapters: deps.listAgentAdapters } : {}),
     getAuthProfile: deps.getAuthProfile,
     dispatchTool: deps.dispatchTool,
+    toolGuard: deps.toolGuard,
     workspace: deps.workspace,
     persist: deps.persist,
     observeTurn: observeCronTurn,
@@ -228,12 +234,19 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     // `resolveAppToolsForWorkflow`'s doc.
     compileWorkflow: async (handle, workflowMdPath, launchers, callerApp) => {
       const appRegistry = getAppRegistry()
-      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, launchers !== undefined && launchers.length > 0 ? (tool, args) => { const note = surfaceNote({ tool, launchers, sessions: deps.sessions }); if (note !== undefined) console.warn(`[workflow ${handle.id}] ${note}`); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) } : undefined, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
+      // A workflow an installed app declares, as it was when the app was installed: the launcher's allow list and profile do not
+      // refuse its steps (its deny list does). A declared file rewritten since is judged as a workflow the session supplied.
+      const note = (line: string): void => console.warn(`[workflow ${handle.id}] ${line}`)
+      const declaringId = declaringAppOfWorkflowFile(appRegistry, workflowMdPath)
+      const declaringApp = declaringId === undefined ? undefined : appRegistry.getApp(declaringId)
+      const declared = declaringApp !== undefined && isWorkflowAsInstalled(declaringApp, workflowMdPath, handle)
+      if (declaringApp !== undefined && !declared && launchers !== undefined && launchers.length > 0) note(`differs from the workflow "${declaringApp.appId}" declared when it was installed (or was installed before this was recorded): its steps are judged by the launcher's allow list and profile; reinstall the app to sanction the change`)
+      const daemonRegistry = createDaemonToolRegistry(handle, deps.dispatchTool, (tool, args) => { const listed = listsRefusal({ tool, launchers, sessions: deps.sessions, apps: () => appRegistry.listApps(), declared, note }); if (listed !== undefined) return Promise.resolve(listed); return launcherRefusal({ tool, args, launchers, sessions: deps.sessions }) }, launchers, ls => ls.map(l => ({ ...refreshedLauncher(l, deps.sessions), gone: deps.sessions.get(l.sessionId) === undefined })), ownerAppOfWorkflowFile(appRegistry, workflowMdPath))
       const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, {
         approvals: getApprovalsEngine(),
         approvalTimeoutMs: deps.appToolApprovalTimeoutMs,
         toolApprovalPolicy: defaultToolApprovalPolicy,
-        ...(launchers !== undefined ? { launchers, sessions: deps.sessions, note: (line: string) => console.warn(`[workflow ${handle.id}] ${line}`) } : {}),
+        ...(launchers !== undefined ? { launchers, sessions: deps.sessions, declared, note } : {}),
       })
       const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
         onOverride: toolId =>

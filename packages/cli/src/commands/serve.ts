@@ -154,6 +154,7 @@ import {
   agentCliSupportsHostContextIsolation,
   createAgentCliRuntime,
   RuntimeConfigError,
+  nativeToolsOffProblem,
 } from "@agentproto/harness"
 import { readHermesUsage } from "@agentproto/adapter-hermes"
 import { readOpenCodeUsage } from "@agentproto/adapter-opencode"
@@ -655,6 +656,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // Every agent-cli arm except `proprietary` (which owns its own
         // process) wraps its spawn through the OS sandbox, where zones apply.
         supportsFsZones: adapter.handle.protocol !== "proprietary",
+        closesLocalPorts: adapter.handle.protocol !== "proprietary" && adapter.handle.needsLocalServer !== true,
         supportsCommandSandboxWrites: adapter.handle.protocol !== "proprietary",
         supportsHostContextIsolation: agentCliSupportsHostContextIsolation(slug),
         // A declared channel is real unless a conditional one (hermes')
@@ -716,6 +718,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         ...(adapter.handle.capabilities?.memory?.capture !== undefined
           ? { memoryCapture: adapter.handle.capabilities.memory.capture }
           : {}),
+        ...(nativeToolsOffProblem(adapter.handle) === undefined ? { nativeToolsOff: true as const } : {}),
         ...(adapter.handle.capabilities?.nativeToolSearch === true
           ? { nativeToolSearch: true }
           : {}),
@@ -979,6 +982,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         build: {
           sha: __CLI_BUILD_SHA__,
           builtAt: __CLI_BUILT_AT__,
+          ...(__CLI_RELEASE__ ? { release: __CLI_RELEASE__ } : {}),
           source: cliInstallSource(resolveCliEntry(process.argv[1])),
         },
         // BOOT.md is silly for a tunnel daemon — skip it.

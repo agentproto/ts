@@ -449,7 +449,7 @@ describe("consent is bound to what the person saw, and to one reconcile at a tim
     const f = setup()
     await f.registrar.reconcile()
     const seen = f.registrar.list()[0]!
-    expect(seen.fingerprint).toMatch(/^v1:/)
+    expect(seen.fingerprint).toMatch(/^v2:/)
     const { projectRoutineCompact } = await import("../routines/routine-list.js")
     expect(projectRoutineCompact(seen)).toMatchObject({ fingerprint: seen.fingerprint, target: { tool: "ping" } })
     writeCard(f.workspace, "coach", [{ inline: routine("daily", { target: { tool: "pong" } }) }])

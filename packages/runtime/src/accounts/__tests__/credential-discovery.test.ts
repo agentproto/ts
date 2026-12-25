@@ -15,10 +15,11 @@
  * `~`.
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { MemoryStore, type AuthProfile, type ProfileProvisionDeps } from "@agentproto/auth"
 import {
   discoverCredentials,
+  keychainItemPresent,
   importDiscoveredCredential,
   planCredentialImport,
   CredentialImportError,
@@ -55,9 +56,7 @@ function deps(over: Partial<CredentialDiscoveryDeps> = {}): {
       env: {},
       platform: "linux",
       readFile: fakeReadFile({}),
-      keychainLookup: () => {
-        throw new Error("no keychain in test")
-      },
+      keychainHas: () => false,
       warn: (m) => warnings.push(m),
       ...over,
     },
@@ -108,33 +107,23 @@ describe("discoverCredentials — env keys", () => {
 })
 
 describe("discoverCredentials — claude-code OAuth", () => {
-  it("reports the Keychain item first on darwin (credentials file not consulted)", () => {
-    const reads: string[] = []
-    const { deps: d } = deps({
-      platform: "darwin",
-      keychainLookup: () => JSON.stringify({ claudeAiOauth: { accessToken: "oauth-tok" } }),
-      readFile: (p) => {
-        reads.push(p)
-        const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException
-        err.code = "ENOENT"
-        throw err
+  it("reports a Keychain item on its own when there is no credentials file", () => {
+    const { deps: d, warnings } = deps({ platform: "darwin", keychainHas: () => true })
+    expect(discoverCredentials(d)).toEqual([
+      {
+        endpoint: "anthropic",
+        method: "oauth-bearer",
+        origin: "claude-code",
+        hint: 'Claude Code login in macOS Keychain ("Claude Code-credentials")',
       },
-    })
-    const found = discoverCredentials(d)
-    expect(found).toContainEqual(
-      expect.objectContaining({ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code" }),
-    )
-    // The Keychain hit short-circuits the claude-code probe — its file fallback
-    // is never read (other origins' files may still be probed).
-    expect(reads).not.toContain(`${HOME}/.claude/.credentials.json`)
+    ])
+    expect(warnings).toEqual([])
   })
 
   it("falls back to ~/.claude/.credentials.json when the Keychain item is absent", () => {
     const { deps: d, warnings } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("item not found") // a missing item, not a malformed source
-      },
+      keychainHas: () => false,
       readFile: fakeReadFile({
         [`${HOME}/.claude/.credentials.json`]: JSON.stringify({
           claudeAiOauth: { accessToken: "file-tok" },
@@ -167,6 +156,28 @@ describe("discoverCredentials — codex file login", () => {
 })
 
 describe("discoverCredentials — hermes config", () => {
+  it("follows HERMES_HOME, and says where it looked", () => {
+    const { deps: d } = deps({
+      env: { HERMES_HOME: "/srv/hermes" },
+      readFile: fakeReadFile({
+        "/srv/hermes/config.yaml": "OPENAI_API_KEY: sk-oa-1\n",
+        [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: sk-or-1\n",
+      }),
+    })
+    const found = discoverCredentials(d).filter((f) => f.origin === "hermes-config")
+    expect(found.map((f) => f.hint)).toEqual(["OPENAI_API_KEY in /srv/hermes/config.yaml"])
+  })
+
+  it("shows a Windows path with Windows separators", () => {
+    const { deps: d } = deps({
+      platform: "win32",
+      homeDir: "C:\\Users\\t",
+      readFile: fakeReadFile({ "C:\\Users\\t\\AppData\\Local\\hermes\\config.yaml": "OPENAI_API_KEY: fake\n" }),
+    })
+    const found = discoverCredentials(d).filter((f) => f.origin === "hermes-config")
+    expect(found.map((f) => f.hint)).toEqual(["OPENAI_API_KEY in ~\\AppData\\Local\\hermes\\config.yaml"])
+  })
+
   it("reports OPENROUTER/OPENAI keys present in ~/.hermes/config.yaml", () => {
     const { deps: d } = deps({
       readFile: fakeReadFile({
@@ -202,15 +213,57 @@ describe("INVARIANT: malformed source is skipped and warned, never fatal", () =>
     expect(warnings).toEqual([])
   })
 
-  it("does not throw when the Keychain lookup itself errors on darwin", () => {
+  it("asks the Keychain for presence only, never for the value", () => {
+    const calls: string[][] = []
+    const exec = (file: string, args: string[]) => calls.push([file, ...args])
+    expect(keychainItemPresent("Some service", exec)).toBe(true)
+    expect(calls).toEqual([["security", "find-generic-password", "-s", "Some service"]])
+  })
+
+  it("reads a failing `security` call as an absent item", () => {
+    const exec = () => {
+      throw new Error("security failed")
+    }
+    expect(keychainItemPresent("Some service", exec)).toBe(false)
+  })
+
+  it.each(["keychainHas", "keychainLookup"] as const)("keeps scanning when an injected %s throws on darwin", (dep) => {
     const { deps: d } = deps({
       platform: "darwin",
-      keychainLookup: () => {
-        throw new Error("security: SecKeychainSearchCopyNext failed")
+      env: { OPENAI_API_KEY: "dummy-value" },
+      keychainHas: undefined,
+      [dep]: () => {
+        throw new Error("security failed")
       },
     })
-    expect(() => discoverCredentials(d)).not.toThrow()
-    expect(discoverCredentials(d)).toEqual([])
+    expect(discoverCredentials(d).map((c) => c.origin)).toEqual(["env"])
+  })
+
+  it("still accepts the deprecated keychainLookup, and lets keychainHas win", () => {
+    const found = (over: Partial<CredentialDiscoveryDeps>) =>
+      discoverCredentials(deps({ platform: "darwin", keychainHas: undefined, ...over }).deps).length
+    expect(found({ keychainLookup: () => "dummy-value" })).toBe(1)
+    expect(found({ keychainLookup: () => "" })).toBe(0)
+    let asked = false
+    const keychainLookup = () => {
+      asked = true
+      return "dummy-value"
+    }
+    expect(found({ keychainLookup, keychainHas: () => false })).toBe(0)
+    expect(asked).toBe(false)
+  })
+
+  it("names both places, in one entry, when the Keychain item and the file login exist", () => {
+    const { deps: d } = deps({
+      platform: "darwin",
+      keychainHas: () => true,
+      readFile: fakeReadFile({
+        [`${HOME}/.claude/.credentials.json`]: JSON.stringify({ claudeAiOauth: { accessToken: "dummy-value" } }),
+      }),
+    })
+    const found = discoverCredentials(d)
+    expect(found).toHaveLength(1)
+    expect(found[0]?.hint).toMatch(/Keychain .* and OAuth token in ~\/\.claude\/\.credentials\.json$/)
   })
 })
 
@@ -219,7 +272,6 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     // A unique sentinel per source. If ANY leaks into the output, the
     // stringified result will contain it.
     const SENTINELS = {
-      keychain: "SENTINEL-claude-keychain-VALUE",
       codex: "SENTINEL-codex-VALUE",
       hermesOr: "SENTINEL-hermes-openrouter-VALUE",
       hermesOa: "SENTINEL-hermes-openai-VALUE",
@@ -228,8 +280,7 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     const { deps: d } = deps({
       platform: "darwin",
       env: { OPENROUTER_API_KEY: SENTINELS.env },
-      keychainLookup: () =>
-        JSON.stringify({ claudeAiOauth: { accessToken: SENTINELS.keychain } }),
+      keychainHas: () => true,
       readFile: fakeReadFile({
         [`${HOME}/.codex/auth.json`]: JSON.stringify({ tokens: { access_token: SENTINELS.codex } }),
         [`${HOME}/.hermes/config.yaml`]:
@@ -285,7 +336,7 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
       source: "codex",
     })
   })
-  it("maps env / hermes origins to an api-key COPY", () => {
+  it("maps env to an api-key COPY and hermes to a LINK", () => {
     expect(planCredentialImport("env", "openrouter")).toEqual({
       method: "api-key",
       endpoint: "openrouter",
@@ -294,7 +345,8 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
     expect(planCredentialImport("hermes-config", "openai")).toEqual({
       method: "api-key",
       endpoint: "openai",
-      copy: { via: "hermes", key: "OPENAI_API_KEY" },
+      link: { via: "hermes", key: "OPENAI_API_KEY" },
+      copy: { via: "hermes", key: "OPENAI_API_KEY" }, // deprecated, for older callers
     })
   })
   it("rejects an unknown origin, a mismatched source endpoint, or an unmapped endpoint", () => {
@@ -370,22 +422,86 @@ describe("importDiscoveredCredential — materializes + stamps origin", () => {
     expect(stored?.value).toBe("sk-or-real")
   })
 
-  it("imports a hermes-config api-key by COPYING the yaml value", async () => {
-    const { deps, profiles, store } = makeProvisionDeps()
-    const created = await importDiscoveredCredential(
-      { origin: "hermes-config", endpoint: "openrouter" },
-      deps,
-      {
-        homeDir: HOME,
-        env: {},
-        platform: "linux",
-        readFile: fakeReadFile({ [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: sk-hermes\n" }),
-      },
-    )
-    const ref = profiles.get(created.id)?.credentialRef
-    const stored = await store.read({ path: ref! })
-    expect(stored?.value).toBe("sk-hermes")
-    expect(created.origin).toBe("hermes-config")
+  describe("hermes-config", () => {
+    const HERMES_IO = {
+      homeDir: HOME,
+      env: {},
+      platform: "linux" as const,
+      readFile: fakeReadFile({ [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: fake-hermes\n" }),
+    }
+    const COPIED: AuthProfile = {
+      id: "hermes-config-openrouter",
+      endpoint: "openrouter",
+      method: "api-key",
+      credentialRef: "agentproto.auth.openrouter",
+      label: "Mine",
+      origin: "hermes-config",
+    }
+    const args = { origin: "hermes-config", endpoint: "openrouter" }
+
+    it("links the profile to the config and writes nothing to the store", async () => {
+      const { deps, profiles, store } = makeProvisionDeps()
+      const write = vi.spyOn(store, "write")
+      const created = await importDiscoveredCredential(args, deps, HERMES_IO)
+      expect(created).toMatchObject({ method: "api-key", origin: "hermes-config" })
+      expect(profiles.get(created.id)?.credentialRef).toBe("hermes-config:OPENROUTER_API_KEY")
+      expect(write).not.toHaveBeenCalled()
+      expect(JSON.stringify([...profiles.values()])).not.toContain("fake-hermes")
+    })
+
+    it("never touches an earlier copy unless asked", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await expect(importDiscoveredCredential(args, deps, HERMES_IO)).rejects.toThrow(/already exists/)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeDefined()
+    })
+
+    it("replaceCopy links in place, keeps the metadata and removes the copy", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)
+      expect(profiles.get(COPIED.id)).toEqual({ ...COPIED, credentialRef: "hermes-config:OPENROUTER_API_KEY" })
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeUndefined()
+    })
+
+    it("replaceCopy keeps a copy another profile still uses", async () => {
+      const other = { ...COPIED, id: "other", origin: undefined }
+      const { deps, store } = makeProvisionDeps([COPIED, other])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeDefined()
+    })
+
+    it("replaceCopy refuses, changing nothing, when the two keys differ", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-other", kind: "pat" })
+      await expect(importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)).rejects.toThrow(/differs/)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+      expect((await store.read({ path: COPIED.credentialRef! }))?.value).toBe("fake-other")
+    })
+
+    it("replaceCopy reports an unreadable Hermes config as an import error", async () => {
+      const { deps, profiles } = makeProvisionDeps([COPIED])
+      let reads = 0
+      // Readable during discovery, gone when the key is linked.
+      const readFile = (path: string) => {
+        if (path.endsWith("/.hermes/config.yaml") && ++reads > 1) throw new Error("EACCES")
+        return HERMES_IO.readFile!(path)
+      }
+      await expect(
+        importDiscoveredCredential({ ...args, replaceCopy: true }, deps, { ...HERMES_IO, readFile }),
+      ).rejects.toBeInstanceOf(CredentialImportError)
+      expect(reads).toBe(2)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+    })
+
+    it("replaceCopy refuses a profile that was not imported from Hermes", async () => {
+      const { deps } = makeProvisionDeps([{ ...COPIED, origin: undefined }])
+      await expect(
+        importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO),
+      ).rejects.toBeInstanceOf(CredentialImportError)
+    })
   })
 
   it("refuses to fabricate a profile when discovery finds nothing", async () => {
