@@ -269,6 +269,7 @@ describe("event routines end to end", () => {
     } finally {
       runner.stop()
       registry.shutdown()
+      await registry.settlePendingWrites() // before afterEach removes the transcripts
     }
   })
 
@@ -296,5 +297,6 @@ describe("event routines end to end", () => {
     expect(seen).toHaveLength(1)
     expect(seen[0]).toEqual({ id: desc.id, kind: "agent-cli", status: "killed" })
     registry.shutdown()
+    await registry.settlePendingWrites() // before afterEach removes the transcripts
   })
 })
