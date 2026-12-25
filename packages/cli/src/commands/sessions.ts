@@ -47,6 +47,7 @@ import { loadConfig } from "@agentproto/runtime/config"
 import { resolveAttentionDelaySec } from "@agentproto/runtime/session-presence"
 import { fineStatusFor, presenceOf } from "@agentproto/runtime/session-status"
 import {
+  pickTerminalSlug,
   resolveTerminalPreset,
   type TerminalPresetCliValues,
 } from "../terminal-preset.js"
@@ -198,7 +199,7 @@ Usage:
                                       [--inference-force] [--inference-headroom-pct <n>]
                                       [--no-color]
   agentproto sessions terminal [--preset <name>] [-- <argv...>] [--cwd <dir>]
-                                            [--workspace <slug>] [--name <slug>]
+                                            [--workspace <slug>] [--slug <slug>]
                                             [--label <text>] [--cols <n>] [--rows <n>]
                                             [--attach] [--json] [--no-color]
   agentproto sessions export <id-or-name> [--json] [-o|--output <file>]
@@ -2754,6 +2755,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
       preset: { type: "string" },
       cwd: { type: "string" },
       workspace: { type: "string" },
+      slug: { type: "string" },
       name: { type: "string" },
       label: { type: "string" },
       access: { type: "string" },
@@ -2777,7 +2779,12 @@ async function runTerminal(args: readonly string[]): Promise<number> {
   let presetEnv: Record<string, string> | undefined
   let resolvedCwd = values.cwd
   let resolvedWorkspace = values.workspace
-  let resolvedName = values.name
+  const picked = pickTerminalSlug(values)
+  if (!picked.ok) {
+    process.stderr.write(`agentproto sessions terminal: ${picked.error}\n`)
+    return 2
+  }
+  let resolvedName = picked.slug
   let resolvedLabel = values.label
   let resolvedAccess = values.access
 
@@ -2787,7 +2794,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
       argv: explicitArgv.length > 0 ? explicitArgv : undefined,
       cwd: values.cwd,
       workspace: values.workspace,
-      name: values.name,
+      name: picked.slug,
       label: values.label,
       accessProfile: values.access,
     }
@@ -2851,7 +2858,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
   }
   if (resolvedCwd) body.cwd = resolve(resolvedCwd)
   if (resolvedWorkspace) body.workspaceSlug = resolvedWorkspace
-  if (resolvedName) body.name = resolvedName
+  if (resolvedName) body.slug = resolvedName
   if (resolvedLabel) body.label = resolvedLabel
   if (presetEnv) body.env = presetEnv
   if (resolvedAccess) body.accessProfile = resolvedAccess

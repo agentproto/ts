@@ -758,9 +758,12 @@ export interface SessionsRegistry {
    *  the derivation's `MAX_LENGTH` by code point); an empty/whitespace-only
    *  string or `null` CLEARS it (the UI reverts to the derived title /
    *  friendly fallback); `undefined` leaves it untouched. `slug` (the
-   *  addressable human handle, WP-B1): a non-empty string sets it — slugified
-   *  and de-duplicated against every other held session with `-2`, `-3`, …;
-   *  an empty string or `null` clears it; `undefined` leaves it untouched.
+   *  addressable human handle, WP-B1): a non-empty string sets it — slugified,
+   *  as written. A live session already holding that handle makes the call
+   *  throw `SessionSlugTakenError` and apply nothing (an explicit rename is
+   *  never bent into `-2`); a dead holder gives its handle up. A string with no
+   *  letter or digit throws. An empty string or `null` clears it; `undefined`
+   *  leaves it untouched.
    *  Persists via the same `schedulePersist` every descriptor mutation uses,
    *  and emits `session:renamed` so live UIs repaint. `title`/`label` writes
    *  are pure display state; a `slug` write only changes the addressable

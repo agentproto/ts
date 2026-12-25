@@ -35,7 +35,7 @@ agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug>]
                                         [--attach] [--json] [--no-color]
 agentproto sessions terminal [--preset <name>] [-- <argv...>]
                                            [--cwd <dir>] [--workspace <slug>]
-                                           [--name <slug>] [--label <text>]
+                                           [--slug <slug>] [--label <text>]
                                            [--cols <n>] [--rows <n>]
                                            [--attach] [--json] [--no-color]
 agentproto sessions restart  <id-or-name> [--attach] [--json] [--no-color]
@@ -659,7 +659,7 @@ profiles.
 ### `terminal -- <argv...>`
 
 ```bash
-agentproto sessions terminal --name claude-tui --attach -- claude
+agentproto sessions terminal --slug claude-tui --attach -- claude
 agentproto sessions terminal -- bash
 agentproto sessions terminal --cols 120 --rows 30 -- htop
 ```
@@ -673,7 +673,8 @@ otherwise be eaten by the verb's parser.
 |------|---------|
 | `--cwd <dir>` | Spawn cwd. |
 | `--workspace <slug>` | Registered workspace to bind to. |
-| `--name <slug>` | Stable session name (alphanumeric + `-`); used as an alias for attach/stop/restart. |
+| `--slug <slug>` | Stable session slug (alphanumeric + `-`); used as an alias for attach/stop/restart. A slug held by a live session gets `-2`, `-3`, …; the handle of a stopped session is reused. |
+| `--name <slug>` | Older alias of `--slug`. Giving both with different values is an error. |
 | `--label <text>` | UI label. |
 | `--cols <n>` / `--rows <n>` | Initial PTY dimensions. Default: current terminal size, fallback `80x24`. |
 | `--attach` / `--json` / `--no-color` | As above. |
@@ -1634,7 +1635,7 @@ agentproto sessions start claude-code --workspace my-app --attach
 agentproto sessions start claude-code --orchestrator --attach
 
 # Spawn a PTY-backed REPL with a friendly name
-agentproto sessions terminal --name claude-tui --attach -- claude
+agentproto sessions terminal --slug claude-tui --attach -- claude
 
 # List, peek, detach
 agentproto sessions

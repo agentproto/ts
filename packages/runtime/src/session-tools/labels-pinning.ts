@@ -2,7 +2,7 @@ import { z } from "zod"
 import { resolveSessionLabels, SessionLabelsInputError, sessionLabelsInputShape } from "../sessions/labels.js"
 import { operatorDigestStale } from "../sessions/operator.js"
 import { collectSubtree } from "../agent-tools.js"
-import { sessionRefSchema } from "../sessions/ref.js"
+import { sessionRefSchema, SessionSlugTakenError } from "../sessions/ref.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
 import { mcpBool, resolveSessionDesc, sessionRefQuery } from "./helpers.js"
@@ -44,8 +44,12 @@ export function registerLabelsPinningTools(ctx: SessionToolsContext): void {
       "fallback. For EACH of `title`/`label`: a non-empty string sets it " +
       "(trimmed + length-capped), an empty string clears it (reverting to the " +
       "derived title / a friendly `adapter · id` fallback), and omitting it " +
-      "leaves that field untouched. Persists across daemon restarts. Does NOT " +
-      "rename the adapter-native session or touch the running agent.",
+      "leaves that field untouched. `slug` is the session's addressable handle " +
+      "(what `sessionId | idOrName | slug` resolve elsewhere; here address the " +
+      "target with `sessionId` or `idOrName`): it is lowercased and " +
+      "hyphenated, and it is refused with `slug_taken` when a live session " +
+      "already holds it, never renamed to `-2`. Persists across daemon restarts. " +
+      "Does NOT rename the adapter-native session or touch the running agent.",
     {
       ...sessionRefSchema(z),
       label: z
@@ -62,15 +66,35 @@ export function registerLabelsPinningTools(ctx: SessionToolsContext): void {
           "New title (the auto-derived fallback slot). Empty string clears it, " +
             "reverting to the first-sentence derivation. Omit to leave it untouched.",
         ),
+      slug: z
+        .string()
+        .optional()
+        .describe(
+          "The NEW addressable slug (not a way to address the session), slugified " +
+            "(lowercase letters, digits, `-`). " +
+            "Refused with `slug_taken` when a live session holds it. Omit to " +
+            "leave the slug untouched; it cannot be cleared.",
+        ),
     },
     async input => {
-      const prev = resolveSessionDesc(registry, input)
+      // Address by id or name only: here `slug` is the NEW handle, not an
+      // addressing key. `idOrName` still resolves a session by its current slug.
+      const ref = {
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        ...(input.idOrName !== undefined ? { idOrName: input.idOrName } : {}),
+      }
+      const prev = resolveSessionDesc(registry, ref)
       if (!prev) {
         return {
           content: [
             {
               type: "text",
-              text: JSON.stringify({ error: `no session "${sessionRefQuery(input)}" found` }),
+              text: JSON.stringify({
+                error: `no session "${sessionRefQuery(ref)}" found`,
+                ...(sessionRefQuery(ref) === ""
+                  ? { message: "session_rename: address the session with `sessionId` or `idOrName`; `slug` is the new slug." }
+                  : {}),
+              }),
             },
           ],
           isError: true,
@@ -102,14 +126,30 @@ export function registerLabelsPinningTools(ctx: SessionToolsContext): void {
           }
         }
       }
-      if (input.title === undefined && input.label === undefined) {
+      if (input.title === undefined && input.label === undefined && input.slug === undefined) {
         return {
           content: [
             {
               type: "text",
               text: JSON.stringify({
                 error: "nothing_to_rename",
-                message: "session_rename: supply at least one of `title` or `label`.",
+                message: "session_rename: supply at least one of `title`, `label` or `slug`.",
+                ok: false,
+                sessionId: prev.id,
+              }),
+            },
+          ],
+          isError: true,
+        }
+      }
+      if (input.slug !== undefined && input.slug.trim() === "") {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                error: "slug_empty",
+                message: "session_rename: `slug` cannot be cleared; omit it to leave the slug as it is.",
                 ok: false,
                 sessionId: prev.id,
               }),
@@ -122,11 +162,30 @@ export function registerLabelsPinningTools(ctx: SessionToolsContext): void {
         const desc = registry.renameSession(prev.id, {
           ...(input.title !== undefined ? { title: input.title } : {}),
           ...(input.label !== undefined ? { label: input.label } : {}),
+          ...(input.slug !== undefined ? { slug: input.slug } : {}),
         })
         return {
           content: [{ type: "text", text: JSON.stringify(publicSessionDescriptor(desc)) }],
         }
       } catch (err) {
+        if (err instanceof SessionSlugTakenError) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  error: "slug_taken",
+                  message: `session_rename: ${err.message}`,
+                  ok: false,
+                  sessionId: prev.id,
+                  slug: err.slug,
+                  heldBy: err.heldBy,
+                }),
+              },
+            ],
+            isError: true,
+          }
+        }
         return {
           content: [
             {

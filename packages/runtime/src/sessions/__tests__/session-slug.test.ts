@@ -130,8 +130,21 @@ describe("session slug", () => {
     expect(renamed.renamedByUser).toBe(false) // a slug-only write never flips the display flag
     expect(reg.findByIdOrName("custom-handle")?.id).toBe(desc.id)
 
+    // An explicit rename onto a handle a live session holds is refused, never
+    // bent into `-2` (the spawn paths still de-dup; a rename is a choice).
     const other = spawnAgent(reg, "other")
-    expect(reg.renameSession(other.id, { slug: "custom-handle" }).slug).toBe("custom-handle-2")
+    expect(() => reg.renameSession(other.id, { slug: "custom-handle" })).toThrow(/already used by the live session/)
+    expect(reg.get(other.id)?.slug).toBe("other")
+    reg.shutdown()
+  })
+
+  it("an explicit rename takes the handle from a dead holder", () => {
+    const reg = createSessionsRegistry({ persistPath, persist: false, spawnPty: fakePtyFactory })
+    const dead = spawnPty(reg, "reuse-me")
+    reg.kill(dead.id)
+    const live = spawnAgent(reg, "live")
+    expect(reg.renameSession(live.id, { slug: "reuse-me" }).slug).toBe("reuse-me")
+    expect(reg.get(dead.id)?.slug).toBeUndefined()
     reg.shutdown()
   })
 

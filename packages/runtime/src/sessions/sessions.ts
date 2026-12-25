@@ -75,6 +75,7 @@ import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
+import { planSlugRename } from "./slug-rename.js"
 import { AutonomousReopenHold } from "./autonomous-reopen-hold.js"
 import { regenerateActivitySummary, type SessionActivitySummary } from "./activity.js"
 import type {
@@ -10762,19 +10763,15 @@ export function createSessionsRegistry(opts?: {
         rt.desc[field] =
           points.length > TITLE_MAX_LENGTH ? points.slice(0, TITLE_MAX_LENGTH).join("") : trimmed
       }
+      // `slug` is an explicit choice: never bent to dodge a collision. Planned
+      // before anything is written, so a refusal leaves the whole patch unapplied.
+      const slugPlan =
+        patch.slug !== undefined
+          ? planSlugRename(rt.desc.id, patch.slug, Array.from(sessions.values(), r => r.desc))
+          : undefined
       apply("title")
       apply("label")
-      // `slug` is the addressable human handle, not a display field — set it
-      // through the shared minter so the override stays unique (a collision
-      // gets `-2`, never a throw). Clearing reverts to no slug (the legacy
-      // `name` alias, if any, still resolves via `getSlug`).
-      if (patch.slug !== undefined) {
-        const rawSlug = patch.slug === null ? "" : patch.slug.trim()
-        rt.desc.slug =
-          rawSlug === ""
-            ? undefined
-            : mintSlug(rawSlug, candidate => isSlugTaken(candidate, rt.desc.id), rt.desc.id)
-      }
+      slugPlan?.apply(rt.desc)
       // This IS the explicit-user-rename write-path (both callers —
       // `PATCH /sessions/:id` and the `session_rename` MCP verb — are
       // human-driven). Flag it so a user's `label` outranks the derived

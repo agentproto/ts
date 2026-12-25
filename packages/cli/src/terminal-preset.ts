@@ -190,3 +190,22 @@ export function validateTerminalPreset(
 
   return { ok: true, preset: out }
 }
+
+/**
+ * The slug a `sessions terminal` call asks for. `--slug` is the name of the
+ * flag; `--name` is its older alias. Giving both with different values is an
+ * error, never a silent pick of one of them.
+ */
+export function pickTerminalSlug(values: {
+  slug?: string | undefined
+  name?: string | undefined
+}): { ok: true; slug: string | undefined } | { ok: false; error: string } {
+  const { slug, name } = values
+  if (slug !== undefined && name !== undefined && slug !== name) {
+    return {
+      ok: false,
+      error: `--slug "${slug}" and --name "${name}" differ; --name is an alias of --slug, give only --slug.`,
+    }
+  }
+  return { ok: true, slug: slug ?? name }
+}

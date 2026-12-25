@@ -99,9 +99,17 @@ export const sessionControlToolDoc = defineToolFamilyDoc({
           args: { sessionId: "sess_abc123", label: "" },
           outcome: "Reverts to the derived title.",
         },
+        {
+          label: "Change the addressable slug",
+          args: { sessionId: "sess_abc123", slug: "docs-lot" },
+          outcome: "The session now also resolves as `docs-lot`; a slug a live session already holds is refused with `slug_taken`.",
+        },
       ],
       returns: "The updated descriptor.",
-      pitfalls: ["`label` outranks `title` in the display chain, so write `label` to be sure a rename shows. An omitted field is left untouched; an empty string clears it. The running agent is not affected."],
+      pitfalls: [
+        "`label` outranks `title` in the display chain, so write `label` to be sure a rename shows. An omitted field is left untouched; an empty string clears it. The running agent is not affected.",
+        "`slug` is the new handle, not a way to address the session: use `sessionId` or `idOrName`. It is slugified, never renamed to `-2` on a clash (a live holder refuses it), and cannot be cleared.",
+      ],
     },
     session_set_pinned: {
       effect: "write",
