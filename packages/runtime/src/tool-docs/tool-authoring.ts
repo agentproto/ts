@@ -69,7 +69,7 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
         "Every call needs its own approval, whatever approval class the TOOL.md declares: the creator wrote that class and cannot relax the gate.",
         "The approval is bound to the exact `id`, `args` and the tool's files; it is void if any of them changes, and it is single-use.",
         "Only tools carrying the authoring marker run here; a hand-written or app-bundled TOOL.md does not.",
-        "The created tool does not appear as its own MCP tool; call it only through this verb.",
+        "The created tool does not appear as its own MCP tool; call it only through this verb. Not available to a session of an app.",
       ],
       humanGate: {
         when: "Every call.",

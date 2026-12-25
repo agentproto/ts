@@ -97,7 +97,9 @@ export function mergedLauncher(first: RunLauncher, second: RunLauncher): RunLaun
   const own = mergeDenyGrants(ownSnapshotOf(first), ownSnapshotOf(second))
   const inherited = mergeDenyGrants(inheritedSnapshotOf(first), inheritedSnapshotOf(second))
   const denyTools = mergeDenyTools(first.denyTools, second.denyTools)
-  return { sessionId: first.sessionId, proved: first.proved, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}) }
+  // Both copies are of one session (the callers match them by id), and a session keeps the app it was started for: never two apps here.
+  const appBoundary = first.appBoundary ?? second.appBoundary
+  return { sessionId: first.sessionId, proved: first.proved, ...(own.length > 0 ? { denyGrants: own } : {}), ...(inherited.length > 0 ? { inheritedDenyGrants: inherited } : {}), ...(denyTools !== undefined ? { denyTools } : {}), ...(appBoundary !== undefined ? { appBoundary } : {}) }
 }
 
 /**

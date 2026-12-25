@@ -40,6 +40,7 @@ export const llmEndpointToolDoc = defineToolFamilyDoc({
         "Idempotent: when the proxy is already running and healthy, the existing descriptor is returned and nothing is respawned, so new `port`, `accessTokens` or `env` are not applied. Stop first.",
         "Without `accessTokens` the proxy is open; it also carries the stored provider keys, so bind it only where that is acceptable.",
         "Explicit `env` wins over the injected provider keys and the port default.",
+        "Not available to a session of an app.",
       ],
     },
     llm_endpoint_stop: {

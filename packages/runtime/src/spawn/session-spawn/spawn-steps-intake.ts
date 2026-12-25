@@ -28,6 +28,7 @@ import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-ide
 import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
+import { appSessionOf, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
@@ -661,10 +662,12 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // App boundary: a child of an already-boundaried session inherits the
   // parent's boundary (an explicit `input.appBoundary` can never widen it).
   // Every identity signal is consulted — inheriting is only ever restrictive.
-  let appBoundary: AppBoundary | undefined
-  for (const candidate of [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
+  // The app recorded for a start with no caller (a cron job of an app's session) comes first: such a start may name any parent.
+  let appBoundary: AppBoundary | undefined = inheritedBoundary()
+  for (const candidate of appBoundary ? [] : [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
     if (!candidate) continue
-    const inherited = boundaryFromMeta(registry.get(candidate)?.meta)
+    // A caller that is itself still starting has no row yet.
+    const inherited = boundaryFromMeta(registry.get(candidate)?.meta) ?? appSessionOf(candidate)?.boundary
     if (inherited) {
       appBoundary = inherited
       break

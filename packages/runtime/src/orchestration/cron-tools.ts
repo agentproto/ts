@@ -19,6 +19,7 @@ import {
   type CronJobHealth,
   type CronScheduler,
 } from "../automation/cron-scheduler.js"
+import { appJobRefusal, appJobRunsRefusal, jobsForCaller } from "../apps/session-refusals/cron.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { detachedAgentStartSchema } from "../spawn/agent-start-schema.js"
 
@@ -38,6 +39,12 @@ export function registerCronTools(
   },
 ): void {
   const { cronScheduler, callerScope, credentialSessionId, registry } = opts
+  const caller = callerScope?.ownerSessionId ?? opts.callerSessionId
+  /** Throws when the caller is the session of an app and the job is not one of that app. */
+  const assertJobReachable = (jobId: string): void => {
+    const why = appJobRefusal(caller, () => cronScheduler.get(jobId), registry)
+    if (why !== undefined) throw new Error(why)
+  }
 
   // ── Cron scheduler tools (optional — only registered when cronScheduler is provided) ──
   // NOT in DEFAULT_ORCHESTRATOR_TOOLS: installing host-level recurring jobs is a
@@ -197,7 +204,7 @@ export function registerCronTools(
     inputSchema: cronListSchema,
     // `health` is a computed projection, not persisted on the job — attach it
     // here so `full: true` surfaces it too.
-    handler: async () => cronScheduler.list().map(j => ({ ...j, health: cronJobHealth(j) })),
+    handler: async () => jobsForCaller(caller, cronScheduler.list(), registry).map(j => ({ ...j, health: cronJobHealth(j) })),
     transformers: [
       catchErrors(),
       paginated({
@@ -227,6 +234,7 @@ export function registerCronTools(
         "An unknown id is an error.",
     inputSchema: cronGetSchema,
     handler: async ({ jobId }) => {
+      assertJobReachable(jobId)
       const job = cronScheduler.get(jobId)
       if (!job) throw new Error(`cron job not found: ${jobId}`)
       return {
@@ -302,6 +310,7 @@ export function registerCronTools(
           throw new Error(`cron action kind "tool" cannot dispatch '${input.action.tool}': not in this server's tool subset`)
         }
         const { jobId, ...patch } = input
+        assertJobReachable(jobId)
         const job = await cronScheduler.update(jobId, patch)
         return { content: [{ type: "text", text: JSON.stringify(job) }] }
       } catch (err) {
@@ -320,6 +329,8 @@ export function registerCronTools(
     },
     async input => {
       try {
+        const why = appJobRunsRefusal(caller, input.jobId === undefined ? undefined : cronScheduler.get(input.jobId), registry)
+        if (why !== undefined) throw new Error(why)
         return { content: [{ type: "text", text: JSON.stringify(cronScheduler.runs(input)) }] }
       } catch (err) {
         return { content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }], isError: true }
@@ -335,6 +346,7 @@ export function registerCronTools(
     },
     async input => {
       try {
+        assertJobReachable(input.jobId)
         cronScheduler.delete(input.jobId)
         return { content: [{ type: "text", text: JSON.stringify({ ok: true, jobId: input.jobId }) }] }
       } catch (err) {
@@ -366,6 +378,7 @@ export function registerCronTools(
     },
     async input => {
       try {
+        assertJobReachable(input.jobId)
         const outcome = await cronScheduler.run(
           input.jobId,
           input.wait === undefined ? undefined : { wait: input.wait },

@@ -10,16 +10,16 @@
  * `{home}/.agentproto/keychain-dpapi/`, mirroring the macOS Keychain's
  * "one opaque string per slot" model.
  *
- * Secret hygiene: the plaintext rides as a UTF-8 base64 payload inside the
- * constructed command string (the same exposure the macOS backend already
- * accepts, passing the token as a `security -w` argv), and paths are
- * base64-encoded rather than single-quoted so exotic home-dir characters
+ * Secret hygiene: the plaintext goes to PowerShell on stdin (UTF-8, base64),
+ * never in the command string, so it shows neither in the process list nor in
+ * a failure message, and paths are base64-encoded rather than single-quoted so exotic home-dir characters
  * never enter PowerShell quoting. Tests inject `run` and never invoke the
  * real DPAPI (CI runners have no PowerShell).
  */
 
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
+import { access } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -31,7 +31,7 @@ export interface DpapiDeps {
   /** Defaults to `~/`. */
   home?: string
   /** PowerShell invocation; scale/mirror `exec`'s default. */
-  run?: (cmd: string, args: string[]) => Promise<{ stdout: string }>
+  run?: (cmd: string, args: string[], input?: string) => Promise<{ stdout: string }>
 }
 
 /** Storage root: `{home}/.agentproto/keychain-dpapi/`. */
@@ -50,9 +50,14 @@ export function dpapiFile(service: string, account: string, deps?: DpapiDeps): s
 }
 
 /** Default PowerShell runner — thin so tests can intercept it. */
-async function runPowerShell(args: string[], deps?: DpapiDeps): Promise<{ stdout: string }> {
-  if (deps?.run) return deps.run("powershell", args)
-  return exec("powershell", args, { timeout: 15_000 })
+async function runPowerShell(args: string[], deps?: DpapiDeps, input?: string): Promise<{ stdout: string }> {
+  if (deps?.run) return deps.run("powershell", args, input)
+  if (input === undefined) return exec("powershell", args, { timeout: 15_000 })
+  return new Promise((resolve, reject) => {
+    const child = execFile("powershell", args, { timeout: 15_000 }, (err, stdout) => (err ? reject(err) : resolve({ stdout })))
+    child?.stdin?.on("error", () => {}) // an early exit is reported by the callback
+    child?.stdin?.end(input)
+  })
 }
 
 const B64 = (s: string): string => Buffer.from(s, "utf8").toString("base64")
@@ -60,19 +65,20 @@ const B64 = (s: string): string => Buffer.from(s, "utf8").toString("base64")
 /** PowerShell decode helper woven into every command string. */
 const DECODE = `$d={param($s)[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s))};`
 
-/** Command `writeKeychainToken` runs on win32: protect + write-bytes. */
-export function buildDpapiWriteCommand(service: string, account: string, token: string, deps?: DpapiDeps): { cmd: string; args: string[] } {
+/** Command `writeKeychainToken` runs on win32: protect + write-bytes. The token
+ *  is `input`, for the child's stdin. */
+export function buildDpapiWriteCommand(service: string, account: string, token: string, deps?: DpapiDeps): { cmd: string; args: string[]; input: string } {
   const file = dpapiFile(service, account, deps)
   const script =
     `${DECODE}` +
     `$ErrorActionPreference='Stop';` +
     `$p=&$d('${B64(file)}');` +
-    `$raw=[Convert]::FromBase64String('${B64(token)}');` +
+    `$raw=[Convert]::FromBase64String([Console]::In.ReadToEnd());` +
     `Add-Type -AssemblyName System.Security;` +
     `[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))|Out-Null;` +
     `[IO.File]::WriteAllBytes($p, [Security.Cryptography.ProtectedData]::Protect(` +
     `$raw,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))`
-  return { cmd: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", script] }
+  return { cmd: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", script], input: B64(token) }
 }
 
 /** Command `readKeychainToken` runs on win32: unprotect + write-stdout. */
@@ -115,9 +121,9 @@ function errMsg(err: unknown): string {
  * the same shape `writeKeychainToken` has on macOS.
  */
 export async function writeDpapiToken(service: string, account: string, token: string, deps?: DpapiDeps): Promise<void> {
-  const { cmd, args } = buildDpapiWriteCommand(service, account, token, deps)
+  const { args, input } = buildDpapiWriteCommand(service, account, token, deps)
   try {
-    await runPowerShell(args, deps)
+    await runPowerShell(args, deps, input)
   } catch (err) {
     throw new Error(`agentproto auth: cannot write the Windows DPAPI credential store: ${errMsg(err)}`)
   }
@@ -132,6 +138,17 @@ export async function readDpapiToken(service: string, account: string, deps?: Dp
     return stdout.trimEnd() || undefined
   } catch {
     return undefined
+  }
+}
+
+/** Whether a slot's file exists; anything but a clean "no" throws. */
+export async function hasDpapiToken(service: string, account: string, deps?: DpapiDeps): Promise<boolean> {
+  try {
+    await access(dpapiFile(service, account, deps))
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw err
   }
 }
 

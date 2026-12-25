@@ -42,6 +42,7 @@ export async function launcherRefusal(input: {
       grants: grantsJudgedFor(l, input.tool, now.mode),
       sessionId: here ? l.sessionId : undefined,
       grantsSessionId: l.sessionId,
+      ...(l.appBoundary !== undefined ? { appBoundary: l.appBoundary } : {}),
       // The declared approval is asked once for the step, with the first launcher's rules: never a second question for the same call.
       nativeApproval: i === 0,
       entry: "workflow",

@@ -274,7 +274,7 @@ export async function resolveAppToolSecrets(input: {
     warned.add(key)
     console.warn(
       `[app-secrets] app '${input.appId}': secret '${slug}' was read from the daemon environment; ` +
-        `store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}' and declare it in requires.secrets. ` +
+        `declare it in requires.secrets and store it with \`agentproto app secret set ${input.appId} ${slug}\`. ` +
         `The environment fallback is deprecated (set ${APP_SECRETS_ENV_FALLBACK_ENV}=0 to disable it).`,
     )
   }
@@ -318,7 +318,7 @@ export async function resolveAppToolSecrets(input: {
       })
       throw new AppSecretMissingError(
         `app '${input.appId}': required secret '${slug}' has no stored value ` +
-          `(store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}', ` +
+          `(store it with \`agentproto app secret set ${input.appId} ${slug}\`, ` +
           `or define it in the daemon environment while ${APP_SECRETS_ENV_FALLBACK_ENV} is not 0).`,
       )
     }

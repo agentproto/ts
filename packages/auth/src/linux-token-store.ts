@@ -198,6 +198,29 @@ export async function readLinuxToken(service: string, account: string, deps?: Li
   return readFile(service, account, deps)
 }
 
+/** Whether an entry exists, without returning its value; a Secret Service or a
+ *  file that cannot answer throws. */
+export async function hasLinuxToken(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {
+  if ((await detectLinuxSecretBackend(deps)) === "file") {
+    try {
+      await fs.access(linuxFile(service, account, deps))
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false
+      throw err
+    }
+  }
+  try {
+    await runSecretTool(["lookup", "service", service, "account", account], undefined, deps)
+    return true
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    const detail = String(stderr ?? "").trim()
+    if (code === 1 && !detail) return false
+    throw new Error(`agentproto auth: cannot query the Secret Service: ${detail || `exit ${code ?? "unknown"}`}`)
+  }
+}
+
 /** Write a token on Linux: libsecret when available, else the 0600 file
  *  (with the one-time plaintext notice). */
 export async function writeLinuxToken(service: string, account: string, token: string, deps?: LinuxTokenDeps): Promise<void> {

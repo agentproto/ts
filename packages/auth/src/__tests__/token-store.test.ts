@@ -11,6 +11,8 @@ import {
   readKeychainToken,
   writeKeychainToken,
   deleteKeychainToken,
+  hasKeychainToken,
+  securityAddLine,
 } from "../token-store.js"
 
 // The Keychain helpers are guarded to macOS. CI runs on Linux, so the
@@ -76,26 +78,122 @@ describe("readKeychainToken", () => {
   })
 })
 
+/** The line parser of Apple's `security -i` (`split_line` in security.c). */
+function splitLine(line: string): string[] {
+  return [...line.matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map(m => (m[1] !== undefined ? m[1].replace(/\\(.)/g, "$1") : m[2]!))
+}
+
+/** A made-up key file: several lines, quotes, escapes, about 2,300 characters. */
+const KEY_FILE = `${JSON.stringify({ type: "service_account", project_id: "demo", private_key: `-----BEGIN PRIVATE KEY-----\n${`${"Ab+/".repeat(16)}\n`.repeat(26)}-----END PRIVATE KEY-----\n`, client_email: "demo@example.com", token_uri: "https://example.com/token" }, null, 2)}\n${" ".repeat(300)}\n`
+
 describe("writeKeychainToken", () => {
+  let stdin: string
+  beforeEach(() => {
+    vi.clearAllMocks()
+    pinPlatform("darwin")
+    stdin = ""
+  })
+  afterEach(restorePlatform)
+
+  /** `held` is what the read after the write finds. */
+  const mockSecurity = (held: string, err: unknown = null) =>
+    execFileMock.mockImplementation((_cmd: string, args: string[], cb: (e: unknown, o: unknown, s: string) => void) => {
+      const reading = args[0] === "find-generic-password"
+      queueMicrotask(() => (reading ? cb(null, { stdout: `${held}\n` }, "") : cb(err, "", "")))
+      return { stdin: { on: () => {}, end: (text: string) => void (stdin += text) } }
+    })
+
+  it("gives the secret to security on stdin, never as an argument", async () => {
+    mockSecurity('se"cr\\et $x')
+    await writeKeychainToken("svc", "@acme/app/KEY", 'se"cr\\et $x')
+    expect(execFileMock.mock.calls[0]?.slice(0, 2)).toEqual(["security", ["-i"]])
+    expect(JSON.stringify(execFileMock.mock.calls.map(c => c[1]))).not.toContain("cr\\\\et")
+    expect(stdin.endsWith("\n")).toBe(true)
+    expect(splitLine(stdin)).toEqual([
+      "add-generic-password", "-U", "-s", "svc", "-a", "@acme/app/KEY", "-D", "agentproto auth token", "-w", 'se"cr\\et $x',
+    ])
+  })
+
+  it("fits a key file of about 2,300 characters, as KeychainStore wraps it", () => {
+    expect(KEY_FILE.length).toBeGreaterThan(2200)
+    const wrapped = JSON.stringify({ v: KEY_FILE, k: "pat" })
+    const line = securityAddLine("agentproto.app-secret", "@acme/example-app/SERVICE_ACCOUNT_JSON", wrapped)
+    expect(JSON.parse(splitLine(line!).at(-1)!).v).toBe(KEY_FILE)
+  })
+
+  it("sends anything but printable ASCII as hex", () => {
+    expect(securityAddLine("s", "a", "é\nb")).toMatch(/ -X c3a90a62$/)
+  })
+
+  it("never puts a line break or an over-long line on stdin: the rest would run as a command", async () => {
+    expect(securityAddLine("s\ndelete-generic-password", "a", "t")).toBeUndefined()
+    expect(securityAddLine("s", "a", "x".repeat(5000))).toBeUndefined()
+    mockSecurity("x".repeat(5000))
+    await writeKeychainToken("svc", "acct", "x".repeat(5000))
+    expect(execFileMock.mock.calls[0]?.[1]).toContain("add-generic-password")
+    expect(stdin).toBe("")
+  })
+
+  it("fails when security exits 0 but the entry does not hold the value", async () => {
+    for (const held of ["", "previous-secret"]) {
+      mockSecurity(held)
+      const err = await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e)
+      expect(String(err)).toContain("did not keep the value")
+      expect(String(err)).not.toMatch(/new-secret|previous-secret/)
+    }
+  })
+
+  it("tells an entry that cannot be read back from one that was not kept", async () => {
+    const readFails = (error: object) =>
+      execFileMock.mockImplementation((_cmd: string, args: string[], cb: (e: unknown, o?: unknown, s?: string) => void) => {
+        const reading = args[0] === "find-generic-password"
+        queueMicrotask(() => (reading ? cb(Object.assign(new Error("x"), error)) : cb(null, "", "")))
+        return { stdin: { on: () => {}, end: () => {} } }
+      })
+    readFails({ code: 36, stderr: "User interaction is not allowed." })
+    const locked = String(await writeKeychainToken("svc", "acct", "new-secret").catch((e: Error) => e))
+    expect(locked).toContain("could not be read back to check it: User interaction is not allowed.")
+    expect(locked).not.toMatch(/did not keep|new-secret/)
+    readFails({ code: 44 })
+    await expect(writeKeychainToken("svc", "acct", "new-secret")).rejects.toThrow(/did not keep/)
+  })
+
+  it("accepts a value that security prints back as hex", async () => {
+    mockSecurity("c3a9")
+    await expect(writeKeychainToken("svc", "acct", "é")).resolves.toBeUndefined()
+  })
+
+  it("a failure never repeats the secret", async () => {
+    for (const secret of ["short-secret", "x".repeat(5000)]) {
+      mockSecurity("", Object.assign(new Error(`Command failed: security -w ${secret}`), { code: 36 }))
+      const err = await writeKeychainToken("svc", "acct", secret).catch((e: Error) => e)
+      expect(String(err)).toContain("exit 36")
+      expect(String(err)).not.toContain(secret)
+    }
+  })
+})
+
+describe("hasKeychainToken", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     pinPlatform("darwin")
   })
   afterEach(restorePlatform)
 
-  it("calls security add-generic-password with -U (update-in-place)", async () => {
-    execFileMock.mockImplementation(
-      (_cmd: string, _args: string[], cb: (e: unknown, r: unknown) => void) =>
-        cb(null, { stdout: "" }),
-    )
-    await writeKeychainToken("svc", "acct", "secret")
-    const call = execFileMock.mock.calls[0] as [string, string[]]
-    const [cmd, args] = call
-    expect(cmd).toBe("security")
-    expect(args).toContain("add-generic-password")
-    expect(args).toContain("-U")
-    expect(args).toEqual(expect.arrayContaining(["-s", "svc", "-a", "acct"]))
-    expect(args).toContain("secret")
+  const answer = (err: unknown) =>
+    execFileMock.mockImplementation((_c: string, _a: string[], cb: (e: unknown, r?: unknown) => void) => cb(err, { stdout: "" }))
+
+  it("answers without asking for the value", async () => {
+    answer(null)
+    await expect(hasKeychainToken("svc", "acct")).resolves.toBe(true)
+    expect(execFileMock.mock.calls[0]?.[1]).not.toContain("-w")
+  })
+
+  it("is false only for a missing item; any other failure throws", async () => {
+    answer(Object.assign(new Error("x"), { code: 44 }))
+    await expect(hasKeychainToken("svc", "acct")).resolves.toBe(false)
+    answer(Object.assign(new Error("x"), { code: 36, stderr: "interaction not allowed" }))
+    await expect(hasKeychainToken("svc", "acct")).rejects.toThrow(/interaction not allowed/)
   })
 })
 

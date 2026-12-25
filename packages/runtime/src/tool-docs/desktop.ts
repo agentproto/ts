@@ -36,6 +36,7 @@ export const desktopToolDoc = defineToolFamilyDoc({
         "A Claude Desktop chat that has not run a turn yet has no CLI session id and is not listed.",
         "`onlyAlive: true` checks the daemon's external session row, not whether the Desktop window is open.",
         "Codex rows come from the app's local SQLite store read through `node:sqlite` (Node 22.5 or later); when it is missing or its schema moved, Codex rows are silently empty.",
+        "Not available to a session of an app.",
       ],
     },
     desktop_conversation_read: {
@@ -51,6 +52,7 @@ export const desktopToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An `id` the list did not return is an error; it is never guessed.",
         "A Claude chat with no recorded `cwd` cannot locate its transcript and fails.",
+        "Not available to a session of an app.",
       ],
     },
     desktop_conversation_create: {
@@ -86,6 +88,7 @@ export const desktopToolDoc = defineToolFamilyDoc({
         "For `app: \"codex\"`, `sandbox` defaults to `read-only`; `workspace-write` can write anywhere the daemon user can, it is not scoped to agentproto workspaces.",
         "A thread created through `codex exec` may not appear in the Codex Desktop sidebar, though `list`, `read` and `ask` reach it.",
         "A Codex creation that fails or times out is an error result, and the thread may still exist (`threadId`).",
+        "Not available to a session of an app.",
       ],
       humanGate: {
         when: "when `app` is `claude`",
@@ -126,6 +129,7 @@ export const desktopToolDoc = defineToolFamilyDoc({
         "A reply on Claude needs `daemon.claudeSocketWake` on and a live chat process; otherwise `delivered.via` is `inbox` and `reply` stays null.",
         "On Codex only an `urgency: \"next-turn\"` message to a thread listed in `daemon.codexDesktopWakeThreadIds` starts a turn; everything else is parked.",
         "The messaging rules of `message_send` apply: a session caller must share the chat's workspace, own it, or hold a grant; on refusal run `permissions_explain`.",
+        "Not available to a session of an app.",
       ],
     },
   },

@@ -74,7 +74,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
         "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool. A job created by a session runs as that session (a `kind:\"agent\"` action is judged as `agent_start`): it is refused at creation, and again at each fire, with the code `tool_refused_for_principal` when the session's recorded restrictions or refusals forbid the tool (or when the session no longer exists). An operator job is not restricted.",
         "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
-        "A `prompt-session` action needs exactly one of `sessionId` and `agent`.",
+        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
       ],
     },
     cron_update: {
@@ -100,6 +100,7 @@ export const cronToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`label`, `timezone` and `notify` accept `null` to clear them.",
         "A partial `action` is merged onto the stored one when its `kind` matches (nested objects are replaced whole); a different `kind` replaces the action.",
+        "A session of an app only reaches the jobs of that app.",
       ],
     },
     cron_delete: {
@@ -112,6 +113,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`ok` and `jobId`; an unknown id is an error.",
+      pitfalls: ["A session of an app only reaches the jobs of that app."],
     },
     cron_list: {
       effect: "read",
@@ -123,6 +125,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Rows and `nextCursor`; the action and `lastResult` need `full: true`.",
+      pitfalls: ["A session of an app only sees the jobs of that app."],
     },
     cron_get: {
       effect: "read",
@@ -135,7 +138,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The complete job record, `health`, `running` and `runningSessionId`.",
-      pitfalls: ["An unknown id is an error (`cron job not found`)."],
+      pitfalls: ["An unknown id is an error (`cron job not found`).", "A session of an app only reaches the jobs of that app."],
     },
     cron_run: {
       effect: "external",
@@ -159,6 +162,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
         "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
         "A session the job launched can declare that its run failed with `message_parent` kind `blocker`. The run is then `errored` with `reason: \"declared-failure\"` and `ok: false`, counts toward `maxConsecutiveFailures`, and is never inferred from what the agent wrote. Only the first declaration of a run is kept and sent. The turn observer follows the first turn only: a declaration made later corrects a run recorded as a success (its ledger row, last result and failure count) and tells the recipient. A run already recorded as a failure (a timeout, a turn error) keeps its own cause and count: the text is added to its row as `declaredFailure`, and the operator webhook is told once if no live owner or creator was. A run the operator stopped stays a stop: nothing is sent and the reply says `runStopped`. The reply to an agent that declares while its run is still going says only that the operator is told when the run is recorded, unless an operator stops it first. For a job whose output belongs to an isolated app, the declared text goes no further than the job's `error` does: `cron_get`, `cron_runs` (including `declaredFailure`) and the announced event leave it out, and a notice to the owner or creator says that the run failed without the text. A job nobody can be told about keeps the declaration in `cron_get` and `cron_runs`.",
+        "A session of an app only reaches the jobs of that app.",
       ],
     },
     cron_runs: {
@@ -171,6 +175,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Run records and `nextCursor`.",
+      pitfalls: ["A session of an app gives the `jobId` of a job of that app."],
     },
   },
 })

@@ -44,6 +44,7 @@ export const browserToolDoc = defineToolFamilyDoc({
         "Any other non-2xx status is a tool error; `timeoutMs` defaults to 15000 and is capped at 60000.",
         "It does not run JavaScript: a page that renders its content client-side comes back nearly empty.",
         "It is the only tool of the family still registered when `defaults.browser.builtin` is `off`.",
+        "A session of an app can only read public addresses, redirects included.",
       ],
     },
     browser_navigate: {

@@ -45,7 +45,7 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
-import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
@@ -205,9 +205,14 @@ export interface CronJob {
    * `update`, a pause, a resume or a re-arm. Distinct from {@link ownedBy},
    * which governs the job's lifetime and moves to a successor session.
    * Absent on jobs persisted before this field existed ("not recorded").
-   * Not yet used to restrict what a fired job may do.
    */
   createdBy?: CronCreator
+  /**
+   * For a job a session made: the boundary of the app that session belonged to, or `null` when it was no app's. Recorded at
+   * creation, because the session's record can be erased while the job lives on; a job made before this field existed gets it
+   * on a tick, as long as its creator is still known. The job stays within that boundary (`apps/session-refusals/cron.ts`).
+   */
+  creatorApp?: AppBoundary | null
 }
 
 export interface CronUpdate {
@@ -672,6 +677,8 @@ export function createCronScheduler(opts: {
     job: CronJob,
   ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }> => {
     const action = job.action
+    // A job made by the session of an app: judged here too, whatever was written when it was made.
+    const appBoundary = admitFire(job, registry)
 
     if (action.kind === "command") {
       const allowlist = await loadAllowlist(workspace)
@@ -741,7 +748,7 @@ export function createCronScheduler(opts: {
       }
       assertCronActionAllowed(action)
       const fire = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), action.tool, action.inputs ?? {}) ?? dispatchTool(action.tool, action.inputs ?? {})
-      const result = await (opts.runForJob?.(job, fire) ?? fire())
+      const result = await withInheritedBoundary(action.tool === "agent_start" ? appBoundary : undefined, () => opts.runForJob?.(job, fire) ?? fire())
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
@@ -769,9 +776,9 @@ export function createCronScheduler(opts: {
     const { kind: _kind, ...fields } = action
     // Same default cwd the scheduler has always used, unless the job names
     // its own location (cwd, workspaceSlug, or a preset that may pin one).
-    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = workspace
+    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = appBoundary?.root ?? workspace
     const call = toAgentStartCall(fields, { origin: `cron:${job.id}`, context: `cron job '${job.id}'` })
-    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await (opts.runForJob?.(job, fireAgent) ?? fireAgent())
+    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await withInheritedBoundary(appBoundary, () => opts.runForJob?.(job, fireAgent) ?? fireAgent())
     const { ok, summary } = summarizeToolResult(result)
     if (!ok) {
       throw new Error(`cron job '${job.id}': agent_start failed: ${summary}`)
@@ -1228,8 +1235,22 @@ export function createCronScheduler(opts: {
 
   // ── Tick loop ─────────────────────────────────────────────────────
 
+  /** Writes the creator's app on the jobs made before it was recorded, while the creator is still known. */
+  const recordCreatorApps = (): void => {
+    let changed = false
+    for (const { job } of jobs.values()) {
+      if (job.createdBy?.kind !== "session" || job.creatorApp !== undefined) continue
+      const app = appOfCreator(job.createdBy, registry)
+      if (app === undefined) continue
+      job.creatorApp = app
+      changed = true
+    }
+    if (changed) persistNow()
+  }
+
   const tick = (): void => {
     const now = new Date()
+    recordCreatorApps()
     for (const state of jobs.values()) {
       if (!state.job.active) continue
       // Retire an expired/orphaned job before it can fire — an owner that is
@@ -1265,6 +1286,8 @@ export function createCronScheduler(opts: {
       // requires every field the action's kind needs (the HTTP create route
       // casts a body, so the check cannot rely on the MCP schema alone).
       const action = parseCronAction(normalizeCronAction(rawAction))
+      const creatorApp = appOfCreator(createdBy, registry)
+      assertAppJob(creatorApp, action)
       await assertCreatorMayCall(opts.toolGuard, action, createdBy)
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
@@ -1301,6 +1324,7 @@ export function createCronScheduler(opts: {
         ...(ownedBy ? { ownedBy } : {}),
         ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
         ...(createdBy !== undefined ? { createdBy } : {}),
+        ...(createdBy?.kind === "session" && creatorApp !== undefined ? { creatorApp } : {}),
       }
       jobs.set(id, { job, cronInstance })
       persistNow()
@@ -1360,6 +1384,7 @@ export function createCronScheduler(opts: {
       )
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
+      assertAppJob(appOfJob(job, registry), action)
       await assertCreatorMayCall(opts.toolGuard, action, job.createdBy)
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {

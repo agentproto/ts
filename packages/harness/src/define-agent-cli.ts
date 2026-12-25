@@ -1146,6 +1146,7 @@ export function createAgentCliRuntime(
             // writes: adapter-declared config paths + exact-file grants.
             ...(extraReadPaths.length ? { extraReadPaths } : {}),
             label: definition.id,
+            path: env.PATH,
           },
         ).catch(async (err: unknown) => {
           await releaseStateHome()

@@ -75,7 +75,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
         "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
         "Whatever level of the data plan produced it, a `dataDir` inside a forbidden location is refused with the violated rule named: inside the app's code dir (a reinstall replaces that tree), inside a git working tree, or inside a temporary directory. An install recorded in a forbidden location before the control is not broken: it keeps running, flagged `data-location-unsafe` in `registryProblems` until it is relocated. Data markers: a first install into a MARKED root records the root's id on the app and writes `.agentproto-app-data.json` into its data dir; a reinstall onto the same data dir keeps both. A reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is first-initialized (a dir whose marker names this app under the new root is adopted, an empty one created, a foreign or non-empty markerless one refused with `APP_DATA_CONFLICT` and nothing installed). A data dir whose marker names a different root (or that holds files with no marker) is refused with `APP_DATA_CONFLICT`; an UNMARKED root only downgrades the install to an immediate `data-unavailable` registry issue naming `agentproto app data init-root` (the app runs, its data tools refuse with `APP_DATA_UNAVAILABLE` until the root is marked).",
-        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed. A `ui.tools` entry that resolves to no tool (not a daemon tool, not one of the app's own tools, not a tool of a connected import) does not block the install: it comes back in `warnings` and in the daemon log, with a \"did you mean imported:<alias>/<tool>?\" when an import has a tool of that name. An entry that cannot be checked yet (an import not connected at install time) reads \"could not verify\" instead of unknown.",
+        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed. A `ui.tools` entry that resolves to no tool (not a daemon tool, not one of the app's own tools, not a tool of a connected import) does not block the install: it comes back in `warnings` and in the daemon log, with a \"did you mean imported:<alias>/<tool>?\" when an import has a tool of that name. An entry that cannot be checked yet (an import not connected at install time) reads \"could not verify\" instead of unknown. Not available to a session of an app.",
       ],
       aip: [53],
     },
@@ -83,7 +83,7 @@ export const appToolDoc = defineToolFamilyDoc({
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
       returns: "`changed`, and `from`/`to` pins after a reinstall, plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool).",
-      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`."],
+      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`.", "Not available to a session of an app."],
     },
     app_updates: {
       effect: "read",
@@ -151,13 +151,13 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Install and apply in one call", args: { appId: APP_ID, scopeId: "team-primary", dir: "/path/to/app" }, outcome: "Installs from `dir` first when the app is not installed, then applies it to `team-primary`." },
       ],
       returns: "`agents` and `workflows` now active in the scope.",
-      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails."],
+      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails.", "Not available to a session of an app."],
     },
     app_unapply: {
       effect: "write",
       examples: [{ label: "Remove from a scope", args: { appId: APP_ID, scopeId: "team-primary" }, outcome: "Returns the removed mount. `scopeId` defaults to `root`." }],
       returns: "The removed `{scopeId, appId, appliedAt}`.",
-      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first."],
+      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first.", "Not available to a session of an app."],
     },
     app_list_applied: {
       effect: "read",
@@ -180,7 +180,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. An agent whose AGENT.md says `model: auto` with no `metadata.harness`, run without `harness`, `model` or `access`, runs on the first harness that starts here: your default harness presets, then Claude Code or Codex when signed in, then an API key alone. Its entry in `sessions[]` carries `harness` and `harnessReason`; when none starts, `errors` says what to connect. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later. A sequence that waits (the default) detaches by default, even on a host with no `tools` config: a session the daemon can wake, on a mount that exposes `tool_job_get`, gets a job id after about 15 s and one report with the normal result. To keep the blocking call pass `detach: \"never\"`, set `tools.detach` for `app_run`, or call from a client that is not a wakeable session (an external client stays synchronous). `tool_job_cancel` then spawns no further agent and leaves the session already running alone (`app_stop` or `agent_kill` ends it); the run is recorded as `cancelled`, and a `cancelled` sequence can still have a live session. Only a cancel of the job does this: a client that gives up before the call detaches changes nothing. `agents` without `sequence`, and `wait: false`, answer at once and never detach. A waiting sequence records its `appRunId` only when it ends, so `app_status` cannot show it while the call runs: follow the spawned sessions with `session_list`; the `appRunId` comes with the report.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
-        "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
+        "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way. A session of an app can only run that app, with a `cwd` it can read itself.",
       ],
       aip: [53],
     },
@@ -207,7 +207,7 @@ export const appToolDoc = defineToolFamilyDoc({
       effect: "write",
       examples: [{ label: "Remove an app", args: { appId: APP_ID }, outcome: "Removes the record and returns `{appId}`." }],
       returns: "`appId`, and `services` when background services of the app were stopped.",
-      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first."],
+      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first.", "Not available to a session of an app."],
     },
     app_call: {
       effect: "external",
@@ -323,7 +323,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
         "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
         "`pathCheck` in the report is a read-only look at the copied `.json`/`.jsonl` files: a `../` value that opened something from the old place and no longer does, or an absolute path into the old dir, is listed with file and field (`warnings`, `warningCount`, `message`). Nothing is rewritten and the move is never blocked: the runtime does not know what an app's fields mean, so the app or the operator fixes them. `cut` says the check stopped early (file or time limit); big files and invalid JSON are skipped, counted in `skippedFiles`. Relative paths an app resolves from its own code dir are not covered.",
-        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
+        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`). Not available to a session of an app.",
       ],
     },
     app_data_purge: {
@@ -335,6 +335,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
         "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
+        "Not available to a session of an app.",
       ],
     },
     app_state_get: {
@@ -440,7 +441,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "The app must declare a non-empty `ui.toolScope`.",
         "Defaults: link valid 1 hour before auth, resulting session 30 minutes, bot alias `default`.",
         "The token alone grants nothing; see the human gate.",
-        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`.",
+        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`. Not available to a session of an app.",
       ],
       humanGate: {
         when: "Always: the link is useless until its opener authenticates.",
@@ -459,7 +460,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "A stable `hostname` is the default; with neither `hostname` nor `provider` the call is refused so a live view never gets an ephemeral URL.",
         "`provider: \"cloudflare-quick\"` still works but only explicitly; the result is `stable: false` with a warning.",
         "Private by default; `public: true` removes the access guard, so use it only for content that is public.",
-        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`.",
+        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`. Not available to a session of an app.",
       ],
     },
     app_artifact_get: {
