@@ -40,7 +40,8 @@ import { isAppConfigPending, seedAppConfigExample } from "../config/app-config.j
 import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
-import { parseModelRoleRef } from "../model-roles.js"
+import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
+import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -93,7 +94,7 @@ import type { SessionsRegistry } from "../sessions/types.js"
 import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
-import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
+import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
 import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
@@ -182,94 +183,6 @@ export function sanitizeOutputBlocks(
     type: b.type,
     text: b.text ?? "",
   }))
-}
-
-/** F26 model-based adapter route: a `claude-*` model id (bare, or after a
- *  `provider/` prefix — AIP-42's `modelRef` allows either shorthand) runs on
- *  `claude-code`, matching the daemon's own routing rule that Claude models
- *  run on claude-code. */
-export const MODEL_ROUTED_ADAPTER = "claude-code"
-
-/** Resolves a model ROLE (`review.large`) to a model id — see `model-roles.ts`. */
-export type ModelRoleResolver = (role: string) => Promise<string | undefined>
-
-/**
- * An AGENT.md `model:` may be `role:<name>` (see `model-roles.ts`) instead of
- * a model id: resolve it now, before adapter selection or spawn. A role that
- * cannot be resolved yields `undefined` (no model route — the agent then
- * needs `metadata.adapter` or a caller-passed `adapter`) rather than leaking
- * the raw `role:` string to a model API.
- */
-export async function resolveAgentModelRef(
-  model: string | undefined,
-  resolveRole?: ModelRoleResolver,
-): Promise<string | undefined> {
-  if (model === undefined) return undefined
-  const role = parseModelRoleRef(model)
-  if (role === undefined) return model
-  return resolveRole ? resolveRole(role) : undefined
-}
-
-/** Model-route adapter mapping (see {@link MODEL_ROUTED_ADAPTER}): a
- *  `claude-*` bare id routes to claude-code; `opencode/`/`opencode-go/`
- *  models route to opencode. Anything else — including no model at all —
- *  has NO model-based route: the agent must declare
- *  `metadata.adapter`/`metadata.harness`, or the caller must pass `adapter`
- *  to `app_run`, rather than silently falling back to mastra-agent. */
-function defaultAdapterForModel(model: string | undefined): string | undefined {
-  if (model === undefined) return undefined
-  if (model.startsWith("opencode/") || model.startsWith("opencode-go/")) return "opencode"
-  const bare = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
-  return bare.startsWith("claude-") ? MODEL_ROUTED_ADAPTER : undefined
-}
-
-/**
- * F26 spec gap: AIP-42's AGENT.schema.json (`specs/resources/aip-42/draft/
- * AGENT.schema.json`) has no `adapter`/`harness` field — its frontmatter is
- * `.strict()` (`packages/agent/src/schema.ts`), so a bare top-level
- * `adapter:`/`harness:` key fails `app_install`'s manifest validation before
- * this ever runs. `metadata` is the only `additionalProperties: true` escape
- * hatch AIP-42 offers today, so that's where an app author's adapter/harness
- * override has to live (`metadata.adapter` or `metadata.harness`, either
- * name). This should probably become a first-class AIP-42 field; flagged
- * here rather than fixed, since editing the spec is a bigger, separate
- * change than this bug fix.
- */
-function agentMetadataAdapter(metadata: { [k: string]: unknown } | undefined): string | undefined {
-  const value = metadata?.harness ?? metadata?.adapter
-  return typeof value === "string" && value.trim().length > 0 ? value : undefined
-}
-
-/**
- * The F26 per-agent adapter order, in one place, shared by
- * {@link resolveAgentRefsForWorkflow} (workflow agent refs) and `app_run`
- * (one spawn per agent): the agent's OWN AGENT.md `metadata.adapter`/
- * `metadata.harness` override > a model-based route (see
- * {@link defaultAdapterForModel}). There is NO blanket fallback: an agent
- * that resolves to nothing here fails with {@link noAdapterError} instead
- * of silently running on mastra-agent.
- *
- * Takes the already-loaded AGENT.md facts instead of a path so neither caller
- * reads the file twice: `model` is the agent's declared model AFTER
- * {@link resolveAgentModelRef} role resolution, `metadata` its raw
- * frontmatter `metadata`, and `modelOverride` a caller-pinned model (app_run's
- * `input.model`) which — when set — decides the model-based route INSTEAD of
- * the agent's own.
- */
-function resolveAgentSpawnAdapter(
-  model: string | undefined,
-  metadata: { [k: string]: unknown } | undefined,
-  modelOverride?: string,
-): string | undefined {
-  return agentMetadataAdapter(metadata) ?? defaultAdapterForModel(modelOverride ?? model)
-}
-
-/** The shared failure for an agent whose adapter cannot be resolved: no
- *  `metadata.adapter`/`metadata.harness` and no model route. Callers either
- *  put this in an `app_run` run's `errors` list (per-agent) or throw it
- *  (workflow agent-ref resolution). */
-function noAdapterError(agentId: string): string {
-  return `agent "${agentId}" has no harness: set metadata.harness in its AGENT.md, use a claude-*, opencode/* or opencode-go/* model, or pass harness to app_run`
 }
 
 /** The shared failure for an installed app's AGENT.md that cannot be read at
@@ -428,6 +341,7 @@ export async function resolveAgentRefsForWorkflow(
 }
 
 export { resolveAppToolsForWorkflow } from "./workflow-tools.js"
+export { MODEL_ROUTED_ADAPTER, resolveAgentModelRef, type ModelRoleResolver } from "./agent-harness.js"
 
 /**
  * The owning app's resolved data dir as `runTool`'s `hostEnv` for a
@@ -1448,6 +1362,8 @@ export interface RegisterAppToolsOptions {
   listRegisteredToolIds: () => Promise<string[]>
   /** Resolves an AGENT.md `model: role:<name>` at `app_run` time. */
   resolveModelRole?: ModelRoleResolver
+  /** Test seam for the reads behind the harness choice (`present-agent.ts`). */
+  presentAgentDeps?: PresentAgentDeps
   /** When wired, `app_status` folds in workflow runs whose `workflowId`
    *  belongs to the app — any run of one of its bundled WORKFLOW.md files,
    *  however it was started (`workflow_run_file`, `workflow_start`, …).
@@ -3371,7 +3287,8 @@ export function registerAppTools(
         .describe(
           "Harness slug. Omitted: each agent resolves its own (AGENT.md " +
             "`metadata.harness`, or the deprecated `metadata.adapter`, then the model " +
-            "prefix). Given: used for every agent and recorded on the run + each session.",
+            "prefix; with `model: auto` and none of these, the first harness installed and " +
+            "signed in here, reported per session). Given: used for every agent and recorded on the run + each session.",
         ),
       adapter: z
         .string()
@@ -3510,11 +3427,9 @@ export function registerAppTools(
         )
       }
 
-      const sessions: { agentId: string; sessionId: string }[] = []
+      const sessions: AppRunSession[] = []
       const errors: { agentId: string; error: string }[] = []
-      const spawnOne = async (
-        agentId: string,
-      ): Promise<{ agentId: string; sessionId: string } | null> => {
+      const spawnOne = async (agentId: string): Promise<AppRunSession | null> => {
         const agentPath = app.agents.find(a => a.id === agentId)!.path
 
         // AGENT.md is read once per agent: adapter selection needs its
@@ -3528,28 +3443,48 @@ export function registerAppTools(
           return null
         }
 
-        let adapterSlug: string
-        let harnessSlug: string
-        if (callerAdapter === undefined) {
-          const resolved = resolveAgentSpawnAdapter(loaded.model, loaded.metadata, model)
-          if (resolved === undefined) {
-            // No metadata adapter/harness and no model route — fail THIS
-            // agent like any other spawn failure, never a silent
-            // mastra-agent fallback the author never asked for.
-            errors.push({ agentId, error: noAdapterError(agentId) })
+        // Nothing imposed (no harness, model or account, by the call or by the
+        // AGENT.md): run on an agent this machine has and is signed in to.
+        if (appRunChoosesHarness(input, loaded)) {
+          const ran = await runOnPresentAgent(agentId, resolveAgentAdapter, opts.presentAgentDeps, pick =>
+            spawnOn(agentId, loaded, pick.harness, pick.harness, pick))
+          if (!ran.ok) {
+            errors.push({ agentId, error: ran.error })
             return null
           }
-          adapterSlug = resolved
-          harnessSlug = resolved
-        } else {
-          adapterSlug = callerAdapter
-          harnessSlug = callerHarness ?? callerAdapter
+          runAdapter ??= ran.harness
+          runHarness ??= ran.harness
+          return { agentId, sessionId: ran.sessionId, harness: ran.harness, harnessReason: ran.reason }
         }
+
+        const adapterSlug = callerAdapter ?? resolveAgentSpawnAdapter(loaded.model, loaded.metadata, model)
+        if (adapterSlug === undefined) {
+          // No metadata adapter/harness and no model route — fail THIS
+          // agent like any other spawn failure, never a silent
+          // mastra-agent fallback the author never asked for.
+          errors.push({ agentId, error: noAdapterError(agentId) })
+          return null
+        }
+        const harnessSlug = callerHarness ?? adapterSlug
         if (runAdapter === undefined) {
           runAdapter = adapterSlug
           runHarness = harnessSlug
         }
 
+        const result = await spawnOn(agentId, loaded, adapterSlug, harnessSlug)
+        if (result.ok) return { agentId, sessionId: result.sessionId }
+        errors.push({ agentId, error: result.message })
+        return null
+      }
+
+      /** Spawn one agent's session on one harness; `pick` when the runtime chose it. */
+      const spawnOn = async (
+        agentId: string,
+        loaded: LoadedAgentManifest,
+        adapterSlug: string,
+        harnessSlug: string,
+        pick?: PresentAgent,
+      ): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => {
         const projected = projectAgentToSpawn(await withToolsDeclared(loaded), await capsFor(adapterSlug), model, { importFiltersApplied: true })
         const spawnModel = projected.model
         // Only the PREFIX rides the prompt (no-channel adapter); a channel
@@ -3587,7 +3522,8 @@ export function registerAppTools(
               ? { appendSystemPrompt: projected.systemPrompt }
               : {}),
             ...(projected.warnings.length > 0 ? { harnessWarnings: projected.warnings } : {}),
-            ...(input.access ? { access: input.access } : {}),
+            ...(input.access ? { access: input.access } : pick?.access ? { access: pick.access } : {}),
+            ...(pick?.auth ? { auth: pick.auth } : {}),
             ...(input.bundles !== undefined ? { bundles: input.bundles } : {}),
             appId: app.appId,
             // The app's RESOLVED data dir (AIP-53 data plan): forwarded to the
@@ -3610,10 +3546,9 @@ export function registerAppTools(
               `app_run: session "${result.descriptor.id}" (agent "${agentId}") completed with empty output`,
             )
           }
-          return { agentId, sessionId: result.descriptor.id }
+          return { ok: true, sessionId: result.descriptor.id }
         }
-        errors.push({ agentId, error: result.message })
-        return null
+        return { ok: false, message: result.message }
       }
 
       const waitForTerminal = (sessionId: string, signal?: AbortSignal): Promise<void> =>
@@ -3744,7 +3679,7 @@ export function registerAppTools(
       const descriptors = run.sessions.map(s => ({ ...s, descriptor: registry.get(s.sessionId) }))
       const sessions = input.full === true
         ? descriptors
-        : descriptors.map(s => ({ agentId: s.agentId, sessionId: s.sessionId, status: s.descriptor?.status }))
+        : descriptors.map(({ descriptor, ...s }) => ({ ...s, status: descriptor?.status }))
       const allWorkflowRuns =
         workflowRunner && app
           ? workflowRunner.list().filter(r => app.workflows.some(w => w.id === r.workflowId))
