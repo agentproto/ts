@@ -12,9 +12,9 @@
  *   - `./setup.js` → `runSetup` (no-op; we don't exercise the setup pipeline)
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 
 const { resolveAdapterMock, spawnMock, runSetupMock, binOnPathMock, commandOnPathMock } =
   vi.hoisted(() => ({
@@ -404,7 +404,7 @@ describe("agentproto install — vendored (generic ACP) step", () => {
  *  LOCAL presence probe (`npm ls -g … --depth=0`), matching the fixed
  *  manifest. The old `npm view … version` registry query can never fail, so
  *  it reported "already installed" on machines with nothing installed. */
-function fakeClaudeCodeHandle(range?: string) {
+function fakeClaudeCodeHandle() {
   return {
     slug: "claude-code",
     handle: {
@@ -419,7 +419,6 @@ function fakeClaudeCodeHandle(range?: string) {
       version_check: {
         cmd: "npm ls -g @agentclientprotocol/claude-agent-acp --depth=0",
         parse: "(\\d+\\.\\d+\\.\\d+)",
-        ...(range ? { range } : {}),
       },
     },
     source: "npm" as const,
@@ -501,20 +500,50 @@ describe("agentproto install — version_check presence gating", () => {
     io.restore()
   })
 
-  it("a pinned adapter installed in another version is installed again, and not when the version is right", async () => {
-    // `npm ls -g` prints its directory first; a Node version in it is not the package's.
-    const listed = (v: string) => `/home/me/.nvm/versions/node/v24.23.0/lib\n\`-- @agentclientprotocol/claude-agent-acp@${v}\n\n`
-    for (const [installed, runsNpm] of [["0.118.0", true], ["0.119.20", true], ["0.119.2", false]] as const) {
-      spawnMock.mockReset()
-      resolveAdapterMock.mockResolvedValue(fakeClaudeCodeHandle("=0.119.2"))
-      spawnDispatch({ code: 0, stdout: listed(installed) })
-      const io = captureStdio()
+  it("an npx adapter is installed when its exact npm package is, whatever command answers the version check", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-pin-"))
+    const npm = (name: string, version: string): string => {
+      const prefix = join(root, name)
+      const pkg = join(prefix, "lib/node_modules/@opencode/cli")
+      mkdirSync(join(pkg, "bin"), { recursive: true })
+      mkdirSync(join(prefix, "bin"))
+      writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version, bin: { opencode: "bin/x", opencode2: "bin/x" } }))
+      writeFileSync(join(pkg, "bin/x"), "")
+      symlinkSync("../lib/node_modules/@opencode/cli/bin/x", join(prefix, "bin/opencode"))
+      return join(prefix, "bin")
+    }
+    const curl = join(root, "curl/bin")
+    mkdirSync(curl, { recursive: true })
+    writeFileSync(join(curl, "opencode"), "")
+    const [good, stale] = [npm("good", "2.6.7"), npm("stale", "2.6.6")]
+    vi.stubEnv("HOME", root)
+    try {
+      for (const [path, installs] of [[[curl], true], [[stale], true], [[good], false], [[curl, good], false], [[stale, good], false]] as const) {
+        vi.stubEnv("PATH", path.join(delimiter))
+        spawnMock.mockReset()
+        resolveAdapterMock.mockResolvedValue({
+          ...fakeHandle("opencode"),
+          handle: {
+            name: "opencode", bin: "npx", bin_args: ["-y", "@opencode/cli@2.6.7", "acp"],
+            install: [{ method: "npm", package: "@opencode/cli@2.6.7", global: true }],
+            version_check: { cmd: "opencode --version", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=2.6.7" },
+          },
+        })
+        // The check always answers with the right version: the curl binary does too.
+        spawnDispatch({ code: 0, stdout: "2.6.7\n" })
+        const io = captureStdio()
 
-      expect(await runInstall(["claude-code"])).toBe(0)
+        expect(await runInstall(["opencode"])).toBe(0)
 
-      expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(runsNpm)
-      expect(io.out.join("").includes("not in version 0.119.2")).toBe(runsNpm)
-      io.restore()
+        expect(spawnMock.mock.calls.some(([c]) => c === "npm")).toBe(installs)
+        expect(io.out.join("").includes("not the npm package it runs, @opencode/cli@2.6.7")).toBe(installs)
+        // The mocked npm installs nothing, so the package is still out of reach: said, not hidden.
+        expect(io.err.join("").includes("apps cannot start 'opencode'")).toBe(installs)
+        io.restore()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

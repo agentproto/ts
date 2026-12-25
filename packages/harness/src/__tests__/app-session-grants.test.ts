@@ -165,7 +165,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   }, 60_000)
 
   it("is refused with the command to run when the pinned version is not installed", async () => {
-    await expect(start(join(home, ".npm-global"), "2.0.0")).rejects.toThrow(/@acme\/stand-in@2\.0\.0, which is not installed.*`agentproto install stand-in --force`/)
+    await expect(start(join(home, ".npm-global"), "2.0.0")).rejects.toThrow(/@acme\/stand-in@2\.0\.0, which is not installed.*`agentproto install stand-in`/)
   })
 })
 
@@ -179,6 +179,20 @@ function scriptedModel(command: string): Promise<{ server: Server; url: string; 
     })
   const server = createServer(async (req, res) => {
     const text = await body(req)
+    if (req.url?.endsWith("/chat/completions")) {
+      const ask = JSON.parse(text) as { model: string; messages: { role: string }[]; tools?: { function: { name: string } }[] }
+      const useShell = ask.tools?.some(t => t.function.name === "shell") === true && !ask.messages.some(m => m.role === "tool")
+      if (useShell) turns++
+      const chunk = (delta: object, finish_reason: string | null = null): void =>
+        void res.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: ask.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      chunk(useShell
+        ? { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "shell", arguments: JSON.stringify({ command }) } }] }
+        : { role: "assistant", content: "done" })
+      chunk({}, useShell ? "tool_calls" : "stop")
+      res.end("data: [DONE]\n\n")
+      return
+    }
     if (req.method !== "POST" || !req.url?.startsWith("/v1/messages") || req.url.includes("count_tokens")) {
       res.writeHead(200, { "content-type": "application/json" }).end(`{"input_tokens":1}`)
       return
@@ -253,16 +267,33 @@ describe.runIf(REAL_PREFIX)("the real agents, from their installed packages", ()
     })
   }, 90_000)
 
-  it("OpenCode opens a session, once its own directories exist", async ctx => {
+  it("OpenCode opens a session and runs a shell command, once its own directories exist", async ctx => {
     if (!usable()) return ctx.skip()
     // It creates these at start, which a closed home does not allow on macOS.
     const own = ["CACHE", "CONFIG", "DATA", "STATE"].map(k => [`XDG_${k}_HOME`, join(root, "session-opencode", k.toLowerCase())] as const)
     for (const [, dir] of own) mkdirSync(dir, { recursive: true })
-    await withHome(realHome, async () => {
-      const session = await start("opencode", { OPENAI_API_KEY: "not-a-key", ...Object.fromEntries(own) })
-      expect(session.sessionId).toBeTruthy()
-      await session.close()
-    })
+    const proof = join(data, "opencode-shell-ran")
+    const model = await scriptedModel(`echo ran > '${proof}'`)
+    const config = {
+      provider: { local: { npm: "@ai-sdk/openai-compatible", options: { baseURL: `${model.url}/v1`, apiKey: "not-a-key" }, models: { scripted: {} } } },
+      model: "local/scripted", small_model: "local/scripted",
+    }
+    try {
+      await withHome(realHome, async () => {
+        const session = await start("opencode", { OPENCODE_CONFIG_CONTENT: JSON.stringify(config), ...Object.fromEntries(own) })
+        const seen: unknown[] = []
+        try {
+          expect(session.sessionId).toBeTruthy()
+          for await (const event of session.send({ type: "text", text: "go" } as never)) seen.push(event)
+        } finally {
+          await session.close()
+        }
+        expect(existsSync(proof), JSON.stringify(seen).slice(0, 3000)).toBe(true)
+      })
+      expect(model.turns()).toBe(1)
+    } finally {
+      model.server.close()
+    }
   }, 90_000)
 
   it("a script of the app still runs npx on a package it already has", async ctx => {

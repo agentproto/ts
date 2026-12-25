@@ -148,6 +148,36 @@ export interface InstalledLaunch {
   readPaths: string[]
 }
 
+/** The package an adapter runs through `npx`, and where it is installed. */
+export interface PinnedPackage {
+  name: string
+  version: string
+  /** Absent when that exact version is not installed by `npm i -g`. */
+  installed?: { bin: string; packageDir: string }
+}
+
+/**
+ * The exact package behind an adapter launched as `npx -y <pkg>@<version>`, and
+ * whether it is installed. The one answer to "is this agent installed?", for an
+ * app's session and for `agentproto install`: a command of the same name from
+ * another installer, or another version, is not the package that runs.
+ * Undefined when the adapter does not go through `npx` with an exact version.
+ */
+export function findPinnedPackage(
+  bin: string,
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): PinnedPackage | undefined {
+  if (basename(bin) !== "npx") return undefined
+  const pin = parseExactSpec(args.find(a => !a.startsWith("-")) ?? "")
+  if (!pin) return undefined
+  // The bootstrap installer's npm prefix, in case the daemon started before it was on PATH.
+  const path = [env["PATH"], join(home, ".agentproto", "npm", "bin")].filter(Boolean).join(delimiter)
+  const installed = globalInstallBin(pin, path, p => readFileSync(p, "utf8"))
+  return { ...pin, ...(installed ? { installed } : {}) }
+}
+
 /**
  * How an app's session starts an adapter launched through `npx`: always from
  * the pinned version installed globally. `npx` itself needs the operator's
@@ -164,23 +194,19 @@ export function resolveInstalledLaunch(
 ): InstalledLaunch | undefined {
   if (basename(bin) !== "npx") return undefined
   const spec = args.find(a => !a.startsWith("-"))
-  const pin = spec === undefined ? undefined : parseExactSpec(spec)
-  // The bootstrap installer's npm prefix, in case the daemon started before it was on PATH.
-  const path = [env["PATH"], join(home, ".agentproto", "npm", "bin")].filter(Boolean).join(delimiter)
-  const installed = pin && globalInstallBin(pin, path, p => readFileSync(p, "utf8"))
-  if (!installed) {
+  const pin = findPinnedPackage(bin, args, env, home)
+  if (!pin?.installed) {
     throw new Error(
       `agent-cli '${id}': an app's session runs the installed ${spec ?? "package"}, which is not installed on this machine. ` +
-        // --force: the harness may be there without npm, or in another version.
-        `Run \`agentproto install ${id} --force\`, then start the app again.`,
+        `Run \`agentproto install ${id}\`, then start the app again.`,
     )
   }
-  const packageDir = realpathSync(installed.packageDir)
+  const packageDir = realpathSync(pin.installed.packageDir)
   return {
     // The real script: a link next to it may not be visible in the confinement.
-    bin: realpathSync(installed.bin),
+    bin: realpathSync(pin.installed.bin),
     args: args.slice(args.indexOf(spec!) + 1),
     // A linked checkout is not an installed package: its directory is not opened.
-    readPaths: packageDir.endsWith(join(sep, "node_modules", pin!.name)) ? [packageDir] : [],
+    readPaths: packageDir.endsWith(join(sep, "node_modules", pin.name)) ? [packageDir] : [],
   }
 }

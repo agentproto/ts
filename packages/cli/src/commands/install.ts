@@ -36,7 +36,7 @@ import { mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
-import type { AgentCliHandle, AgentCliInstallMethod } from "@agentproto/harness"
+import { findPinnedPackage, type AgentCliHandle, type AgentCliInstallMethod } from "@agentproto/harness"
 import { resolveAdapter } from "../registry/resolve.js"
 import { CATALOG } from "../registry/catalog.js"
 import {
@@ -334,16 +334,22 @@ export async function runInstall(
     return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
   }
 
+  // "Installed" means what an app's session looks for: the exact npm package the
+  // adapter runs, not any command of that name (another version, another
+  // installer). npm's Windows layout is not read, so the version check decides there.
+  const pinnedPackage = () =>
+    process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
   let alreadyInstalled = false
   if (!values.force) {
     const checked = await runVersionCheck(adapter.handle.version_check)
-    const pin = /^=\s*(\d+\.\d+\.\d+\S*)$/.exec(adapter.handle.version_check?.range ?? "")?.[1]
-    if (checked.ok && pin !== undefined && !namesVersion(checked.output, pin)) {
-      // Another version is there. An app's session only runs the pinned one.
-      process.stdout.write(`agentproto: '${slug}' is installed, but not in version ${pin}, the one it runs. Installing that one.\n`)
-    } else if (checked.ok) {
+    const pin = pinnedPackage()
+    if (checked.ok && pin && !pin.installed) {
       process.stdout.write(
-        `agentproto: '${slug}' already installed (${checked.message}). Pass --force to reinstall.\n`
+        `agentproto: '${slug}' is there, but not the npm package it runs, ${pin.name}@${pin.version}. Installing that one.\n`
+      )
+    } else if (checked.ok || pin?.installed) {
+      process.stdout.write(
+        `agentproto: '${slug}' already installed (${pin?.installed ? `version ${pin.version}` : checked.message}). Pass --force to reinstall.\n`
       )
       alreadyInstalled = true
     }
@@ -397,6 +403,13 @@ export async function runInstall(
       return 1
     }
     process.stdout.write(`agentproto: '${slug}' installed.\n`)
+    const pin = values["dry-run"] ? undefined : pinnedPackage()
+    if (pin && !pin.installed) {
+      process.stderr.write(
+        `agentproto: ${pin.name}@${pin.version} is not in an npm directory on your PATH, so apps cannot start '${slug}'. ` +
+          `Add the "bin" directory of \`npm prefix -g\` to your PATH, or run \`npm i -g ${pin.name}@${pin.version}\` if npm failed above.\n`
+      )
+    }
   }
 
   // `install` and `adapters install` must leave the SAME state: both add the
@@ -860,8 +873,8 @@ async function runVersionCheck(
   check: Awaited<
     ReturnType<typeof resolveAdapter>
   >["handle"]["version_check"]
-): Promise<{ ok: boolean; message: string; output: string }> {
-  if (!check) return { ok: false, message: "no version_check declared", output: "" }
+): Promise<{ ok: boolean; message: string }> {
+  if (!check) return { ok: false, message: "no version_check declared" }
   return new Promise((resolve) => {
     const [shell, args] = installShellArgv(check.cmd)
     const child = spawn(shell, args, {
@@ -871,17 +884,11 @@ async function runVersionCheck(
     child.stdout.on("data", (c: Buffer) => {
       buf += c.toString("utf8")
     })
-    child.once("error", () => resolve({ ok: false, message: "check failed", output: buf }))
+    child.once("error", () => resolve({ ok: false, message: "check failed" }))
     child.once("exit", (code) => {
-      resolve({ ...interpretVersionCheck(check, code, buf), output: buf })
+      resolve(interpretVersionCheck(check, code, buf))
     })
   })
-}
-
-/** True when `output` holds exactly this version. Searched in the whole output:
- *  `npm ls -g` first prints its directory, which can hold a Node version. */
-function namesVersion(output: string, version: string): boolean {
-  return output.split(/[\s@v]+/).includes(version)
 }
 
 /** Verdict for one `version_check` run: exit code + captured stdout →

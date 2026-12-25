@@ -111,6 +111,8 @@ export {
   resolveConfinedReadPaths,
   defaultToolchainReadPaths,
 } from "./command-sandbox-wrap.js"
+// Whether the exact package an `npx` adapter runs is installed, shared with `agentproto install`.
+export { findPinnedPackage, type PinnedPackage } from "./npx-fast-path.js"
 // `linkEntry`: the cross-platform link an adapter's `stateHome.prepare` uses.
 export { CREDENTIAL_DATA_SUBDIR, linkEntry } from "./state-home.js"
 // Per-session config dir layout knowledge shared with session GC: the caches

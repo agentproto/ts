@@ -160,6 +160,19 @@ describe("confinedNodeReadPaths", () => {
     }
   })
 
+  it("~/.agentproto linked to the home, or above it, opens nothing", () => {
+    const upHome = join(root, "up", "home")
+    const outside = join(root, "up", "node")
+    mkdirSync(upHome, { recursive: true })
+    put(join(outside, "bin/node"), "", 0o755)
+    mkdirSync(join(outside, "lib/node_modules"), { recursive: true })
+    for (const target of [upHome, dirname(upHome), "/"]) {
+      symlinkSync(target, join(upHome, ".agentproto"))
+      expect(paths({ home: upHome, bin: join(outside, "bin/node"), execPath: "/nowhere/node", path: join(outside, "bin") })).toEqual([])
+      rmSync(join(upHome, ".agentproto"))
+    }
+  })
+
   it("a module directory that links elsewhere is not followed", () => {
     const linked = join(root, "linked")
     mkdirSync(join(linked, "bin"), { recursive: true })
@@ -193,6 +206,8 @@ describe("visibleBin", () => {
     // Not in the home, not granted: left as it is.
     expect(visibleBin("/bin/sh", [node], home)).toBe("/bin/sh")
     expect(visibleBin("npx", [node], home)).toBe("npx")
+    // A home named with a final slash is the same home.
+    expect(visibleBin(join(home, ".agentproto", "links", "sh"), [], `${home}/`)).toBe(realpathSync("/bin/sh"))
     // A home that does not exist does not stop the granted file from being named.
     expect(visibleBin(join(home, ".agentproto", "links", "node"), [node], join(root, "no-home"))).toBe(node)
   })
@@ -252,7 +267,7 @@ describe("a confined agent on a Node in the home, for real", () => {
   it("starts when ~/.agentproto is a link to another place, and its credentials stay closed", async ctx => {
     if (!usable()) return ctx.skip()
     const linkedHome = join(root, "home-2")
-    const state = join(linkedHome, "moved-state")
+    const state = join(root, "moved-state")
     mkdirSync(linkedHome)
     renameSync(join(home, ".agentproto"), state)
     symlinkSync(state, join(linkedHome, ".agentproto"))
