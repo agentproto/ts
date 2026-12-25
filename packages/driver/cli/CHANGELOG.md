@@ -1,5 +1,17 @@
 # @agentproto/driver-cli
 
+## 0.4.0
+
+### Minor Changes
+
+- 53d74b9: A cli driver tool can take its input on stdin: `metadata.cli.input: stdin` on an `implements[]` entry writes the whole tool input to the child's stdin as one JSON document, then closes it, so an input larger than one command-line argument (about 128 KiB on Linux, `E2BIG`) still reaches the script. `argv` stays the default and is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
 ## 0.3.11
 
 ### Patch Changes

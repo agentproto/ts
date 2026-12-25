@@ -8,6 +8,10 @@ import { composeSpawn, resolveConfinedReadPaths, RuntimeConfigError } from "@age
 import { LEAN_INLINE_CONFIG, opencode, readOpenCodeUsage } from "./index.js"
 
 describe("@agentproto/adapter-opencode", () => {
+  it("says it needs a server of its own on this machine", () => {
+    expect(opencode.needsLocalServer).toBe(true)
+  })
+
   it("declares a `lean` context mode that drops skills, project instruction files and the global agentproto MCP", () => {
     const lean = (opencode.modes ?? []).find(m => m.id === "lean")
     expect(lean?.kind).toBe("context")

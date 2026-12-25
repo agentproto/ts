@@ -8,10 +8,18 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawningCallerContext } from "../../spawn/caller-context.js"
+import { launcherIdsOf } from "../../approvals/rules/explain.js"
+import { APP_AGENT_META_KEY } from "../../sessions/env.js"
 import { APP_BOUNDARY_META_KEY, boundaryFromMeta, type AppBoundary } from "../boundary.js"
 
+interface SessionRow {
+  readonly meta?: Readonly<Record<string, string>> | undefined
+  readonly posture?: unknown
+  readonly parentSessionId?: string | undefined
+  readonly launchedBySessionId?: string | undefined
+}
 interface SessionRows {
-  get(id: string): { readonly meta?: Readonly<Record<string, string>> | undefined; readonly posture?: unknown } | undefined
+  get(id: string): SessionRow | undefined
 }
 
 /** What one gateway installs. */
@@ -29,6 +37,8 @@ export interface AppSessionSource {
   readonly hostProblem?: (appId: string) => string | undefined
   /** The directory of the maintenance app shipped with the daemon, or undefined when it is not there. */
   readonly maintenanceAppDir: () => string | undefined
+  /** Whether the gateway has `apps.door` on. Absent: off. */
+  readonly doorOn?: () => boolean
 }
 
 const sources = new Set<WeakRef<AppSessionSource>>()
@@ -77,6 +87,41 @@ export function appSessionOf(sessionId: string | undefined, carried?: string): {
   }
   const kept = carried === undefined ? undefined : boundaryFromMeta({ [APP_BOUNDARY_META_KEY]: carried })
   return kept === undefined ? undefined : { boundary: kept, source: sourceWith(kept.appId) }
+}
+
+/** What a session's own record and those of the sessions that launched it say of the apps behind it. */
+export interface AppChain {
+  /** The app the session itself belongs to. */
+  readonly own: string | undefined
+  /** Every app a session of the chain belongs to, this one included; empty for a session of no app. */
+  readonly apps: readonly string[]
+  /** A session of the chain says it belongs to an app that cannot be told, or the chain could not be read to its end. */
+  readonly doubtful: boolean
+  /** The session's own record. */
+  readonly meta: SessionRow["meta"]
+}
+
+/** Read along the parent and the launcher of each session (`launcherIdsOf`), never from what the call says. */
+export function appChainOf(sessionId: string): AppChain {
+  const rowOf = (id: string): SessionRow | undefined => {
+    for (const ref of sources) {
+      const row = ref.deref()?.sessions.get(id)
+      if (row !== undefined) return row
+    }
+    return undefined
+  }
+  let doubtful = false
+  const appOf = (id: string): string | undefined => {
+    const meta = rowOf(id)?.meta
+    const inside = boundaryFromMeta(meta)?.appId
+    const agentOf = meta?.[APP_AGENT_META_KEY]
+    if ((meta?.[APP_BOUNDARY_META_KEY] !== undefined && inside === undefined) || (inside !== undefined && agentOf !== undefined && inside !== agentOf)) doubtful = true
+    return inside ?? agentOf ?? appSessionOf(id)?.boundary.appId
+  }
+  const own = appOf(sessionId)
+  const { ids, cut } = launcherIdsOf(sessionId, rowOf)
+  const apps = [own, ...ids.map(appOf)].filter(app => app !== undefined)
+  return { own, apps: [...new Set(apps)], doubtful: doubtful || cut, meta: rowOf(sessionId)?.meta }
 }
 
 /** The gateway where this app is installed: a session that is only starting is in no registry yet. */

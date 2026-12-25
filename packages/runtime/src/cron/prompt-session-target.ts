@@ -29,6 +29,7 @@ export type LabelTarget =
   | { kind: "live"; desc: SessionDescriptor }
   | { kind: "successor"; desc: SessionDescriptor; from: SessionDescriptor }
   | { kind: "restart"; desc: SessionDescriptor }
+  | { kind: "resume"; desc: SessionDescriptor }
 
 export interface PromptSessionRunResult {
   ok: boolean
@@ -69,6 +70,19 @@ const byStartedDesc = (a: SessionDescriptor, b: SessionDescriptor): number =>
 const isLive = (desc: SessionDescriptor | undefined): desc is SessionDescriptor =>
   !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
 
+/** Why a target that was stopped, archived or replaced is left alone, and what
+ *  to do about it. A cron never wakes such a session by itself. */
+const retiredTargetMessage = (desc: SessionDescriptor, successorId?: string): string => {
+  const why = successorId
+    ? `continued as '${successorId}', which is not alive`
+    : (desc.endedReason ?? (desc.archived ? "archived" : "retired"))
+  return (
+    `session '${desc.id}' is retired (${why}) and was not revived: a cron job never wakes a session ` +
+    `that was stopped, archived or replaced. Restart it with session_restart '${successorId ?? desc.id}', ` +
+    "or point the job at another session with cron_update"
+  )
+}
+
 export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
   const { registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl } = deps
   const restartSession = deps.restartSession ?? restartAgentSession
@@ -89,9 +103,12 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
    *      the relaunch);
    *   2. otherwise, a retired session's live successor (the successor chain
    *      the id path already follows);
-   *   3. otherwise, an ENDED (not retired) session — revived through the
-   *      same restart path the id path uses for a dead process;
-   *   4. otherwise the tick fails, naming the label.
+   *   3. otherwise, the NEWEST session with that label when it ended without
+   *      being retired: a dead process goes through the same restart path the
+   *      id path uses, a row with no pid is resumed in place by the prompt.
+   *      An older one is never revived instead of a newest that was stopped
+   *      on purpose;
+   *   4. otherwise the tick fails, naming the label and the reason.
    */
   const resolveLabelTarget = (label: string, jobId: string): LabelTarget => {
     const candidates = sessionsWithLabel(label)
@@ -107,35 +124,44 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
       }
     }
 
-    const dead = candidates.find(d => !isRetired(d) && d.processAlive === false)
-    if (dead) return { kind: "restart", desc: dead }
+    const newest = candidates[0]
+    if (newest && !isRetired(newest)) {
+      if (newest.processAlive === false) return { kind: "restart", desc: newest }
+      if (newest.kind === "agent-cli") return { kind: "resume", desc: newest }
+    }
 
     throw new Error(
       `cron job '${jobId}': no session matches agent label '${label}'` +
-        (candidates.length > 0
-          ? ` (${candidates.length} session(s) carry it, none alive)`
-          : " (no session carries that label)"),
+        (!newest
+          ? " (no session carries that label)"
+          : ` (${candidates.length} session(s) carry it, none alive)` +
+            (isRetired(newest)
+              ? `: ${retiredTargetMessage(newest, resolveSuccessor(id => registry.get(id), newest.id))}`
+              : "")),
     )
   }
 
   /**
    * A tick that lands on a session that is mid-turn is parked in that
    * session's prompt queue and delivered when the turn ends, instead of
-   * being dropped. The dedupe key is the job id plus the slot the tick was
-   * scheduled for (`nextRunAt` is only advanced after the spawn), so two
-   * ticks of the same slot never queue twice. Returns the run summary.
+   * being dropped. A job holds ONE waiting prompt per session: while it
+   * waits, later ticks refresh it in place (coalesce key = the job id), so a
+   * long turn never ends on a pile of identical prompts. Once it is delivered
+   * the next tick queues again. Returns the run summary.
    */
   const queueBusyTick = async (job: CronJob, sessionId: string, prompt: string): Promise<string> => {
+    const coalesceKey = `cron:${job.id}`
+    const waiting = registry.get(sessionId)?.promptQueue?.find(p => p.coalesceKey === coalesceKey)?.id
     const res = await registry.enqueuePrompt(sessionId, prompt, {
       queue: true,
       source: "cron",
       origin: job.id,
-      dedupeKey: `cron:${job.id}:${job.nextRunAt ?? job.lastRunAt ?? "now"}`,
+      coalesceKey,
     })
-    if (res.duplicate || res.delivery === "duplicate") {
-      return `session ${sessionId} busy (mid-turn), tick already queued`
+    if (res.queued) {
+      const already = waiting !== undefined && res.queueId === waiting
+      return `session ${sessionId} busy (mid-turn), tick ${already ? "already " : ""}queued`
     }
-    if (res.queued) return `session ${sessionId} busy (mid-turn), tick queued`
     return `re-prompted session ${sessionId}`
   }
 
@@ -253,16 +279,13 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
         (successor.status === "running" || successor.status === "starting")
       ) {
         action.sessionId = successorId
-        await registry.sendPrompt(successorId, action.prompt, { source: "cron" })
+        const queued = await sendPromptOrQueue(job, successorId, action.prompt)
         return {
           ok: true,
-          summary: `session '${desc.id}' is retired — re-prompted its successor '${successorId}'`,
+          summary: `session '${desc.id}' is retired — ${queued ?? `re-prompted its successor '${successorId}'`}`,
         }
       }
-      throw new Error(
-        `cron job '${job.id}': session '${desc.id}' is retired and was not revived` +
-          (successorId ? ` (continued as '${successorId}', which is not alive)` : ""),
-      )
+      throw new Error(`cron job '${job.id}': ${retiredTargetMessage(desc, successorId)}`)
     }
     if (desc.processAlive === false) {
       if (!resolveAgentAdapter) {
@@ -317,7 +340,7 @@ export function createPromptSessionTarget(deps: PromptSessionTargetDeps) {
     if (!label) return action.sessionId
     try {
       const target = resolveLabelTarget(label, job.id)
-      return target.kind === "restart" ? undefined : target.desc.id
+      return target.kind === "restart" || target.kind === "resume" ? undefined : target.desc.id
     } catch {
       return undefined
     }

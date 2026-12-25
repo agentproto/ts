@@ -539,6 +539,7 @@ export function readOpencodeConfigs(
   decl: NonNullable<AgentCliSmallModel["userConfig"]> | undefined,
   cwd: string,
   env: Record<string, string | undefined>,
+  mayRead: (path: string) => boolean = () => true,
 ): OpencodeConfigRead[] {
   if (decl === undefined) return []
   const out: OpencodeConfigRead[] = []
@@ -548,14 +549,14 @@ export function readOpencodeConfigs(
   for (const dir of new Set(files.map(f => dirname(f)))) {
     for (const sub of ["agent", "agents"]) {
       let entries: string[] = []
-      try { entries = readdirSync(join(dir, sub)) } catch { continue }
+      try { if (mayRead(join(dir, sub))) entries = readdirSync(join(dir, sub)) } catch { continue }
       for (const e of entries) if (e.endsWith(".md")) out.push({ file: join(dir, sub, e), markdownAgent: e.slice(0, -3) })
     }
   }
   for (const file of files) {
     let text: string
     try {
-      if (!existsSync(file)) continue
+      if (!existsSync(file) || !mayRead(file)) continue
       text = readFileSync(file, "utf8")
     } catch {
       out.push({ file, unreadable: true })

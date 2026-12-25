@@ -233,6 +233,15 @@ export const codex: AgentCliHandle = defineHarness({
     // `session_command_self` allow-list (see harness types). The daemon also
     // requires the command to be in the session's live `availableCommands`.
     selfCommands: ["compact"],
+    // It can run without built-in tools. Proven on these exact versions (the wrapper takes any 0.179.x of Codex, so
+    // both are named): changing the pin above means proving it again before changing them here.
+    nativeToolsOff: {
+      via: "codex-config",
+      provenOn: { "@agentclientprotocol/codex-acp": "2.17.0", "@openai/codex": "0.179.0" },
+      binaryEnv: ["CODEX_PATH"],
+      // The installed version of the second package is not looked up on Windows.
+      notOn: ["win32"],
+    },
     streaming: true,
     tool_calls: true,
     sub_agents: false,

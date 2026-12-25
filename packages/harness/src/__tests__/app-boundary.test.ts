@@ -68,8 +68,9 @@ const claudeCodeLike = (): AgentCliDefinition => ({
   id: "claude-code",
   description: "test double",
   version: "0.1.0",
-  bin: "npx",
-  bin_args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+  // Not `npx`: an app's session would look for the installed package.
+  bin: "stand-in",
+  bin_args: ["acp"],
   install: [{ method: "npm", package: "@agentclientprotocol/claude-agent-acp" }],
   version_check: { cmd: "npm view x", parse: "(\\d+)", range: ">=0.0.0" },
   sandbox: "./SANDBOX.md",
@@ -158,6 +159,35 @@ describe("app boundary: claude-code isolated settings", () => {
     expect(JSON.parse(readFileSync(`${configDir}/settings.json`, "utf8"))).toEqual({
       attribution: { commit: "", pr: "", sessionUrl: false },
     })
+  })
+
+  it("does not start when this machine is closed and the daemon's own environment sends the agent to it", async () => {
+    const start = (localPorts?: number[], env?: Record<string, string>) =>
+      createAgentCliRuntime(defineHarness(claudeCodeLike())).start({ cwd: base, ...(env ? { env } : {}), ...(localPorts ? { fsZones: { readOnly: [], writable: [], localPorts } } : {}) })
+    vi.stubEnv("HTTPS_PROXY", "http://user:secret@127.0.0.1:3128")
+    try {
+      const refused = await start([]).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*HTTPS_PROXY/)
+      expect(refused).not.toContain("secret")
+      expect(spawnCalls).toEqual([])
+      // Judged on what the program receives: a launch that replaces the variable is not refused for it.
+      await expect(start([], { HTTPS_PROXY: "http://proxy.acme.test:3128", ANTHROPIC_BASE_URL: "http://localhost:4000" })).rejects.toThrow(/ and ANTHROPIC_BASE_URL \(/)
+      // With this machine open, nothing changes.
+      await start()
+      expect(spawnCalls[0]!.env.HTTPS_PROXY).toContain("127.0.0.1")
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("does not start either when the address that goes with its provider's key is on this machine", async () => {
+    const definition = { ...claudeCodeLike(), provider: "anthropic", auth: { state: { env: ["ANTHROPIC_API_KEY"] } } } as unknown as AgentCliDefinition
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key")
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://user:secret@localhost:4000")
+    try {
+      const refused = await createAgentCliRuntime(defineHarness(definition)).start({ cwd: base, fsZones: { readOnly: [], writable: [], localPorts: [] } }).then(() => "started", (err: Error) => err.message)
+      expect(refused).toMatch(/not started.*ANTHROPIC_BASE_URL/)
+      expect(refused).not.toMatch(/secret|localhost|4000/)
+      expect(spawnCalls).toEqual([])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it.runIf(backendAvailable)(

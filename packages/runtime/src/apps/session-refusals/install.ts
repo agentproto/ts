@@ -8,9 +8,10 @@ import type { AppRegistry } from "../registry.js"
 import { appOfWorkflowRun } from "../isolated/reach.js"
 import { installAppSessionSource } from "./lookup.js"
 
-export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps" | "getRun" | "getApp" | "hostRelease">): void {
+export function installAppSessionRefusals(sessions: Pick<SessionsRegistry, "get">, appRegistry: Pick<AppRegistry, "listApps" | "getRun" | "getApp" | "hostRelease">, doorOn: () => boolean): void {
   installAppSessionSource({
     sessions,
+    doorOn,
     declaringApp: path => declaringAppOfWorkflowFile(appRegistry, path),
     appOfRun: appOfWorkflowRun,
     appOfAppRun: appRunId => appRegistry.getRun(appRunId)?.appId,

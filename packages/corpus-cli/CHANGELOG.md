@@ -1,5 +1,12 @@
 # @agentproto/corpus-cli
 
+## 0.12.1
+
+### Patch Changes
+
+- @agentproto/corpus@1.0.10
+- @agentproto/corpus-presets@0.2.28
+
 ## 0.12.0
 
 ### Minor Changes

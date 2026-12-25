@@ -1,5 +1,8 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
+import { registerAppInstallTool } from "./install/app-install-tool.js"
+import { errorResult, textResult } from "./install/tool-result.js"
+export { errorResult, textResult }
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -31,7 +34,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
@@ -62,6 +65,7 @@ import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from
 import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
+import { declaredNativeTools } from "../tools/native-tools/declared.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
@@ -99,14 +103,11 @@ import {
   type ExposedToolCaller, type ExposedToolsMode, type UnmetRequirement,
 } from "../tools/exposed-tools-policy.js"
 import {
-  APP_INSTALL_EXCLUSIVE_ERROR,
   pickAppInstallSourceFields,
-  appInstallInputSchema,
   isAgentappUrl,
   remoteGitSha,
   stageAgentApp,
   stageGitApp,
-  swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
 import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
@@ -121,13 +122,8 @@ import { currentDetachContext } from "../tool-jobs/detach-context.js"
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./state.js"
 import {
-  loadAppCatalogFile,
-  createRemoteCatalogClient,
-  isCatalogUpdate,
-  catalogEntryReplaces,
-  resolveCatalogSources,
-  type AppCatalogEntry,
-  type RemoteCatalogClient,
+  loadAppCatalogFile, createRemoteCatalogClient, isCatalogUpdate, catalogEntryReplaces,
+  resolveCatalogSources, type AppCatalogEntry, type RemoteCatalogClient,
 } from "./catalog.js"
 import { FIRST_PARTY_CATALOG_ENTRIES } from "../first-party-catalog.js"
 import { loadConfig, type CatalogConfig } from "../config/config.js"
@@ -321,6 +317,7 @@ export async function resolveAgentRefsForWorkflow(
       ...(projected.options !== undefined ? { options: projected.options } : {}),
       ...(projected.model !== undefined ? { model: projected.model } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
+      ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.instructions !== undefined ? { instructions: projected.instructions } : {}),
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
@@ -367,6 +364,8 @@ export async function loadAgentPromptDefaults(
   resolveRole?: ModelRoleResolver,
 ): Promise<LoadedAgentManifest> {
   const { handle, body } = await loadAgent(agentPath)
+  // A wrong value is a broken card.
+  declaredNativeTools(handle, (await withToolsDeclared({ path: agentPath })).toolsDeclared)
   const model = await resolveAgentModelRef(typeof handle.model === "string" ? handle.model : undefined, resolveRole)
   return {
     path: agentPath,
@@ -403,17 +402,6 @@ async function projectionCapsFor(
   }
 }
 
-function textResult(body: unknown): { content: { type: "text"; text: string }[] } {
-  return { content: [{ type: "text", text: JSON.stringify(body) }] }
-}
-
-function errorResult(text: string, errorCode?: string): {
-  content: { type: "text"; text: string }[]
-  isError: true
-} {
-  return { content: [{ type: "text", text: JSON.stringify({ error: text, ...(errorCode !== undefined ? { errorCode } : {}) }) }], isError: true }
-}
-
 function notEnabled(tool: string): ReturnType<typeof errorResult> {
   return errorResult(
     `${tool} is not enabled — the daemon was started without an adapter resolver. ` +
@@ -426,7 +414,7 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
-  /** Why the app's own tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
+  /** Why the app's own and imported tools cannot run on this host (`requires.agentproto`). The daemon tools of its page still do. */
   hostProblem?: string | undefined
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>; dispatchToolHint?: DaemonToolHint // the hint of a daemon tool, beside `dispatchTool` (see DaemonToolHint)
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
@@ -806,6 +794,7 @@ async function dispatchAllowlistedAppTool(
   }
   try {
     if (input.tool.startsWith("imported:") && !pageOnly) {
+      if (deps.hostProblem !== undefined) return errorResult(`app_tool_call: ${deps.hostProblem}`)
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
       const rest = input.tool.slice("imported:".length)
       const slash = rest.indexOf("/")
@@ -815,8 +804,7 @@ async function dispatchAllowlistedAppTool(
         )
       }
       const result = await deps.callImportedTool(
-        rest.slice(0, slash),
-        rest.slice(slash + 1),
+        rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
         deps.caller?.sessionId,
       )
@@ -1302,7 +1290,7 @@ async function readAppRefs(
 ): Promise<{ agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
   const appPath = join(dir, ".agentproto", "APP.md")
   const source = await readFile(appPath, "utf8")
-  const { data } = matter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
+  const { data } = readFrontMatter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
   const toRefs = (v: unknown): InstalledAppRef[] =>
     Array.isArray(v)
       ? v
@@ -1849,7 +1837,7 @@ export async function performInstall(
     } catch {
       return { ok: false, error: `app_install: skill directory "${refs.skill.path}" is missing SKILL.md.` }
     }
-    const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+    const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
     if (typeof skillFm.name !== "string" || skillFm.name.trim() === "") {
       return { ok: false, error: `app_install: skill SKILL.md frontmatter must have a non-empty 'name' field.` }
     }
@@ -2075,7 +2063,7 @@ function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unme
 }
 
 /** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-function installPayload(result: {
+export function installPayload(result: {
   record: object
   services?: AppServiceInstallReport
   unmetRequires?: UnmetRequirement[]
@@ -2726,181 +2714,19 @@ export function registerAppTools(
     return { remoteEntries, warnings: remote.warnings }
   }
 
-  /** Swap a staged remote tree in at `<appsDir>/<slug>` and run the normal
-   *  `performInstall` on it; a failed install puts the previous tree back. */
-  const installStaged = async (
-    staged: StagedApp,
-    dataDir?: string,
-    allowBuild?: boolean,
-    catalogUrl?: string,
-  ): Promise<Awaited<ReturnType<typeof performInstall>>> => {
-    const target = join(appsDir, staged.slug)
-    const appDir = staged.subdir === "" ? target : join(target, staged.subdir)
-    const previousDataDir = appRegistry.listApps().find(a => a.dir === appDir)?.dataDir
-    let swap: Awaited<ReturnType<typeof swapInStaged>>
-    try {
-      swap = await swapInStaged({
-        tmpDir: staged.tmpDir,
-        target,
-        ...(previousDataDir !== undefined ? { previousDataDir } : {}),
-      })
-    } catch (err) {
-      await staged.discard()
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-    let result: Awaited<ReturnType<typeof performInstall>>
-    try {
-      result = await performInstall(appDir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-        ...(dataDir !== undefined ? { dataDir } : {}),
-        ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-        source: staged.source,
-        // Only a git source may build, and only with explicit consent.
-        allowUiBuild: staged.source.kind === "git" && allowBuild === true,
-        ...(catalogUrl !== undefined ? { catalogUrl } : {}),
-        ensureServices, ...(importedTools ? { importedTools } : {}),
-      })
-    } catch (err) {
-      await swap.rollback()
-      throw err
-    }
-    if (!result.ok) {
-      await swap.rollback()
-      return result
-    }
-    await swap.commit()
-    return result
-  }
-
-  const stageFromUrl = (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string }): Promise<StagedApp> =>
-    isAgentappUrl(input.url)
-      ? stageAgentApp({ appsDir, url: input.url, ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}) })
-      : stageGitApp({
-          appsDir,
-          url: input.url,
-          ...(input.ref !== undefined ? { ref: input.ref } : {}),
-          ...(input.subdir !== undefined ? { subdir: input.subdir } : {}),
-          ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
-        })
-
-  server.tool(
-    "app_install",
-    "Install an @agentproto/app app. Exactly one source: `{dir}` — an emitted app " +
-      "directory on disk (`<dir>/.agentproto/APP.md`, see `defineApp().emit(dir)`); " +
-      "`{url, ref?, subdir?}` — a git repo (shallow-cloned into `<daemon state dir>/apps/<slug>`, " +
-      "the installed commit pinned in `source.sha`); `{url}` ending in `.agentapp` — a packed " +
-      "bundle fetched over https/file (digest-verified, pinned in `source.sha256`); `{file}` — a " +
-      "local `.agentapp` path. " +
-      "Integrity: pass the expected `sha` (git commit) or `sha256` (bundle digest, as in a catalog entry) " +
-      "and any mismatch is refused before anything is installed. A remote app's `ui.build` command is NOT " +
-      "run unless `allowBuild: true` (git only; a `.agentapp` never builds) — without it the UI bundle must " +
-      "already be in the source. " +
-      "Remote installs are kept current with `app_resync`. A `requires.apps[].tools` name the installed " +
-      "provider does not expose refuses the install; a provider that is missing or unmet does not, and is " +
-      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An `optional: true` entry never refuses. Validates every " +
-      "WORKFLOW.md `tool` step's id against the daemon's dispatchable tools (missing " +
-      "ids are reported ALL at once, instead of failing one at a time at " +
-      "STEP-DISPATCH time). Agent-" +
-      "declared tool refs (workspace tools like `read_file`) are the adapter's own " +
-      "business and are never validated here — see `unvalidatedAgentTools` on the " +
-      "result. Re-installing the same appId upserts (and keeps its existing " +
-      "`dataDir` unless a new one is passed); a failed remote re-install leaves the " +
-      "previous install untouched.",
-    {
-      dir: z.string().optional().describe("Absolute path to the app's directory (local install)."),
-      url: z
-        .string()
-        .optional()
-        .describe("Git URL (https://…, git@…, file://…) or a .agentapp URL (https://…/x.agentapp, file:///…/x.agentapp)."),
-      ref: z.string().optional().describe("Git branch or tag to install (with a git `url`). Default: the remote HEAD."),
-      subdir: z.string().optional().describe("Path of the app inside the git repo (with a git `url`). Default: the repo root."),
-      file: z.string().optional().describe("Absolute path to a local .agentapp bundle."),
-      sha: z.string().optional().describe("Expected git commit (full sha) for a git `url`. Install is refused on mismatch."),
-      sha256: z
-        .string()
-        .optional()
-        .describe("Expected `.agentapp` digest (manifest sha256, as in a catalog entry) for a bundle `url`/`file`. Refused on mismatch."),
-      allowBuild: z
-        .boolean()
-        .optional()
-        .describe("Git `url` only: allow running the app's APP.md `ui.build` shell command from the cloned repo. Default false."),
-      catalogUrl: z
-        .string()
-        .optional()
-        .describe(
-          "Remote installs only: URL of the catalog this install comes from (the entry's `catalogUrl` in " +
-            "`app_catalog`). Recorded as `source.catalogId` so `app_updates` / `app_resync` follow that catalog's entry.",
-        ),
-      repoint: z
-        .boolean()
-        .optional()
-        .describe(
-          "`dir` installs only: allow re-pointing an app that is already installed from a live dir at a `dir` " +
-            "inside a linked git worktree. Default false (refused: the worktree is removed with its branch).",
-        ),
-      dataDir: z
-        .string()
-        .optional()
-        .describe(
-          "Where the app's durable data (`app_data_*`) lives. Absolute or `~`-relative; a " +
-            "relative path is taken relative to `dir`. Wins over every other source. The default " +
-            "chain: the operator's `apps.dataDirs.<appId>` config key, else the previously " +
-            "installed dataDir, else `<data root>/<encoded appId>` — the data root being " +
-            "`apps.dataRoot`, else $AGENTPROTO_APP_DATA_ROOT, else `<daemon state dir>/app-data`.",
-        ),
-    },
-    async rawInput => {
-      const present = Object.fromEntries(Object.entries(rawInput).filter(([, v]) => v !== undefined))
-      const parsed = appInstallInputSchema.safeParse(present)
-      if (!parsed.success) return errorResult(`app_install: ${APP_INSTALL_EXCLUSIVE_ERROR}`)
-      const input = parsed.data
-      if ("dir" in input) {
-        const result = await performInstall(input.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-          ...(input.dataDir !== undefined ? { dataDir: input.dataDir } : {}),
-          ...(input.repoint === true ? { allowWorktreeRepoint: true } : {}),
-          ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
-          ensureServices, ...(importedTools ? { importedTools } : {}),
-        })
-        if (!result.ok) return errorResult(`app_install: ${result.error}`)
-        const importBinding = await bindImportsAfterInstall(result.record)
-        opts.onAppsChanged?.()
-        return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-      }
-      if ("url" in input && isAgentappUrl(input.url)) {
-        if (input.ref !== undefined || input.subdir !== undefined || input.sha !== undefined) {
-          return errorResult("app_install: `ref`/`subdir`/`sha` only apply to git URLs, not a .agentapp (use `sha256`).")
-        }
-        if (input.allowBuild !== undefined) {
-          return errorResult("app_install: `allowBuild` only applies to git URLs — a .agentapp never runs ui.build.")
-        }
-      }
-      if ("url" in input && !isAgentappUrl(input.url) && input.sha256 !== undefined) {
-        return errorResult("app_install: `sha256` only applies to a .agentapp; pin a git URL with `sha`.")
-      }
-      let staged: StagedApp
-      try {
-        staged =
-          "file" in input
-            ? await stageAgentApp({
-                appsDir,
-                file: input.file,
-                ...(input.sha256 !== undefined ? { expectedSha256: input.sha256 } : {}),
-              })
-            : await stageFromUrl(input)
-      } catch (err) {
-        return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}`)
-      }
-      const result = await installStaged(
-        staged,
-        input.dataDir,
-        "url" in input ? input.allowBuild : undefined,
-        input.catalogUrl,
-      )
-      if (!result.ok) return errorResult(`app_install: ${result.error}`)
-      const importBinding = await bindImportsAfterInstall(result.record)
-      opts.onAppsChanged?.()
-      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
-    },
-  )
+  const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
+    appRegistry,
+    appsDir,
+    listRegisteredToolIds,
+    resolveAgentAdapter,
+    ensureServices,
+    importedTools,
+    bindImportsAfterInstall,
+    workspacesConfigPath: opts.workspacesConfigPath,
+    onAppsChanged: opts.onAppsChanged,
+    performInstall,
+    installPayload,
+  })
 
   server.tool(
     "app_resync",
@@ -3518,6 +3344,7 @@ export function registerAppTools(
             ...(projected.options ? { options: projected.options } : {}),
             ...(projected.skills ? { skills: projected.skills } : {}),
             ...(projected.tools ? { allowTools: projected.tools } : {}),
+            ...(projected.nativeTools ? { nativeTools: projected.nativeTools } : {}),
             ...(Object.keys(importFilters).length > 0 ? { importToolFilters: importFilters } : {}),
             ...(projected.systemPrompt !== undefined
               ? { appendSystemPrompt: projected.systemPrompt }
@@ -4131,7 +3958,7 @@ export function registerAppTools(
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
       "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|" +
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
-      "requires, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
+      "requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
       "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
       "content block, never as an error. Installed apps absent from the catalog are included " +
@@ -4202,7 +4029,7 @@ export function registerAppTools(
           ...(entry.publisher ? { publisher: entry.publisher } : {}),
           ...(entry.publisherUrl ? { publisherUrl: entry.publisherUrl } : {}),
           ...(entry.license ? { license: entry.license } : {}),
-          ...(entry.requires ? { requires: entry.requires } : {}),
+          ...(entry.requires ? { requires: entry.requires } : {}), ...(entry.dependencies ? { dependencies: entry.dependencies } : {}),
           ...(entry.minAgentprotoVersion ? { minAgentprotoVersion: entry.minAgentprotoVersion } : {}),
           ...(entry.featured ? { featured: true } : {}),
           ...(entry.replaces !== undefined ? { replaces: entry.replaces } : {}),
@@ -4305,7 +4132,7 @@ export function registerAppTools(
             `${err instanceof Error ? err.message : String(err)}`,
         )
       }
-      const skillFm = matter(skillSource).data as { name?: unknown; description?: unknown }
+      const skillFm = readFrontMatter(skillSource).data as { name?: unknown; description?: unknown }
       const name = typeof skillFm.name === "string" ? skillFm.name : installed.skill.title ?? "untitled"
       const description = typeof skillFm.description === "string" ? skillFm.description : installed.skill.description
 

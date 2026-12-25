@@ -34,6 +34,11 @@ export async function handleSandboxes(
   // the response never carries a resolved secret (redacted in execSandboxCommand).
   if (path === "/sandboxes/exec") {
     if (_req.method !== "POST") return false
+    // A client that hangs up cancels the call, so its ephemeral box is destroyed.
+    const abort = new AbortController()
+    res.on("close", () => {
+      if (!res.writableEnded) abort.abort()
+    })
     const parsed = sandboxExecInputSchema.safeParse(await readJsonBody(_req))
     if (!parsed.success) {
       json(400, {
@@ -46,6 +51,7 @@ export async function handleSandboxes(
       return true
     }
     const result = await execSandboxCommand(sandboxExecChoicesFromInput(parsed.data), {
+      signal: abort.signal,
       ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
     })
     json(result.ok ? 200 : 422, result)

@@ -468,6 +468,11 @@ export interface AgentCliCapabilities {
    */
   nativeToolSearch?: boolean
   /**
+   * The harness can run with none of its own built-in tools, see
+   * {@link AgentCliStartOptions.nativeTools}. Absent ⇒ such a start is refused.
+   */
+  nativeToolsOff?: AgentCliNativeToolsOff
+  /**
    * The harness can call an MCP tool that was never present in its last
    * `tools/list`, once it has learned the tool's name/schema through the
    * daemon's `tool_search` (or its own equivalent search-then-call loop).
@@ -986,6 +991,13 @@ export interface AgentCliDefinition {
    */
   stateHome?: AgentCliStateHome
   /**
+   * Settings this CLI reads from the host's environment and keeps in an app's
+   * session, which otherwise gets a closed list of system and network names, the
+   * chosen credential and what the launch sets (see `app-session-env.ts`). Never
+   * a secret.
+   */
+  appSessionEnv?: string[]
+  /**
    * READ-only paths the CLI needs when its spawn is OS-confined
    * (`fsZones` / `commandSandbox`). The confinement denies `$HOME`, so a CLI
    * that reads its own GLOBAL config at startup dies before the protocol
@@ -995,6 +1007,11 @@ export interface AgentCliDefinition {
    * mutable state belongs in {@link stateHome}.
    */
   confinedReadPaths?: string[]
+  /**
+   * The CLI talks to a server it starts itself on this machine (opencode: `serve --port 0`), so it cannot start when this
+   * machine's own addresses are closed to it (`fsZones.localPorts`). The host then refuses the launch, with the reason.
+   */
+  needsLocalServer?: boolean
   /**
    * READ+WRITE paths the CLI needs when its spawn is OS-confined. A CLI whose
    * state lives in a fixed per-user directory it must both read and create
@@ -1021,6 +1038,18 @@ export interface AgentCliDefinition {
    * delete once the session is dead; never list what a resume reads.
    */
   credentialDataHome?: { env: string; disposable?: string[] }
+  /**
+   * For a CLI that creates its own cache, settings and data directories at
+   * startup (opencode). In an app's session the user's home is closed, so each
+   * variable of `dirs` is pointed at that subdirectory of the session's own
+   * directory, created before the spawn. The user's settings and login are then
+   * neither read nor copied: {@link confinedReadPaths} is not granted, the
+   * variables in `unset` are dropped from the daemon's environment, and a
+   * session with no key of its own is refused before it starts. `disposable`
+   * lists what session GC may delete, relative to the session's directory.
+   * Sessions the user starts are unchanged. See `app-session-home.ts`.
+   */
+  appSessionHome?: { dirs: Record<string, string>; unset?: string[]; disposable?: string[] }
   /**
    * For a CLI that runs an auxiliary "small model" for background chores
    * (opencode: session titles / summaries) and otherwise picks one itself —
@@ -1184,8 +1213,8 @@ export interface AgentCliConnectOptions {
    * unchanged. Arms that have no such channel ignore it.
    */
   nativeSettings?: NativeSettings
-  /** Last word on the `_meta` of `session/new` and `session/load`. ACP only; other arms ignore it. */
-  sessionMeta?: (meta: Record<string, unknown> | undefined) => Record<string, unknown>
+  /** Last word on the `_meta` of `session/new` and `session/load`; `undefined` sends none. ACP only; other arms ignore it. */
+  sessionMeta?: (meta: Record<string, unknown> | undefined) => Record<string, unknown> | undefined
   /**
    * Turn-idle watchdog, forwarded verbatim to the ACP arm's
    * `createAcpClient({ turnIdleTimeoutMs })` (see
@@ -1543,6 +1572,13 @@ export interface AgentCliStartOptions {
    * says `true` for a question that only its own native line raised and that no rule speaks about. A look that throws keeps the request held.
    */
   holdRelease?: RulesLook
+  /**
+   * `"none"`: the harness runs without any of its own built-in tools (shell,
+   * files, web, sub-agents) and keeps only `mcpServers`. Applied on a new and on
+   * a resumed session. A harness that cannot do it for sure rejects with
+   * `NativeToolsUnenforceableError` before anything is started.
+   */
+  nativeTools?: "none"
   /** Native permission lines for this session, see `AgentCliConnectOptions.nativeSettings`. */
   nativeSettings?: NativeSettings
   /**
@@ -1647,6 +1683,12 @@ export interface AgentCliStartOptions {
    */
   fsZones?: AgentCliFsZones
   /**
+   * The session belongs to an app: it gets a closed list of the host's
+   * variables (see `app-session-env.ts`). Set on every machine, also where no OS
+   * sandbox exists and `fsZones` is therefore absent; `fsZones` implies it.
+   */
+  appSession?: boolean
+  /**
    * Keep the host repo's instruction files out of the session's context.
    * claude-code: every ANCESTOR directory of `cwd` gets its CLAUDE.md /
    * CLAUDE.local.md / .claude/CLAUDE.md / .claude/rules/** added to the
@@ -1731,6 +1773,26 @@ export interface AgentCliSessionSkill {
   alias: string
   /** Absolute path to the skill folder (must contain `SKILL.md`). */
   path: string
+}
+
+/** See `AgentCliCapabilities.nativeToolsOff`. */
+export interface AgentCliNativeToolsOff {
+  /** How it is done for this harness (`native-tools-off.ts`). */
+  via: "claude-options" | "codex-config" | "opencode-config"
+  /**
+   * npm package → the exact version it was proven on. Holds the package
+   * `bin_args` pins, and any dependency whose version npm chooses. A start on
+   * another version is refused, so a version bump has to prove it again before
+   * it changes this record: never edit it together with a pin alone.
+   */
+  provenOn: Readonly<Record<string, string>>
+  /** Env vars that substitute the harness's program. One that is set ⇒ refused. */
+  binaryEnv?: readonly string[]
+  /**
+   * Platforms where it is refused. An adapter whose `provenOn` names a
+   * dependency lists `win32`: the installed version is not looked up there.
+   */
+  notOn?: readonly "win32"[]
 }
 
 /** See {@link AgentCliDefinition.stateHome}. */
@@ -1874,6 +1936,8 @@ export interface AgentCliFsZones {
   writable: string[]
   hidden?: string[]
   unreadable?: string[]
+  /** This machine's own addresses are closed except these ports (`SandboxZones.localPorts`). */
+  localPorts?: number[]
 }
 
 /**

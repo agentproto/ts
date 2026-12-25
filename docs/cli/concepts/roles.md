@@ -351,7 +351,7 @@ A scoped orchestrator child is `proven` by its scope token, so nothing
 changes for it.
 
 The list is opt-in because enforcement never outruns delivery (AIP-46 rule
-8): a session whose adapter or placement cannot carry a token (codex,
+8): a live session whose adapter or placement cannot carry a token (codex,
 opencode, a sandboxed session, one spawned while `sessionTokens` was `off`)
 can never be proven, and would stop being able to spawn the moment the action
 was listed. The gate is also ignored while
@@ -360,8 +360,10 @@ could be proven, and the reading is counted as `requireProofIgnored` with one
 warning.
 
 Before listing anything, read `GET /identity`. Its `spawnProof` block counts
-every verdict, splits `claimed` by whether a token was ever deliverable
-(`claimedByClass.delivered` / `undelivered`), and reports `wouldRefuse`
+every verdict, splits `claimed` by whether the session could be given a token
+(`claimedByClass.delivered` / `undelivered`: `undelivered` is a live session whose
+adapter, placement or start path gave it none; a session that ended or lost its
+token is `delivered`), and reports `wouldRefuse`
 (claimed plus mismatch), `refused`, and `requireProofIgnored` since the
 process started. The counters are in memory and reset on a restart; the
 warning line for a new verdict/class pair is the durable record. A `claimed`

@@ -191,6 +191,8 @@ export interface RuntimeHttpServerOptions {
     /** The external entry this server answers. Set, a caller with no session still meets the approval a tool declared `approve` asks for; unset (the daemon's own in-process server), the caller asks it itself. */
     entry?: "mcp" | "rest",
   ) => Promise<McpServer>
+  /** The accesses of the app sessions (`apps/door`): told when the tools can be served, and when the server stops. */
+  appDoors?: import("../apps/door/doors.js").AppDoors
   /**
    * Optional — when wired, every `/mcp` request carrying a
    * `?callerSessionId=` has its `initialize` / `server/discover` /

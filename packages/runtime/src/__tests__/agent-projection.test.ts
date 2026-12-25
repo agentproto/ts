@@ -105,6 +105,26 @@ describe("projectAgentToSpawn", () => {
     expect(joined(p.warnings)).toMatch(/1 structured tool ref\(s\)/)
   })
 
+  describe("metadata.agentproto.nativeTools", () => {
+    const card = (nativeTools: unknown, tools?: string[]) => input(scout({ tools, metadata: { agentproto: { nativeTools } } }))
+
+    it("`none` is projected, and the harness's own tools are no longer said to stay available", () => {
+      const p = projectAgentToSpawn(card("none", ["file_read"]), {})
+      expect(p).toMatchObject({ nativeTools: "none", tools: ["file_read"] })
+      expect(joined(p.warnings)).not.toMatch(/native tools stay available/)
+      expect("nativeTools" in projectAgentToSpawn(input(scout()), {})).toBe(false)
+    })
+
+    it("`none` needs a `tools` list; an empty one is a list", () => {
+      expect(() => projectAgentToSpawn({ ...card("none"), toolsDeclared: false }, {})).toThrow(/needs a `tools` list/)
+      expect(projectAgentToSpawn({ ...card("none", []), toolsDeclared: true }, {})).toMatchObject({ nativeTools: "none", tools: [] })
+    })
+
+    it.each(["None", "all", "", null, false, ["none"], {}])("%j is refused, not ignored", value => {
+      expect(() => projectAgentToSpawn(card(value, ["file_read"]), {})).toThrow(/must be "none"/)
+    })
+  })
+
   describe("structured { kind: mcp } tool items", () => {
     const project = (tools: Parameters<typeof defineAgent>[0]["tools"]) =>
       projectAgentToSpawn(input(scout({ tools })), { agentManifestOption: "agent" })

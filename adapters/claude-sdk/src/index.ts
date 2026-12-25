@@ -120,6 +120,8 @@ export const claudeSdk: AgentCliHandle = defineHarness({
   // options.ts / cli.ts) — so that's this adapter's authSubscription.setEnv,
   // with the CLI's CLAUDE_CODE_OAUTH_TOKEN scrubbed as the sibling credential.
   provider: "anthropic",
+  // Settings the ACP host reads (cli.ts), kept in an app's session.
+  appSessionEnv: ["CLAUDE_SDK_IDLE_TIMEOUT_MS", "CLAUDE_SDK_MODEL", "CLAUDE_SDK_PERMISSION_MODE", "CLAUDE_SDK_TOOL_IDLE_TIMEOUT_MS"],
   // A model's route is an independent choice here: gateway routing is
   // injected at runtime via `base_url`, so the same model can go
   // direct-Anthropic or via any gateway → free route selection.

@@ -1,5 +1,18 @@
 # @agentproto/worktree
 
+## 0.30.1
+
+### Patch Changes
+
+- 659292b: Creating several worktrees of one repository at the same time no longer fails with "could not lock config file .git/config: File exists". `worktree.provision` now retries for a few seconds when another process holds the lock, never removes that lock, and no longer leaves the new branch behind when it gives up.
+- Updated dependencies [dba8709]
+- Updated dependencies [d5d564c]
+- Updated dependencies [c87d68b]
+- Updated dependencies [57c159d]
+  - @agentproto/workflow-runtime@0.25.0
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
 ## 0.30.0
 
 ### Minor Changes

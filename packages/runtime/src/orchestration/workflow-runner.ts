@@ -102,7 +102,7 @@ import { loadWorkspacesConfig, getActiveWorkspace } from "../config/workspaces-c
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/boundary.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
-import { withDeclaringApp } from "../apps/workflow-file-owner.js"; import { assertAppsRecentEnough, retryAppProblem } from "../apps/install/minimum-release.js"
+import { withDeclaringApp } from "../apps/workflow-file-owner.js"; import { runAppFacts } from "./run-app-facts.js"; import { assertAppsRecentEnough, retryAppProblem } from "../apps/install/minimum-release.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
@@ -2901,7 +2901,7 @@ export function createWorkflowRunner(opts: {
           workspaceSlug: input.workspaceSlug,
           cwd: input.cwd,
           notifyUrl: input.notifyUrl,
-          run: { runId, workflowId: input.workflowId, launchers: run.launchers },
+          run: { runId, workflowId: input.workflowId, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
           ...(input.supervisorSessionId !== undefined
             ? { parentSessionId: input.supervisorSessionId }
             : {}),
@@ -3087,7 +3087,7 @@ export function createWorkflowRunner(opts: {
           {
             workspaceSlug,
             cwd,
-            run: { runId, workflowId: handle.id, launchers: run.launchers },
+            run: { runId, workflowId: handle.id, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
             ...(args.supervisorSessionId !== undefined
               ? { parentSessionId: args.supervisorSessionId }
               : {}),
@@ -3546,7 +3546,7 @@ export function createWorkflowRunner(opts: {
           {
             workspaceSlug: orig.workspaceSlug,
             cwd: orig.cwd,
-            run: { runId, workflowId: orig.workflowId, launchers: run.launchers },
+            run: { runId, workflowId: orig.workflowId, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
             ...(supervisorByRun.get(originalRunId) !== undefined
               ? { parentSessionId: supervisorByRun.get(originalRunId)! }
               : {}),

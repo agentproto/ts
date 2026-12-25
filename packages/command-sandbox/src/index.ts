@@ -46,6 +46,8 @@
  * configured with.
  */
 
+export { isOnThisMachine, localServiceSettings } from "./local-services.js"
+export { appProcessEnv } from "./app-env.js"
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -135,10 +137,18 @@ export interface SandboxZones {
    * mounts `/dev/null` (file) or an empty tmpfs (dir) over them last.
    */
   unreadable?: string[]
+  /**
+   * When set, this machine's own addresses are closed to the process, except these TCP ports, and so are the Unix sockets outside
+   * the writable zones and `extraWritePaths`. The internet stays open. A server the process starts itself is closed to it too.
+   * Seatbelt only: a backend without {@link CommandSandbox.closesThisMachine} refuses the policy.
+   */
+  localPorts?: number[]
 }
 
 export interface CommandSandbox {
   readonly id: string
+  /** True when the backend enforces {@link SandboxZones.localPorts}. */
+  readonly closesThisMachine?: true
   /**
    * Wrap `argv` so the command runs confined, returning the new argv to spawn
    * (e.g. `["sandbox-exec", "-p", <profile>, ...argv]`). An empty argv is
@@ -340,6 +350,27 @@ const SEATBELT_SCRATCH_WRITE_PATHS: readonly string[] = [
 ]
 
 /**
+ * The rules of {@link SandboxZones.localPorts}. The order matters: Seatbelt keeps the last rule that matches, and the ports are
+ * opened after both denies. Name lookups go through a system socket, which stays open.
+ */
+function localNetworkRules(policy: SandboxPolicy): string[] {
+  const ports = policy.zones?.localPorts
+  if (ports === undefined) return []
+  for (const port of ports) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new SandboxConfigError(`not a port: ${String(port)}`)
+  }
+  const sockets = [...(policy.zones?.writable ?? []), ...(policy.extraWritePaths ?? [])].map(canonicalizePath)
+  return [
+    '(deny network-outbound (remote ip "localhost:*"))',
+    "(deny network-outbound (remote unix-socket))",
+    '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+    ...sockets.map(p => `(allow network-outbound (subpath "${sbplQuote(p)}"))`),
+    ...unreadablePaths(policy).map(p => `(deny network-outbound (subpath "${sbplQuote(p)}"))`),
+    ...ports.map(port => `(allow network-outbound (remote ip "localhost:${port}"))`),
+  ]
+}
+
+/**
  * Build a macOS Seatbelt (SBPL) profile for the policy. Strategy: start
  * permissive (`allow default`) so interpreters can read their runtime + system
  * libraries, then DENY the whole home directory (the crown jewels — ~/.ssh,
@@ -429,6 +460,7 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
   }
   // A session held in zones has no files or applications to open on the screen, nor applications to drive.
   if (zones) parts.push("(deny lsopen)", "(deny appleevent-send)")
+  parts.push(...localNetworkRules(policy))
   if (policy.network === "deny") parts.push("(deny network*)")
   // The very last rules: nothing granted above can re-open them.
   parts.push(...seatbeltConfigProtection(policy.workspace))
@@ -601,6 +633,7 @@ function bwrapConfigProtection(workspace: string, zoned: boolean): string[] {
 /** macOS Seatbelt backend — wraps argv as `sandbox-exec -p <profile> …`. */
 export const seatbeltSandbox: CommandSandbox = {
   id: "seatbelt",
+  closesThisMachine: true,
   wrap(argv, policy) {
     if (argv.length === 0) return argv
     assertConfigPath(policy.workspace)
@@ -638,6 +671,9 @@ const BWRAP_SYSTEM_DIRS: readonly string[] = [
  * ENETUNREACH.
  */
 export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] {
+  if (policy.zones?.localPorts !== undefined && policy.network !== "deny") {
+    throw new SandboxConfigError("bubblewrap cannot close this machine's own addresses (zones.localPorts)")
+  }
   const ws = resolve(policy.workspace)
   const out: string[] = [
     "--die-with-parent",

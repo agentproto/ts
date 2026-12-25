@@ -4,7 +4,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 
 import { sessionTokenDeliverySafe, sessionTokensMinted, type SessionTokenMode } from "../../config/identity-defaults.js"
 import { withSessionToken } from "../../spawn/session-spawn/mcp-mounts.js"
-import { mintSessionToken, revokeOtherSessionTokens, revokeSessionTokens } from "../credentials.js"
+import { mintSessionToken, noteSessionTokenHandOver, revokeOtherSessionTokens, revokeSessionTokens } from "../credentials.js"
 import { writeSessionTokenFile } from "./files.js"
 import { SESSION_TOKEN_FILE_ENV } from "./shape.js"
 
@@ -25,15 +25,27 @@ export interface DeliveredSessionToken {
  */
 export function deliverSessionToken(
   mcpServers: AcpMcpServer[] | undefined,
-  opts: {
-    mode: SessionTokenMode
-    adapter: string | undefined
-    sandbox?: unknown
-    daemonMcpUrl: string | undefined
-    sessionId: string
-    configDir?: string | undefined
-    cwd?: string | undefined
-  },
+  opts: DeliverSessionTokenOptions,
+): DeliveredSessionToken {
+  const out = handOver(mcpServers, opts)
+  // Noted after any revocation above, so a start that kept no token reads as "none handed over".
+  noteSessionTokenHandOver(opts.sessionId, out.mcpServers !== mcpServers || Object.keys(out.env).length > 0)
+  return out
+}
+
+interface DeliverSessionTokenOptions {
+  mode: SessionTokenMode
+  adapter: string | undefined
+  sandbox?: unknown
+  daemonMcpUrl: string | undefined
+  sessionId: string
+  configDir?: string | undefined
+  cwd?: string | undefined
+}
+
+function handOver(
+  mcpServers: AcpMcpServer[] | undefined,
+  opts: DeliverSessionTokenOptions,
 ): DeliveredSessionToken {
   const none = { mcpServers, env: {} }
   if (!sessionTokensMinted(opts.mode) || !opts.daemonMcpUrl) return none

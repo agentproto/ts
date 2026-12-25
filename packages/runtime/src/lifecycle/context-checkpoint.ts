@@ -38,6 +38,7 @@ import {
 } from "./checkpoint-extract.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
 import type { SessionDescriptor } from "../sessions/types.js"
+import { isClosedSession } from "../apps/door/closed-session.js"
 import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "../transcripts/transcript-export.js"
 import { sessionEventsPath, sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
@@ -384,7 +385,7 @@ export async function buildContextCheckpoint(
   const checkpointPath = checkpointFilePath(desc.id, checkpointId, opts.baseDir)
 
   // The session of an app works on the app's own files: its checkpoint has no git status.
-  const wantsGitStatus = sectionsReq.gitStatus && boundaryFromMeta(desc.meta) === undefined
+  const wantsGitStatus = sectionsReq.gitStatus && boundaryFromMeta(desc.meta) === undefined && !isClosedSession(desc.id)
   const gitStatus = wantsGitStatus ? await captureGitStatus(desc.cwd) : undefined
   // Read BEFORE the handoff turn so the digest and extraction describe the
   // work itself, not the handoff exchange.

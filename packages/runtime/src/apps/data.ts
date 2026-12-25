@@ -107,7 +107,7 @@ import {
 import type { AppStateEvent } from "./state.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   DEFAULT_DATA_DICTIONARY_PATH,
   dataDictionaryEntryFor,
@@ -785,7 +785,7 @@ export interface AppDataPolicy {
 export async function readAppDataPolicy(app: Pick<InstalledApp, "dir">): Promise<AppDataPolicy> {
   try {
     const source = await readFile(join(app.dir, ".agentproto", "APP.md"), "utf8")
-    const frontmatter = matter(source).data as { data?: unknown }
+    const frontmatter = readFrontMatter(source).data as { data?: unknown }
     const raw = frontmatter.data
     if (raw === undefined || raw === null) return { enforce: "warn" }
     const data = raw as { dictionary?: unknown; enforce?: unknown }

@@ -111,6 +111,8 @@ export {
   resolveConfinedReadPaths,
   defaultToolchainReadPaths,
 } from "./command-sandbox-wrap.js"
+// Whether the exact package an `npx` adapter runs is installed, shared with `agentproto install`.
+export { findPinnedPackage, type PinnedPackage } from "./npx-fast-path.js"
 // `linkEntry`: the cross-platform link an adapter's `stateHome.prepare` uses.
 export { CREDENTIAL_DATA_SUBDIR, linkEntry } from "./state-home.js"
 // Per-session config dir layout knowledge shared with session GC: the caches
@@ -250,6 +252,7 @@ export type {
   MemoryProjectionCapability,
   AgentCliMemoryProjection,
   AgentCliInstallMethod,
+  AgentCliNativeToolsOff,
   AgentCliVersionCheck,
   AgentCliUpgrade,
   AgentCliAuth,
@@ -286,4 +289,5 @@ export type {
   SessionMode,
 } from "./types.js"
 export { GUARDED_SESSION_ENV } from "./codex-shell-path.js"
+export { NATIVE_TOOLS_UNENFORCEABLE, NativeToolsUnenforceableError, nativeToolsOffProblem } from "./native-tools-off.js"
 export { opencodePermissionFamily } from "./opencode-permission.js"

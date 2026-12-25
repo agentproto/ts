@@ -23,7 +23,9 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"; import { compactAgentSessionItem, provisioningView } from "./session-tools/helpers.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"
+import { nativeToolsRefusalBody } from "./tools/native-tools/enforce.js"
+import { compactAgentSessionItem, provisioningView } from "./session-tools/helpers.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,
@@ -1230,7 +1232,7 @@ export function registerAgentTools(
         result.code === "orchestrator_child_quota_exceeded" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
-        result.code === "resume_conversation_unavailable" ||
+        result.code === "resume_conversation_unavailable" || result.code === "resume_cwd_missing" ||
         result.code === "operator_unresolvable" ||
         result.code === "delegation_denied" ||
         result.code === "auth_profile_denied" ||
@@ -1397,9 +1399,10 @@ export function registerAgentTools(
           ],
         }
       } catch (err) {
-        if (err instanceof SessionRetiredError) {
+        const refused = err instanceof SessionRetiredError ? retiredErrorWire(err) : nativeToolsRefusalBody(err)
+        if (refused !== undefined) {
           return {
-            content: [{ type: "text", text: JSON.stringify({ ok: false, ...retiredErrorWire(err) }) }],
+            content: [{ type: "text", text: JSON.stringify({ ok: false, ...refused }) }],
             isError: true,
           }
         }
@@ -1415,10 +1418,7 @@ export function registerAgentTools(
         }
         return {
           content: [
-            {
-              type: "text",
-              text: `agent_prompt: ${message}`,
-            },
+            { type: "text", text: `agent_prompt: ${message}` },
           ],
           isError: true,
         }

@@ -305,7 +305,7 @@ describe("creating a cron job does not ask: the run does", () => {
 describe("the daemon wires every entry", () => {
   const src = (file: string): string => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", file), "utf8")
   it("a server for an external caller with no session asks for a tool declared approve; the in-process one does not", () => {
-    expect(src("index.ts")).toMatch(/wrap: s => withReservedActCounting\(gateServerFor\(s, \{ callerSessionId, credentialSessionId, entry,/)
+    expect(src("index.ts")).toMatch(/wrap: s => withDoorTools\(withReservedActCounting\(gateServerFor\(s, \{ callerSessionId, credentialSessionId, entry, [^\n]*\}\)\)\),\n/)
     expect(src("index.ts")).toMatch(/mcpServerFactory: withSessionRestrictions\(mcpServerFactory,/)
     const http = src("http/http-server.ts")
     expect(http).toMatch(/c\.bareClaim, "rest"\)/)

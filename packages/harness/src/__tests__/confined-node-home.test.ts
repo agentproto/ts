@@ -127,11 +127,21 @@ describe("confinedNodeReadPaths", () => {
     // ~/.agentproto itself is the module directory of the node that runs.
     const odd = join(root, "odd")
     mkdirSync(join(odd, "p/bin"), { recursive: true })
-    mkdirSync(join(odd, "p/lib"), { recursive: true })
+    mkdirSync(join(odd, "p/lib/node_modules"), { recursive: true })
     copyFileSync(cli, join(odd, "p/bin/node"))
-    mkdirSync(join(odd, "home/.agentproto/lib/node_modules/.agentproto"), { recursive: true })
-    symlinkSync(join(odd, "home/.agentproto/lib/node_modules"), join(odd, "p/lib/node_modules"))
-    expect(paths({ home: join(odd, "home/.agentproto/lib/node_modules"), execPath: "/none/node", bin: "/bin/sh", path: join(odd, "p/bin") })).toEqual([])
+    mkdirSync(join(odd, "home"))
+    symlinkSync(join(odd, "p/lib/node_modules"), join(odd, "home/.agentproto"))
+    expect(paths({ home: join(odd, "home"), execPath: "/none/node", bin: "/bin/sh", path: join(odd, "p/bin") })).toEqual([])
+  })
+
+  it("does not follow a module directory that is a link, wherever it leads", () => {
+    const linkedNode = join(home, "linked-node")
+    mkdirSync(join(linkedNode, "bin"), { recursive: true })
+    mkdirSync(join(linkedNode, "lib"))
+    mkdirSync(join(home, "private/lib/node_modules"), { recursive: true })
+    copyFileSync(cli, join(linkedNode, "bin/node"))
+    symlinkSync(join(home, "private/lib/node_modules"), join(linkedNode, "lib/node_modules"))
+    expect(paths({ execPath: "/none/node", bin: "/bin/sh", path: join(linkedNode, "bin") })).toEqual([join(linkedNode, "bin/node")])
   })
 
   it("~/.agentproto linked to another place: the same files, by both names, and never the whole of it", () => {
@@ -158,6 +168,35 @@ describe("confinedNodeReadPaths", () => {
       symlinkSync(join(state, "node/lib/node_modules/state"), link)
       expect(paths({ ...over, bin: join(state, "node/bin/node"), path: join(state, "node/bin"), args: [] })).toEqual([])
     }
+  })
+
+  it("~/.agentproto linked to the home, or above it, opens nothing", () => {
+    const upHome = join(root, "up", "home")
+    const outside = join(root, "up", "node")
+    mkdirSync(upHome, { recursive: true })
+    put(join(outside, "bin/node"), "", 0o755)
+    mkdirSync(join(outside, "lib/node_modules"), { recursive: true })
+    for (const target of [upHome, dirname(upHome), "/"]) {
+      symlinkSync(target, join(upHome, ".agentproto"))
+      expect(paths({ home: upHome, bin: join(outside, "bin/node"), execPath: "/nowhere/node", path: join(outside, "bin") })).toEqual([])
+      rmSync(join(upHome, ".agentproto"))
+    }
+  })
+
+  it("a closed ~/.agentproto elsewhere: only what the caller opens again there, by both names", () => {
+    const [linkedHome, state] = [join(root, "closed-home"), join(root, "closed-state")]
+    mkdirSync(linkedHome)
+    mkdirSync(join(state, "node/lib/node_modules"), { recursive: true })
+    put(join(state, "node/bin/node"), "", 0o755)
+    symlinkSync(state, join(linkedHome, ".agentproto"))
+    const at = join(linkedHome, ".agentproto", "node/bin")
+    const over = { home: linkedHome, bin: join(at, "node"), execPath: "/nowhere/node", path: at, hidden: [state] }
+    expect(paths(over)).toEqual([])
+    expect(paths({ ...over, reopened: [join(state, "node/bin")] })).toEqual([join(at, "node"), join(state, "node/bin/node")].sort())
+    // Opened by the caller around the closed place, not inside it: that opens nothing.
+    expect(paths({ ...over, reopened: [root] })).toEqual([])
+    // A closed place inside the grant.
+    expect(paths({ ...over, hidden: [state, join(state, "node/lib/node_modules/x")], reopened: [join(state, "node/lib")] })).toEqual([])
   })
 
   it("a module directory that links elsewhere is not followed", () => {
@@ -193,6 +232,10 @@ describe("visibleBin", () => {
     // Not in the home, not granted: left as it is.
     expect(visibleBin("/bin/sh", [node], home)).toBe("/bin/sh")
     expect(visibleBin("npx", [node], home)).toBe("npx")
+    // A home named with a final slash is the same home.
+    expect(visibleBin(join(home, ".agentproto", "links", "sh"), [], `${home}/`)).toBe(realpathSync("/bin/sh"))
+    // A home that does not exist does not stop the granted file from being named.
+    expect(visibleBin(join(home, ".agentproto", "links", "node"), [node], join(root, "no-home"))).toBe(node)
   })
 })
 
@@ -250,7 +293,7 @@ describe("a confined agent on a Node in the home, for real", () => {
   it("starts when ~/.agentproto is a link to another place, and its credentials stay closed", async ctx => {
     if (!usable()) return ctx.skip()
     const linkedHome = join(root, "home-2")
-    const state = join(linkedHome, "moved-state")
+    const state = join(root, "moved-state")
     mkdirSync(linkedHome)
     renameSync(join(home, ".agentproto"), state)
     symlinkSync(state, join(linkedHome, ".agentproto"))
@@ -260,10 +303,15 @@ describe("a confined agent on a Node in the home, for real", () => {
       home = linkedHome
       const at = (p: string): string => join(linkedHome, ".agentproto", p)
       childPath = [at("node/bin"), at("npm/bin"), "/usr/bin", "/bin"].join(delimiter)
+      // As the daemon passes them: the real place closed, its program files open again.
+      const zones = {
+        readOnly: [app, ...["node/bin", "node/lib/node_modules", "npm/bin", "npm/lib/node_modules"].map(p => join(state, p))],
+        writable: [], hidden: [state],
+      }
       const secrets = [at("config.json"), join(state, "config.json"), join(state, "auth-profiles.json")]
       expect(secrets.every(existsSync)).toBe(true)
       for (const [bin, args] of [[at("npm/bin/stand-in-agent"), []], [at("node/bin/node"), [at("npm/lib/node_modules/stand-in-agent/cli.js")]]] as const) {
-        const out = JSON.parse(await launch(bin, [...args], {}, secrets)) as { word: string; read: Record<string, boolean> }
+        const out = JSON.parse(await launch(bin, [...args], { zones }, secrets)) as { word: string; read: Record<string, boolean> }
         expect(out).toEqual({ word: "dep loaded", read: Object.fromEntries(secrets.map(s => [s, false])) })
       }
     } finally {
@@ -306,6 +354,32 @@ describe("a confined agent on a Node in the home, for real", () => {
       } finally {
         await session.close()
       }
+    })
+  }, 60_000)
+
+  // `via` of Claude Code, OpenCode and Codex. Codex also reads the version of a dependency of the installed package.
+  for (const via of ["claude-options", "opencode-config", "codex-config"] as const) it(`without built-in tools (${via}): the installed version is read, and it starts`, async ctx => {
+    if (!usable()) return ctx.skip()
+    const dep = join(npm, "lib/node_modules/stand-in-agent/node_modules/dep/package.json")
+    const start = () => createAgentCliRuntime({
+      id: "stand-in", name: "stand-in", description: "Stand-in agent.", version: "1.0.0",
+      bin: "npx", bin_args: ["-y", "stand-in-agent@1.0.0", "acp"], protocol: "acp", sandbox: "none",
+      ...(via === "codex-config" ? { stateHome: { env: "CODEX_HOME", defaultDir: ".codex", share: [], seed: { "config.toml": "" } } } : {}),
+      capabilities: { nativeToolsOff: { via, provenOn: { "stand-in-agent": "1.0.0", ...(via === "codex-config" ? { dep: "2.0.0" } : {}) } } },
+    } as unknown as AgentCliDefinition).start({
+      cwd: app, env: { HOME: home, PATH: childPath }, fsZones: { readOnly: [app], writable: [] }, nativeTools: "none",
+    })
+    await inHome(async () => {
+      put(dep, `{"name":"dep","version":"2.0.0"}`)
+      const session = await start()
+      try {
+        expect(session.sessionId).toBe("stand-in")
+      } finally {
+        await session.close()
+      }
+      if (via !== "codex-config") return
+      put(dep, `{"name":"dep","version":"2.0.1"}`)
+      await expect(start()).rejects.toThrow(/dep 2\.0\.1/)
     })
   }, 60_000)
 })

@@ -168,9 +168,15 @@ export function resolveUnreadablePaths(paths: readonly string[], home: string = 
  */
 export function visibleBin(bin: string, granted: readonly string[], home: string = homedir()): string {
   if (!isAbsolute(bin)) return bin
+  let realHome = home
+  try {
+    realHome = realpathSync(home)
+  } catch {
+    // A home that does not exist changes nothing for what is granted.
+  }
   try {
     const target = realpathSync(bin)
-    const homes = [home, realpathSync(home)].map(h => `${h}/`)
+    const homes = [home, realHome].map(h => `${h.replace(/\/+$/, "")}/`)
     const leavesHome = homes.some(h => bin.startsWith(h)) && !homes.some(h => target.startsWith(h))
     return leavesHome || granted.some(p => target === p || target.startsWith(`${p}/`)) ? target : bin
   } catch {
@@ -278,10 +284,13 @@ export async function willConfineAgentCliSpawn(
  * unconfined) still gets the loud warning, matching `command_execute`'s
  * reasoning that a live "off" state shouldn't fade into background noise.
  *
+ * With `opts.zones` (an app's session) the built-in toolchain defaults are left
+ * out, and only the caller's paths are granted.
+ *
  * Extra read/write paths (both the caller's `opts.extraReadPaths`/
  * `extraWritePaths` and the config file's `adapterSpawn.extraReadPaths`/
  * `extraWritePaths`) always merge in on top of the built-in toolchain
- * defaults whenever confinement is active, regardless of which side chose
+ * defaults (when they apply) whenever confinement is active, regardless of which side chose
  * the mode — they're workspace-level exceptions, not mode-selection.
  */
 export async function wrapAgentCliSpawn(
@@ -331,18 +340,21 @@ export async function wrapAgentCliSpawn(
     bin,
     args,
     path: opts.path ?? process.env.PATH,
-    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden } : {}),
+    ...(opts.zones?.hidden ? { hidden: opts.zones.hidden, reopened: opts.zones.readOnly } : {}),
   })
+  // An app's session (`zones`) gets none of the operator's shared toolchain
+  // and credential files: what it needs is granted by name.
+  const shared = opts.zones === undefined
   const policy: SandboxPolicy = {
     workspace: opts.cwd,
     extraReadPaths: [
-      ...defaultToolchainReadPaths(),
+      ...(shared ? defaultToolchainReadPaths() : []),
       ...(fileCfg?.extraReadPaths ?? []),
       ...(opts.extraReadPaths ?? []),
       ...nodePaths,
     ],
     extraWritePaths: [
-      ...defaultToolchainWritePaths(),
+      ...(shared ? defaultToolchainWritePaths() : []),
       ...(fileCfg?.extraWritePaths ?? []),
       ...(opts.extraWritePaths ?? []),
     ],

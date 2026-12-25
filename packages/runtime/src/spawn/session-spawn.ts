@@ -23,6 +23,7 @@ import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
 import { trackWorktreeProvision } from "../host/process-stats.js"
 import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, sandboxEcho, type AgentSessionLike, type CommandSandboxEcho, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"
+import { isNativeToolsRefusal, nativeToolsStart } from "../tools/native-tools/enforce.js"
 import { CLOUD_SESSION_META_FILE_ENV, cloudMetaOf, cloudSessionMetaFilePath, encodeCloudSessionMeta, watchCloudSessionMeta, type CloudSessionMeta } from "@agentproto/cloud-agent"
 import { RESUME_CONNECTION_LOST_RE, RESUME_ID_REJECTED_RE } from "../lifecycle/resume-strategies.js"
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "../lifecycle/turn-retry-policy.js"
@@ -54,7 +55,6 @@ import { type WorkspaceRulesResolution } from "../workspace-rules.js"
 import { join } from "node:path"
 import { boundaryMeta, type AppBoundary } from "../apps/boundary.js"
 import { type DeviceProbeResult, type InferenceBindingRequest } from "../inference-binding.js"
-
 // Extracted modules, re-exported so existing importers keep working.
 export { validateAccessProfileEligibility, adapterNotResolvedRefusal, removedHarnessRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
 export type { AccessProfileAuthResult, AccessProfileAuthError, AccessProfileEligibilityInput, AccessProfileEligibilityOk, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
@@ -63,12 +63,10 @@ export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
 export type { SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 export { withSandboxAuthAutoPassthrough, isDeviceTransportError, DeviceSpawnUnreachableError, uploadBoxLoginCopy, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 export { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
-
 import { type SandboxLifecyclePolicy, type SandboxProviderChoice, type SandboxSpec } from "@agentproto/sandbox"
 import { buildPreflightRegistry } from "../sandbox/preflight.js"
 import { MAX_AGENT_START_TIMEOUT_MS, formatPlacementAttempts, placementInputSchema, placementRungProblem, resolveLadder, rungOverrides, rungProviderLabel, walkPlacementLadder, type PlacementInput, type SessionPlacement } from "../placement-ladder.js"
 import { isDeviceSandboxTarget } from "../sandbox/providers/device.js"
-
 import { recordSandboxOrigin } from "../sandbox/ledger.js"
 import { type SandboxAppServeSpec, type SessionAppServeInfo } from "../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../sandbox/adapters.js"
@@ -417,6 +415,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
   }
   /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
   carriedAllowTools?: readonly string[]
+  /** `none`: without the harness's built-in tools, or refused; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */
+  nativeTools?: "none" | "harness"
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
    *  `ws://operators/<slug>`. Validated for form here (the daemon has no
    *  operator resolver) and recorded on the descriptor in its compact form.
@@ -913,7 +913,7 @@ export type SpawnAgentSessionResult =
         | "device_bridge_workspace_unknown"
         | "worktree_async_wait_conflict"
         | "turn_retry_rotate_invalid"
-        | "cloud_spawn_refused" | "resume_conversation_unavailable"
+        | "cloud_spawn_refused" | "resume_conversation_unavailable" | "resume_cwd_missing"
         | "no_agent_ref"
         | "agent_manifest_unresolved"
         | "agent_manifest_unreadable"
@@ -924,7 +924,7 @@ export type SpawnAgentSessionResult =
         | "auth_profile_denied"
         | "stdio_mount_denied"
         | "identity_unverified"
-        | "identity_mismatch"
+        | "identity_mismatch" | "native_tools_unenforceable" | "agent_native_tools_invalid"
       message: string
       details?: Record<string, unknown>
     }
@@ -1195,7 +1195,7 @@ async function spawnAgentSessionOnce(
       const { mcpServers: adapterMcpServers, env: tokenEnv } = adapterMcpServersForStart(startConfigDir, startCwd)
       return {
         cwd: startCwd,
-        launchIdentity: ctx.launchIdentity,
+        launchIdentity: ctx.launchIdentity, ...nativeToolsStart(ctx.input.adapter, resolved!, ctx.toolRestrictions),
         ...(resumeTarget ? { resumeSessionId: resumeTarget.adapterSessionId } : {}),
         // Persistent isolated-config dir, keyed by this session's id —
         // recorded on the descriptor so restart/lazy-resume can hand the
@@ -1221,7 +1221,7 @@ async function spawnAgentSessionOnce(
         // the async branch never carries one, but the zones still ride
         // through here so the two branches cannot diverge if that changes.
         ...(boundaryFsZones ? { fsZones: boundaryFsZones } : {}),
-        ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
+        ...(appBoundary ? { appSession: true } : {}), ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
         // Projected PreCompact hook (`defaults.nativeHooks`), local
         // claude-code only: this helper never serves a sandbox spawn, the
         // resolver still checks so the rule lives in one place.
@@ -2336,7 +2336,7 @@ async function spawnAgentSessionOnce(
     }
     return finish({
       ok: false,
-      code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : "agent_spawn_failed",
+      code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : isNativeToolsRefusal(err) ? err.code : "agent_spawn_failed",
       message: failureMessage,
     })
   } finally {

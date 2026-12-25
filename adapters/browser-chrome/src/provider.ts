@@ -24,7 +24,9 @@ import {
   buildChromeArgs,
   defaultDataDir,
   defaultSpawn,
+  assertPortFree,
   readDevToolsEndpoint,
+  readJsonVersionEndpoint,
   type ChromeProcess,
   type SpawnChrome,
 } from "./launch.js"
@@ -103,6 +105,8 @@ export function createChromeProvider(config: ChromeProviderConfig = {}): ChromeP
     })
     assertSpawnArgsSafe(args, CHROME_PROVIDER_ID, config.env)
 
+    const fixedPort = opts.port ?? 0
+    if (fixedPort !== 0) await assertPortFree(fixedPort)
     // No live process holds the dir (checked by the caller), so a leftover port file is stale.
     await rm(join(dir, "DevToolsActivePort"), { force: true })
     ctx.log?.(`[chrome] launching ${binary} on ${dir}`)
@@ -113,7 +117,11 @@ export function createChromeProvider(config: ChromeProviderConfig = {}): ChromeP
     })
     let endpoint
     try {
-      endpoint = await readDevToolsEndpoint(dir, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, sleep, () => exited)
+      const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      endpoint =
+        fixedPort !== 0
+          ? await readJsonVersionEndpoint(fixedPort, timeoutMs, sleep, () => exited)
+          : await readDevToolsEndpoint(dir, timeoutMs, sleep, () => exited)
     } catch (err) {
       child.kill("SIGTERM")
       throw err

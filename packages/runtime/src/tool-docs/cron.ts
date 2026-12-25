@@ -16,7 +16,8 @@ export const cronToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `cron_create` with `schedule` and one `action`; keep the `jobId` and read `nextRunAt`.",
-    "Test it with `cron_run` (fires now, bypassing the schedule) and read the result.",
+    "Test it with `cron_run` (fires now, bypassing the schedule) and read the result. An answer with `running: true` means the run goes on: read it later with `cron_runs`, do not fire again.",
+    "Every tool that takes a `jobId` also accepts it as `id`, the field a `cron_list` row carries.",
     "Watch `cron_list` (`health`, `lastOk`) and `cron_runs` for the fire history; read one job's full record and live run state with `cron_get`.",
     "Change it with `cron_update` (set `active: false` to pause) or remove it with `cron_delete`.",
   ],
@@ -74,7 +75,7 @@ export const cronToolDoc = defineToolFamilyDoc({
         "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
         "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool. A job created by a session runs as that session (a `kind:\"agent\"` action is judged as `agent_start`): it is refused at creation, and again at each fire, with the code `tool_refused_for_principal` when the session's recorded restrictions or refusals forbid the tool (or when the session no longer exists). An operator job is not restricted.",
         "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
-        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
+        "A `prompt-session` action needs exactly one of `sessionId` and `agent`. On a session that is mid-turn the fire is queued, one waiting prompt per job. A session that ended on its own is resumed; one that was stopped, archived or replaced with no live successor is never woken: the run fails and its error names `session_restart`. A job made by a session of an app cannot run a command: it can start an agent (held in the app's directories), prompt a session of that app by id, or call `agent_start` or its own app's `app_run`.",
       ],
     },
     cron_update: {
@@ -156,10 +157,10 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`fired` (false when a run is already in progress), `sessionId` when one was produced, and `result` (the job's last result) when `wait` is true (the default).",
+        "`fired` (false when a run is already in progress), `sessionId` when one was produced, and `result` (the job's last result) when `wait` is true (the default). While the run is in progress: `running: true` and a `hint`.",
       pitfalls: [
-        "It really runs the action: a `command` or `agent` job does its work.",
-        "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
+        "The call blocks for 45 s at most, then answers `{ jobId, fired: true, running: true, hint }` without `result`; the run is not stopped. Poll `cron_get` until `running` is false, then read the outcome with `cron_runs`. With `fired: false`, `result` is the previous run's. A call that `tools.detach` turns into a tool job is not cut: its report carries the outcome.",
+        "It really runs the action: a `command` or `agent` job does its work, and a one-shot job (`recurring: false`) is consumed, exactly as if its schedule had come round.",
         "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
         "A session the job launched can declare that its run failed with `message_parent` kind `blocker`. The run is then `errored` with `reason: \"declared-failure\"` and `ok: false`, counts toward `maxConsecutiveFailures`, and is never inferred from what the agent wrote. Only the first declaration of a run is kept and sent. The turn observer follows the first turn only: a declaration made later corrects a run recorded as a success (its ledger row, last result and failure count) and tells the recipient. A run already recorded as a failure (a timeout, a turn error) keeps its own cause and count: the text is added to its row as `declaredFailure`, and the operator webhook is told once if no live owner or creator was. A run the operator stopped stays a stop: nothing is sent and the reply says `runStopped`. The reply to an agent that declares while its run is still going says only that the operator is told when the run is recorded, unless an operator stops it first. For a job whose output belongs to an isolated app, the declared text goes no further than the job's `error` does: `cron_get`, `cron_runs` (including `declaredFailure`) and the announced event leave it out, and a notice to the owner or creator says that the run failed without the text. A job nobody can be told about keeps the declaration in `cron_get` and `cron_runs`.",
         "A session of an app only reaches the jobs of that app.",

@@ -15,7 +15,7 @@
  * server.
  */
 import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
-import { withNativeLinesOptions } from "./approvals/native-lines/index.js"
+import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
@@ -151,7 +151,7 @@ import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
 import {
   attachSessionCredentialStore,
-  revokeSessionTokens,
+  revokeSessionTokens, forgetNoTokenNotesOnExit,
   sessionCredentialsFile,
 } from "./sessions/credentials.js"
 import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
@@ -165,10 +165,7 @@ import {
   runEagerResumePass,
   type EagerResumeSummary,
 } from "./lifecycle/eager-resume.js"
-import {
-  runSandboxReattachPass,
-  type SandboxReattachSummary,
-} from "./sandbox/reattach.js"
+import { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox/reattach.js"
 import { bootResumeConcurrency, bootSandboxReattachTimeoutMs } from "./lifecycle/boot-env.js"
 import {
   runContinueOnBootPass,
@@ -222,6 +219,7 @@ import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/expos
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
 import { withSessionRestrictions } from "./tools/session-restrictions/gateway.js"; import { hostReleaseOf } from "./apps/install/minimum-release.js"
+import { nativeToolsStart, rethrowNativeToolsRefusal } from "./tools/native-tools/enforce.js"
 import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
 import { appManifestOf } from "./apps/approval-manifest.js"
 import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "./sessions/attested-identity.js"
@@ -2494,7 +2492,7 @@ export async function createGateway(
   givenOpts: CreateGatewayOptions,
 ): Promise<GatewayHandle> {
   // Every session this gateway starts goes through its adapter resolver: the native lines are applied there, once.
-  const opts = withNativeLinesOptions(givenOpts)
+  const appDoors = createAppDoors(); const opts = appDoors.options(withNativeLinesOptions(givenOpts))
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
@@ -2888,7 +2886,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3415,7 +3413,7 @@ export async function createGateway(
                 sessionId: descriptor.id, configDir: descriptor.adapterConfigDir, cwd,
               })
               return await adapter.startSession(withSandboxEcho(descriptor, {
-                cwd,
+                cwd, ...nativeToolsStart(adapterSlug, adapter, descriptor.toolRestrictions),
                 ...(hasNativeConversation(descriptor) ? { resumeSessionId } : {}),
                 // Clamped to the caller's ceiling by the registry.
                 ...(posture !== undefined ? { posture } : {}),
@@ -3464,7 +3462,9 @@ export async function createGateway(
                 }),
               }))
             } catch (err) {
-              revokeSessionTokens(descriptor.id) // a start that failed leaves no token and no file
+              // A start that failed leaves no token and no file.
+              revokeSessionTokens(descriptor.id)
+              rethrowNativeToolsRefusal(err)
               console.warn(
                 `[agentproto] resumeAgent('${adapterSlug}', ${resumeSessionId}) failed: ${
                   err instanceof Error ? err.message : String(err)
@@ -3504,9 +3504,9 @@ export async function createGateway(
       })
     : undefined
   if (persist) sweepStaleSessionTokenFiles() // a file whose session retired while the daemon was down
-  const unsubscribeSessionCredentials = sessions.onSessionRetired(ev => {
-    revokeSessionTokens(ev.sessionId)
-  })
+  const unsubscribeRetired = sessions.onSessionRetired(ev => revokeSessionTokens(ev.sessionId))
+  const unsubscribeExited = forgetNoTokenNotesOnExit(sessionEvents, id => { const st = sessions.get(id)?.status; return st === "running" || st === "starting" })
+  const unsubscribeSessionCredentials = () => { unsubscribeRetired(); unsubscribeExited() }
 
   // `agentproto:session-completed` host event: derived after `session:exited`
   // from the descriptor outcome or a recorded `policy:passed`. The bus has no
@@ -3873,7 +3873,7 @@ export async function createGateway(
     persist, ...hostReleaseOf(opts),
     ...(appStateRoot !== undefined ? { stateRoot: appStateRoot } : {}),
   }); const isolationInput = isolationInputOf(appRegistry, { setting: isolationSetting }); const restoreIsolation = installIsolation(isolationInput)
-  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
+  appRegistryBox.registry = appRegistry; installAppSessionRefusals(sessions, appRegistry, () => appDoors.isOn()); const pageCalls = pageCallCounterFor(appRegistry, persist ? join(agentprotoHome(), "app-page-calls.json") : undefined)
 
   // AIP-53 forbidden locations, config-load half: re-check the effective
   // data root, the configured state root and every `apps.dataDirs` entry,
@@ -4846,7 +4846,7 @@ export async function createGateway(
       workspace,
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
-      wrap: s => withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined })),
+      wrap: s => withDoorTools(withReservedActCounting(gateServerFor(s, { callerSessionId, credentialSessionId, entry, grants: callerDenyGrants, actionGate: daemonActionGate, inherited: callerSessionId ? inheritedFor(sessions, callerSessionId) : undefined }))),
     })
     // The manifest identity (grants) is withheld from a bare `/tools` claim; its recorded refusals above still apply.
     const callerMeta = bareClaim ? undefined : callerContext?.meta
@@ -5734,7 +5734,7 @@ export async function createGateway(
     // `?callerSessionId=` names a session caller, otherwise the single
     // operator bearer (plan §1 — no per-caller auth-profile principal in v1).
     const eventsPrincipal = callerSessionId ? sessionPrincipal(callerSessionId) : daemonBearerPrincipal()
-    registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
+    if (!cameThroughDoor()) registerEventsMethods(server, eventsHandlersFor(eventsPrincipal, await resolveEventsExtension()))
     return server
   }
 
@@ -6121,7 +6121,7 @@ export async function createGateway(
       if (remoteAuth.mode === "bearer") return remoteAuth
       return opts.auth ?? { mode: "none" }
     },
-    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }),
+    mcpServerFactory: withSessionRestrictions(mcpServerFactory, sessions, { apps: () => appRegistry.listApps() }), appDoors,
     sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),

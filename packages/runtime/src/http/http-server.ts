@@ -74,6 +74,7 @@ import {
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../git/gc-jobs.js"
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
+import { promptRefusal } from "./prompt-refusal.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
@@ -1318,9 +1319,9 @@ export async function startHttpServer(
   let identityClassifyFailureLogged = false
 
   /** What a claim without token names (AIP-46 rules 7 and 8): an external
-   *  label, a host-spawned session the token was delivered to, one it could
-   *  not be delivered to (adapter or placement, or spawned while `off`), or
-   *  an id the registry does not know. */
+   *  label, a host-spawned session, an id the registry does not know, or a
+   *  live session that could not be given a token (`undelivered`); one that
+   *  ended or lost its token is `delivered`. */
   function claimOnlyClassOf(claim: string): ClaimOnlyClass {
     return claimClassOf(claim, opts.sessions?.get(claim))
   }
@@ -1393,11 +1394,11 @@ export async function startHttpServer(
    * The enforce-mode gate (AIP-46 §Session principals). Observes the request
    * (once) and, when the mode is `"enforce"`, refuses with 403 before the
    * handler acts: an invalid token (rule 4) and a claim without token naming
-   * a session the token was delivered to (rules 3 and 8) are
-   * `identity_unverified`, a token whose session differs from the claim is
-   * `identity_mismatch` (rule 3). Never refuses an anonymous or verified
-   * caller, an external label (rule 7), or a claim naming a session the
-   * daemon could not deliver a token to (rule 8). Returns true when it
+   * any session other than a live one that could not be given a token (rules
+   * 3 and 8) are `identity_unverified`, a token whose session differs from
+   * the claim is `identity_mismatch` (rule 3). Never refuses an anonymous or
+   * verified caller, an external label (rule 7), or a claim naming a live
+   * session the daemon could not give a token to (rule 8). Returns true when it
    * refused. The body names no token, hash or session id.
    */
   async function enforceCallerIdentity(req: IncomingMessage, res: ServerResponse, route: string): Promise<boolean> {
@@ -5528,7 +5529,7 @@ export async function startHttpServer(
     server.once("error", reject)
     server.listen(opts.port, bind, () => resolve())
   })
-  await mcpSandbox.listen(bind)
+  await mcpSandbox.listen(bind); opts.appDoors?.attach({ factory: opts.mcpServerFactory, serve: serveMcp })
 
   return {
     url: `http://${bind}:${opts.port}`,
@@ -5542,7 +5543,7 @@ export async function startHttpServer(
       // down its underlying TCP socket; live WS connections receive
       // a close frame from the kernel.
       wss.close()
-      await mcpSandbox.close()
+      await mcpSandbox.close(); await opts.appDoors?.detach()
       // Open `events/stream` responses end with their final frame (bounded wait), before sockets are severed.
       streamsClosing.abort()
       if (openStreams.size > 0) {
@@ -6859,12 +6860,9 @@ code { color: #9ad; }
         json(200, { ok: true, id })
       }
     } catch (err) {
-      if (err instanceof SessionRetiredError) {
-        json(409, retiredErrorWire(err))
-        return true
-      }
-      if (err instanceof SessionNotAliveError) {
-        json(409, { error: "session_not_alive", status: err.status })
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       const msg = err instanceof Error ? err.message : String(err)
@@ -7135,12 +7133,9 @@ code { color: #9ad; }
       })
     } catch (err) {
       writeLedger("dropped")
-      if (err instanceof SessionRetiredError) {
-        json(409, retiredErrorWire(err))
-        return true
-      }
-      if (err instanceof SessionNotAliveError) {
-        json(409, { error: "session_not_alive", status: err.status })
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       json(500, { error: "send_message_failed", message: err instanceof Error ? err.message : String(err) })
@@ -8505,6 +8500,11 @@ code { color: #9ad; }
       }
       if (err instanceof SessionNotAliveError) {
         json(409, { error: "session_not_alive", message: `session "${id}" not alive` })
+        return true
+      }
+      const refused = promptRefusal(err)
+      if (refused !== undefined) {
+        json(refused.status, refused.body)
         return true
       }
       const message = err instanceof Error ? err.message : String(err)

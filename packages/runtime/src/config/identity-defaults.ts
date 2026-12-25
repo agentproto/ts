@@ -6,8 +6,8 @@
  * the receiving side, how many calls are verified, claim-only, mismatching
  * or anonymous (`GET /identity`). Nothing is refused. `"enforce"` mints and
  * delivers exactly like `"shadow"` and also refuses, per request, an invalid
- * token, a mismatching claim and a claim without token naming a session the
- * token was delivered to (AIP-46 §Session principals rules 3, 4 and 8).
+ * token, a mismatching claim and a claim without token naming any session
+ * but a live one that could not be given a token (AIP-46 §Session principals rules 3, 4 and 8).
  * `"off"`: no mint, no header, no observation, nothing refused.
  *
  * Hot, read the same way as `messaging-defaults.ts`: the spawn paths read it

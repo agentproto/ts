@@ -238,6 +238,10 @@ export interface SandboxGcProviderHandle {
      *  caller allowed to `force` past a shared-box 409. Optional: providers
      *  without it fall back to the connect path. */
     remove?(sandboxId: string, opts?: { force?: boolean }): Promise<void>
+    /** Control-plane pause WITHOUT connecting (see `SandboxProvider.pause`).
+     *  Preferred over `connect()` + `pause()`, which needs a healthy daemon:
+     *  a box without one would be woken and fail again on every pass. */
+    pause?(sandboxId: string): Promise<void>
     /** Release one dead session's provider-side slot without connecting
      *  (see `SandboxProvider.releaseSession`). */
     releaseSession?(sandboxId: string, holder: string): Promise<void>
@@ -298,8 +302,23 @@ export async function reapGcEntry(
   // CAPACITY-FREE TEARDOWN: when the provider can destroy the box straight
   // on its control plane, never `connect()` first — connecting to a
   // suspended computer RESUMES it (RAM), requiring the capacity gc is meant
-  // to free. `pause` keeps the connect path: pausing needs the handle's
-  // lifecycle call. An id-already-gone outcome is a NO-OP success.
+  // to free. `pause` does the same when the provider has a control-plane
+  // pause, else keeps the connect path. An id-already-gone outcome is a
+  // NO-OP success.
+  if (opts.pause === true && handle.provider.pause) {
+    try {
+      await handle.provider.pause(entry.sandboxId)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (GONE_RE.test(message) || isGoneError(err)) {
+        recordSandboxState(entry.sandboxId, "stopped", opts.ledgerPath)
+        return { ok: true, action: "stopped" }
+      }
+      return { ok: false, error: `pausing "${entry.sandboxId}" failed — ${message}` }
+    }
+    recordSandboxState(entry.sandboxId, "paused", opts.ledgerPath)
+    return { ok: true, action: "paused" }
+  }
   if (opts.pause !== true && handle.provider.remove) {
     try {
       // ALREADY FORCED ON PURPOSE: the pass only picked this row because

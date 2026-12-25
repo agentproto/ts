@@ -10,7 +10,7 @@
  */
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { isRelease, versionAtLeast } from "@agentproto/app"
 import type { AppRegistry } from "../registry.js"
 import { ownerAppOfWorkflowFile } from "../workflow-file-owner.js"
@@ -46,7 +46,7 @@ export function minimumReleaseProblem(input: {
  */
 export async function earlyMinimumReleaseProblem(dir: string, registry: { readonly hostRelease?: string }): Promise<string | undefined> {
   try {
-    const front = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown; requires?: { agentproto?: unknown } | null }
+    const front = readFrontMatter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown; requires?: { agentproto?: unknown } | null }
     const minimum = front.requires?.agentproto
     if (typeof front.id !== "string" || typeof minimum !== "string" || !isRelease(minimum)) return undefined
     return minimumReleaseProblem({ appId: front.id, minimum, release: registry.hostRelease })

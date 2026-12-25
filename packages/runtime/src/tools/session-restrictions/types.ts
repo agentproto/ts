@@ -12,4 +12,6 @@ export interface SessionToolRestrictions {
   allowTools?: string[]
   /** Named MCP surface profile(s), see `tools/tool-profiles.ts`. */
   profile?: string
+  /** The harness's own built-in tools are off (an agent's `nativeTools: none`), see `tools/native-tools/enforce.ts`. */
+  native?: "none"
 }

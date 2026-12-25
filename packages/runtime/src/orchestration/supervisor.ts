@@ -1182,7 +1182,7 @@ export function createCompletionPolicySupervisor(opts: {
         // Minted BEFORE the spawn so it can be injected as
         // AGENTPROTO_SESSION_ID into the judge's own env, then reused (not
         // re-minted) on `spawnAgent`.
-        const judgeSessionId = mintSessionId()
+        const judgeSessionId = mintSessionId() // Given no session token, by design, and not noted as one that could not be given one.
         const agentSession = await resolved.startSession({
           cwd,
           configDir: adapterConfigDirFor(judgeSessionId),

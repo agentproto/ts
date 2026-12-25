@@ -11719,14 +11719,16 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
@@ -11737,6 +11739,12 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
           "type": "string",
           "minLength": 1
         },
@@ -12243,9 +12251,6 @@
           ]
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
@@ -12256,6 +12261,12 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
           "type": "string",
           "minLength": 1
         },
@@ -12279,36 +12290,40 @@
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
   {
     "name": "cron_run",
-    "description": "Manually fire a cron job immediately, bypassing its schedule. Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; `wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the observation and the ledger write finish in the background. `fired` is false when a run is already in progress: no second run is started.",
+    "description": "Manually fire a cron job immediately, bypassing its schedule. Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; `wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the observation and the ledger write finish in the background. `fired` is false when a run is already in progress: no second run is started. A run that outlasts the call (45 s) goes on: the answer then carries `running: true` and no outcome. Do not fire it again; read it with `cron_runs`.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "jobId": {
+          "description": "Job id returned by cron_create or cron_list. Alias: `id`.",
           "type": "string",
-          "minLength": 1,
-          "description": "Job id returned by cron_create or cron_list."
+          "minLength": 1
+        },
+        "id": {
+          "description": "Alias for `jobId`: the `id` field of a cron_list row.",
+          "type": "string",
+          "minLength": 1
         },
         "wait": {
-          "description": "Wait for the run's outcome. Default true (carries `result`); false returns right after dispatch.",
+          "description": "Wait for the run's outcome, 45 s at most. Default true (carries `result`); false returns right after dispatch.",
           "type": "boolean"
         }
       },
-      "required": [
-        "jobId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },
@@ -13366,7 +13381,7 @@
   },
   {
     "name": "app_catalog",
-    "description": "List browsable apps from the catalog file (default `~/.agentproto/app-catalog.json`, tolerates a missing file), merged with installed-app status — every entry reports `installed`, `hasUi`, `hasArtifact`, and `hasSkill`; installed catalog entries with a known version also carry `installedVersion` (and `updateAvailable` when a newer catalog version exists). Remote catalogs (`app-catalog/v1`) are appended after local entries, deduped by `appId` (first wins): the default public catalog first (config `catalog.defaultSource`, `false` turns it off), then config `catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, requires, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk cache (or, for the default catalog when it was never reachable, from the embedded first-party list). A failing source is reported in a trailing `{ warnings: [...] }` content block, never as an error. Installed apps absent from the catalog are included too, as are the always-on builtin panels (category `builtin`, `builtin: true`; fallbacks `@agentproto/store` / `@agentproto/session-chat-widget` are hidden once `@agentproto/app-store` / `@agentproto/session-chat` is installed).",
+    "description": "List browsable apps from the catalog file (default `~/.agentproto/app-catalog.json`, tolerates a missing file), merged with installed-app status — every entry reports `installed`, `hasUi`, `hasArtifact`, and `hasSkill`; installed catalog entries with a known version also carry `installedVersion` (and `updateAvailable` when a newer catalog version exists). Remote catalogs (`app-catalog/v1`) are appended after local entries, deduped by `appId` (first wins): the default public catalog first (config `catalog.defaultSource`, `false` turns it off), then config `catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk cache (or, for the default catalog when it was never reachable, from the embedded first-party list). A failing source is reported in a trailing `{ warnings: [...] }` content block, never as an error. Installed apps absent from the catalog are included too, as are the always-on builtin panels (category `builtin`, `builtin: true`; fallbacks `@agentproto/store` / `@agentproto/session-chat-widget` are hidden once `@agentproto/app-store` / `@agentproto/session-chat` is installed).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -15336,7 +15351,7 @@
   },
   {
     "name": "sandbox_exec",
-    "description": "Run ONE command inside a sandbox box (typically a test gate) and return its exit code plus captured stdout/stderr to the host session — without moving the whole agent session into the box (that is `agent_start({ sandbox })`). Without `sandboxId`, boots a fresh EPHEMERAL box, runs the command, then ALWAYS tears it down, success or non-zero exit or failure. With `sandboxId`, attaches to the existing box and leaves it exactly as found (never stops or pauses it). `cwd` is absolute INSIDE the box, `env` applies to this command only (use `envProfiles` to inject a stored credential by auth profile id without ever seeing it; use `files` to ship a large script instead of inlining it), `timeoutMs` caps the per-command wall clock. Output streams are truncated with an explicit marker when oversized (each at 20000 chars); resolved secrets are redacted from output and errors, and errors show at most 200 chars of the command. Use `list_sandbox_providers` to see available providers and `setup_sandbox_provider` to configure credentials first.",
+    "description": "Run ONE command inside a sandbox box (typically a test gate) and return its exit code plus captured stdout/stderr to the host session — without moving the whole agent session into the box (that is `agent_start({ sandbox })`). Without `sandboxId`, boots a fresh EPHEMERAL box, runs the command, then ALWAYS tears it down, success, non-zero exit, failure or cancelled call. With `sandboxId`, attaches to the existing box and leaves it exactly as found (never stops or pauses it). `cwd` is absolute INSIDE the box, `env` applies to this command only (use `envProfiles` to inject a stored credential by auth profile id without ever seeing it; use `files` to ship a large script instead of inlining it), `timeoutMs` caps the per-command wall clock. Output streams are truncated with an explicit marker when oversized (each at 20000 chars); resolved secrets are redacted from output and errors, and errors show at most 200 chars of the command. Use `list_sandbox_providers` to see available providers and `setup_sandbox_provider` to configure credentials first.",
     "inputSchema": {
       "type": "object",
       "properties": {
